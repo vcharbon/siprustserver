@@ -12,7 +12,8 @@ const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
 
 USAGE
-  callfuzz-out judge <run>             write the four files of a loadgen run: TRIAGE.md (read
+  callfuzz-out judge <run> [--replay <command>]
+                                       write the four files of a loadgen run: TRIAGE.md (read
                                        it first), verdict.json, findings.jsonl, messages.jsonl
                                        (every datagram of each failing call). It reads, in <run>:
                                          call-outcomes.jsonl  the records
@@ -25,6 +26,9 @@ USAGE
                                                               recorded of the media of each
                                                               call (callfuzz::carried), if any
                                          load-result.json     the target's address, if there
+                                       and prints, for each kind of change in the calls' audio,
+                                       what was missed after it before the first heard.
+                                       <command> replays a finding, {seed} for its call's
   callfuzz-out ladder <run> <call>     the text ladder of <call>
   callfuzz-out pcap <run> <call> [<file>]
                                        its pcapng, <run>/<call>.pcapng by default: a dropped
@@ -84,10 +88,8 @@ fn run(args: &[&str]) -> Result<(), Failure> {
             println!("{HELP}");
             Ok(())
         }
-        ["judge", dir] => {
-            print_verdict(Path::new(dir), &out::judge(Path::new(dir)).map_err(unread)?);
-            Ok(())
-        }
+        ["judge", dir] => judge(Path::new(dir), None),
+        ["judge", dir, "--replay", command] => judge(Path::new(dir), Some(command)),
         ["ladder", dir, call] => ladder(Path::new(dir), call),
         ["pcap", dir, call] => pcap(Path::new(dir), call, &Path::new(dir).join(pcap_name(call))),
         ["pcap", dir, call, file] => pcap(Path::new(dir), call, Path::new(file)),
@@ -117,6 +119,12 @@ fn pcap_name(call: &str) -> String {
 
 fn unread(why: String) -> Failure {
     Failure(3, why)
+}
+
+fn judge(dir: &Path, replay: Option<&str>) -> Result<(), Failure> {
+    print_verdict(dir, &out::judge(dir, replay).map_err(unread)?);
+    print_lines(out::costs(dir).map_err(unread)?);
+    Ok(())
 }
 
 fn print_verdict(dir: &Path, verdict: &Verdict) {

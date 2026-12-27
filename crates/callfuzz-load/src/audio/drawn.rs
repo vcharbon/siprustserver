@@ -89,6 +89,8 @@ pub(super) struct Talk {
     /// `None` to the end of the call.
     pub(super) until_ms: Option<u64>,
     pub(super) source: u32,
+    /// What it changes of the talk before it.
+    pub(super) opened_by: Option<Dim>,
     /// How far it leaps in the numbering its source left; `None` for a source
     /// not heard before.
     pub(super) continues: Option<Continues>,
@@ -474,6 +476,8 @@ impl Draw<'_> {
     fn moves(&mut self) -> Option<Move> {
         let (mut rng, pct) = self.stream(Dim::Move);
         let moves = rng.chance(pct).then(|| Move::drawn(&mut rng))?;
+        let mut row = self.seed.fork("audio-moves-in-a-row");
+        let moves = moves.in_a_row(self.config.change_gap, &mut row);
         self.note(Dim::Move, moves.party, When::Moved, moves.text());
         Some(moves)
     }
@@ -543,6 +547,7 @@ impl Draw<'_> {
 fn opened(change: Change, before: &Talk, sources: &mut u32, from_ms: u64) -> Talk {
     let goes_on = Talk {
         from_ms,
+        opened_by: Some(change.dim()),
         source: before.source,
         continues: Some(Continues::default()),
         ..Talk::default()

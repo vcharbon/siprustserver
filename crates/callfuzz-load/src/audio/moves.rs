@@ -6,19 +6,24 @@
 //! - Accepted, the party talks from the new port, and what the other says must
 //!   arrive there past [`SETTLES_MS`]. Its old port may talk on for a while,
 //!   heard or not: the peer may still be delivering what it sent before.
+//! - Where the gap between a call's changes is short, an accepted one is the
+//!   first of a row: the party moves back and to again, or holds the call and
+//!   resumes it, each once the one before completed. What the other party says
+//!   must arrive where the last one has it.
 //! - Refused, the session is as it was (RFC 3261 §14.1): the party talks on
 //!   where it was, and what the other says must arrive there.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use callfuzz::{Refusal, Requester, Rng};
+use callfuzz::{Gap, Refusal, Requester, Rng};
 use callshapes::plan::{Script, Stage};
 use pivot_schema::media::{Expect, Hears, LegSocket, MediaStream, StreamPlay, OWN_SOCKET};
+use scenario_harness::actor::{Reoffer, Stance};
 
 use super::drawn::{Drawn, Said};
 use super::section::{stream, CALLEE, CALLER, LEG_SSRCS, TALK_MS};
-use super::steps::{KEPT, MOVED};
+use super::steps::{KEPT, MOVED, MOVES};
 
 /// The name of the socket a party moves to.
 pub(super) const MOVED_TO: &str = "moved";
@@ -51,6 +56,36 @@ pub(crate) struct Move {
     another: bool,
     /// How long its old port talks on beside the new one.
     old_goes_on_ms: Option<u64>,
+    /// What it does of the session after it.
+    then: [Option<Act>; MOVES.len() - 1],
+}
+
+/// A change of the session after a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    /// The party moves to the other of its two ports.
+    Again,
+    /// It holds the call as this, by this, then resumes it the same way.
+    Hold(Stance, Reoffer),
+}
+
+impl Act {
+    fn drawn(rng: &mut Rng) -> Self {
+        let stance = *rng.pick(&[Stance::SendOnly, Stance::Inactive]);
+        let by = *rng.pick(&[Reoffer::Reinvite, Reoffer::Reinvite, Reoffer::Update]);
+        if rng.chance(60) {
+            Act::Again
+        } else {
+            Act::Hold(stance, by)
+        }
+    }
+
+    fn text(self) -> String {
+        match self {
+            Act::Again => "then moves again".into(),
+            Act::Hold(stance, by) => format!("then holds {stance:?} by {by:?}").to_lowercase(),
+        }
+    }
 }
 
 impl Move {
@@ -60,7 +95,33 @@ impl Move {
         let refused = refused && !held;
         let old_goes_on_ms = rng.chance(30).then(|| *rng.pick(&[100, 1000, 3000]));
         let another = rng.chance(40) || old_goes_on_ms.is_some();
-        Self { party, held, refused, another, old_goes_on_ms }
+        Self { party, held, refused, another, old_goes_on_ms, then: Default::default() }
+    }
+
+    /// This, the first of a row where `gap` is short; not one refused, nor one
+    /// whose old port talks on, which a party that comes back to it talks from.
+    pub(super) fn in_a_row(mut self, gap: Gap, rng: &mut Rng) -> Self {
+        let alone = self.refused || self.old_port_goes_on() || !gap.is_short();
+        if !alone && rng.chance(80) {
+            let more = 1 + rng.below(self.then.len() as u64) as usize;
+            self.then.iter_mut().take(more).for_each(|act| *act = Some(Act::drawn(rng)));
+        }
+        self
+    }
+
+    /// How many times the party moves.
+    fn moves(&self) -> usize {
+        1 + self.then.iter().filter(|act| **act == Some(Act::Again)).count()
+    }
+
+    /// Whether more follows it.
+    pub(crate) fn opens_a_row(&self) -> bool {
+        self.then[0].is_some()
+    }
+
+    /// Where the party that talks from `own` takes each move, `to` the first.
+    pub(super) fn addresses(&self, own: SocketAddr, to: SocketAddr) -> Vec<SocketAddr> {
+        [to, own].into_iter().cycle().take(self.moves()).collect()
     }
 
     pub(super) fn text(&self) -> String {
@@ -69,6 +130,7 @@ impl Move {
         words.extend(self.refused.then(|| "refused".to_owned()));
         words.push(if self.another { "new source" } else { "same source" }.to_owned());
         words.extend(self.old_goes_on_ms.map(|ms| format!("old port on {ms}ms")));
+        words.extend(self.then.into_iter().flatten().map(Act::text));
         words.join(",")
     }
 
@@ -88,14 +150,27 @@ impl Move {
         [[CALLER, CALLEE][self.party], MOVED_ROLES[self.party]]
     }
 
-    /// The re-INVITE to `to`, sent once the call talked for `after`.
-    pub(crate) fn stage(&self, to: SocketAddr, after: Duration) -> Stage {
+    /// The re-INVITE to `to`, sent once the call talked for `after`, then the row
+    /// it opens, each move of it `gap` after the change before; `own` is where the
+    /// party talked.
+    pub(crate) fn stages(
+        &self,
+        [own, to]: [SocketAddr; 2],
+        after: Duration,
+        gap: Duration,
+    ) -> Vec<Stage> {
         let refused = self.refused.then_some(NOT_ACCEPTABLE);
-        let script = Script::Move { to, after, held: self.held, refused };
-        match self.party {
-            0 => Stage::Script(script),
-            _ => Stage::Callee(script),
-        }
+        let mut scripts = vec![Script::Move { to, after, held: self.held, refused }];
+        let mut next = [own, to].into_iter().cycle();
+        scripts.extend(self.then.into_iter().flatten().map(|act| match act {
+            Act::Again => {
+                let to = next.next().unwrap_or(own);
+                Script::Move { to, after: gap, held: false, refused: None }
+            }
+            Act::Hold(stance, by) => Script::Hold { stance, by },
+        }));
+        let stage = [Stage::Script, Stage::Callee][self.party];
+        scripts.into_iter().map(stage).collect()
     }
 
     /// How long the call goes on after it, its parties talking for `last_ms`
@@ -122,7 +197,7 @@ impl Move {
         let mut streams = Vec::new();
         if let Some(ms) = self.old_goes_on_ms {
             let play = StreamPlay { beside: true, ..goes_on(heard(Hears::Any, None)) };
-            streams.push(says(mover, last(drawn, mover), (MOVED, 0, ms), play));
+            streams.push(says(mover, last_of(drawn, mover), (MOVED, 0, ms), play));
         }
         let moved = StreamPlay {
             socket: Some(MOVED_TO.into()),
@@ -130,18 +205,25 @@ impl Move {
             continues: (!self.another).then(Default::default),
             ..StreamPlay::default()
         };
-        let ssrc = if self.another { MOVED_SSRC } else { last(drawn, mover) };
+        let ssrc = if self.another { MOVED_SSRC } else { last_of(drawn, mover) };
         streams.push(says(mover, ssrc, (MOVED, 0, TALK_MS), moved));
-        for (step, on) in [(MOVED, MOVED_TO), (KEPT, OWN_SOCKET)] {
+        let sockets = [Some(MOVED_TO), None].into_iter().cycle();
+        let mut last = (MOVED, MOVED_TO);
+        for (step, socket) in MOVES.into_iter().zip(sockets).take(self.moves()).skip(1) {
+            let play = StreamPlay { socket: socket.map(str::to_owned), ..goes_on(None) };
+            streams.push(says(mover, ssrc, (step, 0, TALK_MS), play));
+            last = (step, socket.unwrap_or(OWN_SOCKET));
+        }
+        for (step, on) in [last, (KEPT, OWN_SOCKET)] {
             let play = goes_on(heard(Hears::All, Some(on)));
-            streams.push(says(other, last(drawn, other), (step, SETTLES_MS, TALK_MS), play));
+            streams.push(says(other, last_of(drawn, other), (step, SETTLES_MS, TALK_MS), play));
         }
         streams
     }
 }
 
 /// The source of the last talk of `drawn`'s `party`, from its leg's base.
-fn last(drawn: &Drawn, party: usize) -> u32 {
+fn last_of(drawn: &Drawn, party: usize) -> u32 {
     let said: &Said = &drawn.parties[party];
     said.talks.last().map_or(0, |talk| talk.source)
 }

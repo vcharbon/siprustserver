@@ -46,6 +46,7 @@ const LISTENS_ON: Duration = Duration::from_millis(600);
 pub struct Talking {
     cells: Arc<Cells>,
     by: JudgedBy,
+    within_ms: Option<u64>,
     network: Arc<dyn SignalingNetwork>,
     kept: Arc<Kept>,
     blocks: AtomicU16,
@@ -63,7 +64,13 @@ impl Talking {
         let path = dir.join(AUDIO);
         let lines = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let kept = Arc::new(Kept { dir: dir.to_path_buf(), lines: Mutex::new(lines) });
-        Ok(Self { cells, by, network, kept, blocks: AtomicU16::new(0) })
+        Ok(Self { cells, by, within_ms: None, network, kept, blocks: AtomicU16::new(0) })
+    }
+
+    /// This, a call failing where the audio of a change is not back
+    /// `within_ms`, where that is stated.
+    pub fn holding_within(self, within_ms: Option<u64>) -> Self {
+        Self { within_ms, ..self }
     }
 
     fn next_block(&self) -> u16 {
@@ -103,13 +110,15 @@ impl Beside for Talking {
                 tap.datagram(role, seen.sent, seen.wire);
             }
         });
-        Ok(Some(Box::new(Talk { token: call.token.into(), audio, kept: self.kept.clone() })))
+        let (token, within_ms, kept) = (call.token.into(), self.within_ms, self.kept.clone());
+        Ok(Some(Box::new(Talk { token, within_ms, audio, kept })))
     }
 }
 
 /// The audio of one call going on.
 struct Talk {
     token: String,
+    within_ms: Option<u64>,
     audio: Audio,
     kept: Arc<Kept>,
 }
@@ -121,13 +130,14 @@ impl BesideCall for Talk {
     }
 
     async fn ended(self: Box<Self>, binder: &AgentBinder) {
-        let Self { token, audio, kept } = *self;
+        let Self { token, within_ms, audio, kept } = *self;
         if audio.tap().answered() {
             tokio::time::sleep(LISTENS_ON).await;
         }
         let ended = audio.stop().await;
         let (trace, negotiated) = (binder.media_trace(), binder.negotiated_media());
-        let judged = move || kept.write(&token, ended.judged(&trace, negotiated));
+        let heard = move || ended.judged(&trace, negotiated).held_within(within_ms);
+        let judged = move || kept.write(&token, heard());
         let written = tokio::task::spawn_blocking(judged).await;
         written.expect("the call is judged").expect("what its parties heard is written");
     }

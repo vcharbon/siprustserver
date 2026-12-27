@@ -9,6 +9,8 @@ use std::net::SocketAddr;
 use sip_message::sdp_stream::first_audio_stream;
 use sip_message::sniff;
 
+use super::signalled::Signalled;
+
 /// The step at which the call is answered and its media agreed as far as its
 /// parties are concerned: the caller was delivered a 2xx to its INVITE, and
 /// each party has stated its own description, wherever its offer or answer
@@ -19,9 +21,12 @@ pub(super) const ANSWERED: &str = "answered";
 /// in a provisional response.
 pub(super) const ANNOUNCED: &str = "announced";
 
-/// The step at which the re-INVITE that moves a party's audio is accepted: that
-/// party was delivered its 2xx.
-pub(super) const MOVED: &str = "moved";
+/// The steps at which the re-INVITEs that move a party's audio, one after
+/// another, are accepted: that party was delivered the 2xx.
+pub(super) const MOVES: [&str; 4] = ["moved", "moved-2", "moved-3", "moved-4"];
+
+/// The first of them.
+pub(super) const MOVED: &str = MOVES[0];
 
 /// The step at which it is refused, for another reason than a glare, after
 /// which it is sent again (RFC 3261 §14.1).
@@ -65,6 +70,7 @@ pub(super) struct Steps {
     moving: Option<Moving>,
     met: BTreeSet<&'static str>,
     refusals: Refusals,
+    signalled: Signalled,
 }
 
 /// The refusals of the requests each party sent since the answer, by their
@@ -87,12 +93,15 @@ impl Refusals {
     }
 }
 
-/// The move of a party's audio to an address, and the CSeq of its latest
-/// re-INVITE that states it.
-#[derive(Debug, Clone, Copy)]
+/// The moves of a party's audio, each to an address: how many were accepted,
+/// how many asked for, and the CSeq of the latest re-INVITE that states the
+/// next one.
+#[derive(Debug, Clone)]
 struct Moving {
     party: Party,
-    to: SocketAddr,
+    to: Vec<SocketAddr>,
+    accepted: usize,
+    asked_for: usize,
     asked: Option<u32>,
 }
 
@@ -105,15 +114,20 @@ impl Moving {
         let cseq = sniff::cseq_number(wire);
         if sent {
             let stated = sniff::session_description(wire).and_then(first_audio_stream);
-            let states = stated.is_some_and(|stream| stream.rtp == Some(self.to));
+            let next = self.to.get(self.accepted).copied();
+            let states = stated.is_some_and(|stream| next.is_some() && stream.rtp == next);
             if states && sniff::req_method(wire).is_some() {
-                self.asked = cseq;
+                (self.asked, self.asked_for) = (cseq, self.accepted + 1);
             }
             return None;
         }
-        let status = sniff::resp_status(wire).filter(|_| cseq == self.asked)?;
+        let asked = self.asked.is_some() && cseq == self.asked;
+        let status = sniff::resp_status(wire).filter(|_| asked)?;
         match status {
-            200..300 => Some(MOVED),
+            200..300 => {
+                (self.asked, self.accepted) = (None, self.accepted + 1);
+                MOVES.get(self.accepted - 1).copied()
+            }
             300.. if status != 491 => Some(KEPT),
             _ => None,
         }
@@ -129,9 +143,10 @@ struct Side {
 
 impl Steps {
     /// The steps of a call in which `moving`, where one does, moves its audio
-    /// to an address.
-    pub(super) fn of(moving: Option<(Party, SocketAddr)>) -> Self {
-        let moving = moving.map(|(party, to)| Moving { party, to, asked: None });
+    /// to each address in turn.
+    pub(super) fn of(moving: Option<(Party, Vec<SocketAddr>)>) -> Self {
+        let moving =
+            moving.map(|(party, to)| Moving { party, to, accepted: 0, asked_for: 0, asked: None });
         Self { moving, ..Self::default() }
     }
 
@@ -140,9 +155,16 @@ impl Steps {
         self.met.contains(step)
     }
 
-    /// Whether a party sent the re-INVITE that moves its audio.
-    pub(super) fn asked_to_move(&self) -> bool {
-        self.moving.as_ref().is_some_and(|moving| moving.asked.is_some())
+    /// Whether what a party says from `step` on, one of a move, is owed no one: the
+    /// move came out the other way, or was never asked for. Of one asked for
+    /// that met neither step both are owed.
+    pub(super) fn is_unowed(&self, step: &str) -> bool {
+        let asked_for = self.moving.as_ref().map_or(0, |moving| moving.asked_for);
+        match MOVES.iter().position(|moved| *moved == step) {
+            _ if self.met(step) => false,
+            Some(nth) => self.met(KEPT) || nth >= asked_for,
+            None => step == KEPT && (self.met(MOVED) || asked_for == 0),
+        }
     }
 
     /// Whether the call was answered.
@@ -157,9 +179,18 @@ impl Steps {
         self.refusals.taken.contains(&refusal) && !self.refusals.given.contains(&refusal)
     }
 
-    /// `party` sent `wire`, or was delivered it where not `sent`.
-    pub(super) fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) -> Read {
+    /// What the parties signalled of their session.
+    pub(super) fn signalled(&self) -> &Signalled {
+        &self.signalled
+    }
+
+    /// `party` sent `wire`, or was delivered it where not `sent`, at `now_ms`.
+    pub(super) fn datagram(&mut self, party: Party, sent: bool, wire: &[u8], now_ms: u64) -> Read {
+        let answered = self.answered;
         let read = self.read(party, sent, wire);
+        if read != Read::Beside {
+            self.signalled.datagram((party, sent), wire, (now_ms, answered));
+        }
         if let Read::Meets(step) = read {
             self.met.insert(step);
         }

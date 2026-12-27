@@ -185,9 +185,20 @@ fn every_kind_of_move_is_drawn() {
             .iter()
             .all(|who| drawn.iter().any(|text| text.contains(who) && text.contains(word)))
     };
-    for word in ["held first", "refused", "same source", "new source", "old port on"] {
+    for word in [
+        "held first",
+        "refused",
+        "same source",
+        "new source",
+        "old port on",
+        "then moves again",
+        "then holds inactive by update",
+        "then holds sendonly by reinvite",
+    ] {
         assert!(both(word), "{word}");
     }
+    let alone = |text: &&String| text.contains("refused") || text.contains("old port on");
+    assert!(!drawn.iter().filter(alone).any(|text| text.contains("then")));
     let none = Admits { acts: false, ..ALL };
     for dim in [Dim::Move, Dim::Refer] {
         assert_eq!(Drawn::of(1, &only(dim), none).to_string(), "audio plain");

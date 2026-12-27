@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use callfuzz::carried::Carried;
-use callfuzz::heard::{Change, MEDIA};
+use callfuzz::heard::{Change, MEDIA, SLOW_CHANGE};
 use callfuzz::out::Finding;
 use callfuzz::{Refusal, Requester};
 use callshapes::generator::{Cell, Transferred};
@@ -37,9 +37,11 @@ use rtp_trace::MediaTrace;
 use scenario_harness::ListenerQuality;
 use sip_clock::Clock;
 
+mod changes;
 mod drawn;
 mod moves;
 mod section;
+mod signalled;
 mod steps;
 
 pub(crate) use drawn::binds_events;
@@ -48,6 +50,7 @@ use drawn::{Said, When};
 pub use moves::MOVED_ROLES;
 use moves::MOVED_TO;
 pub use section::{CALLEE, CALLER};
+use signalled::Turn;
 use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED, KEPT, MOVED, REFERRED};
 
 /// The clause of a refusal a party was drawn to give, given in its place.
@@ -80,6 +83,8 @@ pub struct Ended {
     talked: bool,
     referred: bool,
     refused: Vec<Refusal>,
+    /// The changes of the session its parties signalled.
+    turns: Vec<Turn>,
 }
 
 /// What became of a call's audio.
@@ -113,7 +118,11 @@ pub struct Heard {
 impl Heard {
     /// This, failed where the audio of a change was not back within `within_ms`,
     /// where a run states that.
-    pub fn held_within(self, _within_ms: Option<u64>) -> Self {
+    pub fn held_within(mut self, within_ms: Option<u64>) -> Self {
+        let Some(within_ms) = within_ms else { return self };
+        let late = self.changes.iter().filter(|change| change.outlasts(within_ms));
+        let late = late.map(|change| (SLOW_CHANGE.to_owned(), change.to_string()));
+        self.findings.extend(by_clause(late));
         self
     }
 }
@@ -138,17 +147,20 @@ impl Audio {
             plan.seed = Some(drawn.seed);
         }
         let (booked, taping) = (BTreeMap::new(), !by.is_packets());
-        let director = Director::bind(plane, plans, &ips, rtp_base, &booked, clock, taping).await;
+        let director =
+            Director::bind(plane, plans, &ips, rtp_base, &booked, clock.clone(), taping).await;
         let director = director.map_err(|refused| format!("{refused:?}"))?;
         let mut judging = MediaJudging { by, ..MediaJudging::default() };
         let jitter_ms = drawn.parties.iter().map(Said::jitter_ms).max().unwrap_or(0);
         judging.playout_depth += Duration::from_millis(jitter_ms);
         let moving = drawn.moves.and_then(|moves| {
             let party = [Party::Caller, Party::Callee][moves.party];
-            Some((party, director.socket(moves.roles()[0], MOVED_TO)?))
+            let role = moves.roles()[0];
+            let (own, to) = (director.local(role)?, director.socket(role, MOVED_TO)?);
+            Some((party, moves.addresses(own, to)))
         });
         let steps = Arc::new(Mutex::new(Steps::of(moving)));
-        let tap = Tap { legs: director.tap(), steps };
+        let tap = Tap { legs: director.tap(), steps, clock };
         Ok(Self { director, drawn, document, judging, tap })
     }
 
@@ -184,8 +196,9 @@ impl Audio {
             steps.refused_by_the_system(party, method, *status)
         };
         let refused = drawn.refusals().filter(not_its_peers).collect();
+        let turns = steps.signalled().turns().to_vec();
         drop(steps);
-        Ended { runs, drawn, document, judging, talked, referred, refused }
+        Ended { runs, drawn, document, judging, talked, referred, refused, turns }
     }
 
     /// [`stop`](Self::stop), and what the parties heard off `plane`.
@@ -198,7 +211,7 @@ impl Ended {
     /// What the call's parties heard, by the plane's media `trace` and what
     /// its SIP `negotiated`.
     pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
-        let Self { runs, drawn, document, judging, talked, referred, refused } = self;
+        let Self { runs, drawn, document, judging, talked, referred, refused, turns } = self;
         if !talked {
             return Heard::default();
         }
@@ -220,7 +233,7 @@ impl Ended {
             Some(format!("from {}: {}", stream.from_leg, stream.unverified.as_ref()?))
         });
         let unverified = unverified.collect();
-        let carried = carried(&report.figures, trace, &runs);
+        let carried = carried(&report.figures, trace, &runs, &turns);
         let mut findings = findings(&failures);
         findings.extend(misdeeds(&charged));
         findings.extend(taken_on_itself(&refused));
@@ -229,8 +242,13 @@ impl Ended {
             JudgedBy::Packets => by_kind(&report, &charged),
             JudgedBy::Audio => BTreeMap::new(),
         };
+        let mut changes = changes::said(&drawn, &report.figures, &talks(&document));
+        if judging.by.is_packets() {
+            let ended_ms = ended_ms(&runs);
+            let within = (ended_ms.saturating_sub(talked_ms), ended_ms);
+            changes.extend(changes::signalled(&turns, trace, &runs, within));
+        }
         let report = Some(report);
-        let changes = Vec::new();
         Heard { talked, too_short, held, carried, charged, findings, unverified, changes, report }
     }
 }
@@ -240,6 +258,7 @@ impl Ended {
 pub struct Tap {
     legs: Arc<dyn LegTap>,
     steps: Arc<Mutex<Steps>>,
+    clock: Clock,
 }
 
 impl Tap {
@@ -252,7 +271,8 @@ impl Tap {
             CALLEE => Party::Callee,
             _ => return,
         };
-        let read = self.steps().datagram(party, sent, wire);
+        let now_ms = u64::try_from(self.clock.now_ms()).unwrap_or(0);
+        let read = self.steps().datagram(party, sent, wire, now_ms);
         if read != Read::Beside {
             self.legs.datagram(role, if sent { Dir::Out } else { Dir::In }, wire);
         }
@@ -277,21 +297,33 @@ impl Tap {
 }
 
 /// What each party of `runs` took by `figures`, and by `trace` what it sent from
-/// its own ports, no stranger's, and of that what left from the one it had
-/// moved from once it talked from another.
-fn carried(figures: &Figures, trace: &MediaTrace, runs: &[LegRun]) -> Option<[Carried; 2]> {
+/// its own ports, no stranger's, and of that what left from another than the one
+/// its `turns` had last moved it to.
+fn carried(
+    figures: &Figures,
+    trace: &MediaTrace,
+    runs: &[LegRun],
+    turns: &[Turn],
+) -> Option<[Carried; 2]> {
     let of = |role: &str| {
         let leg = figures.legs.iter().find(|leg| leg.leg == role)?;
         let run = runs.iter().find(|run| run.plan.leg == role)?;
         let own = |at: SocketAddr, port: SocketAddr| {
             at.ip() == port.ip() && [port.port(), port.port() + 1].contains(&at.port())
         };
-        let (mut sent, mut left, mut moved) = (0, 0, false);
-        for from in trace.records().iter().map(|record| record.from) {
-            let elsewhere = leg.further.iter().any(|port| own(from, *port));
-            moved |= elsewhere;
-            sent += u64::from(elsewhere || own(from, leg.local));
-            left += u64::from(moved && own(from, leg.local));
+        let nth = usize::from(role == CALLEE);
+        let moves = turns.iter().filter(|turn| turn.kind == "move");
+        let moves: Vec<_> =
+            moves.filter_map(|turn| Some((turn.from_ms, turn.stated[nth]?.at))).collect();
+        let (mut sent, mut left) = (0, 0);
+        for record in trace.records() {
+            let mut ports = leg.further.iter().chain([&leg.local]);
+            if !ports.any(|port| own(record.from, *port)) {
+                continue;
+            }
+            let moved = moves.iter().rfind(|(from_ms, _)| *from_ms <= record.at_ms);
+            sent += 1;
+            left += u64::from(moved.is_some_and(|(_, at)| !own(record.from, *at)));
         }
         Some(Carried {
             sent,
@@ -335,22 +367,29 @@ fn talked_ms(runs: &[LegRun]) -> u64 {
     answered_ms.map_or(0, |answered_ms| ended_ms(runs).saturating_sub(answered_ms))
 }
 
-/// What a party says of `document` once a move came out one way is owed no one
-/// where it came out the other, nor either in a call that ended before it was
-/// asked for. Of a move asked for that met neither step both are owed: the
-/// call fails.
+/// What a party says of `document` from a step of a move that is not owed
+/// ([`Steps::is_unowed`]) may be missed.
 fn owe_one_outcome(document: &mut PivotV3, steps: &Steps) {
-    let unowed: &[&str] = match (steps.met(MOVED), steps.met(KEPT)) {
-        (true, false) => &[KEPT],
-        (false, true) => &[MOVED],
-        (false, false) if !steps.asked_to_move() => &[KEPT, MOVED],
-        _ => return,
-    };
     let streams = document.media.iter_mut().flat_map(|media| &mut media.streams);
-    for stream in streams.filter(|stream| unowed.contains(&&*stream.start.step)) {
+    for stream in streams.filter(|stream| steps.is_unowed(&stream.start.step)) {
         let expect = Some(Expect { heard: Hears::Any, on: None });
         stream.play.get_or_insert_default().expect = expect;
     }
+}
+
+/// The streams of `document` that are the talks of its caller, then of its
+/// callee, in the order they come: those it times from the answer, on the
+/// party's own socket.
+fn talks(document: &PivotV3) -> [Vec<usize>; 2] {
+    let streams = document.media.iter().flat_map(|media| &media.streams).enumerate();
+    let talks = streams.filter(|(_, stream)| {
+        let own = stream.play.as_ref().is_none_or(|play| play.socket.is_none());
+        own && stream.start.step == ANSWERED
+    });
+    let talks: Vec<_> = talks.collect();
+    [CALLER, CALLEE].map(|leg| {
+        talks.iter().filter(|(_, stream)| stream.leg == leg).map(|(index, _)| *index).collect()
+    })
 }
 
 /// Whether what `document` states from `step` on was said.

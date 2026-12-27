@@ -236,12 +236,14 @@ async fn a_move_is_the_last_act_of_its_party_and_its_refusal_is_drawn() {
     let to = "192.0.2.2:40004".parse().unwrap();
     let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
     let config = config.with(callfuzz::Dim::Move, 100);
+    let config = FuzzConfig { change_gap: "1200".parse().unwrap(), ..config };
     let (mut refused, mut still) = (0, 0);
     for n in 0..200 {
         let config = FuzzConfig { call_seed: Some(n), ..config };
         let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
         let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "moves");
-        env.media = crate::audio::MOVED_ROLES.map(|role| (role, to)).to_vec();
+        env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
+        env.media.extend(crate::audio::MOVED_ROLES.map(|role| (role, to)));
         let call = cells.build(&env).expect("the call builds");
         let drawn = callfuzz::drawn().lock().unwrap().remove("moves").expect("the draw is kept");
         let is_move = |step: &GoalStep| matches!(step, GoalStep::Reoffer { change: SessionChange::Move(at), .. } if *at == to);
@@ -264,6 +266,43 @@ async fn a_move_is_the_last_act_of_its_party_and_its_refusal_is_drawn() {
         still += usize::from(!drawn_move);
     }
     assert!(refused > 10 && still > 10, "{refused} refused, {still} without a move");
+    h.finish().await;
+}
+
+/// Where the gap is short most moves open a row: its party goes to and fro
+/// between its two ports, no re-offer of its own refused.
+#[tokio::test(start_paused = true)]
+async fn a_short_gap_puts_moves_in_a_row() {
+    let h = Harness::new("cells-rows");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let (own, to) = (MEDIA.parse().unwrap(), "192.0.2.2:40004".parse().unwrap());
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    let config = config.with(callfuzz::Dim::Move, 100).with(callfuzz::Dim::Answers, 100);
+    let mut rows = std::collections::BTreeMap::new();
+    for n in 0..200 {
+        let config = FuzzConfig { call_seed: Some(n), ..config };
+        let filter = Filter::parse("xfer=none,then=bye,end=caller-bye").unwrap();
+        let cells = Cells::new(&filter, config, true).unwrap();
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "rows");
+        env.media = [CALLER, CALLEE].map(|role| (role, own)).to_vec();
+        env.media.extend(crate::audio::MOVED_ROLES.map(|role| (role, to)));
+        let call = cells.build(&env).expect("the call builds");
+        let moved = |goal: &Goal| match goal.step {
+            GoalStep::Reoffer { change: SessionChange::Move(at), .. } => Some(at),
+            _ => None,
+        };
+        let goals = call.actors.iter().flat_map(|actor| &actor.goals);
+        let moves: Vec<_> = goals.clone().filter_map(moved).collect();
+        let reoffers = goals.filter(|goal| matches!(goal.step, GoalStep::Reoffer { .. })).count();
+        assert_eq!(moves, [to, own].into_iter().cycle().take(moves.len()).collect::<Vec<_>>());
+        if reoffers > 2 {
+            let refuses = |a: &ActorSpec| a.answers.reinvite.refuse.or(a.answers.update.refuse);
+            assert!(call.actors.iter().all(|actor| refuses(actor).is_none()), "call {n}");
+        }
+        *rows.entry(reoffers).or_insert(0) += 1;
+    }
+    assert!((3..=5).all(|reoffers| rows.contains_key(&reoffers)), "{rows:?}");
     h.finish().await;
 }
 

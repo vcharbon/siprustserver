@@ -15,7 +15,7 @@ use super::verdict::{Run, Verdict};
 use super::writer::{Commands, Keep, Output};
 use crate::carried;
 use crate::draws::{read_draws, DRAWS};
-use crate::heard::{Line, AUDIO, MEDIA};
+use crate::heard::{Cost, Line, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
 
 /// The run's outcome records, the name loadgen gives them under its
@@ -37,14 +37,16 @@ const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir
 /// of each failing call from [`MESSAGE_LOG`]. A drawn bound on a call's final
 /// is held to with no allowance for the copies the run lost or held. An error
 /// names the file, and the line, it could not read.
-pub fn judge(dir: &Path) -> Result<Verdict, String> {
+/// A finding of a seeded call is replayed by `replay`, where a run states it:
+/// `{seed}` stands for the seed.
+pub fn judge(dir: &Path, replay: Option<&str>) -> Result<Verdict, String> {
     let records: Vec<Value> = lines(&text(dir, RECORDS)?, RECORDS)?;
     let draws = match dir.join(DRAWS) {
         path if path.exists() => Some(read_draws(&path)?),
         _ => None,
     };
     let joined = join(&records, draws.as_ref().unwrap_or(&BTreeMap::new()), FaultCosts::default());
-    let commands = Commands { ladder: Some(LADDER.into()), replay: None };
+    let commands = Commands { ladder: Some(LADDER.into()), replay: replay.map(str::to_owned) };
     let mut out = Output::new(dir, run_of(dir, &joined)?, commands, Keep::Failing);
     out.judged(Section::BlackBox, OUTCOME, records.len() as u64);
     for line in &joined.failed {
@@ -133,3 +135,14 @@ fn text(dir: &Path, name: &str) -> Result<String, String> {
 #[cfg(test)]
 #[path = "judge_tests.rs"]
 mod tests;
+
+/// What the changes of the calls of the run under `dir` cost the parties that
+/// heard them, a line per kind; none where its calls carry no audio.
+pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
+    if !dir.join(AUDIO).exists() {
+        return Ok(Vec::new());
+    }
+    let heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
+    let costs = Cost::of(heard.iter().flat_map(|call| &call.changes));
+    Ok(costs.iter().map(|(kind, cost)| format!("change {kind}: {cost}")).collect())
+}

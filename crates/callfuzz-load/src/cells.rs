@@ -147,7 +147,9 @@ impl ActorScenario for Cells {
     }
 
     /// The next call: its cell's plan under every dimension of the
-    /// draw. A plan whose parties may refuse a renegotiation says so. Nothing is
+    /// draw. A plan whose parties may refuse a renegotiation says so,
+    /// but for one whose party changes the session several times in a row, each of
+    /// them owed its audio. Nothing is
     /// drawn on the audio of a call whose environment gives no media address.
     /// A party given one states it, and the BYE waits until what was drawn on
     /// the call's audio came to pass. A REFER, then a move of it where the
@@ -164,20 +166,22 @@ impl ActorScenario for Cells {
         let mut lasts_ms = audio.as_ref().map(Drawn::lasts_ms);
         let moves = audio.as_ref().and_then(|audio| {
             let moves = audio.moves?;
-            Some((moves, env.media_at(moves.roles()[1])?))
+            let [own, to] = moves.roles().map(|role| env.media_at(role));
+            Some((moves, [own?, to?]))
         });
+        let signals_every = audio.as_ref().map(Drawn::signals_every);
+        let reinvite_gap = signals_every.unwrap_or(env.reinvite_gap);
+        let env = &CallEnv { reinvite_gap, ..env.clone() };
         if let Some(party) = audio.as_ref().and_then(|audio| audio.refers) {
             plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
         }
         if let Some((moves, to)) = moves {
             let past_it = audio.as_ref().and_then(Drawn::lasts_past_its_move_ms);
             let after = std::mem::replace(&mut lasts_ms, past_it).unwrap_or(0);
-            plan.stages.push(moves.stage(to, Duration::from_millis(after)));
+            plan.stages.extend(moves.stages(to, Duration::from_millis(after), reinvite_gap));
         }
-        let signals_every = audio.as_ref().map(Drawn::signals_every);
-        let env =
-            &CallEnv { reinvite_gap: signals_every.unwrap_or(env.reinvite_gap), ..env.clone() };
-        let refuse = plan.refusable();
+        let in_a_row = moves.is_some_and(|(moves, _)| moves.opens_a_row());
+        let refuse = plan.refusable() && !in_a_row;
         let config = FuzzConfig { call_seed: Some(seed), refuse, ..self.config };
         let policy = Policy {
             cancel_endings: Some(Branch::CANCEL_RACES),

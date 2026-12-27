@@ -72,6 +72,11 @@ pub struct FuzzFlags {
     /// one before it to complete, and its gap runs from there.
     #[arg(long, default_value_t = Gap::DEFAULT)]
     pub change_gap_ms: Gap,
+    /// A call fails where, after a change of it, the audio its listener missed
+    /// before the first it heard is more than this, in milliseconds; where
+    /// none is stated only a listener's quality fails it.
+    #[arg(long)]
+    pub hold_within_ms: Option<u64>,
     /// What a party heard is judged by: `packets` where the element relays
     /// RTP as it is, `audio` where it writes its own.
     #[arg(long, default_value = "packets", value_parser = judged_by)]
@@ -160,7 +165,7 @@ impl Product for Fuzzed {
         let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
         let network = Arc::new(RealSignalingNetwork::new());
         let talking = Talking::new(self.cells(flags)?, flags.fuzz_audio_by, network, dir)?;
-        Ok(Some(Arc::new(talking)))
+        Ok(Some(Arc::new(talking.holding_within(flags.hold_within_ms))))
     }
 }
 

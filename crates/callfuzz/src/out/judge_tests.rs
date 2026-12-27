@@ -82,7 +82,7 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
     let meta = json!({"target": SUT, "startedMs": 1000, "finishedMs": 3500});
     put(&dir, LOAD_RESULT, &[json!({"meta": meta})]);
 
-    let verdict = judge(&dir).unwrap();
+    let verdict = judge(&dir, None).unwrap();
     assert_eq!((verdict.verdict.as_str(), verdict.failed), ("FINDINGS", 1));
     let run = &verdict.run;
     assert_eq!((run.lane.as_str(), run.asked, run.placed), ("loadgen", 2, 2));
@@ -112,7 +112,7 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
     put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2"), refused("c3")].concat());
     draws(&dir, &[(1, "c1"), (2, "c2"), (3, "c3")]);
 
-    let verdict = judge(&dir).unwrap();
+    let verdict = judge(&dir, None).unwrap();
     assert_eq!((verdict.run.asked, verdict.run.placed, verdict.failed), (3, 2, 2));
     let files = RunFiles::load(&dir).unwrap();
     let found: Vec<(&str, &str)> = files
@@ -150,7 +150,7 @@ fn a_call_whose_audio_was_lost_fails() {
     };
     put(&dir, AUDIO, &[heard("c1", vec![]), heard("c2", vec![lost])]);
 
-    assert_eq!(judge(&dir).unwrap().failed, 1);
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
     let files = RunFiles::load(&dir).unwrap();
     let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
     assert_eq!((found.check.as_str(), found.clause.as_str()), (MEDIA, "media-lost"));
@@ -160,7 +160,7 @@ fn a_call_whose_audio_was_lost_fails() {
     assert_eq!(files.messages_of("c2").len(), 3);
 
     put(&dir, AUDIO, &[heard("c9", vec![])]);
-    assert!(judge(&dir).unwrap_err().contains("no record of call c9"));
+    assert!(judge(&dir, None).unwrap_err().contains("no record of call c9"));
 }
 
 /// A call whose parties heard each other fails on the record that miscounts
@@ -184,7 +184,7 @@ fn a_call_the_system_misrecorded_fails() {
         json!({"incarnation": incarnation, "end": "released", "caller": side, "callee": side})
     };
     put(&dir, crate::carried::RECORDS, &[counted("c1", 100), counted("c2", 200)]);
-    assert_eq!(judge(&dir).unwrap().failed, 1);
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
     let files = RunFiles::load(&dir).unwrap();
     let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
     assert_eq!(
@@ -198,6 +198,6 @@ fn a_call_the_system_misrecorded_fails() {
 fn a_run_without_its_message_log_is_refused() {
     let dir = scratch("unlogged");
     put(&dir, RECORDS, &[record("c1", "status_486")]);
-    let e = judge(&dir).unwrap_err();
+    let e = judge(&dir, None).unwrap_err();
     assert!(e.contains(MESSAGE_LOG), "{e}");
 }

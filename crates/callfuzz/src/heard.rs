@@ -28,7 +28,7 @@ pub struct Change {
     pub kind: String,
     /// The leg that hears.
     pub to: String,
-    /// The recording's instant the change held from: for a signalled one, when
+    /// How long after the answer the change held from: for a signalled one, when
     /// its offerer was delivered the 2xx.
     pub at_ms: u64,
     pub owed_ms: u64,
@@ -53,6 +53,46 @@ impl std::fmt::Display for Change {
         let Self { kind, to, at_ms, owed_ms, interrupted_ms, never_heard, .. } = self;
         let back = if *never_heard { "none of it heard" } else { "missed before the first heard" };
         write!(f, "{kind} toward {to} at {at_ms} ms: {interrupted_ms} of {owed_ms} ms {back}")
+    }
+}
+
+/// What the changes of one kind cost the parties that heard them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cost {
+    /// What was missed of each before the first heard, the least first.
+    interrupted_ms: Vec<u64>,
+    never_heard: usize,
+}
+
+impl Cost {
+    /// What `changes` cost, by kind.
+    pub fn of<'c>(changes: impl IntoIterator<Item = &'c Change>) -> BTreeMap<String, Self> {
+        let mut costs: BTreeMap<String, Self> = BTreeMap::new();
+        for change in changes {
+            let cost = costs.entry(change.kind.clone()).or_default();
+            cost.interrupted_ms.push(change.interrupted_ms);
+            cost.never_heard += usize::from(change.never_heard);
+        }
+        costs.values_mut().for_each(|cost| cost.interrupted_ms.sort_unstable());
+        costs
+    }
+
+    /// The least that `percent` of the changes do not exceed.
+    fn percentile(&self, percent: usize) -> u64 {
+        let nth = (self.interrupted_ms.len() * percent).div_ceil(100);
+        self.interrupted_ms.get(nth.saturating_sub(1)).copied().unwrap_or(0)
+    }
+}
+
+impl std::fmt::Display for Cost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (count, never_heard) = (self.interrupted_ms.len(), self.never_heard);
+        let [median, p99, worst] = [50, 99, 100].map(|percent| self.percentile(percent));
+        write!(
+            f,
+            "{count} heard after median {median} ms, p99 {p99} ms, worst {worst} ms; \
+             {never_heard} never heard"
+        )
     }
 }
 
@@ -87,4 +127,34 @@ pub struct Line {
     /// Its findings of the check [`MEDIA`], one per clause; the call's own
     /// facts are its record's.
     pub findings: Vec<Finding>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cost_is_the_spread_of_what_its_kinds_changes_missed() {
+        let change = |kind: &str, interrupted_ms| Change {
+            kind: kind.into(),
+            to: "bob".into(),
+            at_ms: 0,
+            owed_ms: 400,
+            interrupted_ms,
+            missed_ms: interrupted_ms,
+            never_heard: interrupted_ms == 400,
+        };
+        let mut changes: Vec<Change> = (0..199).map(|_| change("move", 20)).collect();
+        changes.extend([change("move", 400), change("hold", 0)]);
+        changes.swap(3, 199);
+        let costs = Cost::of(&changes);
+        let said: Vec<_> = costs.iter().map(|(kind, cost)| format!("{kind}={cost}")).collect();
+        assert_eq!(
+            said,
+            [
+                "hold=1 heard after median 0 ms, p99 0 ms, worst 0 ms; 0 never heard",
+                "move=200 heard after median 20 ms, p99 20 ms, worst 400 ms; 1 never heard",
+            ]
+        );
+    }
 }

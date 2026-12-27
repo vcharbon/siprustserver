@@ -92,7 +92,8 @@ async fn a_relay_that_takes_a_source_300_ms_late_fails_a_run_that_allows_200() {
     let changes = toward(&heard, "source", CALLEE);
     let new = changes.iter().filter(|change| change.interrupted_ms == 300).count();
     assert!(new > 0 && changes.iter().all(|c| [0, 300].contains(&c.interrupted_ms)), "{changes:?}");
-    assert_eq!(clauses(&heard.held_within(Some(200))), [SLOW_CHANGE]);
+    assert!(!clauses(&heard).contains(&SLOW_CHANGE));
+    assert!(clauses(&heard.held_within(Some(200))).contains(&SLOW_CHANGE));
 }
 
 /// A relay that takes each change at once misses no more than what crosses it.
