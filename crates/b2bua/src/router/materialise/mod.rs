@@ -32,8 +32,9 @@
 //!    (`undecided::owe_unrecorded_admit`); then `forget_keepalive_probes`
 //!    (again at a parked call's arming) and `sanitize_restored_timers` bound
 //!    the keepalive, and
-//!    `ring_deadline::arm_unrung_after_restore` arms the ring deadline of an
-//!    unanswered leg with no ring on record from its INVITE;
+//!    `ring_deadline::arm_unrung_after_restore` arms, from its INVITE, the ring
+//!    deadline of an unanswered leg that opened a dialog with no ring on
+//!    record: step 8 does not send its INVITE again;
 //! 5. the residency insert through the store; a parking reclaim stops here,
 //!    the call parked unarmed until [`arm`] runs the rest;
 //! 6. `timers.restore`;
@@ -263,7 +264,7 @@ pub(super) async fn materialise_after(
         ctx.config.keepalive_interval_sec.saturating_mul(1000),
         None,
     );
-    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call);
+    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call, seeds::drew_provisional);
     // A copy acting on a call another node created mints its legs from a
     // space of its own; the creating node, reclaiming it, from the call's.
     call.leg_space = match origin {

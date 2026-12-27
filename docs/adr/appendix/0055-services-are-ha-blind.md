@@ -781,9 +781,11 @@ the re-anchor deadband of each other.
 
 ### 10. The seam carries no HA value
 
-- A leg's ring state is `Silent` or `Rang`. A restore that finds no 18x on
-  record keeps the core's ring deadline running from the INVITE, inside the
-  core; services read the leg as not having rung.
+- A leg's ring state is `Silent` or `Rang`. A restore that finds no
+  provisional on record sends the leg's INVITE again, and the 18x it draws
+  starts the core's ring deadline. A leg whose INVITE is not sent again, its
+  dialog opened by a provisional other than an 18x, runs that deadline from
+  the INVITE, inside the core; services read it as not having rung.
 - A timer declares its scope (ADR-0042), and a scope "the call's setup", over
   while any leg holds a confirmed dialog and once the call is terminating,
   joins `Call`, `Attempt`, `Leg` and `Obligation`

@@ -1,16 +1,15 @@
 //! **A routed call whose node dies while the callee is silent.** The caller
 //! heard the node's 100 Trying through the stateless front proxy (RFC 3261
 //! §16.11) and runs no Timer B (§17.1.1.2); the callee sends nothing more — no
-//! answer, a 100 alone, or a 180 and then nothing. The call's no-answer deadline
-//! lives in its replica — armed at the callee's 180, or, the record holding
-//! none, presumed from its INVITE by the copy that takes it over — so when the
-//! node's departure is announced its backup takes the call over at once and
-//! ends it at that deadline, as the node would have: the caller gets its 480,
-//! the callee its CANCEL (held while its INVITE drew no provisional, §9.1, the
-//! INVITE re-sent so the callee resends its latest one, §17.2.1). A callee
-//! silent to that copy too is given up on at the first-response deadline. An
-//! established call of the same node, with nothing in flight, is not taken
-//! over: it stays reactive (ADR-0014 §1).
+//! answer, or a 180 and then nothing. The call's no-answer deadline, armed at
+//! the callee's 180, lives in its replica, so when the node's departure is
+//! announced its backup takes the call over at once and ends it at that
+//! deadline, as the node would have: the caller gets its 480, the callee its
+//! CANCEL. A callee who sent nothing is sent the INVITE again (§17.1.1.2) and,
+//! silent to that copy too, given up on at the first-response deadline, the
+//! CANCEL held (§9.1). An established call of the same node, with nothing in
+//! flight, is not taken over: it stays reactive (ADR-0014 §1). A callee who
+//! sent a 100 alone: `unrung_callee_after_a_loss.rs`.
 //!
 //! Beyond the failover sweep: ringing calls ended at their replicated deadline after a departure.
 
@@ -61,8 +60,6 @@ pub(crate) fn ring_deadline_decision(no_answer: Duration) -> Arc<dyn CallDecisio
 pub(crate) enum Callee {
     /// Nothing at all.
     Silent,
-    /// A 100 Trying, then nothing.
-    TryingOnly,
     /// A 180 Ringing, then nothing.
     Ringing,
 }
@@ -81,8 +78,6 @@ pub(crate) struct Placed {
     pub(crate) ringing: ClientInvite,
     pub(crate) at_bob: ServerTxn,
     pub(crate) ringing_ref: String,
-    /// The route's ring deadline.
-    pub(crate) no_answer: Duration,
 }
 
 pub(crate) async fn place(name: &str, callee: Callee) -> Placed {
@@ -113,7 +108,7 @@ async fn place_offering(
     let bob = fh.agent("bob", BOB).await;
     let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, ring_deadline_decision(no_answer)).await;
     let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
-    place_on(cluster, callee, no_answer, offer).await
+    place_on(cluster, callee, offer).await
 }
 
 /// A cluster up, the calls not placed yet.
@@ -127,12 +122,7 @@ pub(crate) struct Cluster {
 }
 
 /// The established call and the ringing call of [`place`], on `cluster`.
-pub(crate) async fn place_on(
-    cluster: Cluster,
-    callee: Callee,
-    no_answer: Duration,
-    offer: Option<&str>,
-) -> Placed {
+pub(crate) async fn place_on(cluster: Cluster, callee: Callee, offer: Option<&str>) -> Placed {
     let Cluster { fh, alice, bob, proxy, w_b1, w_b2 } = cluster;
     let quiet_cid = call_id_placed_on("b1", "quiet");
     let mut call = alice
@@ -159,7 +149,6 @@ pub(crate) async fn place_on(
     let mut at_bob = bob.receive("INVITE").await;
     match callee {
         Callee::Silent => {}
-        Callee::TryingOnly => at_bob.respond(100, "Trying").await,
         Callee::Ringing => {
             at_bob.respond(180, "Ringing").await;
             ringing.expect(180).await;
@@ -171,35 +160,15 @@ pub(crate) async fn place_on(
     assert_eq!(refs.len(), 2, "both calls replicated to b2");
     refs.sort_by_key(|r| !r.contains("ringing"));
     let (ringing_ref, quiet_ref) = (refs[0].clone(), refs[1].clone());
-    Placed {
-        fh,
-        alice,
-        bob,
-        proxy,
-        w_b1,
-        w_b2,
-        quiet,
-        quiet_ref,
-        ringing,
-        at_bob,
-        ringing_ref,
-        no_answer,
-    }
+    Placed { fh, alice, bob, proxy, w_b1, w_b2, quiet, quiet_ref, ringing, at_bob, ringing_ref }
 }
 
-/// The ring deadline of `b2`'s replica of the ringing call: the one it carries, or,
-/// its callee not having rung, the one a takeover presumes from its INVITE.
+/// The ring deadline `b2`'s replica of the ringing call carries.
 pub(crate) async fn replicated_deadline(p: &Placed) -> i64 {
     let body = p.w_b2.get(PartitionRole::Backup, "b1", &p.ringing_ref).await.expect("the replica");
     let call = envelope::decode(&MsgpackCodec::new(), &body).expect("the replica decodes").call;
-    let presumed = || {
-        let invite = call.b_legs[0].outbound_invite().expect("the callee was dialled");
-        invite.sent_at_ms + p.no_answer.as_millis() as i64
-    };
-    call.timers
-        .iter()
-        .find(|t| *t.timer_type() == TimerType::NoAnswer)
-        .map_or_else(presumed, |t| t.fire_at)
+    let armed = call.timers.iter().find(|t| *t.timer_type() == TimerType::NoAnswer);
+    armed.expect("the callee rang").fire_at
 }
 
 /// The INVITE the backup re-sends once the CANCEL it holds waits on it (§9.1):
@@ -209,10 +178,17 @@ async fn resent_invite(p: &Placed) {
     assert_eq!(resent.request().top_via().branch(), p.at_bob.request().top_via().branch());
 }
 
-/// The departure of `b1` announced: `b2` takes the ringing call over, and the
-/// established one stays where it is. Returns the ring deadline.
+/// [`taken_over_at_the_departure`], of a callee who rang. Returns the ring
+/// deadline.
 pub(crate) async fn depart(p: &mut Placed) -> i64 {
     let deadline = replicated_deadline(p).await;
+    taken_over_at_the_departure(p).await;
+    deadline
+}
+
+/// The departure of `b1` announced: `b2` takes the ringing call over, and the
+/// established one stays where it is.
+pub(crate) async fn taken_over_at_the_departure(p: &mut Placed) {
     let before = kill_announced(&mut p.fh, &mut p.w_b1, &p.w_b2, "b1", &p.proxy).await;
     assert_eq!(
         p.w_b2.metrics().repl_takeover_hydrated_total(),
@@ -221,7 +197,6 @@ pub(crate) async fn depart(p: &mut Placed) -> i64 {
     );
     assert!(p.w_b2.serves(&p.ringing_ref), "the ringing call is served by the backup");
     assert!(!p.w_b2.serves(&p.quiet_ref), "the established call is not taken over");
-    deadline
 }
 
 /// Run the clock to just before `deadline`, asserting the caller has no final.
@@ -302,37 +277,11 @@ async fn a_call_ringing_at_its_nodes_departure_ends_at_its_replicated_deadline()
     finish(p).await;
 }
 
-/// A 100 is hop-by-hop and leaves no dialog in the record (§16.7), so the
-/// backup holds the callee's INVITE as one that drew no provisional: the
-/// CANCEL waits for the callee's next provisional (§9.1). The 100 the callee's
-/// transaction repeats to the backup's resend (§17.2.1) fails over to the
-/// backup on the cookie of the proxy's Via, and the CANCEL goes out on it.
-#[tokio::test(start_paused = true)]
-async fn a_call_whose_callee_sent_a_100_alone_ends_at_its_replicated_deadline() {
-    let mut p = place("trying-callee-departure", Callee::TryingOnly).await;
-    let deadline = depart(&mut p).await;
-    p.at_bob.respond(100, "Trying").await;
-    ring_until(&p, deadline).await;
-    p.fh.advance(Duration::from_millis(600)).await;
-    final_at(&mut p, deadline).await;
-    // bob's transaction repeats its 100 to the re-sent INVITE (§17.2.1).
-    p.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
-    let invites: Vec<_> =
-        p.bob.wire_view().into_iter().filter(|e| e.start_line().starts_with("INVITE ")).collect();
-    let resent = invites.last().expect("the re-sent INVITE reached bob");
-    assert!(invites.len() >= 2, "the INVITE and its re-send");
-    assert_eq!(resent.seen_by(), scenario_harness::absorption::SeenBy::WireOnly);
-    p.at_bob.respond(487, "Request Terminated").await;
-    p.bob.receive("ACK").await;
-    finish(p).await;
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_call_whose_callee_is_silent_ends_at_the_backups_first_response_deadline() {
     let mut p = place("silent-callee-departure", Callee::Silent).await;
-    let rings_until = depart(&mut p).await;
+    taken_over_at_the_departure(&mut p).await;
     let deadline = p.fh.now_ms() - KILL_SETTLE.as_millis() as i64 + FIRST_RESPONSE_MS;
-    assert!(deadline < rings_until, "a silent hop is given up on before a ringing one");
     ring_until(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     final_at(&mut p, deadline).await;

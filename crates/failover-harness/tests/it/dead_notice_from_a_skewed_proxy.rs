@@ -44,7 +44,7 @@ async fn a_dead_notice_from_a_proxy_whose_clock_is_40_s_off_sweeps_the_ringing_c
     let bob = fh.agent("bob", "127.0.0.1:5070").await;
     let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, ring_deadline_decision(NO_ANSWER)).await;
     let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
-    let mut p: Placed = place_on(cluster, Callee::Ringing, NO_ANSWER, Some(OFFER)).await;
+    let mut p: Placed = place_on(cluster, Callee::Ringing, Some(OFFER)).await;
     let deadline = replicated_deadline(&p).await - SKEW_MS;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
 

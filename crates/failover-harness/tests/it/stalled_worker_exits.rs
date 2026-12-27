@@ -100,7 +100,7 @@ pub(crate) async fn place_probed_deciding(
     assert_eq!(proxy.health("b1"), Some(WorkerHealth::Alive));
     assert_eq!(proxy.health("b2"), Some(WorkerHealth::Alive));
     let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
-    place_on(cluster, Callee::Ringing, LONG_RING, Some(OFFER)).await
+    place_on(cluster, Callee::Ringing, Some(OFFER)).await
 }
 
 /// `b1`'s router stops. Returns the stall's first instant.

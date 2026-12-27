@@ -34,7 +34,8 @@ use scenario_harness::ServerTxn;
 use crate::departure_support::bring_up_deciding;
 use crate::event_ahead_of_the_meeting::{ends, passes, restarts, RING, WRITTEN};
 use crate::ringing_call_taken_over_on_departure::{
-    depart, place_on, place_ringing_for, Callee, Cluster, Placed, ANSWER, OFFER,
+    place_on, place_ringing_for, taken_over_at_the_departure, Callee, Cluster, Placed, ANSWER,
+    OFFER,
 };
 
 /// The callee's message reaches the primary ahead of the backup's ending, and
@@ -52,7 +53,7 @@ async fn returned(name: &str) -> Placed {
 }
 
 async fn returned_from(mut p: Placed) -> Placed {
-    depart(&mut p).await;
+    taken_over_at_the_departure(&mut p).await;
     restarts(&mut p).await;
     passes(WRITTEN).await;
     p
@@ -214,7 +215,7 @@ async fn an_ending_the_primary_diverged_from_dials_no_next_route() {
         .build();
     let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, std::sync::Arc::new(engine)).await;
     let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
-    let mut p = returned_from(place_on(cluster, Callee::Ringing, RING, Some(OFFER)).await).await;
+    let mut p = returned_from(place_on(cluster, Callee::Ringing, Some(OFFER)).await).await;
     far_callee(&mut p, Duration::from_millis(10));
     p.at_bob.respond(183, "Session Progress").with_sdp(ANSWER).await;
     gives_up(&mut p).await;

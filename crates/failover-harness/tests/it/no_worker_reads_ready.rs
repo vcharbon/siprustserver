@@ -78,7 +78,7 @@ async fn cluster(name: &str) -> Cluster {
 
 /// One established and one ringing call on `b1`, both replicated to `b2`.
 async fn placed(name: &str) -> Placed {
-    place_on(cluster(name).await, Callee::Ringing, LONG_RING, Some(OFFER)).await
+    place_on(cluster(name).await, Callee::Ringing, Some(OFFER)).await
 }
 
 /// In which order the orchestrator flips the endpoints, and how far apart.
