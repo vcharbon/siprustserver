@@ -49,6 +49,10 @@ pub(super) enum Misdeed {
     TakesASourceLate,
     /// It drops what each party says first after a digit.
     TakesTheVoiceLate,
+    /// It takes nothing, for as long as it does this.
+    Deaf,
+    /// It keeps what it takes, for as long as it does this, then sends it on.
+    Queues,
 }
 
 /// A call through the stand-in relay, its parties alone recorded, as those of
@@ -68,6 +72,8 @@ pub(super) struct Call {
     /// How many packets of voice each party sent since its last digit.
     voiced: [Option<usize>; 2],
     signalled: Reading<usize>,
+    /// What it keeps, with the party that sent it.
+    kept: Vec<(usize, UdpPacket)>,
 }
 
 impl Call {
@@ -93,8 +99,21 @@ impl Call {
         }
         let (misdeed, left, signalled) = (Misdeed::None, 0, Reading::new());
         let (own, took) = (system(nth), BTreeMap::new());
-        let voiced = [None; 2];
-        Self { clock, binder, audio, ports, own, parties, misdeed, left, took, voiced, signalled }
+        let (voiced, kept) = ([None; 2], Vec::new());
+        Self {
+            clock,
+            binder,
+            audio,
+            ports,
+            own,
+            parties,
+            misdeed,
+            left,
+            took,
+            voiced,
+            signalled,
+            kept,
+        }
     }
 
     async fn doing(misdeed: Misdeed, packets: usize) -> Self {
@@ -165,9 +184,23 @@ impl Call {
             advance_settled(Duration::from_millis(10)).await;
             for nth in 0..2 {
                 while let Some(packet) = self.ports[nth].try_recv() {
-                    self.relays(nth, &packet).await;
+                    match self.misdeed {
+                        Misdeed::Deaf => {}
+                        Misdeed::Queues => self.kept.push((nth, packet)),
+                        _ => self.relays(nth, &packet).await,
+                    }
                 }
             }
+        }
+    }
+
+    /// The relay does `misdeed` for `ms`, then relays, first what it kept.
+    pub(super) async fn does_for(&mut self, misdeed: Misdeed, ms: u64) {
+        self.misdeed = misdeed;
+        self.goes_on_for(ms).await;
+        self.misdeed = Misdeed::None;
+        for (nth, packet) in std::mem::take(&mut self.kept) {
+            self.relays(nth, &packet).await;
         }
     }
 
@@ -187,9 +220,25 @@ impl Call {
         (nth, cseq): (usize, u32),
         (at, direction, answers): (SocketAddr, &str, &str),
     ) {
+        self.asks((nth, cseq), (at, direction, direction));
+        self.accepts((nth, cseq), answers);
+    }
+
+    /// The party `nth` re-offers its session as `direction` at `at`, by the
+    /// re-INVITE `cseq`, which its peer is told as `told`.
+    pub(super) fn asks(
+        &mut self,
+        (nth, cseq): (usize, u32),
+        (at, direction, told): (SocketAddr, &str, &str),
+    ) {
         let (far, own) = (1 - nth, self.own);
         self.signals(nth, true, &reinvite(cseq, Some(&sdp(at, direction))));
-        self.signals(far, false, &reinvite(cseq, Some(&sdp(own[far], direction))));
+        self.signals(far, false, &reinvite(cseq, Some(&sdp(own[far], told))));
+    }
+
+    /// The peer of the party `nth` accepts its re-INVITE `cseq` as `answers`.
+    pub(super) fn accepts(&mut self, (nth, cseq): (usize, u32), answers: &str) {
+        let (far, own) = (1 - nth, self.own);
         self.signals(far, true, &drawing(200, cseq, Some(&sdp(self.parties[far], answers))));
         self.signals(nth, false, &drawing(200, cseq, Some(&sdp(own[nth], answers))));
     }

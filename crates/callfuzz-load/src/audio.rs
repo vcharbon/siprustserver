@@ -485,5 +485,9 @@ mod system_tests;
 mod changes_tests;
 
 #[cfg(test)]
+#[path = "audio/held_tests.rs"]
+mod held_tests;
+
+#[cfg(test)]
 #[path = "audio/seeded_tests.rs"]
 mod seeded_tests;
