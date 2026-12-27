@@ -70,6 +70,7 @@ fn client_seed(branch: &str, call_id: &str) -> TxnSeed {
         cancel: None,
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     }
 }
 
@@ -83,6 +84,7 @@ fn unanswered_client_seed(branch: &str, call_id: &str) -> TxnSeed {
         cancel: None,
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     }
 }
 
@@ -609,6 +611,7 @@ async fn a_seeded_cancel_with_no_provisional_on_record_waits_for_one() {
         cancel: Some(Box::new(seed_cancel(branch, call_id))),
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     };
     stack.txn.seed(CALL_REF, vec![seed]).await.unwrap();
     elapse_ms(5_000).await;
@@ -636,6 +639,7 @@ async fn a_seed_with_a_provisional_and_a_cancel_sends_the_cancel_alone() {
         cancel: Some(Box::new(seed_cancel(branch, call_id))),
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     };
     stack.txn.seed(CALL_REF, vec![seed]).await.unwrap();
     elapse_ms(20).await;
@@ -671,6 +675,7 @@ async fn a_seed_with_no_provisional_re_sends_its_invite_until_one() {
         cancel: Some(Box::new(seed_cancel(carried, "seed-carried"))),
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     };
     let seeds = vec![
         seed,
@@ -732,6 +737,7 @@ async fn a_seeds_ack_ahead_leaves_before_its_re_sent_invite() {
         cancel: None,
         ack_ahead: Some((ack(call_id), addr(PEER))),
         bound_ms: None,
+        invite_left_ms: None,
     };
     let seeds =
         vec![seed("z9hG4bK-ahead", "ack-ahead", false), seed("z9hG4bK-rang", "ack-rang", true)];

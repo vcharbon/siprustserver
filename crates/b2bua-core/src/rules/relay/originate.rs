@@ -497,6 +497,7 @@ pub fn build_b_leg_on(
 
     let dialled = call::RequestRecord {
         relayed_by: marks.owners.this.clone(),
+        deadline_ms: Some(config.invite_bound_ends_at(now_ms)),
         ..call::RequestRecord::dialled(
             i64::from(invite.cseq().seq()),
             Some(call::SentRequest {

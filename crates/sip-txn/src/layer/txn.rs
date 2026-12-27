@@ -311,6 +311,7 @@ impl Transaction {
             ladder: None,
             timeout_kind: TxnTimeoutKind::Response,
             dead_hop_reported: false,
+            invite_left: None,
             past_trying: false,
             dialogs: Vec::new(),
             reliable_offers: Vec::new(),
@@ -505,6 +506,10 @@ pub(super) struct Transaction {
     /// INVITE's hop is dead (ADR-0044): no later timeout of the transaction is
     /// reported again.
     pub(super) dead_hop_reported: bool,
+    /// On a seeded INVITE client txn: what was left at
+    /// [`created_at`](Self::created_at) of the INVITE bound its first copy
+    /// started, in ms. `None` on one whose whole bound runs from there.
+    pub(super) invite_left: Option<u64>,
     /// On an INVITE client txn: a provisional above 100 answered it, so the
     /// TU holds a response and is never told the hop is alive.
     pub(super) past_trying: bool,

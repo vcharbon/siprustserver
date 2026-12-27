@@ -14,6 +14,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_retransmit::{Class, Ladder, Schedule};
 
 use super::budget_gate::Direction;
+use super::client_give_up::left_past_a_repeat;
 use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
@@ -36,11 +37,11 @@ impl Owner {
     /// included, where the admit path attributes an initial INVITE to no call,
     /// and an occupant attributed to none that takes a seed's final — so the
     /// self-release count (ADR-0014) holds the copy until the seed clears.
-    /// Every seed's lifetime runs from the seed: an active seed's
-    /// backstop is an active INVITE's, measured from now unless the seed
-    /// states what is left of its first copy's, so a taken-over
-    /// INVITE lives at most one bound longer than it would have on the node
-    /// that sent or admitted it; an Accepted seed is held for Timer L from now.
+    /// A client seed gives up where its first copy would have, as far as the
+    /// seed states what is left; a server INVITE's backstop is an active
+    /// INVITE's from now, so it lives at most one bound longer than it would
+    /// have on the node that admitted it; an Accepted seed is held for Timer L
+    /// from now.
     /// A seed names no home: every seed opens on the first home and sends
     /// from it, and an occupant taking a seed's final sends from its own.
     pub(super) async fn do_seed(
@@ -60,14 +61,18 @@ impl Owner {
                     cancel,
                     ack_ahead,
                     bound_ms,
+                    invite_left_ms,
                 } => {
+                    let provisional =
+                        provisional || bound_ms.is_none() && invite_left_ms == Some(0);
                     let call_id = invite.call_id().as_str().to_string();
                     let cancelled = cancel.as_ref().filter(|_| provisional);
                     let cancelled =
                         cancelled.and_then(|cancel| cancel.top_via().branch().map(str::to_string));
                     let went_in = self.seed_client_invite(
                         call_ref,
-                        (invite, dest, bound_ms),
+                        (invite, dest),
+                        (bound_ms, invite_left_ms),
                         provisional,
                         cancel,
                     );
@@ -343,34 +348,37 @@ impl Owner {
     /// retransmits (§17.1.1.2): the callee's server transaction answers that
     /// copy with its latest provisional (§17.2.1), so the copy learns a
     /// provisional the record lost, PRACKs a reliable one, and releases a
-    /// CANCEL held on it. The bound runs from the seed, for `bound_ms`
-    /// where the seed states what is left of the first copy's Timer B. A
-    /// `Trying` seed that states none runs as an INVITE sent now, a hop silent
-    /// to that copy being a dead one: Timer A, whose first rung is that copy,
-    /// Timer B and the first-response deadline (ADR-0044).
+    /// CANCEL held on it. It gives up at `bound_ms`, what is left of the
+    /// first copy's Timer B, where the seed states it; else at `invite_left_ms`,
+    /// what is left of its INVITE bound, once a provisional is known. A
+    /// `Trying` seed that states no `bound_ms` runs Timer A, whose first rung is
+    /// that copy, and what is left of Timer B and of the first-response
+    /// deadline (ADR-0044), a hop silent to that copy being a dead one.
     /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
     fn seed_client_invite(
         &mut self,
         call_ref: &str,
-        (invite, dest, bound_ms): (SipRequest, SocketAddr, Option<u64>),
+        (invite, dest): (SipRequest, SocketAddr),
+        (bound_ms, invite_left_ms): (Option<u64>, Option<u64>),
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
-        let sent_now = !provisional && bound_ms.is_none();
-        let (full, kind) = if sent_now {
-            self.client_timeout(TxnKind::Invite, &invite)
+        let full = self.invite_initial_timeout_ms;
+        let invite_left = invite_left_ms.map_or(full, |left| left.min(full));
+        let unheard = !provisional && bound_ms.is_none();
+        let (left, kind) = if unheard {
+            self.unheard_give_up(&invite, invite_left)
         } else {
-            (self.invite_initial_timeout_ms, TxnTimeoutKind::Transaction)
+            (bound_ms.map_or(invite_left, |left| left.min(full)), TxnTimeoutKind::Transaction)
         };
-        let ladder = sent_now.then(|| self.invite_ladder(full)).flatten();
-        if sent_now {
-            self.arm_first_response(&branch, &invite, full);
+        let ladder = unheard.then(|| self.invite_ladder(left)).flatten();
+        if unheard {
+            self.arm_first_response(&branch, &invite, left, full - invite_left);
         }
-        let left = ms(bound_ms.map_or(full, |left| left.min(full)));
-        let bound = self.arm(Timer::ClientTimeout(branch.clone()), left);
+        let bound = self.arm(Timer::ClientTimeout(branch.clone()), ms(left));
         let resend = (!provisional)
             .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
         let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
@@ -381,12 +389,27 @@ impl Owner {
             txn.ladder = ladder;
             txn.seed_resend = resend;
             txn.dead_hop_reported = bound_ms.is_some();
+            txn.invite_left = Some(invite_left);
         });
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
         }
         self.release_seed_resend(&branch);
         true
+    }
+
+    /// When the seeded `invite` is given up on if its hop stays silent, and the
+    /// kind its end reports: what is left of the Timer B its first copy
+    /// started, or of its INVITE bound, `invite_left`, where that ends sooner.
+    fn unheard_give_up(&self, invite: &SipRequest, invite_left: u64) -> (u64, TxnTimeoutKind) {
+        let (timer_b, kind) = self.client_timeout(TxnKind::Invite, invite);
+        let age = self.invite_initial_timeout_ms - invite_left;
+        let left = left_past_a_repeat(timer_b, age);
+        if invite_left < left {
+            (invite_left, TxnTimeoutKind::Transaction)
+        } else {
+            (left, kind)
+        }
     }
 
     /// A client INVITE keyed by `invite`'s branch, attributed from its Via as

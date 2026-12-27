@@ -455,6 +455,13 @@ impl B2buaConfig {
         sec.unsigned_abs().saturating_mul(1000)
     }
 
+    /// When the bound of an INVITE whose first copy leaves at `sent_at_ms`
+    /// ends ([`invite_txn_timeout_ms`](Self::invite_txn_timeout_ms)): the
+    /// `deadline_ms` of its request record.
+    pub fn invite_bound_ends_at(&self, sent_at_ms: i64) -> i64 {
+        sent_at_ms.saturating_add_unsigned(self.invite_txn_timeout_ms())
+    }
+
     /// The configured initial-INVITE first-response deadline in ms — the value
     /// wired into `TransactionConfig::invite_first_response_timeout_ms`. `<= 0`
     /// is NOT "disabled": a non-positive value falls back to the 5 s default

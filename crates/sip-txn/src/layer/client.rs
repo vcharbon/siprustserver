@@ -206,7 +206,7 @@ impl Owner {
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
         if txn_type == TxnKind::Invite {
-            self.arm_first_response(&branch, &msg, max_ms);
+            self.arm_first_response(&branch, &msg, max_ms, 0);
         }
 
         match txn_type {

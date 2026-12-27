@@ -6,10 +6,12 @@
 //! In flight, on the record's own terms:
 //! - a **client INVITE** this stack sent: a leg's dialling INVITE while it has
 //!   no final, its CANCEL sent or not, and, at a dead hop, until its Timer B
-//!   (RFC 3261 §17.1.1.2). Once the leg holds a final, the copy of
-//!   that INVITE an early dialog of another fork holds is never sent again: a
-//!   later 2xx of that fork reaches the core as a straggler (RFC 3261
-//!   §13.2.2.4), and a non-2xx ends the early dialogs (§13.2.2.3). And any
+//!   (RFC 3261 §17.1.1.2). Each carries what is left of the bound its first
+//!   copy started, 0 where it ended with no node serving the call. Once the
+//!   leg holds a final, the copy of that INVITE an early dialog of another
+//!   fork holds is never sent again: a later 2xx of that fork reaches the core
+//!   as a straggler (RFC 3261 §13.2.2.4), and a non-2xx ends the early dialogs
+//!   (§13.2.2.3). And any
 //!   other INVITE a dialog last sent while no 2xx was taken for it — a non-2xx
 //!   closes a re-INVITE's record — and, for a relay, while it was not
 //!   CANCELled toward its target: such a round awaits a final only the dead
@@ -149,7 +151,7 @@ fn record_seeds(
     }
     if record.is_invite() {
         let mut seeds: Vec<TxnSeed> =
-            sent_invite_seed(leg, dialog, record, reads).into_iter().collect();
+            sent_invite_seed(leg, dialog, record, now_ms, reads).into_iter().collect();
         if call::helpers::relayed_invite_pending(dialog) {
             seeds.extend(relayed_server_seed(call, leg, record));
         }
@@ -221,10 +223,19 @@ fn dialog_creating_seed(
         None => None,
     };
     let mut seed = dialled_seed(leg, dialled, record, reads)?;
-    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
+    if let TxnSeed::ClientInvite { bound_ms, invite_left_ms, .. } = &mut seed {
         *bound_ms = left;
+        *invite_left_ms = invite_left(leg, record, now_ms);
     }
     Some(seed)
+}
+
+/// What is left at `now_ms` of the INVITE bound the first copy of `record`, an
+/// INVITE sent on `leg`, started: 0 once it ended, `None` where the record names
+/// no end.
+fn invite_left(leg: &Leg, record: &RequestRecord, now_ms: i64) -> Option<u64> {
+    let ends_at = call::helpers::invite_deadline(leg, record)?;
+    Some(u64::try_from(ends_at.saturating_sub(now_ms)).unwrap_or(0))
 }
 
 /// The client seed of the INVITE that dialled `leg`, `record` its request
@@ -288,6 +299,7 @@ fn sent_invite_seed(
     leg: &Leg,
     dialog: &Dialog,
     record: &RequestRecord,
+    now_ms: i64,
     reads: &ImageReads,
 ) -> Option<TxnSeed> {
     let sent = call::helpers::invite_image(leg, record)?;
@@ -304,7 +316,8 @@ fn sent_invite_seed(
     });
     let provisional = initial_in_flight && drew_provisional(leg) && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
-    if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
+    if let TxnSeed::ClientInvite { ack_ahead, invite_left_ms, .. } = &mut seed {
+        *invite_left_ms = invite_left(leg, record, now_ms);
         *ack_ahead = call::helpers::sent_exchange(dialog)
             .and_then(|x| x.earlier_acks.first())
             .and_then(|newest| {
@@ -586,6 +599,7 @@ fn client_seed(
         cancel,
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     })
 }
 

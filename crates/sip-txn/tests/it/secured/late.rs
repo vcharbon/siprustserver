@@ -151,6 +151,7 @@ async fn a_request_whose_peer_is_not_known_is_answered_by_none() {
         cancel: None,
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     };
     assert_eq!(layer.txn.seed("w0|rebuilt", vec![seed]).await.expect("open"), 1);
     let mut callee = layer.peer(HIS).await;

@@ -14,6 +14,7 @@ use crate::router::materialise::rejected_dialled_seeds;
 
 mod dead_hop;
 mod held_cancel;
+mod invite_left;
 mod stored_image;
 mod unsent;
 

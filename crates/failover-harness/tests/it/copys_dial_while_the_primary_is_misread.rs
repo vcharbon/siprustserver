@@ -37,7 +37,7 @@ const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
 const CHARLIE: &str = "127.0.0.1:5090";
 /// The longest an INVITE client transaction lives (`invite_txn_timeout_sec`'s
-/// default): a seed of one is bounded by it from the seed.
+/// default), a seed of one included.
 const INVITE_BOUND: Duration = Duration::from_secs(158);
 
 /// The SIP port of a worker, every incarnation alike.

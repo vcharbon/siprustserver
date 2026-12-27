@@ -160,6 +160,21 @@ async fn a_reinvite_round_a_silent_callee_never_heard_gives_up_at_timer_b() {
     round.gives_up_at(SIXTY_FOUR_T1).await;
 }
 
+/// The most a record's deadline runs ahead of one read on the wire: it is
+/// written, and replicated, before the INVITE leaves.
+const WRITE_AHEAD_MS: u64 = 50;
+
+/// Each restart falls in the middle of the silence, and none starts Timer B
+/// again.
+#[tokio::test(start_paused = true)]
+async fn a_silent_round_whose_node_restarts_twice_gives_up_at_timer_b() {
+    let mut round = Round::start("reinvite-round-silent-restarts", Callee::Silent).await;
+    for lost_at in [10, 21] {
+        round.restarted_at(Duration::from_secs(lost_at), Duration::ZERO).await;
+    }
+    round.gives_up_at(SIXTY_FOUR_T1).await;
+}
+
 const A_MINUTE: Duration = Duration::from_secs(60);
 
 /// What the callee answers to each copy of the re-INVITE.
@@ -237,6 +252,17 @@ impl Round {
         self.fh.advance(Duration::from_millis(left)).await;
     }
 
+    /// [`Self::until`], each party hearing nothing but provisionals and probes
+    /// up to a second before.
+    async fn quiet_until(&self, after: Duration) {
+        while self.now() + 1_000 < self.sent_at + after.as_millis() as u64 {
+            self.fh.advance(Duration::from_secs(1)).await;
+            only_probed(&self.alice).await;
+            only_probed(&self.bob).await;
+        }
+        self.until(after).await;
+    }
+
     fn now(&self) -> u64 {
         self.fh.now_ms() as u64
     }
@@ -244,7 +270,7 @@ impl Round {
     /// The serving node departs `lost_at` past the re-INVITE, and its peer takes
     /// the call over.
     async fn taken_over_at(&mut self, lost_at: Duration) {
-        self.until(lost_at).await;
+        self.quiet_until(lost_at).await;
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         let hydrated_before =
             kill_announced(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy).await;
@@ -256,7 +282,7 @@ impl Round {
     /// The serving node dies `lost_at` past the re-INVITE and is back after
     /// `away`.
     async fn restarted_at(&mut self, lost_at: Duration, away: Duration) {
-        self.until(lost_at).await;
+        self.quiet_until(lost_at).await;
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         restart_in_place(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy, away).await;
         if away.is_zero() {
@@ -286,19 +312,16 @@ impl Round {
             .count()
     }
 
-    /// The round gives up `after` past its first copy, not before: the dialog
-    /// ends, its pending re-INVITE answered 487, its callee CANCELled where he answered.
+    /// The round gives up `after` past its first copy: the dialog ends, its
+    /// pending re-INVITE answered 487, its callee CANCELled where he answered.
     async fn gives_up_at(mut self, after: Duration) {
         let at = self.sent_at + after.as_millis() as u64;
-        while self.now() + 1_000 < at {
-            self.fh.advance(Duration::from_secs(1)).await;
-            only_probed(&self.alice).await;
-            only_probed(&self.bob).await;
-        }
+        self.quiet_until(after).await;
         self.until(after + Duration::from_millis(800)).await;
         let ended = first_sent_at(&self.fh, self.bob.addr(), &Method::Bye, |_| true)
             .expect("the callee draws a BYE by the bound");
-        assert!((at..at + 800).contains(&ended), "the round ends {} ms late", ended - at);
+        let window = at - WRITE_AHEAD_MS..at + 800;
+        assert!(window.contains(&ended), "the round ends at {ended} ms, not in {window:?}");
 
         let Self { mut fh, alice, bob, proxy, mut w_b1, mut w_b2, callee, .. } = self;
         let round_final = self.reinvite.expect(487).await;

@@ -278,6 +278,7 @@ impl ActionExecutor<'_> {
         let record = call::RequestRecord {
             origin: call::RequestOrigin::Own,
             sent: Some(super::request_record::sent_request(&out_req, &dest)),
+            deadline_ms: Some(self.config.invite_bound_ends_at(self.now_ms)),
             offered: relay::carries_sdp(&out_req),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),

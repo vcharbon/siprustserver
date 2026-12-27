@@ -7,7 +7,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_message::SipRequest;
 
 use crate::event::TransactionEvent;
-use crate::timers::{ms, TIMER_B, TIMER_F};
+use crate::timers::{ms, T1, TIMER_B, TIMER_F};
 
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -25,10 +25,17 @@ impl Owner {
         }
     }
 
-    /// Arm the first-response deadline of `invite`, sent on `branch` and given
-    /// up on at `max_ms`: an initial INVITE's alone, and none past its give-up.
-    pub(super) fn arm_first_response(&mut self, branch: &str, invite: &SipRequest, max_ms: u64) {
-        let deadline_ms = self.invite_first_response_timeout_ms;
+    /// Arm the first-response deadline of `invite`, on `branch`, whose first
+    /// copy left `age_ms` ago and which is given up on `max_ms` from now: an
+    /// initial INVITE's alone, and none past its give-up.
+    pub(super) fn arm_first_response(
+        &mut self,
+        branch: &str,
+        invite: &SipRequest,
+        max_ms: u64,
+        age_ms: u64,
+    ) {
+        let deadline_ms = left_past_a_repeat(self.invite_first_response_timeout_ms, age_ms);
         if invite.to().tag().is_none() && deadline_ms <= max_ms {
             self.arm(Timer::FirstResponse(branch.to_string()), ms(deadline_ms));
         }
@@ -145,13 +152,14 @@ impl Owner {
     /// in Proceeding, so a renegotiation whose peer rings or goes silent after
     /// its provisional ends on it, not on Timer B.
     ///
-    /// The bound is measured from the ORIGINAL SEND, so its configured ordering
-    /// against the app's setup/no-answer deadline holds however late the
-    /// provisional arrives. No-op for a non-INVITE, a txn already re-armed —
+    /// The bound is measured from the ORIGINAL SEND, on another node where the
+    /// transaction is a seed ([`Transaction::invite_left`]), so its configured
+    /// ordering against the app's setup/no-answer deadline holds however late
+    /// the provisional arrives. No-op for a non-INVITE, a txn already re-armed —
     /// a second provisional never extends the bound — a txn that gave up, and
     /// one whose hop was already reported dead: it keeps Timer B.
     pub(super) fn rearm_invite_bound(&mut self, branch: &str) {
-        let bound = self.invite_initial_timeout_ms;
+        let full = self.invite_initial_timeout_ms;
         let remaining = match self.clients.get(branch) {
             Some(t)
                 if t.kind == TxnKind::Invite
@@ -160,7 +168,7 @@ impl Owner {
                     && !t.dead_hop_reported =>
             {
                 let elapsed = u64::try_from(t.created_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-                bound.saturating_sub(elapsed).max(1)
+                t.invite_left.unwrap_or(full).saturating_sub(elapsed).max(1)
             }
             _ => return,
         };
@@ -202,4 +210,12 @@ impl Owner {
             txn.timeout_key = Some(key);
         }
     }
+}
+
+/// What is left of a deadline of `full_ms` that waits for an INVITE's first
+/// response, `age_ms` past the INVITE's first copy, where the INVITE is sent
+/// again now: at least 4·T1, in which a live callee answers that copy (RFC 3261
+/// §17.2.1), and never past `full_ms`.
+pub(super) fn left_past_a_repeat(full_ms: u64, age_ms: u64) -> u64 {
+    full_ms.saturating_sub(age_ms).max(4 * T1).min(full_ms)
 }

@@ -10,7 +10,7 @@ use sip_message::{SipRequest, SipResponse};
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
 /// held it. A client INVITE the record holds no provisional for is re-sent at the
-/// seed, unless it gave up; no other INVITE seed is.
+/// seed, unless it gave up or its bound ended; no other INVITE seed is.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
@@ -18,8 +18,14 @@ pub enum TxnSeed {
     /// `lg` params. `bound_ms` is what is left
     /// of the Timer B the first copy started, for an INVITE nothing answered
     /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
-    /// dead already (ADR-0044); with none the seed runs from now as an INVITE just
-    /// sent, or on the INVITE bound where a provisional is on record.
+    /// dead already (ADR-0044).
+    /// `invite_left_ms` is what is left, where `bound_ms` is none, of the INVITE
+    /// bound the first copy started, its end reported; `None` where the record
+    /// names no end, the whole bound then runs from the seed. The first-response
+    /// deadline and Timer B run from that first copy too, each leaving the
+    /// callee at least 4·T1 to answer the copy the seed sends. At 0 the bound
+    /// ended with no node serving the INVITE: the seed sends no INVITE, sends
+    /// `cancel`, and reports its end at once.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
     /// §9.1), and the INVITE is re-sent at the seed so the callee resends
@@ -38,6 +44,7 @@ pub enum TxnSeed {
         cancel: Option<Box<SipRequest>>,
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
         bound_ms: Option<u64>,
+        invite_left_ms: Option<u64>,
     },
     /// A client INVITE this side sent toward `dest` that nothing answered by
     /// its Timer B (RFC 3261 §17.1.1.2): keyed and attributed as

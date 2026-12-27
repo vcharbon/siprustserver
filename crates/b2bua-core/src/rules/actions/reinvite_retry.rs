@@ -190,6 +190,7 @@ impl ActionExecutor<'_> {
         let retry = RequestRecord {
             outbound_cseq: i64::from(request.cseq().seq()),
             sent: Some(sent_request(&request, &destination)),
+            deadline_ms: Some(self.config.invite_bound_ends_at(self.now_ms)),
             relayed_by: self.owners.this.clone(),
             invite: Some(exchange),
             ..kept
