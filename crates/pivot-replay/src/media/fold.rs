@@ -4,8 +4,8 @@
 //! clock. The fold decides and the director acts: it answers what to play,
 //! where to, and what to silence. Pure.
 //!
-//! - The system's description on the leg (the first audio stream of a body
-//!   it sent there) is where the leg's media goes from then on.
+//! - The system's description on the leg (the first audio stream of one
+//!   it sent there, in any framing) is where the leg's media goes from then on.
 //! - A stream is due `start.after_us` after its `start.step` met its
 //!   datagram, the first time it did; a stream due while the system has
 //!   stated no address on the leg yet waits for one, and the wait is noted.
@@ -183,7 +183,7 @@ impl LegFold {
             Change::None => Vec::new(),
         };
         self.answered(wire, now_ms, &mut acts);
-        let stated = sniff::body(wire).and_then(first_audio_stream);
+        let stated = sniff::session_description(wire).and_then(first_audio_stream);
         let answers = self.answers_late(wire, stated.is_some());
         if let Some(stream) = stated {
             let repeated = self.offer.as_ref().is_some_and(|offer| offer.repeated_by(dir, wire));
