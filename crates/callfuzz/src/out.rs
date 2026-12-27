@@ -83,6 +83,7 @@ pub use read::{RunFiles, FINDINGS, MESSAGES, TRIAGE, VERDICT};
 pub use record::{join_findings, record_findings, ACCOUNTING, ENDING, OUTCOME};
 pub use triage::render as triage;
 pub use verdict::{Counts, Run, Signature, Verdict};
+pub(crate) use words::tokens;
 pub use words::Word;
 pub use writer::{Call, Commands, Keep, Output};
 

@@ -2,6 +2,11 @@
 
 use super::{covers, vocabulary};
 use crate::dims::{drawn_in, Dim};
+use crate::out::tokens;
+
+/// The notes a draw makes of no dimension, a callee held and its train, each
+/// by how it begins and how its last word does.
+const FIXED: [(&str, &str); 2] = [("held(", "late200="), ("train(", "final=")];
 
 /// What `draw` holds, in its order, each the smallest part that can be kept
 /// alone. A part no word names (a header name drawn from every character, a
@@ -23,15 +28,44 @@ pub fn pieces(draw: &str) -> Vec<String> {
 }
 
 /// `piece` as `draw` spells it, with the value drawn (`jitter<600ms`,
-/// `contact(bob):>expires`); a piece of a list, and a word of a shape, as it is.
+/// `contact(bob):>expires`) and all else an INFO carries (`info-require`); a
+/// piece of a list, and a word of a shape, as it is.
 pub(crate) fn as_drawn(piece: &str, draw: &str) -> String {
     let of_dim = |note: &str| drawn_in(note).iter().any(|dim| dim.row().word == piece);
-    let notes: Vec<&str> =
-        draw.split(' ').filter(|note| covers(piece, note) || of_dim(note)).collect();
-    if notes.is_empty() {
+    let other_body = |note: &str| piece == "offer:delayed" && note.starts_with("offer:delayed-");
+    let (mut told, mut of_info) = (Vec::new(), Vec::new());
+    for note in tokens(draw) {
+        if covers(piece, &note) || of_dim(&note) || other_body(&note) {
+            told.append(&mut of_info);
+            told.push(note);
+        } else if note.starts_with("info-") {
+            of_info.push(note);
+        } else {
+            of_info.clear();
+        }
+    }
+    if told.is_empty() {
         return piece.to_string();
     }
-    notes.join(" ")
+    told.join(" ")
+}
+
+/// The callees held and the trains of `draw`, which no word takes away.
+pub(crate) fn not_reduced(draw: &str) -> Vec<String> {
+    let mut words = draw.split(' ');
+    let mut out = Vec::new();
+    while let Some(word) = words.next() {
+        let Some((_, last)) = FIXED.iter().find(|(first, _)| word.starts_with(first)) else {
+            continue;
+        };
+        let mut note = vec![word];
+        while note.last().is_some_and(|word| !word.starts_with(last)) {
+            let Some(word) = words.next() else { break };
+            note.push(word);
+        }
+        out.push(note.join(" "));
+    }
+    out
 }
 
 /// The pieces of `note`, a note of `dim`.

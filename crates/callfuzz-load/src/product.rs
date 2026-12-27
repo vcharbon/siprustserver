@@ -54,7 +54,10 @@ pub struct FuzzFlags {
     /// Keep only this of each call's draw, in the words the draw prints,
     /// repeatable: a dimension (`jitter`), a party's part of one
     /// (`contact(bob)`) or a piece (`decor(bob):cseq-tab`, `head:fold`);
-    /// `none` alone keeps nothing. What is kept is as it was drawn.
+    /// `none` alone keeps no dimension. What is kept is as it was drawn, but
+    /// the jitter once a `cancel`, `refer` or `move` is taken out, and the
+    /// digits once a `source`, `leap`, `silence` or `marker` is. A callee held
+    /// and its train stay whatever is kept.
     #[arg(long)]
     pub fuzz_only: Vec<String>,
     /// The drawn names and values may hold every character their grammar

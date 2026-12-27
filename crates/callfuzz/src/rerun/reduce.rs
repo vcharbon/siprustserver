@@ -17,7 +17,7 @@ pub(super) struct Left {
 }
 
 impl Left {
-    fn of(draw: &str) -> Self {
+    pub(super) fn of(draw: &str) -> Self {
         Self { drawn: pieces(draw), shape: Shape::of(draw) }
     }
 
@@ -46,6 +46,12 @@ impl Left {
             None => None,
         };
         Some(Self { drawn, shape })
+    }
+
+    /// What this call holds and `next` does not.
+    fn beyond(&self, next: &Self) -> Vec<String> {
+        let held = next.held();
+        self.held().into_iter().filter(|word| !held.contains(word)).collect()
     }
 
     /// The words that keep the pieces drawn and nothing else
@@ -145,15 +151,19 @@ struct Halving<'a, 'b> {
 impl Halving<'_, '_> {
     /// Take away `words`, all at once where the failure still shows, else half
     /// by half; whether all of them went. What the shape reached does not draw
-    /// goes with them. `shown` is what is known of the call without them.
-    fn take_away(&mut self, words: &[String], shown: Option<Shown>) -> Result<bool, Refused> {
+    /// goes with them. `tried` is a call placed without them and what it showed.
+    fn take_away(
+        &mut self,
+        words: &[String],
+        tried: Option<(Left, Shown)>,
+    ) -> Result<bool, Refused> {
         let held = self.left.held();
         let words: Vec<String> = words.iter().filter(|w| held.contains(w)).cloned().collect();
         if words.is_empty() {
             return Ok(true);
         }
-        let shown = match (shown, self.left.without(&words, &self.kept_words())) {
-            (Some(shown), _) => Some(shown),
+        let tried = match (tried, self.left.without(&words, &self.kept_words())) {
+            (Some(tried), _) => Some(tried),
             (None, None) => None,
             (None, Some(mut next)) => {
                 let shown = self.place(&next)?;
@@ -164,19 +174,20 @@ impl Halving<'_, '_> {
                     return Ok(true);
                 }
                 if words.len() > 1 {
-                    let (n, told, words) = (self.steps, shown.told(), words.join(" "));
-                    (self.say)(format!("  {n}. {told} without {words}: some of it is needed"));
+                    let (n, told) = (self.steps, shown.told());
+                    let gone = self.left.beyond(&next).join(" ");
+                    (self.say)(format!("  {n}. {told} without {gone}: some of it is needed"));
                 }
-                Some(shown)
+                Some((next, shown))
             }
         };
         if let [word] = &words[..] {
-            self.keep(word, shown.as_ref());
+            self.keep(word, tried.as_ref());
             return Ok(false);
         }
         let half = if is_talk(&words[0]) { 1 } else { words.len() / 2 };
         let went = self.take_away(&words[..half], None)?;
-        self.take_away(&words[half..], shown.filter(|_| went))?;
+        self.take_away(&words[half..], tried.filter(|_| went))?;
         Ok(false)
     }
 
@@ -206,8 +217,7 @@ impl Halving<'_, '_> {
 
     fn went(&mut self, next: Left, shown: &Shown) {
         let held = next.held();
-        let gone: Vec<String> =
-            self.left.held().into_iter().filter(|word| !held.contains(word)).collect();
+        let gone = self.left.beyond(&next);
         let what = match held.len() < gone.len() {
             true if held.is_empty() => "with none of it".to_string(),
             true => format!("with only {}", held.join(" ")),
@@ -218,9 +228,14 @@ impl Halving<'_, '_> {
         self.left = next;
     }
 
-    fn keep(&mut self, word: &str, shown: Option<&Shown>) {
-        let why = match shown {
-            Some(shown) => format!("{} without it, {} with", shown.told(), self.first.told()),
+    fn keep(&mut self, word: &str, tried: Option<&(Left, Shown)>) {
+        let why = match tried {
+            Some((next, shown)) => {
+                let others = self.left.beyond(next).into_iter().filter(|gone| gone != word);
+                let without = std::iter::once("it".to_string()).chain(others);
+                let without = without.collect::<Vec<_>>().join(" and ");
+                format!("{} without {without}, {} with", shown.told(), self.first.told())
+            }
             None => format!("no call is legal without it and with {}", self.kept_words().join(" ")),
         };
         (self.say)(format!("  {}. {word} kept: {why}", self.steps));

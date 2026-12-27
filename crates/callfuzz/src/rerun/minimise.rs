@@ -9,7 +9,7 @@ use super::place::{free, place, Original};
 use super::reduce::{reduce, Left, Reduced, Shown};
 use super::replay::Options;
 use super::{Refused, Say};
-use crate::only::as_drawn;
+use crate::only::{as_drawn, not_reduced};
 use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, Word, FINDINGS};
 
 /// The calls one step places where the caller states none.
@@ -64,16 +64,7 @@ pub fn minimise(
     };
     let last = step(steps + 1, Some(&left))?;
     say(format!("  {}. {} once more, what is left", steps + 1, last.told()));
-    let needs = match left.needs() {
-        none if none.is_empty() => match left.shape {
-            Some(_) => "nothing it drew: the plainest call fails so".into(),
-            None => format!("nothing it drew: {} fails so undrawn", original.shape),
-        },
-        needs => {
-            let needs = needs.iter().map(|piece| as_drawn(piece, &last.draw));
-            needs.collect::<Vec<_>>().join(", ")
-        }
-    };
+    let needs = needs_of(&left, &last.draw, &original.shape);
     if !last.holds(&first) {
         say(format!(
             "not reduced: placed once more, what is left ({needs}) failed so in {}, the call as \
@@ -93,6 +84,19 @@ pub fn minimise(
     say(format!("  {}", replayed(dir, &call)));
     say(format!("  {}", typed(generator, &args, &next)));
     Ok(())
+}
+
+/// The cause the line `needs:` states: what is `left` of a call of `shape` as
+/// `draw` spells it, then what the draw holds that no step takes away.
+pub(super) fn needs_of(left: &Left, draw: &str, shape: &str) -> String {
+    let needs = left.needs().into_iter().map(|piece| as_drawn(&piece, draw));
+    let fixed = not_reduced(draw).into_iter().map(|note| format!("{note} (not reduced)"));
+    let needs: Vec<String> = needs.chain(fixed).collect();
+    match (needs.is_empty(), left.shape) {
+        (false, _) => needs.join(", "),
+        (true, Some(_)) => "nothing it drew: the plainest call fails so".into(),
+        (true, None) => format!("nothing it drew: {shape} fails so undrawn"),
+    }
 }
 
 /// What the generator is told of `left`: the pieces to keep and the cells.

@@ -39,6 +39,23 @@ fn a_piece_is_told_with_the_value_drawn() {
     assert_eq!(told, expected);
 }
 
+/// A delayed offer is told with the body its INVITE carries, an INFO with the
+/// headers drawn on it and not those of the other party's, an audio change whole.
+#[test]
+fn a_piece_is_told_with_all_it_still_sends() {
+    let draw = "1xx=plain | audio bob:loss(9%,3 in a row)@0ms alice:late(20ms,jitter 0ms)@0ms | \
+                Wrap | generated_cell info-lang info(alice):empty info-hdr:emoji info-require \
+                info(bob):415-coding offer:delayed-body-isup";
+    let told = ["offer:delayed", "info(bob)", "info(alice)", "loss"].map(|p| as_drawn(p, draw));
+    let expected = [
+        "offer:delayed-body-isup",
+        "info-hdr:emoji info-require info(bob):415-coding",
+        "info-lang info(alice):empty",
+        "bob:loss(9%,3 in a row)@0ms",
+    ];
+    assert_eq!(told, expected);
+}
+
 #[test]
 fn a_word_no_draw_prints_is_refused() {
     for word in ["dance", "decor(carol)", "decor(bob):dance", "hdr:dance", "offer:invite", ""] {

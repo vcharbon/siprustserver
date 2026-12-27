@@ -36,12 +36,18 @@ pub(crate) fn draw(
             GoalStep::Invite { plan: Some(plan), .. } => invite(rng, plan, config, notes),
             GoalStep::Refer { refer_to, referred_by, .. } => {
                 if rng.chance(50) {
-                    *refer_to = format!("<{}>", tel_uri(rng));
-                    notes.push("tel:refer-to".to_string());
+                    let uri = tel_uri(rng);
+                    if config.only.keeps("tel:refer-to") {
+                        *refer_to = format!("<{uri}>");
+                        notes.push("tel:refer-to".to_string());
+                    }
                 }
                 if referred_by.is_none() && rng.chance(50) {
-                    *referred_by = Some(format!("<{}>", tel_uri(rng)));
-                    notes.push("tel:referred-by".to_string());
+                    let uri = tel_uri(rng);
+                    if config.only.keeps("tel:referred-by") {
+                        *referred_by = Some(format!("<{uri}>"));
+                        notes.push("tel:referred-by".to_string());
+                    }
                 }
             }
             _ => {}

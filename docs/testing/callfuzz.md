@@ -102,7 +102,10 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 
 What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
-`hdr:emoji`, `decor(bob):cseq-tab`; `none` keeps nothing), and `--fuzz-cells` pins the shape.
+`hdr:emoji`, `decor(bob):cseq-tab`; `none` keeps no dimension), and `--fuzz-cells` pins the shape.
+Two draws depend on others: the jitter differs once a `cancel`, `refer` or `move` is taken
+out, the digits once a `source`, `leap`, `silence` or `marker` is. No flag takes away a callee held
+(`held(bob):…`) or its `--fuzz-train` train (`train(bob)[3] …`): `needs:` lists them `(not reduced)`.
 
 ## Compare
 

@@ -3,8 +3,9 @@ use std::path::Path;
 use serde_json::json;
 
 use super::command::{typed, Again};
-use super::minimise::held_of;
+use super::minimise::{held_of, needs_of};
 use super::place::{answered, Placed};
+use super::reduce::Left;
 use super::*;
 use crate::out::{Datagram, Finding, Message, LOAD_RESULT};
 
@@ -123,6 +124,24 @@ fn the_failure_held_is_one_the_call_showed() {
     assert_eq!((held(None).unwrap(), held(Some("b")).unwrap()), ("a", "b"));
     let Err(Refused::Nothing(why)) = held(Some("c")) else { panic!("held a failure not shown") };
     assert!(why.starts_with("the call did not show \"c\"; it showed\n  a"), "{why}");
+}
+
+/// The cause names a held callee and its train as not reduced, and is nothing
+/// the call drew only where it holds neither.
+#[test]
+fn the_cause_names_what_no_step_takes_away() {
+    let needs = |draw: &str| needs_of(&Left::of(draw), draw, "fz_basic_call");
+    let held = "held(bob):forks=3 reliable=true winner=Some(Unrung) late200=None";
+    let train = "train(bob)[2] 1:180R+~50 2:183 final=race";
+    let draw = format!("Wrap | basic_call {held} jitter<50ms {train}");
+    let expected = format!("jitter<50ms, {held} (not reduced), {train} (not reduced)");
+    assert_eq!(needs(&draw), expected);
+    let plainest = "by=caller early=none then=bye win=sole 1xx=plain end=caller-bye talk=short \
+                    xfer=none | Wrap | generated_cell";
+    assert_eq!(needs(&format!("{plainest} {train}")), format!("{train} (not reduced)"));
+    assert_eq!(needs(plainest), "nothing it drew: the plainest call fails so");
+    let undrawn = "nothing it drew: fz_basic_call fails so undrawn";
+    assert_eq!(needs("Wrap | basic_call"), undrawn);
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;

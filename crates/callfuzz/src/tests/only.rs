@@ -59,9 +59,9 @@ async fn what_is_not_kept_is_out_of_the_invite() {
         assert_eq!(goals(&none), goals(&plain), "seed {seed}");
         let plan = invite_plan(&built(seed, &["head:fold"]));
         assert_eq!(plan.headers, invite_headers(&plain), "seed {seed}");
-        assert!(
-            plan.presentation.from_display.is_none() && plan.presentation.name_forms.is_empty()
-        );
+        let presented = &plan.presentation;
+        assert_eq!((&presented.from_display, &presented.to_display), (&None, &None), "seed {seed}");
+        assert!(presented.name_forms.is_empty(), "seed {seed}");
         folded += usize::from(plan.presentation.head_quirks.label() == "fold");
     }
     assert!(folded > 5, "{folded} of 48 fold");

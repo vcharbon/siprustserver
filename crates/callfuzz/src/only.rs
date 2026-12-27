@@ -14,13 +14,13 @@ use crate::payload;
 mod pieces;
 mod strip;
 
-pub(crate) use pieces::as_drawn;
 pub use pieces::pieces;
+pub(crate) use pieces::{as_drawn, not_reduced};
 
 /// The parties a word may name.
 pub(crate) const PARTIES: [&str; 2] = ["alice", "bob"];
 
-/// The word that keeps nothing.
+/// The word that keeps no dimension.
 pub const NONE: &str = "none";
 
 /// The names a party's part of a dimension goes by, `<name>(<party>)`.
@@ -28,7 +28,7 @@ const OF_A_PARTY: [&str; 9] =
     ["decor", "nat", "contact", "video", "codecs", "bare-final", "answers", "info", "frame"];
 
 /// The words that take no value a table states.
-const PLAIN: [&str; 14] = [
+const PLAIN: [&str; 16] = [
     "hdr",
     "hdr:all-chars",
     "head",
@@ -42,17 +42,23 @@ const PLAIN: [&str; 14] = [
     "tel:to",
     "tel:P-Asserted-Identity",
     "tel:P-Preferred-Identity",
+    "tel:refer-to",
+    "tel:referred-by",
     "name",
 ];
 
 /// What a call keeps of its draw: all of it, or what the words listed name.
 /// Each dimension makes its whole draw first and what no word names is then
-/// taken out, so the rest of the call is what it was.
+/// taken out, so the rest of the call is what it was, but for what is drawn over
+/// another's: the jitter differs once a `cancel`, `refer` or `move` is taken out,
+/// the digits once a `source`, `leap`, `silence` or `marker` is. The callees held
+/// ([`crate::hold_callees`]) and their trains ([`crate::draw_trains`]) are no
+/// dimension: they stay whatever the words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Only(Option<&'static [String]>);
 
 impl Only {
-    /// What `words` keep: everything where there is none, nothing for
+    /// What `words` keep: everything where there is none, no dimension for
     /// [`NONE`] alone. A word no draw prints is refused. The words are kept for
     /// the process's life.
     pub fn parse(words: &[String]) -> Result<Self, String> {

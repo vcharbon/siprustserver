@@ -112,7 +112,7 @@ pub fn words(draw: &str) -> BTreeSet<String> {
 }
 
 /// The tokens of `draw`, split at the spaces outside parentheses.
-fn tokens(draw: &str) -> Vec<String> {
+pub(crate) fn tokens(draw: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut depth = 0_usize;
     for c in draw.chars() {

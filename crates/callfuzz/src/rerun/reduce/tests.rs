@@ -139,6 +139,19 @@ fn a_word_only_the_legal_calls_need_is_told_so() {
     assert!(told.lines.iter().any(|line| line.contains(legal)), "{:?}", told.lines);
 }
 
+/// A shape without a word may be without another to stay legal: the lines name
+/// both.
+#[test]
+fn a_line_names_every_word_the_calls_placed_lacked() {
+    let shared = [word("early=update", 9, 9)];
+    let told = reduced(TALKING, "", &shared, &all_of(&["early=update"]));
+    let kept = "1xx=reliable kept: 0 of 3 without it and early=update, 3 of 3 with";
+    assert!(told.lines.iter().any(|line| line.ends_with(kept)), "{:?}", told.lines);
+    let some = "then=renumber early=update win=first-fork 1xx=reliable end=callee-bye: some of it \
+                is needed";
+    assert!(told.lines[1].ends_with(some), "{:?}", told.lines);
+}
+
 /// Every legal shape reaches the plainest call, and one word taken alone
 /// takes no other away where a legal call holds the others.
 #[test]
