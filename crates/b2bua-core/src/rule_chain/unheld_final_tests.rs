@@ -56,9 +56,13 @@ fn call_with_an_ended_dial() -> Call {
     call
 }
 
-/// The callee's 487 to the INVITE sent on `c-1` from `sender`, the
+/// The CSeq of the INVITE that dialled `c-1`, and of a re-INVITE on it.
+const DIAL: u32 = 1;
+const REINVITE: u32 = 2;
+
+/// The callee's 487 to the INVITE sent on `c-1` from `sender` at `cseq`, the
 /// via-extension signed under `k`.
-fn refused(call: &Call, sender: (&str, u16), k: &sip_ids::SigningKey) -> CallEvent {
+fn refused(call: &Call, sender: (&str, u16), cseq: u32, k: &sip_ids::SigningKey) -> CallEvent {
     let facts = RequestFacts { method: "INVITE", uri: CALLEE_URI, route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
@@ -77,17 +81,17 @@ fn refused(call: &Call, sender: (&str, u16), k: &sip_ids::SigningKey) -> CallEve
     );
     let raw = format!(
         "SIP/2.0 487 Request Terminated\r\nVia: {}\r\nFrom: <sip:svc@127.0.0.2>;tag=w1-tag\r\n\
-         To: <sip:carol@192.0.2.3>;tag=caroltag\r\nCall-ID: c-1-call-id\r\nCSeq: 1 INVITE\r\n\
+         To: <sip:carol@192.0.2.3>;tag=caroltag\r\nCall-ID: c-1-call-id\r\nCSeq: {cseq} INVITE\r\n\
          Content-Length: 0\r\n\r\n",
         via.to_wire()
     );
     CallEvent::sip(CustomParser::new().parse(raw.as_bytes()).expect("a response"), src())
 }
 
-/// The turn `call` takes on the callee's 487, sent from `sender`,
+/// The turn `call` takes on the callee's 487 to its dial, sent from `sender`,
 /// `matched_client_txn` as the layer read it.
 fn turn_on_the_487(call: Call, sender: (&str, u16), matched_client_txn: bool) -> HandlerResult {
-    let event = refused(&call, sender, &key());
+    let event = refused(&call, sender, DIAL, &key());
     turn_on(call, &event, matched_client_txn)
 }
 
@@ -152,16 +156,23 @@ fn a_non_2xx_the_layer_matched_draws_no_second_ack() {
 }
 
 #[test]
-fn an_unmatched_non_2xx_whose_via_names_this_node_is_acked_from_its_extension() {
-    assert_eq!(acks_sent(THIS, false), vec![CALLEE_URI.to_string()]);
+fn an_unmatched_non_2xx_to_this_nodes_reinvite_is_acked_from_its_extension() {
+    let call = call_with_an_ended_dial();
+    let event = refused(&call, THIS, REINVITE, &key());
+    assert_eq!(acks_of(&turn_on(call, &event, false)), vec![CALLEE_URI.to_string()]);
+}
+
+#[test]
+fn an_unmatched_non_2xx_to_this_nodes_own_dial_draws_no_ack() {
+    assert_eq!(acks_sent(THIS, false), Vec::<String>::new());
 }
 
 #[test]
 fn an_unmatched_non_2xx_no_worker_signed_draws_no_ack() {
     let forged = sip_ids::SigningKey::new(&[7u8; 32]).expect("a 32-byte key");
-    for sender in [OTHER, THIS] {
+    for (sender, cseq) in [(OTHER, DIAL), (THIS, REINVITE)] {
         let call = call_with_an_ended_dial();
-        let event = refused(&call, sender, &forged);
+        let event = refused(&call, sender, cseq, &forged);
         assert_eq!(acks_of(&turn_on(call, &event, false)), Vec::<String>::new());
     }
 }
@@ -169,7 +180,7 @@ fn an_unmatched_non_2xx_no_worker_signed_draws_no_ack() {
 /// The second home of a node of two homes, its first `127.0.0.1:5091`.
 const OUTER: (&str, u16) = ("198.51.100.10", 5080);
 
-/// The turn of a node of two homes on the callee's 487 sent from `sender`,
+/// The turn of a node of two homes on the callee's 487 to a re-INVITE sent from `sender`,
 /// arriving on its second home, unmatched by the layer.
 fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
     let home = |name: &str, ip: &str, port| b2bua_sdk::config::Home {
@@ -185,7 +196,7 @@ fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
     let obligations = ObligationSet::core();
     let fw = Framework { config: &config, rules: &rules, obligations: &obligations };
     let call = call_with_an_ended_dial();
-    let mut event = refused(&call, sender, &key());
+    let mut event = refused(&call, sender, REINVITE, &key());
     if let CallEvent::Sip { home, .. } = &mut event {
         *home = 1;
     }

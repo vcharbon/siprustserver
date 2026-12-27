@@ -11,15 +11,14 @@ leg's home); `leg_via_on` and `allocate_leg_contact_on` in
 `held_on_trip_home` in `crates/b2bua/src/router/message_budget.rs`; the spawns of
 `crates/b2bua/src/node.rs` and their refusals (`node/homes_refused.rs`).
 
-Builds on ADR-0079 (a transaction layer serves several homes).
+Builds on ADR-0079 (one layer, several homes).
 
 ## Context
 
-A node facing two networks reaches each from a local address of its own (ADR-0079 §1). A call
+A node facing two networks reaches each from its own address there (ADR-0079 §1). A call
 across them has a leg on each: the caller's on the network it called from, the dialled one on
-the network its route reaches. RFC 3261 ties each message to an address: a request leaves from
-the address its top Via names (§18.1.1) and a dialog's peer reaches the Contact it was given
-(§12.1). Each leg therefore states, and sends from, one address of the node: its home.
+the network its route reaches. RFC 3261 ties a request to its top Via's address (§18.1.1) and a
+dialog to its Contact (§12.1). A leg states and sends from one address of the node, its home.
 
 ## Decision
 
@@ -58,8 +57,9 @@ A request leaves from the home its top Via names, else from its leg's home. A re
 from the home its request arrived on: the B2BUA names the arrival home on every answer; the
 name is immaterial where a server transaction exists. An answer another node's request is owed
 (an ACK and a BYE of an unheld 2xx) leaves from the home the response arrived on and states its
-address; one whose top Via names a home of this node is owed at most, from that home, the ACK
-of a held call's unmatched non-2xx. Once a call is released, a failed leg's late 2xx is ACKed
+address; a response whose top Via names a home of this node draws two such answers, from that
+home: the ACK of a held call's unmatched non-2xx to a re-INVITE, and the ACK and BYE of a 2xx on
+a leg the held call lacks (ADR-0055 §4). Once a call is released, a failed leg's late 2xx is ACKed
 and BYEd from its arrival home. Every home a spawned worker's configuration states is served
 (Limits): an emission whose leg names no home of the configuration, which no leg this node
 writes does, or that names no leg of its call on a node of several homes, cannot leave
