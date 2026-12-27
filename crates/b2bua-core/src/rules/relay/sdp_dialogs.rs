@@ -77,10 +77,11 @@ pub(super) fn dialog_session_mut<'a>(
 
 /// Gives dialog `id` of leg `leg_id` a session state of its own as a
 /// description first crosses it: a copy of the leg's own, the opening state
-/// while the leg is unconfirmed. A fork that lost, still sent the answer to an
-/// offer it made, starts from the confirmed dialog's state as it stands, and
-/// that answer moves nothing on the confirmed dialog. Nothing for the confirmed dialog, whose state is the leg's, for no
-/// such dialog, or for one that holds a state already.
+/// while the leg is unconfirmed. Once it is confirmed only a dialog the
+/// opening INVITE offered nothing is without one ([`adopt_dialog`]), and what
+/// crosses it moves nothing on the confirmed dialog. Nothing for the confirmed
+/// dialog, whose state is the leg's, for no such dialog, or for one that holds
+/// a state already.
 pub(super) fn start_early_session(call: &mut Call, leg_id: &str, id: &DialogId) {
     let caller = call.a_leg.leg_id == leg_id;
     let Some(leg) = leg_mut(call, leg_id) else { return };
@@ -112,8 +113,23 @@ pub fn adopt_answered_caller_dialog(leg: &mut Leg, our_tag: &str, caller_tag: &s
     adopt_dialog(leg, true, &id);
 }
 
+/// Hands `leg` the session state of its dialog `id`, the one that confirms.
+/// Every other dialog nothing crossed keeps as its own the description the
+/// opening INVITE carried, the leg's state being the confirmed dialog's from
+/// now on. One that INVITE offered nothing holds none, and what the stack
+/// composes there continues the leg's session ([`start_early_session`]): under
+/// an owned origin the forks of one dialled leg share its identity, so no
+/// version of it states two descriptions.
 fn adopt_dialog(leg: &mut Leg, caller: bool, id: &DialogId) {
-    if let Some(own) = early_dialog_mut(leg, caller, id).and_then(|d| d.sdp_session.take()) {
+    let Some(confirmed) = early_dialog_mut(leg, caller, id) else { return };
+    let (confirmed, own) = (confirmed.id(), confirmed.sdp_session.take());
+    if leg.has_stated_session() {
+        let opening = &leg.sdp_session;
+        for sibling in leg.dialogs.iter_mut().filter(|d| d.id() != confirmed) {
+            sibling.sdp_session.get_or_insert_with(|| opening.clone());
+        }
+    }
+    if let Some(own) = own {
         leg.sdp_session = own;
     }
 }
