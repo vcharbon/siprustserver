@@ -166,6 +166,7 @@ mod new_call_origin;
 mod new_call_outcomes;
 mod new_call_permit_share;
 mod new_invite_at_queue_cap;
+mod no_100rel_past_the_callers_final;
 mod no_answer_absorb;
 mod no_answer_cancelled_call;
 mod no_prack_after_invite_failure;
