@@ -6,14 +6,14 @@ use std::path::Path;
 use super::command::{Again, Recorded};
 use super::place::{free, place, Original};
 use super::replay::Options;
-use super::Refused;
+use super::{Refused, Say};
 use crate::dims::drawn_in;
 use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, FINDINGS};
 
 /// The calls one step places where the caller states none.
 const TIMES: u32 = 3;
 
-/// The lines telling what the call of `seed` of the run under `dir` needs to
+/// What the call of `seed` of the run under `dir` needs to
 /// fail as it first did: each dimension it drew, in the table's order, put at
 /// rate 0 and left there where the failure still shows in one call at least of
 /// a step, then the commands that still fail. Its cell stays. A failure the
@@ -23,7 +23,8 @@ pub fn minimise(
     dir: &Path,
     seed: u64,
     options: &Options,
-) -> Result<Vec<String>, Refused> {
+    say: &mut Say<'_>,
+) -> Result<(), Refused> {
     let run = Recorded::load(dir).map_err(Refused::Io)?;
     let original = Original::load(dir, seed)?;
     let findings = RunFiles::load(dir).map_err(Refused::Io)?.findings;
@@ -47,22 +48,20 @@ pub fn minimise(
     };
     let words = [Some(&held.check), Some(&held.clause), held.rule.as_ref(), held.step.as_ref()];
     let held_as = words.into_iter().flatten().cloned().collect::<Vec<_>>().join(" ");
-    let mut lines = vec![format!("holding {} {held_as}", held.sig)];
+    say(format!("holding {} {held_as}, {times} calls a step", held.sig));
     let drawn: Vec<&str> = drawn_in(&original.draw).iter().map(|dim| dim.row().word).collect();
-    let (steps, rates) = reduce(&drawn, &mut fails)?;
-    lines.extend(steps);
-    let Some(rates) = rates else {
-        lines.push(format!("not reduced: the call did not fail so again; read {}", into.display()));
-        return Ok(lines);
+    let Some(rates) = reduce(&drawn, &mut fails, say)? else {
+        say(format!("not reduced: the call did not fail so again; read {}", into.display()));
+        return Ok(());
     };
     let reader = std::env::args().next().unwrap_or_else(|| "callfuzz-out".into());
     let stated = options.rates.iter().chain(&rates);
     let stated: String = stated.map(|rate| format!(" --fuzz-rate {rate}")).collect();
     let at = shell_word(&dir.display().to_string());
-    lines.push("the shortest that still fails:".into());
-    lines.push(format!("  {} replay {at} {}{stated}", shell_word(&reader), seed_text(seed)));
-    lines.extend(last.map(|command| format!("  {command}")));
-    Ok(lines)
+    say("the shortest that still fails:".into());
+    say(format!("  {} replay {at} {}{stated}", shell_word(&reader), seed_text(seed)));
+    last.into_iter().for_each(|command| say(format!("  {command}")));
+    Ok(())
 }
 
 /// The finding the call of `seed` showed first.
@@ -74,17 +73,18 @@ fn first_of(findings: &[Finding], seed: u64) -> Option<&Finding> {
 /// calls, under the step's name.
 type Fails<'a> = dyn FnMut(&str, &[String]) -> Result<(bool, String), Refused> + 'a;
 
-/// What each dimension of `drawn` does to the failure, a line each, and the
-/// rates that take away those it does without; no rates where it does not show
-/// at the start.
+/// The rates that take away the dimensions of `drawn` the failure does
+/// without, what each does to it told as it is known; none where the failure
+/// does not show at the start.
 pub(super) fn reduce(
     drawn: &[&str],
     fails: &mut Fails<'_>,
-) -> Result<(Vec<String>, Option<Vec<String>>), Refused> {
+    say: &mut Say<'_>,
+) -> Result<Option<Vec<String>>, Refused> {
     let (shows, told) = fails("all", &[])?;
-    let mut lines = vec![format!("  {told}\tas drawn: {}", drawn.join(" "))];
+    say(format!("  {told}\tas drawn: {}", drawn.join(" ")));
     if !shows {
-        return Ok((lines, None));
+        return Ok(None);
     }
     let mut rates: Vec<String> = Vec::new();
     for word in drawn {
@@ -97,7 +97,7 @@ pub(super) fn reduce(
                 "kept: the failure goes with it"
             }
         };
-        lines.push(format!("  {told}\twithout {word}\t{kept}"));
+        say(format!("  {told}\twithout {word}\t{kept}"));
     }
-    Ok((lines, Some(rates)))
+    Ok(Some(rates))
 }

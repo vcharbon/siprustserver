@@ -23,5 +23,8 @@ pub enum Refused {
     Io(String),
 }
 
+/// Where a verb tells its lines, each as it is known.
+pub type Say<'a> = dyn FnMut(String) + 'a;
+
 #[cfg(test)]
 mod tests;

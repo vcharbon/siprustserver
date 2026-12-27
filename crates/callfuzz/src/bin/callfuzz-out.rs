@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use callfuzz::out::{self, Message, RunFiles, Verdict};
-use callfuzz::rerun::{self, Options, Refused};
+use callfuzz::rerun::{self, Options, Refused, Say};
 
 const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
@@ -218,7 +218,7 @@ fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
 }
 
 /// A verb that places a call again.
-type Again = fn(&Path, &Path, u64, &Options) -> Result<Vec<String>, Refused>;
+type Again = fn(&Path, &Path, u64, &Options, &mut Say<'_>) -> Result<(), Refused>;
 
 /// `verb` on the call `seed` of the run `dir`, placed by the generator beside
 /// this command.
@@ -233,12 +233,11 @@ fn again(
     let seed = out::parse_seed(seed).ok_or_else(|| usage(&format!("{seed:?} is no seed")))?;
     let own = std::env::current_exe().map_err(|e| io(Path::new("callfuzz-out"), e))?;
     let generator = own.with_file_name(rerun::GENERATOR);
-    let lines = verb(&generator, Path::new(dir), seed, &options).map_err(|why| match why {
+    let say = &mut |line: String| print_lines(vec![line]);
+    verb(&generator, Path::new(dir), seed, &options, say).map_err(|why| match why {
         Refused::Nothing(why) => Failure(1, why),
         Refused::Io(why) => Failure(3, why),
-    })?;
-    print_lines(lines);
-    Ok(())
+    })
 }
 
 fn write(dir: &Path) -> Result<(), Failure> {

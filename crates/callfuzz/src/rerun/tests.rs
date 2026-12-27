@@ -115,7 +115,9 @@ fn a_dimension_the_failure_needs_is_kept() {
         steps.push(format!("{name}:{}", rates.join(",")));
         Ok((!rates.contains(&"nat=0".to_string()), "k of 3".to_string()))
     };
-    let (lines, rates) = reduce(&["jitter", "nat", "tel"], &mut fails).unwrap();
+    let mut lines = Vec::new();
+    let say = &mut |line| lines.push(line);
+    let rates = reduce(&["jitter", "nat", "tel"], &mut fails, say).unwrap();
     assert_eq!(rates.unwrap(), ["jitter=0", "tel=0"]);
     assert_eq!(
         steps,
@@ -123,8 +125,8 @@ fn a_dimension_the_failure_needs_is_kept() {
     );
     assert_eq!(lines.len(), 4);
     assert!(lines[2].contains("without nat") && lines[2].contains("kept"), "{lines:?}");
-    let (lines, rates) = reduce(&["nat"], &mut |_, _| Ok((false, "0 of 3".into()))).unwrap();
-    assert_eq!((lines.len(), rates), (1, None));
+    let unseen = &mut |_: &str, _: &[String]| Ok((false, "0 of 3".into()));
+    assert_eq!(reduce(&["nat"], unseen, &mut |_| ()).unwrap(), None);
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;
