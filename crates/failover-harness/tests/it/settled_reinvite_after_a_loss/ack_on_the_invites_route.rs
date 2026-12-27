@@ -4,7 +4,9 @@
 //! refuses it and misses the ACK, lost on its way to him or with the worker.
 //! The worker is lost. The one that serves the call next ACKs the next copy of
 //! his final on the same Request-URI and Route, to the same next hop; an ACK a
-//! restarted worker sends again is the message it sent first.
+//! restarted worker sends again is the message it sent first. The call's
+//! decision states a header on every message: the re-INVITE carries it and no
+//! ACK of its refusal does, whichever worker and layer sends it.
 //!
 //! ```text
 //!   alice ──re-INVITE──▶ b1 ──re-INVITE, Route: P;outbound, P──▶ P ──▶ bob
@@ -21,6 +23,8 @@
 //! draining. The run's audit judges no worker, so a call one worker serves
 //! alone, its restart included, is held to the full suite as well.
 
+use b2bua::decision::HeaderUpdate;
+use call::features::StatedHeaders;
 use scenario_harness::rfc_timers::T1;
 use sip_message::header::HeaderName;
 use sip_message::SipRequest;
@@ -41,6 +45,26 @@ enum Missed {
     OnItsWay,
     /// With the worker, before it left.
     WithTheWorker,
+}
+
+/// The header the decision states on every message.
+const STATED: &str = "X-Stated";
+
+/// Every call to bob, [`STATED`] on every message of it.
+fn stating() -> Arc<dyn CallDecisionEngine> {
+    let engine = ScriptedDecisionEngine::builder().fallback(|_req| {
+        let mut stated = StatedHeaders::default();
+        stated.every_message.insert(STATED.into(), HeaderUpdate::line("s"));
+        let mut route = route_to_processing_refer("127.0.0.1", 5070);
+        route.features.stated_headers = Some(stated);
+        NewCallResponse::Route(route)
+    });
+    Arc::new(engine.build())
+}
+
+/// Whether `request` carries [`STATED`].
+fn states(request: &SipRequest) -> bool {
+    request.raw(HeaderName::from(STATED)).next().is_some()
 }
 
 /// The Request-URI, the Route rows and the next hop `sent` left with.
@@ -77,15 +101,19 @@ impl Scene {
     }
 
     /// Every ACK the workers sent for `held` took the path of its INVITE, which
-    /// states both routes the front proxy recorded; there are `acks` of them.
+    /// states both routes the front proxy recorded, and leaves out the header
+    /// the INVITE carries for the decision; there are `acks` of them.
     fn acks_took_the_invites_path(&self, held: &ServerTxn, acks: usize) {
         let invites = self.workers_sent(Method::Invite, held);
-        let invite = path(invites.first().expect("a worker sent the re-INVITE"));
+        let sent = invites.first().expect("a worker sent the re-INVITE");
+        assert!(states(&sent.0), "the re-INVITE carries the stated header");
+        let invite = path(sent);
         assert_eq!(invite.1.len(), 2, "the re-INVITE states the proxy's two routes: {invite:?}");
         let sent = self.workers_sent(Method::Ack, held);
         assert_eq!(sent.len(), acks, "the ACKs the workers sent");
         for ack in &sent {
             assert_eq!(path(ack), invite, "an ACK takes the path of its INVITE");
+            assert!(!states(&ack.0), "the ACK of a refusal carries no stated header");
         }
     }
 }
@@ -94,7 +122,7 @@ impl Scene {
 /// `missed` says, and `next` serves the call after the loss: his next copy
 /// draws the one ACK that reaches him, on the path of the re-INVITE.
 async fn refused(name: &str, refuser: Refuser, missed: Missed, next: Next) {
-    let mut s = Scene::answered(name, no_service).await;
+    let mut s = Scene::answered_deciding(name, no_service, stating()).await;
     let (sender, offer, target, label) = match refuser {
         Refuser::Bob => (&mut s.alice_dialog, REOFFER, s.bob.clone(), "bob"),
         Refuser::Alice => (&mut s.bob_dialog, BOB_SECOND, s.alice.clone(), "alice"),

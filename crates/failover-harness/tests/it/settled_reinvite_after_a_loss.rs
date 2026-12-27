@@ -218,13 +218,22 @@ struct Scene {
 
 impl Scene {
     async fn answered(name: &str, services: fn() -> Vec<b2bua::rules::ServiceDef>) -> Self {
+        Self::answered_deciding(name, services, decision()).await
+    }
+
+    /// [`Self::answered`], the call decided by `decision`.
+    async fn answered_deciding(
+        name: &str,
+        services: fn() -> Vec<b2bua::rules::ServiceDef>,
+        decision: Arc<dyn CallDecisionEngine>,
+    ) -> Self {
         let mut fh = FailoverHarness::new(name, &["b1", "b2"])
             .with_sync_level(SyncLevel::Applied)
             .with_worker_services(services)
             .with_worker_tune(|c| c.keepalive_interval_sec = KEEPALIVE_PAST_THE_TEST_SEC);
         let alice = fh.agent("alice", ALICE).await;
         let bob = fh.agent("bob", BOB).await;
-        let (proxy, b1, b2) = bring_up_deciding(&mut fh, decision()).await;
+        let (proxy, b1, b2) = bring_up_deciding(&mut fh, decision).await;
         let invite = alice.invite(&bob).with_sdp(OFFER);
         let placed = invite.identity(call_id_placed_on(PRIMARY, "settled"), "settled-tag");
         let mut call = placed.through(proxy.addr()).send().await;

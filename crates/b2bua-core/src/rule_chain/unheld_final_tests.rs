@@ -21,6 +21,11 @@ use crate::rules::default_rules;
 use crate::stack_identity::{build_call_via, RequestFacts, StackIdentityOpts};
 use crate::test_call::{invite, src, turn};
 
+#[path = "unheld_final_landing_tests.rs"]
+mod landing;
+#[path = "unheld_final_path_tests.rs"]
+mod path;
+
 fn key() -> sip_ids::SigningKey {
     sip_ids::SigningKey::new(&[9u8; 32]).expect("a 32-byte key")
 }
