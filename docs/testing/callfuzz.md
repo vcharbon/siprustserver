@@ -93,10 +93,12 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - A piece goes while the failure shows at least half as often as in step 1. `behind another
   failure` counts calls that also showed one the call as drawn did not: not taken as the same cause.
 - `kept: no call is legal without it` is a word the shape requires, not one seen to matter.
-- Where step 1 fails only sometimes, state a higher `--times`.
+- A word kept is tried again once less is left beside it. Where step 1 fails only sometimes, state
+  a higher `--times`.
 - What is left is placed once more, then printed as the shortest `replay` and as the generator's
   own command, which writes a new directory, for a report to whoever runs the element.
-- A step lasts as long as the failure's timer: allow one to three minutes.
+- A step lasts as long as the failure's timer: seconds in all for a refusal, two to four minutes
+  where the timer is 15 to 32 s.
 
 What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,

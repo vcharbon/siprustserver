@@ -101,7 +101,9 @@ pub(super) struct Reduced {
 
 /// What is left of a call once all it fails without is gone, each step told as
 /// it is known; none where the failure does not show at the start. What the
-/// words `told` of the failure do not name goes first, all of it at once.
+/// words `told` of the failure do not name goes first, all of it at once. A
+/// word kept is tried again once less is left beside it: what stood beside it
+/// may have hidden the failure.
 pub(super) fn reduce(
     step: &mut Step<'_>,
     told: &[Word],
@@ -124,6 +126,7 @@ pub(super) fn reduce(
     let (least, most) = expected.split_at(expected.len() / 2);
     halving.take_away(least, None)?;
     halving.take_away(most, None)?;
+    halving.settle()?;
     let Halving { first, left, steps, .. } = halving;
     Ok(Some(Reduced { left, first, steps }))
 }
@@ -133,8 +136,9 @@ struct Halving<'a, 'b> {
     say: &'a mut Say<'b>,
     first: Shown,
     left: Left,
-    /// The words the failure was not seen without.
-    kept: Vec<String>,
+    /// The words the failure was not seen without, each with what was left of
+    /// the call when it was tried.
+    kept: Vec<(String, Left)>,
     steps: usize,
 }
 
@@ -148,7 +152,7 @@ impl Halving<'_, '_> {
         if words.is_empty() {
             return Ok(true);
         }
-        let shown = match (shown, self.left.without(&words, &self.kept)) {
+        let shown = match (shown, self.left.without(&words, &self.kept_words())) {
             (Some(shown), _) => Some(shown),
             (None, None) => None,
             (None, Some(mut next)) => {
@@ -176,6 +180,25 @@ impl Halving<'_, '_> {
         Ok(false)
     }
 
+    /// Try again each word kept while more was left of the call than now.
+    fn settle(&mut self) -> Result<(), Refused> {
+        while let Some(n) = self.kept.iter().position(|(_, left)| *left != self.left) {
+            let (word, _) = self.kept.remove(n);
+            let alone = std::slice::from_ref(&word);
+            match self.left.without(alone, &self.kept_words()) {
+                Some(_) => {
+                    self.take_away(alone, None)?;
+                }
+                None => self.kept.push((word, self.left.clone())),
+            }
+        }
+        Ok(())
+    }
+
+    fn kept_words(&self) -> Vec<String> {
+        self.kept.iter().map(|(word, _)| word.clone()).collect()
+    }
+
     fn place(&mut self, next: &Left) -> Result<Shown, Refused> {
         self.steps += 1;
         (self.step)(self.steps, Some(next))
@@ -198,10 +221,10 @@ impl Halving<'_, '_> {
     fn keep(&mut self, word: &str, shown: Option<&Shown>) {
         let why = match shown {
             Some(shown) => format!("{} without it, {} with", shown.told(), self.first.told()),
-            None => format!("no call is legal without it and with {}", self.kept.join(" ")),
+            None => format!("no call is legal without it and with {}", self.kept_words().join(" ")),
         };
         (self.say)(format!("  {}. {word} kept: {why}", self.steps));
-        self.kept.push(word.to_string());
+        self.kept.push((word.to_string(), self.left.clone()));
     }
 }
 

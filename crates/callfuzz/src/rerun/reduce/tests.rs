@@ -92,6 +92,19 @@ fn a_failure_of_the_shape_is_left_with_the_shape() {
     assert_eq!((of_any.needs.unwrap(), of_any.steps.len()), (vec![], 2));
 }
 
+/// What stands beside a word may hide the failure without it: it is tried again
+/// once that is gone.
+#[test]
+fn a_word_kept_is_tried_again_once_less_stands_beside_it() {
+    let failing = |needs: &str| {
+        let hidden = needs.contains("hdr:emoji") && !needs.contains("jitter");
+        3 * usize::from(needs.contains("head:tight") && !hidden)
+    };
+    let told = reduced(PLAIN, "jitter<50ms hdr:emoji head:tight", &[], &failing);
+    assert!(told.lines.iter().any(|line| line.contains("jitter kept")), "{:?}", told.lines);
+    assert_eq!(told.needs.unwrap(), ["head:tight"]);
+}
+
 /// Half as often as the call as drawn holds, less does not: the count is
 /// always held against the first.
 #[test]
