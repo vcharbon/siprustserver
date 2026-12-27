@@ -130,6 +130,9 @@ pub struct WireFacts {
     pub setup_ended_at_ms: Option<i64>,
     pub answered_at_ms: Option<i64>,
     pub final_code: Option<u16>,
+    /// A non-2xx final to the caller's INVITE reached her and she has not
+    /// ACKed it yet: what she sends now left before she took it.
+    pub(crate) refusal_unacked: bool,
     /// The final's cause key (`<protocol>;cause=<n>`), when the first value
     /// of its Reason header states one.
     pub final_cause: Option<String>,
@@ -502,7 +505,7 @@ impl WireFacts {
             "INVITE" if initial && id.call_id == self.call_id.as_deref() => {
                 self.restart_setup(cseq)
             }
-            "ACK" => {}
+            "ACK" => self.refusal_unacked &= self.invite_cseq != Some(cseq),
             "CANCEL" => self.cancelled = true,
             _ => {
                 if method == "BYE" {
@@ -514,7 +517,9 @@ impl WireFacts {
                 let overtaker = crossed.overtaker(id, &self.pending, now);
                 self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
-                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
+                    let setup_refused = self.refusal_unacked;
+                    let sent = || Awaiting { setup_refused, ..crossed.awaiting(method, now) };
+                    self.pending.entry(key).or_insert_with(sent);
                 }
             }
         }
@@ -528,6 +533,7 @@ impl WireFacts {
         self.setup_ended_at_ms = None;
         self.answered_at_ms = None;
         self.final_code = None;
+        self.refusal_unacked = false;
         self.final_cause = None;
         self.final_retry_after_s = None;
         self.final_server = None;
@@ -557,6 +563,7 @@ impl WireFacts {
         if code < 300 {
             self.answered_at_ms = Some(now);
         } else {
+            self.refusal_unacked = true;
             mark_setup_refused(&mut self.pending);
             self.finals.setup_refused(&mut self.failures, now);
             self.final_cause =

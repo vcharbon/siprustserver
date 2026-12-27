@@ -104,6 +104,30 @@ async fn a_481_after_the_setup_s_non_2xx_final_is_no_failure() {
     }
 }
 
+/// The caller's INFO that leaves her after the 487 to her cancelled INVITE
+/// reached her socket and before her ACK of it crossed that 487: its 481 is
+/// no failure (RFC 3261 §12.2.2). One she sends after that ACK names a dialog
+/// she knows is over: a failure.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_request_that_crosses_the_setup_s_487_ends_with_her_ack_of_it() {
+    let ack = || (Side::Caller, Dir::Out, msg("ACK sip:b@h SIP/2.0", "c40", "1 ACK", "t1", ""));
+    let info = || (Side::Caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c40", "2 INFO", "t1", ""));
+    for (crossed, sent) in [(true, [info(), ack()]), (false, [ack(), info()])] {
+        let mut events = vec![
+            (Side::Caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c40", "1 INVITE", "", "")),
+            (Side::Caller, Dir::In, msg("SIP/2.0 183 Progress", "c40", "1 INVITE", "t1", "")),
+            the_cancel(Side::Caller),
+            the_setup_final(Side::Caller, "SIP/2.0 487 Request Terminated"),
+        ];
+        events.extend(sent);
+        let no_dialog = msg("SIP/2.0 481 No Dialog", "c40", "2 INFO", "t1", "");
+        events.push((Side::Caller, Dir::In, no_dialog));
+        let f = play(&events, None);
+        assert_eq!((f.failures.is_empty(), !f.saw_481), (crossed, crossed), "{:?}", f.failures);
+    }
+}
+
 /// A 481 to a side's UPDATE on an early dialog that arrives before the
 /// non-2xx final to its initial INVITE refuses a request on a dialog still
 /// live at the side: a failure, the caller's and a leg's, and the caller

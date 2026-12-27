@@ -1,8 +1,8 @@
 //! Which finals fail a side's in-dialog requests: a non-2xx unless the
 //! request was in flight as a BYE ended its dialog (or, for a 487, the leg
-//! it was relayed toward), or, for a 481 or a 487, as the non-2xx final to
-//! the side's initial INVITE ended its early dialogs, a retry the final asked for
-//! superseded it, or the call's losses explain it (a 481 or a 500,
+//! it was relayed toward), or, for a 481 or a 487, crossed the non-2xx final to
+//! the side's initial INVITE that ended its early dialogs, a retry the final
+//! asked for superseded it, or the call's losses explain it (a 481 or a 500,
 //! ADR-0071); and what is left unanswered.
 
 use std::collections::HashMap;
@@ -49,8 +49,9 @@ pub(crate) struct Awaiting {
     pub(crate) sent_at: i64,
     pub(crate) placed: u64,
     /// A non-2xx final to the side's initial INVITE reached the caller or
-    /// left the leg while the request awaited its final: the early dialog it
-    /// was sent on ended (RFC 3261 §12.1.2).
+    /// left the leg while the request awaited its final, or the caller sent
+    /// the request before she ACKed the one that had reached her: the early
+    /// dialog it was sent on ended as the two crossed (RFC 3261 §12.1.2).
     pub(crate) setup_refused: bool,
     pub(crate) body: Option<u64>,
 }
