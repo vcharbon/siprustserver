@@ -23,7 +23,7 @@ async fn built(run: &str, config: FuzzConfig, count: u64) -> Vec<Built> {
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let config = FuzzConfig { replayed_call_id: true, ..config };
-    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config).unwrap();
     let mut calls = Vec::new();
     for n in 0..count {
         let token = format!("{run}-token-{n}");
@@ -73,7 +73,7 @@ async fn only_a_call_without_a_transfer_refuses_a_renegotiation() {
     let charlie = h.agent("charlie", "127.0.0.1:5080").await;
     let refusing = |filter: &str| {
         let config = FuzzConfig::default().with(callfuzz::Dim::Answers, 100);
-        let cells = Cells::new(&Filter::parse(filter).unwrap(), config, true).unwrap();
+        let cells = Cells::new(&Filter::parse(filter).unwrap(), config).unwrap();
         let refuses = |n: usize| {
             let token = format!("{filter}-{n}");
             let (peer, target) = (&bob, Some(&charlie));
@@ -94,7 +94,7 @@ async fn a_party_given_a_media_address_states_it() {
     let h = Harness::new("cells-media");
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), FuzzConfig::default(), true);
+    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), FuzzConfig::default());
     let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "cells-media");
     env.media = vec![("bob", "192.0.2.2:40000".parse().unwrap())];
     let call = cells.unwrap().build(&env).expect("the call builds");
@@ -119,7 +119,7 @@ async fn the_audio_drawn_moves_the_bye_alone() {
     let of = |config: FuzzConfig, n: u64, token: &str| {
         let config = config.with(callfuzz::Dim::Codecs, 60);
         let config = FuzzConfig { call_seed: Some(n), replayed_call_id: true, ..config };
-        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config).unwrap();
         let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
         env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
         (cells.build(&env).expect("the call builds"), cells.audio_of(n).unwrap())
@@ -164,7 +164,7 @@ async fn a_move_is_the_last_act_of_its_party_and_its_refusal_is_drawn() {
     let (mut refused, mut still) = (0, 0);
     for n in 0..200 {
         let config = FuzzConfig { call_seed: Some(n), ..config };
-        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config).unwrap();
         let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "moves");
         env.media = crate::audio::MOVED_ROLES.map(|role| (role, to)).to_vec();
         let call = cells.build(&env).expect("the call builds");
@@ -205,7 +205,7 @@ async fn a_refused_transfer_is_sent_where_the_audio_plays() {
     for (n, plays) in (0..100).flat_map(|n| [(n, true), (n, false)]) {
         let config = FuzzConfig { call_seed: Some(n), ..config };
         let filter = Filter::parse("xfer=none,end=caller-bye").unwrap();
-        let cells = Cells::new(&filter, config, true).unwrap();
+        let cells = Cells::new(&filter, config).unwrap();
         let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "refers");
         env.media =
             plays.then(|| (CALLER, "192.0.2.1:40000".parse().unwrap())).into_iter().collect();
@@ -234,7 +234,7 @@ async fn a_call_no_party_talks_in_is_the_one_its_cell_states() {
     for n in 0..40 {
         let config = FuzzConfig { call_seed: Some(n), ..config }.with(callfuzz::Dim::Silence, 100);
         let filter = Filter::parse("xfer=none,talk=short,end=caller-bye").unwrap();
-        let cells = Cells::new(&filter, config, true).unwrap();
+        let cells = Cells::new(&filter, config).unwrap();
         let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "silent");
         let call = cells.build(&env).expect("the call builds");
         let drawn = callfuzz::drawn().lock().unwrap().remove("silent").expect("the draw is kept");

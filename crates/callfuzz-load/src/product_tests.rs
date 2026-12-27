@@ -84,6 +84,30 @@ fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
 }
 
+/// The black-box draw leaves out what the preset names; a rate, or the
+/// dimension of a cell, stated beside it holds over it.
+#[test]
+fn the_black_box_draw_yields_to_what_is_stated_beside_it() {
+    let config = |args: &[&str]| flags(args).config().unwrap();
+    let rates =
+        |config: &FuzzConfig| [Dim::Copy, Dim::Nat, Dim::OriginBreak].map(|d| config.pct(d));
+    let plain = config(&["--fuzz-black-box"]);
+    assert_eq!((rates(&plain), plain.probe), ([0, 0, 0], false));
+    assert_eq!(rates(&config(&["--fuzz-rate", "nat=20", "--fuzz-black-box"])), [0, 20, 0]);
+    let draws = |args: &[&str], ending: &str| {
+        let cells = Fuzzed::default().cells(&flags(args)).unwrap();
+        let ending = format!("end={ending}");
+        (0..2000).any(|n| cells.cell_of(cells.seed_at(n)).to_string().contains(&ending))
+    };
+    let short = ["--fuzz-cells", "then=bye,talk=short,xfer=none"];
+    let black_box = ["--fuzz-black-box", short[0], short[1]];
+    for ending in ["keepalive-unanswered", "prack-unanswered"] {
+        assert!(draws(&short, ending) && !draws(&black_box, ending), "{ending}");
+        let stated = format!("end={ending}");
+        assert!(draws(&["--fuzz-black-box", "--fuzz-cells", &stated], ending), "{ending}");
+    }
+}
+
 /// The registry of a run between a caller and a callee, under the flags
 /// `args` states.
 pub(super) fn registry(args: &[&str]) -> ShapeRegistry {

@@ -28,7 +28,7 @@ fn a_word_no_cell_spells_is_refused() {
 fn two_runs_of_one_seed_draw_the_same_calls_and_a_seed_replays_its_own() {
     let run = |run_seed, call_seed| {
         let config = FuzzConfig { run_seed, call_seed, ..FuzzConfig::default() };
-        Cells::new(&Filter::default(), config, true).unwrap()
+        Cells::new(&Filter::default(), config).unwrap()
     };
     let calls = |cells: &Cells| -> Vec<(u64, Cell)> {
         (0..50).map(|n| cells.seed_at(n)).map(|seed| (seed, cells.cell_of(seed))).collect()

@@ -52,6 +52,14 @@ impl Filter {
         Ok(Self(terms))
     }
 
+    /// This filter, with the terms of `base` on the dimensions it does not
+    /// name.
+    pub fn over(mut self, base: Self) -> Self {
+        let named: Vec<String> = self.0.iter().map(|(name, ..)| name.clone()).collect();
+        self.0.extend(base.0.into_iter().filter(|(name, ..)| !named.contains(name)));
+        self
+    }
+
     fn keeps(&self, cell: &Cell) -> bool {
         let text = cell.to_string();
         let states = |name: &str, values: &[String]| {
@@ -76,7 +84,6 @@ impl Filter {
 pub struct Cells {
     cells: Vec<Cell>,
     config: FuzzConfig,
-    probed: bool,
     placed: Mutex<Placed>,
 }
 
@@ -89,12 +96,13 @@ struct Placed {
 }
 
 impl Cells {
-    /// The cells of `filter`, fuzzed under `config`; the parties of an
-    /// answered call probe their dialog when `probed`
-    /// ([`generator::probed_plan`]), which an element answering an in-dialog
-    /// request in the peer's place fails.
-    pub fn new(filter: &Filter, config: FuzzConfig, probed: bool) -> Result<Self, String> {
-        Ok(Self { cells: filter.cells()?, config, probed, placed: Mutex::default() })
+    /// The cells `filter` keeps of those `config` leaves in
+    /// ([`FuzzConfig::cells`]), what it names over what `config` does, fuzzed
+    /// under `config`; the parties of an answered call probe their dialog
+    /// where it says so ([`generator::probed_plan`]).
+    pub fn new(filter: &Filter, config: FuzzConfig) -> Result<Self, String> {
+        let kept = filter.clone().over(Filter::parse(config.cells)?).cells()?;
+        Ok(Self { cells: kept, config, placed: Mutex::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.
@@ -155,7 +163,7 @@ impl ActorScenario for Cells {
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
-        let mut plan = match self.probed {
+        let mut plan = match self.config.probe {
             true => generator::probed_plan(&cell, default_binder()),
             false => generator::plan(&cell, default_binder()),
         };

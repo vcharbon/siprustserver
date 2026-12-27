@@ -80,6 +80,12 @@ pub struct FuzzConfig {
     /// a late re-attempt goes twice this past the call's end, a new call to it
     /// (`crate::reattempt`).
     pub identity_memory: Duration,
+    /// The cells a run of generated cells leaves out, as its filter spells
+    /// them (`end!=ack-withheld`); empty leaves none out.
+    pub cells: &'static str,
+    /// The parties of an answered generated cell probe their dialog with an
+    /// `OPTIONS`, whose answer names the party that took it.
+    pub probe: bool,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -135,8 +141,8 @@ impl Default for FuzzConfig {
     /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
     /// all-chars values, hand-framed multipart bodies, odd header blocks,
     /// every party free to send an odd INFO, strays from the callees `bob` and
-    /// `bob2`, a network that loses nothing, and a system that remembers an
-    /// ended call for 300 s.
+    /// `bob2`, a network that loses nothing, a system that remembers an
+    /// ended call for 300 s, and every cell, its dialog probed.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
@@ -164,11 +170,30 @@ impl Default for FuzzConfig {
             lossy: false,
             echoes: false,
             identity_memory: Duration::from_secs(300),
+            cells: "",
+            probe: true,
         }
     }
 }
 
 impl FuzzConfig {
+    /// The default draw without what a system the caller does not run may
+    /// fail while every RFC allows what it did: a callee whose silence only a
+    /// keepalive or a give-up of the system's own ends (no RFC asks for either);
+    /// copies timed off transaction holds, which a compliant system may free
+    /// at another instant; a Via naming a port nobody listens on, which only
+    /// RFC 3581 answers right; a party breaking its own `o=` line, which a
+    /// system relaying descriptions passes on (RFC 3264 §8); and the probes,
+    /// which an element answering in the peer's place fails (RFC 3261 §11.2).
+    pub fn black_box() -> Self {
+        let base = FuzzConfig {
+            cells: "end!=keepalive-unanswered|prack-unanswered",
+            probe: false,
+            ..FuzzConfig::default()
+        };
+        [Dim::Copy, Dim::Nat, Dim::OriginBreak].into_iter().fold(base, |c, dim| c.with(dim, 0))
+    }
+
     /// The seed the call of `token` draws from.
     pub fn seed_of(&self, token: &str) -> u64 {
         crate::call_seed(self.run_seed, self.call_seed, token)

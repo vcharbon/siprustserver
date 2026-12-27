@@ -26,7 +26,7 @@ pub struct Fuzzed {
 impl Fuzzed {
     fn cells(&self, flags: &FuzzFlags) -> Result<Arc<Cells>, String> {
         let filter = Filter::parse(&flags.fuzz_cells)?;
-        let cells = Cells::new(&filter, flags.config()?, !flags.fuzz_no_probe)?;
+        let cells = Cells::new(&filter, flags.config()?)?;
         Ok(self.cells.get_or_init(|| Arc::new(cells)).clone())
     }
 }
@@ -57,6 +57,11 @@ pub struct FuzzFlags {
     /// Every held callee rings a drawn train of provisionals.
     #[arg(long)]
     pub fuzz_train: bool,
+    /// The draw fair to a system under test you do not run: without what one
+    /// may fail while every RFC allows what it did (docs/testing/callfuzz.md).
+    /// A `--fuzz-rate`, or a dimension `--fuzz-cells` names, holds over it.
+    #[arg(long)]
+    pub fuzz_black_box: bool,
     /// The parties of a `fz_cell` call do not probe their dialog, for an
     /// element that answers an in-dialog request in the peer's place.
     #[arg(long)]
@@ -85,15 +90,20 @@ fn seed(text: &str) -> Result<u64, String> {
 }
 
 impl FuzzFlags {
-    /// The configuration the flags state, over the fuzzer's defaults; no
-    /// audio is drawn where none is said.
+    /// The configuration the flags state, over the fuzzer's defaults or its
+    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said.
     pub fn config(&self) -> Result<FuzzConfig, String> {
+        let base = match self.fuzz_black_box {
+            true => FuzzConfig::black_box(),
+            false => FuzzConfig::default(),
+        };
         let mut config = FuzzConfig {
             run_seed: seed(&self.fuzz_seed)?,
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
             train: self.fuzz_train,
-            ..FuzzConfig::default()
+            probe: base.probe && !self.fuzz_no_probe,
+            ..base
         };
         for rate in &self.fuzz_rate {
             config.rates.state(rate)?;
@@ -131,9 +141,14 @@ impl Product for Fuzzed {
         "The load generator, its calls drawn by the seeded call fuzzer"
     }
 
+    /// A held callee rings long enough for a CANCEL to be timed against its
+    /// answer ([`callshapes::plan::CancelAt`]).
+    fn flag_defaults(&self) -> &'static [(&'static str, &'static str)] {
+        &[("ring_delay_ms", "2000")]
+    }
+
     fn configure(&self, flags: &FuzzFlags, _: &mut Args) -> Result<(), String> {
-        flags.config()?;
-        Filter::parse(&flags.fuzz_cells)?.cells().map(|_| ())
+        Cells::new(&Filter::parse(&flags.fuzz_cells)?, flags.config()?).map(|_| ())
     }
 
     fn registry(&self, flags: &FuzzFlags, _: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
