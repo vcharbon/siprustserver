@@ -16,10 +16,16 @@ pub const OUTCOME: &str = "outcome";
 /// of the message log lost.
 pub const ACCOUNTING: &str = "accounting";
 
+/// The clause of a call that ended as it may not: what the call came to,
+/// after whatever else it showed.
+pub const ENDING: &str = "ending";
+
 /// The findings of a joined line (`{record, seed, draw, unasked,
 /// late_final}`, [`crate::join()`]): its ending when the call does not accept
 /// it (`producer_verdict` neither `ok:` nor `degraded:`), each failure of
-/// `unasked`, and its `late_final`. A passing line has none.
+/// `unasked`, and its `late_final`. A passing line has none. Each is dated
+/// where the record states when it was seen: the ending by the final the call
+/// does not accept, any other not at all, what the call came to.
 pub fn record_findings(line: &Value) -> Vec<Finding> {
     let record = &line["record"];
     let call = call_of(OUTCOME, line);
@@ -28,10 +34,11 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
     if !(verdict.starts_with("ok:") || verdict.starts_with("degraded:")) {
         let fields = ["ending", "final_code", "reason"].map(|k| scalar(&record[k]));
         out.push(Finding {
-            clause: "ending".into(),
+            clause: ENDING.into(),
             rule: Some(verdict.to_string()),
             expected: Some("an ok: or degraded: ending".into()),
             observed: Some(fields.into_iter().flatten().collect::<Vec<_>>().join(" ")),
+            at_ms: refused_at(record),
             ..call.clone()
         });
     }
@@ -43,6 +50,7 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
             clause: "late_final".into(),
             expected: Some(format!("the final within {bound} ms of the INVITE")),
             observed: Some(format!("the final {took} ms after it")),
+            at_ms: record["setup_ended_at_ms"].as_u64(),
             ..call
         });
     }
@@ -56,6 +64,7 @@ pub fn heard_findings(line: &Value, heard: &Line) -> Vec<Finding> {
     let named = |f: &Finding| Finding {
         clause: f.clause.clone(),
         observed: f.observed.clone(),
+        at_ms: f.at_ms,
         ..call.clone()
     };
     heard.findings.iter().map(named).collect()
@@ -122,8 +131,25 @@ fn failure(f: &Value, call: &Finding) -> Finding {
         rule: f["rule"].as_str().map(str::to_string).or(method_code),
         step: (!step.is_empty()).then(|| step.join(":")),
         observed: f["detail"].as_str().map(str::to_string),
+        at_ms: seen_at(f),
         ..call.clone()
     }
+}
+
+/// When the final a call does not accept (`status_<code>`) ended its setup.
+fn refused_at(record: &Value) -> Option<u64> {
+    let refused = record["producer_verdict"].as_str()?.starts_with("status_");
+    let setup = refused && record["answered_at_ms"].is_null();
+    setup.then(|| record["setup_ended_at_ms"].as_u64())?
+}
+
+/// When a `failures` entry was seen on the wire: the message its RFC check
+/// names (`wire_at_ms`), else its own instant, but for a `protocol` entry of
+/// no step, a check read once the call is over.
+fn seen_at(f: &Value) -> Option<u64> {
+    let read_at_the_end = f["kind"] == "protocol" && f["step"].is_null();
+    let own = || f["at_ms"].as_u64().filter(|_| !read_at_the_end);
+    f["wire_at_ms"].as_u64().or_else(own)
 }
 
 fn late_final(v: &Value) -> Option<(i64, i64)> {
@@ -186,6 +212,29 @@ mod tests {
             && f.shape.as_deref() == Some("s")
             && f.phase.as_deref() == Some("answered")
             && f.draw.as_deref() == Some("d")));
+    }
+
+    /// A finding is dated by the message at fault, by the refusal seen, or by
+    /// the final that ended the call; a check read at the end that names no
+    /// message is not dated.
+    #[test]
+    fn a_finding_is_dated_where_the_record_says_when_it_was_seen() {
+        let mut line = line(
+            "status_480",
+            json!([
+                {"kind": "protocol", "rule": "r", "step": null, "at_ms": 90, "wire_at_ms": 20},
+                {"kind": "protocol", "rule": "r", "step": null, "at_ms": 90},
+                {"kind": "dialog_request", "method": "INFO", "code": 481, "at_ms": 30},
+                {"kind": "protocol", "rule": STEP_TIMEOUT, "step": "ringing", "at_ms": 90},
+            ]),
+            Value::Null,
+        );
+        line["record"]["setup_ended_at_ms"] = json!(70);
+        let dates =
+            |line: &Value| record_findings(line).iter().map(|f| f.at_ms).collect::<Vec<_>>();
+        assert_eq!(dates(&line), [Some(70), Some(20), None, Some(30), Some(90)]);
+        line["record"]["producer_verdict"] = json!("rfc_audit_fail");
+        assert_eq!(dates(&line)[0], None, "what its other findings made of the call");
     }
 
     /// A step timeout is a [`TIMEOUT`], one signature whatever step waited;

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::*;
@@ -111,12 +112,43 @@ fn the_writer_keeps_the_failing_calls_alone() {
     assert!(triage.starts_with("# callfuzz run-1: FINDINGS\n"), "{triage}");
     assert!(
         triage.contains(&format!(
-            "| `{}` | scenario | wrong_status |  | alice:ring@early | 2 | 2 |",
+            "| `{}` | scenario | wrong_status |  | alice:ring@early | 2 | 2 | 2 |",
             f.sig
         )),
         "{triage}"
     );
     assert!(triage.contains("486 Busy Here") && triage.contains("[LATE]"), "{triage}");
+}
+
+/// A failed call counts under the finding it shows first, whichever check
+/// found it first; what it shows later is listed after it, and a mode that
+/// leads no call has a row and no section.
+#[test]
+fn the_page_counts_a_call_under_its_first_finding() {
+    let dir = scratch("run-order");
+    let mut out = Output::new(&dir, Run::default(), Commands::default(), Keep::Failing);
+    out.judged(Section::BlackBox, "scenario", 40);
+    let at = |seed, step, at_ms| Finding { at_ms, ..finding(seed, "scenario", step) };
+    for seed in 1..=3 {
+        out.finding(at(seed, "late", Some(30))).unwrap();
+        out.finding(at(seed, "early", Some(15))).unwrap();
+        out.call(call(seed));
+    }
+    for seed in 1..=40 {
+        out.drawn(seed, if seed <= 4 { "by=caller cancel+5ms" } else { "by=caller" });
+    }
+    let verdict = out.write().unwrap();
+    let first = |step: &str| {
+        let of_step = |s: &&Signature| s.step.as_deref() == Some(step);
+        verdict.signatures.iter().find(of_step).map(|s| (s.first, s.calls))
+    };
+    assert_eq!((first("early"), first("late")), (Some((Some(3), 3)), Some((Some(0), 3))));
+    let page = std::fs::read_to_string(dir.join(TRIAGE)).unwrap();
+    assert_eq!(page.matches("\n## `").count(), 1, "one section: {page}");
+    assert!(page.contains("- then, in 3 call(s): "), "{page}");
+    assert!(page.contains("- drawn `cancel`: in 3 of 3 failing, 1 of 37 passing"), "{page}");
+    assert!(page.contains("- shown at +5ms") && !page.contains("not known"), "{page}");
+    assert_eq!(super::triage(&RunFiles::load(&dir).unwrap()), page, "the page from its files");
 }
 
 /// `Keep::All` keeps every call's datagrams.
@@ -234,7 +266,7 @@ fn a_run_against_its_baseline_lists_only_new_signatures() {
                 Finding { sig: signature(&f), ..f }
             })
             .collect();
-        Verdict::of(Run::default(), &checks, &findings)
+        Verdict::of(Run::default(), &checks, &findings, &BTreeMap::new())
     };
     let base = with(&["a#1", "b"]);
     let run = with(&["a#2", "c"]);

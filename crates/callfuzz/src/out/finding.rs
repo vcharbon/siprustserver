@@ -39,6 +39,10 @@ pub struct Finding {
     pub rule: Option<String>,
     pub expected: Option<String>,
     pub observed: Option<String>,
+    /// When the call showed it, on the clock of the messages
+    /// ([`super::Message::t_ms`]): the message at fault, or the end of a wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     /// The call's seed ([`seed_text`]).
     pub seed: Option<String>,
     /// The call's key: the Call-ID its caller sent.

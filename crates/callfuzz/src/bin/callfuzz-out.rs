@@ -1,6 +1,6 @@
 //! `callfuzz-out`: a run's directory judged into the four files of
 //! `callfuzz::out`, and read back: a call's ladder or capture, the signatures
-//! new against a baseline run, `TRIAGE.md` again.
+//! new against a baseline run, two runs compared, `TRIAGE.md` again.
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,11 @@ USAGE
                                        one tab-separated row per signature: sig findings calls
                                        check clause rule step; with --baseline, only those the
                                        run <base> lacks
+  callfuzz-out compare <a> <b>         two judged runs of the same calls (the same seeds, drawn
+                                       alike: the draws.jsonl of both): one tab-separated row
+                                       per signature with the calls of each, sig A B check
+                                       clause rule step, then the calls failed in one alone,
+                                       their signatures, the first shown first, and their draw
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
@@ -60,7 +65,7 @@ EXAMPLE, from a checkout, the server under test at 192.0.2.5:5060
 
 EXIT
   0 done, whatever the verdict; 1 no message of <call> was kept (it did not fail, or the
-  log lost it); 2 usage; 3 a file did not read or write, its path and line named";
+  log lost it), or the runs to compare did not draw the same calls; 2 usage; 3 a file did not read or write, its path and line named";
 
 /// Why a verb did not complete, and its exit code.
 struct Failure(u8, String);
@@ -95,6 +100,7 @@ fn run(args: &[&str]) -> Result<(), Failure> {
         ["signatures", dir, "--baseline", base] => {
             signatures(Path::new(dir), Some(Path::new(base)))
         }
+        ["compare", a, b] => compare(Path::new(a), Path::new(b)),
         ["triage", dir] => {
             let files = load(Path::new(dir))?;
             let path = Path::new(dir).join(out::TRIAGE);
@@ -182,6 +188,12 @@ fn signatures(dir: &Path, baseline: Option<&Path>) -> Result<(), Failure> {
         None => run.signatures.iter().collect(),
     };
     print_lines(rows.into_iter().map(out::signature_row));
+    Ok(())
+}
+
+fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
+    let side = |dir| out::Side::load(dir).map_err(unread);
+    print_lines(out::compare(&side(a)?, &side(b)?).map_err(|why| Failure(1, why))?);
     Ok(())
 }
 

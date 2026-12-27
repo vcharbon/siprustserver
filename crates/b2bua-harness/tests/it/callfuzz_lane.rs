@@ -321,11 +321,13 @@ fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>, b2bua: SocketAddr) -> S
 }
 
 /// One fuzzed call as the run's output takes it: the stage its judging
-/// reached, its findings (each naming the call) and its datagrams.
+/// reached, its findings (each naming the call), its datagrams and what it
+/// was drawn as.
 struct Judged {
     stage: Stage,
     findings: Vec<Finding>,
     call: Call,
+    draw: String,
 }
 
 /// The findings of a call whose run panicked with `payload` at `stage`: its
@@ -422,7 +424,7 @@ async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Jud
         None => Vec::new(),
     };
     let call = Call { seed: Some(seed), call_id, datagrams };
-    Judged { stage, findings, call }
+    Judged { stage, findings, call, draw }
 }
 
 /// The rates this lane draws apart from the table's defaults: a late copy and
@@ -496,6 +498,7 @@ fn fuzzed_calls_through_the_b2bua() {
         for (section, check) in judged.stage.judged() {
             out.judged(*section, check, 1);
         }
+        out.drawn(judged.call.seed.unwrap_or_default(), &judged.draw);
         for f in judged.findings {
             out.finding(f).expect("every finding is of a check of CHECKS");
         }

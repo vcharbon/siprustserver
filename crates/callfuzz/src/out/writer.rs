@@ -79,6 +79,8 @@ pub struct Output {
     checks: BTreeMap<String, (Section, u64)>,
     findings: Vec<Finding>,
     failing: BTreeSet<String>,
+    /// What each call was drawn as, by the name its findings give it.
+    draws: BTreeMap<String, String>,
     kept: Vec<Call>,
 }
 
@@ -94,6 +96,7 @@ impl Output {
             checks: BTreeMap::new(),
             findings: Vec::new(),
             failing: BTreeSet::new(),
+            draws: BTreeMap::new(),
             kept: Vec::new(),
         }
     }
@@ -143,6 +146,13 @@ impl Output {
         Ok(())
     }
 
+    /// The call of `seed` was drawn as `draw`: stated of every call, passing
+    /// or not, it tells what the failing ones have in common
+    /// ([`super::Signature::words`]).
+    pub fn drawn(&mut self, seed: u64, draw: &str) {
+        self.draws.insert(seed_text(seed), draw.to_string());
+    }
+
     /// The datagrams of `call`, kept when a finding names the call or when
     /// [`Keep::All`] keeps every call.
     pub fn call(&mut self, call: Call) {
@@ -158,7 +168,7 @@ impl Output {
         for call in &self.kept {
             messages.extend(call.messages());
         }
-        let verdict = Verdict::of(self.run, &self.checks, &self.findings);
+        let verdict = Verdict::of(self.run, &self.checks, &self.findings, &self.draws);
         let files = RunFiles { verdict, findings: self.findings, messages };
         std::fs::create_dir_all(&self.dir)?;
         files.write(&self.dir)?;

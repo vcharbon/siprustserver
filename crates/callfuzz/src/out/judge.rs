@@ -53,6 +53,7 @@ pub fn judge(dir: &Path) -> Result<Verdict, String> {
     if let Some(draws) = &draws {
         out.judged(Section::BlackBox, ACCOUNTING, draws.len() as u64);
         join_findings(&joined).into_iter().try_for_each(|f| out.finding(f))?;
+        draws.values().for_each(|d| out.drawn(d.seed, &d.desc));
     }
     if dir.join(AUDIO).exists() {
         let mut heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
