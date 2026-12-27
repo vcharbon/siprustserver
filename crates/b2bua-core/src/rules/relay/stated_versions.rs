@@ -20,7 +20,7 @@ const MAX_SESSIONS: usize = 8;
 /// Note the version `message`, received from `leg_id`'s peer, states in a
 /// description that takes part in an offer/answer exchange: one in a method
 /// that negotiates, a response below 300 where it is one ([`Carried::of`]).
-pub(crate) fn note_stated(call: &mut Call, leg_id: &str, message: &SipMessage) {
+pub fn note_stated(call: &mut Call, leg_id: &str, message: &SipMessage) {
     let (method, status, sdp) = match message {
         SipMessage::Request(req) => (req.method(), None, req.sdp()),
         SipMessage::Response(resp) => (resp.cseq().method(), Some(resp.status()), resp.sdp()),
@@ -37,11 +37,12 @@ pub(super) fn note_version(call: &mut Call, leg_id: &str, sdp: &[u8]) {
         return;
     };
     let sessions = &mut leg.sdp_facts.stated_versions;
-    let known = sessions.iter().position(|s| last_of(s, &now).is_some());
-    let mut session = match known {
-        Some(at) => sessions.remove(at),
-        None => StatedVersions { last: now.value().to_string(), before: None },
-    };
+    let (known, others): (Vec<_>, Vec<_>) =
+        std::mem::take(sessions).into_iter().partition(|s| last_of(s, &now).is_some());
+    let mut session = known
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| StatedVersions { last: now.value().to_string(), before: None });
     if let Some(last) = last_of(&session, &now) {
         let version = now.session_version;
         if version > last {
@@ -51,10 +52,8 @@ pub(super) fn note_version(call: &mut Call, leg_id: &str, sdp: &[u8]) {
             session.before = session.before.max(Some(version));
         }
     }
-    if sessions.len() >= MAX_SESSIONS {
-        sessions.remove(0);
-    }
-    sessions.push(session);
+    let past_the_cap = others.len().saturating_add(1).saturating_sub(MAX_SESSIONS);
+    *sessions = others.into_iter().skip(past_the_cap).chain([session]).collect();
 }
 
 /// Whether `now`, a description's origin leaving toward a peer that holds
