@@ -508,7 +508,8 @@ pub(super) struct Transaction {
     pub(super) dead_hop_reported: bool,
     /// On a seeded INVITE client txn: what was left at
     /// [`created_at`](Self::created_at) of the INVITE bound its first copy
-    /// started, in ms. `None` on one whose whole bound runs from there.
+    /// started, in ms, its callee's time to repeat a 2xx at least
+    /// (`client_give_up::left_past_a_repeat`). `None` on one whose whole bound runs from there.
     pub(super) invite_left: Option<u64>,
     /// On an INVITE client txn: a provisional above 100 answered it, so the
     /// TU holds a response and is never told the hop is alive.

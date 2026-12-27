@@ -153,9 +153,9 @@ impl Owner {
     /// its provisional ends on it, not on Timer B.
     ///
     /// The bound is measured from the ORIGINAL SEND, on another node where the
-    /// transaction is a seed ([`Transaction::invite_left`]), so its configured
-    /// ordering against the app's setup/no-answer deadline holds however late
-    /// the provisional arrives. No-op for a non-INVITE, a txn already re-armed —
+    /// transaction is a seed ([`Transaction::invite_left`]: its callee's time to
+    /// repeat a 2xx at least), so its configured ordering against the app's
+    /// setup/no-answer deadline holds however late the provisional arrives. No-op for a non-INVITE, a txn already re-armed —
     /// a second provisional never extends the bound — a txn that gave up, and
     /// one whose hop was already reported dead: it keeps Timer B.
     pub(super) fn rearm_invite_bound(&mut self, branch: &str) {
@@ -212,11 +212,11 @@ impl Owner {
     }
 }
 
-/// What is left of a deadline of `full_ms` that waits for an INVITE's first
-/// response, `age_ms` past the INVITE's first copy, where the INVITE is sent
-/// again now: at least [`next_2xx_within`] and T1 more, never past `full_ms`. A
-/// callee with no final yet answers that copy at once (RFC 3261 §17.2.1); one
-/// that sent his 2xx absorbs it (RFC 6026 §7.1) and is heard at his next 2xx.
+/// What is left of a deadline of `full_ms` that waits for an answer to an INVITE
+/// seeded now, `age_ms` past its first copy: at least [`next_2xx_within`] and T1
+/// more, the deadline passed included, and never past `full_ms`. His 2xx may
+/// have been lost with the node that sent the INVITE: he absorbs a copy of the
+/// INVITE (RFC 6026 §7.1) and is heard at his next 2xx.
 pub(super) fn left_past_a_repeat(full_ms: u64, age_ms: u64) -> u64 {
     full_ms.saturating_sub(age_ms).max(next_2xx_within(age_ms) + T1).min(full_ms)
 }

@@ -178,8 +178,7 @@ fn record_seeds(
 /// have its final: the seed opens as an INVITE that drew no provisional and
 /// sends it again, which the callee answers with its latest provisional,
 /// releasing the CANCEL, or with its final, which ends the transaction with the
-/// CANCEL unsent (§17.2.1). Past the INVITE bound it is not sent again, and
-/// opens on the provisional on record. A record that does not rebuild the caller's INVITE
+/// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
 /// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead
 /// ends at the Timer B its first copy started, and past it seeds none here
 /// ([`given_up_seeds`](super::given_up_dialled::given_up_seeds)).
@@ -224,12 +223,9 @@ fn dialog_creating_seed(
         None => None,
     };
     let mut seed = dialled_seed(leg, dialled, record, reads)?;
-    if let TxnSeed::ClientInvite { bound_ms, invite_left_ms, provisional, .. } = &mut seed {
+    if let TxnSeed::ClientInvite { bound_ms, invite_left_ms, .. } = &mut seed {
         *bound_ms = left;
         *invite_left_ms = invite_left(leg, record, now_ms);
-        if left.is_none() && *invite_left_ms == Some(0) {
-            *provisional = drew_provisional(leg);
-        }
     }
     Some(seed)
 }

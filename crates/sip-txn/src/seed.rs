@@ -10,7 +10,7 @@ use sip_message::{SipRequest, SipResponse};
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
 /// held it. A client INVITE the record holds no provisional for is re-sent at the
-/// seed, unless it gave up or its bound ended; no other INVITE seed is.
+/// seed, unless it gave up; no other INVITE seed is.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
@@ -20,16 +20,15 @@ pub enum TxnSeed {
     /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
     /// dead already (ADR-0044).
     /// `invite_left_ms` is what is left, where `bound_ms` is none, of the INVITE
-    /// bound the first copy started, its end reported; `None` where the record
-    /// names no end, the whole bound then runs from the seed. The first-response
-    /// deadline and Timer B run from that first copy too, each leaving a
-    /// callee that answered 2xx the time to repeat it (§13.3.1.4). At 0 the
-    /// bound ended with no node serving the INVITE: the seed sends no INVITE and
-    /// reports its end at once.
+    /// bound the first copy started, 0 once it ended, its end reported; `None`
+    /// where the record names no end, the whole bound then runs from the seed.
+    /// The first-response deadline and Timer B run from that first copy too. Each
+    /// of the three, ended or not, leaves a callee that answered 2xx the time to
+    /// repeat it (§13.3.1.4).
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
-    /// §9.1), and the INVITE, its bound still running, is re-sent at the seed so
-    /// the callee resends its latest provisional (§17.2.1).
+    /// §9.1), and the INVITE is re-sent at the seed so the callee resends
+    /// its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
     /// its first provisional (§9.1), so sent at the seed, with no INVITE, on
     /// one that opens `Proceeding`.

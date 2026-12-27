@@ -38,7 +38,8 @@ impl Owner {
     /// and an occupant attributed to none that takes a seed's final — so the
     /// self-release count (ADR-0014) holds the copy until the seed clears.
     /// A client seed gives up where its first copy would have, as far as the
-    /// seed states what is left; a server INVITE's backstop is an active
+    /// seed states what is left, or once an INVITE's callee had the time to
+    /// repeat his 2xx ([`left_past_a_repeat`]); a server INVITE's backstop is an active
     /// INVITE's from now, so it lives at most one bound longer than it would
     /// have on the node that admitted it; an Accepted seed is held for Timer L
     /// from now.
@@ -63,7 +64,6 @@ impl Owner {
                     bound_ms,
                     invite_left_ms,
                 } => {
-                    let sent_again = !provisional && !bound_ended(bound_ms, invite_left_ms);
                     let call_id = invite.call_id().as_str().to_string();
                     let cancelled = cancel.as_ref().filter(|_| provisional);
                     let cancelled =
@@ -78,7 +78,7 @@ impl Owner {
                     if let Some(branch) = cancelled.filter(|_| went_in) {
                         self.flush_cancel_on_provisional(homes, &branch).await;
                     }
-                    if let Some((ack, to)) = ack_ahead.filter(|_| went_in && sent_again) {
+                    if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
                         self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
                     }
                     went_in
@@ -348,12 +348,13 @@ impl Owner {
     /// copy with its latest provisional (§17.2.1), so the copy learns a
     /// provisional the record lost, PRACKs a reliable one, and releases a
     /// CANCEL held on it. It gives up at `bound_ms`, what is left of the
-    /// first copy's Timer B, where the seed states it; else at `invite_left_ms`,
-    /// what is left of its INVITE bound, once a provisional is known. A
+    /// first copy's Timer B, where the seed states it; else, once a provisional is
+    /// known, at what is left of its INVITE bound, `invite_left_ms`. A
     /// `Trying` seed that states no `bound_ms` runs Timer A, whose first rung is
     /// that copy, and what is left of Timer B and of the first-response
-    /// deadline (ADR-0044), a hop silent past them being a dead one. One whose
-    /// INVITE bound ended ([`bound_ended`]) sends no INVITE and gives up at once.
+    /// deadline (ADR-0044), a hop silent past them being a dead one. The three
+    /// leave a callee that answered the time to repeat his 2xx, ended or not
+    /// ([`left_past_a_repeat`]).
     /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
@@ -367,21 +368,22 @@ impl Owner {
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
         let full = self.invite_initial_timeout_ms;
-        let invite_left = invite_left_ms.map_or(full, |left| left.min(full));
-        let sent_again = !provisional && !bound_ended(bound_ms, invite_left_ms);
-        let unheard = sent_again && bound_ms.is_none();
+        let age = invite_left_ms.map_or(0, |left| full.saturating_sub(left));
+        let invite_left = left_past_a_repeat(full, age);
+        let unheard = !provisional && bound_ms.is_none();
         let (left, kind) = if unheard {
-            self.unheard_give_up(&invite, invite_left)
+            let (timer_b, kind) = self.client_timeout(TxnKind::Invite, &invite);
+            (left_past_a_repeat(timer_b, age), kind)
         } else {
             (bound_ms.map_or(invite_left, |left| left.min(full)), TxnTimeoutKind::Transaction)
         };
         let ladder = unheard.then(|| self.invite_ladder(left)).flatten();
         if unheard {
-            self.arm_first_response(&branch, &invite, left, full - invite_left);
+            self.arm_first_response(&branch, &invite, left, age);
         }
         let bound = self.arm(Timer::ClientTimeout(branch.clone()), ms(left));
-        let resend =
-            sent_again.then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
+        let resend = (!provisional)
+            .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
         let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
         let head = client_invite_head(call_ref, &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
@@ -397,20 +399,6 @@ impl Owner {
         }
         self.release_seed_resend(&branch);
         true
-    }
-
-    /// When the seeded `invite` is given up on if its hop stays silent, and the
-    /// kind its end reports: what is left of the Timer B its first copy
-    /// started, or of its INVITE bound, `invite_left`, where that ends sooner.
-    fn unheard_give_up(&self, invite: &SipRequest, invite_left: u64) -> (u64, TxnTimeoutKind) {
-        let (timer_b, kind) = self.client_timeout(TxnKind::Invite, invite);
-        let age = self.invite_initial_timeout_ms - invite_left;
-        let left = left_past_a_repeat(timer_b, age);
-        if invite_left < left {
-            (invite_left, TxnTimeoutKind::Transaction)
-        } else {
-            (left, kind)
-        }
     }
 
     /// A client INVITE keyed by `invite`'s branch, attributed from its Via as
@@ -536,12 +524,6 @@ impl Owner {
             Reoffer::Unmatched
         }
     }
-}
-
-/// Whether the INVITE bound of a client INVITE seed ended with no node serving
-/// it: no copy of its INVITE leaves, and its end is reported at the seed.
-fn bound_ended(bound_ms: Option<u64>, invite_left_ms: Option<u64>) -> bool {
-    bound_ms.is_none() && invite_left_ms == Some(0)
 }
 
 /// The client transaction of the seeded `invite` on `branch`, attributed from
