@@ -37,11 +37,11 @@ over it.
 | Left out | Why | Put it back when |
 |---|---|---|
 | `end=keepalive-unanswered` | a callee silent in the talk phase ends the call only where the element pings its dialogs, which no RFC asks for | it pings: `--fuzz-cells end=keepalive-unanswered` |
-| `end=prack-unanswered` | when an unanswered PRACK ends the call, and how, is the element's choice | it gives up on one |
-| `copy` | the copies are timed off transaction holds, which a compliant element may free at another instant | |
+| `end=prack-unanswered` | when an unanswered PRACK ends the call, and how, is the element's choice | it ends the call: `--fuzz-cells end=prack-unanswered` |
+| `copy` | the copies are timed off transaction holds, which a compliant element may free at another instant | its transaction holds are the RFC's own: `--fuzz-rate copy=5` (0 in any run unless stated) |
 | `nat` | a Via names a port nobody listens on, with `rport`: RFC 3261 §18.2.2 alone answers at that port, RFC 3581 at the right one | it implements RFC 3581: `--fuzz-rate nat=20` |
-| `origin-break` | a party breaks its own `o=` line (RFC 3264 §8), and an element that relays descriptions passes the breach on | it writes its own `o=` line |
-| the probes | an `OPTIONS` in the dialog asks which party took it: an element may answer in the peer's place | it relays them |
+| `origin-break` | a party breaks its own `o=` line (RFC 3264 §8), and an element that relays descriptions passes the breach on | it writes its own `o=` line: `--fuzz-rate origin-break=5` |
+| the probes | an `OPTIONS` in the dialog asks which party took it: an element may answer in the peer's place | no flag does: state the other rows without the preset |
 
 A caller in code starts from the same draw, `callfuzz::FuzzConfig::black_box()`.
 
