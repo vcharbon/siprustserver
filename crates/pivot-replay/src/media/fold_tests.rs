@@ -632,3 +632,19 @@ fn a_refused_re_offer_puts_the_system_s_address_back() {
         "RFC 3261 §14.1: the session stays as it was"
     );
 }
+
+#[test]
+fn a_description_beside_another_part_states_where_the_media_goes() {
+    let parts = format!(
+        "--b1\r\nContent-Type: application/isup\r\n\r\n\u{1}\u{0}\r\n--b1\r\nContent-Type: \
+         application/sdp\r\n\r\n{}\r\n--b1--\r\n",
+        sdp(RELAY_A_LATER, "0", "")
+    );
+    let plain = String::from_utf8(invite(2, true, &parts)).unwrap();
+    let mixed = plain.replace(
+        "application/sdp\r\nContent-Length",
+        "multipart/mixed;boundary=b1\r\nContent-Length",
+    );
+    let acts = playing_then(vec![Event::In(300, mixed.into_bytes())]);
+    assert_eq!(acts, [vec![Act::Retarget(addr(RELAY_A_LATER))]], "RFC 5621 §3.1");
+}
