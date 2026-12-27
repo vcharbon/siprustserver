@@ -46,13 +46,22 @@ impl<'a> Leg<'a> {
         self.sent.iter().find(to_invite).map(|(d, _)| *d)
     }
 
-    /// The first `method` request the system sent the party, or, `either`,
-    /// either of them the other.
-    fn request(&self, method: &str, either: bool) -> Option<&'a Datagram> {
-        let asks = |(d, id): &&(&Datagram, Identity<'_>)| {
-            id.method == Some(method) && (either || d.dst == self.party)
-        };
+    /// The first `method` request the system sent the party.
+    fn request(&self, method: &str) -> Option<&'a Datagram> {
+        let asks =
+            |(d, id): &&(&Datagram, Identity<'_>)| id.method == Some(method) && d.dst == self.party;
         self.sent.iter().find(asks).map(|(d, _)| *d)
+    }
+
+    /// Whether the system ended the dialog: a BYE of its own, or a 2xx to the
+    /// party's. A party's BYE refused `481` found no dialog left to end.
+    fn hung_up(&self) -> bool {
+        let took = |(d, id): &(&Datagram, Identity<'_>)| {
+            d.dst == self.party
+                && id.cseq_method == Some("BYE")
+                && id.status.is_some_and(|status| (200..300).contains(&status))
+        };
+        self.request("BYE").is_some() || self.sent.iter().any(took)
     }
 }
 
@@ -103,13 +112,13 @@ fn branch_reused(first: &Leg<'_>, second: &Leg<'_>) -> Option<Finding> {
     })
 }
 
-/// The first destination left up: a 2xx of its own neither ACKed nor ended by
-/// a BYE (RFC 3261 §13.2.2.4, §15), or, once it rang, no final and no CANCEL.
+/// The first destination left up: a 2xx of its own not ACKed, or its dialog
+/// not ended by a BYE (RFC 3261 §13.2.2.4, §15), or, once it rang, no final and no CANCEL.
 fn unreleased(first: &Leg<'_>) -> Option<Finding> {
     if let Some(answer) = first.answered(|status| (200..300).contains(&status)) {
-        let owed = match (first.request("ACK", false), first.request("BYE", true)) {
+        let owed = match (first.request("ACK"), first.hung_up()) {
             (None, _) => "ACK",
-            (_, None) => "BYE",
+            (_, false) => "BYE",
             _ => return None,
         };
         let observed = format!("the first destination's 2xx drew no {owed}");
@@ -117,7 +126,7 @@ fn unreleased(first: &Leg<'_>) -> Option<Finding> {
         return Some(breach("answer_unreleased", "RFC 3261 §13.2.2.4", expected, observed, answer));
     }
     let rang = first.answered(|status| status < 200)?;
-    let ended = first.answered(|status| status >= 300).or(first.request("CANCEL", false));
+    let ended = first.answered(|status| status >= 300).or(first.request("CANCEL"));
     ended.is_none().then(|| {
         let observed = "the first destination left ringing".to_string();
         breach("not_cancelled", "RFC 3261 §9.1", "a CANCEL to it", observed, rang)
@@ -130,7 +139,7 @@ fn unreleased(first: &Leg<'_>) -> Option<Finding> {
 /// until the system hangs up on it.
 fn stale_media(sent: &[&Datagram], first: &Leg<'_>, second: &Leg<'_>) -> Option<Finding> {
     let taken = first.answered(|status| (200..300).contains(&status)).is_some();
-    let from = match first.request("BYE", false).filter(|_| taken) {
+    let from = match first.request("BYE").filter(|_| taken) {
         None if taken => return None,
         hung_up => hung_up.map_or(second.invite.t_ms, |bye| bye.t_ms),
     };

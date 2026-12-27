@@ -76,6 +76,20 @@ fn a_second_invite_on_the_first_one_s_branch_is_a_breach() {
     assert_eq!(broken(|call| call[5].5 = "b1"), ["branch_reused"]);
 }
 
+/// The first destination may hang up first: its BYE ends the dialog where the
+/// system took it, not where it knew no such dialog.
+#[test]
+fn a_first_destination_s_own_bye_counts_where_it_was_taken() {
+    let hangs_up = |answer: &'static str| {
+        broken(move |call| {
+            call[8] = (12, FIRST, false, BYE, "BYE", "b4", None);
+            call.insert(9, (13, FIRST, true, answer, "BYE", "b4", None));
+        })
+    };
+    assert!(hangs_up(OK).is_empty());
+    assert_eq!(hangs_up("SIP/2.0 481 Call/Transaction Does Not Exist"), ["answer_unreleased"]);
+}
+
 /// A late 2xx of the first destination owes an ACK and a BYE.
 #[test]
 fn a_first_destination_left_up_is_a_breach() {
@@ -96,6 +110,7 @@ fn a_first_destination_s_address_told_after_the_switch_is_a_breach() {
         stale(call);
         call[8].2 = false;
         call[8].0 = 40;
+        call.push((41, FIRST, true, OK, "BYE", "b4", None));
     };
     assert!(broken(taken).is_empty());
 }
