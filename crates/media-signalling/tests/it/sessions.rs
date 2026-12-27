@@ -204,3 +204,20 @@ fn a_description_in_a_multipart_body_is_stated() {
     let stream = media_signalling::stated(mixed.as_bytes());
     assert_eq!(stream.and_then(|stream| stream.rtp), addr(49170));
 }
+
+/// A BYE on the session's Call-ID under a tag no dialog of it holds matches
+/// no dialog (RFC 3261 §12.2.2): the session ends at its own BYE.
+#[test]
+fn a_bye_of_no_dialog_of_the_session_ends_nothing() {
+    let bye = message("BYE sip:bob@example.com SIP/2.0", "3 BYE", true, None);
+    let stray = String::from_utf8(bye).unwrap().replace(";tag=bob", ";tag=unknown");
+    let mut raws = call();
+    raws.insert(5, (stray.into_bytes(), at(1_500)));
+    let mut reading: Reading<u8> = Reading::new();
+    for (raw, at) in &raws {
+        reading.feed(0, &Message { raw, at: *at });
+    }
+    let (signalling, _) = reading.finish().unwrap();
+    let ended = signalling.sessions[0].ended.as_ref().expect("the BYE ends it");
+    assert_eq!(ended.at, at(2_000));
+}
