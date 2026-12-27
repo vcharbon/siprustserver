@@ -176,14 +176,14 @@ pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEf
     }
 }
 
-/// `body`, sent on `leg_id`'s dialog `dialog` with its session description
-/// at `description` without crossing the session seam (a description this
-/// stack composes, as the answer of its own PRACK): under the origin this stack owns, the description
-/// states the dialog's origin, the version kept on a repeat and one up on a
-/// change, and the dialog's session state records it: the leg's for its
-/// confirmed dialog, else the dialog's own, opened from the leg's where it
-/// holds none. `body` as it is where `call` states no owned origin, or where
-/// it carries no description.
+/// `body`, sent on `leg_id`'s dialog `dialog` with its session description at
+/// `description` without crossing the session seam (a description this stack
+/// composes, as the answer of its own PRACK): under the origin this stack
+/// owns, the description states the dialog's origin, the version kept on a
+/// repeat and one up on a change, and the dialog's session state records it:
+/// the leg's for its confirmed dialog, else the dialog's own, opened from the
+/// leg's where it holds none. `body` as it is where `call` states no owned
+/// origin, or where it carries no description.
 pub fn own_on_dialog(
     call: &mut Call,
     leg_id: &str,
