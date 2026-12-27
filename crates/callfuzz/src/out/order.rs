@@ -19,9 +19,21 @@ pub struct Ordered<'a> {
 /// The findings of each call of `findings`, by the call each names. An
 /// undated [`ENDING`] is what the call came to: last.
 pub fn by_call(findings: &[Finding]) -> BTreeMap<&str, Ordered<'_>> {
+    grouped(findings, call_of)
+}
+
+/// [`by_call`] for calls of one seed: by the Call-ID each finding names.
+pub fn by_call_id(findings: &[Finding]) -> BTreeMap<&str, Ordered<'_>> {
+    grouped(findings, |f| f.call_id.as_deref())
+}
+
+fn grouped(
+    findings: &[Finding],
+    name: fn(&Finding) -> Option<&str>,
+) -> BTreeMap<&str, Ordered<'_>> {
     let mut calls: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for f in findings {
-        if let Some(call) = call_of(f) {
+        if let Some(call) = name(f) {
             calls.entry(call).or_default().push(f);
         }
     }

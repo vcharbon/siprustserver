@@ -42,18 +42,21 @@ USAGE
                                        clause rule step, then the calls failed in one alone,
                                        their signatures, the first shown first, and their draw
   callfuzz-out replay <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
+                                       [--fuzz-only <word>]… [--fuzz-cells <filter>]
                                        the call of <seed> again, n times (1) in one run of the
                                        callfuzz-loadgen beside this command, under the run's own
-                                       command (its load-result.json holds it) and any rate stated
+                                       command (its load-result.json holds it) and what is stated
                                        here, judged under <run>/replay-<seed>: how many of the n
                                        failed, and how many each way
-  callfuzz-out minimise <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
-                                       what the call needs to fail as it first did: each dimension
-                                       it drew taken away in turn, with any it lets in, n calls (3)
-                                       a step, left out while one of them still fails so; then the
-                                       shortest commands that fail. One kept is one the failure was
-                                       not seen without: where it shows only sometimes, state more
-                                       calls a step
+  callfuzz-out minimise <run> <seed> [--sig <signature>] [and what replay takes]
+                                       what the call needs to fail as it first did, or as
+                                       <signature>, one it showed: the pieces of its draw and the
+                                       words of its shape taken away in halves, n calls (3) a step,
+                                       while the failure shows at least half as often as in the
+                                       call as drawn. A piece goes out by --fuzz-only, a word of
+                                       the shape by --fuzz-cells. Then what is left once more, the
+                                       line needs: that names it, and the shortest commands that
+                                       fail. Where it shows only sometimes, state more --times
                                        Both place calls at the address the run called: have the
                                        system under test running there, and run them where the run
                                        was started, its generator ended.

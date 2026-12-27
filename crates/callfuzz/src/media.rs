@@ -57,19 +57,33 @@ pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
 }
 
 /// `actor`, with media, has a video stream it offers or accepts.
-pub(crate) fn video(rng: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
+pub(crate) fn video(
+    rng: &mut Rng,
+    actor: &mut ActorSpec,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
     if actor.media.has_media() {
         let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
-        actor.media = actor.media.with_video(video);
-        notes.push(format!("video({}):{}", actor.role, video_label(video)));
+        let note = format!("video({}):{}", actor.role, video_label(video));
+        if config.only.keeps(&note) {
+            actor.media = actor.media.with_video(video);
+            notes.push(note);
+        }
     }
 }
 
 /// `actor`, with media, states PCMU, PCMA and telephone-event.
-pub(crate) fn codecs(_: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
-    if actor.media.has_media() {
+pub(crate) fn codecs(
+    _: &mut Rng,
+    actor: &mut ActorSpec,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    let note = format!("codecs({}):wide", actor.role);
+    if actor.media.has_media() && config.only.keeps(&note) {
         actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
-        notes.push(format!("codecs({}):wide", actor.role));
+        notes.push(note);
     }
 }
 
@@ -78,12 +92,13 @@ pub(crate) fn codecs(_: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: 
 pub(crate) fn bare_final(
     _: &mut Rng,
     actor: &mut ActorSpec,
-    _: &FuzzConfig,
+    config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if actor.media.has_media() {
+    let note = format!("bare-final({})", actor.role);
+    if actor.media.has_media() && config.only.keeps(&note) {
         actor.media = actor.media.with_bare_final();
-        notes.push(format!("bare-final({})", actor.role));
+        notes.push(note);
     }
 }
 
@@ -98,7 +113,11 @@ pub(crate) fn offer(
     let caller = originating_role(&call.actors);
     for actor in &mut call.actors {
         if actor.role == caller && actor.media.makes_offer() {
-            let mode = offer_mode(rng);
+            let drawn = offer_mode(rng);
+            let mode = match config.only.keeps("offer:delayed") {
+                true => drawn,
+                false => OfferMode::InInvite,
+            };
             match mode {
                 OfferMode::InInvite => {}
                 OfferMode::Delayed => actor.media = actor.media.delayed(None),
@@ -107,9 +126,10 @@ pub(crate) fn offer(
             notes.push(format!("offer:{}", label(mode)));
         }
         let f = framing(rng, config.ugly_bodies);
-        if f != Framing::Bare {
+        let note = format!("frame({}):{}", actor.role, f.label());
+        if f != Framing::Bare && config.only.keeps(&note) {
             actor.media = actor.media.framed(f);
-            notes.push(format!("frame({}):{}", actor.role, f.label()));
+            notes.push(note);
         }
     }
 }

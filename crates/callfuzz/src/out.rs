@@ -87,7 +87,7 @@ pub use words::Word;
 pub use writer::{Call, Commands, Keep, Output};
 
 pub(crate) use judge::LOAD_RESULT;
-pub(crate) use order::by_call;
+pub(crate) use order::{by_call, by_call_id};
 pub(crate) use writer::shell_word;
 
 #[cfg(test)]

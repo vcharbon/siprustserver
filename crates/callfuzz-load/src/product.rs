@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use callfuzz::out::parse_seed;
-use callfuzz::{wrapped_shapes, FuzzConfig, Policy};
+use callfuzz::{wrapped_shapes, FuzzConfig, Only, Policy};
 use e2e_model::ShapeRegistry;
 use loadgen::app::{Args, Product, RunLayout};
 use loadgen::Beside;
@@ -51,6 +51,12 @@ pub struct FuzzFlags {
     /// its own.
     #[arg(long)]
     pub fuzz_rate: Vec<String>,
+    /// Keep only this of each call's draw, in the words the draw prints,
+    /// repeatable: a dimension (`jitter`), a party's part of one
+    /// (`contact(bob)`) or a piece (`decor(bob):cseq-tab`, `head:fold`);
+    /// `none` alone keeps nothing. What is kept is as it was drawn.
+    #[arg(long)]
+    pub fuzz_only: Vec<String>,
     /// The drawn names and values may hold every character their grammar
     /// slot allows.
     #[arg(long)]
@@ -100,6 +106,7 @@ impl FuzzFlags {
         };
         let mut config = FuzzConfig {
             run_seed: seed(&self.fuzz_seed)?,
+            only: Only::parse(&self.fuzz_only)?,
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
             train: self.fuzz_train,

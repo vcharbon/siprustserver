@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::command::{typed, Again};
-use super::minimise::{reduce, Shown};
+use super::minimise::held_of;
 use super::place::{answered, Placed};
 use super::*;
 use crate::out::{Datagram, Finding, Message, LOAD_RESULT};
@@ -50,7 +50,8 @@ fn recorded(name: &str, argv: &[&str]) -> Result<Recorded, String> {
 fn a_call_is_placed_again_under_the_run_s_command() {
     let run = recorded("again", &RUN).unwrap();
     let rates = ["jitter=0".to_string()];
-    let call = Again { seed: 0xab, shape: "fz_cell", times: 5, rates: &rates };
+    let call =
+        Again { seed: 0xab, shape: "fz_cell", times: 5, rates: &rates, only: &[], cells: None };
     let args = run.again(&call, Path::new("r/replay")).unwrap();
     let kept = "--target 192.0.2.5:5060 --fuzz-black-box --fuzz-rate nat=20 --fuzz-cells xfer=none";
     let own = "--scenario fz_cell=3,retransmit --fuzz-call-seed 0x00000000000000ab --cps 5 \
@@ -58,6 +59,12 @@ fn a_call_is_placed_again_under_the_run_s_command() {
                --message-records r/replay/message-log.jsonl --out-dir r/replay \
                --message-records-whole --fuzz-audio r/replay --fuzz-rate jitter=0";
     assert_eq!(args.join(" "), format!("{kept} {own}"));
+    let only = ["head:fold".to_string()];
+    let restated = Again { only: &only, cells: Some("then=bye"), ..call };
+    let args = run.again(&restated, Path::new("r/replay")).unwrap();
+    let kept = kept.replace(" --fuzz-cells xfer=none", "");
+    let own = format!("{own} --fuzz-only head:fold --fuzz-cells then=bye");
+    assert_eq!(args.join(" "), format!("{kept} {own}"), "a second filter is refused");
     let typed = typed(Path::new("bin/callfuzz-loadgen"), &args[..2], Path::new("a run"));
     let expected =
         "CALLFUZZ_DRAWS='a run/draws.jsonl' bin/callfuzz-loadgen --target 192.0.2.5:5060";
@@ -73,21 +80,21 @@ fn only_a_run_of_the_fuzzer_states_a_replay() {
     assert_eq!(run.replay().as_deref(), Some(replay));
     let plain = recorded("plain", &["loadgen", "--cps", "5"]).unwrap();
     assert_eq!(plain.replay(), None);
-    let call = Again { seed: 1, shape: "basic_call", times: 1, rates: &[] };
+    let call = Again { seed: 1, shape: "basic_call", times: 1, rates: &[], only: &[], cells: None };
     assert!(plain.again(&call, Path::new("r")).unwrap_err().contains("drew no call from a seed"));
     assert!(recorded("silent", &[]).unwrap_err().contains("it states no command"));
 }
 
+fn finding(sig: &str, call_id: &str) -> Finding {
+    let (seed, call_id) = (Some("0x1".into()), Some(call_id.into()));
+    Finding { sig: sig.into(), seed, call_id, ..Finding::default() }
+}
+
 /// The calls of a replay share their seed: each counts by its Call-ID, once a
-/// signature however many findings it has.
+/// signature however many findings it has, and apart where a failure the call
+/// did not show as drawn stands first.
 #[test]
 fn a_signature_counts_the_calls_that_show_it() {
-    let finding = |sig: &str, call_id: &str| Finding {
-        sig: sig.into(),
-        seed: Some("0x1".into()),
-        call_id: Some(call_id.into()),
-        ..Finding::default()
-    };
     let placed = Placed {
         dir: "r".into(),
         calls: 3,
@@ -102,84 +109,20 @@ fn a_signature_counts_the_calls_that_show_it() {
     let rows: Vec<(&str, usize)> =
         placed.by_signature().into_iter().map(|(f, calls)| (f.sig.as_str(), calls)).collect();
     assert_eq!((rows, placed.failed(|_| true)), (vec![("b", 2), ("a", 1)], 2));
+    let usual = |sigs: &[&str]| sigs.iter().map(|sig| sig.to_string()).collect();
+    assert_eq!(placed.showing("b", &usual(&["a", "b"])), (2, 0));
+    assert_eq!(placed.showing("b", &usual(&["b"])), (1, 1));
 }
 
-/// What [`reduce`] keeps at 0, the steps it takes, by name and rates, and the
-/// lines it tells, of a call that draws `drew(rates)` and fails in
-/// `failing(rates)` of 3.
-type Reduced = (Option<Vec<String>>, Vec<String>, Vec<String>);
-
-fn reduced(
-    drew: impl Fn(&dyn Fn(&str) -> bool) -> Vec<&'static str>,
-    failing: impl Fn(&dyn Fn(&str) -> bool) -> usize,
-) -> Reduced {
-    let (mut steps, mut lines) = (Vec::new(), Vec::new());
-    let mut step = |name: &str, rates: &[String]| {
-        steps.push(format!("{name}:{}", rates.join(",")));
-        let off = |word: &str| rates.contains(&format!("{word}=0"));
-        Ok(Shown { failing: failing(&off), calls: 3, drew: drew(&off) })
-    };
-    let rates = reduce(&mut step, &mut |line| lines.push(line)).unwrap();
-    (rates, steps, lines)
-}
-
-/// A dimension the failure does without goes and stays away from the later
-/// steps; one it is not seen without is kept, told as what was seen. A failure
-/// not seen at the start reduces nothing.
+/// The failure to hold is the first the call showed or the one named, and one
+/// it did not show is refused with those it did.
 #[test]
-fn a_dimension_the_failure_is_not_seen_without_is_kept() {
-    let drew = |off: &dyn Fn(&str) -> bool| {
-        ["jitter", "nat", "tel"].into_iter().filter(|word| !off(word)).collect::<Vec<_>>()
-    };
-    let (rates, steps, lines) = reduced(drew, |off| if off("nat") { 0 } else { 3 });
-    assert_eq!(rates.unwrap(), ["jitter=0", "tel=0"]);
-    assert_eq!(
-        steps,
-        ["all:", "no-jitter:jitter=0", "no-nat:jitter=0,nat=0", "no-tel:jitter=0,tel=0"]
-    );
-    let told = [
-        "as drawn, 3 of 3: jitter nat tel",
-        "jitter dropped: 3 of 3 without it",
-        "nat kept: 0 of 3 without it",
-        "tel dropped: 3 of 3 without it",
-    ];
-    assert_eq!(lines.iter().map(|line| line.trim()).collect::<Vec<_>>(), told);
-    assert_eq!(reduced(drew, |_| 0).0, None);
-}
-
-/// A step holds nothing the call did not draw: what a drop lets in goes in
-/// the same step, stays away with the drop and comes back with it.
-#[test]
-fn what_a_drop_lets_in_is_taken_away_with_it() {
-    let drew = |off: &dyn Fn(&str) -> bool| {
-        let mut drew = vec!["cancel", "jitter"];
-        drew.retain(|word| !off(word));
-        if off("cancel") {
-            drew.extend(["stray", "stray-late"].into_iter().filter(|word| !off(word)));
-        }
-        drew
-    };
-    let (rates, steps, lines) = reduced(drew, |_| 3);
-    assert_eq!(rates.unwrap(), ["cancel=0", "stray=0", "stray-late=0", "jitter=0"]);
-    assert_eq!(
-        steps[1..3],
-        ["no-cancel:cancel=0", "no-cancel-stray-stray-late:cancel=0,stray=0,stray-late=0"]
-    );
-    assert!(lines[1].contains("nor what that lets in (stray=0 stray-late=0)"), "{lines:?}");
-    let (rates, steps, _) = reduced(drew, |off| if off("cancel") { 0 } else { 3 });
-    assert_eq!(rates.unwrap(), ["jitter=0"]);
-    assert_eq!(steps.last().unwrap(), "no-jitter:jitter=0");
-}
-
-/// A failure seen in some calls only of the first step is told so.
-#[test]
-fn a_failure_that_shows_only_sometimes_asks_for_more_calls() {
-    let drew = |_: &dyn Fn(&str) -> bool| vec!["jitter"];
-    let asks = |failing: usize| {
-        let (_, _, lines) = reduced(drew, |_| failing);
-        lines.iter().any(|line| line.contains("a higher --times"))
-    };
-    assert_eq!([0, 1, 2, 3].map(asks), [false, true, true, false]);
+fn the_failure_held_is_one_the_call_showed() {
+    let (a, b) = (finding("a", "c"), finding("b", "c"));
+    let held = |sig| held_of(&[&a, &b], sig).map(|f| f.sig.as_str());
+    assert_eq!((held(None).unwrap(), held(Some("b")).unwrap()), ("a", "b"));
+    let Err(Refused::Nothing(why)) = held(Some("c")) else { panic!("held a failure not shown") };
+    assert!(why.starts_with("the call did not show \"c\"; it showed\n  a"), "{why}");
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;
@@ -200,9 +143,20 @@ fn a_caller_nothing_came_back_to_was_not_answered() {
 
 #[test]
 fn the_options_are_read_and_a_wrong_one_refused() {
-    let options = Options::parse(&["--times", "5", "--fuzz-rate", "nat=0"]).unwrap();
-    assert_eq!(options, Options { times: Some(5), rates: vec!["nat=0".into()] });
-    for wrong in [&["--times", "0"][..], &["--times"], &["--fuzz-rate", "dance=1"], &["5"]] {
+    let line = "--times 5 --fuzz-rate nat=0 --fuzz-only jitter --fuzz-cells then=bye --sig ab";
+    let options = Options::parse(&line.split(' ').collect::<Vec<_>>()).unwrap();
+    let expected = Options {
+        times: Some(5),
+        rates: vec!["nat=0".into()],
+        only: vec!["jitter".into()],
+        cells: Some("then=bye".into()),
+        sig: Some("ab".into()),
+    };
+    assert_eq!(options, expected);
+    let unknown = ["--fuzz-only", "dance"];
+    for wrong in
+        [&["--times", "0"][..], &["--times"], &["--fuzz-rate", "dance=1"], &["5"], &unknown]
+    {
         assert!(Options::parse(wrong).is_err(), "{wrong:?}");
     }
 }

@@ -73,6 +73,24 @@ fn the_seeds_are_read_in_decimal_and_in_hex() {
     assert_eq!((config.run_seed, config.call_seed), (31, Some(42)));
 }
 
+/// The words kept leave every other dimension undrawn, whatever its rate.
+#[test]
+fn the_words_kept_leave_the_rest_undrawn_and_an_unknown_one_is_refused() {
+    let kept = |words: &[&str]| {
+        let fuzz_only = words.iter().map(|word| word.to_string()).collect();
+        FuzzFlags { fuzz_only, ..flags(&["--fuzz-rate", "nat=100"]) }.config()
+    };
+    let drawn = |config: FuzzConfig| {
+        let drawn = TABLE.iter().filter(|row| config.pct(row.dim) != 0).map(|row| row.word);
+        drawn.collect::<Vec<_>>()
+    };
+    let words = ["decor(bob):cseq-tab", "jitter"];
+    assert_eq!(drawn(kept(&words).unwrap()), ["jitter", "decor"]);
+    assert_eq!(drawn(flags(&["--fuzz-only", "jitter"]).config().unwrap()), ["jitter"]);
+    assert_eq!(drawn(kept(&["none"]).unwrap()), Vec::<&str>::new());
+    assert!(kept(&["dance"]).unwrap_err().starts_with("\"dance\" is no word of a draw"));
+}
+
 #[test]
 fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     let refused = |flag, value| {

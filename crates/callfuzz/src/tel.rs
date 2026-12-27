@@ -54,22 +54,33 @@ pub(crate) fn draw(
 /// its URI in angle brackets, so the URI keeps its parameters (RFC 3261 §20).
 fn invite(rng: &mut Rng, plan: &mut InvitePlan, config: &FuzzConfig, notes: &mut Vec<String>) {
     if plan.ruri.is_none() && rng.chance(50) {
-        plan.ruri = Some(tel_uri(rng));
-        notes.push("tel:ruri".to_string());
+        let uri = tel_uri(rng);
+        if config.only.keeps("tel:ruri") {
+            plan.ruri = Some(uri);
+            notes.push("tel:ruri".to_string());
+        }
     }
     if plan.from.is_none() && rng.chance(50) {
-        plan.from = Some(format!("<{}>", tel_uri(rng)));
-        notes.push("tel:from".to_string());
+        let uri = tel_uri(rng);
+        if config.only.keeps("tel:from") {
+            plan.from = Some(format!("<{uri}>"));
+            notes.push("tel:from".to_string());
+        }
     }
     if plan.to.is_none() && rng.chance(50) {
-        plan.to = Some(format!("<{}>", tel_uri(rng)));
-        notes.push("tel:to".to_string());
+        let uri = tel_uri(rng);
+        if config.only.keeps("tel:to") {
+            plan.to = Some(format!("<{uri}>"));
+            notes.push("tel:to".to_string());
+        }
     }
     for name in ["P-Asserted-Identity", "P-Preferred-Identity"] {
         if rng.chance(50) {
-            let value = format!("<{}>", tel_uri(rng));
-            if crate::budget::try_push(plan, config.header_budget, name, value) {
-                notes.push(format!("tel:{name}"));
+            let (value, note) = (format!("<{}>", tel_uri(rng)), format!("tel:{name}"));
+            if config.only.keeps(&note)
+                && crate::budget::try_push(plan, config.header_budget, name, value)
+            {
+                notes.push(note);
             }
         }
     }

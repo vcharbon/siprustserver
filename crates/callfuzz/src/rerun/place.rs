@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::command::{Again, Recorded};
 use super::Refused;
 use crate::draws::{read_draws, DRAWS};
-use crate::out::{judge, Finding, Message, RunFiles, RECORDS};
+use crate::out::{by_call_id, judge, Finding, Message, RunFiles, RECORDS};
 
 /// What the generator says as it runs, under the directory it writes.
 const GENERATOR_LOG: &str = "loadgen.log";
@@ -67,6 +67,20 @@ impl Placed {
     pub(super) fn failed(&self, of: impl Fn(&Finding) -> bool) -> usize {
         let calls = self.findings.iter().filter(|f| of(f)).filter_map(|f| f.call_id.as_deref());
         calls.collect::<BTreeSet<_>>().len()
+    }
+
+    /// The calls that show `sig` behind nothing but failures of `usual`, and
+    /// those that show it behind another.
+    pub(super) fn showing(&self, sig: &str, usual: &BTreeSet<String>) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for call in by_call_id(&self.findings).into_values() {
+            let mut ahead = call.findings.iter().take_while(|f| f.sig != sig);
+            let as_usual = ahead.all(|f| usual.contains(&f.sig));
+            if call.findings.iter().any(|f| f.sig == sig) {
+                *(if as_usual { &mut counts.0 } else { &mut counts.1 }) += 1;
+            }
+        }
+        counts
     }
 
     /// One finding of each signature, with the calls that show it, most first.

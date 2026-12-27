@@ -74,13 +74,33 @@ Both verbs place calls: the element is still running, the generator's run has en
 - `replay` says how many of the 5 calls failed, and how. Fewer than 5: the failure needs a race
   or a state the call alone does not make. On a run with a loss rate, each replay loses other
   datagrams.
-- `minimise` holds the failure the call showed first and takes away what it drew, one dimension
-  at a time, with any other that lets in. `kept: 0 of 3 without it` says what was seen: where the
-  call as drawn fails only sometimes, state a higher `--times`. The cell (who hangs up, how it
-  ends) is never reduced. Allow the length of the call per dimension, half a minute or more where
-  a request goes unanswered.
-- It ends on the shortest `replay` that still fails and on the generator's own command, which
-  writes a new directory, for a report to whoever runs the element.
+- `minimise` names what the failure needs. It holds the failure the call showed first, or the one
+  `--sig <signature>` names among those the call showed, and takes away in halves the pieces of the
+  draw and the words of the shape (who hangs up, what is sent early), three calls a step.
+
+```
+  1. 3 of 3 as drawn: jitter head:fold decor(bob):cseq-tab then=hold 1xx=reliable
+  2. 3 of 3 with only decor(bob):cseq-tab 1xx=reliable
+  3. 1xx=reliable kept: 0 of 3 without it, 3 of 3 with
+  4. decor(bob):cseq-tab kept: 0 of 3 without it, 3 of 3 with
+  5. 3 of 3 once more, what is left
+needs: decor(bob):cseq-tab, 1xx=reliable
+```
+
+- `needs:` is the cause: here a tab in the CSeq of what bob sends, on a call whose ring is
+  reliable. With shape words alone, the element fails a call written plainly. Write that call by
+  hand, with the piece and without, before a report.
+- A piece goes while the failure shows at least half as often as in step 1. `behind another
+  failure` counts calls that also showed one the call as drawn did not: not taken as the same cause.
+- `kept: no call is legal without it` is a word the shape requires, not one seen to matter.
+- Where step 1 fails only sometimes, state a higher `--times`.
+- What is left is placed once more, then printed as the shortest `replay` and as the generator's
+  own command, which writes a new directory, for a report to whoever runs the element.
+- A step lasts as long as the failure's timer: allow one to three minutes.
+
+What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
+repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
+`hdr:emoji`, `decor(bob):cseq-tab`; `none` keeps nothing), and `--fuzz-cells` pins the shape.
 
 ## Compare
 

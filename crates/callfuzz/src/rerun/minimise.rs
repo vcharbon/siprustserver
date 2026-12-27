@@ -1,24 +1,27 @@
-//! What a failing call drew, taken away one dimension at a time while the
-//! failure still shows.
+//! What a failing call of a run needs to fail so, and the commands that place
+//! what is left of it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::command::{typed, Again, Recorded};
 use super::place::{free, place, Original};
+use super::reduce::{reduce, Left, Reduced, Shown};
 use super::replay::Options;
 use super::{Refused, Say};
-use crate::dims::drawn_in;
-use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, FINDINGS};
+use crate::only::as_drawn;
+use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, Word, FINDINGS};
 
 /// The calls one step places where the caller states none.
 const TIMES: u32 = 3;
 
-/// What the call of `seed` of the run under `dir` needs to
-/// fail as it first did: each dimension it drew, in the table's order, put at
-/// rate 0 and left there where the failure still shows in one call at least of
-/// a step, then the commands that still fail, the generator's naming a
-/// directory not written yet. Its cell stays. A failure the call does not show
-/// again is said, and nothing is reduced.
+/// What the call of `seed` of the run under `dir` needs to fail as it first
+/// did, or as the signature `options` names: the pieces it drew and the words
+/// of its shape are taken away in halves while the failure shows at least half
+/// as often as in the call as drawn. What is left is then placed once more; the
+/// line `needs:` states it, and the commands that place it follow, the
+/// generator's naming a directory not written yet. A failure the call does not
+/// show again, at the start or in what is left, is said instead.
 pub fn minimise(
     generator: &Path,
     dir: &Path,
@@ -28,118 +31,113 @@ pub fn minimise(
 ) -> Result<(), Refused> {
     let run = Recorded::load(dir).map_err(Refused::Io)?;
     let original = Original::load(dir, seed)?;
-    let findings = RunFiles::load(dir).map_err(Refused::Io)?.findings;
-    let held = first_of(&findings, seed).ok_or_else(|| {
+    let files = RunFiles::load(dir).map_err(Refused::Io)?;
+    let shown = shown_by(&files.findings, seed);
+    if shown.is_empty() {
         let at = dir.join(FINDINGS);
-        Refused::Nothing(format!("no finding of that seed in {}", at.display()))
-    })?;
+        return Err(Refused::Nothing(format!("no finding of that seed in {}", at.display())));
+    }
+    let held = held_of(&shown, options.sig.as_deref())?;
+    let told: &[Word] =
+        files.verdict.signatures.iter().find(|s| s.sig == held.sig).map_or(&[], |s| &s.words);
     let times = options.times.unwrap_or(TIMES);
     let into = free(dir.join(format!("minimise-{}", seed_text(seed))));
-    let stated = |rates: &[String]| [&options.rates[..], rates].concat();
-    let mut step = |name: &str, rates: &[String]| {
-        let call = Again { seed, shape: &original.shape, times, rates: &stated(rates) };
-        let placed = place(generator, &run, &original, &call, &into.join(name))?;
-        let drew = drawn_in(&placed.draw).iter().map(|dim| dim.row().word).collect();
-        Ok(Shown { failing: placed.failed(|f| f.sig == held.sig), calls: placed.calls, drew })
+    let mut usual: BTreeSet<String> = shown.iter().map(|f| f.sig.clone()).collect();
+    let mut step = |n: usize, left: Option<&Left>| {
+        let (only, cells) = match left {
+            Some(left) => stated(left),
+            None => (options.only.clone(), options.cells.clone()),
+        };
+        let (rates, cells) = (&options.rates, cells.as_deref());
+        let call = Again { seed, shape: &original.shape, times, rates, only: &only, cells };
+        let placed = place(generator, &run, &original, &call, &into.join(n.to_string()))?;
+        if left.is_none() {
+            usual.extend(placed.findings.iter().map(|f| f.sig.clone()));
+        }
+        let (failing, behind) = placed.showing(&held.sig, &usual);
+        Ok(Shown { failing, behind, calls: placed.calls, draw: placed.draw })
     };
-    let words = [Some(&held.check), Some(&held.clause), held.rule.as_ref(), held.step.as_ref()];
-    let held_as = words.into_iter().flatten().cloned().collect::<Vec<_>>().join(" ");
-    say(format!("holding {} {held_as}, {times} calls a step", held.sig));
-    let Some(rates) = reduce(&mut step, say)? else {
-        say(format!("not reduced: the call did not fail so again; read {}", into.display()));
+    say(format!("holding {}, {times} calls a step, each under {}", named(held), into.display()));
+    let Some(Reduced { left, first, steps }) = reduce(&mut step, told, say)? else {
+        say("not reduced: the call did not fail so again".into());
         return Ok(());
     };
-    let rates = stated(&rates);
-    let reader = std::env::args().next().unwrap_or_else(|| "callfuzz-out".into());
-    let flags: String = rates.iter().map(|rate| format!(" --fuzz-rate {rate}")).collect();
-    let (reader, at) = (shell_word(&reader), shell_word(&dir.display().to_string()));
-    let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
-    let call = Again { seed, shape: &original.shape, times, rates: &rates };
-    let args = run.again(&call, &next).map_err(Refused::Nothing)?;
+    let last = step(steps + 1, Some(&left))?;
+    say(format!("  {}. {} once more, what is left", steps + 1, last.told()));
+    let needs = match left.needs() {
+        none if none.is_empty() => match left.shape {
+            Some(_) => "nothing it drew: the plainest call fails so".into(),
+            None => format!("nothing it drew: {} fails so undrawn", original.shape),
+        },
+        needs => {
+            let needs = needs.iter().map(|piece| as_drawn(piece, &last.draw));
+            needs.collect::<Vec<_>>().join(", ")
+        }
+    };
+    if !last.holds(&first) {
+        say(format!(
+            "not reduced: placed once more, what is left ({needs}) failed so in {}, the call as \
+             drawn in {}: state a higher --times",
+            last.told(),
+            first.told()
+        ));
+        return Ok(());
+    }
+    say(format!("needs: {needs}"));
     say("the shortest that still fails:".into());
-    say(format!("  {reader} replay {at} {} --times {times}{flags}", seed_text(seed)));
+    let (only, cells) = stated(&left);
+    let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
+    let (rates, cells) = (&options.rates, cells.as_deref());
+    let call = Again { seed, shape: &original.shape, times, rates, only: &only, cells };
+    let args = run.again(&call, &next).map_err(Refused::Nothing)?;
+    say(format!("  {}", replayed(dir, &call)));
     say(format!("  {}", typed(generator, &args, &next)));
     Ok(())
 }
 
-/// The finding the call of `seed` showed first.
-fn first_of(findings: &[Finding], seed: u64) -> Option<&Finding> {
-    by_call(findings).get(seed_text(seed).as_str())?.findings.first().copied()
+/// What the generator is told of `left`: the pieces to keep and the cells.
+fn stated(left: &Left) -> (Vec<String>, Option<String>) {
+    (left.only(), left.shape.map(|shape| shape.filter()))
 }
 
-/// What one step showed: the calls that failed so, of those placed, and the
-/// words of the dimensions each drew.
-pub(super) struct Shown {
-    pub failing: usize,
-    pub calls: u64,
-    pub drew: Vec<&'static str>,
+/// The `callfuzz-out replay` of `call` of the run under `dir`.
+fn replayed(dir: &Path, call: &Again<'_>) -> String {
+    let reader = std::env::args().next().unwrap_or_else(|| "callfuzz-out".into());
+    let (seed, times) = (seed_text(call.seed), call.times.to_string());
+    let mut words = vec![reader, "replay".into(), dir.display().to_string(), seed];
+    let mut state = |flag: &str, value: &str| words.extend([flag.to_string(), value.to_string()]);
+    state("--times", &times);
+    call.rates.iter().for_each(|rate| state("--fuzz-rate", rate));
+    call.only.iter().for_each(|word| state("--fuzz-only", word));
+    call.cells.iter().for_each(|cells| state("--fuzz-cells", cells));
+    words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ")
 }
 
-impl Shown {
-    /// `k of n`.
-    fn told(&self) -> String {
-        format!("{} of {}", self.failing, self.calls)
-    }
+/// One finding of each signature the call of `seed` showed, the first first.
+fn shown_by(findings: &[Finding], seed: u64) -> Vec<&Finding> {
+    let mut seen = BTreeSet::new();
+    let mut shown =
+        by_call(findings).remove(seed_text(seed).as_str()).map(|c| c.findings).unwrap_or_default();
+    shown.retain(|f| seen.insert(&f.sig));
+    shown
 }
 
-/// Places the call with these rates, under a name no other step has.
-type Step<'a> = dyn FnMut(&str, &[String]) -> Result<Shown, Refused> + 'a;
-
-/// The rates that take away the dimensions of the call the failure does
-/// without, those a drop lets in among them, what each step showed told as it
-/// is known; none where the failure does not show at the start.
-pub(super) fn reduce(
-    step: &mut Step<'_>,
-    say: &mut Say<'_>,
-) -> Result<Option<Vec<String>>, Refused> {
-    let first = step("all", &[])?;
-    say(format!("  as drawn, {}: {}", first.told(), first.drew.join(" ")));
-    if first.failing == 0 {
-        return Ok(None);
-    }
-    if (first.failing as u64) < first.calls {
-        say("  it fails so only sometimes: a dimension may be kept by chance, state a higher \
-             --times"
-            .into());
-    }
-    let mut rates: Vec<String> = Vec::new();
-    for word in &first.drew {
-        let before = rates.len();
-        let shown = without(word, &first.drew, &mut rates, step)?;
-        let told = shown.told();
-        if shown.failing == 0 {
-            rates.truncate(before);
-            say(format!("  {word} kept: {told} without it"));
-            continue;
-        }
-        let let_in = match rates[before + 1..].join(" ") {
-            none if none.is_empty() => none,
-            rates => format!(", nor what that lets in ({rates})"),
-        };
-        say(format!("  {word} dropped: {told} without it{let_in}"));
-    }
-    Ok(Some(rates))
+/// The finding of `shown` whose signature is `sig`, the first where none is
+/// stated. A signature the call did not show is refused with those it did.
+pub(super) fn held_of<'a>(
+    shown: &[&'a Finding],
+    sig: Option<&str>,
+) -> Result<&'a Finding, Refused> {
+    let mut held = shown.iter().filter(|f| sig.is_none_or(|sig| f.sig == sig));
+    held.next().copied().ok_or_else(|| {
+        let rows: Vec<String> = shown.iter().map(|f| format!("\n  {}", named(f))).collect();
+        let sig = sig.unwrap_or_default();
+        Refused::Nothing(format!("the call did not show {sig:?}; it showed{}", rows.concat()))
+    })
 }
 
-/// The step with `word` at rate 0, added to `rates` with each dimension that
-/// comes in for it: one the call draws that is none of `drawn`.
-fn without(
-    word: &str,
-    drawn: &[&str],
-    rates: &mut Vec<String>,
-    step: &mut Step<'_>,
-) -> Result<Shown, Refused> {
-    let mut name = format!("no-{word}");
-    rates.push(format!("{word}=0"));
-    loop {
-        let shown = step(&name, rates)?;
-        let zeroed = |word: &str| rates.contains(&format!("{word}=0"));
-        let came: Vec<_> =
-            shown.drew.iter().filter(|w| !drawn.contains(w) && !zeroed(w)).copied().collect();
-        if came.is_empty() {
-            return Ok(shown);
-        }
-        name = format!("{name}-{}", came.join("-"));
-        rates.extend(came.iter().map(|word| format!("{word}=0")));
-    }
+/// The signature of `f` and what it is made of.
+fn named(f: &Finding) -> String {
+    let words = [Some(&f.sig), Some(&f.check), Some(&f.clause), f.rule.as_ref(), f.step.as_ref()];
+    words.into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" ")
 }

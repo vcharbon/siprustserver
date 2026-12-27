@@ -49,6 +49,10 @@ pub(super) struct Again<'a> {
     pub times: u32,
     /// The rates stated after the run's own, `<word>=<percent>`.
     pub rates: &'a [String],
+    /// The pieces of the draw kept and the cells drawn among, each in place of
+    /// the run's own where it is stated.
+    pub only: &'a [String],
+    pub cells: Option<&'a str>,
 }
 
 impl Recorded {
@@ -95,13 +99,16 @@ impl Recorded {
             ));
         }
         let (mut kept, mut mix, mut talks) = (Vec::new(), None, false);
+        let restated =
+            [("--fuzz-only", !call.only.is_empty()), ("--fuzz-cells", call.cells.is_some())];
         let mut args = self.argv[1..].iter();
         while let Some(arg) = args.next() {
             let (flag, stated) = match arg.split_once('=') {
                 Some((flag, value)) => (flag, Some(value.to_string())),
                 None => (arg.as_str(), None),
             };
-            let Some((_, valued)) = OWN.iter().find(|(own, _)| *own == flag) else {
+            let own = OWN.iter().find(|(own, _)| *own == flag).map(|(_, valued)| *valued);
+            let Some(valued) = own.or(restated.contains(&(flag, true)).then_some(true)) else {
                 kept.push(arg.clone());
                 continue;
             };
@@ -127,7 +134,13 @@ impl Recorded {
         if talks {
             kept.extend(["--fuzz-audio".to_string(), dir.display().to_string()]);
         }
-        kept.extend(call.rates.iter().flat_map(|rate| ["--fuzz-rate".to_string(), rate.clone()]));
+        let stated = [("--fuzz-rate", call.rates), ("--fuzz-only", call.only)];
+        for (flag, values) in stated {
+            kept.extend(values.iter().flat_map(|value| [flag.to_string(), value.clone()]));
+        }
+        kept.extend(
+            call.cells.iter().flat_map(|cells| ["--fuzz-cells", cells]).map(str::to_string),
+        );
         Ok(kept)
     }
 }

@@ -75,7 +75,8 @@ pub(crate) fn hold_answers(
 ) {
     for actor in &mut call.actors {
         let (reinvite, update) = (answer(rng, config.refuse), answer(rng, config.refuse));
-        if reinvite.is_default() && update.is_default() {
+        let kept = config.only.keeps(&format!("answers({})", actor.role));
+        if !kept || (reinvite.is_default() && update.is_default()) {
             continue;
         }
         actor.answers.reinvite = reinvite;

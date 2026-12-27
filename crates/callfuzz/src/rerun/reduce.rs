@@ -1,0 +1,209 @@
+//! What a failing call needs, found by taking away what it drew and what its
+//! shape has beyond the plainest call, in halves, while the failure still
+//! shows about as often.
+
+use super::shape::{is_talk, Shape};
+use super::{shared, Refused, Say};
+use crate::only::{pieces, NONE};
+use crate::out::Word;
+
+/// What is left of a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Left {
+    /// The pieces of its draw ([`pieces`]).
+    pub drawn: Vec<String>,
+    /// Its shape, where it is a generated cell.
+    pub shape: Option<Shape>,
+}
+
+impl Left {
+    fn of(draw: &str) -> Self {
+        Self { drawn: pieces(draw), shape: Shape::of(draw) }
+    }
+
+    /// The words of its shape that are not plain.
+    fn odd(&self) -> Vec<String> {
+        self.shape.iter().flat_map(Shape::odd).collect()
+    }
+
+    /// The cause, a word each: the pieces drawn, then the shape's.
+    pub(super) fn needs(&self) -> Vec<String> {
+        [self.drawn.clone(), self.odd()].concat()
+    }
+
+    /// Everything that may be taken away: the talk, the pieces drawn, then the
+    /// rest of the shape.
+    fn held(&self) -> Vec<String> {
+        let (talk, rest): (Vec<_>, Vec<_>) = self.odd().into_iter().partition(|w| is_talk(w));
+        [talk, self.drawn.clone(), rest].concat()
+    }
+
+    /// This call without `out`, `kept` staying; none where no legal call is so.
+    fn without(&self, out: &[String], kept: &[String]) -> Option<Self> {
+        let drawn = self.drawn.iter().filter(|piece| !out.contains(piece)).cloned().collect();
+        let shape = match &self.shape {
+            Some(shape) => Some(shape.without(out, kept)?),
+            None => None,
+        };
+        Some(Self { drawn, shape })
+    }
+
+    /// The words that keep the pieces drawn and nothing else
+    /// ([`crate::Only::parse`]).
+    pub(super) fn only(&self) -> Vec<String> {
+        match self.drawn.is_empty() {
+            true => vec![NONE.to_string()],
+            false => self.drawn.clone(),
+        }
+    }
+}
+
+/// What one step showed.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Shown {
+    /// The calls that failed so, and those placed.
+    pub failing: usize,
+    pub calls: u64,
+    /// The calls, none of `failing`, that failed so behind a failure the call
+    /// did not show as drawn.
+    pub behind: usize,
+    pub draw: String,
+}
+
+impl Shown {
+    /// `k of n`, and what is not counted.
+    pub(super) fn told(&self) -> String {
+        let counted = format!("{} of {}", self.failing, self.calls);
+        match self.behind {
+            0 => counted,
+            behind => format!("{counted} ({behind} more behind another failure)"),
+        }
+    }
+
+    /// Whether the failure shows here about as often as in `first`: half as
+    /// often at least.
+    pub(super) fn holds(&self, first: &Shown) -> bool {
+        self.failing > 0 && self.failing * 2 >= first.failing
+    }
+}
+
+/// Places the call as what is left of it, or as drawn, the `n`th step.
+pub(super) type Step<'a> = dyn FnMut(usize, Option<&Left>) -> Result<Shown, Refused> + 'a;
+
+/// A failure reduced.
+pub(super) struct Reduced {
+    pub left: Left,
+    /// What the call showed as drawn.
+    pub first: Shown,
+    /// The steps placed.
+    pub steps: usize,
+}
+
+/// What is left of a call once all it fails without is gone, each step told as
+/// it is known; none where the failure does not show at the start. What the
+/// words `told` of the failure do not name goes first, all of it at once.
+pub(super) fn reduce(
+    step: &mut Step<'_>,
+    told: &[Word],
+    say: &mut Say<'_>,
+) -> Result<Option<Reduced>, Refused> {
+    let first = step(1, None)?;
+    let left = Left::of(&first.draw);
+    say(format!("  1. {} as drawn: {}", first.told(), left.held().join(" ")));
+    if first.failing == 0 {
+        return Ok(None);
+    }
+    if (first.failing as u64) < first.calls {
+        say("     it fails so only sometimes: a piece may be kept or lost by chance, state a \
+             higher --times"
+            .into());
+    }
+    let (rest, expected) = shared::split(left.held(), told);
+    let mut halving = Halving { step, say, first, left, kept: Vec::new(), steps: 1 };
+    halving.take_away(&rest, None)?;
+    let (least, most) = expected.split_at(expected.len() / 2);
+    halving.take_away(least, None)?;
+    halving.take_away(most, None)?;
+    let Halving { first, left, steps, .. } = halving;
+    Ok(Some(Reduced { left, first, steps }))
+}
+
+struct Halving<'a, 'b> {
+    step: &'a mut Step<'b>,
+    say: &'a mut Say<'b>,
+    first: Shown,
+    left: Left,
+    /// The words the failure was not seen without.
+    kept: Vec<String>,
+    steps: usize,
+}
+
+impl Halving<'_, '_> {
+    /// Take away `words`, all at once where the failure still shows, else half
+    /// by half; whether all of them went. What the shape reached does not draw
+    /// goes with them. `shown` is what is known of the call without them.
+    fn take_away(&mut self, words: &[String], shown: Option<Shown>) -> Result<bool, Refused> {
+        let held = self.left.held();
+        let words: Vec<String> = words.iter().filter(|w| held.contains(w)).cloned().collect();
+        if words.is_empty() {
+            return Ok(true);
+        }
+        let shown = match (shown, self.left.without(&words, &self.kept)) {
+            (Some(shown), _) => Some(shown),
+            (None, None) => None,
+            (None, Some(mut next)) => {
+                let shown = self.place(&next)?;
+                if shown.holds(&self.first) {
+                    let drawn = pieces(&shown.draw);
+                    next.drawn.retain(|piece| drawn.contains(piece));
+                    self.went(next, &shown);
+                    return Ok(true);
+                }
+                if words.len() > 1 {
+                    let (n, told, words) = (self.steps, shown.told(), words.join(" "));
+                    (self.say)(format!("  {n}. {told} without {words}: some of it is needed"));
+                }
+                Some(shown)
+            }
+        };
+        if let [word] = &words[..] {
+            self.keep(word, shown.as_ref());
+            return Ok(false);
+        }
+        let half = if is_talk(&words[0]) { 1 } else { words.len() / 2 };
+        let went = self.take_away(&words[..half], None)?;
+        self.take_away(&words[half..], shown.filter(|_| went))?;
+        Ok(false)
+    }
+
+    fn place(&mut self, next: &Left) -> Result<Shown, Refused> {
+        self.steps += 1;
+        (self.step)(self.steps, Some(next))
+    }
+
+    fn went(&mut self, next: Left, shown: &Shown) {
+        let held = next.held();
+        let gone: Vec<String> =
+            self.left.held().into_iter().filter(|word| !held.contains(word)).collect();
+        let what = match held.len() < gone.len() {
+            true if held.is_empty() => "with none of it".to_string(),
+            true => format!("with only {}", held.join(" ")),
+            false => format!("without {}", gone.join(" ")),
+        };
+        let line = format!("  {}. {} {what}", self.steps, shown.told());
+        (self.say)(line);
+        self.left = next;
+    }
+
+    fn keep(&mut self, word: &str, shown: Option<&Shown>) {
+        let why = match shown {
+            Some(shown) => format!("{} without it, {} with", shown.told(), self.first.told()),
+            None => format!("no call is legal without it and with {}", self.kept.join(" ")),
+        };
+        (self.say)(format!("  {}. {word} kept: {why}", self.steps));
+        self.kept.push(word.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests;

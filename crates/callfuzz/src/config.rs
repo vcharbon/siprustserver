@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::dims::{Dim, Rates};
+use crate::Only;
 
 /// What a fuzz run draws and how far it may push a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub struct FuzzConfig {
     pub replayed_call_id: bool,
     /// The rate of each dimension of the draw ([`crate::dims`]).
     pub rates: Rates,
+    /// The pieces of the draw a call keeps.
+    pub only: Only,
     /// Percent of odd INFOs requiring an extension no party implements: of
     /// their UAS (`Require`), or, on a path through a proxy, of the proxy
     /// (`Proxy-Require`), which a UAS ignores.
@@ -136,7 +139,7 @@ impl Targets {
 
 impl Default for FuzzConfig {
     /// Run seed 1, a Call-ID unique to each call, each dimension at its table
-    /// default ([`crate::dims::TABLE`]), a 6000-byte header budget, legal
+    /// default ([`crate::dims::TABLE`]) and kept whole, a 6000-byte header budget, legal
     /// messages only, no trains unless asked (30 at most), every target,
     /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
     /// all-chars values, hand-framed multipart bodies, odd header blocks,
@@ -149,6 +152,7 @@ impl Default for FuzzConfig {
             call_seed: None,
             replayed_call_id: false,
             rates: Rates::DEFAULT,
+            only: Only::default(),
             unknown_require_pct: 25,
             unprocessable_pct: 20,
             proxied: false,
@@ -199,9 +203,12 @@ impl FuzzConfig {
         crate::call_seed(self.run_seed, self.call_seed, token)
     }
 
-    /// The rate of `dim`, in percent.
+    /// The rate of `dim`, in percent: 0 where the call keeps nothing of it.
     pub fn pct(&self, dim: Dim) -> u64 {
-        self.rates.get(dim)
+        match self.only.draws(dim) {
+            true => self.rates.get(dim),
+            false => 0,
+        }
     }
 
     /// This config with `dim` at `pct` percent.

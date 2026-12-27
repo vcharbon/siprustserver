@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::only::PARTIES;
+
 /// The least calls of each side a word is told from: fewer say nothing.
 pub const FAILING_AT_LEAST: usize = 3;
 pub const PASSING_AT_LEAST: usize = 20;
@@ -108,9 +110,6 @@ pub fn words(draw: &str) -> BTreeSet<String> {
     out.retain(|word| !matches!(word.as_str(), "" | "|"));
     out
 }
-
-/// The parties an audio change is drawn on, `<party>:<change>`.
-const PARTIES: [&str; 2] = ["alice", "bob"];
 
 /// The tokens of `draw`, split at the spaces outside parentheses.
 fn tokens(draw: &str) -> Vec<String> {
