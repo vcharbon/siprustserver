@@ -83,8 +83,9 @@ pub(super) fn via_as_sent(final_response: &SipResponse) -> Via {
 }
 
 /// The ACK of a non-2xx final to an INVITE whose UAC holds no record of it
-/// (RFC 3261 §17.1.1.3): the INVITE's `request_uri`, the INVITE's top Via as it
-/// left ([`via_as_sent`]), branch included, From, To and
+/// (RFC 3261 §17.1.1.3): the INVITE's `request_uri`, the INVITE's top Via as
+/// the final echoes it (branch included), less what the next hop stamped on it
+/// (`received`, the `rport` value, §18.2.1, RFC 3581 §4), From, To and
 /// Call-ID echoing the final, its CSeq number with method ACK, the `route` the
 /// INVITE carried past its first hop, one header value, when not empty. The
 /// caller states that first hop. No body.
