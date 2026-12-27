@@ -15,7 +15,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use callfuzz::out::Finding;
-use callshapes::generator::{Cell, Transferred, Winner};
+use callshapes::generator::{Cell, Transferred};
 use pivot_interpreter::{Dir, LegTap};
 use pivot_replay::media::{director::Director, plan, plane::MediaPlane, report};
 use pivot_replay::spec::{MediaJudging, MediaReplay};
@@ -33,9 +33,10 @@ use steps::{Party, Read, Steps};
 /// failure.
 pub const CHECK: &str = "media";
 
-/// Whether a call of `cell` carries audio: two parties, one early dialog.
+/// Whether a call of `cell` carries audio: one between two parties to its
+/// end, whichever early dialog answers.
 pub fn carried_by(cell: &Cell) -> bool {
-    cell.winner == Winner::Sole && cell.transfer == Transferred::None
+    cell.transfer == Transferred::None
 }
 
 /// The audio of one call.
