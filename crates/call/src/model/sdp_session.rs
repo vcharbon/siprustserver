@@ -112,20 +112,22 @@ pub struct LegSdpFacts {
     pub peer_described: Option<Box<PeerDescribed>>,
     /// The versions this leg's peer last stated to the stack, one entry per
     /// session (each fork behind the leg states its own), the session stated
-    /// last at the end: noted on receipt, whatever became of the description.
+    /// last at the end: noted on receipt, whether the description went on to
+    /// another leg or its message was answered or refused by the stack.
     #[serde(default)]
     pub stated_versions: Vec<StatedVersions>,
     /// This stack has restated a description on this leg at least once, in
-    /// any of its dialogs, other than mending its session author's own `o=`
-    /// break (RFC 3264 §8). Never cleared: a call with any such leg has had a
-    /// restatement.
+    /// any of its dialogs, other than its session author's own in place
+    /// ([`restated_in_place`](DialogSdpSession::restated_in_place)). Never
+    /// cleared: a call with any such leg has had a restatement.
     pub has_restated: bool,
 }
 
-/// The two highest versions a peer stated of one session: a version of the
-/// peer's that a far party holds none of lies between the one it holds and the
-/// one it is about to receive (RFC 3264 §8). The same version stated again, a
-/// retransmission or a re-sent provisional, is no other version.
+/// The two highest versions a peer stated of one session, whatever order they
+/// came in: the one about to leave toward a far party, and the one stated
+/// before it, which that party never received where it holds a lower one (RFC
+/// 3264 §8). The same version stated again, a retransmission or a re-sent
+/// provisional, is no other version.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatedVersions {
     /// The `o=` value of the highest, naming the session.

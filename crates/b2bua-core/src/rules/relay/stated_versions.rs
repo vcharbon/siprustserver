@@ -1,7 +1,8 @@
 //! The versions a leg's peer states of its sessions, noted as this stack
 //! receives them ([`note_stated`]), wherever the description then goes: on to
-//! the far party, to another leg or dialog, or no further than the stack. On
-//! each dialog the stack is the sender its peer sees, so a version stated
+//! the far party, to another leg or dialog, or no further than the stack, a
+//! request refused before any rule reads it included. A response the dialog
+//! gate drops unread states none. On each dialog the stack is the sender its peer sees, so a version stated
 //! between the one that peer holds and the one now leaving is one it never
 //! received, and shows there as no gap ([`passes_unseen`], RFC 3264 §8); a
 //! version its author never stated is the author's own skip.

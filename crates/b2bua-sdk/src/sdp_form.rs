@@ -23,9 +23,9 @@ pub struct SdpCrossing {
     /// The stack restates this description under the dialog's session.
     pub restated: bool,
     /// The stack has restated a description anywhere in the call, this one
-    /// included, other than a party's own description mended under that
-    /// party's session (an `o=` break, RFC 3264 §8), which changes only its
-    /// `o=` line.
+    /// included, other than a party's own description continued under that
+    /// party's session (an `o=` break, a version the receiving peer never
+    /// got, RFC 3264 §8), which changes only its `o=` line.
     pub call_restated: bool,
 }
 

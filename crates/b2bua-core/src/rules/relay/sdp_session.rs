@@ -63,15 +63,15 @@
 //! the stack took the description itself, or another dialog or leg did — the
 //! author's own next description, stating a version past that one, is
 //! restated — a repeat of what the peer holds at that version, a change at the
-//! next. So is the author's own description that breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
-//! username, nettype, addrtype or address under the same sess-id, a version
-//! below the held one, or the held version over another description; the
-//! stack never refuses it. A version the author never stated is its own skip
-//! and leaves as written. Such a restatement, and the
-//! author's later ones while the stack restates nothing else there, change
-//! only its `o=` line: each stream keeps its own slot
-//! ([`sip_message::Placement::OwnSlots`]), and mending a break is no
-//! restatement of the call's for the form policy. Each of those later ones is
+//! next. So is the author's own description that breaks what the peer holds
+//! (RFC 3264 §8), early dialog or confirmed: another username, nettype,
+//! addrtype or address under the same sess-id, a version below the held one,
+//! or the held version over another description; the stack never refuses it. A
+//! version the author never stated is its own skip and leaves as written. Such
+//! a restatement, and the author's later ones while the stack restates nothing
+//! else there, change only its `o=` line: each stream keeps its own slot
+//! ([`sip_message::Placement::OwnSlots`]), and none is a restatement of the
+//! call's for the form policy. Each of those later ones is
 //! likewise a repeat at the held version when, so restated, it describes what
 //! the peer holds (a stated slot the author no longer describes kept rejected
 //! as before), a change at the next, whatever exchange it rides and whatever
@@ -85,8 +85,8 @@
 //! version the stack stated; the author's later descriptions in that dialog
 //! are then restated above it as on a confirmed one. Each early dialog of a
 //! leg keeps its own session state, the confirming one handing its to the leg
-//! (RFC 3261 §12.1.2): a leg the stack dialled tells them apart by the peer's tag, the
-//! caller's leg by this stack's.
+//! and the others keeping theirs (RFC 3261 §12.1.2): a leg the stack dialled
+//! tells them apart by the peer's tag, the caller's leg by this stack's.
 //!
 //! Streams grouped under BUNDLE (RFC 8843) are out of scope, as for an answer
 //! the stack composes ([`sip_message::answer_from_own`]): the seam records
@@ -161,10 +161,11 @@ pub use super::leaving::{Author, Leaving};
 /// reliable provisional that carried this stack's offer, for `dialog`. An
 /// answer going back to its author's leg is put in that author's stream order
 /// as the stack laid the offer on the author's dialog it came on. Each dialog
-/// of `leg_id` but the confirmed one carries its own state: on a leg this
-/// stack dialled the opening INVITE's until something crosses it, told apart by the peer's tag; on the caller's
-/// leg none until a description crosses it, told apart by this stack's tag
-/// (RFC 3261 §12.1.2). The leg keeps the opening state, and
+/// of `leg_id` but the confirmed one carries its own state (RFC 3261 §12.1.2):
+/// on a leg this stack dialled, told apart by the peer's tag, what the opening
+/// INVITE stated until something crosses it, the leg confirmed or not; on the
+/// caller's leg, told apart by this stack's tag, none until a description
+/// crosses it. The leg keeps the opening state until
 /// [`adopt_confirmed_dialog`](super::adopt_confirmed_dialog) /
 /// [`adopt_answered_caller_dialog`](super::adopt_answered_caller_dialog) hand it
 /// the confirming dialog's. The leg's facts ([`LegSdpFacts`]) are the leg's,
@@ -212,8 +213,8 @@ pub fn continue_on_leg(
 /// [`continue_on_leg`] for a response, riding `rides`, that `author`'s peer
 /// gives in a dialog another's answer retired, relayed back into `dialog`: the
 /// session `dialog` carries continues, whichever dialog of `leg_id` it is. What
-/// a retired dialog says reaches neither the call's media relay nor the
-/// exchanges its author's live dialogs hold.
+/// a retired dialog says never moves the call's media relay, and completes no
+/// exchange of its author's leg.
 pub fn continue_from_retired(
     call: &mut Call,
     leg_id: &str,
@@ -358,7 +359,6 @@ fn continue_session(
     let skips = own && passes_unseen;
     let breaks = own && breaks_what_was_held(state, sdp);
     let in_place = skips || breaks || (authors && state.restated && state.restated_in_place);
-    let counts = !in_place || skips;
     let in_session = match carried {
         Carried::Opening => state.sent_origin.is_some(),
         _ if carried.in_dialog() => match leg_state {
@@ -386,7 +386,7 @@ fn continue_session(
             restate(written, origin, placement)
         });
     let restating = restated.is_some();
-    let restates_call = restating && counts;
+    let restates_call = restating && !in_place;
     let displaced = (carried.in_dialog() && matches!(answers, Answers::Nothing))
         .then(|| Box::new(state.layout()));
     let held = at.is_framed().then(|| state.clone());
@@ -750,8 +750,8 @@ struct Formed<'a> {
 impl Formed<'_> {
     /// Whether the policy re-serializes an in-dialog description by `author`
     /// that moves the version the peer holds, `restating` it or not; its
-    /// restatement `restates_call` unless it only mends its author's own `o=`
-    /// sequence, which leaves every other description in its author's form.
+    /// restatement `restates_call` unless it is its author's own in place,
+    /// which leaves every other description in its author's form.
     fn canonical(&self, author: Author<'_>, restating: bool, restates_call: bool) -> bool {
         self.policy.form(&SdpCrossing {
             by_peer: matches!(author, Author::Leg(_)),
