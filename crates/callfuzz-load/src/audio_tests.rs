@@ -150,3 +150,25 @@ async fn a_move_the_system_refuses_itself_fails_its_call() {
     let clauses: Vec<_> = heard.findings.iter().map(|finding| finding.clause.as_str()).collect();
     assert_eq!(clauses, ["refused-by-the-system"], "{heard:?}");
 }
+
+/// What its parties would have said after a move is owed no one in a call that
+/// ends before it.
+#[tokio::test(start_paused = true)]
+async fn a_move_never_asked_for_owes_no_audio() {
+    let h = Harness::new("audio-of-a-call-cut-short");
+    let audio = playing(&h, drawn(1, &[(Dim::Move, 100)])).await.unwrap();
+    let addresses = audio.addresses();
+    let at = |role: &str| addresses.iter().find(|(named, _)| *named == role).unwrap().1;
+    let (offer, answered) = (sdp(at(CALLER), SENDRECV), sdp(at(CALLEE), SENDRECV));
+    let tap = audio.tap();
+    tap.datagram(CALLER, true, &invite(Some(&offer)));
+    tap.datagram(CALLEE, false, &invite(Some(&offer)));
+    tap.datagram(CALLEE, true, &answer(200, "b1", Some(&answered)));
+    tap.datagram(CALLER, false, &answer(200, "b1", Some(&answered)));
+    h.advance(Duration::from_secs(1)).await;
+    tap.datagram(CALLER, true, &bye("b1"));
+    tap.datagram(CALLEE, false, &bye("b1"));
+    h.advance(Duration::from_millis(100)).await;
+    let heard = audio.finish(&h).await;
+    assert!(heard.talked && heard.findings.is_empty(), "{heard:?}");
+}
