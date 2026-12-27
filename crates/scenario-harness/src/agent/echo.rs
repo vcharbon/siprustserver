@@ -37,13 +37,13 @@ struct Echoes {
 impl Echoes {
     /// Keep `raw`, sent to `dst`, when a reaction to it is echoed.
     fn on_outbound(&mut self, raw: &[u8], dst: SocketAddr) {
-        self.policy.on_outbound(&identity(raw), || (raw.into(), dst));
+        self.policy.on_outbound(&identity(raw), Instant::now(), || (raw.into(), dst));
     }
 
-    /// The echo the inbound `raw` draws; the first past [`ECHO_CAP`] is noted
-    /// as the overrun.
-    fn on_inbound(&mut self, raw: &[u8]) -> Option<(Arc<[u8]>, SocketAddr)> {
-        match self.policy.on_inbound(&identity(raw), Instant::now()) {
+    /// The echo the inbound `raw` draws after `pace`; the first past
+    /// [`ECHO_CAP`] is noted as the overrun.
+    fn on_inbound(&mut self, raw: &[u8], pace: Duration) -> Option<(Arc<[u8]>, SocketAddr)> {
+        match self.policy.on_inbound(&identity(raw), Instant::now(), pace) {
             Verdict::Echo(sent) => {
                 self.tally.echoes += 1;
                 Some(sent)
@@ -92,10 +92,10 @@ impl EchoEndpoint {
 
     fn react(&self, packet: &Option<UdpPacket>) {
         let Some(packet) = packet else { return };
-        let Some((raw, dst)) = self.echoes.lock().expect("echoes").on_inbound(&packet.raw) else {
-            return;
-        };
-        let (inner, pace, ended) = (self.inner.clone(), self.pace, self.ended.clone());
+        let pace = self.pace;
+        let echo = self.echoes.lock().expect("echoes").on_inbound(&packet.raw, pace);
+        let Some((raw, dst)) = echo else { return };
+        let (inner, ended) = (self.inner.clone(), self.ended.clone());
         tokio::spawn(async move {
             tokio::time::sleep(pace).await;
             if !ended.load(Ordering::Relaxed) {

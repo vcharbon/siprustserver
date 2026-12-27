@@ -23,11 +23,11 @@ impl Echo {
 
     /// Keep `sent`, a datagram of identity `id`, if a reaction to it is echoed.
     pub(super) fn on_outbound(&mut self, id: &Identity<'_>, sent: &Sent) {
-        self.policy.on_outbound(id, || sent.clone());
+        self.policy.on_outbound(id, Instant::now(), || sent.clone());
     }
 
     /// The echo the inbound datagram of identity `id` draws now.
     pub(super) fn on_inbound(&mut self, id: &Identity<'_>) -> Verdict<Sent> {
-        self.policy.on_inbound(id, Instant::now())
+        self.policy.on_inbound(id, Instant::now(), self.pace)
     }
 }
