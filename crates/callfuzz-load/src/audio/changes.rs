@@ -49,13 +49,12 @@ struct Sent {
     event: bool,
 }
 
-/// What the parties of a call sent and took, by its trace, each instant read as
-/// late as the generator ran taken for the earliest it may be.
+/// What the parties of a call sent and took, by its trace. What the generator
+/// read late, not having run, was taken as early as it may have been: not before
+/// it was sent.
 struct Seen {
     sent: [Vec<Sent>; 2],
     taken: BTreeMap<Numbered, Vec<(SocketAddr, u64)>>,
-    /// When each party took any audio.
-    taken_ms: [Vec<u64>; 2],
 }
 
 impl Seen {
@@ -64,8 +63,8 @@ impl Seen {
             let stated = turns.iter().filter_map(|turn| turn.stated[nth]);
             stated.map(|stated| stated.at).collect::<BTreeSet<SocketAddr>>()
         });
-        let mut seen =
-            Self { sent: Default::default(), taken: BTreeMap::new(), taken_ms: Default::default() };
+        let mut seen = Self { sent: Default::default(), taken: BTreeMap::new() };
+        let mut left_ms = BTreeMap::new();
         for record in trace.records() {
             let Some(rtp) = record.seen.rtp() else { continue };
             let numbered = (rtp.ssrc.get(), rtp.seq.get(), rtp.timestamp.get());
@@ -74,15 +73,19 @@ impl Seen {
                 if own.contains(&record.from) {
                     let sent = Sent { at_ms: record.at_ms, from: record.from, numbered, event };
                     seen.sent[nth].push(sent);
+                    left_ms.entry(numbered).or_insert(record.at_ms);
                 }
                 if let (true, Fate::Delivered { at_ms, .. }) =
                     (own.contains(&record.to), record.fate)
                 {
                     let at_ms = stalls.arrived_ms(at_ms);
                     seen.taken.entry(numbered).or_default().push((record.to, at_ms));
-                    seen.taken_ms[nth].push(at_ms);
                 }
             }
+        }
+        for (numbered, taken) in &mut seen.taken {
+            let left_ms = left_ms.get(numbered).copied().unwrap_or(0);
+            taken.iter_mut().for_each(|(_, at_ms)| *at_ms = left_ms.max(*at_ms));
         }
         seen
     }
@@ -198,7 +201,7 @@ impl Way<'_> {
                 let heard = took.filter(|(at, at_ms)| self.hears(nth, *at, *at_ms));
                 Packet {
                     sent_ms: sent.at_ms,
-                    heard_ms: heard.map(|(_, at_ms)| (*at_ms).max(sent.at_ms)).min(),
+                    heard_ms: heard.map(|(_, at_ms)| *at_ms).min(),
                     owed: self.is_owed(nth, sent.at_ms),
                 }
             })
@@ -287,7 +290,9 @@ impl Way<'_> {
             let from_ms = turns[nth].from_ms;
             let again = (nth..turns.len()).find(|after| self.open(*after).is_some());
             let until_ms = again.map_or(self.call.ended_ms, |after| turns[after].asked_ms);
-            let came = self.seen.taken_ms[self.to].iter();
+            let own = |at| turns.iter().filter_map(|turn| turn.stated[self.to]).any(|s| s.at == at);
+            let came = self.seen.taken.values().flatten().filter(|(at, _)| own(*at));
+            let came = came.map(|(_, at_ms)| *at_ms);
             let last = came.filter(|at_ms| (from_ms..until_ms).contains(at_ms)).max();
             Change {
                 kind: CLOSING.to_owned(),
