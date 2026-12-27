@@ -408,3 +408,21 @@ async fn a_callee_given_another_calls_caller_hears_no_one() {
         }
     }
 }
+
+/// A hold accepted at once, its resume 300 ms later: a closed way owes no one
+/// whatever its offer waits for.
+#[tokio::test(start_paused = true)]
+async fn what_a_resume_waits_for_is_no_time_left_unmeasured() {
+    let mut call = Call::doing(Misdeed::None, 0).await;
+    let own = call.parties[0];
+    call.is_answered();
+    call.goes_on_for(1000).await;
+    call.reoffers((0, 2), (own, "inactive", "inactive"));
+    call.goes_on_for(200).await;
+    call.asks((0, 3), (own, "sendrecv", "sendrecv"));
+    call.goes_on_for(300).await;
+    call.accepts((0, 3), "sendrecv");
+    call.goes_on_for(1000).await;
+    call.hangs_up();
+    assert_eq!(call.heard().await.unmeasured_ms, [0, 0]);
+}
