@@ -283,6 +283,10 @@ pub(super) async fn apply_disposition(
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.held_silent = Some(Box::new(uas));
         }
+        Disposition::Mute => {
+            st.obs.record(Observation::LegTerminated { leg: st.role }, now);
+            st.held_silent = Some(Box::new(uas));
+        }
         // C1/E3 forking UAS: one 18x per DISTINCT explicit To-tag on the ONE
         // retained INVITE server txn (as if a downstream proxy forked), then the
         // 200 under the winner's tag — timed (plain 180s) or on the winner's

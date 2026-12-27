@@ -242,7 +242,7 @@ fn update_491(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) -> bool
     } else {
         let dwell =
             if st.originates { Duration::from_millis(2500) } else { Duration::from_millis(1000) };
-        st.update_retry = Some(st.dwell(Dwell::Retry, dwell));
+        st.update_retry = Some(Box::new((st.dwell(Dwell::Retry, dwell), rode(resp))));
     }
     true
 }

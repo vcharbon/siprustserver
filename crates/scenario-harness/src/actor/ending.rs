@@ -25,6 +25,8 @@ pub enum Ending {
     Answered,
     /// The caller's establishing INVITE drew this non-2xx final.
     Refused(u16),
+    /// The caller's establishing INVITE drew a non-2xx final, whichever.
+    RefusedAny,
     /// As [`Refused`](Self::Refused), the call ending on that final, and the
     /// final state also shows the predicate: a refusal the call accepts only
     /// in the circumstance it names.
@@ -78,6 +80,10 @@ impl Branch {
     pub const CANCEL_RACES: &'static [Branch] =
         &[Branch::ABANDONED, Branch::ANSWERED_DESPITE_CANCEL, Branch::ANSWERED_BEFORE_CANCEL];
 
+    /// The call was refused, with whichever final: a system free to answer a
+    /// final of a destination it tried or one of its own (RFC 3261 §16.7).
+    pub const REFUSED: Branch = Branch::new("refused", Ending::RefusedAny);
+
     pub const fn new(name: &'static str, ending: Ending) -> Self {
         Branch { name, ending }
     }
@@ -108,6 +114,7 @@ impl Branch {
         match self.ending {
             Ending::Answered => leg.is_some_and(|l| l.first_final().is_none()),
             Ending::Refused(code) => leg.is_some_and(|l| l.saw_final(code)),
+            Ending::RefusedAny => leg.is_some_and(|l| l.first_final().is_some()),
             Ending::RefusedWhen(code, when) => leg.is_some_and(|l| l.saw_final(code)) && when(s),
             Ending::EarlyMediaRefused(code) => leg.is_some_and(|l| {
                 (l.saw_early_media() || l.lost_early_media()) && l.saw_final(code)
@@ -138,10 +145,13 @@ impl Branch {
     /// Whether this branch ends the call on the caller's establishing-INVITE
     /// final `code`.
     fn ends_on_final(&self, code: u16) -> bool {
-        matches!(
-            self.ending,
-            Ending::Refused(c) | Ending::RefusedWhen(c, _) | Ending::EarlyMediaRefused(c) if c == code
-        )
+        match self.ending {
+            Ending::RefusedAny => true,
+            Ending::Refused(c) | Ending::RefusedWhen(c, _) | Ending::EarlyMediaRefused(c) => {
+                c == code
+            }
+            _ => false,
+        }
     }
 }
 

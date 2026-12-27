@@ -89,3 +89,18 @@ async fn a_refusal_under_a_predicate_holds_only_with_it() {
 async fn a_second_run_time_branch_is_a_scenario_bug() {
     let _ = Expect::one(Branch::rejected(486)).and(Branch::rejected(480));
 }
+
+/// A call that may be refused with any final ends as refused on whichever it
+/// drew, and on nothing else.
+#[tokio::test]
+async fn a_call_refused_with_any_final_accepts_whichever_it_drew() {
+    let expect = Expect::one(Branch::REFUSED).without_overload_refusal();
+    for code in [404, 503, 603] {
+        assert!(expect.accepts_final(code));
+        assert_eq!(branch(expect, &caller_refused(code, false)), Some("refused"));
+    }
+    let answered = ObservedState::new();
+    let now = tokio::time::Instant::now();
+    answered.record(Observation::LegConfirmed { leg: "alice" }, now);
+    assert_eq!(branch(expect, &answered), None);
+}

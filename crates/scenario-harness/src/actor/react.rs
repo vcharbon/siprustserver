@@ -73,6 +73,10 @@ pub(super) async fn cancel_pending_initial(
         });
     if let Some(mut inv) = held {
         ring_on_cancel(st, &mut inv).await?;
+        if st.holds.answers.answer_on_cancel && st.unpracked.is_empty() {
+            st.goals.abandon();
+            return super::answer::answer_initial_invite(st, inv, None).await;
+        }
         super::refusal::refusal(&mut inv, 487, &[], None).try_send().await?;
         arm_reject_final(st, &inv, 487);
         if let Some(action) = consumed {

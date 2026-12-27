@@ -64,6 +64,11 @@ pub enum Disposition {
     /// path as a mid-ring CANCEL), so the leg settles cleanly under the reroute
     /// with no stuck obligation or leaked server txn.
     RingThenSilent,
+    /// Takes the initial INVITE and sends nothing back, not even a `100`: a
+    /// dead hop, whose leg is over from the start. Its requester may send it
+    /// no CANCEL (RFC 3261 §9.1); one that comes all the same draws the `487`
+    /// of [`RingThenSilent`](Self::RingThenSilent).
+    Mute,
     /// Rejects the initial INVITE with a final `code` (486/603/…).
     Reject(u16),
     /// Answers RELIABLY (RFC 3262): a `183` carrying `Require:100rel` + `RSeq` +

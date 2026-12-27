@@ -109,7 +109,10 @@ impl Hold {
 /// bodyless provisional on the INVITE between the CANCEL's `200` and the
 /// INVITE's `487`: the ringing of a callee whose provisional crossed the
 /// CANCEL (RFC 3261 §9.2); never on an INVITE requiring `100rel`. Under
-/// `refusals`, a refusing [`Answer`] refuses that many renegotiations of the
+/// `answer_on_cancel` that CANCEL draws the callee's 2xx to the INVITE in place
+/// of the `487`: an answer that crossed the CANCEL, which has no effect then
+/// (§9.2); a reliable provisional still unacknowledged keeps the `487` (RFC
+/// 3262 §3). Under `refusals`, a refusing [`Answer`] refuses that many renegotiations of the
 /// dialog, then answers the next ones with its 2xx: a glare its peer settles
 /// by retrying (RFC 3261 §14.1); `None` refuses every one. Under
 /// `early_offer_eager`, a caller's early UPDATE may carry an offer as soon as
@@ -128,6 +131,7 @@ pub struct Answers {
     pub options: OptionsReply,
     pub own_prack: Hold,
     pub ring_on_cancel: Option<u16>,
+    pub answer_on_cancel: bool,
     pub refusals: Option<u32>,
     pub early_offer_eager: bool,
     pub info: Option<u16>,

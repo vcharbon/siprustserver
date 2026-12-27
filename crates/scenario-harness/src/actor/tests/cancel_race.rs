@@ -167,6 +167,30 @@ async fn a_cancel_racing_the_answer_timer_across_threads_stays_rfc_clean() {
     }
 }
 
+/// A callee told to answer on the CANCEL sends its 2xx where the CANCEL would
+/// have drawn the 487, as an answer that crossed it, and the call goes on to a
+/// BYE.
+#[tokio::test(start_paused = true)]
+async fn an_answer_on_the_cancel_takes_the_place_of_the_487() {
+    let h = Harness::new("actor-answer-on-cancel").describe(
+        "alice CANCELs at 2ms, bob would answer at 20ms: told to answer on the CANCEL he \
+         200s the INVITE at once and hangs up",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+
+    let mut call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(20), Duration::from_millis(2));
+    call.actors[1].answers.answer_on_cancel = true;
+    call.actors[1].waivers().into_iter().for_each(|scope| h.waive(scope));
+    let obs = ObservedState::new();
+    let ctx = crate::realcall::CallCtx::new();
+    let verdict = run_call_with(call, obs.clone(), &ctx, Duration::from_secs(5), None).await;
+    assert!(verdict.is_ok(), "the answered call hangs up, got {verdict:?}");
+    assert!(obs.with_snapshot(|s| s.leg("alice").was_confirmed()));
+    h.finish().await;
+}
+
 /// No-answer machinery: a `RingThenSilent` callee emits its 180 then holds the
 /// INVITE server txn with NO answer ever scheduled — the peer's CANCEL (in
 /// production, the SUT's no-answer timer firing) releases the held txn as a

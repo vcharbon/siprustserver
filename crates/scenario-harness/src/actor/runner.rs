@@ -153,7 +153,7 @@ pub struct ActorState<'c> {
     /// A pending UPDATE-collision RETRY (C4/S6): set when our UPDATE drew a 491,
     /// fires after the §14.1-style back-off to re-originate it (UPDATE has no
     /// ACK, so the 491 alone completes its transaction).
-    pub(super) update_retry: Option<Instant>,
+    pub(super) update_retry: Option<Box<(Instant, DialogKey)>>,
     /// The early dialog a held callee's last early UPDATE rode (`None`: the
     /// INVITE's own tag): where a refused one is re-sent.
     pub(super) early_update_fork: Option<&'static str>,
@@ -548,9 +548,10 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             }
             // The S6 UPDATE-collision retry deadline (C4/S6): re-originate the
             // UPDATE now the peer's colliding offer has cleared.
-            _ = armed(st.update_retry, sleep_until), if st.update_retry.is_some() && may_renegotiate(st) => {
-                st.update_retry = None;
-                Box::pin(retry_update(st)).await?;
+            _ = armed(st.update_retry.as_ref().map(|retry| retry.0), sleep_until), if st.update_retry.is_some() && may_renegotiate(st) => {
+                if let Some((_, rode)) = st.update_retry.take().map(|retry| *retry) {
+                    Box::pin(retry_update(st, rode)).await?;
+                }
             }
             // A held ACK-to-2xx (a declared delayed automatic) coming due: send
             // it and complete the bookkeeping the hold deferred — the eventual
