@@ -82,15 +82,13 @@ impl Owner {
         TransactionEvent::response(resp, (arrival, self.sender.clone()), sent_for)
     }
 
-    /// The sender of this turn answers the client transaction at `branch` from
-    /// `src`: what else that transaction sends goes there first.
-    pub(super) fn heard_from(&mut self, branch: &str, src: SocketAddr) {
-        if self.sender.is_none() {
-            return;
-        }
+    /// The sender of this turn answers the client transaction at `branch`: what else
+    /// that transaction sends goes first to where it wrote from.
+    pub(super) fn heard_from(&mut self, branch: &str) {
+        let Some(wrote_from) = self.sender.as_ref().map(|sender| sender.ends.peer) else { return };
         let peer = self.clients.get_mut(branch).and_then(|txn| txn.peer.as_mut());
         if let Some(peer) = peer {
-            peer.last_at = Some(src);
+            peer.last_at = Some(wrote_from);
         }
     }
 

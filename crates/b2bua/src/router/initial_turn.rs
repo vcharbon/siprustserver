@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use call::{Call, TerminationCause};
+use call::{Call, LegPeer, TerminationCause};
 use sip_message::{SipMessage, SipRequest};
 use sip_txn::HomeId;
 
@@ -62,7 +62,7 @@ pub(super) async fn arrived(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
-    let CallEvent::Sip { message, src, datagram, home, peer, caller } = event else {
+    let CallEvent::Sip { message, src, datagram, home, peer, caller, .. } = event else {
         return Turn::Consumed;
     };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
@@ -179,6 +179,8 @@ async fn initial_invite_turn(
         return Turn::Consumed;
     }
 
+    let wrote_from = caller.map_or(src, |caller| caller.from);
+    let peer = peer.map(|name| LegPeer { name: name.into(), last_at: Some(wrote_from) });
     let named = (call_ref.to_string(), peer);
     let mut call =
         build_initial_call_as(req, src, (&ctx.config, home), named, &mut turn.ids, now_ms);

@@ -107,7 +107,7 @@ mod unattributed;
 mod unattributed_lane;
 mod unreached;
 mod unrepeated;
-mod via_marks;
+pub(crate) mod via_marks;
 
 pub use backlog::DeferredBound;
 pub use bound_report::BoundPassed;

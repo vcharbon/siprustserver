@@ -57,7 +57,7 @@ impl Node {
     async fn bounded(config: TransactionConfig, alone: bool, max_queued: usize) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let bind = |at: &str| BindUdpOpts::new(addr(at), 1_024);
-        let home = |endpoint| Home { endpoint, advertised: None };
+        let home = |endpoint| Home { endpoint, advertised: None, peers_over: None };
         let mut homes = vec![home(listener(&net, B2BUA, max_queued).await)];
         if !alone {
             homes.push(home(net.bind_udp(bind(B2BUA)).await.expect("binds")));
@@ -156,7 +156,7 @@ async fn the_link_of_a_front_proxy_is_read_past_the_share_of_connections() {
     let worker = WorkerLinks::listen(streams(), opts).await.expect("listens");
     let endpoint = worker.endpoints().remove(0);
     let config = TransactionConfig { udp_queue_max: QUEUE / 4, ..config() };
-    let homes = vec![Home { endpoint, advertised: None }];
+    let homes = vec![Home { endpoint, advertised: None, peers_over: None }];
     let (txn, _events) =
         TransactionLayer::spawn_homed(homes, Arc::new(CustomParser::new()), config)
             .expect("the home is served");

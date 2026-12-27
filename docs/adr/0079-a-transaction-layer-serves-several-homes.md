@@ -78,10 +78,12 @@ request is dropped as an off-home copy (§4).
 
 ### 6. Seeds and re-offers
 
-A seed names no home: a seeded transaction opens on the first home, and an occupant taking a
-seed's final answers from its own. A re-offered datagram is taken as arrived on the home its
-re-offer names (`reoffer_on`; `reoffer` names the first) and skips the off-home drop of a
-response: its consumer already holds it.
+A seed names its home and the authenticated peer it is with (`HomedSeed`; a bare `TxnSeed` is on
+the first home, with none): the transaction opens there, sends from there and answers that peer
+alone. An occupant takes a seed's final only on the seed's home and with its peer. A seed on a home
+not served is skipped. A re-offered datagram is taken as arrived on the home its re-offer names,
+from the peer it names (`reoffer_on`; `reoffer` names the first and none), and skips the off-home
+drop of a response: its consumer already holds it.
 
 ## Consequences
 
@@ -92,5 +94,5 @@ response: its consumer already holds it.
   the metric catalogue as `b2bua_txn_responses_off_home_total` and
   `b2bua_txn_copies_off_home_total`.
 - A consumer ending calls on a budget trip reads the trip's home to end only that home's calls.
-- The B2BUA states the home each leg lives on and sends from it (ADR-0080); its seeds name no
-  home and open on the first.
+- The B2BUA states the home each leg lives on and sends from it (ADR-0080); it places
+  each seed by its leg.

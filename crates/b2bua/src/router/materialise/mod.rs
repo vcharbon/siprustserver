@@ -103,6 +103,8 @@ use call::{Call, CallModelState, QueuedRequest, TimerEntry, TimerType};
 use sip_message::{Method, SipMessage};
 use sip_txn::{HomeId, Reoffer};
 
+use super::dialled_peer::sender_of;
+use super::placed_seeds;
 use super::reclaim::format_pb;
 use super::restore_hygiene::{
     forget_keepalive_probes, reanchor, sanitize_restored_timers, Smoothing,
@@ -365,7 +367,7 @@ async fn serve(
         seeds = seeds::without_provisional(seeds);
     }
     let over = matches!(origin, Origin::Park).then(|| caller_invite_key(call)).flatten();
-    let seeded = ctx.txn.seed_over(call_ref, seeds, over).await.ok();
+    let seeded = placed_seeds::seed_over(ctx, call, seeds, over).await;
     for timeout in seeds::overdue_sent(call, now_ms) {
         let _ = ctx.reentry_tx.send(timeout);
     }
@@ -474,7 +476,8 @@ pub(super) async fn reoffer_trigger(
     if !offer {
         return Offered::Turn(Box::new(call));
     }
-    let offered = ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home)).await;
+    let offered =
+        ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home), sender_of(event)).await;
     match offered.unwrap_or(Reoffer::Unmatched) {
         Reoffer::Matched | Reoffer::Muted => Offered::Absorbed,
         Reoffer::Unmatched => Offered::Turn(Box::new(call)),

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipParser, Transport};
-use sip_net::stream::PeerCertificate;
+use sip_net::stream::{PeerCertificate, PeerName, TlsVersion};
 use sip_net::UdpEndpointCounters;
 
 use super::*;

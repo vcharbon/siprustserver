@@ -5,6 +5,30 @@
 use std::net::SocketAddr;
 
 use sip_message::{SipRequest, SipResponse};
+use sip_net::PeerAt;
+
+use crate::layer::via_marks::extract_via_custom_params;
+use crate::HomeId;
+
+/// A transaction to rebuild, where it lives and whom it is with, as the record of its
+/// leg states them.
+#[derive(Debug, Clone)]
+pub struct HomedSeed {
+    pub txn: TxnSeed,
+    /// The home it sends from, and takes messages on alone.
+    pub home: HomeId,
+    /// The authenticated peer it is with, and nobody else; `None` where peers are not
+    /// authenticated. On a home whose peers are, a transaction that names none is
+    /// nobody's.
+    pub peer: Option<PeerAt>,
+}
+
+impl From<TxnSeed> for HomedSeed {
+    /// On the first home, with no authenticated peer.
+    fn from(txn: TxnSeed) -> Self {
+        Self { txn, home: HomeId::FIRST, peer: None }
+    }
+}
 
 /// One transaction to rebuild, typed on the record's terms
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
@@ -156,6 +180,56 @@ pub enum TxnSeed {
         bound_ms: u64,
         leg_id: Option<String>,
     },
+}
+
+impl TxnSeed {
+    /// The request or the response it is rebuilt from, and whether this side sent that
+    /// request.
+    fn stated(&self) -> (Stated<'_>, bool) {
+        match self {
+            Self::ClientInvite { invite, .. }
+            | Self::ClientGivenUp { invite, .. }
+            | Self::ClientRejected { invite, .. } => (Stated::Request(invite), true),
+            Self::ClientNonInvite { request, .. } => (Stated::Request(request), true),
+            Self::ServerInvite { request, .. } | Self::ServerNonInvite { request, .. } => {
+                (Stated::Request(request), false)
+            }
+            Self::ServerAccepted { response, .. }
+            | Self::ServerRejected { response, .. }
+            | Self::ServerNonInviteAnswered { response, .. } => (Stated::Response(response), false),
+        }
+    }
+
+    /// The leg it names: a client transaction's in the `lg` of its Via.
+    pub fn leg_id(&self) -> Option<String> {
+        match self {
+            Self::ServerInvite { leg_id, .. }
+            | Self::ServerAccepted { leg_id, .. }
+            | Self::ServerRejected { leg_id, .. }
+            | Self::ServerNonInvite { leg_id, .. }
+            | Self::ServerNonInviteAnswered { leg_id, .. } => leg_id.clone(),
+            Self::ClientInvite { invite, .. }
+            | Self::ClientGivenUp { invite, .. }
+            | Self::ClientRejected { invite, .. } => extract_via_custom_params(invite).leg_id,
+            Self::ClientNonInvite { request, .. } => extract_via_custom_params(request).leg_id,
+        }
+    }
+
+    /// The Call-ID of its request and this side's tag in its dialog, where it has one.
+    pub fn dialog(&self) -> (&str, Option<&str>) {
+        let (stated, is_client) = self.stated();
+        let (call_id, from, to) = match stated {
+            Stated::Request(req) => (req.call_id(), req.from(), req.to()),
+            Stated::Response(resp) => (resp.call_id(), resp.from(), resp.to()),
+        };
+        (call_id.as_str(), if is_client { from.tag() } else { to.tag() })
+    }
+}
+
+/// What a seed is rebuilt from.
+enum Stated<'a> {
+    Request(&'a SipRequest),
+    Response(&'a SipResponse),
 }
 
 /// What [`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer) made

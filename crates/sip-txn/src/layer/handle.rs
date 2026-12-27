@@ -10,13 +10,13 @@ use std::sync::Arc;
 use bytes::Bytes;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::stream::PeerName;
-use sip_net::UdpEndpoint;
+use sip_net::{PeerAt, UdpEndpoint};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::event::ClientTransactionHandle;
 use crate::metrics::{MetricsInner, TransactionMetrics};
 use crate::pulse::LoopPulse;
-use crate::seed::{Reoffer, TxnSeed};
+use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 
 pub use super::config::TransactionConfig;
@@ -86,7 +86,7 @@ impl TransactionLayer {
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
-        Self::spawn_on(Home { endpoint, advertised: None }, parser, config)
+        Self::spawn_on(Home { endpoint, advertised: None, peers_over: None }, parser, config)
     }
 
     /// [`spawn`](Self::spawn) over the one home `home`, advertised as
@@ -439,14 +439,15 @@ impl TransactionLayer {
 
     /// Rebuild the in-flight INVITE transactions a call materialised from a
     /// replica names (ADR-0014), each attributed to `call_ref` — see
-    /// [`TxnSeed`] for what each seed becomes. Returns how many went in; a
+    /// [`TxnSeed`](crate::TxnSeed) for what each seed becomes. Returns how many went in; a
     /// seed whose identity already holds a transaction of its role is skipped
     /// and counted (`txn_seed_skipped`), never displaced, save an occupant
-    /// with no final, which takes an Accepted seed's 2xx.
+    /// with no final, which takes an Accepted seed's 2xx. A seed on a home the layer
+    /// does not serve is skipped too.
     pub async fn seed(
         &self,
         call_ref: &str,
-        seeds: Vec<TxnSeed>,
+        seeds: Vec<impl Into<HomedSeed>>,
     ) -> Result<usize, TransactionLayerClosed> {
         self.seed_over(call_ref, seeds, None).await
     }
@@ -460,10 +461,11 @@ impl TransactionLayer {
     pub async fn seed_over(
         &self,
         call_ref: &str,
-        seeds: Vec<TxnSeed>,
+        seeds: Vec<impl Into<HomedSeed>>,
         over: Option<ServerTxnKey>,
     ) -> Result<usize, TransactionLayerClosed> {
         let call_ref = call_ref.to_string();
+        let seeds = seeds.into_iter().map(Into::into).collect();
         self.roundtrip(|reply| Command::Seed { call_ref, seeds, over, reply }).await
     }
 
@@ -483,21 +485,23 @@ impl TransactionLayer {
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.reoffer_from(message, (src, HomeId::FIRST)).await
+        self.reoffer_from(message, (src, HomeId::FIRST), None).await
     }
 
     /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
     /// the one the event that carried it named; refused with nothing taken
-    /// when the layer does not serve `home`. The peer that sent it is not told:
-    /// a client transaction whose peer is known takes no response so.
+    /// when the layer does not serve `home`. `peer` is the authenticated peer that sent
+    /// it, and where from, as that event named it: with none, a transaction whose peer
+    /// is known does not take it.
     pub async fn reoffer_on(
         &self,
         message: SipMessage,
         src: SocketAddr,
         home: HomeId,
+        peer: Option<PeerAt>,
     ) -> Result<Reoffer, HomeSendError> {
         self.serving(home)?;
-        Ok(self.reoffer_from(message, (src, home)).await?)
+        Ok(self.reoffer_from(message, (src, home), peer).await?)
     }
 
     /// The reoffer's roundtrip, `message` boxed before the future is built.
@@ -505,9 +509,10 @@ impl TransactionLayer {
         &self,
         message: SipMessage,
         (src, home): (SocketAddr, HomeId),
+        peer: Option<PeerAt>,
     ) -> impl Future<Output = Result<Reoffer, TransactionLayerClosed>> + '_ {
         let message = Box::new(message);
-        self.roundtrip(move |reply| Command::Reoffer { message, src, home, reply })
+        self.roundtrip(move |reply| Command::Reoffer { message, src, home, peer, reply })
     }
 
     /// Release every client transaction of `call_ref`, Accepted ones included:

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
-use sip_net::stream::{Ends, PeerIdentity, PeerName, TlsVersion};
+use sip_net::stream::{Ends, PeerIdentity};
 use sip_net::{ConnectionId, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::observability::metrics::Face;
@@ -130,7 +130,7 @@ impl ProxyCore {
             }
             (Face::External, None) => (Whose::Address, None),
             (Face::Internal, _) => {
-                let in_its_place = |peer: &PeerAt| self.standing_for(&peer.name);
+                let in_its_place = |peer: &PeerAt| self.standing_for(peer);
                 (Whose::From(on.meant_for.as_deref().map(in_its_place)), Some(arrival.src))
             }
         }
@@ -157,15 +157,14 @@ impl ProxyCore {
         (read(run)? == self.run).then(|| read(number))?
     }
 
-    /// The peer named `name`, for what this proxy answers a worker in its place.
-    fn standing_for(&self, name: &PeerName) -> Arc<PeerIdentity> {
+    /// The peer `peer` names, for what this proxy answers a worker in its place: it was
+    /// heard nowhere else than the worker says.
+    fn standing_for(&self, PeerAt { name, last_at }: &PeerAt) -> Arc<PeerIdentity> {
         let outside = self.endpoint_of(Face::External).local_addr();
-        Arc::new(PeerIdentity {
-            name: name.clone(),
-            certificate: None,
-            ends: Ends { local: outside, peer: outside },
-            version: TlsVersion::V1_3,
-        })
+        Arc::new(PeerIdentity::told(
+            name.clone(),
+            Ends { local: outside, peer: last_at.unwrap_or(outside) },
+        ))
     }
 }
 

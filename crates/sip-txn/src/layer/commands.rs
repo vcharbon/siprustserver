@@ -1,9 +1,15 @@
 //! The command funnel's dispatch: each [`Command`] a handle sent, run on the
 //! owner and answered on its reply channel.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use sip_net::stream::{Ends, PeerIdentity};
+use sip_net::PeerAt;
+
 use super::call_txns::CallTxns;
 use super::handle::Command;
-use super::home::Homes;
+use super::home::{Homes, Served};
 use super::owner::Owner;
 
 impl Owner {
@@ -39,8 +45,10 @@ impl Owner {
                 }
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
-            Command::Reoffer { message, src, home, reply } => {
+            Command::Reoffer { message, src, home, peer, reply } => {
+                self.sender = peer.map(|peer| told_by(peer, (src, homes.get(home))));
                 let disposition = self.do_reoffer(homes, *message, (src, home)).await;
+                self.sender = None;
                 let _ = reply.send(disposition);
             }
             Command::TakeBack2xx { resp, reply } => {
@@ -99,4 +107,12 @@ impl Owner {
             }
         }
     }
+}
+
+/// The sender of a message handed back from `src` on the home `served`, as `peer`
+/// names it.
+fn told_by(peer: PeerAt, (src, served): (SocketAddr, Option<&Served>)) -> Arc<PeerIdentity> {
+    let local = served.map_or(src, |served| served.endpoint().local_addr());
+    let ends = Ends { local, peer: peer.last_at.unwrap_or(src) };
+    Arc::new(PeerIdentity::told(peer.name, ends))
 }

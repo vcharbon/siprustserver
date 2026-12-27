@@ -111,12 +111,7 @@ impl Owner {
     /// backstop never precedes a client transaction's `Timeout`: it lies
     /// `TXN_MAX_AGE` past the INVITE bound, and `TXN_MAX_AGE` exceeds Timer
     /// F (for a bound within the clock's one-year ceiling less the margin).
-    pub(super) fn open_txn(&mut self, head: NewTransaction) {
-        self.open_txn_with(head, |_| {});
-    }
-
-    /// [`open_txn`](Self::open_txn), `finish` completing the transaction
-    /// before it goes into the map.
+    /// `finish` completes the transaction before it goes into the map.
     pub(super) fn open_txn_with(
         &mut self,
         head: NewTransaction,

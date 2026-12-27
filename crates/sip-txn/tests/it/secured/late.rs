@@ -139,7 +139,7 @@ async fn a_cancel_that_waited_goes_to_the_peer_of_its_invite() {
     assert_eq!(heard(&mut other).await, "");
 }
 
-/// A client INVITE rebuilt from a record states no peer: nobody's answer is taken
+/// A client INVITE rebuilt from a record that names no peer: nobody's answer is taken
 /// for it, handed back or from the wire.
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_peer_is_not_known_is_answered_by_none() {

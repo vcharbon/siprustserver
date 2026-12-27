@@ -8,6 +8,7 @@ use std::sync::Arc;
 use call::{Call, CallModelState};
 
 use super::super::materialise::seeds_for;
+use super::super::placed_seeds;
 use super::super::undecided::is_undecided;
 use super::super::RouterCtx;
 use super::{forced, leave, refuse_unanswered, release_held, write_cdr, ReleaseKind, Steps};
@@ -62,7 +63,7 @@ pub(in crate::router) async fn refuse_undecided(
         return;
     }
     let refusing = async {
-        let _ = ctx.txn.seed(&call.call_ref, seeds_for(call, now_ms)).await;
+        let _ = placed_seeds::seed(ctx, call, seeds_for(call, now_ms)).await;
         refuse_unanswered(ctx, call).await;
     };
     steps.run(refusing).await;

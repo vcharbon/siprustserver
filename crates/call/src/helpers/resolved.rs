@@ -4,6 +4,7 @@
 //! request record it answers (§8.1.3.3). A response that names nothing this
 //! stack sent is told apart ([`ResponseOrigin`]) so it reaches no rule.
 
+use super::leg::every_leg;
 use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
 
 use super::leg::{find_leg, leg_own_tag};
@@ -94,6 +95,18 @@ pub fn response_origin(call: &Call, leg_id: &str, facts: ResponseFacts<'_>) -> R
         return ResponseOrigin::Creates;
     }
     ResponseOrigin::Request
+}
+
+/// The leg of `call` whose Call-ID is `call_id` and on which this stack put `own_tag`:
+/// with no leg of that tag, the only one of that Call-ID, and none of several.
+pub fn leg_of_own_dialog<'a>(
+    call: &'a Call,
+    call_id: &str,
+    own_tag: Option<&str>,
+) -> Option<&'a Leg> {
+    let of_call_id = || every_leg(call).filter(|leg| leg.call_id == call_id);
+    let tagged = own_tag.and_then(|tag| of_call_id().find(|leg| holds_our_tag(leg, tag)));
+    tagged.or_else(|| of_call_id().next().filter(|_| of_call_id().count() == 1))
 }
 
 /// Whether `tag` is one this stack put on `leg`: the tag of its INVITE or of

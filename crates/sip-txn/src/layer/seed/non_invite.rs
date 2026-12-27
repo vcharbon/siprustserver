@@ -12,13 +12,13 @@ use call::TxnKind;
 
 use crate::timers::ms;
 
-use super::super::home::{HomeId, Homes};
 use super::super::key::{ServerTxnId, ServerTxnKey};
 use super::super::lifetime::Hold;
 use super::super::owner::Owner;
 use super::super::reliable::Toward;
 use super::super::txn::{NewTransaction, TxnId, TxnRef, TxnState};
 use super::super::via_marks::{extract_via_custom_params, ViaMarks};
+use super::Place;
 
 impl Owner {
     /// A client non-INVITE keyed by `request`'s branch, attributed from its
@@ -30,8 +30,7 @@ impl Owner {
     /// transaction holds it.
     pub(super) async fn seed_client_non_invite(
         &mut self,
-        homes: &Homes,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         request: SipRequest,
         dest: SocketAddr,
         bound_ms: u64,
@@ -48,7 +47,7 @@ impl Owner {
         let buf = request.image().clone();
         let (timer_f, timeout_kind) = self.client_timeout(TxnKind::NonInvite, &request);
         let max_ms = bound_ms.min(timer_f);
-        self.open_txn(NewTransaction {
+        let head = NewTransaction {
             id: TxnId::Client(branch.clone()),
             kind: TxnKind::NonInvite,
             method: request.method().clone(),
@@ -61,10 +60,12 @@ impl Owner {
             incarnation_mark,
             state: TxnState::Trying,
             destination: Some(dest),
-            home: HomeId::FIRST,
-        });
+            home: on.home,
+        };
+        self.open_txn_with(head, |txn| txn.peer = on.peer.clone());
         self.start_client_retransmit(&branch, buf.clone(), dest, max_ms, timeout_kind);
-        self.send_buffer((homes, HomeId::FIRST), request.call_id().as_str(), &buf, dest).await;
+        let homed = (on.homes, on.home);
+        self.send_buffer(homed, request.call_id().as_str(), &buf, on.hop(dest)).await;
         true
     }
 
@@ -76,7 +77,7 @@ impl Owner {
     /// occupant is the copy that triggered the materialisation.
     pub(super) fn seed_server_non_invite(
         &mut self,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         request: SipRequest,
         leg_id: Option<String>,
     ) -> bool {
@@ -84,7 +85,7 @@ impl Owner {
         if self.server(key.id()).is_some() {
             return false;
         }
-        self.open_txn(NewTransaction {
+        let head = NewTransaction {
             id: TxnId::Server(key.clone()),
             kind: TxnKind::NonInvite,
             method: request.method().clone(),
@@ -97,8 +98,9 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Trying,
             destination: response_destination(request.top_via()),
-            home: HomeId::FIRST,
-        });
+            home: on.home,
+        };
+        self.open_txn_with(head, |txn| txn.back = on.back(request.top_via()));
         true
     }
 
@@ -116,8 +118,7 @@ impl Owner {
     /// transaction that has sent its final.
     pub(super) async fn seed_answered_non_invite(
         &mut self,
-        homes: &Homes,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         (response, dest, bound_ms, leg_id): (SipResponse, SocketAddr, u64, Option<String>),
     ) -> bool {
         if matches!(response.cseq().method(), Method::Invite | Method::Ack | Method::Cancel) {
@@ -126,16 +127,16 @@ impl Owner {
         let Some(key) = ServerTxnId::of_response(&response).map(ServerTxnId::to_key) else {
             return false;
         };
-        let (to, home) = match self.server(key.id()) {
-            Some(occupant) if !occupant.state.is_active() => return false,
+        let to = match self.server(key.id()) {
+            Some(occupant) if !occupant.state.is_active() || !on.is_of(occupant) => return false,
             Some(occupant) => {
-                let to = (occupant.toward().unwrap_or(Toward::answer(dest)), occupant.home);
+                let to = occupant.toward().unwrap_or(Toward::answer(dest));
                 self.attribute_server(key.id(), call_ref);
                 to
             }
             None => {
                 let destination = response_destination(response.top_via()).unwrap_or(dest);
-                self.open_txn(NewTransaction {
+                let head = NewTransaction {
                     id: TxnId::Server(key.clone()),
                     kind: TxnKind::NonInvite,
                     method: response.cseq().method().clone(),
@@ -148,10 +149,11 @@ impl Owner {
                     incarnation_mark: None,
                     state: TxnState::Completed,
                     destination: Some(destination),
-                    home: HomeId::FIRST,
-                });
+                    home: on.home,
+                };
+                self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
-                (Toward::answer(destination), HomeId::FIRST)
+                on.toward(response.top_via(), destination)
             }
         };
         if let Some(txn) = self.server_mut(key.id()) {
@@ -161,7 +163,8 @@ impl Owner {
             txn.original_request = None;
         }
         self.hold_for(TxnRef::Server(key.id()), Hold::TimerJ, ms(bound_ms));
-        self.send_buffer((homes, home), response.call_id().as_str(), response.image(), to).await;
+        let homed = (on.homes, on.home);
+        self.send_buffer(homed, response.call_id().as_str(), response.image(), to).await;
         true
     }
 }

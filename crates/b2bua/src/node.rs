@@ -235,11 +235,10 @@ impl B2buaCore {
             homes_refused::check_bound(&deps.config, endpoints().map(|e| e.local_addr()))?;
         }
         let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
-            let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
+            let others = (1..=u8::MAX).zip(others).map(|(place, endpoint)| Home {
                 endpoint,
-                advertised: u8::try_from(place + 1)
-                    .ok()
-                    .map(|index| txn_config::advertised_on(config, index)),
+                advertised: Some(txn_config::advertised_on(config, place)),
+                peers_over: Some(config.home_transport(config.home_name(place))),
             });
             let homes = std::iter::once(first).chain(others).collect();
             TransactionLayer::spawn_homed(homes, parser, txn_config).map_err(HomesRefused::Layer)
@@ -337,7 +336,8 @@ impl B2buaCore {
             )),
             _ => endpoint,
         };
-        let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
+        let advertised = Some(txn_config::advertised(&config));
+        let home = Home { endpoint, advertised, peers_over: None };
         let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 

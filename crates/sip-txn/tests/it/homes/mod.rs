@@ -99,8 +99,16 @@ impl Node {
         let (peer, _) = harness.bind_peer("peer", PEER).await;
         let (other, _) = harness.bind_peer("other", OTHER).await;
         let homes = vec![
-            Home { endpoint: first, advertised: Some("first.example.com".to_string()) },
-            Home { endpoint: second, advertised: Some("second.example.com".to_string()) },
+            Home {
+                endpoint: first,
+                advertised: Some("first.example.com".to_string()),
+                peers_over: None,
+            },
+            Home {
+                endpoint: second,
+                advertised: Some("second.example.com".to_string()),
+                peers_over: None,
+            },
         ];
         let parser = Arc::new(CustomParser::new());
         let (txn, events) =

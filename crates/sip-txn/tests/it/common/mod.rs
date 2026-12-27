@@ -126,7 +126,7 @@ impl Stack {
         let parser = Arc::new(parser);
         // Deterministic ids (the `build` default seeds 0xC0FFEE) so any
         // tag/branch fabrication is stable.
-        let home = sip_txn::Home { endpoint: b2bua_ep, advertised };
+        let home = sip_txn::Home { endpoint: b2bua_ep, advertised, peers_over: None };
         let (txn, events) = TransactionLayer::spawn_on(home, parser, config);
 
         Stack { txn, events, peer, net }

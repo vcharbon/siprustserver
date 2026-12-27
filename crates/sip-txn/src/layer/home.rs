@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::Poll;
 
+use sip_message::Transport;
 use sip_net::{UdpEndpoint, UdpPacket};
 
 use super::stream_gate::Intake;
@@ -95,6 +96,10 @@ pub struct Home {
     /// warn-agent of the 400 answering a request refused there (RFC 3261
     /// §20.43). `None` names it by the address the 400 leaves from.
     pub advertised: Option<String>,
+    /// The transport its peers use, where the endpoint is the link of a front proxy that
+    /// holds their connections and names them: peers over TLS are authenticated there as
+    /// they are here. `None`: the endpoint's own.
+    pub peers_over: Option<Transport>,
 }
 
 /// One home as the owner holds it.
@@ -102,6 +107,7 @@ pub(super) struct Served {
     home: HomeId,
     endpoint: Arc<dyn UdpEndpoint>,
     advertised: Option<String>,
+    peers_over: Transport,
     /// Whether its messages come on connections.
     over_streams: bool,
     /// Whether leaving them unread slows the peers that send them, and nobody else:
@@ -111,11 +117,12 @@ pub(super) struct Served {
 }
 
 impl Served {
-    fn new(home: HomeId, Home { endpoint, advertised }: Home) -> Self {
+    fn new(home: HomeId, Home { endpoint, advertised, peers_over }: Home) -> Self {
         let over_streams = endpoint.transport().is_reliable();
         let paused_when_full = endpoint.stream_counters().is_some();
+        let peers_over = peers_over.unwrap_or_else(|| endpoint.transport());
         let endpoint = Arc::from(endpoint);
-        Self { home, endpoint, advertised, over_streams, paused_when_full }
+        Self { home, endpoint, advertised, peers_over, over_streams, paused_when_full }
     }
 
     /// The next message of this home, one of a connection of its own only while
@@ -131,13 +138,14 @@ impl Served {
         self.over_streams
     }
 
-    pub(super) fn transport(&self) -> sip_message::Transport {
-        self.endpoint.transport()
+    /// The transport its peers use.
+    pub(super) fn transport(&self) -> Transport {
+        self.peers_over
     }
 
     /// Whether its peers are authenticated.
     pub(super) fn is_secured(&self) -> bool {
-        self.transport() == sip_message::Transport::Tls
+        self.transport() == Transport::Tls
     }
 
     /// The endpoint every datagram of this home leaves from.

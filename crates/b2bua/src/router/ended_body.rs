@@ -16,6 +16,7 @@ use call::{Call, CallModelState};
 
 use super::materialise::unsent_seeds;
 use super::off_wire;
+use super::placed_seeds;
 use super::RouterCtx;
 use crate::store::{Enveloped, MaterialiseOrigin};
 
@@ -122,11 +123,11 @@ pub(super) fn pay<'a>(
     Box::pin(async move {
         let owed = disposition(cause, &body.call);
         if owed.owed_final {
-            super::owed_final::deliver(ctx, call_ref, &body.call).await;
+            super::owed_final::deliver(ctx, &body.call).await;
         }
         if owed.unsent {
             let seeds = unsent_seeds(&body.call, &ctx.relay_owner.ordinal, now_ms);
-            let _ = ctx.txn.seed(call_ref, seeds).await;
+            let _ = placed_seeds::seed(ctx, &body.call, seeds).await;
         }
         let released = owed.turnless_release && super::owed_limiter_key::release(ctx, &body.call);
         if owed.turnless_release {

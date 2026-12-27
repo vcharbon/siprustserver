@@ -19,6 +19,7 @@ use call::helpers::{
 use call::{Call, CallModelState};
 
 use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds, relayed_server_key};
+use super::super::placed_seeds;
 use super::super::release::{release_call, ReleaseKind};
 use super::super::resend;
 use super::super::restore_hygiene::{resume_met_ladders, sanitize_restored_timers};
@@ -266,7 +267,7 @@ async fn take_whole(
     retire_met_dials(ctx, &live.call, &taken).await;
     retire_settled_requests(ctx, &live.call, &taken).await;
     if !seeds.is_empty() {
-        let _ = ctx.txn.seed(call_ref, seeds).await;
+        let _ = placed_seeds::seed(ctx, &taken, seeds).await;
     }
     if released {
         let adopted: Vec<_> =

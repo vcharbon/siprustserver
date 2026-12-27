@@ -65,12 +65,12 @@ pub fn build_initial_call_on(
 }
 
 /// [`build_initial_call_on`] under `call_ref`, its caller's leg with `peer`, the
-/// authenticated one that sent the INVITE from `src`, if any.
+/// authenticated one that sent the INVITE, if any.
 pub fn build_initial_call_as(
     invite: &SipRequest,
     src: SocketAddr,
     (config, home): (&B2buaConfig, u8),
-    (call_ref, peer): (String, Option<&str>),
+    (call_ref, peer): (String, Option<LegPeer>),
     ids: &mut TurnIds,
     now_ms: i64,
 ) -> Call {
@@ -113,7 +113,7 @@ pub fn build_initial_call_as(
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: home.map(str::to_string),
-        peer: peer.map(|name| Box::new(LegPeer { name: name.to_string(), last_at: Some(src) })),
+        peer: peer.map(Box::new),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

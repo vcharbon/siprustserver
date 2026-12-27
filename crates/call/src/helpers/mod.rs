@@ -135,7 +135,9 @@ pub use request_records::{
     next_held_deadline, record_with_branch, relay_cancel, remove_relay, take_overdue_held, Answers,
     RecordHolder,
 };
-pub use resolved::{response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED};
+pub use resolved::{
+    leg_of_own_dialog, response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED,
+};
 pub use sequence::{
     holds_records_of, keep_dialogs, raise_sequences, sent_past, settled_in, union_refers,
 };

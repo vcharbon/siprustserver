@@ -33,7 +33,7 @@ pub(super) async fn release_if_ended(ctx: &Arc<RouterCtx>, call_ref: &str) -> bo
         return false;
     }
     tracing::error!(%call_ref, "the turn that ended the call was cut short: released");
-    owed_final::deliver(ctx, call_ref, &call).await;
+    owed_final::deliver(ctx, &call).await;
     release_ended(ctx, call_ref, &call).await;
     true
 }
@@ -85,7 +85,7 @@ pub(super) async fn send_stated_final(
 ) {
     let live = call.state != CallModelState::Terminated;
     if !(live && leaves_here_only(ctx, call_ref)) {
-        steps.run(owed_final::deliver(ctx, call_ref, call)).await;
+        steps.run(owed_final::deliver(ctx, call)).await;
     }
 }
 

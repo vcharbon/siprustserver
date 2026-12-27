@@ -16,10 +16,10 @@ use std::net::SocketAddr;
 use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
-use sip_net::stream::PeerName;
 use sip_net::PeerAt;
 use sip_txn::{HomeId, NextHop, TransactionLayer};
 
+use super::dialled_peer::sender_of;
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
@@ -30,7 +30,7 @@ use crate::effects::{OutboundBody, OutboundTxnMode};
 pub(super) async fn answer(
     ctx: &RouterCtx,
     resp: &SipResponse,
-    (src, home, peer): (SocketAddr, u8, Option<&str>),
+    (src, home, peer): (SocketAddr, u8, Option<PeerAt>),
     ids: &mut TurnIds,
 ) {
     if ctx.config.home_stated_by(resp.top_via()).is_some() {
@@ -45,7 +45,7 @@ pub(super) async fn answer(
         return;
     };
     for eff in super::unheld_book::admitted(ctx, answer, now_ms) {
-        let Some(dest) = hop_of(&eff.destination, (src, peer)) else { continue };
+        let Some(dest) = hop_of(&eff.destination, peer.as_ref()) else { continue };
         let OutboundBody::Request(req) = &eff.body else { continue };
         ctx.metrics.record_request_out(req.method().as_str());
         let home = HomeId::new(home);
@@ -71,13 +71,12 @@ pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) {
     }
 }
 
-/// Where a request owed to a response that came from `src` goes: to `stated`, the
-/// address the response names, and to `peer` alone where one sent it, back to `src`
-/// when what it names is no IP address. `None` where that leads nowhere.
-fn hop_of(stated: &(String, u16), (src, peer): (SocketAddr, Option<&str>)) -> Option<NextHop> {
-    let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer.map(|_| src))?;
-    let named = peer.map(PeerName::new).transpose().ok()?;
-    Some(NextHop { address, peer: named.map(|name| PeerAt { name, last_at: Some(src) }) })
+/// Where a request owed to a response goes: to `stated`, the address the response
+/// names, and to `peer` alone where one sent it, back to where that one wrote from when
+/// what the response names is no IP address. `None` where that leads nowhere.
+fn hop_of(stated: &(String, u16), peer: Option<&PeerAt>) -> Option<NextHop> {
+    let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer?.last_at)?;
+    Some(NextHop { address, peer: peer.cloned() })
 }
 
 /// Send what `event` is owed when it is a final to an INVITE that matched
@@ -93,16 +92,18 @@ pub(super) async fn answer_unheld_final(
     matched_client_txn: bool,
     ids: &mut TurnIds,
 ) {
-    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await;
+    answer(ctx, resp, (*src, *home, sender_of(event)), ids).await;
 }
 
 #[cfg(test)]
 mod tests {
+    use sip_net::stream::PeerName;
+
     use super::*;
 
     #[test]
@@ -110,8 +111,10 @@ mod tests {
         let src: SocketAddr = "192.0.2.7:49152".parse().unwrap();
         let elsewhere = ("192.0.2.8".to_string(), 5061);
         let named = ("callee.example.com".to_string(), 5061);
-        let toward = |stated, peer| {
-            hop_of(stated, (src, peer))
+        let toward = |stated, named: Option<&str>| {
+            let peer = |name| PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(src) };
+            let peer = named.map(peer);
+            hop_of(stated, peer.as_ref())
                 .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))
         };
         let him = || Some("box7".to_string());
@@ -119,6 +122,5 @@ mod tests {
         assert_eq!(toward(&named, Some("box7")), Some(("192.0.2.7:49152".into(), him())));
         assert_eq!(toward(&elsewhere, None), Some(("192.0.2.8:5061".into(), None)));
         assert_eq!(toward(&named, None), None);
-        assert_eq!(toward(&elsewhere, Some("no name")), None);
     }
 }

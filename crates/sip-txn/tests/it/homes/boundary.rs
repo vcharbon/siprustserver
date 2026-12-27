@@ -295,7 +295,7 @@ async fn a_stray_cancel_reoffered_on_its_home_matches_no_invite_of_the_other() {
     elapse_ms(50).await;
     let stray = one_request(node.events(), "CANCEL", ON_SECOND);
     let message = SipMessage::Request(stray.clone());
-    let reoffered = node.txn.reoffer_on(message, addr(OTHER), ON_SECOND).await;
+    let reoffered = node.txn.reoffer_on(message, addr(OTHER), ON_SECOND, None).await;
     assert!(matches!(reoffered, Ok(Reoffer::Unmatched)), "{reoffered:?}");
     elapse_ms(50).await;
     assert_eq!(cancelled(&node.events()), 0, "the INVITE is not cancelled");

@@ -27,6 +27,7 @@ use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use sip_txn::HomeId;
 
+use super::dialled_peer::sender_of;
 use super::reply_to::reply_to;
 use super::responses::{build_405, build_481, build_501, build_unborn_503};
 use super::store_fault_gate::refuse_on_store_fault;
@@ -150,7 +151,7 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
                 }
             }
             SipMessage::Response(resp) => {
-                super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
+                super::unheld::answer(ctx, resp, (*src, *home, sender_of(event)), ids).await
             }
         }
     }
@@ -175,7 +176,7 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
             }
         }
         SipMessage::Response(resp) => {
-            super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
+            super::unheld::answer(ctx, resp, (*src, *home, sender_of(event)), ids).await
         }
     }
 }

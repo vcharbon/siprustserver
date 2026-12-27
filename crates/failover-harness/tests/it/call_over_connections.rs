@@ -7,7 +7,7 @@
 //!   alice ══TCP══ proxy ══link══ b1 ───UDP── proxy ───UDP── bob
 //! ```
 //!
-//! Beyond the failover sweep: no worker is lost here.
+//! Beyond the failover sweep: a worker is lost in one quiet call alone.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -79,6 +79,42 @@ async fn a_caller_nobody_can_connect_to_is_answered_on_its_connection() {
     bob.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
     ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// The worker of a quiet call dies: the other serves the call on the connections the
+/// proxy still holds, at the outside address alice called.
+#[tokio::test(start_paused = true)]
+async fn a_quiet_call_over_tcp_goes_on_at_its_outside_address_on_the_other_worker() {
+    for ends_it in ["alice", "bob"] {
+        let name = format!("call-over-tcp-taken-over-{ends_it}");
+        let mut cluster = Cluster::start_over_tcp(&name, &to_bob_over("tcp"), &[ALICE, BOB]).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        let (primary, backup) = failover_harness::worker_ordinals(uas.request());
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut callers = call.ack().await;
+        bob.receive("ACK").await;
+        let mut callees = uas.dialog();
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        cluster.fh.advance(Duration::from_secs(1)).await;
+        cluster.kill(&primary, &backup);
+        cluster.fh.advance(Duration::from_secs(1)).await;
+
+        let mut info = callers.request(InDialogMethod::Info, None).await;
+        bob.receive("INFO").await.respond(200, "OK").await;
+        info.expect(200).await;
+        let (dialog, other) =
+            if ends_it == "alice" { (&mut callers, &bob) } else { (&mut callees, &alice) };
+        let mut bye = dialog.bye().await;
+        let mut ended = other.receive("BYE").await;
+        assert_eq!(ended.request().top_via().transport(), "TCP");
+        ended.respond(200, "OK").await;
+        bye.expect(200).await;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
 }
 
 /// Alice, over TCP, calls bob, each sends a request within the dialog, and bob hangs up.

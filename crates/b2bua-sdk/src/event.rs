@@ -19,7 +19,8 @@ pub enum CallEvent {
     /// byte for byte, what a trace records (ADR-0026); `home` the place among
     /// the node's homes of the one it arrived on, 0 the first (ADR-0079); `peer`
     /// the name of the authenticated peer that sent it, `None` where peers are
-    /// not authenticated; `caller` all that is known of that peer, stated on a
+    /// not authenticated; `wrote_from` where its sender wrote from, `src` but
+    /// where a front proxy hands over what it took for its peers; `caller` all that is known of that peer, stated on a
     /// request that may open a call alone.
     Sip {
         message: Box<SipMessage>,
@@ -27,6 +28,7 @@ pub enum CallEvent {
         datagram: Bytes,
         home: u8,
         peer: Option<Arc<str>>,
+        wrote_from: SocketAddr,
         caller: Option<Box<call::AuthenticatedPeer>>,
     },
     /// A B2BUA timer fired (keepalive, no-answer, max-duration, …): its key
@@ -129,7 +131,15 @@ impl CallEvent {
     /// [`sip`](Self::sip), arrived on the node's home at `home`.
     pub fn sip_on(message: SipMessage, src: SocketAddr, home: u8) -> Self {
         let datagram = message.image().clone();
-        CallEvent::Sip { message: Box::new(message), src, datagram, home, peer: None, caller: None }
+        CallEvent::Sip {
+            message: Box::new(message),
+            src,
+            datagram,
+            home,
+            peer: None,
+            wrote_from: src,
+            caller: None,
+        }
     }
 
     /// The place among the node's homes of the one a SIP message arrived on;

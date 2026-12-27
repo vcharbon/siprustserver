@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_net::PeerAt;
 use tokio::sync::oneshot;
 
 use crate::event::ClientTransactionHandle;
-use crate::seed::{Reoffer, TxnSeed};
+use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 
 use super::super::held_cancel::CancelledInvite;
@@ -58,7 +59,7 @@ pub(in crate::layer) enum Command {
     /// is unanswered; replies with how many went in.
     Seed {
         call_ref: String,
-        seeds: Vec<TxnSeed>,
+        seeds: Vec<HomedSeed>,
         over: Option<ServerTxnKey>,
         reply: oneshot::Sender<usize>,
     },
@@ -68,6 +69,7 @@ pub(in crate::layer) enum Command {
         message: Box<SipMessage>,
         src: SocketAddr,
         home: HomeId,
+        peer: Option<PeerAt>,
         reply: oneshot::Sender<Reoffer>,
     },
     /// Take back a 2xx this layer handed up, its call released since.

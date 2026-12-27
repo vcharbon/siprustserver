@@ -356,7 +356,7 @@ impl B2buaSutBuilder {
             relay,
             generations,
             rewrite_notes,
-            homes,
+            mut homes,
         } = self;
         #[cfg(feature = "media")]
         let anchor = anchor.map(|port| spawn_core::RelayGiven {
