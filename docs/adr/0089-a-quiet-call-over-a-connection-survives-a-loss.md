@@ -1,8 +1,8 @@
 # A quiet call over a connection survives a loss
 
 **Status:** accepted. Extends ADR-0055 (what a loss may change) and ADR-0085 (SIP over connections).
-The quiet sweep holds calls over UDP to it. The front proxy carries no connection yet; a leg over
-TCP or TLS reaches a B2BUA directly, with no HA.
+The quiet sweep holds calls over UDP to it. The front proxy holds connections (ADR-0090), and no
+sweep holds a call over them to it yet.
 
 **Owner:** `crates/failover-harness/src/sweep/{quiet,at}.rs`, `sweep/uncut/lateness.rs`.
 

@@ -26,10 +26,16 @@ use super::request::{Arrival, RouteOutcome};
 use super::ProxyCore;
 
 impl ProxyCore {
-    /// Each message the outside face takes from now on and no connection carries.
+    /// Each message for the outside face from now on that no connection carries, or that
+    /// is for a name with no address, where that face holds connections.
     pub(super) fn watch_unreached(&self) -> mpsc::UnboundedReceiver<Bytes> {
         let (told, unreached) = mpsc::unbounded_channel();
-        if let Some(face) = &self.external {
+        let held = self.external.as_ref().filter(|face| face.endpoint.transport().is_reliable());
+        if let Some(face) = held {
+            let by_name = told.clone();
+            face.named.tell_unsent(move |message| {
+                let _ = by_name.send(Bytes::copy_from_slice(message));
+            });
             face.endpoint.install_unreached_tap(Arc::new(move |message, _| {
                 let _ = told.send(message);
             }));
@@ -67,6 +73,20 @@ impl ProxyCore {
             return self.drop_without_target(kind);
         }
         self.refuse_undelivered(req, arrival, "no_target_available").await
+    }
+
+    /// `req`, which this proxy cannot write as it would leave: dropped, or answered 500
+    /// where it came on a connection.
+    pub(in crate::core) async fn unforwardable(
+        &self,
+        req: &SipRequest,
+        arrival: Arrival<'_>,
+    ) -> RouteOutcome {
+        if arrival.on.is_none() {
+            return self.drop_unforwardable();
+        }
+        let why = "Server Internal Error";
+        self.reply_reject(req, arrival, 500, why, &[], "drop_unforwardable").await
     }
 
     /// Refuse `req`, which came on a connection and goes to no worker, counted under

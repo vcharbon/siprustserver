@@ -35,12 +35,17 @@ impl StatedHome<'_> {
     }
 
     /// [`home_place`](Self::home_place), refused for a named peer where the node
-    /// would dial another in its place ([`B2buaConfig::knows_peers_at`]).
+    /// would dial another in its place ([`B2buaConfig::knows_peers_at`]), and for none
+    /// where the node cannot tell whom it would dial
+    /// ([`B2buaConfig::needs_a_named_peer_at`]).
     fn place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
         let place = self.home_place(config, from)?;
         match self.peer {
             Some(peer) if !config.knows_peers_at(place) => {
                 Err(UnknownHome(format!("that knows the peer {peer}")))
+            }
+            None if config.needs_a_named_peer_at(place) => {
+                Err(UnknownHome("over TLS to a peer it does not name".into()))
             }
             _ => Ok(place),
         }

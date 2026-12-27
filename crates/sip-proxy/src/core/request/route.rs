@@ -73,7 +73,7 @@ impl ProxyCore {
     /// Drops a request whose own edit the draft refuses, counted as a reject:
     /// half an edit on the wire is a request with no path back for its
     /// response.
-    fn drop_unforwardable(&self) -> RouteOutcome {
+    pub(in crate::core) fn drop_unforwardable(&self) -> RouteOutcome {
         self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
         self.metrics.record_reject("drop_unforwardable");
         RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
@@ -112,7 +112,7 @@ impl ProxyCore {
         };
         let Some(received_branch) = received_branch(req) else {
             tracing::error!("DEFECT: a request past ingress has no RFC 3261 branch");
-            return self.drop_unforwardable();
+            return self.unforwardable(req, arrival).await;
         };
         let method = req.method().clone();
         let call_id = req.call_id();
@@ -214,7 +214,7 @@ impl ProxyCore {
             Face::Internal => req.thaw(),
         };
         let Some((mut draft, c)) = self.classify(msg, req, src, face, thawed) else {
-            return self.drop_unforwardable();
+            return self.unforwardable(req, arrival).await;
         };
 
         if method != Method::Ack && method != Method::Cancel {
@@ -261,7 +261,7 @@ impl ProxyCore {
         let (src_host, src_port) = observed_source(src);
         draft = match draft.update_top::<Via>(|via| via.stamped_from(&src_host, src_port)) {
             Ok(d) => d,
-            Err(_) => return self.drop_unforwardable(),
+            Err(_) => return self.unforwardable(req, arrival).await,
         };
         draft = draft.set(mf_next);
 
@@ -299,7 +299,7 @@ impl ProxyCore {
         };
         let memo_keys = self.remember_hop(msg, req, &c, rtx_key, entry);
 
-        let Ok(bytes) = draft.freeze_bytes() else { return self.drop_unforwardable() };
+        let Ok(bytes) = draft.freeze_bytes() else { return self.unforwardable(req, arrival).await };
         let on_sent = self.settle_on_send(&target, memo_keys);
         let whose = self.whose_request(msg, arrival, egress);
         let refused = self.send_to(&bytes, &target, egress, on_sent, &whose).await;

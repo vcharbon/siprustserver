@@ -1,8 +1,12 @@
 //! What a core answers where it would drop a datagram: a customer that no worker or no
 //! link takes, and a worker whose peer nobody reached.
 
+use std::net::SocketAddr;
+use std::time::Duration;
+
 use sip_clock::Clock;
 use sip_message::Transport;
+use tokio::time::Instant;
 
 use super::super::connections::tests::*;
 use super::*;
@@ -12,8 +16,11 @@ use crate::health::FirstView;
 use crate::load_observer::{LoadObserverConfig, WorkerLoadObserver};
 use crate::observability::metrics::UntrustedClaim;
 use crate::registry::simulated::SimulatedWorkerRegistry;
+use crate::registry::static_reg::StaticWorkerRegistry;
 use crate::registry::{WorkerEntry, WorkerHealth};
+use crate::resolver::HostResolver;
 use crate::security::hmac::{HmacKey, StaticHmacKeyProvider};
+use crate::strategies::forward_all::ForwardAllStrategy;
 use crate::strategies::LoadBalancerStrategy;
 use crate::strategy::RoutingStrategy;
 use crate::ProxyMetrics;
@@ -179,6 +186,71 @@ async fn a_worker_is_told_that_its_request_reached_nobody() {
             assert_eq!(pop.proxy.sends(ack, from, Some(of_worker(CARRIER))).await.len(), 0);
         }
     }
+}
+
+/// Finds no address for any name.
+struct NoAddress;
+
+#[async_trait::async_trait]
+impl HostResolver for NoAddress {
+    async fn resolve(&self, _: &str, _: u16, _: Instant) -> Vec<SocketAddr> {
+        Vec::new()
+    }
+}
+
+/// A worker is told so of a request for a name that leads nowhere, and of one for a peer
+/// that is not connected, whose name is not looked up: another may be there.
+#[tokio::test(start_paused = true)]
+async fn a_worker_is_told_that_a_name_led_to_nobody() {
+    let worker = ProxyAddr::from(at(WORKER));
+    let workers = vec![WorkerEntry::alive("w1", worker.clone())];
+    let registry = Arc::new(StaticWorkerRegistry::from_entries(workers));
+    let strategy = Arc::new(ForwardAllStrategy::new(worker));
+    let core = ProxyCoreBuilder::for_test(ProxyAddr::from(at(INSIDE)), strategy, registry);
+    let proxy = built(core.resolver(Arc::new(NoAddress)), Transport::Tls, 7);
+    let mut unreached = proxy.core.watch_unreached();
+    for (peer, looked_up) in [(CARRIER, 0), (None, 1)] {
+        let info = parsed(
+            format!(
+                "INFO sip:carol@gone.example.com SIP/2.0\r\n\
+                 Via: SIP/2.0/TCP {WORKER};branch=z9hG4bKw-{looked_up}\r\n\
+                 Max-Forwards: 70\r\nFrom: <sip:svc@example.com>;tag=s\r\n\
+                 To: <sip:carol@example.com>;tag=c\r\nCall-ID: of-the-worker\r\n\
+                 CSeq: 1 INFO\r\nRoute: <sip:{INSIDE};lr;outbound>\r\n\
+                 Contact: <sip:svc@{OUTSIDE}>\r\nContent-Length: 0\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        let on = Some(of_worker(peer));
+        assert_eq!(proxy.sends(info, (WORKER, Face::Internal), on).await.len(), 0);
+        let told = tokio::time::timeout(Duration::from_secs(3), unreached.recv()).await;
+        let message = told.expect("told in time").expect("told");
+        proxy.core.answer_unreached(message).await;
+        let told = proxy.left();
+        let [(Face::Internal, whose, _, SipMessage::Response(resp))] = told.as_slice() else {
+            panic!("one answer to the worker: {told:?}")
+        };
+        assert_eq!((whose.as_str(), resp.status()), ("nobody was reached", 503));
+        assert_eq!(proxy.core.metrics().named_send_count("resolve_failed"), looked_up);
+    }
+}
+
+/// What the core cannot write as it would leave is answered on a connection, and dropped
+/// as a datagram.
+#[tokio::test(start_paused = true)]
+async fn what_cannot_be_forwarded_is_answered_on_a_connection() {
+    let pop = pop(FirstView::given());
+    let on = on_connection(41, CARRIER);
+    let SipMessage::Request(req) = asks("INFO", ";tag=b", "") else { panic!("a request") };
+    let arrival = |on| Arrival { src: at(CALLER), face: Face::External, on };
+    pop.proxy.core.unforwardable(&req, arrival(None)).await;
+    assert_eq!(pop.proxy.left().len(), 0);
+    pop.proxy.core.unforwardable(&req, arrival(Some(&on))).await;
+    let sent = pop.proxy.left();
+    let [(Face::External, _, _, SipMessage::Response(resp))] = sent.as_slice() else {
+        panic!("one answer: {sent:?}")
+    };
+    assert_eq!(resp.status(), 500);
 }
 
 /// A request of a dialog reaches its worker by whichever address of this proxy its Route

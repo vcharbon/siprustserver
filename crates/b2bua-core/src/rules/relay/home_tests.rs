@@ -148,6 +148,8 @@ fn a_leg_behind_the_proxy_is_dialled_to_a_named_peer_on_a_home_over_tls_alone() 
 
     let to_peer = StatedHome { peer: Some("carrier"), ..StatedHome::default() };
     assert_eq!(dialled_home(&config, &call, to_peer), Ok(Some("tls".into())));
+    assert!(dialled_home(&config, &call, over("tls")).is_err(), "whom it is with is not told");
+    assert_eq!(dialled_home(&config, &call, over("tcp")), Ok(Some("tcp".into())));
     for elsewhere in ["udp", "tcp"] {
         let over = StatedHome { transport: Some(elsewhere), ..to_peer };
         assert!(dialled_home(&config, &call, over).is_err(), "over {elsewhere}");

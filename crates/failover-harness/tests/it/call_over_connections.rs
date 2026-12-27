@@ -17,7 +17,7 @@ use std::time::Duration;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use failover_harness::assert_call_fully_over;
-use failover_harness::cluster::{Cluster, ClusterRecipe, OUTSIDE, PROXY, WORKERS};
+use failover_harness::cluster::{Cluster, ClusterRecipe, OTHER_OUTSIDE, OUTSIDE, PROXY, WORKERS};
 use failover_harness::sweep::{ALICE, BOB};
 use scenario_harness::Agent;
 use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
@@ -76,11 +76,13 @@ const OVER: [(Transport, [&str; 2], &str); 2] =
 
 #[tokio::test(start_paused = true)]
 async fn a_call_of_two_parties_over_connections_lives_and_ends() {
-    for (transport, parties, named) in OVER {
-        let name = format!("call-over-{named}-both-sides");
-        let recipe = to(parties[1], named);
-        let cluster = Cluster::start_over(transport, &name, &recipe, &parties).await;
-        lives_and_ends(cluster, &name, parties, (named, named)).await;
+    for front in [OUTSIDE, OTHER_OUTSIDE] {
+        for (transport, parties, named) in OVER {
+            let name = format!("call-over-{named}-both-sides-{}", at(front).port());
+            let recipe = to(parties[1], named);
+            let cluster = Cluster::start_over(transport, &name, &recipe, &parties).await;
+            lives_and_ends(cluster, &name, parties, (named, named), front).await;
+        }
     }
 }
 
@@ -89,7 +91,7 @@ async fn a_caller_over_a_connection_reaches_a_callee_over_udp() {
     for (transport, [alice, _], named) in OVER {
         let name = format!("call-over-{named}-to-udp");
         let cluster = Cluster::start_over(transport, &name, &to(BOB, "udp"), &[alice]).await;
-        lives_and_ends(cluster, &name, [alice, BOB], (named, "udp")).await;
+        lives_and_ends(cluster, &name, [alice, BOB], (named, "udp"), OUTSIDE).await;
     }
 }
 
@@ -192,6 +194,7 @@ async fn lives_and_ends(
     name: &str,
     [alice, bob]: [&str; 2],
     (hers, his): (&str, &str),
+    front: &str,
 ) {
     for (ordinal, worker) in WORKERS {
         assert!(cluster.proxy.is_linked_to(at(worker)), "the link of {ordinal}");
@@ -199,7 +202,7 @@ async fn lives_and_ends(
     let alice = cluster.fh.agent("alice", alice).await;
     let bob = cluster.fh.agent("bob", bob).await;
 
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(front)).send().await;
     let mut uas = bob.receive("INVITE").await;
     assert!(uas.request().top_via().transport().eq_ignore_ascii_case(his));
     uas.respond(180, "Ringing").await;
@@ -207,7 +210,7 @@ async fn lives_and_ends(
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     let answered = call.expect(200).await;
     let contact = answered.raw(HeaderName::Contact).next().expect("a Contact").to_string();
-    assert!(contact.contains(OUTSIDE), "{contact}");
+    assert!(contact.contains(front), "{contact}");
     assert!(contact.contains(&format!("transport={hers}")), "{contact}");
     let mut callers = call.ack().await;
     let ack = bob.receive("ACK").await;
@@ -229,6 +232,52 @@ async fn lives_and_ends(
     });
     assert!(on_link, "what goes over the link is recorded as SIP");
     ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// A call lives at the address it was set up at. A request of it that alice sends to the
+/// other one reaches its worker, which refuses it 481 (ADR-0080 §4): bob hears nothing,
+/// and the call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_request_at_the_other_address_acts_on_nothing() {
+    for (transport, [alices, _], named) in OVER {
+        let name = format!("call-over-{named}-other-address");
+        let mut cluster = Cluster::start_over(transport, &name, &to(BOB, "udp"), &[alices]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+
+        let info = dialog.send_request(InDialogMethod::Info).try_send_with_request().await;
+        let (mut answered, info) = info.expect("sent");
+        bob.receive("INFO").await.respond(200, "OK").await;
+        answered.expect(200).await;
+        let branch = info.top_via().branch().expect("a branch").to_string();
+        let sent = String::from_utf8(info.image().to_vec()).expect("text");
+        let next = dialog.local_cseq() + 1;
+        let why = "she sends it to the other address on purpose";
+        cluster.fh.allow_rfc_violation("mid-dialog-wire-destination", why);
+        let crossed = sent
+            .replace(&branch, &format!("{branch}-crossed"))
+            .replace(&format!("CSeq: {}", dialog.local_cseq()), &format!("CSeq: {next}"));
+        dialog.set_local_cseq(next);
+        alice.try_send_datagram(crossed.as_bytes(), at(OTHER_OUTSIDE)).await.expect("sent");
+        cluster.fh.advance(Duration::from_millis(400)).await;
+        let from_there = |entry: &sip_net_testkit::RecordedSipEntry| {
+            let is_hers = (entry.from, entry.to) == (at(OTHER_OUTSIDE), at(alices));
+            is_hers.then(|| String::from_utf8_lossy(&entry.raw)[..11].to_string())
+        };
+        let answers: Vec<_> = cluster.fh.sip_entries().iter().filter_map(from_there).collect();
+        assert_eq!(answers, ["SIP/2.0 481"], "{name}");
+
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
 }
 
 /// Alice and bob each write the header by which the proxy and a worker state whose a
@@ -265,6 +314,27 @@ async fn the_header_of_the_link_written_by_a_party_reaches_nobody() {
         bye.expect(200).await;
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
     }
+}
+
+/// Behind the proxy a worker knows no peer by an address: a route over TLS that names none
+/// is refused as one to a home it has not, and nobody is told that bob is down.
+#[tokio::test(start_paused = true)]
+async fn a_route_over_tls_names_its_peer() {
+    let name = "call-over-tls-to-nobody-named";
+    let failures = Arc::new(Mutex::new(Vec::new()));
+    let NewCallResponse::Route(mut route) = to_route(TLS_BOB, "tls") else { panic!("a route") };
+    route.destination.peer = None;
+    let recipe = told_of_failures(NewCallResponse::Route(route), failures.clone());
+    let parties = [TLS_ALICE, TLS_BOB];
+    let cluster = Cluster::start_over(Transport::Tls, name, &recipe, &parties).await;
+    let alice = cluster.fh.agent("alice", TLS_ALICE).await;
+    let bob = cluster.fh.agent("bob", TLS_BOB).await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    call.expect(503).await;
+    assert_eq!(*failures.lock().unwrap(), Vec::<Option<String>>::new());
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
 }
 
 /// Bob refuses in the words by which the proxy says that it reached nobody: it is his

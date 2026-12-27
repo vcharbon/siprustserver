@@ -99,7 +99,8 @@ pub struct SipDestination {
     /// is no IP address is then neither resolved nor dialled. With no transport
     /// stated it is over TLS. A home that authenticates nobody refuses the route
     /// or the transfer; a peer that is not connected fails the attempt at once.
-    /// `None` is the one peer configured where the INVITE goes.
+    /// `None` is the one peer configured where the INVITE goes; behind the front proxy,
+    /// which alone knows it, a route over TLS that names none is refused (ADR-0090 §2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
 }

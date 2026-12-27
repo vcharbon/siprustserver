@@ -30,6 +30,8 @@ use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 pub const PROXY: &str = "127.0.0.1:5080";
 /// Where the proxy holds connections, in a cluster that has some.
 pub const OUTSIDE: &str = "127.0.0.1:5081";
+/// Where else it does: a peer has one connection to each.
+pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
@@ -175,7 +177,7 @@ impl Cluster {
     }
 
     /// [`start`](Self::start), the proxy holding connections over `transport` at
-    /// [`OUTSIDE`] too, where each of `parties` has its own; everybody else is on UDP.
+    /// [`OUTSIDE`] and [`OTHER_OUTSIDE`] too, where each of `parties` has its own; everybody else is on UDP.
     pub async fn start_over(
         transport: Transport,
         name: &str,
@@ -208,7 +210,7 @@ impl Cluster {
         let tune = recipe.tune.clone();
         let harness = match behind {
             Behind::ProxyWithConnections(transport, parties) => {
-                let at = (transport, &[OUTSIDE][..]);
+                let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
                 FailoverHarness::over_connections(name, &ordinals, at, parties)
             }
             _ => FailoverHarness::new(name, &ordinals),

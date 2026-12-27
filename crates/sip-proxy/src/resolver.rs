@@ -38,7 +38,7 @@ mod outcomes;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sip_clock::Clock;
@@ -59,6 +59,9 @@ pub(crate) use outcomes::{outcome, refresh_outcome};
 /// handed to the socket, just before it is, whether or not the socket takes
 /// it.
 pub type OnSent = Arc<dyn Fn(SocketAddr) + Send + Sync>;
+
+/// Told each packet that leaves for nowhere ([`NamedForwarder::tell_unsent`]).
+type Unsent = Box<dyn Fn(&[u8]) + Send + Sync>;
 
 /// A packet waiting on its name's resolve.
 struct Waiting {
@@ -90,6 +93,8 @@ struct Inner {
     /// Names are wire-influenceable, so the set's own key bound is what keeps
     /// this bounded.
     resolve_failures: Arc<observe::WaveSet>,
+    /// [`NamedForwarder::tell_unsent`].
+    unsent: OnceLock<Unsent>,
 }
 
 /// What a packet missing the cache does about its name's resolve.
@@ -160,14 +165,23 @@ impl Inner {
         }
     }
 
+    /// `bytes` leaves for nowhere, as `why` says: counted, and told where asked
+    /// ([`NamedForwarder::tell_unsent`]).
+    fn give_up(&self, why: &'static str, bytes: &[u8]) {
+        self.metrics.record_named_send(why);
+        if let Some(told) = self.unsent.get() {
+            told(bytes);
+        }
+    }
+
     /// Fail the packets waiting on `key`'s lookup, which passed its bound,
     /// each counted `lookup_timed_out`; the slot stays taken until the lookup
     /// returns ([`release`](Self::release)).
     fn time_out_waiting(&self, key: &str) {
         let waiting =
             locked(&self.in_flight, RESOLVER_IN_FLIGHT).get_mut(key).and_then(Option::take);
-        for _ in waiting.unwrap_or_default() {
-            self.metrics.record_named_send(outcome::LOOKUP_TIMED_OUT);
+        for Waiting { bytes, .. } in waiting.unwrap_or_default() {
+            self.give_up(outcome::LOOKUP_TIMED_OUT, &bytes);
         }
     }
 
@@ -205,7 +219,7 @@ impl Inner {
             for Waiting { bytes, on_sent } in waiting {
                 tokio::task::consume_budget().await;
                 let Some(dst) = resolved else {
-                    self.metrics.record_named_send(outcome::RESOLVE_FAILED);
+                    self.give_up(outcome::RESOLVE_FAILED, &bytes);
                     continue;
                 };
                 self.metrics.record_named_send(outcome::RESOLVED);
@@ -382,7 +396,14 @@ impl NamedForwarder {
             refresh_armed: Mutex::new(HashSet::new()),
             metrics,
             resolve_failures: Inner::failure_waves(),
+            unsent: OnceLock::new(),
         }))
+    }
+
+    /// Tell `told` from now on of each packet no address was found for in time. One the
+    /// endpoint refuses is its own to tell. The first installed stays.
+    pub fn tell_unsent(&self, told: impl Fn(&[u8]) + Send + Sync + 'static) {
+        let _ = self.0.unsent.set(Box::new(told));
     }
 
     /// Pin `targets` permanently warm (`PROXY_RESOLVER_PREWARM`): resolve each
@@ -405,6 +426,16 @@ impl NamedForwarder {
         }
     }
 
+    /// Count `bytes`, a packet that no lookup may be made for, as one the socket refused,
+    /// and tell it unsent.
+    pub(crate) fn refuse(&self, bytes: &[u8]) -> SendErrorKind {
+        self.0.metrics.record_send_failure();
+        if let Some(told) = self.0.unsent.get() {
+            told(bytes);
+        }
+        SendErrorKind::NotConnected
+    }
+
     /// Send `bytes` to a named target. Cache hits go out inline; a miss spawns
     /// a single-flight resolve-then-send task, or waits on the one running, so
     /// the caller (the recv loop) never waits on DNS. `on_sent` is told the
@@ -424,17 +455,15 @@ impl NamedForwarder {
                 inner.metrics.record_named_send(outcome::CACHED);
                 return inner.send_inline(bytes, dst, on_sent.as_ref()).await;
             }
-            CacheLookup::NegativeHit => {
-                inner.metrics.record_named_send(outcome::DROPPED_NEGATIVE);
-            }
+            CacheLookup::NegativeHit => inner.give_up(outcome::DROPPED_NEGATIVE, bytes),
             CacheLookup::Miss => match inner.join(&key, Some(bytes), on_sent.as_ref()) {
                 Join::Waiting => {}
                 Join::Cached(dst) => {
                     inner.metrics.record_named_send(outcome::CACHED);
                     return inner.send_inline(bytes, dst, on_sent.as_ref()).await;
                 }
-                Join::Negative => inner.metrics.record_named_send(outcome::DROPPED_NEGATIVE),
-                Join::Refused => inner.metrics.record_named_send(outcome::DROPPED_IN_FLIGHT),
+                Join::Negative => inner.give_up(outcome::DROPPED_NEGATIVE, bytes),
+                Join::Refused => inner.give_up(outcome::DROPPED_IN_FLIGHT, bytes),
                 Join::Claimed => {
                     let (inner, target) = (self.0.clone(), target.clone());
                     crate::supervise::spawn(crate::supervise::RESOLVER_LOOKUP, move || {

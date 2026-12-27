@@ -324,7 +324,8 @@ impl ProxyCore {
     /// serves cache hits inline and resolves misses on a spawned task so the
     /// recv loop NEVER waits on DNS (see [`crate::resolver`]); `on_sent` is
     /// told the address a send to a name leaves for. A message for an authenticated peer
-    /// at a name goes where that peer is. Every refusal is
+    /// at a name goes where that peer is, or nowhere: whoever the name leads to may be
+    /// another (ADR-0087 §4). Every refusal is
     /// counted; the kind of one the socket answered inline is returned, `None`
     /// when the datagram left or a resolve sends it later.
     async fn send_to(
@@ -342,7 +343,11 @@ impl ProxyCore {
             _ => None,
         };
         let Some(dst) = target.to_socket_addr().or_else(where_it_is) else {
-            return self.named_of(face).send(bytes, target, on_sent).await;
+            let named = self.named_of(face);
+            return match whose {
+                Whose::For(Recipient::Peer(_)) => Some(named.refuse(bytes)),
+                _ => named.send(bytes, target, on_sent).await,
+            };
         };
         let e = whose.send(&**endpoint, bytes, dst).await.err()?;
         self.metrics.record_send_failure();

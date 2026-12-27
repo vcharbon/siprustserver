@@ -109,8 +109,7 @@ twice.
   a peer never caught up is refused its new calls though the last one just left it.
 - An authenticated peer may stay idle.
 - `/metrics` names a bounded number of peers (`sip_net::traffic`), the rest as one.
-- Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
-  Limits on several homes hold.
+- ADR-0080's Limits on several homes hold. Behind the front proxy, ADR-0090.
 - Peers are told apart on one home. A request on the branch another peer uses on another home is a
   copy off its home there (ADR-0079).
 - A peer that opens several connections from one address is answered on the one its request came

@@ -26,7 +26,11 @@ the header from all that comes from outside, over UDP too, so nobody outside sta
 
 The home of a leg names the outside address the leg is on. Contact and Record-Route state that
 address and its transport, and the Via on the link says TCP. The UDP core has no part in it.
-A Route that names any address of this proxy is its own (RFC 3261 §16.4).
+A Route that names any address of this proxy is its own (RFC 3261 §16.4), so a request that comes
+in at another address than its call's reaches the worker, which refuses it 481 (ADR-0080 §4).
+
+A worker knows no peer by an address. A route over TLS names its peer, and one that does not is
+refused as one to a home the node does not serve, never reported as a peer not reached.
 
 ### 3. An answer finds its connection by the proxy's Via
 
@@ -39,16 +43,20 @@ the peer the worker names.
 Nobody sends it again. Where a datagram without a worker is dropped for its next copy (ADR-0050 §5),
 a request that came on a connection is refused: 503, or 481 for a CANCEL. So is one that no link
 carries to its worker. No in-dialog request draws a 481 here, which would end its dialog
-(§12.2.1.2). An ACK is counted. Two silences stay: a supervision OPTIONS with no worker to serve
-(ADR-0069), on purpose, whose sender reads it as this proxy being out; and a request whose lines
-cannot be rewritten, for which no answer can be written either (ADR-0085 §6).
+(§12.2.1.2). One the proxy cannot write as it would leave draws 500. An ACK is counted.
+
+Two silences stay: a supervision OPTIONS with no worker to serve (ADR-0069), on purpose, whose
+sender reads it as this proxy being out; and what the parser refused, past the rate its 400s are
+held to, as on a worker that holds the connections.
 
 ### 5. A worker is told that nobody was reached
 
-A worker's request that no connection to its peer carried draws the 503 of RFC 3261 §16.9, marked
+A worker's request that no connection to its peer carried, or whose host name led to no address in
+time, draws the 503 of RFC 3261 §16.9, marked
 `unreached=yes` and naming no peer. The worker's transaction acknowledges it and ends as the failed
 connection of ADR-0085 §3 does, `timeout_kind: "unreachable"`. A 503 of the peer is an answer: it
-leaves a call up where it answers a liveness probe, and the word of the proxy ends it.
+leaves a call up where it answers a liveness probe, and the word of the proxy ends it. The name of a
+host is not looked up for a named peer: whoever is there may be another (ADR-0087 §4).
 
 ### 6. The link is not encrypted
 

@@ -218,6 +218,12 @@ impl B2buaConfig {
             && (place > 0 || self.front == Front::Standalone)
     }
 
+    /// Whether a leg dialled from the home at `place` states its peer: this node knows
+    /// none by an address there, the front proxy being the one that connects.
+    pub fn needs_a_named_peer_at(&self, place: u8) -> bool {
+        self.front != Front::Standalone && self.knows_peers_at(place)
+    }
+
     /// Whether a leg on the home `name` names may dial a URI that is `secure`,
     /// a sips one. RFC 3261 §26.2.2 has it reached over TLS alone; a node with
     /// no home over TLS has nothing to keep, and dials it as any other.
