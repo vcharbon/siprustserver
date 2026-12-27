@@ -97,7 +97,9 @@ pub struct RequestRecord {
     /// transaction the record never held.
     pub sent: Option<SentRequest>,
     /// When the record's transaction ends with no final: the sent request's
-    /// Timer F, the sent INVITE's bound, run from its first copy, or the held
+    /// Timer F, the sent INVITE's bound, run from its first copy, or the
+    /// instant its Timer B ended it
+    /// ([`InviteExchange::ended_at_timer_b`](super::InviteExchange)), or the held
     /// request's answer deadline ([`RequestRecord::HELD_ANSWER_MS`]). `None` for
     /// a received INVITE and for an INVITE whose transaction the record never
     /// held; a dialog's record of the dialling INVITE reads the leg's

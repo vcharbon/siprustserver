@@ -1,0 +1,105 @@
+//! A re-INVITE its originator holds a final for, or that Timer B ended, seeds
+//! what its target may still send: his late final, or the provisional that
+//! releases its CANCEL.
+
+use super::*;
+use crate::router::materialise::given_up_dialled::given_up_seeds;
+use crate::router::materialise::{has_invite_to_serve, holds_cancel_on};
+
+const ENDS_AT_MS: i64 = 158_000;
+const TIMER_B_AT_MS: i64 = 32_000;
+
+/// An answered call whose b-leg dialog last sent `record`.
+fn call_sending(record: RequestRecord) -> Call {
+    let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
+    leg.outbound_invite_mut().expect("dialled").final_received = Some(200);
+    confirmed(&mut leg).sent_invite = Some(record);
+    call_with(LegState::Confirmed, leg)
+}
+
+/// A relayed re-INVITE settled for its originator, its bound ending at
+/// `ends_at`.
+fn settled(ends_at: Option<i64>) -> Call {
+    call_sending(RequestRecord {
+        sent: Some(b_handle(REINVITE_BRANCH, 2)),
+        deadline_ms: ends_at,
+        ..relayed_reinvite(2, true)
+    })
+}
+
+/// The stack's own re-INVITE, ended at Timer B.
+fn ended() -> Call {
+    let mut call = call_sending(own_reinvite(2, b_handle(REINVITE_BRANCH, 2)));
+    let id = call.b_legs[0].dialogs.confirmed().expect("confirmed").id();
+    call::helpers::end_invite_at_timer_b(&mut call, "b-1", &id, TIMER_B_AT_MS);
+    call
+}
+
+/// Whether each client INVITE seed carries a CANCEL, and what is left of its
+/// bound.
+fn in_flight(seeds: &[TxnSeed]) -> Vec<(bool, Option<u64>)> {
+    let seen = |s: &TxnSeed| match s {
+        TxnSeed::ClientInvite { provisional, cancel, invite_left_ms, .. } => {
+            assert!(!provisional, "no provisional of a re-INVITE is on record");
+            Some((cancel.is_some(), *invite_left_ms))
+        }
+        _ => None,
+    };
+    seeds.iter().filter_map(seen).collect()
+}
+
+/// Whether each INVITE seeded as given up carries a CANCEL, and its bound.
+fn held(call: &Call, now_ms: i64) -> Vec<(bool, u64)> {
+    let held = |s: &TxnSeed| match s {
+        TxnSeed::ClientGivenUp { cancel, bound_ms, .. } => Some((cancel.is_some(), *bound_ms)),
+        _ => None,
+    };
+    given_up_seeds(call, now_ms, &ImageReads::default()).iter().filter_map(held).collect()
+}
+
+#[test]
+fn a_settled_relay_seeds_its_invite_with_its_cancel_held_and_no_server_half() {
+    let seeds = seeds_for(&settled(Some(ENDS_AT_MS)), 60_000);
+    assert_eq!(in_flight(&seeds), [(true, Some(98_000))]);
+    assert_eq!(client_branches(&seeds), [REINVITE_BRANCH]);
+    assert!(server_branches(&seeds).is_empty(), "its originator holds its final");
+}
+
+#[test]
+fn a_settled_relay_is_in_flight_until_its_bound_ends_and_no_later() {
+    let call = settled(Some(ENDS_AT_MS));
+    assert!(has_invite_to_serve(&call, ENDS_AT_MS - 1));
+    assert!(!has_invite_to_serve(&call, ENDS_AT_MS));
+    assert!(seeds_for(&call, ENDS_AT_MS).is_empty());
+    assert_eq!(held(&call, ENDS_AT_MS), []);
+    assert_eq!(in_flight(&seeds_for(&settled(None), ENDS_AT_MS)), [(true, None)]);
+}
+
+#[test]
+fn an_own_reinvite_ended_at_timer_b_is_held_for_64_t1_and_not_in_flight() {
+    let call = ended();
+    assert!(seeds_for(&call, TIMER_B_AT_MS).is_empty());
+    assert_eq!(held(&call, TIMER_B_AT_MS - 1), []);
+    assert_eq!(held(&call, TIMER_B_AT_MS), [(false, 32_000)]);
+    assert_eq!(held(&call, TIMER_B_AT_MS + 31_999), [(false, 1)]);
+    assert_eq!(held(&call, TIMER_B_AT_MS + 32_000), []);
+}
+
+#[test]
+fn a_settled_relay_ended_at_timer_b_holds_its_cancel_past_it() {
+    let mut call = settled(Some(ENDS_AT_MS));
+    let id = call.b_legs[0].dialogs.confirmed().expect("confirmed").id();
+    call::helpers::end_invite_at_timer_b(&mut call, "b-1", &id, TIMER_B_AT_MS);
+    assert!(seeds_for(&call, TIMER_B_AT_MS).is_empty());
+    assert_eq!(held(&call, TIMER_B_AT_MS + 2_000), [(true, 30_000)]);
+    assert!(holds_cancel_on(&call, REINVITE_BRANCH, TIMER_B_AT_MS + 2_000));
+}
+
+#[test]
+fn a_copy_holds_the_cancel_of_a_settled_relay_until_its_bound_ends() {
+    let call = settled(Some(ENDS_AT_MS));
+    assert!(holds_cancel_on(&call, REINVITE_BRANCH, ENDS_AT_MS - 1));
+    assert!(!holds_cancel_on(&call, "z9hG4bK-another", ENDS_AT_MS - 1));
+    assert!(!holds_cancel_on(&call, REINVITE_BRANCH, ENDS_AT_MS));
+    assert!(!holds_cancel_on(&ended(), REINVITE_BRANCH, TIMER_B_AT_MS), "it was not CANCELled");
+}

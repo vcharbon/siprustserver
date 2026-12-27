@@ -47,8 +47,8 @@
 //!    INVITEs whose 2xx it retains, the re-INVITE refusals whose ACK it
 //!    awaits, every non-INVITE request record's client and server halves
 //!    ([`seeds::seeds_for`]) and every answered non-INVITE
-//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs a
-//!    dead hop left past Timer B ([`given_up_dialled`]), are rebuilt in the
+//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs
+//!    Timer B ended ([`given_up_dialled`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
 //!    Timer D / E / G / L and the copies of their requests; the requests the
 //!    call awaits answers to are queued to be sent again ([`super::resend`]);

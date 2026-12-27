@@ -337,13 +337,6 @@ impl Scene {
         assert_eq!(self.heard(sender), heard, "its sender hears nothing more");
     }
 
-    /// No CANCEL has reached `target`; its transaction answers each copy of
-    /// its INVITE.
-    async fn assert_no_cancel(&self, target: &Agent) {
-        let cancel = target.try_receive_tolerating("CANCEL", &[]).await;
-        assert!(cancel.is_none(), "a CANCEL ahead of his provisional");
-    }
-
     /// `target` answers the re-INVITE `held` with a first provisional, takes
     /// its CANCEL, and ends it 487.
     async fn target_is_cancelled_on(
@@ -352,12 +345,12 @@ impl Scene {
         provisional: (u16, &str),
         sender: &Agent,
     ) {
-        self.assert_no_cancel(target).await;
+        let cseq = held.request().cseq().seq();
+        assert_eq!(self.reached(target, "CANCEL ", cseq), 0, "none ahead of his provisional");
         let heard = self.heard(sender);
         held.respond(provisional.0, provisional.1).await;
+        target.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
         self.fh.advance(SETTLED).await;
-        let cancel = target.try_receive_tolerating("CANCEL", &[]).await;
-        cancel.expect("his provisional draws the CANCEL").respond(200, "OK").await;
         assert_eq!(self.heard(sender), heard, "its sender hears of no provisional");
         self.target_is_acked((target, held), 487, sender).await;
     }
@@ -517,7 +510,7 @@ async fn he_hung_up_and_accepts(name: &str, next: Next) {
     t.s.through_the_loss(next).await;
     let heard = t.s.heard(&t.s.alice);
     t.at_bob.respond(200, "OK").with_sdp(BOB_SECOND).await;
-    let ack = t.s.bob.receive_ack_of(t.at_bob.request().cseq().seq()).await;
+    let ack = t.s.bob.receive_absorbing("ACK", &["INVITE"]).await;
     assert!(ack.request().body().is_empty(), "his 200 answered her offer");
     t.s.fh.advance(SETTLED).await;
     t.s.bob.sight_queued().await;
@@ -532,6 +525,26 @@ async fn a_200_from_a_target_who_hung_up_is_acked_after_the_loss() {
     he_hung_up_and_accepts("settled-200-restart", Next::Restarted).await;
     he_hung_up_and_accepts("settled-200-backup", Next::Backup).await;
     he_hung_up_and_accepts("settled-200-reactive", Next::BackupOnAMessage).await;
+}
+
+/// Bob, who hung up, never answers alice's re-INVITE: its Timer B after the
+/// loss, and the hold that follows, end nothing of the call and draw no CANCEL.
+async fn he_hung_up_and_stays_silent(name: &str, next: Next) {
+    let mut t = Transferred::away_from_bob(name, false).await;
+    t.s.through_the_loss(next).await;
+    let heard = t.s.heard(&t.s.alice);
+    t.s.fh.advance(TXN_OVER).await;
+    let cseq = t.at_bob.request().cseq().seq();
+    assert_eq!(t.s.reached(&t.s.bob, "CANCEL ", cseq), 0, "he sent no provisional");
+    assert_eq!(t.s.heard(&t.s.alice), heard, "alice hears nothing more");
+    t.alice_talks_to_charlie().await;
+    t.charlie_hangs_up(name).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_who_hung_up_and_stays_silent_costs_the_call_nothing() {
+    he_hung_up_and_stays_silent("settled-silent-restart", Next::Restarted).await;
+    he_hung_up_and_stays_silent("settled-silent-backup", Next::Backup).await;
 }
 
 /// A service refuses `hers` 488 on her INFO, its target silent.
@@ -593,8 +606,7 @@ async fn a_cancel_recorded_and_never_sent_leaves_from_the_backup() {
     held.release();
     s.served_again(Next::Backup).await;
 
-    let cancel = s.bob.try_receive_tolerating("CANCEL", &[]).await;
-    cancel.expect("the CANCEL leaves from the backup").respond(200, "OK").await;
+    s.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
     hers.expect(488).await;
     info.expect(200).await;
     s.target_is_acked((&s.bob, &mut at_bob), 487, &s.alice).await;

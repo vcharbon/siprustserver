@@ -106,9 +106,12 @@ replaces the parked datagram. Counter: `cancel_retransmits`.
   (`a_cancel_held_at_the_kill_is_sent_by_the_survivor_on_the_callees_100`;
   `unrung_callee_after_a_loss.rs`, the callee who never rings). A 100 matching no
   transaction materialises the call only while its copy holds that INVITE's
-  CANCEL past Timer B (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
-- A re-INVITE round the survivor of a takeover rebuilt with no provisional on
-  record is never CANCELed by it.
+  CANCEL, a re-INVITE's or a dialling INVITE's past Timer B
+  (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
+- A relayed re-INVITE whose sender was answered before the loss is rebuilt with
+  its CANCEL held until the target's next provisional, within the INVITE's bound,
+  and its late final is ACKed; past Timer B it is held 64·T1, sent no more, as is
+  this stack's own re-INVITE (`settled_reinvite_after_a_loss.rs`).
 
 ## Pinned by
 

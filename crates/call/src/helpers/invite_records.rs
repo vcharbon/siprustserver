@@ -68,16 +68,19 @@ pub fn invite_round_ended(d: &Dialog, cseq: i64) -> bool {
     d.untaken_invite == Some(cseq) || (last && invite_untaken(d) && !invite_awaits_final(d))
 }
 
-/// Mark the INVITE `leg_id`'s dialog `id` last sent, untaken, ended at its
-/// Timer B with no response (RFC 3261 §17.1.1.2,
+/// Mark the INVITE `leg_id`'s dialog `id` last sent, untaken, ended at `at_ms`,
+/// its Timer B, with no response (RFC 3261 §17.1.1.2,
 /// [`InviteExchange::ended_at_timer_b`]).
-pub fn end_invite_at_timer_b(call: &mut Call, leg_id: &str, id: &DialogId) {
+pub fn end_invite_at_timer_b(call: &mut Call, leg_id: &str, id: &DialogId, at_ms: i64) {
     update_dialog(call, leg_id, id, |d| {
         if invite_taken(d) {
             return;
         }
         if let Some(x) = sent_exchange_mut(d) {
             x.ended_at_timer_b = true;
+        }
+        if let Some(r) = d.sent_invite.as_mut() {
+            r.deadline_ms = Some(at_ms);
         }
     })
 }
