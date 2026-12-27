@@ -31,9 +31,6 @@ pub const MOVED_ROLES: [&str; 2] = ["alice-moved", "bob-moved"];
 /// on the port before it.
 const SETTLES_MS: u64 = 200;
 
-/// How long the parties talk after a move, at least.
-const TALK_AFTER_MS: u64 = SETTLES_MS + 1200;
-
 /// The source a party changes to as it moves, from its leg's base.
 const MOVED_SSRC: u32 = 92;
 
@@ -101,9 +98,10 @@ impl Move {
         }
     }
 
-    /// How long the call goes on after it.
-    pub(crate) fn lasts_ms(&self) -> u64 {
-        TALK_AFTER_MS.max(self.old_goes_on_ms.unwrap_or(0))
+    /// How long the call goes on after it, its parties talking for `last_ms`
+    /// past the last thing drawn.
+    pub(super) fn lasts_ms(&self, last_ms: u64) -> u64 {
+        (SETTLES_MS + last_ms).max(self.old_goes_on_ms.unwrap_or(0))
     }
 
     /// The socket the leg of `party` holds for it.

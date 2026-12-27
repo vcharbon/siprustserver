@@ -150,6 +150,81 @@ async fn the_audio_drawn_moves_the_bye_alone() {
     h.finish().await;
 }
 
+/// The gap states when a call's changes come: with one of 1200 to 2000 ms and
+/// with none a seed's parties send the same messages, but for the acts a short
+/// gap adds, and its re-offers alone come sooner.
+#[tokio::test(start_paused = true)]
+async fn a_change_gap_moves_instants_and_no_message() {
+    let h = Harness::new("cells-gaps");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let of = |gap: &str, n: u64| {
+        let config = FuzzConfig::default().with(callfuzz::Dim::Move, 0);
+        let config = FuzzConfig {
+            call_seed: Some(n),
+            replayed_call_id: true,
+            change_gap: gap.parse().unwrap(),
+            ..config
+        };
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "gaps");
+        env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
+        let call = cells.build(&env).expect("the call builds");
+        let draw = callfuzz::drawn().lock().unwrap().remove("gaps").expect("the draw is kept");
+        (call, draw.desc.rsplit(" | ").next().map(str::to_owned))
+    };
+    let mut sooner = 0;
+    for n in 0..300 {
+        let ((slow, one), (quick, other)) = (of("1200-2000", n), of("0", n));
+        assert_eq!(one, other, "call {n}");
+        for (slow, quick) in slow.actors.iter().zip(&quick.actors) {
+            assert_eq!(format!("{:?}", slow.media), format!("{:?}", quick.media));
+            let steps = |actor: &ActorSpec| -> Vec<String> {
+                actor.goals.iter().map(|goal| format!("{:?}", goal.step)).collect()
+            };
+            assert_eq!(steps(slow), steps(quick), "call {n}");
+            for (slow, quick) in slow.goals.iter().zip(&quick.goals) {
+                let reoffers = matches!(slow.step, GoalStep::Reoffer { .. });
+                let by = slow.delay.saturating_sub(quick.delay);
+                assert!(!reoffers || (1200..2000).contains(&by.as_millis()), "call {n}: {by:?}");
+                sooner += usize::from(reoffers);
+            }
+        }
+    }
+    assert!(sooner > 30, "{sooner}");
+    h.finish().await;
+}
+
+/// A run's seeds, each of which replays its audio.
+#[test]
+fn a_seed_draws_the_same_audio_in_every_version_at_long_gaps() {
+    let config = FuzzConfig { change_gap: "1200-2000".parse().unwrap(), ..Default::default() };
+    let filter = "xfer=none,talk=short,end!=keepalive-unanswered|prack-unanswered";
+    let cells = Cells::new(&Filter::parse(filter).unwrap(), config, true).unwrap();
+    for (seed, drawn) in [
+        (
+            0x83c5_ab37_d460_8d23,
+            "alice:digits(1,1500ms)@200ms bob:leap(seq,ts wrap)@380ms \
+             bob:leap(ts+0ms,seq-20000)@1801ms alice:digits(7,60ms)@1999ms \
+             alice:digits(12,40ms)@2299ms alice:digits(4,1000ms)@2499ms",
+        ),
+        (
+            0x83a7_3e37_d446_d65d,
+            "bob:late(50ms,jitter 0ms)@0ms bob:leap(seq wraps)@800ms \
+             alice:leap(ts+160ms,seq-20000,unmarked)@1960ms alice:outage(200ms)@2082ms \
+             bob:move(new source,old port on 3000ms)",
+        ),
+        (
+            0x43c6_ad96_c914_4a49,
+            "bob:loss(1%,3 in a row)@0ms bob:digits(6,100ms)@200ms bob:digits(9,100ms)@404ms \
+             alice:leap(ts wraps)@680ms bob:leap(ts wraps)@740ms alice:source(new+0ms)@1837ms \
+             alice:digits(2,100ms)@2037ms",
+        ),
+    ] {
+        assert_eq!(cells.audio_of(seed).unwrap().to_string(), format!("audio {drawn}"));
+    }
+}
+
 /// A call given an address to move a party to re-INVITEs to it once, last of
 /// all but its BYE; the peer of a move drawn refused refuses from there on, no
 /// earlier, and the draw says so.

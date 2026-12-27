@@ -151,7 +151,8 @@ impl ActorScenario for Cells {
     /// drawn on the audio of a call whose environment gives no media address.
     /// A party given one states it, and the BYE waits until what was drawn on
     /// the call's audio came to pass. A REFER, then a move of it where the
-    /// environment says where to, are its last acts before the BYE.
+    /// environment says where to, are its last acts before the BYE. The changes
+    /// of the session of a call that carries audio come the draw's gap apart.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
@@ -169,9 +170,13 @@ impl ActorScenario for Cells {
             plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
         }
         if let Some((moves, to)) = moves {
-            let after = lasts_ms.replace(moves.lasts_ms()).unwrap_or(0);
+            let past_it = audio.as_ref().and_then(Drawn::lasts_past_its_move_ms);
+            let after = std::mem::replace(&mut lasts_ms, past_it).unwrap_or(0);
             plan.stages.push(moves.stage(to, Duration::from_millis(after)));
         }
+        let signals_every = audio.as_ref().map(Drawn::signals_every);
+        let env =
+            &CallEnv { reinvite_gap: signals_every.unwrap_or(env.reinvite_gap), ..env.clone() };
         let refuse = plan.refusable();
         let config = FuzzConfig { call_seed: Some(seed), refuse, ..self.config };
         let policy = Policy {

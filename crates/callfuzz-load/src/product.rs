@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use callfuzz::out::parse_seed;
-use callfuzz::{wrapped_shapes, FuzzConfig, Policy};
+use callfuzz::{wrapped_shapes, FuzzConfig, Gap, Policy};
 use e2e_model::{ShapeDescriptor, ShapeRegistry};
 use loadgen::app::{Args, Product, RunLayout};
 use loadgen::Beside;
@@ -66,6 +66,12 @@ pub struct FuzzFlags {
     /// reads. Every call must be recorded (`--background-record-every 1`).
     #[arg(long)]
     pub fuzz_audio: Option<PathBuf>,
+    /// How far apart the changes of a call that carries audio come, of what a
+    /// party says and of the session it signals: milliseconds, or the range
+    /// `<from>-<to>` each gap is drawn from. A signalled change waits for the
+    /// one before it to complete, and its gap runs from there.
+    #[arg(long, default_value_t = Gap::DEFAULT)]
+    pub change_gap_ms: Gap,
     /// What a party heard is judged by: `packets` where the element relays
     /// RTP as it is, `audio` where it writes its own.
     #[arg(long, default_value = "packets", value_parser = judged_by)]
@@ -93,6 +99,7 @@ impl FuzzFlags {
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
             train: self.fuzz_train,
+            change_gap: self.change_gap_ms,
             ..FuzzConfig::default()
         };
         for rate in &self.fuzz_rate {

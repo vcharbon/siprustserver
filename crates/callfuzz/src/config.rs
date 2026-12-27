@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::dims::{Dim, Rates};
+use crate::gap::Gap;
 
 /// What a fuzz run draws and how far it may push a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,9 @@ pub struct FuzzConfig {
     pub replayed_call_id: bool,
     /// The rate of each dimension of the draw ([`crate::dims`]).
     pub rates: Rates,
+    /// How far apart the changes of a call's audio, and of the session its
+    /// parties signal while they talk, come: it moves instants, no message.
+    pub change_gap: Gap,
     /// Percent of odd INFOs requiring an extension no party implements: of
     /// their UAS (`Require`), or, on a path through a proxy, of the proxy
     /// (`Proxy-Require`), which a UAS ignores.
@@ -130,7 +134,7 @@ impl Targets {
 
 impl Default for FuzzConfig {
     /// Run seed 1, a Call-ID unique to each call, each dimension at its table
-    /// default ([`crate::dims::TABLE`]), a 6000-byte header budget, legal
+    /// default ([`crate::dims::TABLE`]), its changes at [`Gap::DEFAULT`], a 6000-byte header budget, legal
     /// messages only, no trains unless asked (30 at most), every target,
     /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
     /// all-chars values, hand-framed multipart bodies, odd header blocks,
@@ -143,6 +147,7 @@ impl Default for FuzzConfig {
             call_seed: None,
             replayed_call_id: false,
             rates: Rates::DEFAULT,
+            change_gap: Gap::DEFAULT,
             unknown_require_pct: 25,
             unprocessable_pct: 20,
             proxied: false,

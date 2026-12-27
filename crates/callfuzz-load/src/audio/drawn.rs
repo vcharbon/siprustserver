@@ -2,8 +2,9 @@
 //! ([`callfuzz::dims`], those of the audio), from a stream of its own forked
 //! off the call's seed, so none moves a message or another's values. A party
 //! talks from the answer to the end; what is drawn on it changes that talk at
-//! instants at least [`STRETCH_MS`] apart, so each stretch can be missed past
-//! the judgement's failing threshold. Pure.
+//! instants a drawn gap apart ([`callfuzz::Gap`]). Pure.
+
+use std::time::Duration;
 
 use callfuzz::{dims, Dim, FuzzConfig, Refusal, Requester, Rng};
 use pivot_schema::media::{Continues, StreamStart};
@@ -14,11 +15,17 @@ use super::moves::Move;
 use super::section::{CALLEE, CALLER};
 use super::steps::ANSWERED;
 
-/// The shortest time between two changes of what a party says.
-pub(super) const STRETCH_MS: u64 = 1200;
+/// How long the parties talk past the last thing drawn, at least: past the
+/// judgement's failing threshold, whatever the gap.
+const LAST_MS: u64 = 700;
 
-/// The changes of one party's talk, at most.
+/// The changes of one party's talk that its dimensions draw, at most, and those
+/// it holds where the gap is short.
 const MAX_CHANGES: usize = 3;
+const MAX_CHANGES_IN_A_ROW: u64 = 6;
+
+/// The most talk on either side of a digit, in ms.
+const BESIDE_DIGITS_MS: u64 = 200;
 
 /// The packet time of what a party says.
 pub(super) const PTIME_MS: u64 = 20;
@@ -48,6 +55,8 @@ pub struct Drawn {
     pub(super) seed: u64,
     notes: Vec<Note>,
     lasts_ms: u64,
+    signals_every_ms: u64,
+    last_ms: u64,
 }
 
 /// Who the callee is before the answer.
@@ -218,6 +227,7 @@ impl Drawn {
         if admits.digits {
             draw.digits(&mut changes);
         }
+        draw.more_changes(&mut changes);
         let openings = draw.openings();
         let hops = draw.hops();
         let strangers = draw.strangers();
@@ -230,9 +240,21 @@ impl Drawn {
         });
         let refers = if admits.acts { draw.refers() } else { None };
         let moves = if admits.acts { draw.moves() } else { None };
+        let signals_every_ms = config.change_gap.draw(&mut draw.seed.fork("signalled-gap"));
+        let last_ms = draw.last_ms();
         let Draw { mut notes, lasts_ms, .. } = draw;
         notes.sort_by_key(|note| (note.when, note.party));
-        Self { parties, before_answer, refers, moves, seed, notes, lasts_ms }
+        Self {
+            parties,
+            before_answer,
+            refers,
+            moves,
+            seed,
+            notes,
+            lasts_ms,
+            signals_every_ms,
+            last_ms,
+        }
     }
 
     /// The party that moves its audio, by its role, and whether the port it
@@ -252,6 +274,16 @@ impl Drawn {
     /// come to pass, each change with a stretch of talk after it.
     pub fn lasts_ms(&self) -> u64 {
         self.lasts_ms
+    }
+
+    /// How long after one change of the session the parties signal the next one.
+    pub(crate) fn signals_every(&self) -> Duration {
+        Duration::from_millis(self.signals_every_ms)
+    }
+
+    /// How long a call must go on after the move of it, where one is drawn.
+    pub(crate) fn lasts_past_its_move_ms(&self) -> Option<u64> {
+        Some(self.moves?.lasts_ms(self.last_ms))
     }
 
     /// Each dimension drawn, with the leg of the party it is drawn on.
@@ -353,6 +385,21 @@ impl Draw<'_> {
         }
     }
 
+    /// Where the gap is short, more changes of the kinds drawn on a party, after
+    /// those: each leaves nearly no silence, so that a row of them lasts its gaps.
+    fn more_changes(&mut self, changes: &mut [Changes; 2]) {
+        if !self.config.change_gap.is_short() {
+            return;
+        }
+        let mut rng = self.seed.fork("audio-more-changes");
+        for party in changes.iter_mut().filter(|party| !party.list.is_empty()) {
+            let kinds: Vec<Dim> = party.list.iter().map(|change| change.dim()).collect();
+            let room = MAX_CHANGES_IN_A_ROW - kinds.len() as u64;
+            let more = 1 + rng.below(room);
+            party.list.extend((0..more).map(|_| quick(*rng.pick(&kinds), &mut rng)));
+        }
+    }
+
     fn digits(&mut self, changes: &mut [Changes; 2]) {
         let (mut rng, pct) = self.stream(Dim::Digits);
         for party in changes.iter_mut() {
@@ -404,7 +451,7 @@ impl Draw<'_> {
                 }
                 let (hop, at_ms, text) = hop(dim, &mut rng);
                 if let PathHop::Outage { lasts_us, .. } = hop {
-                    self.lasts(at_ms + lasts_us / 1000 + STRETCH_MS);
+                    self.lasts(at_ms + lasts_us / 1000 + self.last_ms());
                 }
                 hops.push(hop);
                 self.note(dim, party, When::After(at_ms), text);
@@ -445,24 +492,32 @@ impl Draw<'_> {
         })
     }
 
-    /// The talks `changes` make of `party`'s, each change placed.
+    /// How long the parties talk past the last thing drawn.
+    fn last_ms(&self) -> u64 {
+        self.config.change_gap.from_ms().max(LAST_MS)
+    }
+
+    /// The talks `changes` make of `party`'s, each change placed. A talk holds
+    /// a packet, and its digits, whatever the gap.
     fn placed(&mut self, party: usize, changes: Changes) -> Vec<Talk> {
         let mut rng = self.seed.fork(["audio-caller", "audio-callee"][party]);
+        let gap = self.config.change_gap;
         let mut talks: Vec<Talk> = Vec::new();
         let mut talk = Talk { from_ms: changes.starts_ms, ..Talk::default() };
         let mut sources = 1;
         for nth in 0..=changes.list.len() {
-            let mut at_ms = 200;
+            let beside_ms = gap.from_ms().clamp(PTIME_MS, BESIDE_DIGITS_MS);
+            let mut at_ms = beside_ms;
             for (_, code, lasts_ms) in changes.digits.iter().filter(|d| d.0 == nth as u64) {
                 talk.digits.push(Digit { at_ms, code: *code, lasts_ms: *lasts_ms });
                 let text = format!("{code},{lasts_ms}ms");
                 self.note(Dim::Digits, party, When::After(talk.from_ms + at_ms), text);
-                at_ms += lasts_ms + 100 + rng.below(200);
+                at_ms += lasts_ms + 100 + rng.below(200).min(gap.from_ms());
             }
-            let stretch_ms = (STRETCH_MS + rng.below(800)).max(at_ms + 200);
-            let until_ms = talk.from_ms + stretch_ms;
+            let holds_ms = if talk.digits.is_empty() { PTIME_MS } else { at_ms + beside_ms };
+            let until_ms = talk.from_ms + gap.draw(&mut rng).max(holds_ms);
             let Some(change) = changes.list.get(nth).copied() else {
-                self.lasts(until_ms);
+                self.lasts(until_ms.max(talk.from_ms + self.last_ms()));
                 break;
             };
             let next_ms = until_ms + change.gap_ms();
@@ -531,6 +586,16 @@ fn change(dim: Dim, nth: u64, rng: &mut Rng) -> Change {
             counted: rng.chance(60),
         },
         _ => Change::Marker { set: rng.chance(50) },
+    }
+}
+
+/// A change of `dim` with the least silence before the talk it opens.
+fn quick(dim: Dim, rng: &mut Rng) -> Change {
+    match dim {
+        Dim::Source => Change::Source { back: rng.chance(50), gap_ms: 0 },
+        Dim::Silence => Change::Silence { ms: 220, counted: rng.chance(60) },
+        Dim::Marker => Change::Marker { set: true },
+        _ => change(dim, 0, rng),
     }
 }
 

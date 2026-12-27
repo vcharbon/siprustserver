@@ -36,38 +36,80 @@ fn a_word_drawn_alone_names_itself_alone_and_every_word_is_drawn() {
     assert_eq!(Drawn::of(1, &nothing, ALL).to_string(), "audio plain");
 }
 
-/// Past the 500 ms the judgement fails on, whatever comes together.
+/// The config `every` dimension of the audio is drawn under at 100 %, its
+/// changes `gap` apart.
+fn every(gap: &str) -> FuzzConfig {
+    let config = FuzzConfig { change_gap: gap.parse().unwrap(), ..FuzzConfig::default() };
+    audio_dims().fold(config, |config, dim| config.with(dim, 100))
+}
+
+/// No change comes sooner than the gap says nor under a packet after the one
+/// before it, one with no digit in its way comes no later than it says, and
+/// the last talk can be missed past the 500 ms the judgement fails on.
 #[test]
-fn every_stretch_of_talk_is_long_enough_to_be_missed() {
-    let every = audio_dims().fold(FuzzConfig::default(), |config, dim| config.with(dim, 100));
-    for seed in SEEDS {
-        let drawn = Drawn::of(seed, &every, ALL);
-        for said in &drawn.parties {
-            for (talk, next) in turns(said) {
-                let until_ms = talk.until_ms.expect("another follows");
-                assert!(until_ms >= talk.from_ms + 1200 && next.from_ms >= until_ms, "{drawn}");
+fn every_change_comes_its_gap_after_the_one_before() {
+    for (gap, from_ms, below_ms, row) in
+        [("1200-2000", 1200, 2000, 3), ("300", 300, 301, 6), ("0", 20, 21, 6)]
+    {
+        let config = every(gap);
+        let mut most = 0;
+        for seed in SEEDS {
+            let drawn = Drawn::of(seed, &config, ALL);
+            for said in &drawn.parties {
+                for (talk, next) in turns(said) {
+                    let lasts_ms = talk.until_ms.expect("another follows") - talk.from_ms;
+                    assert!(lasts_ms >= from_ms, "{gap}: {drawn}");
+                    assert!(lasts_ms < below_ms || !talk.digits.is_empty(), "{gap}: {drawn}");
+                    assert!(next.from_ms >= talk.from_ms + lasts_ms, "{gap}: {drawn}");
+                }
+                most = most.max(said.talks.len() - 1);
+                let last = said.talks.last().unwrap();
+                assert_eq!(last.until_ms, None);
+                assert!(drawn.lasts_ms() >= last.from_ms + from_ms.max(700), "{gap}: {drawn}");
             }
-            let last = said.talks.last().unwrap();
-            assert_eq!(last.until_ms, None);
-            assert!(drawn.lasts_ms() >= last.from_ms + 1200, "{drawn}");
+            assert!(drawn.lasts_ms() < 30_000, "under a keepalive: {gap}: {drawn}");
         }
-        assert!(drawn.lasts_ms() < 30_000, "under a keepalive: {drawn}");
+        assert_eq!(most, row, "{gap}");
+    }
+}
+
+/// What a seed draws beside its instants: the gap states how far apart alone,
+/// and more changes past those the seed holds at any gap.
+#[test]
+fn a_gap_moves_instants_and_adds_changes_after_a_partys_own() {
+    let changes = |gap: &str, seed: u64| {
+        let drawn = Drawn::of(seed, &every(gap), ALL);
+        let said = drawn.parties.map(|said| {
+            let codes: Vec<u8> =
+                said.talks.iter().flat_map(|t| &t.digits).map(|d| d.code).collect();
+            let kept = |talk: Talk| (talk.source, talk.continues, talk.marker);
+            (said.opening, said.hops, codes, said.talks.into_iter().map(kept).collect::<Vec<_>>())
+        });
+        (said, drawn.moves.is_some(), drawn.refers)
+    };
+    for seed in SEEDS {
+        let ([one, two], moves, refers) = changes("1200-2000", seed);
+        let ([quick, other], quick_moves, quick_refers) = changes("0", seed);
+        assert_eq!((moves, refers), (quick_moves, quick_refers));
+        for (slow, quick) in [(one, quick), (two, other)] {
+            assert_eq!((slow.0, slow.1, slow.2), (quick.0, quick.1, quick.2), "{seed}");
+            assert!(quick.3.starts_with(&slow.3), "{seed}: {:?} {:?}", slow.3, quick.3);
+        }
     }
 }
 
 /// A digit cut by the talk after it, or by the call's end, is heard by chance.
 #[test]
 fn a_digit_ends_inside_its_talk_and_apart_from_the_next() {
-    let every = audio_dims().fold(FuzzConfig::default(), |config, dim| config.with(dim, 100));
     let (mut short, mut long) = (0, 0);
-    for seed in SEEDS {
-        let drawn = Drawn::of(seed, &every, ALL);
+    for (seed, gap) in SEEDS.zip(["0", "50", "100-1200", "1200-2000"].into_iter().cycle()) {
+        let drawn = Drawn::of(seed, &every(gap), ALL);
         for talk in drawn.parties.iter().flat_map(|said| &said.talks) {
             let until_ms = talk.until_ms.unwrap_or(drawn.lasts_ms()) - talk.from_ms;
             let ends = talk.digits.iter().map(|digit| digit.at_ms + digit.lasts_ms);
             let starts = talk.digits.iter().skip(1).map(|digit| digit.at_ms);
-            for (end, next) in ends.zip(starts.chain([until_ms - 100])) {
-                assert!(end + 100 <= next, "{drawn}");
+            for (end, next) in ends.zip(starts.chain([until_ms])) {
+                assert!(end + 100 <= next, "{gap}: {drawn}");
             }
             short += talk.digits.iter().filter(|digit| digit.lasts_ms == 40).count();
             long += talk.digits.iter().filter(|digit| digit.lasts_ms >= 1000).count();
