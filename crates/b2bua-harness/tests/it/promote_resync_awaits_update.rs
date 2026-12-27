@@ -33,9 +33,12 @@ const SECOND_FINAL: &str = "v=0\r\no=second 5 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN
 const SECOND_SAME_MEDIA: &str = "v=0\r\no=second 5 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
 /// The second fork's own offer, made once his 200 is ACKed.
 const SECOND_MOVED: &str = "v=0\r\no=second 5 2 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 21002 RTP/AVP 8\r\n";
-/// A's answers to the UPDATE offer and to the resync, where she moves.
+/// A's later descriptions, her stream moved in each: her answers to the UPDATE
+/// offer and to the resync, then what she tells the second fork.
 const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
 const ALICE_THIRD: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
+const ALICE_FOURTH: &str = "v=0\r\no=alice 1 4 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10006 RTP/AVP 8\r\n";
+const ALICE_FIFTH: &str = "v=0\r\no=alice 1 5 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10008 RTP/AVP 8\r\n";
 
 const FIRST: &str = "fork-first";
 const SECOND: &str = "fork-second";
@@ -184,11 +187,12 @@ impl Resynced {
         his.expect(491).await;
     }
 
-    /// The second fork offers again in a `method` request, which A answers.
-    async fn the_fork_moves(&mut self, method: InDialogMethod) {
+    /// The second fork offers again in a `method` request, which A answers with
+    /// `answer`.
+    async fn the_fork_moves(&mut self, method: InDialogMethod, answer: &str) {
         let mut his = self.second.request(method, Some(SECOND_MOVED)).await;
         let mut at_alice = self.alice.receive(method.as_str()).await;
-        at_alice.respond(200, "OK").with_sdp(OFFER).await;
+        at_alice.respond(200, "OK").with_sdp(answer).await;
         his.expect(200).await;
         if method == InDialogMethod::Invite {
             let cseq = his.sent_invite().expect("his re-INVITE").cseq().seq();
@@ -199,10 +203,10 @@ impl Resynced {
         assert!(last.contains("m=audio 21002 "), "A's last offer is his latest: {last}");
     }
 
-    /// A re-INVITEs, and the second fork answers.
-    async fn she_reinvites(&mut self) {
+    /// A re-INVITEs with `offer`, and the second fork answers.
+    async fn she_reinvites(&mut self, offer: &str) {
         let dialog = self.dialog.as_mut().expect("she ACKed her 200");
-        let mut hers = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
+        let mut hers = dialog.request(InDialogMethod::Invite, Some(offer)).await;
         self.bob.receive("INVITE").await.respond(200, "OK").with_sdp(SECOND_MOVED).await;
         hers.expect(200).await;
         let cseq = hers.sent_invite().expect("her re-INVITE").cseq().seq();
@@ -211,14 +215,16 @@ impl Resynced {
     }
 
     /// The second fork offers in a `method` request while the resync waits, and
-    /// again once A answered it; she then re-INVITEs and hangs up. Her session
-    /// never moves: every answer of hers is the description she opened with.
+    /// again once A answered it; she then re-INVITEs and hangs up. The second
+    /// fork, who holds the description she opened with, receives neither of her
+    /// first two answers: the RFC audit holds what he does receive to one version
+    /// up at each change (RFC 3264 §8).
     async fn the_fork_offers_twice(mut self, method: InDialogMethod) {
         self.the_fork_is_refused(method).await;
-        self.she_answers(OFFER).await;
-        self.resync_answered_on("SIP/2.0 200 ", OFFER).await;
-        self.the_fork_moves(method).await;
-        self.she_reinvites().await;
+        self.she_answers(ALICE_SECOND).await;
+        self.resync_answered_on("SIP/2.0 200 ", ALICE_THIRD).await;
+        self.the_fork_moves(method, ALICE_FOURTH).await;
+        self.she_reinvites(ALICE_FIFTH).await;
         self.ends().await;
     }
 
@@ -228,9 +234,9 @@ impl Resynced {
     async fn the_same_media_fork_offers_twice(name: &str, method: InDialogMethod) {
         let mut t = Resynced::answered_by_the_second(name, true, SECOND_SAME_MEDIA).await;
         t.the_fork_is_refused(method).await;
-        t.she_answers(OFFER).await;
-        t.the_fork_moves(method).await;
-        t.she_reinvites().await;
+        t.she_answers(ALICE_SECOND).await;
+        t.the_fork_moves(method, ALICE_THIRD).await;
+        t.she_reinvites(ALICE_FOURTH).await;
         t.ends().await;
     }
 }
