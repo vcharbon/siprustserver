@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use pivot_schema::bundle::Failure;
+use pivot_schema::media::Continues;
 use rtp_rules::{check, Formats, Kind, Options, Tolerance};
 use rtp_trace::{MediaRecord, MediaTrace};
 use scenario_harness::ListenerQuality;
 
 use super::director::LegRun;
 use super::figures::{arrivals, numbered, Numbered};
+use super::plan::{LegPlan, Played};
 
 /// How far a timestamp may stand from the time before it is a leap, in ms:
 /// what a receiver's buffer does not absorb.
@@ -67,7 +69,8 @@ struct Original {
     /// Its place among those of its source.
     place: usize,
     at_ms: u64,
-    /// How often its source leapt in its own numbering up to it.
+    /// How often its source leapt in its own numbering up to it. An order its
+    /// party gave its packets is none, where no stream of that party's leaps.
     leaps: usize,
 }
 
@@ -86,6 +89,8 @@ impl Sent {
         (ptime_ms, past_ms): (u64, u64),
     ) -> Self {
         let bound: BTreeSet<SocketAddr> = runs.iter().flat_map(LegRun::bound_at).collect();
+        let leaping = runs.iter().filter(|run| scripts_a_leap(&run.plan));
+        let leaping: BTreeSet<SocketAddr> = leaping.flat_map(LegRun::bound_at).collect();
         let mut packets: BTreeMap<Numbered, Original> = BTreeMap::new();
         let mut last: BTreeMap<u32, (&MediaRecord, Original)> = BTreeMap::new();
         let sent = || trace.records().iter().filter(|record| bound.contains(&record.from));
@@ -95,7 +100,7 @@ impl Sent {
             let first = Original { place: 0, at_ms: record.at_ms, leaps: 0 };
             let original = last.get(&number.0).map_or(first, |(before, last)| {
                 let leapt = leaps_itself(before, record, formats, (ptime_ms, past_ms))
-                    && !out_of_order(before, record, &numbers);
+                    && (leaping.contains(&record.from) || !out_of_order(before, record, &numbers));
                 let (place, leaps) = (last.place + 1, last.leaps + usize::from(leapt));
                 Original { place, at_ms: record.at_ms, leaps }
             });
@@ -143,6 +148,12 @@ impl Sent {
             && one.leaps == other.leaps
             && sent_apart_ms.abs_diff(came_apart_ms) <= self.past_ms
     }
+}
+
+/// Whether a stream the party of `plan` plays leaps in the numbering it goes on in.
+fn scripts_a_leap(plan: &LegPlan) -> bool {
+    let continues = |played: &Played| played.stream.play.as_ref().and_then(|play| play.continues);
+    plan.plays.iter().filter_map(continues).any(|continues| continues != Continues::default())
 }
 
 /// Whether a party that sent `before`, then `now`, leapt in its numbering: its

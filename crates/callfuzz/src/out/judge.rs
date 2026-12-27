@@ -15,7 +15,7 @@ use super::verdict::{Run, Verdict};
 use super::writer::{Commands, Keep, Output};
 use crate::carried;
 use crate::draws::{read_draws, DRAWS};
-use crate::heard::{Cost, Line, AUDIO, MEDIA};
+use crate::heard::{Cost, Line, Outcome, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
 
 /// The run's outcome records, the name loadgen gives them under its
@@ -139,7 +139,8 @@ mod tests;
 /// What the changes of the calls of the run under `dir` cost the parties that
 /// heard them, a line per kind, then how long what was said was owed no one, how
 /// late the generator itself ran, and whether every change was told to keep the
-/// bound the run states, if it does; none where its calls carry no audio.
+/// bound the run states, if it does and measures any, with how many owed nothing;
+/// none where its calls carry no audio.
 pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
     if !dir.join(AUDIO).exists() {
         return Ok(Vec::new());
@@ -161,15 +162,21 @@ pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
         late(20),
         late(100)
     );
-    let within_ms = heard.iter().find_map(|call| call.within_ms);
+    let mut measured = heard.iter().filter(|call| !call.changes.is_empty());
+    let within_ms = measured.find_map(|call| call.within_ms);
+    let changes = heard.iter().flat_map(|call| &call.changes);
+    let nothing = changes.filter(|change| change.outcome == Outcome::OwedNothing).count();
     let bound = within_ms.map(|within_ms| {
         let untold: Vec<usize> = heard.iter().map(Line::untold).filter(|n| *n > 0).collect();
         let (changes, calls) = (untold.iter().sum::<usize>(), untold.len());
         match changes {
-            0 => format!("bound: every change measured against {within_ms} ms"),
+            0 => format!(
+                "bound: every change that owed audio measured against {within_ms} ms; {nothing} \
+                 owed nothing"
+            ),
             _ => format!(
                 "bound: not held to {within_ms} ms: {changes} changes in {calls} calls not \
-                 measured, the generator late"
+                 measured, the generator late; {nothing} owed nothing"
             ),
         }
     });

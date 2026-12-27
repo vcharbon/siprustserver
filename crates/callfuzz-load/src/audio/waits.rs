@@ -24,7 +24,7 @@ pub(super) struct Wait {
     /// Whether an arrival ended it, not the end of what was sent.
     pub(super) ended: bool,
     /// Whether it began then: not where an earlier packet was waited for
-    /// already, whose wait is the longer.
+    /// already, as long at least.
     pub(super) begins: bool,
 }
 
@@ -64,7 +64,7 @@ pub(super) fn waits(packets: &[Packet], open: &[(u64, u64)]) -> Vec<Option<Wait>
         };
         let goes_on = under_way.is_some_and(|(before, before_ms)| {
             let begun = before.is_none_or(|(by, came_ms)| packet.sent_ms < came_ms && by != nth);
-            begun && (before == end || ms < before_ms)
+            begun && (ms < before_ms || (before == end && ms == before_ms))
         });
         if !goes_on {
             under_way = Some((end, ms));
