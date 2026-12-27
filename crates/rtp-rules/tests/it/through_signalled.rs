@@ -323,6 +323,47 @@ fn a_gap_a_relay_leaves_withholding_toward_a_closed_direction_is_a_note() {
     assert_eq!(losses, [(addr(SIDE_A), addr(ALICE), 1)]);
 }
 
+/// Bob's packets either side of the hold leave him late, off the instants
+/// their timestamps state, the packets around each as late as it. The relay
+/// withholds what reaches it toward the closed direction and forwards the
+/// rest at once: the step its copies show across the hold is bob's.
+#[test]
+fn a_step_across_a_hold_between_copies_as_far_apart_as_sent_is_the_senders() {
+    let mut bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1160), (1700, 2000)]);
+    let first = bob.iter().position(|s| s.at_ms == 1700).unwrap();
+    bob[first..].iter_mut().for_each(|s| s.at_ms += 9);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1100..=1700).contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), held_and_resumed());
+    assert!(report.failing().all(|f| f.charged() == addr(BOB)), "{:#?}", report.findings());
+}
+
+/// The relay sends each packet after the resume on 9 ms after it took it,
+/// where it took 1 ms before the hold: the step off the time is its own.
+#[test]
+fn a_step_across_a_hold_a_relay_makes_fails_a_test() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1100), (1720, 2000)]);
+    let mut to_alice = relayed(&bob, SIDE_A, ALICE, |_| true);
+    let resumed = to_alice.iter_mut().filter(|s| s.at_ms > 1700);
+    resumed.for_each(|s| s.at_ms += 8);
+    let report = checked([bob, to_alice].concat(), held_and_resumed());
+    let steps = report.failing().filter(|f| f.kind == Kind::TimestampStep);
+    assert_eq!(steps.map(Finding::charged).collect::<Vec<_>>(), [addr(SIDE_A)]);
+}
+
+/// Bob's packet after the resume overtakes the one before it. The relay
+/// withheld his last ones of the hold: of the numbers its copies skip, some
+/// it withheld and one bob had not sent, so the gap is a note.
+#[test]
+fn a_gap_of_numbers_withheld_and_not_sent_yet_is_a_note() {
+    let mut bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1160), (1720, 2000)]);
+    let first = bob.iter().position(|s| s.at_ms == 1720).unwrap();
+    bob[first].at_ms += 25;
+    bob.sort_by_key(|s| s.at_ms);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1100..1700).contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), held_and_resumed());
+    assert!(!gates_on_the_gap_to_alice(&report), "{:#?}", report.findings());
+}
+
 /// [`checked`] within the real clock's tolerance, its grace 200 ms.
 fn checked_on_the_real_clock(sent: Vec<Sent>, signalling: Signalling) -> Report {
     let options = Options {
