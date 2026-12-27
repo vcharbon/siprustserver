@@ -40,6 +40,8 @@ pub struct Drawn {
     /// Whether the callee talks from its first description on, before the
     /// answer.
     pub(super) before_answer: Option<Announced>,
+    /// The party that asks the other to call elsewhere, and is refused.
+    pub(crate) refers: Option<usize>,
     /// The move of one party's audio, past all else.
     pub(crate) moves: Option<Move>,
     notes: Vec<Note>,
@@ -115,6 +117,8 @@ pub(super) enum When {
     BeforeAnswer,
     /// So many ms after the answer.
     After(u64),
+    /// Once the REFER of a party is refused.
+    Referred,
     /// Once the re-INVITE that moves a party is answered.
     Moved,
 }
@@ -125,8 +129,8 @@ pub struct Admits {
     /// The descriptions of both parties bind telephone events (RFC 3264
     /// §5.1).
     pub digits: bool,
-    /// A re-INVITE may be its last act before its BYE.
-    pub moves: bool,
+    /// A REFER, then a re-INVITE, may be its last acts before its BYE.
+    pub acts: bool,
 }
 
 /// A change of a party's talk.
@@ -222,10 +226,11 @@ impl Drawn {
             let (((talks, opening), hops), stranger) = said.next().expect("two parties");
             Said { opening, talks, hops, stranger }
         });
-        let moves = if admits.moves { draw.moves() } else { None };
+        let refers = if admits.acts { draw.refers() } else { None };
+        let moves = if admits.acts { draw.moves() } else { None };
         let Draw { mut notes, lasts_ms, .. } = draw;
         notes.sort_by_key(|note| (note.when, note.party));
-        Self { parties, before_answer, moves, notes, lasts_ms }
+        Self { parties, before_answer, refers, moves, notes, lasts_ms }
     }
 
     /// The party that moves its audio, by its role, and whether the port it
@@ -397,6 +402,13 @@ impl Draw<'_> {
             }
         }
         hops
+    }
+
+    fn refers(&mut self) -> Option<usize> {
+        let (mut rng, pct) = self.stream(Dim::Refer);
+        let party = rng.chance(pct).then(|| rng.below(2) as usize)?;
+        self.note(Dim::Refer, party, When::Referred, "refused".into());
+        Some(party)
     }
 
     fn moves(&mut self) -> Option<Move> {

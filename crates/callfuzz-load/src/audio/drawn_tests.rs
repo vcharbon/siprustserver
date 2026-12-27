@@ -7,7 +7,7 @@ use callfuzz::dims::{Draw as How, TABLE};
 use super::*;
 
 const SEEDS: std::ops::Range<u64> = 0..2_000;
-const ALL: Admits = Admits { digits: true, moves: true };
+const ALL: Admits = Admits { digits: true, acts: true };
 const NO_DIGITS: Admits = Admits { digits: false, ..ALL };
 
 /// Every rate at 0 but `dim`'s at 100.
@@ -145,6 +145,8 @@ fn every_kind_of_move_is_drawn() {
     for word in ["held first", "refused", "same source", "new source", "old port on"] {
         assert!(both(word), "{word}");
     }
-    let none = Admits { moves: false, ..ALL };
-    assert_eq!(Drawn::of(1, &config, none).to_string(), "audio plain");
+    let none = Admits { acts: false, ..ALL };
+    for dim in [Dim::Move, Dim::Refer] {
+        assert_eq!(Drawn::of(1, &only(dim), none).to_string(), "audio plain");
+    }
 }

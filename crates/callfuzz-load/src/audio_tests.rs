@@ -17,7 +17,7 @@ const SENDRECV: &str = "sendrecv";
 fn drawn(seed: u64, rates: &[(Dim, u64)]) -> Drawn {
     let none = dims::TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
     let config = rates.iter().fold(none, |config, (dim, pct)| config.with(*dim, *pct));
-    Drawn::of(seed, &config, Admits { digits: true, moves: true })
+    Drawn::of(seed, &config, Admits { digits: true, acts: true })
 }
 
 async fn bound(h: &Harness) -> Result<Audio, String> {

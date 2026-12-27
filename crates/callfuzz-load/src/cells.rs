@@ -5,17 +5,21 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
+use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Requester, Rng};
 use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk};
+use callshapes::plan::{Script, Stage};
 use callshapes::shapes::default_binder;
 use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
-use crate::audio::{binds_events, carried_by, Admits, Drawn};
+use crate::audio::{binds_events, carried_by, Admits, Drawn, CALLER};
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
+
+/// The REFER a party's peer refuses 405, as it does each one it takes.
+const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.com>" };
 
 /// The cells a run draws among: those of [`generator::compatible_cells`]
 /// whose every dimension the filter names holds a value it lists. The words
@@ -126,7 +130,7 @@ impl Cells {
         );
         let admits = Admits {
             digits: !changes_codecs && binds_events(seed, &self.config),
-            moves: matches!(cell.ending, Ending::CallerBye | Ending::CalleeBye),
+            acts: matches!(cell.ending, Ending::CallerBye | Ending::CalleeBye),
         };
         carried_by(&cell).then(|| Drawn::of(seed, &self.config, admits))
     }
@@ -145,8 +149,9 @@ impl ActorScenario for Cells {
     /// The next call: its cell's plan under every dimension of the
     /// draw. A plan whose parties may refuse a renegotiation says so. A
     /// party the environment gives a media address states it, and the BYE
-    /// waits until what was drawn on the call's audio came to pass. A move of
-    /// it is the last act before the BYE, where the environment says where to.
+    /// waits until what was drawn on the call's audio came to pass. A REFER,
+    /// then a move of it where the environment says where to, are its last acts
+    /// before the BYE.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
@@ -160,6 +165,11 @@ impl ActorScenario for Cells {
             let moves = audio.moves?;
             Some((moves, env.media_at(moves.roles()[1])?))
         });
+        let refers = audio.as_ref().filter(|_| env.media_at(CALLER).is_some());
+        let refers = refers.and_then(|audio| audio.refers);
+        if let Some(party) = refers {
+            plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
+        }
         if let Some((moves, to)) = moves {
             let after = lasts_ms.replace(moves.lasts_ms()).unwrap_or(0);
             plan.stages.push(moves.stage(to, Duration::from_millis(after)));
@@ -185,6 +195,8 @@ impl ActorScenario for Cells {
         if let Some(draw) = drawn.get_mut(&env.token) {
             let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
             draw.desc = format!("{cell} | {audio}{}", draw.desc);
+            let requester = |party: usize| [Requester::Caller, Requester::Callee][party];
+            draw.refusals.extend(refers.map(|party| (requester(party), "REFER", 405, None)));
             draw.refusals.extend(moves.and_then(|(moves, _)| moves.refusal()));
         }
         Ok(call)

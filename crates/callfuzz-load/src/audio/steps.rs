@@ -27,6 +27,9 @@ pub(super) const MOVED: &str = "moved";
 /// which it is sent again (RFC 3261 §14.1).
 pub(super) const KEPT: &str = "kept";
 
+/// Met once a REFER was refused; no stream starts there.
+pub(super) const REFERRED: &str = "referred";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Party {
     Caller,
@@ -141,6 +144,9 @@ impl Steps {
         if let Some(step) = moving.and_then(|moving| moving.datagram(party, sent, wire)) {
             return Read::Meets(step);
         }
+        if !sent && refuses_refer(wire) {
+            self.met.insert(REFERRED);
+        }
         let provisional = sniff::resp_status(wire).is_some_and(|status| status < 200);
         match first && party == Party::Callee && provisional && !self.answered {
             true => Read::Meets(ANNOUNCED),
@@ -153,6 +159,12 @@ impl Steps {
 fn accepts(wire: &[u8]) -> bool {
     sniff::resp_status(wire).is_some_and(|status| (200..300).contains(&status))
         && sniff::cseq_method_token(wire).as_deref() == Some("INVITE")
+}
+
+/// Whether `wire` refuses a REFER.
+fn refuses_refer(wire: &[u8]) -> bool {
+    sniff::resp_status(wire).is_some_and(|status| status >= 300)
+        && sniff::cseq_method_token(wire).as_deref() == Some("REFER")
 }
 
 /// The dialogs a party's initial INVITE opened: its Call-ID, its From tag,

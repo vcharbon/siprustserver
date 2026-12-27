@@ -45,7 +45,7 @@ use drawn::{Said, When};
 pub use moves::MOVED_ROLES;
 use moves::MOVED_TO;
 pub use section::{CALLEE, CALLER};
-use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED, KEPT, MOVED};
+use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED, KEPT, MOVED, REFERRED};
 
 /// How long before a call's end what a party sends may still cross it.
 const CROSSING_MS: u64 = 200;
@@ -72,6 +72,7 @@ pub struct Ended {
     document: PivotV3,
     judging: MediaJudging,
     talked: bool,
+    referred: bool,
 }
 
 /// What became of a call's audio.
@@ -148,10 +149,10 @@ impl Audio {
         let Self { director, drawn, mut document, judging, tap } = self;
         let runs = director.finish().await;
         let steps = tap.steps();
-        let talked = steps.answered();
+        let (talked, referred) = (steps.answered(), steps.met(REFERRED));
         owe_one_outcome(&mut document, &steps);
         drop(steps);
-        Ended { runs, drawn, document, judging, talked }
+        Ended { runs, drawn, document, judging, talked, referred }
     }
 
     /// [`stop`](Self::stop), and what the parties heard off `plane`.
@@ -164,7 +165,7 @@ impl Ended {
     /// What the call's parties heard, by the plane's media `trace` and what
     /// its SIP `negotiated`.
     pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
-        let Self { runs, drawn, document, judging, talked } = self;
+        let Self { runs, drawn, document, judging, talked, referred } = self;
         if !talked {
             return Heard::default();
         }
@@ -172,6 +173,7 @@ impl Ended {
             report::judge(MediaReplay::Shape, judging, trace, &runs, negotiated, &document);
         failures.retain(|failure| !cut_off(failure, &runs, &document));
         let held = drawn.held(talked_ms(&runs), |when| match when {
+            When::Referred => referred,
             When::Moved => started(MOVED, &runs, &document) || started(KEPT, &runs, &document),
             _ => started(ANNOUNCED, &runs, &document),
         });

@@ -61,6 +61,10 @@ pub enum Script {
     /// refuses the move, and no re-INVITE before it, with `refused`. Replaces
     /// the gate with `moved`, which a refused move meets too.
     Move { to: SocketAddr, after: Duration, held: bool, refused: Option<u16> },
+    /// The party asks its peer to call `refer_to` (RFC 3515), which the peer
+    /// refuses: the call goes on as it was. Replaces the gate with
+    /// `transfer-refused`.
+    ReferRefused { refer_to: &'static str },
     /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
     /// peer's own 2xx, echoing the probe's mark
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
@@ -189,6 +193,13 @@ impl ShapePlan {
                 let dwell = if held { env.reinvite_gap } else { after };
                 b.goals_mut(role).push(Goal::new(gate, step).after(dwell));
                 b.gate = renegs_reached("moved", role, b.add_renegs(role, 1));
+            }
+            Script::ReferRefused { refer_to } => {
+                let refer_to = refer_to.to_owned();
+                let step = GoalStep::Refer { refer_to, authorization: None, referred_by: None };
+                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
+                b.goals_mut(role).push(goal);
+                b.gate = finalled("transfer-refused", role, "REFER", 1);
             }
             Script::Ping => {
                 let n = b.add_ping(role);
