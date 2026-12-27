@@ -99,7 +99,8 @@ impl ActorScenario for Cells {
     }
 
     /// The next call: its cell's plan under every dimension of the
-    /// draw. A plan whose parties may refuse a renegotiation says so.
+    /// draw. A plan whose parties may refuse a renegotiation says so. A
+    /// party the environment gives a media address states it.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_at(self.placed.fetch_add(1, Ordering::Relaxed));
         let cell = self.cell_of(seed);
@@ -114,7 +115,13 @@ impl ActorScenario for Cells {
             callee_reliable: true,
             callee_roles: &["bob"],
         };
-        let call = FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        let mut call =
+            FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        for actor in &mut call.actors {
+            if let Some(at) = env.media_at(actor.role) {
+                actor.media = actor.media.with_address(at);
+            }
+        }
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
             draw.desc = format!("{cell} | {}", draw.desc);

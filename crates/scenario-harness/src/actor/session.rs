@@ -11,12 +11,14 @@
 //! ([`streams::fit`]). A party drawn to break its `o=` continuity does so once
 //! ([`OriginBreak`]).
 
+mod address;
 pub(crate) mod answer;
 mod codecs;
 pub(crate) mod origin;
 mod streams;
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 
 pub use codecs::{CodecChange, Codecs};
 pub use origin::OriginBreak;
@@ -139,6 +141,8 @@ pub(super) struct Sessions {
     codecs: Codecs,
     /// The break the party has yet to make.
     origin_break: Option<OriginBreak>,
+    /// Where it takes its media, `None` where its own description says.
+    address: Option<SocketAddr>,
 }
 
 impl Sessions {
@@ -154,9 +158,22 @@ impl Sessions {
         Self { origin_break, ..self }
     }
 
+    /// The same party taking its media at `address`, where it names one.
+    pub(super) fn at(self, address: Option<SocketAddr>) -> Self {
+        Self { address, ..self }
+    }
+
+    /// The party's own description `own` at its address, under its codecs.
+    fn own(&self, own: &str) -> String {
+        match self.address {
+            Some(at) => codecs::applied(&address::applied(own, at), self.codecs),
+            None => codecs::applied(own, self.codecs),
+        }
+    }
+
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
-        let own = self.with_video(&codecs::applied(own, self.codecs), self.video.offers);
+        let own = self.with_video(&self.own(own), self.video.offers);
         let (version, rest) = split_origin(&own);
         let version = version.unwrap_or(0);
         self.invite = Some(Sent { version, rest, answers: None, moved: None });
@@ -193,7 +210,7 @@ impl Sessions {
     fn offered(&mut self, dialog: DialogKey, own: &str, fresh: bool) -> String {
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
         let layout = previous.map(|p| streams::slots(&p.rest)).unwrap_or_default();
-        let own = &codecs::applied(own, self.codecs);
+        let own = &self.own(own);
         let own = match layout.is_empty() {
             true => self.with_video(own, self.video.offers),
             false => {
@@ -210,7 +227,7 @@ impl Sessions {
     /// Its first answer to `offer` there may carry a drawn break; a repeat
     /// never does.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
-        let own = &codecs::applied(own, self.codecs);
+        let own = &self.own(own);
         let own = self.stated(&self.with_video(own, self.wants_video()));
         let text = answer::answer(&own, offer).unwrap_or(own);
         let fresh = self.answered.insert((dialog.clone(), offer.to_vec()));

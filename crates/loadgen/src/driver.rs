@@ -378,6 +378,7 @@ pub(crate) async fn run_one(
         bob2: agent_for("bob2"),
         charlie: agent_for("charlie"),
         callees: callee_agents.iter().map(|(role, agent)| (*role, agent)).collect(),
+        media: Vec::new(),
         via: call.via,
         stamp: transport.correlation.stamp(&token),
         token,
