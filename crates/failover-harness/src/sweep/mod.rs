@@ -41,6 +41,7 @@ pub mod quiet;
 mod ratchet;
 pub mod report;
 mod service_deadline;
+mod stopping;
 mod taken;
 pub mod uncut;
 pub mod window;
@@ -162,6 +163,8 @@ pub struct Baseline {
     pub windows: window::Windows,
     /// Its silences.
     pub silences: Vec<quiet::Silence>,
+    /// When its last message was over, in ms from its placement.
+    pub over_ms: u64,
     /// What the parties observed and the CDRs the call left.
     pub observed: Observed,
 }
@@ -179,6 +182,7 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
         turns,
         windows: report.windows,
         silences: report.silences,
+        over_ms: report.over_ms,
         observed: report.observed,
     }
 }

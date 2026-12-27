@@ -49,6 +49,23 @@ impl ReplicatedB2buaSut {
             core.close_drained(bounds).await;
             core.abort();
         }
+        self.exited();
+    }
+
+    /// Begin the [`exit`](Self::exit) of a drained process beside the test; once it ended,
+    /// [`exited`](Self::exited) is owed.
+    pub fn begin_exit(&mut self, bounds: b2bua::drain::DrainBounds) -> tokio::task::JoinHandle<()> {
+        let core = self.core.take();
+        tokio::spawn(async move {
+            if let Some(mut core) = core {
+                core.close_drained(bounds).await;
+                core.abort();
+            }
+        })
+    }
+
+    /// The process that [began its exit](Self::begin_exit) is gone.
+    pub fn exited(&mut self) {
         self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));
         self.retire_incarnation("exit");
     }

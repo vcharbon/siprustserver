@@ -115,10 +115,12 @@ pub fn measure(m: &Measured<'_>) -> Tier {
 
 /// Whether a cell `incident` struck may stand in the Guaranteed tier: a kill
 /// of a node of a backed call, proxies that disagree on a live primary,
-/// which loses no worker and routes part of the call through its backup, or a
-/// lost connection between two live nodes.
+/// which loses no worker and routes part of the call through its backup, a
+/// lost connection between two live nodes, or a primary that stops on purpose.
 fn may_stand_guaranteed(incident: Incident) -> bool {
-    incident.kills() || matches!(incident, Incident::ProxiesDisagree | Incident::LinkReset)
+    incident.kills()
+        || incident.is_planned()
+        || matches!(incident, Incident::ProxiesDisagree | Incident::LinkReset)
 }
 
 /// Whether `node` is one `strike` kills: the primary of the call the test

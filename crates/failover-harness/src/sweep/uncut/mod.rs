@@ -20,6 +20,8 @@
 //!   time of an unannounced kill, seen from either side: the callee is
 //!   answered and released, the caller answered and hanging up at once or
 //!   keeping its 487, the call's one CDR saying so (`cancel_race`);
+//! - the ACK the survivor's copy holds, sent once more as it takes the call:
+//!   the one entry a primary that stops on purpose adds;
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!
@@ -52,6 +54,8 @@ use crate::keepalive_shift::Shift;
 /// Guaranteed: the backup serves after a killed primary, and a rebooted one
 /// takes the call back; a killed backup changes none, nor do proxies that
 /// disagree on a live primary, whose backup relays to it what it is routed.
+/// A primary that stops on purpose changes it with no message on its way, so
+/// it counts for none.
 pub fn serving_changes(incident: Incident) -> usize {
     match incident {
         Incident::PrimaryKilled
@@ -68,7 +72,9 @@ pub fn keepalive_shift(incident: Incident) -> Shift {
     match incident {
         Incident::PrimaryKilled
         | Incident::PrimaryKilledUnannounced
-        | Incident::PrimaryVanished => Shift::TakenOver,
+        | Incident::PrimaryVanished
+        | Incident::PrimaryStopped
+        | Incident::PrimaryStoppedAtOnce => Shift::TakenOver,
         Incident::PrimaryRebooted | Incident::PrimaryRestarted => Shift::Reclaimed,
         _ => Shift::Unmoved,
     }

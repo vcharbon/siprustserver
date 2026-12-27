@@ -12,6 +12,7 @@ use std::time::Duration;
 use sip_proxy::health::HealthProbeConfig;
 use tokio::time::Instant;
 
+use super::stopping::Stopping;
 use crate::cluster::Cluster;
 use crate::incident::Incident;
 use crate::roles::Placement;
@@ -70,6 +71,10 @@ pub(super) struct Aftermath {
     /// incarnation's, each applied or not by then. A later turn, or a later
     /// write that holds one of these by its version, is the new incarnation's.
     dead_turns: Option<Vec<Turn>>,
+    /// The exit of a primary that stops on purpose.
+    stopping: Option<Stopping>,
+    /// When the drain of such an exit ended.
+    drained_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -80,8 +85,9 @@ struct Rebooted {
 }
 
 impl Aftermath {
-    /// The steps `incident`, struck now, owes.
-    pub(super) fn of(incident: Incident) -> Self {
+    /// The steps `incident`, struck now on `cluster` whose primary is `primary`, owes; an
+    /// exit on purpose has begun.
+    pub(super) fn of(incident: Incident, cluster: &mut Cluster, primary: &str) -> Self {
         let now = Instant::now();
         let steps: Vec<(Duration, Step)> = match incident {
             Incident::SplitHealed => vec![(HEAL_AFTER, Step::Heal)],
@@ -102,13 +108,22 @@ impl Aftermath {
             | Incident::UnbackedKilled
             | Incident::ReplicationCut
             | Incident::ProxiesDisagree
-            | Incident::LinkReset => vec![],
+            | Incident::LinkReset
+            | Incident::PrimaryStopped
+            | Incident::PrimaryStoppedAtOnce => vec![],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),
             rebooted: None,
             dead_turns: None,
+            stopping: Stopping::begin(cluster, primary, incident),
+            drained_ms: None,
         }
+    }
+
+    /// When the drain of a primary that stops on purpose ended, in ms.
+    pub(super) fn drained_ms(&self) -> Option<u64> {
+        self.drained_ms
     }
 
     /// The call's turns as they stood when its primary restarted, once it
@@ -119,13 +134,14 @@ impl Aftermath {
 
     /// Whether a step is still owed.
     pub(super) fn pending(&self) -> bool {
-        !self.steps.is_empty() || self.rebooted.is_some()
+        !self.steps.is_empty() || self.rebooted.is_some() || self.stopping.is_some()
     }
 
     /// When the next step is due: a restarted primary is looked at every
     /// [`READY_POLL`].
     pub(super) fn next_at(&self) -> Instant {
-        let poll = self.rebooted.map(|r| r.poll_at);
+        let exit = self.stopping.as_ref().map(|s| s.poll_at);
+        let poll = self.rebooted.map(|r| r.poll_at).or(exit);
         let step = self.steps.front().map(|(at, _)| *at);
         match (poll, step) {
             (Some(p), Some(s)) => p.min(s),
@@ -138,6 +154,13 @@ impl Aftermath {
     /// [`READY_WITHIN`].
     pub(super) async fn act(&mut self, cluster: &mut Cluster, placement: &Placement) {
         let primary = placement.primary.as_str();
+        if let Some(stopping) = self.stopping.as_mut() {
+            let is_over = stopping.is_over(cluster, primary).await;
+            self.drained_ms = stopping.drained_ms;
+            if is_over {
+                self.stopping = None;
+            }
+        }
         while let Some(&(at, step)) = self.steps.front() {
             if at > Instant::now() {
                 break;

@@ -55,6 +55,12 @@ pub enum Incident {
     PrimaryVanished,
     /// The connection between the proxy and the primary is reset, both alive.
     LinkReset,
+    /// The primary stops on purpose (ADR-0031 case 1): it serves through its accept window,
+    /// drains, exits and leaves the slice.
+    PrimaryStopped,
+    /// A [`PrimaryStopped`](Self::PrimaryStopped) with no window to wait for: it exits as
+    /// soon as its backup holds its calls.
+    PrimaryStoppedAtOnce,
 }
 
 impl Incident {
@@ -90,6 +96,8 @@ impl Incident {
             Incident::PrimaryRestarted => "primary-restarted",
             Incident::PrimaryVanished => "primary-vanished",
             Incident::LinkReset => "link-reset",
+            Incident::PrimaryStopped => "primary-stopped",
+            Incident::PrimaryStoppedAtOnce => "primary-stopped-at-once",
         }
     }
 
@@ -122,6 +130,11 @@ impl Incident {
         )
     }
 
+    /// Whether the primary stops on purpose: a call its backup holds sees nothing of it (R5).
+    pub fn is_planned(self) -> bool {
+        matches!(self, Incident::PrimaryStopped | Incident::PrimaryStoppedAtOnce)
+    }
+
     /// Whether the incident kills the primary and nobody is told.
     pub fn is_unannounced(self) -> bool {
         matches!(
@@ -151,14 +164,16 @@ impl Incident {
         matches!(self, Incident::ReplicationCut | Incident::ReplicationCutHealed)
     }
 
-    /// Whether the incident loses no worker and leaves the caller's proxy
-    /// reading every worker alive. Without HA its calls would go on
+    /// Whether the incident loses no worker, or one that stops on purpose, and leaves the
+    /// caller's proxy reading every other alive. Without HA its calls would go on
     /// untouched, so R2 holds the parties of every cell it strikes, in every
     /// tier, to what they see uncut; a call it strikes before its caller
     /// heard anything is served as an accepted one, never held to failing
     /// fast (R6).
     pub fn loses_no_worker(self) -> bool {
-        self.spares_the_call() || matches!(self, Incident::ProxiesDisagree | Incident::LinkReset)
+        self.spares_the_call()
+            || self.is_planned()
+            || matches!(self, Incident::ProxiesDisagree | Incident::LinkReset)
     }
 
     /// Whether the incident splits the call's two owners, healed or not: its

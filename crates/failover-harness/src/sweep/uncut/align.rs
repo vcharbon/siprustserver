@@ -11,7 +11,8 @@ use crate::keepalive_shift::{count_difference, Shift};
 /// keepalives read under `shift`, `None` when it does not; and what
 /// exception 8 ([`super::lost_bye`]) admitted. Only a call that `lost` a
 /// worker may see a request sent again, an ACK delivered late or an
-/// unreliable provisional missing; only one that changed serving node
+/// unreliable provisional missing, but that a survivor repeats the ACK its
+/// copy holds, whatever moved the call to it; only one that changed serving node
 /// (`trying` above zero) a request crossing a BYE answered 481; and only
 /// one whose survivor may also lack its end (`end_lost`) the rest of
 /// exception 8.
@@ -22,7 +23,7 @@ pub(super) fn party_difference(
     shift: Shift,
 ) -> (Option<String>, Used) {
     let mut fold = PartyFold::new(uncut, cut, trying > 0, lost && end_lost);
-    let found = requests_difference(&uncut.requests, &cut.requests, lost, &mut fold)
+    let found = requests_difference(&uncut.requests, &cut.requests, (lost, shift), &mut fold)
         .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying, lost, &mut fold))
         .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives, shift));
     (found, fold.used)
@@ -32,15 +33,17 @@ pub(super) fn party_difference(
 /// expectation's optional request missing, a request `fold` admits, and,
 /// when the call `lost` a worker:
 /// - a request sent again, once, before its call's BYE unless it is that
-///   BYE: the request whose answer died with the worker;
+///   BYE: the request whose answer died with the worker. An ACK alone where
+///   the call moved to a survivor (`shift`) with no worker lost;
 /// - an ACK delivered later than in the uncut run, the answer of the 2xx's
 ///   retransmission.
 fn requests_difference<'a>(
     uncut: &[Token],
     cut: &'a [Token],
-    lost: bool,
+    (lost, shift): (bool, Shift),
     fold: &mut PartyFold<'a>,
 ) -> Option<String> {
+    let taken_over = shift == Shift::TakenOver;
     let (mut i, mut j) = (0, 0);
     let mut late_acks: Vec<&Token> = Vec::new();
     let mut again: HashSet<String> = HashSet::new();
@@ -54,7 +57,9 @@ fn requests_difference<'a>(
             j += 1;
         } else if u.is_some_and(|u| u.optional) {
             i += 1;
-        } else if let Some(c) = c.filter(|c| lost && sent_again(c, &cut[..j], &again)) {
+        } else if let Some(c) = c.filter(|c| {
+            (lost || (taken_over && c.is_request("ACK"))) && sent_again(c, &cut[..j], &again)
+        }) {
             again.insert(c.text());
             j += 1;
         } else if let Some(u) = u.filter(|u| lost && u.is_request("ACK")) {
