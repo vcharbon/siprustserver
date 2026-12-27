@@ -122,11 +122,18 @@ default, when the backup is slow (ADR-0055 §3, ADR-0070).
 
 #### A call over TCP or TLS
 
-The front proxy carries UDP only: a leg over TCP or TLS has no HA yet. The rule it will be held to
-is weaker than R1, since nobody repeats a message over a connection
-([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)). A call that had no message
-for one sync cap (100 ms) before the loss sees no loss, only a delay. A busier one has no promise on how
-it goes on or ends, but R3 and R4 hold. One leg over TCP or TLS puts the whole call under this rule.
+The front proxy holds the connection, so it stays open when a worker is lost. The rule is weaker than
+R1, since nobody repeats a message over a connection
+([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)). One leg over TCP or TLS puts
+the whole call under it.
+
+- A call that had no message for one sync cap (100 ms) before the loss sees no loss, only a delay: 0.6 s
+  at most for the next message of a party when the worker's process is lost, about 4 s when its machine
+  goes silent.
+- A busier call has no promise on how it goes on or ends, but R3 and R4 hold.
+
+This holds when one worker is lost, or its link to the proxy. A planned exit of a worker and the loss
+of a proxy are not covered yet: they can end these calls.
 
 ### R2. When protection fails, a call is never worse off than without HA
 

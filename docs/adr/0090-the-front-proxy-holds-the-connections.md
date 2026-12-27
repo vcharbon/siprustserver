@@ -43,7 +43,7 @@ the peer the worker names.
 
 Nobody sends it again. Where a datagram without a worker is dropped for its next copy (ADR-0050 §5),
 a request that came on a connection is refused: 503, or 481 for a CANCEL. So is one that no link
-carries to its worker. No in-dialog request draws a 481 here, which would end its dialog
+carries to a worker that holds its call (ADR-0089 §5). No in-dialog request draws a 481 here, which would end its dialog
 (§12.2.1.2). One the proxy cannot write as it would leave draws 500. An ACK is counted.
 
 Two silences stay: a supervision OPTIONS with no worker to serve (ADR-0069), on purpose, whose
@@ -72,9 +72,9 @@ link: that is opened again sooner. The UDP core places by health alone. The prox
 worker it probes, wherever its address moves.
 
 An end with no room stops reading its link, so nothing read is lost. The other end's room fills, and
-it refuses the next request at once. Past `write_within` it closes the link, and each message not
-wholly written comes back: the proxy refuses a request to its sender (§4), a worker ends the
-transaction as `unreachable`.
+it refuses the next request at once. Past `write_within` it closes the link. What a closed link did not carry
+goes to the call's other owner or is refused to its sender (ADR-0089 §5); at a worker it leaves by
+another link, else its transaction ends as `unreachable`.
 
 A worker answers by the link the request came on. What it sends first leaves by the link the outside
 address of the call was last heard on, so by the proxy that holds the address, else by the latest.
