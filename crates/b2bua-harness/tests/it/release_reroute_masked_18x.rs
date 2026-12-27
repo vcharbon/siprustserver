@@ -132,17 +132,16 @@ async fn an_offering_replacement_completes_under_fake_prack() {
     an_offering_replacement_completes("reroute-masked-fake-prack", strategy).await;
 }
 
-/// C answers the route's offer in a reliable 183, then sends a bare 200 (RFC
-/// 3262 §5): A is offered the session of the 183.
+/// C rings in a 183 stating its answer to the route's offer, which its 200
+/// repeats: A is offered that session.
 #[tokio::test(start_paused = true)]
-async fn a_replacements_reliable_answer_is_offered_under_fake_prack() {
+async fn a_replacements_answer_is_offered_under_fake_prack() {
     let substitute = BodyUpdate::Replace(sdp("route", 5, 40000));
     let strategy = RelayFirst18xStrategy::FakePrack;
-    let mut t = rerouting("reroute-masked-reliable-answer", strategy, substitute).await;
+    let mut t = rerouting("reroute-masked-substitute-answer", strategy, substitute).await;
     let carols = sdp("carol", 7, 30000);
-    t.dialled.respond(183, "Session Progress").reliable(1).with_sdp(&carols).await;
-    t.carol.receive("PRACK").await.respond(200, "OK").await;
-    t.dialled.respond(200, "OK").await;
+    t.dialled.respond(183, "Session Progress").with_sdp(&carols).await;
+    t.dialled.respond(200, "OK").with_sdp(&carols).await;
     let told = t.completes(&carols, &sdp("alice", 2, 10010)).await;
     assert!(told.is_empty(), "C answered the route's offer: its ACK is bare");
 }

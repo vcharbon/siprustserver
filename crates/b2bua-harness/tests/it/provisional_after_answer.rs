@@ -5,9 +5,8 @@
 //! A leg this stack originates later in the call — a consult target dialled
 //! by a service — rings inside a dialog the caller has confirmed: its 1xx is
 //! the callee's to send and this stack's to absorb. What the ringing leg is
-//! owed stays owed: its early dialog, a PRACK when the provisional is
-//! reliable (RFC 3262 §4 — this stack is that leg's UAC), the CDR event, and
-//! the CANCEL a later teardown sends a leg still ringing.
+//! owed stays owed: its early dialog, the CDR event, and the CANCEL a later
+//! teardown sends a leg still ringing.
 //!
 //! The ring comes after Timer L of the answer (64·T1, RFC 6026): inside it
 //! the transaction layer discards a late provisional itself, so only a later
@@ -169,19 +168,14 @@ async fn start(name: &str, builder: B2buaSutBuilder) -> Parties {
     Parties { h, alice, bob, carol, b2bua }
 }
 
-/// Alice ↔ bob answered (`bob_rings`: after a 180 alice is shown; `reliable`:
-/// alice offers `100rel`), then the consult deadline passes and carol is
-/// dialled. Returns alice's dialog and carol's INVITE.
+/// Alice ↔ bob answered (`bob_rings`: after a 180 alice is shown), then the
+/// consult deadline passes and carol is dialled. Returns alice's dialog and
+/// carol's INVITE.
 async fn answered_then_consult(
     p: &Parties,
     bob_rings: bool,
-    reliable: bool,
 ) -> (scenario_harness::agent::Dialog, scenario_harness::agent::ServerTxn) {
-    let mut invite = p.alice.invite(&p.bob).with_sdp(OFFER).through(p.b2bua.addr);
-    if reliable {
-        invite = invite.with_header("Supported", "100rel");
-    }
-    let mut call = invite.send().await;
+    let mut call = p.alice.invite(&p.bob).with_sdp(OFFER).through(p.b2bua.addr).send().await;
     let mut uas = p.bob.receive("INVITE").await;
     if bob_rings {
         uas.respond(180, "Ringing").await;
@@ -252,40 +246,13 @@ fn assert_caller_heard_no_ring(p: &Parties) {
 #[tokio::test(start_paused = true)]
 async fn a_ringing_consult_leg_reaches_the_answered_caller_as_nothing() {
     let p = start("provisional-after-answer", transparent()).await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, false, false).await;
+    let (dialog, mut carol_uas) = answered_then_consult(&p, false).await;
 
     carol_uas.respond(180, "Ringing").await;
 
     let cdrs = hangup_while_ringing(&p, dialog, carol_uas).await;
     assert_caller_heard_no_ring(&p);
     assert_provisional_recorded(&cdrs, 180);
-    let _ = p.h.finish().await;
-}
-
-/// Transparent relay, reliable provisional: the consult target's reliable
-/// 183 is acknowledged by this stack (RFC 3262 §4 — the target's UAC, and
-/// the caller never sees the provisional a PRACK would name), and the caller
-/// hears nothing.
-#[tokio::test(start_paused = true)]
-async fn a_reliable_consult_provisional_is_acknowledged_by_the_stack() {
-    let p = start("provisional-after-answer-reliable", transparent()).await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, false, true).await;
-    assert!(
-        carol_uas
-            .request()
-            .token_set::<Supported>()
-            .expect("a Supported")
-            .expect("readable Supported")
-            .contains("100rel"),
-        "the consult INVITE offers 100rel (the caller's advertisement relayed)",
-    );
-
-    carol_uas.respond(183, "Session Progress").reliable(1).with_sdp(CONSULT_ANSWER).await;
-    p.carol.receive("PRACK").await.respond(200, "OK").await;
-
-    let cdrs = hangup_while_ringing(&p, dialog, carol_uas).await;
-    assert_caller_heard_no_ring(&p);
-    assert_provisional_recorded(&cdrs, 183);
     let _ = p.h.finish().await;
 }
 
@@ -297,7 +264,7 @@ async fn a_reliable_consult_provisional_is_acknowledged_by_the_stack() {
 #[tokio::test(start_paused = true)]
 async fn the_mask_shows_no_first_180_to_an_answered_caller() {
     let p = start("provisional-after-answer-masked", masked(RelayFirst18xStrategy::DropSdp)).await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, false, false).await;
+    let (dialog, mut carol_uas) = answered_then_consult(&p, false).await;
 
     carol_uas.respond(180, "Ringing").await;
 
@@ -315,7 +282,7 @@ async fn the_mask_shows_no_first_180_to_an_answered_caller() {
 async fn the_fake_prack_mask_offers_a_consult_no_reliability_and_shows_nothing() {
     let p = start("provisional-after-answer-fake-prack", masked(RelayFirst18xStrategy::FakePrack))
         .await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, false, false).await;
+    let (dialog, mut carol_uas) = answered_then_consult(&p, false).await;
     assert!(
         !carol_uas
             .request()
@@ -339,7 +306,7 @@ async fn the_fake_prack_mask_offers_a_consult_no_reliability_and_shows_nothing()
 async fn the_mask_relays_no_later_18x_to_an_answered_caller() {
     let p = start("provisional-after-answer-masked-later", masked(RelayFirst18xStrategy::DropSdp))
         .await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, true, false).await;
+    let (dialog, mut carol_uas) = answered_then_consult(&p, true).await;
 
     carol_uas.respond(180, "Ringing").await;
 
@@ -352,21 +319,18 @@ async fn the_mask_relays_no_later_18x_to_an_answered_caller() {
 // ── the 183-with-early-media promotion ───────────────────────────────────────
 
 /// `promote-pem-to-200`: bob answered without a 183, so nothing was promoted;
-/// the consult target's reliable 183 with early media would be the promotion's
-/// first — an answered caller takes no second answer, so the 183 is absorbed
-/// and PRACKed by this stack.
+/// the consult target's 183 with early media would be the promotion's first —
+/// an answered caller takes no second answer, so the 183 is absorbed.
 #[tokio::test(start_paused = true)]
 async fn no_promotion_answers_an_answered_caller() {
     let p = start("provisional-after-answer-promote", promoting()).await;
-    let (dialog, mut carol_uas) = answered_then_consult(&p, false, true).await;
+    let (dialog, mut carol_uas) = answered_then_consult(&p, false).await;
 
     carol_uas
         .respond(183, "Session Progress")
-        .reliable(1)
         .with_header("P-Early-Media", "sendrecv")
         .with_sdp(CONSULT_ANSWER)
         .await;
-    p.carol.receive("PRACK").await.respond(200, "OK").await;
 
     let cdrs = hangup_while_ringing(&p, dialog, carol_uas).await;
     assert_caller_heard_no_ring(&p);

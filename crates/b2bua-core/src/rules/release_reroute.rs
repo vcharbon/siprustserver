@@ -18,9 +18,10 @@
 //!     **BYE the b-leg she is bridged to**. The new leg's 2xx makes the offer,
 //!     and its ACK waits for A's 2xx and carries her answer (RFC 3725 §4.1,
 //!     flow I), at most 60·T1 (`held_ack::HELD_ACK_BOUND_MS`); a 2xx answering
-//!     a substitute offer is ACKed at once. Either description may have come
-//!     in a reliable provisional, its 2xx carrying none
-//!     (`drawn_description`). While an INVITE is in progress on A's dialog
+//!     a substitute offer is ACKed at once. The new leg is offered no `100rel`
+//!     (`capabilities::withheld_option_tags`), so its description comes in its
+//!     2xx; A's answer may have come in a reliable provisional, her 2xx
+//!     carrying none (`held_ack`). While an INVITE is in progress on A's dialog
 //!     or an UPDATE offer unanswered there, that re-INVITE waits in the slice
 //!     and leaves as the last of them ends (ADR-0064 §3). The whole treatment
 //!     is bounded by one overall guard timer (`release_reroute_guard_sec`),

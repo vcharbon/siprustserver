@@ -25,10 +25,11 @@
 //! provisionals that offer solicits ([`offered_option_tags`]). It withholds
 //! `100rel`, whoever stated it, where a reliable provisional would find no
 //! party to acknowledge it: from every leg it originates under a strategy that
-//! acknowledges none ([`withheld_by_strategy_in`]), and from an INVITE that
-//! makes no offer, dialled or relayed in dialog toward either face, whose
-//! author offered no `100rel` ([`solicits_no_reliable_provisional`]) or, where
-//! it is dialled, made an offer the INVITE drops ([`withheld_option_tags`]). The
+//! acknowledges none ([`withheld_by_strategy_in`]), from every leg dialled once
+//! the originator holds her final ([`withheld_option_tags`]), and from an
+//! INVITE that makes no offer, dialled or relayed in dialog toward either face,
+//! whose author offered no `100rel` ([`solicits_no_reliable_provisional`]) or,
+//! where it is dialled, made an offer the INVITE drops. The
 //! node's own set (`B2buaConfig::node_capabilities`) is stated on every 200 it
 //! answers to an OPTIONS, since that 200 describes this UA (RFC 3261 §11.2); on a relayed
 //! one where `B2buaConfig::relayed_options_advertisement` names it, else that
@@ -336,13 +337,14 @@ pub fn solicits_no_reliable_provisional(authored: &SipRequest, offers_sdp: bool)
 /// call-scoped declaration (`features.withhold_option_tags`), the armed
 /// strategy's own ([`withheld_by_strategy_in`]), toward a media leg `100rel` —
 /// a media leg's provisionals are shown to no one, so none is invited reliably
-/// (RFC 3262 §3) — and toward any leg `100rel` where the INVITE makes no offer
-/// (`offers_sdp` false) and no PRACK of the originator would answer one: she
-/// offered no `100rel` ([`solicits_no_reliable_provisional`]), she holds this
-/// stack's final (a release reroute's replacement leg, a transfer target's
-/// first INVITE), or her own INVITE made the offer this one drops, which her
-/// PRACK takes as answered; a `100rel` she requires is not withheld for that
-/// last reason. One set: what `build_b_leg` narrows the assembled
+/// (RFC 3262 §3) — and toward any leg `100rel` once she holds this stack's
+/// final (a transfer target, a release reroute's replacement), her transaction
+/// over and no provisional shown to her, a `100rel` she requires included; or
+/// where the INVITE makes no offer (`offers_sdp` false) and no PRACK of hers
+/// would answer one: she offered no `100rel`
+/// ([`solicits_no_reliable_provisional`]), or her own INVITE made the offer
+/// this one drops, which her PRACK takes as answered, unless she requires
+/// `100rel`. One set: what `build_b_leg` narrows the assembled
 /// `Supported`/`Require` lines by.
 pub fn withheld_option_tags(
     call: &Call,
@@ -353,10 +355,10 @@ pub fn withheld_option_tags(
     let mut withheld = withheld_option_tags_in(call.features.as_deref(), kind, offers_sdp);
     let answered = call.a_leg.invite_final_sent().is_some();
     let drops_her_offer = !offers_sdp && crate::rules::relay::carries_sdp(originator_invite);
-    let unanswerable = (!offers_sdp && answered)
+    let unacknowledged = answered
         || (drops_her_offer && !crate::rules::relay::requires_100rel(originator_invite))
         || solicits_no_reliable_provisional(originator_invite, offers_sdp);
-    if unanswerable && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
+    if unacknowledged && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
         withheld.push("100rel".to_string());
     }
     withheld

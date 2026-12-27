@@ -160,18 +160,3 @@ async fn the_waiting_realign_refuses_the_replacements_update_offer() {
     t.carol_is_refused(&mut carol_dialog).await;
     t.completes(carol_dialog).await;
 }
-
-/// C answers the route's offer in a reliable 183, so it may offer in an UPDATE
-/// while it rings (RFC 3311 §5.1). No re-INVITE waits yet: B's offer, relayed to
-/// A and unanswered, draws C's the same 491.
-#[tokio::test(start_paused = true)]
-async fn the_displaced_callees_open_offer_refuses_the_ringing_replacements() {
-    let mut t = Rerouted::new("reroute-open-offer-refuses-ringing-update").await;
-    t.dialled.respond(183, "Session Progress").with_sdp(CAROL_ANSWER).reliable(1).await;
-    t.carol.receive("PRACK").await.respond(200, "OK").await;
-    let mut carol_dialog = t.dialled.dialog();
-    t.carol_is_refused(&mut carol_dialog).await;
-    t.dialled.respond(200, "OK").await;
-    t.carol.receive("ACK").await;
-    t.completes(carol_dialog).await;
-}
