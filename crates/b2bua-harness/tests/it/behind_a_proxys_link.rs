@@ -12,7 +12,8 @@ use std::time::Duration;
 use b2bua::config::Home;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua::TurnProbes;
+use b2bua_harness::{send_backlog, settle_until, B2buaSut, BurstAnswers, Pace, RouterPace};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Harness, WaiverScope};
 use sip_clock::testkit::advance_settled;
@@ -84,6 +85,11 @@ struct Scene {
 impl Scene {
     /// Every call goes to the callee, over TLS.
     async fn new(name: &str) -> Self {
+        Self::paced(name, RouterPace::new()).await
+    }
+
+    /// [`new`](Self::new), each turn of the worker's router taking the time `pace` says.
+    async fn paced(name: &str, pace: Arc<RouterPace>) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let h = Harness::over_connections_at(name, net.clone(), &[]);
         h.name_connection("proxy", at(PROXY));
@@ -108,7 +114,7 @@ impl Scene {
         };
         let decision = Arc::new(ScriptedDecisionEngine::builder().fallback(route).build());
         let mut sut = B2buaSut::builder(decision).behind_proxy("192.0.2.20", 5060);
-        sut = sut.first_home("udp");
+        sut = sut.first_home("udp").turn_probe(TurnProbes::new(pace));
         for (outside, end) in outsides.iter().zip(ends) {
             let home = Home {
                 name: outside.transport.in_via().to_ascii_lowercase(),
@@ -375,4 +381,32 @@ async fn over_tcp_a_setup_is_cancelled_by_whoever_names_it() {
     s.says(CALLEE, &answer(&dialled.text, "487 Request Terminated", "")).await;
     s.sends_to(CALLEE, "ACK ").await;
     s.finish().await;
+}
+
+/// No brake covers a link. While the worker's event queue is past its gate a new call of a
+/// customer is refused on arrival, ahead of all that waits, and a call that lives goes on.
+#[tokio::test(start_paused = true)]
+async fn a_worker_too_busy_refuses_the_new_calls_of_its_link_alone() {
+    const BACKLOG: usize = 300;
+    let pace = RouterPace::new();
+    let scene = Scene::paced("behind-link-too-busy", pace.clone()).await;
+    let answers = BurstAnswers::default();
+    let carol = scene.h.agent_with_pre_ingress("carol", "192.0.2.30:5060", answers.hook()).await;
+    let (_, ok) = scene.established().await;
+
+    pace.set("w0", Pace::PerTurn(Duration::from_millis(10)));
+    send_backlog(&carol, at(NODE), BACKLOG, "backlog").await;
+    advance_settled(Duration::from_secs(1)).await;
+    let waiting = BACKLOG as u64 - answers.of(405);
+    assert!(waiting > BACKLOG as u64 / 2, "a backlog waits");
+    scene.says(ALICE, &invite("late")).await;
+    let refused = scene.sends_to(ALICE, "SIP/2.0 503 ").await;
+    assert!(!refused.contains("Retry-After"), "{refused}");
+    assert!(answers.of(405) < BACKLOG as u64, "ahead of the backlog");
+    let (to, uri) = (header(&refused, "To"), format!("sip:bob@{TLS}"));
+    scene.says(ALICE, &request("ACK", (&uri, &to), 1, ("late", "1"))).await;
+
+    pace.set("w0", Pace::Free);
+    scene.hangs_up((ALICE, 2), &ok).await;
+    scene.finish().await;
 }

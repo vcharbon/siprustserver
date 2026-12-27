@@ -32,4 +32,6 @@ pub mod schedstat;
 mod slot;
 mod watchdog;
 
-pub use watchdog::{CallOf, Stuck, Watchdog, DEFAULT_EXIT_AFTER, EXIT_CODE, READ_PERIOD};
+pub use watchdog::{
+    unwatched_thread, CallOf, Stuck, Watchdog, DEFAULT_EXIT_AFTER, EXIT_CODE, READ_PERIOD,
+};

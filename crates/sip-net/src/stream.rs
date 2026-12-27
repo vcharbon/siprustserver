@@ -24,6 +24,7 @@ mod idle;
 mod inbound;
 mod keeping;
 mod limits;
+pub mod open_files;
 mod outbox;
 mod rate;
 mod secure;

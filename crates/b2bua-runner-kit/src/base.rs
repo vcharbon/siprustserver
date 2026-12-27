@@ -8,6 +8,7 @@ use b2bua::config::B2buaConfig;
 use b2bua::metrics::{B2buaMetrics, UdpTransportMetrics};
 use sip_clock::Clock;
 use sip_message::Transport;
+use sip_net::link::WorkerLinks;
 use sip_net::listeners::Listener;
 use sip_net::UdpEndpoint;
 
@@ -28,8 +29,12 @@ pub struct RunnerBase {
     /// The first home's actually-bound local address.
     pub local: SocketAddr,
     /// The node's homes beyond the first, bound in the order
-    /// [`RunnerEnv::further_homes`] states them; none on a node of one home.
+    /// [`RunnerEnv::further_homes`] states them, or those of
+    /// [`RunnerEnv::outside_homes`]; none on a node of one home.
     pub further_homes: Vec<BoundHome>,
+    /// The links of the front proxies that hold connections, which carry every outside
+    /// home; `None` where none does.
+    pub links: Option<WorkerLinks>,
     /// The validated worker config (advertise coercion applied).
     pub config: B2buaConfig,
     /// This worker's identity, one boot of its ordinal (ADR-0055 §6);

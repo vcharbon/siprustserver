@@ -1543,6 +1543,7 @@ dependencies = [
  "libc",
  "lock-poison",
  "metric-catalogue",
+ "rustix",
  "sip-clock",
  "sip-message",
  "socket2",

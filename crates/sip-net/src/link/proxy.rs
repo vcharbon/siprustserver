@@ -12,9 +12,10 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use super::end::{bump, End, Inlet, LinkCounters, LinkLimits};
+use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
+use super::limits::LinkLimits;
 use super::line::Line;
 use crate::net::UdpEndpoint;
 use crate::stream::{canonical, ByteStream, ByteStreams, CloseReason};

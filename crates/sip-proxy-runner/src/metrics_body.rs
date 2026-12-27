@@ -1,13 +1,16 @@
 //! The proxy's `/metrics` body and its catalogue: the data path, the
-//! proxy-self gate, the branch memo, the process-wide observability
-//! counters, then the allocator's exposition.
+//! proxy-self gate, the branch memo, the connections of its peers and its links, the
+//! process-wide observability counters, then the allocator's exposition.
 
 use metric_catalogue::Catalogue;
+use sip_net::{link, listeners, traffic};
 use sip_proxy::cancel_lru::CancelBranchLru;
 use sip_proxy::observability::catalogue::{BRANCH_MEMO, PROXY, SELF_GATE};
 use sip_proxy::observability::metrics::self_gate_text;
 use sip_proxy::self_gate::ProxySelfGateMetrics;
 use sip_proxy::ProxyMetrics;
+
+use crate::outside::Shown;
 
 /// Every family of [`body`] with the allocator's exposition, in order.
 pub const CATALOGUE: Catalogue = Catalogue {
@@ -16,6 +19,9 @@ pub const CATALOGUE: Catalogue = Catalogue {
         PROXY,
         SELF_GATE,
         BRANCH_MEMO,
+        traffic::FAMILIES,
+        listeners::FAMILIES,
+        link::families::FAMILIES,
         sip_proxy::supervise::FAMILIES,
         metric_values::poison::FAMILIES,
         sip_net::poison::FAMILIES,
@@ -26,17 +32,19 @@ pub const CATALOGUE: Catalogue = Catalogue {
 };
 
 /// The `/metrics` body, in [`CATALOGUE`] order. `gate` is `None` for the
-/// always-admit gate, `memo` is read at this scrape, and `allocator` renders
+/// always-admit gate, `memo` and `outside` are read at this scrape, and `allocator` renders
 /// the allocator's exposition, which comes last.
 pub fn body(
     metrics: &ProxyMetrics,
     gate: Option<&ProxySelfGateMetrics>,
     memo: &CancelBranchLru,
+    outside: &Shown,
     allocator: &dyn Fn() -> String,
 ) -> String {
     let mut t = metrics.prometheus_text();
     t.push_str(&self_gate_text(gate));
     t.push_str(&memo.prometheus_text());
+    t.push_str(&outside.prometheus_text());
     t.push_str(&sip_proxy::supervise::prometheus_text());
     t.push_str(&metric_values::poison::prometheus_text());
     t.push_str(&sip_net::poison::prometheus_text());
@@ -69,7 +77,8 @@ mod tests {
         };
         for gate in [Some(&gate), None] {
             let memo = CancelBranchLru::new();
-            let text = body(&metrics, gate, &memo, &jemalloc_stats::prometheus_text);
+            let text =
+                body(&metrics, gate, &memo, &Shown::default(), &jemalloc_stats::prometheus_text);
             if let Err(mismatches) = CATALOGUE.check(&text) {
                 panic!("{mismatches:#?}\n{text}");
             }

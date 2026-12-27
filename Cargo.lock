@@ -592,7 +592,6 @@ dependencies = [
  "probe-http",
  "repl-net",
  "repl-net-testkit",
- "rustix",
  "rustls",
  "serde_json",
  "sip-clock",
@@ -4856,6 +4855,7 @@ dependencies = [
  "libc",
  "lock-poison",
  "metric-catalogue",
+ "rustix",
  "sip-clock",
  "sip-message",
  "sip-pcap",
@@ -4943,6 +4943,9 @@ dependencies = [
 name = "sip-proxy-runner"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "b2bua",
+ "b2bua-runner-kit",
  "bytes",
  "futures",
  "http",
@@ -4964,6 +4967,8 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-proxy",
+ "sip-tls",
+ "sip-tls-testkit",
  "sip-txn",
  "socket2",
  "task-restart",

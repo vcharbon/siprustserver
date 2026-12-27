@@ -6,11 +6,14 @@
 mod end;
 mod endpoint;
 mod facts;
+pub mod families;
+mod limits;
 mod line;
 mod proxy;
 mod worker;
 
-pub use end::{LinkCounters, LinkLimits};
+pub use end::LinkCounters;
 pub use facts::{CameOn, GoesTo, Outside};
+pub use limits::LinkLimits;
 pub use proxy::{ProxyLinks, ProxyLinksOpts};
 pub use worker::{MayBeProxy, WorkerLinks, WorkerLinksOpts};

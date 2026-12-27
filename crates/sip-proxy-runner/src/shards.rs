@@ -60,9 +60,14 @@ pub struct SharedRouting {
 
 impl SharedRouting {
     pub fn shard(&self, shard: usize) -> ProxyCoreBuilder {
+        self.core(shard, self.strategy.clone())
+    }
+
+    /// The core `shard`, its calls placed by `strategy`.
+    pub fn core(&self, shard: usize, strategy: Arc<dyn RoutingStrategy>) -> ProxyCoreBuilder {
         let builder = ProxyCoreBuilder::new(
             self.advertised.clone(),
-            self.strategy.clone(),
+            strategy,
             self.registry.clone(),
             self.id_gen.clone(),
             self.parser.clone(),

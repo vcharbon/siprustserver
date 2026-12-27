@@ -145,3 +145,22 @@ async fn an_in_dialog_request_stays_on_its_rate_capped_owner() {
     assert_eq!(id_at(&f.select("call-dlg@h", Some("bobtag")).unwrap()), winner);
     assert_eq!(f.metrics.lb_rate_cap_spilled_total(), 0);
 }
+
+/// The cores of a proxy that places calls on linked workers alone, and those that do not,
+/// spend one budget per worker.
+#[tokio::test(start_paused = true)]
+async fn the_strategies_of_one_proxy_share_the_budget_of_a_worker() {
+    let f = fixture(1);
+    let over_links = f.strategy.clone().placing_on(Arc::new(|_| true));
+    let place = |strategy: &LoadBalancerStrategy, call: String| {
+        strategy.select_for_new_dialog(&invite(&call, None), SelectOpts::default()).is_ok()
+    };
+    let admitted = |strategies: [&LoadBalancerStrategy; 2]| {
+        let next = strategies.into_iter().cycle().zip(0..10_000);
+        next.take_while(|(strategy, n)| place(strategy, format!("both-{n}@h"))).count()
+    };
+    let by_both = admitted([&f.strategy, &over_links]);
+    assert!((1..10_000).contains(&by_both), "{by_both}");
+    let alone = fixture(1);
+    assert_eq!(by_both, admitted([&alone.strategy, &alone.strategy]), "no more than one spends");
+}

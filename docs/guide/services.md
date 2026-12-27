@@ -363,7 +363,8 @@ the address that each home shows: it cannot bind a private address and show a pu
 worker checks all the homes before it binds a socket, and refuses to start, with a line that
 gives the cause, when:
 
-- a home is set and the worker is behind the front proxy;
+- a further home is set and the worker is behind the front proxy, or an outside home is set and it
+  is not;
 - two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
 - a bound in `limits` is 0;
 - the homes on TCP and TLS may hold more connections than the process may open files;
@@ -380,6 +381,17 @@ sum of each counter over its homes. They add no label. The brake of each socket 
 on the depth of its own queue. A backlog whose wait trips the event-queue gate sheds new calls on
 every home. The shared refusal memo answers only the copies of an INVITE that was already
 refused.
+
+Behind a front proxy that holds TCP and TLS connections, set `first_home` and `outside_homes`, not
+`further_homes`: one `OutsideHome` for each TCP or TLS address of the proxy, with a name, that
+address and its transport. If the proxy advertises a host name there, set it as `contact_host`.
+Then call `bind_with` with `Connections::default().linked(Links::from(may_be_proxy))`. The worker
+listens on TCP at `B2BUA_ADVERTISE` for the links of the proxies. `may_be_proxy` tells which
+addresses are proxies: the worker believes what a link says about a peer, so accept the node
+addresses of the proxies and no others, and write the same rule in your network policy. Certificates
+and message limits are set on the proxy, not here. The worker refuses to start when it has
+outside homes and no links, or links and no outside homes. See
+[proxy-integration.md](proxy-integration.md#peers-on-tcp-and-tls).
 
 To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
 `spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With

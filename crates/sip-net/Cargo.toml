@@ -37,6 +37,8 @@ async-trait = { workspace = true }
 thiserror = { workspace = true }
 socket2 = { workspace = true }
 libc = { workspace = true }
+# The process's limit of open files, read and raised.
+rustix = { version = "1", features = ["process"] }
 sip-clock = { path = "../sip-clock" }
 # The packet queue's lock, recovered and counted when a panic poisons it.
 lock-poison = { path = "../lock-poison" }

@@ -125,6 +125,8 @@ fn placeable<'w>(workers: impl Iterator<Item = &'w WorkerEntry> + Clone) -> Vec<
     }
 }
 
+/// A clone places calls over the same state.
+#[derive(Clone)]
 pub struct LoadBalancerStrategy {
     registry: Arc<dyn WorkerRegistry>,
     hmac: Arc<dyn HmacKeyProvider>,

@@ -278,6 +278,32 @@ async fn a_worker_with_no_link_takes_no_call_until_it_has_one() {
     ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
 }
 
+/// With no link open a caller over a connection is refused, and one over UDP is served by
+/// either worker as if the proxy held no connection.
+#[tokio::test(start_paused = true)]
+async fn no_link_and_the_calls_over_udp_are_as_before() {
+    let name = "call-over-udp-every-link-down";
+    let cluster = Cluster::start_over(Transport::Tcp, name, &to(BOB, "udp"), &[ALICE]).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let carol = cluster.fh.agent("carol", "127.0.0.1:5071").await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    for (_, worker) in WORKERS {
+        cluster.fh.is_lost_to(at(worker), at(PROXY));
+    }
+    cluster.fh.advance(Duration::from_millis(100)).await;
+    let mut refused = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    refused.expect(503).await;
+    let mut answering = Vec::new();
+    for _ in 0..12 {
+        answering.push(answered_at(PROXY, &cluster, &carol, &bob).await);
+    }
+    for (worker, _) in WORKERS {
+        assert!(answering.iter().any(|by| by == worker), "{worker}: {answering:?}");
+    }
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    ends_clean(cluster, name, &call_ref, &[&alice, &carol, &bob]).await;
+}
+
 /// A worker lost and replaced at a new address is linked to there, and takes calls.
 #[tokio::test(start_paused = true)]
 async fn a_worker_back_at_a_new_address_is_linked_and_takes_calls() {
@@ -310,7 +336,12 @@ async fn a_worker_back_at_a_new_address_is_linked_and_takes_calls() {
 
 /// The worker that takes a call of alice to bob, answered and ended.
 async fn answered_by(cluster: &Cluster, alice: &Agent, bob: &Agent) -> String {
-    let mut call = alice.invite(bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    answered_at(OUTSIDE, cluster, alice, bob).await
+}
+
+/// [`answered_by`], called at the proxy's address `front`.
+async fn answered_at(front: &str, cluster: &Cluster, alice: &Agent, bob: &Agent) -> String {
+    let mut call = alice.invite(bob).with_sdp(OFFER).through(at(front)).send().await;
     let mut uas = bob.receive("INVITE").await;
     let (primary, _) = failover_harness::worker_ordinals(uas.request());
     uas.respond(200, "OK").with_sdp(ANSWER).await;

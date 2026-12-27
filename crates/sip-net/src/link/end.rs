@@ -1,62 +1,20 @@
-//! What both ends of a link share: its bounds, its counts, and what arrived for each
+//! What both ends of a link share: its counts, and what arrived for each
 //! outside address and nobody took yet.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::Bytes;
 
 use super::facts::{Outside, Stated};
+use super::limits::LinkLimits;
 use super::line::Line;
 use crate::net::Counters;
 use crate::poison;
 use crate::queue::PacketQueue;
-use crate::stream::StreamLimits;
 use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap};
-
-/// The bounds of each connection of a link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkLimits {
-    /// The longest message, in bytes: what a peer may send and what the link states of
-    /// it, a certificate's facts at most.
-    pub max_message: usize,
-    /// The messages that wait to be taken, per outside address. Past them the end stops
-    /// reading, so the other has no more room and refuses at once what it is given.
-    pub max_queued: usize,
-    /// The most bytes that wait to be written: those of every customer together, for as
-    /// long as a dead node is not known to be. A message past them is refused, and the
-    /// connection goes on.
-    pub max_unwritten: usize,
-    /// The longest time one message may take to be written.
-    pub write_within: Duration,
-    /// The longest time to open the connection.
-    pub connect_within: Duration,
-    /// The pause before a connection that ended is opened again.
-    pub reopened_after: Duration,
-    /// The most connections a worker holds.
-    pub max_lines: usize,
-}
-
-impl LinkLimits {
-    pub const DEFAULT: Self = Self {
-        max_message: StreamLimits::DEFAULT.max_message + 98_304,
-        max_queued: 8_192,
-        max_unwritten: 8 * 1_024 * 1_024,
-        write_within: Duration::from_secs(10),
-        connect_within: Duration::from_millis(500),
-        reopened_after: Duration::from_millis(100),
-        max_lines: 64,
-    };
-}
-
-impl Default for LinkLimits {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
 
 /// What an end counts since it was made, and the connections open now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

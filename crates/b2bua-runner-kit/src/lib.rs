@@ -130,6 +130,7 @@ use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
 use sip_clock::Clock;
 use sip_message::Transport;
+use sip_net::stream::open_files;
 use sip_net::types::BindUdpOpts;
 use sip_net::{RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 
@@ -149,11 +150,11 @@ mod front_env;
 mod homes_env;
 mod limiter_client;
 mod limiter_env;
+mod linked;
 mod liveness_env;
 #[cfg(feature = "media")]
 mod media_record_file;
 mod null_cdr;
-mod open_files;
 pub mod poison;
 pub mod probe;
 mod replication;
@@ -180,6 +181,7 @@ pub use connections::Connections;
 pub use env_read::{env_stated, split_host_port, stated, stated_list};
 pub use front_env::{addresses_from_lookup, WorkerAddresses};
 pub use homes_env::FurtherHome;
+pub use linked::{Links, OutsideHome};
 #[cfg(feature = "media")]
 pub use media_record_file::{
     file_media_record_writer_from_lookup, FileMediaRecordWriter, MEDIA_RECORD_FILE_VARIABLE,
@@ -244,6 +246,12 @@ impl RunnerEnv {
     /// home, a `B2BUA_LISTEN` other than `B2BUA_ADVERTISE`, a wildcard
     /// included, or a `B2BUA_CAPTURE` file (`homes_env`).
     ///
+    /// Behind a front proxy that holds connections, each of
+    /// [`outside_homes`](Self::outside_homes) is served on the links the proxies open to
+    /// `B2BUA_ADVERTISE` over TCP (`linked`), which no brake covers: an end nobody reads
+    /// stops reading, and the transaction layer refuses new calls while the event queue
+    /// is past its gate.
+    ///
     /// A home over TLS is refused here: [`bind_with`](Self::bind_with) takes what
     /// secures it.
     pub async fn bind(self, name: &str) -> Result<RunnerBase, String> {
@@ -252,7 +260,8 @@ impl RunnerEnv {
 
     /// [`bind`](Self::bind), the homes that take connections given `connections`. The
     /// boot is refused before any socket is bound for a home over TLS that nothing
-    /// there secures, for what secures no home over TLS, and where the process may not
+    /// there secures, for what secures no home over TLS, for outside homes without links or
+    /// links without outside homes, and where the process may not
     /// open the files the homes' limits allow (`open_files`). Handshakes run on a
     /// thread of their own ([`threads`]).
     pub async fn bind_with(
@@ -275,7 +284,7 @@ impl RunnerEnv {
         let (listen_sa, metrics_sa) = self.bound_addresses()?;
         let config = self.worker_config()?;
         let homes = &config.homes;
-        connections.check(homes)?;
+        connections.check(&self, homes)?;
         let over_connections =
             self.further_homes.iter().filter(|home| home.transport != Transport::Udp);
         open_files::enough_for(over_connections.map(|home| home.limits))?;
@@ -325,6 +334,14 @@ impl RunnerEnv {
             let address = endpoint.local_addr();
             further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });
         }
+        let links = match connections.links() {
+            Some(links) => {
+                let (taken, homes) = linked::serve(&self, links, clock.clone()).await?;
+                further_homes.extend(homes);
+                Some(taken)
+            }
+            None => None,
+        };
 
         let datagrams = further_homes.iter().filter(|home| !home.takes_connections());
         let udp_metrics = udp_metrics::over_homes(
@@ -395,6 +412,7 @@ impl RunnerEnv {
             endpoint,
             local,
             further_homes,
+            links,
             config,
             identity,
             udp_metrics,

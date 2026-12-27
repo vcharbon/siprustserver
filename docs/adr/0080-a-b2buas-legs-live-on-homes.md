@@ -108,7 +108,7 @@ is not ended by the trip: its lifetime cap ends it.
 - `Leg::home` rides the replicated call body: a transaction rebuilt from it opens on its leg's
   home, or not at all where that home is not served. A datagram one worker relays to another names
   no home: it is taken on the first, and refused there when its leg lives on a further one. The
-  runner kit refuses further homes behind the proxy.
+  runner kit serves outside homes there alone (ADR-0090 §8).
 - A party once dialled for a call, its leg failed or ended, still refreshes that call's stamps
   and spends its lifetime cap from its own home, as on a node of one home; the call's maximum
   duration still ends it.

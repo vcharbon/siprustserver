@@ -49,6 +49,7 @@ pub mod catalogue;
 pub mod event;
 pub mod invite_class;
 pub mod layer;
+pub mod message_limit;
 pub mod metrics;
 pub mod parse_refusal;
 mod poison;

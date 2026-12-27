@@ -57,6 +57,7 @@ pub mod health;
 pub mod intake_shed;
 pub mod liveness;
 pub mod load_observer;
+pub mod message_limit;
 pub mod observability;
 pub mod parse_refusals;
 mod poison;

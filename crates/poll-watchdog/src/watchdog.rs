@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::runtime::Builder;
+use tokio::runtime::{Builder, Handle};
 use tokio::sync::watch;
 use tokio::task::Id;
 
@@ -124,30 +124,11 @@ impl Watchdog {
     /// for the process's life: what is spawned on the handle runs there,
     /// watched, and holds no thread of another runtime. `Err` when the thread
     /// or its runtime does not start.
-    pub fn runtime_thread(
-        &self,
-        name: &str,
-        stack_bytes: usize,
-    ) -> io::Result<tokio::runtime::Handle> {
+    pub fn runtime_thread(&self, name: &str, stack_bytes: usize) -> io::Result<Handle> {
         let watchdog = self.clone();
-        let (built, handle) = std::sync::mpsc::channel();
-        std::thread::Builder::new().name(name.into()).stack_size(stack_bytes).spawn(move || {
-            let mut builder = Builder::new_current_thread();
-            builder.enable_all();
-            watchdog.install(&mut builder);
-            match builder.build() {
-                Ok(runtime) => {
-                    let _ = built.send(Ok(runtime.handle().clone()));
-                    runtime.block_on(std::future::pending::<()>());
-                }
-                Err(e) => {
-                    let _ = built.send(Err(e));
-                }
-            }
-        })?;
-        handle
-            .recv()
-            .map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
+        thread_of(name, stack_bytes, move |builder| {
+            watchdog.install(builder);
+        })
     }
 
     /// Start the watchdog thread with `threshold`: a poll that spends more
@@ -353,6 +334,35 @@ fn hard_exit(after_ms: u64) -> ! {
         let _ = wrote.recv_timeout(LAST_LINE_BOUND);
     }
     std::process::exit(i32::from(EXIT_CODE))
+}
+
+/// [`Watchdog::runtime_thread`] that no watchdog reads: a poll that blocks there holds
+/// that thread alone, for as long as it does.
+pub fn unwatched_thread(name: &str, stack_bytes: usize) -> io::Result<Handle> {
+    thread_of(name, stack_bytes, |_| ())
+}
+
+fn thread_of(
+    name: &str,
+    stack_bytes: usize,
+    install: impl FnOnce(&mut Builder) + Send + 'static,
+) -> io::Result<Handle> {
+    let (built, handle) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name(name.into()).stack_size(stack_bytes).spawn(move || {
+        let mut builder = Builder::new_current_thread();
+        builder.enable_all();
+        install(&mut builder);
+        match builder.build() {
+            Ok(runtime) => {
+                let _ = built.send(Ok(runtime.handle().clone()));
+                runtime.block_on(std::future::pending::<()>());
+            }
+            Err(e) => {
+                let _ = built.send(Err(e));
+            }
+        }
+    })?;
+    handle.recv().map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
 }
 
 #[cfg(test)]

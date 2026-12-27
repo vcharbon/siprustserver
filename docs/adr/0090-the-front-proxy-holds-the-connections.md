@@ -4,7 +4,8 @@
 ADR-0087 (a leg is with one peer). Restricts ADR-0050 §5 to datagrams.
 
 **Owner:** `crates/sip-net/src/link/` (the link), `crates/sip-message/src/outside.rs` (its header),
-`crates/sip-proxy/src/core/{connections,undelivered}.rs`, `crates/sip-txn/src/layer/unreached.rs`.
+`crates/sip-proxy/src/core/{connections,undelivered}.rs`, `crates/sip-txn/src/layer/unreached.rs`,
+`crates/sip-proxy-runner/src/outside.rs` and `crates/b2bua-runner-kit/src/linked.rs` (the hosts).
 
 ## Context
 
@@ -79,6 +80,23 @@ A proxy that does not hold the address says that nobody was reached (§5).
 A `sips` call crosses it over TCP. Proxy and worker are one SIP entity to whoever is outside, and
 what is between them is that entity's own (RFC 3261 §26.2.2). The network between them is trusted as
 the internal face is (ADR-0048 §1).
+
+What a link states is believed, so a worker closes unread a connection from an address that may not
+be a proxy's. Whoever hosts the worker says which may, with no default.
+
+### 8. The host states it in code
+
+A host gives the proxy its outside addresses, what secures each and what limits its peers
+(`OutsideFaces`), and the worker a home for each (`OutsideHome`). No variable does, and the binaries
+hold no connection. All is checked before a socket is bound: an address over TLS cannot be stated
+without what secures it, and the link carries the longest message of a peer and what it states of it.
+
+The proxy secures the peers and holds them to their limits. A worker is given neither, and no
+ingress brake covers a link: the transaction layer refuses new calls on arrival while the event
+queue is past its gate (ADR-0050 §9), and an end nobody reads stops reading.
+
+The links of a proxy leave from an address of its own node, stated by the host. From an address that
+moves between proxies, the answers of a worker would come to the one that holds it.
 
 ## Limits
 

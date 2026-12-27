@@ -12,9 +12,10 @@ use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
 use tokio::task::JoinHandle;
 
-use super::end::{bump, End, Inlet, LinkCounters, LinkLimits};
+use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
+use super::limits::LinkLimits;
 use super::line::Line;
 use super::proxy::LetGo;
 use crate::net::UdpEndpoint;

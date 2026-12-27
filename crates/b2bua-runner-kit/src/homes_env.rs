@@ -13,7 +13,7 @@ use b2bua::config::{B2buaConfig, Front, Home, HomeAddress};
 use sip_message::Transport;
 use sip_net::StreamLimits;
 
-use crate::{ConfigCheck, RunnerEnv};
+use crate::{linked, ConfigCheck, RunnerEnv};
 
 /// A home of the node beyond the first, as its host states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,8 +56,14 @@ impl FurtherHome {
 /// the homes it states; nothing when it states none. Each line names what
 /// refuses it. The homes themselves are [`checked`]'s to refuse.
 pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
+    if let Some(refusal) = linked::refusal(env) {
+        return Some(refusal);
+    }
     if env.first_home.is_none() && env.further_homes.is_empty() {
         return None;
+    }
+    if !env.outside_homes.is_empty() {
+        return captured(env);
     }
     if env.addresses.front != Front::Standalone {
         return Some(
@@ -91,20 +97,23 @@ pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
              {advertise}"
         ));
     }
-    if let Some(file) = &env.capture {
-        return Some(format!(
-            "B2BUA_CAPTURE={} on a node of several homes: a capture file holds the datagrams of \
-             one endpoint, and each home binds one",
-            file.display()
-        ));
-    }
-    None
+    captured(env)
+}
+
+/// The refusal of a node of several homes asked for a capture.
+fn captured(env: &RunnerEnv) -> Option<String> {
+    let file = env.capture.as_ref()?;
+    Some(format!(
+        "B2BUA_CAPTURE={} on a node of several homes: a capture file holds the datagrams of \
+         one endpoint, and each home binds one",
+        file.display()
+    ))
 }
 
 /// The homes `env`'s configuration lists, checked whole by the core's own
 /// check of homes ([`B2buaConfig::validate_homes`]): none when the first home
 /// is unnamed; else the first, named, at the node's own address, then each
-/// further one in order. `Err` is the line refusing the boot.
+/// further or outside one in order. `Err` is the line refusing the boot.
 pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
     let Some(name) = env.first_home.clone() else {
         return Ok(Vec::new());
@@ -122,11 +131,13 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
     };
     let homes = std::iter::once(Ok(first))
         .chain(env.further_homes.iter().map(further_home))
+        .chain(env.outside_homes.iter().map(|home| home.home(advertise)))
         .collect::<Result<Vec<_>, _>>()?;
     let config = B2buaConfig {
         sip_local_ip: advertise.ip().to_string(),
         sip_local_port: advertise.port(),
         homes,
+        front: env.addresses.front.clone(),
         ..Default::default()
     };
     let mut check = ConfigCheck::new();

@@ -10,7 +10,7 @@ use sip_message::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
-use super::end::LinkLimits;
+use super::limits::LinkLimits;
 use crate::stream::{ByteStream, CloseReason, Outbox};
 
 /// The bytes one read takes at most.

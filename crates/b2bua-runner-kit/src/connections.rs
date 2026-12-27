@@ -12,15 +12,16 @@ use sip_net::stream::Securing;
 use sip_net::types::{BindUdpOpts, PreIngressHook};
 use sip_net::{BindStreamOpts, MessageLimit, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint};
 
-use crate::threads;
+use crate::{threads, Links, RunnerEnv};
 
-/// What secures each home over TLS, where the peers of all are counted, and what holds
-/// them to a number of messages.
+/// What secures each home over TLS, or the links of the front proxies that do, where the
+/// peers of all are counted, and what holds them to a number of messages.
 #[derive(Clone, Default)]
 pub struct Connections {
     securing: Vec<(String, Arc<dyn Securing>)>,
     traffic: Arc<Traffic>,
     limit: Option<Arc<dyn MessageLimit>>,
+    links: Option<Links>,
 }
 
 impl Connections {
@@ -43,6 +44,18 @@ impl Connections {
     pub fn limited_by(mut self, limit: Arc<dyn MessageLimit>) -> Self {
         self.limit = Some(limit);
         self
+    }
+
+    /// The worker is behind front proxies that hold connections: its outside homes
+    /// ([`RunnerEnv::outside_homes`]) are served on their links, taken as `links` says.
+    /// The proxies secure the peers and hold them to a limit, so neither is given here.
+    pub fn linked(mut self, links: Links) -> Self {
+        self.links = Some(links);
+        self
+    }
+
+    pub(crate) fn links(&self) -> Option<&Links> {
+        self.links.as_ref()
     }
 
     /// `brake`, the messages of peers held to the limit before it.
@@ -74,9 +87,37 @@ impl Connections {
         given.map(|(_, securing)| Some(securing.clone())).ok_or_else(missing)
     }
 
-    /// Why `homes` cannot be served with this: a home over TLS nothing secures, or
-    /// what secures a home given twice, or for one that is not over TLS.
-    pub(crate) fn check(&self, homes: &[Home]) -> Result<(), String> {
+    /// Why the `homes` of `env` cannot be served with this: a home over TLS nothing
+    /// secures, or what secures a home given twice, or for one that is not over TLS;
+    /// outside homes and no links to serve them, or the reverse, or what is the proxy's to
+    /// hold given for them.
+    pub(crate) fn check(&self, env: &RunnerEnv, homes: &[Home]) -> Result<(), String> {
+        if env.outside_homes.is_empty() {
+            return match self.links {
+                Some(_) => Err("the links of a front proxy are taken and no outside home is \
+                                stated (RunnerEnv::outside_homes)"
+                    .to_string()),
+                None => self.check_secured(homes),
+            };
+        }
+        let Some(links) = &self.links else {
+            return Err(format!(
+                "{} outside home(s) stated and no link taken to serve them (Connections::linked)",
+                env.outside_homes.len()
+            ));
+        };
+        if let Some((name, _)) = self.securing.first() {
+            return Err(format!("home {name:?} is secured by the front proxy, not here"));
+        }
+        if self.limit.is_some() {
+            return Err("the front proxy holds its peers to a limit of messages, not a worker \
+                        behind it (Connections::limited_by)"
+                .to_string());
+        }
+        links.limits.validate()
+    }
+
+    fn check_secured(&self, homes: &[Home]) -> Result<(), String> {
         for home in homes {
             self.of(home)?;
         }

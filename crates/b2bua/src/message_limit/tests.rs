@@ -1,11 +1,13 @@
 //! What a peer past its limit draws, and what it cannot touch.
 
-use sip_message::{Bytes, SipParser, SipResponse, Transport};
+use sip_message::{Bytes, SipMessage, SipParser, SipResponse, Transport};
+use sip_net::limit::{LimitVerdict, PeerMessage};
 use sip_net::stream::{Ends, PeerIdentity, Rate, TlsVersion};
-use sip_net::PeerRates;
+use sip_net::{Arrival, PeerRates, QueueLoad};
 use sip_txn::IdGen;
 
 use super::*;
+use crate::admission::Class;
 use crate::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
 
 fn peer(name: &str) -> Arc<PeerIdentity> {

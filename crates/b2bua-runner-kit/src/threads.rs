@@ -21,10 +21,10 @@
 //! each on the runtime of the calling task.
 
 use std::io;
-use std::sync::{mpsc, OnceLock};
+use std::sync::OnceLock;
 
-use poll_watchdog::Watchdog;
-use tokio::runtime::{Builder, Handle};
+use poll_watchdog::{unwatched_thread, Watchdog};
+use tokio::runtime::Handle;
 
 use crate::runtime::THREAD_STACK_BYTES;
 
@@ -46,7 +46,7 @@ pub fn start() -> io::Result<()> {
     let threads = Threads {
         control: Watchdog::process().runtime_thread("control", THREAD_STACK_BYTES)?,
         repl: Watchdog::process().runtime_thread("repl", THREAD_STACK_BYTES)?,
-        cdr: runtime_thread("cdr")?,
+        cdr: unwatched_thread("cdr", THREAD_STACK_BYTES)?,
     };
     let _ = THREADS.set(threads);
     Ok(())
@@ -56,7 +56,10 @@ pub fn start() -> io::Result<()> {
 /// life. `Err` when it does not start: the worker refuses to boot.
 pub(crate) fn securing() -> Result<Handle, String> {
     static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
-    let start = || runtime_thread("securing").map_err(|e| format!("the securing thread: {e}"));
+    let start = || {
+        unwatched_thread("securing", THREAD_STACK_BYTES)
+            .map_err(|e| format!("the securing thread: {e}"))
+    };
     SECURING.get_or_init(start).clone()
 }
 
@@ -76,40 +79,4 @@ pub fn repl() -> Handle {
 /// run.
 pub fn cdr() -> Handle {
     THREADS.get().map_or_else(Handle::current, |threads| threads.cdr.clone())
-}
-
-/// A current-thread runtime with every driver enabled, on a thread named
-/// `name` that serves it for the process's life, unwatched.
-pub(crate) fn runtime_thread(name: &str) -> io::Result<Handle> {
-    let (built, handle) = mpsc::channel();
-    std::thread::Builder::new().name(name.into()).stack_size(THREAD_STACK_BYTES).spawn(
-        move || match Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => {
-                let _ = built.send(Ok(runtime.handle().clone()));
-                runtime.block_on(std::future::pending::<()>());
-            }
-            Err(e) => {
-                let _ = built.send(Err(e));
-            }
-        },
-    )?;
-    handle.recv().map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A task spawned on a started thread runs while the thread that spawned
-    /// it is held: the runtimes share no thread.
-    #[test]
-    fn a_task_on_a_runtime_thread_runs_while_its_spawner_is_held() {
-        let runtime = runtime_thread("test").expect("the thread starts");
-        let (ran, done) = mpsc::channel();
-        runtime.spawn(async move {
-            let _ = ran.send(std::thread::current().name().map(str::to_owned));
-        });
-        let name = done.recv_timeout(std::time::Duration::from_millis(500));
-        assert_eq!(name, Ok(Some("test".to_owned())));
-    }
 }
