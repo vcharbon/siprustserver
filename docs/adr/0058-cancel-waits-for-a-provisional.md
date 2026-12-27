@@ -58,8 +58,8 @@ survivor. A `Trying` seed re-sends its INVITE at the seed, as a client in
 server transaction answers that retransmission with its latest provisional
 (§17.2.1), which the survivor takes — a reliable one PRACKed — and which
 releases a CANCEL held on it (carried by the seed or sent later by the
-survivor). A callee that answers nothing ends as one dialled at the seed does
-(Timer A, the first-response deadline, Timer B); an INVITE whose hop was reported
+survivor). A callee that answers nothing ends at the first-response deadline
+and the Timer B its first copy started (ADR-0044 §4); an INVITE whose hop was reported
 dead is re-sent once and ends at what is left of its Timer B (ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
 the give-up. A primary that takes back its own ended call seeds the same way.
 
