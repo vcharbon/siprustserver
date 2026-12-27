@@ -10,13 +10,17 @@
 //!   one is asked for, that the parties' own descriptions agree to: heard where
 //!   the other party's description in force says, or where the next one asks
 //!   once it does.
+//! - A digit is measured by the packets of voice its party sent from it to its
+//!   next one, under the source it had: heard on any port of the other party's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use callfuzz::heard::Change;
+use callfuzz::Dim;
 use pivot_replay::media::director::LegRun;
 use pivot_replay::media::figures::{Figures, StreamFigures};
+use pivot_replay::media::script::EVENT_PAYLOAD_TYPE;
 use rtp_trace::MediaTrace;
 
 use super::drawn::{Drawn, PTIME_MS};
@@ -59,6 +63,49 @@ fn opens(kind: &str, to: &str, figures: &StreamFigures, at_ms: u64) -> Option<Ch
 
 /// A packet's numbering, which a relay that does not touch RTP keeps.
 type Numbered = (u32, u16, u32);
+
+/// What a party said, told from the packet before it: which source, and whether
+/// a telephone event.
+type Voice = (u32, bool);
+
+/// The change each digit makes of what a party says, by the `trace` of a call
+/// answered at `answered_ms`; `figures` name the ports of each party.
+pub(super) fn dialled(figures: &Figures, trace: &MediaTrace, answered_ms: u64) -> Vec<Change> {
+    let ports = LEGS.map(|role| {
+        let leg = figures.legs.iter().find(|leg| leg.leg == role);
+        let ports = leg.into_iter().flat_map(|leg| leg.further.iter().chain([&leg.local]));
+        ports.copied().collect::<BTreeSet<SocketAddr>>()
+    });
+    let mut taken: [BTreeSet<Numbered>; 2] = Default::default();
+    let mut sent: [Vec<(u64, Voice, Numbered)>; 2] = Default::default();
+    for record in trace.records() {
+        let Some(rtp) = record.seen.rtp() else { continue };
+        let numbered = (rtp.ssrc.get(), rtp.seq.get(), rtp.timestamp.get());
+        let voice = (rtp.ssrc.get(), rtp.payload_type.get() == EVENT_PAYLOAD_TYPE);
+        for nth in 0..2 {
+            if ports[nth].contains(&record.to) {
+                taken[nth].insert(numbered);
+            }
+            if ports[nth].contains(&record.from) {
+                sent[nth].push((record.at_ms, voice, numbered));
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    for (from, to) in [(0, 1), (1, 0)] {
+        let runs: Vec<_> = sent[from].chunk_by(|one, next| one.1 == next.1).collect();
+        for two in runs.windows(2) {
+            let ((source, event), (at_ms, voice, _)) = (two[0][0].1, two[1][0]);
+            if event && voice == (source, false) {
+                let heard: Vec<bool> =
+                    two[1].iter().map(|(.., numbered)| taken[to].contains(numbered)).collect();
+                let window = (at_ms.saturating_sub(answered_ms), 0);
+                changes.extend(window_of(Dim::Digits.row().word, LEGS[to], &heard, window));
+            }
+        }
+    }
+    changes
+}
 
 /// The changes the parties signalled, `turns`, by the `trace` of a call that
 /// ended at `ended_ms`; `runs` say when a party was kept from talking.

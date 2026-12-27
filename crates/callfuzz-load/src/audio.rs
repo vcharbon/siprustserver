@@ -247,6 +247,7 @@ impl Ended {
             let ended_ms = ended_ms(&runs);
             let within = (ended_ms.saturating_sub(talked_ms), ended_ms);
             changes.extend(changes::signalled(&turns, trace, &runs, within));
+            changes.extend(changes::dialled(&report.figures, trace, within.0));
         }
         let report = Some(report);
         Heard { talked, too_short, held, carried, charged, findings, unverified, changes, report }
