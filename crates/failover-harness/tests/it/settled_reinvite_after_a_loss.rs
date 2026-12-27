@@ -44,6 +44,9 @@ use crate::departure_support::{bring_up_deciding, call_id_placed_on};
 use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr, KILL_SETTLE, REPLICATE};
 use crate::transfer::transferee_answers;
 
+mod her_own_cancel;
+mod past_timer_b;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
