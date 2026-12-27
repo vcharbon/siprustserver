@@ -53,7 +53,8 @@ fn the_bye_states_the_cancels_reasons_else_the_own_cause() {
 }
 
 /// The call's stated headers for every message and for a BYE apply to those lines, the
-/// kind's last; those for another request do not, nor any toward a media leg.
+/// kind's last; those for another request do not, nor any toward a media leg, nor
+/// any where a rewrite point is set, which is not handed that BYE (ADR-0078).
 #[test]
 fn the_calls_stated_headers_for_a_bye_apply() {
     let kind = |method: &str, name: &str, update: HeaderUpdate| KindStatement {
@@ -78,6 +79,9 @@ fn the_calls_stated_headers_for_a_bye_apply() {
     let mut lines = stated(&call, &of_own_cause());
     lines.sort();
     assert_eq!(lines, [line("Reason", "SIP;cause=480"), line("X-Every", "1")]);
+
+    let point = B2buaConfig { outbound_rewrite: Some(|_| Default::default()), ..of_own_cause() };
+    assert_eq!(stated(&call, &point), reasons(&HERS), "no line the point could have changed");
 
     let mut media = cancelled(LegKind::Media, &HERS);
     media.features = Some(Box::new(features));

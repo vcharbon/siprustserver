@@ -98,7 +98,7 @@ fn a_transaction_of_no_leg_or_of_no_home_here_is_not_rebuilt() {
 
 /// RFC 3261 §12.2.1.1: the BYE of a late 2xx to the INVITE that dialled the leg is numbered
 /// above the requests sent on each fork's dialog, one with none left to the INVITE's own
-/// number; that INVITE not cancelled, no cause is stated. No other transaction draws one.
+/// number, whether another fork refused the INVITE or not; that INVITE not cancelled, no cause is stated. No other transaction draws one.
 #[tokio::test(start_paused = true)]
 async fn the_dialling_invites_seed_states_the_numbers_its_dialogs_spent() {
     let tune = |config: &mut B2buaConfig| config.own_release_reason = Some("SIP;cause=200".into());
@@ -112,17 +112,22 @@ async fn the_dialling_invites_seed_states_the_numbers_its_dialogs_spent() {
     for (fork, our_cseq) in [("rang", 1), ("informed", 3), ("pracked", 2)] {
         leg.dialogs.insert(Dialog::new("tag-b-1", fork, DialogState::Early, our_cseq));
     }
-    let bye_of = |branch: &str| {
-        let dest = ([203, 0, 113, 3], 5061).into();
-        let invite = invite("tag-b-1", branch);
-        let given_up =
-            TxnSeed::ClientGivenUp { invite, dest, cancel: None, bound_ms: 1, takes_2xx: true };
-        seeded_bye(node.core.router_ctx(), &call, &given_up)
+    let dest = ([203, 0, 113, 3], 5061).into();
+    let given_up = |invite| TxnSeed::ClientGivenUp {
+        invite,
+        dest,
+        cancel: None,
+        bound_ms: 1,
+        takes_2xx: true,
     };
-    let bye = bye_of("z9hG4bK-dialled");
-    assert_eq!(bye.spent, [("informed".to_string(), 3), ("pracked".to_string(), 2)]);
-    assert!(bye.lines.is_empty(), "{:?}", bye.lines);
-    assert!(bye_of("z9hG4bK-another").spent.is_empty());
+    let refused = |invite| TxnSeed::ClientRejected { invite, dest, bound_ms: 1 };
+    let bye_of = |txn: TxnSeed| seeded_bye(node.core.router_ctx(), &call, &txn);
+    for seed in [&given_up as &dyn Fn(SipRequest) -> TxnSeed, &refused] {
+        let bye = bye_of(seed(invite("tag-b-1", "z9hG4bK-dialled")));
+        assert_eq!(bye.spent, [("informed".to_string(), 3), ("pracked".to_string(), 2)]);
+        assert!(bye.lines.is_empty(), "{:?}", bye.lines);
+        assert!(bye_of(seed(invite("tag-b-1", "z9hG4bK-another"))).spent.is_empty());
+    }
 }
 
 /// This stack's INVITE of `b-1`, tagged `from`, on `branch`.

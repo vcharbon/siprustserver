@@ -80,7 +80,28 @@ fn an_ended_call_leaves_the_cancel_of_its_callee() {
         "past 64·T1 no INVITE leaves: {late:?}"
     );
     assert!(seeds(&dialled_by("w0", LegState::Early, false)).is_empty(), "it has no CANCEL");
-    assert!(seeds(&dialled_by("w1", LegState::Early, true)).is_empty(), "the other owner's");
+}
+
+/// The other owner sent this callee's INVITE and serves its CANCEL; the final comes
+/// here (ADR-0055 §8). Neither is sent again: the INVITE's transaction awaits that
+/// final, a CANCEL no provisional released yet held on it (RFC 3261 §9.1).
+#[test]
+fn an_ended_call_awaits_the_final_of_a_callee_the_other_owner_cancelled() {
+    let seeds =
+        |state, cancelled, now_ms| unsent_seeds(&dialled_by("w1", state, cancelled), "w0", now_ms);
+    let rang = seeds(LegState::Early, true, ENDED_AT);
+    assert!(
+        matches!(&rang[..], [TxnSeed::ClientInvite { provisional: true, cancel: None, .. }]),
+        "{rang:?}"
+    );
+    for now_ms in [ENDED_AT, 32_000] {
+        let silent = seeds(LegState::Trying, true, now_ms);
+        assert!(
+            matches!(&silent[..], [TxnSeed::ClientGivenUp { cancel: Some(_), .. }]),
+            "at {now_ms}: {silent:?}"
+        );
+    }
+    assert!(seeds(LegState::Early, false, ENDED_AT).is_empty(), "it has no CANCEL");
 }
 
 /// A re-INVITE records no provisional: the callee's ringing for the dialling

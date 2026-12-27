@@ -146,7 +146,7 @@ async fn the_orphan_bye_cseq_is_above_an_early_prack() {
     assert!(bye.cseq().seq() > 2, "BYE CSeq {} not above the PRACK's 2", bye.cseq().seq());
 }
 
-/// An INVITE rebuilt from a record, given up or not, has its seed's word for the
+/// An INVITE rebuilt from a record, open, given up or refused by one fork, has its seed's word for the
 /// requests sent on each dialog before: a late 2xx's BYE is numbered above them,
 /// or above the INVITE on a dialog none was sent on (§12.2.1.1), and states the
 /// seed's lines. A request sent on the dialog since raises its number.
@@ -171,13 +171,14 @@ async fn a_seeded_invites_orphan_bye_is_the_one_its_seed_states() {
         bound_ms: 5_000,
         takes_2xx: true,
     };
+    let refused = TxnSeed::ClientRejected { invite: invite(), dest, bound_ms: 5_000 };
     let line = |name: &str, value: &str| SipHeader { name: name.into(), value: value.into() };
     let lines = [line("Reason", "SIP;cause=487"), line("X-Stated", "1")];
     let bye = SeededBye {
         spent: vec![("fork-a".into(), 4), ("fork-b".into(), 2)],
         lines: Box::new(lines.clone()),
     };
-    for txn in [open, given_up] {
+    for txn in [open, given_up, refused] {
         let stack = Stack::build(5, 64, 64).await;
         let seed = HomedSeed { bye: bye.clone(), ..txn.into() };
         assert_eq!(stack.txn.seed(call_ref, vec![seed]).await, Ok(1));
