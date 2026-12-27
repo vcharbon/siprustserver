@@ -57,7 +57,10 @@ fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> 
 /// the record holds (RFC 3261 §12.2.1.1) and, that INVITE cancelled, the lines of the BYE
 /// a turn of `call` ends it with. Any other transaction draws no such BYE.
 fn seeded_bye(ctx: &RouterCtx, call: &Call, txn: &TxnSeed) -> SeededBye {
-    let (TxnSeed::ClientInvite { invite, .. } | TxnSeed::ClientGivenUp { invite, .. }) = txn else {
+    let (TxnSeed::ClientInvite { invite, .. }
+    | TxnSeed::ClientGivenUp { invite, .. }
+    | TxnSeed::ClientRejected { invite, .. }) = txn
+    else {
         return SeededBye::default();
     };
     let dialled = |leg: &&Leg| {

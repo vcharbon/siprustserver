@@ -430,7 +430,10 @@ impl Owner {
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
         let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Completed);
-        self.open_txn_with(head, |txn| txn.peer = on.peer.clone());
+        self.open_txn_with(head, |txn| {
+            txn.peer = on.peer.clone();
+            txn.take_seeded_bye(&on.bye);
+        });
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
         true
     }

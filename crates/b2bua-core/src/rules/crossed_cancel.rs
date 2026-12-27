@@ -1,6 +1,8 @@
 //! What the BYE that takes a CANCEL's place states: the one that ends a dialog a
 //! 2xx opened although its INVITE was cancelled (RFC 3261 §9.1, §13.2.2.4). A
-//! turn's BYE and the one the transaction layer builds from a seed state the same.
+//! turn's BYE and the one the transaction layer builds from a seed state the same
+//! where no rewrite point is set. One set is not handed the latter (ADR-0078), which
+//! then states the `Reason` lines alone.
 
 use b2bua_sdk::rule_call::RuleCall;
 use call::{Call, Leg, LegKind};
@@ -32,9 +34,13 @@ pub(crate) fn reason_lines(call: RuleCall<'_>, leg: &Leg, config: &B2buaConfig) 
 }
 
 /// Every line past the dialog's own of that BYE on `leg`, a leg of `call`: its
-/// `Reason` lines (RFC 3326 §2), then the call's stated headers ([`stated_headers`]).
+/// `Reason` lines (RFC 3326 §2), then, where `config` sets no rewrite point, the call's
+/// stated headers ([`stated_headers`]).
 pub fn bye_lines(call: &Call, leg: &Leg, config: &B2buaConfig) -> Vec<SipHeader> {
     let reasons = reason_lines(RuleCall::new(call), leg, config);
+    if config.outbound_rewrite.is_some() {
+        return reasons;
+    }
     stated_headers::on_bye_lines(call, &leg.leg_id, reasons)
 }
 

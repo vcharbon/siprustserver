@@ -14,6 +14,9 @@
 //!   the 200 ─▶ b1 ─ACK, BYE─▶ bob2 ─200─▶
 //! ```
 //!
+//! A second callee who had answered nothing is CANCELled on the 180 that reaches the
+//! returned primary (§9.1).
+//!
 //! One worker is lost, and it returns with the 200 [`ON_ITS_WAY`]; the sync level
 //! is `applied`, and no verdict here depends on in-order draining.
 //!
@@ -152,4 +155,54 @@ async fn the_returned_primary_ends_the_backups_callee_as_the_backup_does() {
     assert_eq!(by_the_backup.0, 3, "the BYE is above the INFO");
     assert_eq!(by_the_backup.1, [HER_CAUSE]);
     assert_eq!(bye_of_the_second_callee(true).await, by_the_backup);
+}
+
+/// The second callee had answered nothing as the caller gave up: his CANCEL waits for
+/// his first provisional (RFC 3261 §9.1), which reaches the returned primary.
+#[tokio::test(start_paused = true)]
+async fn the_returned_primary_cancels_the_backups_callee_who_rings_at_last() {
+    let name = "rerouted-silent-callee-cancelled";
+    let mut cluster = Cluster::start_at(name, &rerouting_on_refusal(), SyncLevel::Applied).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let bob2 = cluster.fh.agent("bob2", BOB2).await;
+    cluster.place_next_call(&alice, PRIMARY);
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let mut refusing = bob.receive("INVITE").await;
+    refusing.respond(180, "Ringing").await;
+    call.expect(180).await;
+    cluster.fh.advance(WRITTEN).await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+
+    cluster.kill_unannounced(PRIMARY);
+    cluster.proxy.set_health(PRIMARY, WorkerHealth::Dead);
+    refusing.respond(486, "Busy Here").await;
+    bob.receive("ACK").await;
+    let mut silent = bob2.receive("INVITE").await;
+    call.expect(180).await;
+    cluster.fh.advance(WRITTEN).await;
+    call.cancel().await.expect(200).await;
+    call.expect(487).await;
+    cluster.fh.advance(WRITTEN).await;
+    cluster.restart_in_place(PRIMARY).await;
+    let node = cluster.node(PRIMARY);
+    let ready = cluster.fh.pump_until(WRITTEN, ON_ITS_WAY, async || node.is_ready()).await;
+    assert!(ready, "the primary is ready ahead of the ringing");
+    cluster.proxy.set_health(PRIMARY, WorkerHealth::Alive);
+
+    assert_eq!(heard(&bob2, "CANCEL"), 0, "no provisional released it");
+    silent.respond(180, "Ringing").await;
+    bob2.receive("CANCEL").await.respond(200, "OK").await;
+    silent.respond(487, "Request Terminated").await;
+    bob2.receive("ACK").await;
+    let clear = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(clear, "the cluster forgets the call");
+    cluster.fh.linger_peers(&[&alice, &bob, &bob2], Duration::from_secs(3)).await;
+    for method in ["INVITE", "CANCEL", "ACK"] {
+        assert_eq!(heard(&bob2, method), 1, "bob2 is sent one {method}");
+    }
+    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

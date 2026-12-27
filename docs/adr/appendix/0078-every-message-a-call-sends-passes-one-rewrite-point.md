@@ -33,6 +33,7 @@ A caller `a` (face `Originator`) and a callee `b-1` (face `Originated`). `from` 
 | 100 Trying | a | | | not handed |
 | a retained repeat (2xx, ACK, ladder) | | | | not handed: the rebound image leaves |
 | a CANCEL's 200, the 487 ending a cancelled INVITE | | | | not handed: the transaction layer's |
+| the ACK and the BYE of a late 2xx once the call is released | b-1 | | | not handed: the transaction layer's (ADR-0034). With a point set, the BYE built from a record's seed states the CANCEL's `Reason` and no stated header (`rules/crossed_cancel.rs`) |
 | the ACK of a non-2xx, the transaction layer's or a turn's | | | | not handed: the copies of one final draw one ACK (`OutboundTxnMode::HopAck`) |
 | to a media leg, to no leg | | | | not handed |
 
