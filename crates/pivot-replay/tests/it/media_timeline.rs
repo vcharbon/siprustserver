@@ -464,6 +464,24 @@ fn a_clean_numbering_is_broken_by_a_short_leap_and_by_one_at_a_move() {
     }
 }
 
+/// 200 packets, then the numbering 101 back and the time 1 s back: numbers sent
+/// before lie between the two.
+#[test]
+fn a_clean_numbering_is_broken_by_a_leap_back_into_what_was_sent() {
+    let back = json!({ "sequence_leap": -101, "timestamp_leap_us": -1_000_000 });
+    let media = json!({
+        "streams": [
+            talk("A", ("s7", 20), 4000, 1, json!({})),
+            talk("A", ("s7", 4020), 600, 1, json!({ "continues": back })),
+        ],
+        "legs": [{ "leg": "B", "clean_numbering": true }]
+    });
+    let (failures, _) = played("back", &case("back", &media, None, 5000), "packets");
+    let leapt = failures.iter().filter(|failure| failure["failure"] == "media-leapt");
+    let fields: Vec<&str> = leapt.filter_map(|failure| failure["field"].as_str()).collect();
+    assert_eq!(fields, ["sequence"], "{failures:#?}");
+}
+
 /// `talk` pressing each `(at_ms, digit)`.
 fn pressing(mut talk: Value, digits: &[(u64, u8)]) -> Value {
     let event =

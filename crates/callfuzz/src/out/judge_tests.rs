@@ -194,12 +194,12 @@ fn a_call_the_system_misrecorded_fails() {
     );
 }
 
-/// A run without its message log is refused, the file named.
 /// Two calls held to 100 ms, a change of the second waited for past it as the
-/// generator read it, not once its own lateness is allowed for.
+/// generator read it, not once its own lateness is allowed for, and another
+/// that owed nothing.
 #[test]
 fn a_run_says_what_it_could_not_measure_and_whether_its_bound_was_told() {
-    let change = |wait_ms, read_ms| Change {
+    let change = |wait_ms, read_ms, outcome| Change {
         kind: "move".into(),
         to: "bob".into(),
         at_ms: 0,
@@ -207,26 +207,35 @@ fn a_run_says_what_it_could_not_measure_and_whether_its_bound_was_told() {
         wait_ms,
         read_ms,
         missed_ms: 0,
-        outcome: Outcome::Heard,
+        outcome,
     };
     let call = |changes, unmeasured_ms, within_ms| {
         json!(Line { talked: true, changes, unmeasured_ms, within_ms, ..Line::default() })
     };
     let dir = scratch("bound");
     for (within_ms, read_ms, said) in [
-        (Some(100), 100, Some("bound: every change measured against 100 ms")),
+        (
+            Some(100),
+            100,
+            Some("bound: every change that owed audio measured against 100 ms; 1 owed nothing"),
+        ),
         (
             Some(100),
             101,
             Some(
-                "bound: not held to 100 ms: 1 changes in 1 calls not measured, the generator late",
+                "bound: not held to 100 ms: 1 changes in 1 calls not measured, the generator \
+                 late; 1 owed nothing",
             ),
         ),
         (None, 101, None),
     ] {
-        let one = call(vec![change(5, 5)], vec![], within_ms);
-        let other = call(vec![change(101, 300), change(90, read_ms)], vec![30, 500], within_ms);
-        put(&dir, AUDIO, &[one, other]);
+        let one = call(vec![change(5, 5, Outcome::Heard)], vec![], within_ms);
+        let other = vec![
+            change(101, 300, Outcome::Heard),
+            change(90, read_ms, Outcome::Heard),
+            change(0, 0, Outcome::OwedNothing),
+        ];
+        put(&dir, AUDIO, &[one, call(other, vec![30, 500], within_ms)]);
         let costs = costs(&dir).unwrap();
         let line = "unmeasured: 2 offers, one way each, 530 ms in all, 500 ms at worst";
         assert_eq!(costs[1], line);
@@ -234,6 +243,16 @@ fn a_run_says_what_it_could_not_measure_and_whether_its_bound_was_told() {
     }
 }
 
+/// A call judged by what is heard states its bound and measures no change.
+#[test]
+fn a_run_that_measures_no_change_states_no_bound() {
+    let dir = scratch("no-bound");
+    put(&dir, AUDIO, &[json!(Line { talked: true, within_ms: Some(100), ..Line::default() })]);
+    let costs = costs(&dir).unwrap();
+    assert!(!costs.iter().any(|line| line.starts_with("bound: ")), "{costs:?}");
+}
+
+/// A run without its message log is refused, the file named.
 #[test]
 fn a_run_without_its_message_log_is_refused() {
     let dir = scratch("unlogged");

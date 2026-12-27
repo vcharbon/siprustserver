@@ -192,3 +192,7 @@ mod tests {
         assert_eq!(waits(&packets, &[(0, 60)]), [None, Some(wait), None]);
     }
 }
+
+#[cfg(test)]
+#[path = "waits_kept_tests.rs"]
+mod kept_tests;
