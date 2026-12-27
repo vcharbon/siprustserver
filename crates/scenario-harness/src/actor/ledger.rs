@@ -302,6 +302,12 @@ impl ObligationLedger {
             .any(|k| k.leg == leg && k.kind.rides_dialog() && !self.closed.contains(k))
     }
 
+    /// Whether `leg`'s own BYE awaits its final.
+    pub fn hanging_up(&self, leg: &'static str) -> bool {
+        let open = |k: &&ObligationKey| !self.closed.contains(*k);
+        self.opened.keys().filter(open).any(|k| k.leg == leg && k.kind == ObligationKind::Bye)
+    }
+
     /// Record a received request's CSeq on the stream `key` names: the
     /// dialog-creating INVITE's (the baseline, so the first in-dialog request
     /// is not a hole above an empty stream) or any in-dialog method's (BYE,

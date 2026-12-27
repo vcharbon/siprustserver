@@ -11,8 +11,8 @@ use scenario_harness::actor::{
 };
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{
-    Agent, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, Harness, WaiverScope, ANSWER_SDP,
-    OFFER_SDP,
+    Agent, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, Harness, ServerTxn, WaiverScope,
+    ANSWER_SDP, OFFER_SDP,
 };
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
@@ -220,41 +220,68 @@ async fn delayed_automatic_via_actorspec_holds_the_ack() {
     h.finish().await;
 }
 
-/// A held ACK still owed when the peer's BYE arrives goes out ahead of the
-/// 200 to that BYE (RFC 3261 §13.2.2.4): the BYE ends the hold with the
-/// dialog.
-#[tokio::test(start_paused = true)]
-async fn a_held_ack_goes_out_when_the_peer_hangs_up() {
-    let h = Harness::new("actor-delayed-ack-peer-bye").describe(
-        "alice holds the ACK of her re-INVITE's 200 for 4 s; bob hangs up 300 ms after that \
-         200, and she ACKs it before she answers his BYE",
+/// Alice re-INVITEs bob, then takes `then`, holding the ACK of the re-INVITE's
+/// 200 for 4 s, while `bob_side` plays bob once he took it.
+async fn re_invited_holding_the_ack<F: std::future::Future<Output = ()>>(
+    name: &str,
+    then: Vec<Goal>,
+    bob_side: impl FnOnce(Agent, ServerTxn, ServerTxn) -> F,
+) {
+    let h = Harness::new(name).describe(
+        "alice holds the ACK of her re-INVITE's 200 for 4 s; a BYE ends the call first, and \
+         she ACKs that 200 before her dialog is over",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let goals = vec![
+    let mut goals = vec![
         Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
         Goal::new(Barrier::AllConfirmed(&["alice"]), GoalStep::Reinvite),
     ];
+    goals.extend(then);
     let mut caller = caller("alice", &alice, ("bob", bob.clone()), goals);
     caller.delayed = vec![DelayedAutomatic::ack_after(4000).on_invite(1)];
     let settle = SettleBarrier::default_ceiling();
     let call = ActorCall::new(vec![caller], vec![], settle, Expect::answered());
-    let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "tok-peer-bye");
+    let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", name);
     let ctx = CallCtx::new();
-    let bob_side = async {
+    let bobs = async {
         let mut uas = bob.receive("INVITE").await;
         uas.respond(200, "OK").with_sdp(ANSWER_SDP).send().await;
         bob.receive("ACK").await;
-        let mut reinvite = bob.receive("INVITE").await;
+        let reinvite = bob.receive("INVITE").await;
+        bob_side(bob.clone(), uas, reinvite).await;
+    };
+    let (res, ()) = tokio::join!(run_built_actor_call(call, &env, &ctx), bobs);
+    assert!(res.is_success(), "the call ends on the BYE, got {res:?}");
+    h.finish().await;
+}
+
+/// A held ACK still owed when the peer's BYE arrives goes out ahead of the
+/// 200 to that BYE (RFC 3261 §13.2.2.4).
+#[tokio::test(start_paused = true)]
+async fn a_held_ack_goes_out_when_the_peer_hangs_up() {
+    let bob_side = |bob: Agent, uas: ServerTxn, mut reinvite: ServerTxn| async move {
         reinvite.respond(200, "OK").with_sdp(ANSWER_SDP).send().await;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let mut bye = uas.dialog().bye().await;
         bob.receive("ACK").await;
         bye.expect(200).await;
     };
-    let (res, ()) = tokio::join!(run_built_actor_call(call, &env, &ctx), bob_side);
-    assert!(res.is_success(), "the call ends on bob's BYE, got {res:?}");
-    h.finish().await;
+    re_invited_holding_the_ack("actor-delayed-ack-peer-bye", vec![], bob_side).await;
+}
+
+/// The 200 to a re-INVITE that crosses the caller's own BYE is ACKed at once:
+/// the BYE leaves no time to hold its ACK.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_crossing_the_caller_s_own_bye_is_acked_at_once() {
+    let bob_side = |bob: Agent, _: ServerTxn, mut reinvite: ServerTxn| async move {
+        let mut bye = bob.receive("BYE").await;
+        reinvite.respond(200, "OK").with_sdp(ANSWER_SDP).send().await;
+        bye.respond(200, "OK").await;
+        bob.receive("ACK").await;
+    };
+    let bye = vec![Goal::new(Barrier::None, GoalStep::Bye)];
+    re_invited_holding_the_ack("actor-delayed-ack-own-bye", bye, bob_side).await;
 }
 
 /// A SCOPED delayed automatic (`on_invite(1)`) holds ONLY the named

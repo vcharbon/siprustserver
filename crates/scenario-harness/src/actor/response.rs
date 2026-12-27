@@ -19,7 +19,7 @@ use super::offer_rounds::Round;
 use super::reneg_done::{complete_originated_reinvite, refused_reneg};
 use super::runner::ActorState;
 use super::session::DialogKey;
-use super::state::{LegPhase, Observation, SubflowState};
+use super::state::{Observation, SubflowState};
 use super::{Dwell, GoalStep};
 use crate::agent::InviteResponseFate;
 use crate::{ClientInvite, StepError};
@@ -379,7 +379,7 @@ pub(super) async fn react_response(
             // ACK: schedule it on the reactor's own arm — the goal cursor keeps
             // running, so the actor's traffic DURING the hold (the deviation's
             // point) is not serialized behind it.
-            let ended = st.obs.with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated);
+            let ended = st.obs.with_snapshot(|s| s.leg_hung_up(st.role));
             if !ended && st.rounds.is_open(&rode(&resp), Round::Reinvite, cseq) {
                 if let Some(delay) =
                     st.reinvite_ordinals.get(&cseq).copied().and_then(|o| st.ack_hold_for(o))

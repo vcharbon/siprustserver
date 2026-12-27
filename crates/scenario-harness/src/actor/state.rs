@@ -361,6 +361,12 @@ impl StateInner {
         self.ledger.awaits_own_final(role)
     }
 
+    /// Whether a BYE of either party ends or ended `role`'s dialog
+    /// (RFC 3261 §15).
+    pub fn leg_hung_up(&self, role: &'static str) -> bool {
+        self.leg(role).phase() == LegPhase::Terminated || self.ledger.hanging_up(role)
+    }
+
     /// Human descriptions of the still-open obligations (the settle FAIL detail).
     pub fn describe_open(&self) -> Vec<String> {
         self.ledger.describe_open()
