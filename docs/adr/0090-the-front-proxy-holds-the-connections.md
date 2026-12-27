@@ -51,8 +51,9 @@ sender reads it as this proxy being out; and what the parser refused, past the r
 held to, as on a worker that holds the connections.
 
 A worker handed a request of a call that another live worker holds, which a proxy misread as dead,
-refuses it 500 with a `Retry-After`: the call goes on. The relay between workers (ADR-0047 D1)
-carries datagrams alone, as its envelope names neither home nor peer.
+refuses it 500 with a `Retry-After`, which leaves the dialog up. An answer or an ACK so handed is
+counted and lost, for nobody sends it again. The relay between workers (ADR-0047 D1) carries
+datagrams alone, as its envelope names neither home nor peer. The Limits state what it costs.
 
 ### 5. A worker is told that nobody was reached
 
@@ -106,8 +107,13 @@ moves between proxies, the answers of a worker would come to the one that holds 
 
 - Over plain TCP no peer is told from another, as on a worker that holds the connections itself: a
   CANCEL is known by what it names (§9.2).
+- While a proxy misreads a live worker as dead, a call on a connection is not served as one over
+  datagrams is. A refused BYE leaves the other party up until the worker next probes the call. A lost
+  answer to that probe ends the call, as a lost ACK does once its 2xx is given up.
 - A worker does not hold a link to the share of its event queue that connections of its own have: one
-  peer's flood would stop every peer. A limit on the messages of each, at the proxy, is what holds it.
+  peer's flood would stop every peer. The proxy's limit on the messages of a peer bounds what an
+  authenticated one sends. Nothing bounds a peer over plain TCP: its flood can fill the queue, which
+  then drops the datagrams of others.
 - A worker keeps the name of each authenticated peer it heard for its life: as many as the
   authorities it trusts have certified.
 - A caller nobody can connect to is reached by a request over TLS alone, by its name.

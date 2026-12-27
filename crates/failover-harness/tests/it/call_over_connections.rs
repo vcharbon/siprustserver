@@ -484,6 +484,53 @@ async fn a_worker_misread_as_dead_costs_a_live_call_one_request() {
     }
 }
 
+/// What alice sends while the proxy misreads her worker does not reach it. Her BYE is
+/// refused, and once she is gone bob stays up until the worker probes her; her answer to
+/// a probe is lost, and the worker ends the call. Either way the call ends whole.
+#[tokio::test(start_paused = true)]
+async fn a_worker_misread_as_dead_ends_the_call_by_its_probe() {
+    for (transport, [alices, _], named) in OVER {
+        for leaves in [true, false] {
+            let name = format!("call-over-{named}-owner-misread-leaves-{leaves}");
+            let mut recipe = to(BOB, "udp");
+            recipe.tune = Arc::new(|config| config.keepalive_interval_sec = 120);
+            let cluster = Cluster::start_over(transport, &name, &recipe, &[alices]).await;
+            let alice = cluster.fh.agent("alice", alices).await;
+            let bob = cluster.fh.agent("bob", BOB).await;
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+            let mut uas = bob.receive("INVITE").await;
+            let (owner, _) = failover_harness::worker_ordinals(uas.request());
+            uas.respond(200, "OK").with_sdp(ANSWER).await;
+            call.expect(200).await;
+            let mut dialog = call.ack().await;
+            bob.receive("ACK").await;
+            let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+            cluster.fh.advance(Duration::from_secs(2)).await;
+
+            cluster.proxy.set_health(&owner, WorkerHealth::Dead);
+            if leaves {
+                dialog.bye().await.expect(500).await;
+                cluster.proxy.set_health(&owner, WorkerHealth::Alive);
+                cluster.fh.is_lost_to(at(alices), at(OUTSIDE));
+            }
+            tokio::time::sleep(Duration::from_secs(116)).await;
+            if !leaves {
+                alice.receive("OPTIONS").await.respond(200, "OK").await;
+            }
+            bob.receive("OPTIONS").await.respond(200, "OK").await;
+            if !leaves {
+                cluster.fh.advance(Duration::from_secs(1)).await;
+                cluster.proxy.set_health(&owner, WorkerHealth::Alive);
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                alice.receive("BYE").await.respond(200, "OK").await;
+            }
+            bob.receive("BYE").await.respond(200, "OK").await;
+            let parties = if leaves { &[&bob][..] } else { &[&alice, &bob] };
+            ends_clean(cluster, &name, &call_ref, parties).await;
+        }
+    }
+}
+
 /// Alice and bob each write the header by which the proxy and a worker state whose a
 /// message is, in the name of somebody else: the call is theirs all the same, and
 /// neither reads it of the other.
