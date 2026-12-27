@@ -273,6 +273,7 @@ impl Way<'_> {
                 at_ms: from_ms - answered_ms,
                 owed_ms: stretch.len() as u64 * PTIME_MS,
                 wait_ms: begun.map(|wait| wait.ms).max().unwrap_or(0),
+                read_ms: 0,
                 missed_ms: missed as u64 * PTIME_MS,
                 outcome: outcome(&stretch),
             }
@@ -300,6 +301,7 @@ impl Way<'_> {
                 at_ms: from_ms - answered_ms,
                 owed_ms: 0,
                 wait_ms: last.map_or(0, |at_ms| at_ms - from_ms),
+                read_ms: 0,
                 missed_ms: 0,
                 outcome: Outcome::Closed,
             }

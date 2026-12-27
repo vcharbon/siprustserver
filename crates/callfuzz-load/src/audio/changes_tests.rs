@@ -166,9 +166,10 @@ async fn a_wait_is_the_changes_it_began_in() {
     assert_eq!(outcomes, [Outcome::InAnEarlierWait; 2]);
 }
 
-/// The generator does not run for the 400 ms the relay's packets come in.
+/// The generator does not run for the 400 ms the relay's packets come in: its
+/// listener may have waited as long, and no one can tell.
 #[tokio::test(start_paused = true)]
-async fn what_a_generator_reads_late_is_no_wait_of_its_listener() {
+async fn what_a_generator_reads_late_is_neither_a_wait_nor_held_within_a_bound() {
     for (stalled, slow) in [(false, vec![SLOW_CHANGE]), (true, vec![])] {
         let mut call = called(tests::drawn(1, &[])).await;
         call.is_answered();
@@ -179,8 +180,25 @@ async fn what_a_generator_reads_late_is_no_wait_of_its_listener() {
         call.hangs_up();
         let stalls = if stalled { Stalls::from((1000, 1400)) } else { Stalls::default() };
         let heard = call.recorded_with(stalls).await;
+        let unmeasured = |within_ms| heard.changes.iter().any(|c| c.is_unmeasured(within_ms));
+        assert_eq!((unmeasured(200), unmeasured(500)), (stalled, false), "{:?}", heard.changes);
         assert_eq!(clauses(&heard.held_within(Some(200))), slow);
     }
+}
+
+/// The relay sends on what it kept for 400 ms while the generator runs, as what
+/// it reads then shows, though it is late a while more.
+#[tokio::test(start_paused = true)]
+async fn what_a_generator_reads_before_it_is_late_no_more_is_a_wait() {
+    let mut call = called(tests::drawn(1, &[])).await;
+    call.is_answered();
+    call.goes_on_for(1000).await;
+    call.reoffers((0, 2), (call.parties[0], "sendrecv", "sendrecv"));
+    call.does_for(Misdeed::Queues, 400).await;
+    call.goes_on_for(1000).await;
+    call.hangs_up();
+    let heard = call.recorded_with(Stalls::from((1000, 1440))).await;
+    assert_eq!(clauses(&heard.held_within(Some(200))), [SLOW_CHANGE]);
 }
 
 /// 100 ms the relay kept of the callee's audio, sent as the caller's move is
@@ -257,9 +275,10 @@ async fn what_is_read_late_as_a_way_opens_again_is_not_heard_while_it_was_closed
     assert!(closing.wait_ms <= 20, "{closing}");
 }
 
-/// The relay takes nothing while the caller's move waits for its answer.
+/// The relay takes nothing while the caller's move waits for its answer: what it
+/// says from the port it leaves is owed no one, what it is to hear on either is.
 #[tokio::test(start_paused = true)]
-async fn what_is_said_while_a_move_waits_for_its_answer_is_owed_no_one() {
+async fn a_mover_is_owed_its_peers_audio_while_its_move_waits_for_its_answer() {
     let (mut call, to) = about_to_move().await;
     call.asks((0, 2), (to, "sendrecv", "sendrecv"));
     call.does_for(Misdeed::Deaf, 300).await;
@@ -268,28 +287,63 @@ async fn what_is_said_while_a_move_waits_for_its_answer_is_owed_no_one() {
     call.goes_on_for(1000).await;
     call.hangs_up();
     let heard = call.heard().await;
-    assert!(heard.changes.iter().all(|change| change.wait_ms <= 20), "{:?}", heard.changes);
+    let longest = |leg| {
+        let toward = heard.changes.iter().filter(|change| change.to == leg);
+        toward.map(|change| change.wait_ms).max().unwrap()
+    };
+    assert!((280..=320).contains(&longest(CALLER)), "{:?}", heard.changes);
+    assert!(longest(CALLEE) <= 20, "{:?}", heard.changes);
+    assert_eq!(heard.unmeasured_ms, [300]);
 }
 
-/// The relay takes nothing between a re-offer and a hold: the audio of the
-/// resume is not what its listener waited for.
+/// The relay takes nothing while the caller waits 300 ms to be told it may hold
+/// its peer.
 #[tokio::test(start_paused = true)]
-async fn a_wait_ends_with_the_way_it_is_for() {
+async fn what_an_offer_may_close_is_owed_no_one_while_it_waits_for_its_answer() {
     let mut call = called(tests::drawn(1, &[])).await;
-    let own = call.parties[0];
     call.is_answered();
     call.goes_on_for(1000).await;
-    call.reoffers((0, 2), (own, "sendrecv", "sendrecv"));
-    call.does_for(Misdeed::Deaf, 100).await;
-    call.reoffers((0, 3), (own, "inactive", "inactive"));
-    call.goes_on_for(300).await;
-    call.reoffers((0, 4), (own, "sendrecv", "sendrecv"));
-    call.goes_on_for(500).await;
+    call.asks((0, 2), (call.parties[0], "sendonly", "sendonly"));
+    call.does_for(Misdeed::Deaf, 300).await;
+    call.accepts((0, 2), "recvonly");
+    call.goes_on_for(1000).await;
     call.hangs_up();
     let heard = call.heard().await;
-    for leg in [CALLER, CALLEE] {
-        let outcomes = ["reoffer", "resume"].map(|kind| toward(&heard, kind, leg)[0].outcome);
-        assert_eq!(outcomes, [Outcome::NeverHeard, Outcome::Heard], "{:?}", heard.changes);
+    let toward_the_holder = heard.changes.iter().filter(|change| change.to == CALLER);
+    assert!(toward_the_holder.clone().count() > 0);
+    assert!(toward_the_holder.clone().all(|c| c.wait_ms <= 20), "{:?}", heard.changes);
+    assert_eq!(heard.unmeasured_ms, [300]);
+}
+
+/// The relay takes nothing between a re-offer and a hold of 300 ms: what its
+/// listener waited for comes with the resume, the hold no part of the wait. One
+/// no resume follows ends it unheard.
+#[tokio::test(start_paused = true)]
+async fn a_wait_goes_on_past_a_hold_which_is_no_part_of_it() {
+    for resumed in [true, false] {
+        let mut call = called(tests::drawn(1, &[])).await;
+        let own = call.parties[0];
+        call.is_answered();
+        call.goes_on_for(1000).await;
+        call.reoffers((0, 2), (own, "sendrecv", "sendrecv"));
+        call.does_for(Misdeed::Deaf, 100).await;
+        call.reoffers((0, 3), (own, "inactive", "inactive"));
+        call.goes_on_for(300).await;
+        if resumed {
+            call.reoffers((0, 4), (own, "sendrecv", "sendrecv"));
+        }
+        call.goes_on_for(500).await;
+        call.hangs_up();
+        let heard = call.heard().await;
+        for leg in [CALLER, CALLEE] {
+            let reoffer = toward(&heard, "reoffer", leg)[0];
+            let outcome = if resumed { Outcome::Heard } else { Outcome::NeverHeard };
+            assert_eq!(reoffer.outcome, outcome, "{:?}", heard.changes);
+            assert!((80..=140).contains(&reoffer.wait_ms), "{reoffer}");
+            let resumes = toward(&heard, "resume", leg);
+            assert!(resumes.iter().all(|resume| resume.outcome == Outcome::Heard));
+            assert_eq!(resumes.len(), usize::from(resumed));
+        }
     }
 }
 

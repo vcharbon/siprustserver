@@ -117,6 +117,9 @@ pub struct Heard {
     /// What each change of the call cost the party that hears it, judged by its
     /// packets.
     pub changes: Vec<Change>,
+    /// How long each offer waited for its answer that left what a party said
+    /// meanwhile owed or not by it: one that closes its way or moves it.
+    pub unmeasured_ms: Vec<u64>,
     /// The longest the generator did not run while the call went on.
     pub generator_late_ms: u64,
     /// The judgement's figures, of a call that talked.
@@ -275,6 +278,7 @@ impl Ended {
             findings,
             unverified,
             changes,
+            unmeasured_ms: Vec::new(),
             generator_late_ms,
             report,
         }
@@ -499,6 +503,10 @@ mod changes_tests;
 #[cfg(test)]
 #[path = "audio/held_tests.rs"]
 mod held_tests;
+
+#[cfg(test)]
+#[path = "audio/deaf_tests.rs"]
+mod deaf_tests;
 
 #[cfg(test)]
 #[path = "audio/seeded_tests.rs"]

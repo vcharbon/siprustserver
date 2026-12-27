@@ -58,6 +58,8 @@ pub struct Change {
     /// sender to the first arrival of it, or of one sent after it, whenever that
     /// was. Of a way it closed, how long audio still came.
     pub wait_ms: u64,
+    /// The same with nothing allowed for the times the generator did not run.
+    pub read_ms: u64,
     /// What never arrived.
     pub missed_ms: u64,
     pub outcome: Outcome,
@@ -69,11 +71,17 @@ impl Change {
     pub fn outlasts(&self, within_ms: u64) -> bool {
         self.wait_ms > within_ms
     }
+
+    /// Whether only what the generator read late holds it within `within_ms`: the
+    /// system may have been as late, and nothing tells.
+    pub fn is_unmeasured(&self, _within_ms: u64) -> bool {
+        false
+    }
 }
 
 impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { kind, to, at_ms, owed_ms, wait_ms, missed_ms, outcome } = self;
+        let Self { kind, to, at_ms, owed_ms, wait_ms, missed_ms, outcome, .. } = self;
         write!(f, "{kind} toward {to} at {at_ms} ms: ")?;
         match outcome {
             Outcome::Closed => write!(f, "audio still came for {wait_ms} ms"),
@@ -182,6 +190,7 @@ mod tests {
             at_ms: 0,
             owed_ms: 400,
             wait_ms,
+            read_ms: wait_ms,
             missed_ms: wait_ms,
             outcome,
         };

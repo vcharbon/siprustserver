@@ -207,3 +207,7 @@ fn in_sequence(heard: &MediaTrace, ptime_ms: u64, past_ms: u64) -> Leaps {
 #[cfg(test)]
 #[path = "leaps_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "leaps_order_tests.rs"]
+mod order_tests;
