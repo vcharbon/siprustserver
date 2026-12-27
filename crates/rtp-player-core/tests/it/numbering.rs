@@ -36,16 +36,18 @@ fn a_leap_moves_the_timestamp_and_the_sequence_under_the_same_ssrc() {
 }
 
 /// A numbering opened at the end of both its fields goes on at their start
-/// (RFC 3550 §5.1); the one a restart draws after it is its own.
+/// (RFC 3550 §5.1), whenever its first play comes and whatever said nothing
+/// before; the one a restart draws after it is its own.
 #[test]
 fn a_stated_opening_wraps_both_fields() {
     let opening = Some(Opening { seq: 65_534, timestamp: u32::MAX - 159 });
     let mut s = Stream::new(StreamConfig { opening, ..Default::default() }, 7, ms(40)).unwrap();
-    let packets = on(&mut s, Script::new().then(frames(3)), ms(40));
+    assert!(on(&mut s, Script::new(), ms(60)).is_empty());
+    let packets = on(&mut s, Script::new().then(frames(3)), ms(900));
     let numbers = |p: &Rtp| (p.seq, p.timestamp);
     let wrapped: Vec<_> = packets.iter().map(numbers).collect();
     assert_eq!(wrapped, [(65_534, u32::MAX - 159), (65_535, 0), (0, 160)]);
-    let restarted = on(&mut s, Script::new().then(Verb::Restart).then(frames(1)), ms(100));
+    let restarted = on(&mut s, Script::new().then(Verb::Restart).then(frames(1)), ms(960));
     assert_ne!(numbers(&restarted[0]), (1, 320));
 }
 

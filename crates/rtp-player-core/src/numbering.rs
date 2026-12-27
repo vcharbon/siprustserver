@@ -54,6 +54,12 @@ impl Numbering {
         Self { next_seq: Seq::new(seq), first_timestamp: Timestamp::new(timestamp), ..self }
     }
 
+    /// This numbering, nothing sent in it yet, its first timestamp that of
+    /// tick `tick`.
+    pub(crate) fn starts_at(&mut self, tick: u64) {
+        self.origin_tick = tick;
+    }
+
     pub const fn ssrc(&self) -> Ssrc {
         self.ssrc
     }

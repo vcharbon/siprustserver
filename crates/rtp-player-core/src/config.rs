@@ -37,7 +37,8 @@ pub struct StreamConfig {
     pub opening: Option<Opening>,
 }
 
-/// The sequence number and the timestamp a numbering starts at.
+/// The sequence number and the timestamp of a stream's first packet, however
+/// long after its start the first play comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opening {
     pub seq: u16,
