@@ -5,12 +5,14 @@
 //! The test policy re-serializes a peer's description once the call has a
 //! restatement. A↔B relays as written; B transfers A to C, and from the realign
 //! on every peer description leaves in canonical form — the direction moved
-//! after `a=ptime` or stated where the author wrote none — on both legs.
+//! after `a=ptime` or stated where the author wrote none — on both legs. A
+//! version the far party never received restates the `o=` line alone (RFC 3264
+//! §8) and is no such restatement.
 
 use std::sync::Arc;
 
 use b2bua::config::{SdpCrossing, SdpForm, SdpFormPolicy};
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 
@@ -113,4 +115,44 @@ async fn the_service_policy_forms_descriptions_after_the_calls_restatement() {
     b2bua.assert_fully_reaped();
     settle_until(|| !b2bua.cdr_records().is_empty()).await;
     let _ = h.finish().await;
+}
+
+/// alice's offer at version 2 is refused 420 here and bob never sees it. Her
+/// version 3 reaches him as her version 2, its `o=` line alone restated, and
+/// his answer, a version he spent himself, reaches her byte for byte.
+#[tokio::test(start_paused = true)]
+async fn a_closed_version_gap_leaves_every_description_in_its_authors_form() {
+    let s = B2buaScene::with_b2bua("sdp-form-policy-version-gap", |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob)
+            .tune(|c| c.sdp_form = Arc::new(CanonicalOnceRestated))
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(ALICE_OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(BOB_ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut refused = dialog
+        .send_request(InDialogMethod::Invite)
+        .with_sdp(ALICE_REALIGNED)
+        .with_header("Require", "an-extension-unknown-here")
+        .send()
+        .await;
+    refused.expect(420).await;
+
+    let offer = ALICE_REALIGNED.replace("alice 101 2 ", "alice 101 3 ").replace("10004", "10006");
+    let answer = BOB_ANSWER.replace("bob 202 1 ", "bob 202 2 ").replace("20000", "20002");
+    let mut reoffer = dialog.request(InDialogMethod::Invite, Some(&offer)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let offered = String::from_utf8_lossy(at_bob.request().body()).into_owned();
+    at_bob.respond(200, "OK").with_sdp(&answer).await;
+    let answered = String::from_utf8_lossy(reoffer.expect(200).await.body()).into_owned();
+    dialog.ack(None).await;
+    s.bob.receive("ACK").await;
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+    assert_eq!(answered, answer, "his own version 2, byte for byte");
+    assert_eq!(offered, offer.replace("alice 101 3 ", "alice 101 2 "), "her o= line alone");
 }
