@@ -314,6 +314,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         rejection,
         provisional,
         answer_preempted,
+        sent_at_ms,
         ended_at_timer_b,
         retries_left,
         retry_of,
@@ -336,6 +337,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *rejection == b.rejection
         && *provisional == b.provisional
         && *answer_preempted == b.answer_preempted
+        && *sent_at_ms == b.sent_at_ms
         && *ended_at_timer_b == b.ended_at_timer_b
         && *retries_left == b.retries_left
         && *retry_of == b.retry_of

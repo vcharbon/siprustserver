@@ -15,7 +15,8 @@
 //!   other INVITE a dialog last sent while no 2xx was taken for it — a non-2xx
 //!   closes a re-INVITE's record: such a round awaits a final only the dead
 //!   node's Via can carry. A relay settled for its originator ahead of its
-//!   target's final is one until its bound ends, its CANCEL held on it.
+//!   target's final is one until 64·T1 past its first copy, its CANCEL held on
+//!   it.
 //! - a **server INVITE** this stack admitted: the a-leg's dialog-creating
 //!   INVITE while it has no final, rebuilt whole so a CANCEL draws its 487
 //!   under the To-tag the caller's early dialog holds, carrying the latest
@@ -290,8 +291,10 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
 /// the leg's dialling INVITE has no final; else, unless `record` is that
 /// INVITE ([`is_dialling_invite`]), while it awaits its final (no 2xx taken,
 /// not ended at Timer B), and, once its originator is answered
-/// (`cancelled`), until its bound ends: nothing else ends that round where its
-/// target stays silent. A re-INVITE records no provisional, and carries the
+/// (`cancelled`), until 64·T1 past its first copy ([`settled_past_timer_b`]):
+/// it is then held, sent no more
+/// ([`given_up_seeds`](super::given_up_dialled::given_up_seeds)). A re-INVITE
+/// records no provisional, and carries the
 /// newest earlier ACK its record keeps (the older ones are record state the
 /// rules read) and its CANCEL ([`reinvite_seed`]).
 fn sent_invite_seed(
@@ -305,7 +308,7 @@ fn sent_invite_seed(
     let initial_in_flight = leg.outbound_invite().is_some_and(|i| i.final_received.is_none());
     let round_open = !is_dialling_invite(leg, record)
         && call::helpers::invite_awaits_final(dialog)
-        && !(record.cancelled && invite_left(leg, record, now_ms) == Some(0));
+        && !settled_past_timer_b(record, now_ms);
     if !(initial_in_flight || round_open) {
         return None;
     }
@@ -324,6 +327,13 @@ fn sent_invite_seed(
             });
     }
     Some(seed)
+}
+
+/// Whether `record` is a relayed INVITE whose originator is answered, 64·T1
+/// past its first copy at `now_ms`: nothing on record ends it there, and no
+/// copy of it leaves any more (RFC 3261 §17.1.1.2).
+pub(super) fn settled_past_timer_b(record: &RequestRecord, now_ms: i64) -> bool {
+    record.cancelled && record.invite.as_ref().is_some_and(|x| x.past_timer_b(now_ms))
 }
 
 /// The client seed of the re-INVITE `sent`, `record` its request record, with

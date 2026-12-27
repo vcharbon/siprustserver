@@ -5,7 +5,7 @@
 
 use call::helpers::{add_record, bump_our_cseq, find_b_leg, leg_kind};
 use call::TxnKind;
-use call::{ByeDisposition, Call, DialogId, RequestRecord};
+use call::{ByeDisposition, Call, DialogId, InviteExchange, RequestRecord};
 use sip_message::generators::{
     self, CapabilitySet, GenerateInDialogRequestOpts, InDialogMethod, RelayScope, RelaySituation,
 };
@@ -320,6 +320,10 @@ impl ActionExecutor<'_> {
                     let record = RequestRecord {
                         sent: Some(super::request_record::sent_request(&out_req, &dest)),
                         deadline_ms: Some(self.config.invite_bound_ends_at(self.now_ms)),
+                        invite: Some(InviteExchange {
+                            sent_at_ms: Some(self.now_ms),
+                            ..InviteExchange::default()
+                        }),
                         ..received
                     };
                     call::helpers::open_sent_invite(call, target_leg, &t_id, record)

@@ -10,9 +10,9 @@ use serde_json::Value;
 use crate::common::representative_call;
 
 /// The representative call with every instant-bearing slice the fixture leaves
-/// empty filled in: a transfer, a termination, an own NOTIFY, when the ACK of
-/// the 2xx to the INVITE a dialog sent left and the last re-ACKed copy of that
-/// 2xx, the same of an earlier ACK it keeps, the end of each INVITE it sent or
+/// empty filled in: a transfer, a termination, an own NOTIFY, when the INVITE a
+/// dialog sent left, when the ACK of its 2xx did and the last re-ACKed copy of
+/// that 2xx, the same of an earlier ACK it keeps, the end of each INVITE it sent or
 /// keeps to send, and a message ring entry on each leg.
 fn every_instant_present() -> Call {
     let mut call = representative_call();
@@ -51,6 +51,7 @@ fn every_instant_present() -> Call {
         }));
         dialog.refused_invite = Some(RefusedInvite { cseq: 7, timer_h_at_ms: 1_779_440_067_000 });
         if let Some(x) = call::helpers::sent_exchange_mut(dialog) {
+            x.sent_at_ms = Some(1_779_440_063_000);
             x.re_acked_copy = Some(ReAckedCopy { copy: 11, at_ms: 1_779_440_066_000 });
             x.earlier_acks = vec![EarlierAck {
                 ack: RetainedEmission::on_trigger(
@@ -152,6 +153,7 @@ fn every_instant_moves_by_the_offset_and_nothing_else_moves() {
         "earlier_acks",
         "refused_invite",
         "sent_invite.deadline_ms",
+        "sent_invite.invite.sent_at_ms",
         "retry_waits.deadline_ms",
         ".invite.deadline_ms",
     ] {

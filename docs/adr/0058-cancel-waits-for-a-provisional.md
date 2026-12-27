@@ -109,9 +109,11 @@ replaces the parked datagram. Counter: `cancel_retransmits`.
   CANCEL, a re-INVITE's or a dialling INVITE's past Timer B
   (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
 - A relayed re-INVITE whose sender was answered before the loss is rebuilt with
-  its CANCEL held until the target's next provisional, within the INVITE's bound,
-  and its late final is ACKed; past Timer B it is held 64·T1, sent no more, as is
-  this stack's own re-INVITE (`settled_reinvite_after_a_loss.rs`).
+  its CANCEL held until the target's next provisional, and its late non-2xx is
+  ACKed. From 64·T1 past its first copy it is sent no more, and held until 64·T1
+  past its bound: the record does not tell a target who rang, under no Timer B,
+  from a silent one. This stack's own, ended at Timer B, is held 64·T1 past it
+  (`settled_reinvite_after_a_loss.rs`).
 
 ## Pinned by
 

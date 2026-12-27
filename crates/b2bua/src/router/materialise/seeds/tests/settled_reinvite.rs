@@ -1,13 +1,16 @@
 //! A re-INVITE its originator holds a final for, or that Timer B ended, seeds
 //! what its target may still send: his late final, or the provisional that
-//! releases its CANCEL.
+//! releases its CANCEL. Past 64·T1 from its first copy it is held, sent no more.
 
 use super::*;
 use crate::router::materialise::given_up_dialled::given_up_seeds;
 use crate::router::materialise::{has_invite_to_serve, holds_cancel_on};
 
-const ENDS_AT_MS: i64 = 158_000;
-const TIMER_B_AT_MS: i64 = 32_000;
+const SENT_AT_MS: i64 = 1_000;
+const TIMER_B_AT_MS: i64 = 33_000;
+const ENDS_AT_MS: i64 = 159_000;
+/// 64·T1 past the bound: nothing the target sends is awaited any more.
+const HELD_UNTIL_MS: i64 = 191_000;
 
 /// An answered call whose b-leg dialog last sent `record`.
 fn call_sending(record: RequestRecord) -> Call {
@@ -17,13 +20,14 @@ fn call_sending(record: RequestRecord) -> Call {
     call_with(LegState::Confirmed, leg)
 }
 
-/// A relayed re-INVITE settled for its originator, its bound ending at
-/// `ends_at`.
-fn settled(ends_at: Option<i64>) -> Call {
+/// A relayed re-INVITE as it left at [`SENT_AT_MS`], settled for its originator
+/// where `cancelled`.
+fn relayed(cancelled: bool) -> Call {
     call_sending(RequestRecord {
         sent: Some(b_handle(REINVITE_BRANCH, 2)),
-        deadline_ms: ends_at,
-        ..relayed_reinvite(2, true)
+        deadline_ms: Some(ENDS_AT_MS),
+        invite: Some(call::InviteExchange { sent_at_ms: Some(SENT_AT_MS), ..Default::default() }),
+        ..relayed_reinvite(2, cancelled)
     })
 }
 
@@ -59,20 +63,30 @@ fn held(call: &Call, now_ms: i64) -> Vec<(bool, u64)> {
 
 #[test]
 fn a_settled_relay_seeds_its_invite_with_its_cancel_held_and_no_server_half() {
-    let seeds = seeds_for(&settled(Some(ENDS_AT_MS)), 60_000);
-    assert_eq!(in_flight(&seeds), [(true, Some(98_000))]);
+    let seeds = seeds_for(&relayed(true), 21_000);
+    assert_eq!(in_flight(&seeds), [(true, Some(138_000))]);
     assert_eq!(client_branches(&seeds), [REINVITE_BRANCH]);
     assert!(server_branches(&seeds).is_empty(), "its originator holds its final");
 }
 
 #[test]
-fn a_settled_relay_is_in_flight_until_its_bound_ends_and_no_later() {
-    let call = settled(Some(ENDS_AT_MS));
-    assert!(has_invite_to_serve(&call, ENDS_AT_MS - 1));
-    assert!(!has_invite_to_serve(&call, ENDS_AT_MS));
-    assert!(seeds_for(&call, ENDS_AT_MS).is_empty());
-    assert_eq!(held(&call, ENDS_AT_MS), []);
-    assert_eq!(in_flight(&seeds_for(&settled(None), ENDS_AT_MS)), [(true, None)]);
+fn a_settled_relay_is_sent_again_until_64_t1_past_its_first_copy_and_held_from_there() {
+    let call = relayed(true);
+    assert!(has_invite_to_serve(&call, TIMER_B_AT_MS - 1));
+    assert_eq!(held(&call, TIMER_B_AT_MS - 1), []);
+
+    assert!(!has_invite_to_serve(&call, TIMER_B_AT_MS));
+    assert!(seeds_for(&call, TIMER_B_AT_MS).is_empty());
+    assert_eq!(held(&call, TIMER_B_AT_MS), [(true, 158_000)]);
+    assert_eq!(held(&call, HELD_UNTIL_MS - 1), [(true, 1)]);
+    assert_eq!(held(&call, HELD_UNTIL_MS), []);
+}
+
+#[test]
+fn a_relay_its_originator_still_awaits_is_in_flight_past_64_t1() {
+    let call = relayed(false);
+    assert_eq!(in_flight(&seeds_for(&call, TIMER_B_AT_MS)), [(false, Some(126_000))]);
+    assert_eq!(held(&call, TIMER_B_AT_MS), []);
 }
 
 #[test]
@@ -86,20 +100,12 @@ fn an_own_reinvite_ended_at_timer_b_is_held_for_64_t1_and_not_in_flight() {
 }
 
 #[test]
-fn a_settled_relay_ended_at_timer_b_holds_its_cancel_past_it() {
-    let mut call = settled(Some(ENDS_AT_MS));
-    let id = call.b_legs[0].dialogs.confirmed().expect("confirmed").id();
-    call::helpers::end_invite_at_timer_b(&mut call, "b-1", &id, TIMER_B_AT_MS);
-    assert!(seeds_for(&call, TIMER_B_AT_MS).is_empty());
-    assert_eq!(held(&call, TIMER_B_AT_MS + 2_000), [(true, 30_000)]);
-    assert!(holds_cancel_on(&call, REINVITE_BRANCH, TIMER_B_AT_MS + 2_000));
-}
-
-#[test]
-fn a_copy_holds_the_cancel_of_a_settled_relay_until_its_bound_ends() {
-    let call = settled(Some(ENDS_AT_MS));
-    assert!(holds_cancel_on(&call, REINVITE_BRANCH, ENDS_AT_MS - 1));
-    assert!(!holds_cancel_on(&call, "z9hG4bK-another", ENDS_AT_MS - 1));
-    assert!(!holds_cancel_on(&call, REINVITE_BRANCH, ENDS_AT_MS));
+fn a_copy_holds_the_cancel_of_a_settled_relay_sent_no_more_or_not() {
+    let call = relayed(true);
+    for now_ms in [TIMER_B_AT_MS - 1, TIMER_B_AT_MS, HELD_UNTIL_MS - 1] {
+        assert!(holds_cancel_on(&call, REINVITE_BRANCH, now_ms), "at {now_ms}");
+        assert!(!holds_cancel_on(&call, "z9hG4bK-another", now_ms), "at {now_ms}");
+    }
+    assert!(!holds_cancel_on(&call, REINVITE_BRANCH, HELD_UNTIL_MS));
     assert!(!holds_cancel_on(&ended(), REINVITE_BRANCH, TIMER_B_AT_MS), "it was not CANCELled");
 }
