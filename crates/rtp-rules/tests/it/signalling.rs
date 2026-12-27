@@ -370,6 +370,29 @@ fn a_packet_in_the_millisecond_of_the_answer_that_closes_its_direction_trips_no_
     assert_eq!(kinds(&checked(sent, hold_and_resume())), []);
 }
 
+/// Bob's answer at 200 opens his direction and the one at 300 closes it, both
+/// within the grace of 200 ms before the packets he sent under the first.
+#[test]
+fn a_packet_sent_while_its_direction_was_open_under_a_grace_long_trips_no_rule() {
+    let held = answered(
+        described(ALICE_END, ALICE, 210, Direction::SendOnly),
+        described(BOB_END, BOB, 300, Direction::RecvOnly),
+    );
+    let spoken = |packets| {
+        let options = Options {
+            formats: formats(),
+            signalling: Some(call(None, vec![held.clone()])),
+            tolerance: Tolerance { grace_ms: 200, ..Tolerance::EXACT },
+            ..Options::assert_exact()
+        };
+        let sent = spurt(BOB, ALICE, 0xb, 0, packets, 200);
+        check(&MediaTrace::new(records(sent)), options)
+    };
+    assert_eq!(kinds(&spoken(8)), [], "the last at 340");
+    let past = spoken(30);
+    assert_eq!((only(&past).kind, only(&past).at_ms), (Kind::DirectionClosed, 500));
+}
+
 #[test]
 fn a_packet_a_millisecond_after_the_answer_that_closes_its_direction_fails_a_test() {
     let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
