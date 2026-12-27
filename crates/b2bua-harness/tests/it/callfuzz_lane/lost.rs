@@ -10,6 +10,7 @@ use sip_message::sniff;
 use sip_net_testkit::{Named, NamedLoss};
 
 use super::faults::Faults;
+use super::shape::Family;
 use super::{fuzz_one, lane_config};
 
 /// The calls drawn for one message, at most, before one that sends it.
@@ -56,7 +57,7 @@ fn a_call_recovers(lost: NamedLoss) {
     let seeds = (0..).map(|n| config.seed_of(&format!("lost-{n}")));
     let drawing = seeds.filter(|seed| callfuzz::lost_message(*seed, &config) == Some(lost));
     for seed in drawing.take(TRIES) {
-        let judged = fuzz_one(config, Faults::default(), 0, seed);
+        let judged = fuzz_one(Family::Cell, config, Faults::default(), 0, seed);
         assert!(judged.findings.is_empty(), "{lost:?}, {seed:#018x}: {:?}", judged.findings);
         let sent = &judged.call.datagrams;
         let gone = |&at: &usize| sent[at].fault == Some(Fault::Dropped);

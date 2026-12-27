@@ -1,8 +1,7 @@
 //! The fuzzed cell shape: the nth call of a run is the nth draw among the
 //! cells its [`Filter`] keeps.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
@@ -15,6 +14,7 @@ use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
 use crate::audio::{binds_events, carried_by, Admits, Drawn};
+use crate::placed::Placed;
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
@@ -99,15 +99,7 @@ impl Filter {
 pub struct Cells {
     cells: Vec<Cell>,
     config: FuzzConfig,
-    placed: Mutex<Placed>,
-}
-
-/// The calls placed so far.
-#[derive(Default)]
-struct Placed {
-    count: u64,
-    /// The place of each call asked for and not built yet, by its token.
-    waiting: HashMap<String, u64>,
+    placed: Placed,
 }
 
 impl Cells {
@@ -125,7 +117,7 @@ impl Cells {
                  does not bind"
             ));
         }
-        Ok(Self { cells, config, placed: Mutex::default() })
+        Ok(Self { cells, config, placed: Placed::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.
@@ -133,23 +125,9 @@ impl Cells {
         call_seed(self.config.run_seed, self.config.call_seed, &format!("cell-{nth}"))
     }
 
-    /// The seed of the call `token`, which takes the run's next place the
-    /// first time it is asked for and leaves it once `built`.
-    fn seed_for(&self, token: &str, built: bool) -> u64 {
-        let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
-        let nth = placed.waiting.remove(token).unwrap_or_else(|| {
-            placed.count += 1;
-            placed.count - 1
-        });
-        if !built {
-            placed.waiting.insert(token.to_owned(), nth);
-        }
-        self.seed_at(nth)
-    }
-
     /// The seed the call `token`, not built yet, will draw from.
     pub fn coming(&self, token: &str) -> u64 {
-        self.seed_for(token, false)
+        self.seed_at(self.placed.of(token, false))
     }
 
     /// What the parties of the call of `seed` say, where it carries audio.
@@ -184,7 +162,7 @@ impl ActorScenario for Cells {
     /// the call's audio came to pass. A REFER, then a move of it where the
     /// environment says where to, are its last acts before the BYE.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        let seed = self.seed_for(&env.token, true);
+        let seed = self.seed_at(self.placed.of(&env.token, true));
         let cell = self.cell_of(seed);
         let mut plan = match self.config.probe {
             true => generator::probed_plan(&cell, default_binder()),

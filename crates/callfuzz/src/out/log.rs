@@ -84,12 +84,13 @@ pub fn read_log(mut log: impl BufRead) -> Result<Logged, String> {
 }
 
 /// Hand `out` every call of the message log `file`, each under the seed
-/// `seeds` gives its Call-ID; the lines the log lost are a finding of
-/// [`ACCOUNTING`].
+/// `seeds` gives its Call-ID and with what `judged` finds on its datagrams;
+/// the lines the log lost are a finding of [`ACCOUNTING`].
 pub(super) fn hand_over(
     out: &mut Output,
     file: &Path,
     seeds: &HashMap<String, u64>,
+    mut judged: impl FnMut(&mut Output, &str, &[Datagram]) -> Result<(), String>,
 ) -> Result<(), String> {
     let failed = |e: String| format!("{}: {e}", file.display());
     let log = File::open(file).map_err(|e| failed(e.to_string()))?;
@@ -104,6 +105,7 @@ pub(super) fn hand_over(
         })?;
     }
     for (call_id, datagrams) in logged.calls {
+        judged(out, &call_id, &datagrams)?;
         out.call(Call { seed: seeds.get(&call_id).copied(), call_id, datagrams });
     }
     Ok(())

@@ -207,3 +207,36 @@ fn a_run_without_its_message_log_is_refused() {
     let e = judge(&dir).unwrap_err();
     assert!(e.contains(MESSAGE_LOG), "{e}");
 }
+
+/// A call moved to its second destination is judged on its whole log, though
+/// its record passes: the first destination's leg went on ringing.
+#[test]
+fn a_call_that_left_its_first_destination_ringing_fails() {
+    let dir = scratch("moved");
+    let shaped = |call_id: &str, shape: &str| {
+        let mut record = record(call_id, "ok:rejected");
+        record["shape"] = json!(shape);
+        record
+    };
+    put(&dir, RECORDS, &[shaped("c1", FAILOVER_ID), shaped("c2", FAILOVER_ID)]);
+    let on_leg = |leg: &str, mut line: Value, first: (&str, &str)| {
+        line["leg"] = json!(leg);
+        line["raw"] = json!(line["raw"].as_str().unwrap().replace(first.0, first.1));
+        line
+    };
+    let legs = |call_id: &str, kept: (&str, &str)| {
+        let [invite, last, ack] = <[Value; 3]>::try_from(refused(call_id)).unwrap();
+        let first = [on_leg("bob", invite.clone(), ("", "")), on_leg("bob", last, kept)];
+        let second = on_leg("bob2", invite, ("branch=", "branch=z9hG4bK-2-"));
+        [&first[..], &[on_leg("bob", ack, ("", "")), second]].concat()
+    };
+    let rings = (BUSY, "SIP/2.0 180 Ringing");
+    put(&dir, MESSAGE_LOG, &[legs("c1", ("", "")), legs("c2", rings)].concat());
+    draws(&dir, &[(1, "c1"), (2, "c2")]);
+
+    assert_eq!(judge(&dir).unwrap().failed, 1);
+    let files = RunFiles::load(&dir).unwrap();
+    let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
+    assert_eq!((found.check.as_str(), found.clause.as_str()), (SWITCHED, "not_cancelled"));
+    assert_eq!((found.call_id.as_deref(), found.draw.as_deref()), (Some("c2"), Some("a draw")));
+}

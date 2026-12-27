@@ -59,7 +59,7 @@ fails only where the element does not recover.
 --drop-rate 0.03 --late-rate 0.03 --dup-rate 0.02 --echo-rate 0.05       # any datagram, by chance
 ```
 
-- `lost-message`: the first copy of one message is lost, on the caller's leg or the callee's:
+- `lost-message`: the first copy of one message is lost, on the caller's leg or a callee's:
   `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`,
   `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost(2xx@caller)`;
   `:unsent` follows where nothing in the call sends it, and nothing is then lost. A call may
@@ -71,6 +71,44 @@ fails only where the element does not recover.
 - The faults come from the call's seed: a replay loses the same messages.
 - Never drawn by name: a retransmission lost, an unreliable 18x, a message of a transfer's third
   party. Under any loss `reattempt` is not drawn: it needs a network that keeps every copy.
+
+## A second destination
+
+For an element that tries a second destination when the first one fails. Route the calls to
+`192.0.2.1:6001`, then to `192.0.2.1:6002`, whatever user the Request-URI names, with a no-answer
+time on the first route (20 s or so), and draw `fz_failover` in place of `fz_cell`:
+
+```bash
+--scenario fz_failover=1 --fuzz-failover-on 408,480,500,502,503,504
+```
+
+`--fuzz-failover-on` lists the refusals the element fails over on (these by default); it relays
+any other. A first destination that rings too long or answers nothing always fails over. Every
+other flag keeps its meaning, the loss flags above too. A node of the reference worker does it with
+`B2BUA_DEST2`.
+
+| Word | Values |
+|---|---|
+| `1st=` | how the first destination fails: `failover-<status>`, `kept-<status>` (relayed), `no-answer`, `dead` (not even a `100`) |
+| `before=` | what it sent first: `nothing`, `ringing`, `two-forks`, `early-media` (an unreliable `183` with a description), `reliable` (a PRACKed one) |
+| `cross=` | what crosses the switch: the caller's `cancel-` or `update-`, `ahead` of it or `behind`; the first destination's `late-ringing` or `late-answer`, crossing the element's CANCEL |
+| `2nd=` | `answers`, `answers-reliably`, `answers-unrung` (no provisional), `refuses-<status>`, `silent` |
+| `then=`, `by=` | what a party asks of the answered call, and who |
+
+The `switched` check reads the parties' datagrams of each call that moved:
+
+- `branch_reused`: both INVITEs under one Via branch (RFC 3261 §8.1.1.7). The Call-ID, the From tag
+  and the CSeq may stay, as on a proxy's forks (§16.6).
+- `answer_unreleased`, `not_cancelled`: the first destination's late 2xx without its ACK and BYE
+  (§13.2.2.4), or its ringing without a CANCEL (§9.1).
+- `answered_twice`: the second destination's description under the To tag the first one's came
+  under. The caller keeps the first answer she read (§13.2.1), so she talks to the destination that
+  failed. A To tag of its own for the second makes it legal, after a reliable `183` too (§12.1.2):
+  that is why `before=reliable` is drawn.
+- `stale_media`: the first destination's address in what the caller is told after the switch.
+
+Not drawn: a first destination that sends a `100` and nothing more (a proxy waits 3 minutes on it,
+§16.6), a redirection or a challenge, a third destination, `reattempt`.
 
 ## Read
 

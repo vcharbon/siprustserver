@@ -6,22 +6,19 @@
 //! where the call alone tells it ([`note`]).
 
 use scenario_harness::actor::answers::Reply;
-use scenario_harness::actor::{ActorCall, ActorSpec, Disposition, GoalStep, Reoffer, Stray};
+use scenario_harness::actor::{ActorCall, ActorSpec, Disposition, Goal, GoalStep, Reoffer, Stray};
 use scenario_harness::StrayMethod;
 use sip_net_testkit::{Named, NamedLoss};
 
 use crate::dims::Dim;
 use crate::{FuzzConfig, Rng};
 
-/// The legs a message may be lost on: the caller's and the first callee's.
-const LEGS: [Option<&str>; 2] = [None, Some("bob")];
-
 /// The message the call of `seed` loses under `config`
 /// ([`Dim::LostMessage`]), if it loses one.
 pub fn lost_message(seed: u64, config: &FuzzConfig) -> Option<NamedLoss> {
     let mut rng = Rng::new(seed).fork(Dim::LostMessage.row().word);
     rng.chance(config.pct(Dim::LostMessage))
-        .then(|| NamedLoss { message: *rng.pick(&Named::ALL), leg: *rng.pick(&LEGS) })
+        .then(|| NamedLoss { message: *rng.pick(&Named::ALL), leg: *rng.pick(config.lost_legs) })
 }
 
 /// The note of `lost` on `call`: `lost(<message>@<leg>)`, `:unsent` in it
@@ -34,7 +31,8 @@ pub(crate) fn note(lost: &NamedLoss, call: &ActorCall) -> String {
 }
 
 /// Whether `call` may send the message of `lost` on its leg: `false` only
-/// where nothing in it does. A transfer re-INVITEs the caller alone, and a
+/// where nothing in it does. A callee that never answers draws a CANCEL, the
+/// caller's or the system's own. A transfer re-INVITEs the caller alone, and a
 /// re-INVITE may glare with the other side's offer: 491 (RFC 3261 §14.2).
 fn sends(call: &ActorCall, lost: &NamedLoss) -> bool {
     let any = |of: fn(&GoalStep) -> bool| {
@@ -55,7 +53,7 @@ fn sends(call: &ActorCall, lost: &NamedLoss) -> bool {
     let sides = call.actors.iter().filter(offers).count() + usize::from(transfers);
     let released = call.silent()
         || crate::wrap::caller_cancels(call)
-        || call.actors.iter().any(|a| a.answers.prack == Reply::Never);
+        || call.actors.iter().any(|a| a.answers.prack == Reply::Never || never_answers(a));
     match lost.message {
         Named::Reliable18x | Named::Prack | Named::PrackOk => {
             call.actors.iter().any(rings_reliably)
@@ -77,6 +75,18 @@ fn renegotiates(step: &GoalStep) -> bool {
 
 fn is_reinvite(step: &GoalStep) -> bool {
     matches!(step, GoalStep::Reinvite | GoalStep::Reoffer { by: Reoffer::Reinvite, .. })
+}
+
+/// Whether `actor` sends no final to the INVITE it takes until a CANCEL.
+fn never_answers(actor: &ActorSpec) -> bool {
+    let finals = |goal: &Goal| {
+        matches!(goal.step, GoalStep::Answer { .. } | GoalStep::Reject { .. } | GoalStep::Final(_))
+    };
+    match actor.disposition {
+        Disposition::RingThenSilent => true,
+        Disposition::Held => !actor.goals.iter().any(finals),
+        _ => false,
+    }
 }
 
 /// Whether `actor` refuses an INVITE it takes.
@@ -124,7 +134,7 @@ mod tests {
             .filter_map(|seed| lost_message(seed, &always))
             .map(|lost| (lost.message.word(), lost.leg))
             .collect();
-        assert_eq!(drawn.len(), Named::ALL.len() * LEGS.len());
+        assert_eq!(drawn.len(), Named::ALL.len() * config.lost_legs.len());
         let other = always.with(Dim::Cancel, 0);
         assert!((0..50).all(|seed| lost_message(seed, &always) == lost_message(seed, &other)));
     }

@@ -104,7 +104,10 @@ pub(crate) fn cancel(
     let place = 1.min(actor.goals.len());
     actor.goals.insert(place, cancel);
     for goal in actor.goals.iter_mut().skip(place).filter(|goal| is_early(&goal.step)) {
-        let cancelled = move |s: &StateInner| s.leg(caller).cancel_sent();
+        let past = goal.until.take();
+        let cancelled = move |s: &StateInner| {
+            s.leg(caller).cancel_sent() || past.as_ref().is_some_and(|past| past.holds(s))
+        };
         goal.until = Some(Barrier::pred("fz_cancelled", cancelled));
     }
     notes.push(format!("cancel+{}ms", at.as_millis()));

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use callfuzz::failover::FAILOVER_ID;
 use callfuzz::out::parse_seed;
 use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Only, Policy};
 use e2e_model::ShapeRegistry;
@@ -15,6 +16,7 @@ use sip_message::exchange::EXCHANGE_FAULTS_MAX;
 use sip_net::RealSignalingNetwork;
 
 use crate::cells::{self, Cells, Filter, CELL_ID};
+use crate::failover::{self, Failovers};
 use crate::talking::Talking;
 
 /// The command's product.
@@ -23,6 +25,7 @@ pub struct Fuzzed {
     /// The run's draw and its cells, which its shape places and its audio and
     /// its network follow; made with the registry.
     run: OnceLock<(FuzzConfig, Arc<Cells>)>,
+    failovers: OnceLock<Arc<Failovers>>,
 }
 
 impl Fuzzed {
@@ -67,6 +70,11 @@ pub struct FuzzFlags {
     /// Every held callee rings a drawn train of provisionals.
     #[arg(long)]
     pub fuzz_train: bool,
+    /// The refusals of its first destination the system tries the second one
+    /// after, for `fz_failover`; it relays any other to the caller, and tries
+    /// the second after a first one that answers nothing or rings too long.
+    #[arg(long, value_delimiter = ',', default_value = FAILOVER_ON)]
+    pub fuzz_failover_on: Vec<u16>,
     /// The draw fair to a system under test you do not run: without what one
     /// may fail while every RFC allows what it did (docs/testing/callfuzz.md).
     /// A `--fuzz-rate` holds over it, and so does a `=` term of `--fuzz-cells`
@@ -102,6 +110,9 @@ fn seed(text: &str) -> Result<u64, String> {
 /// [`EXCHANGE_FAULTS_MAX`], as a flag states it.
 const FAULTS_MAX: &str = "2";
 const _: () = assert!(EXCHANGE_FAULTS_MAX == 2);
+
+/// [`callshapes::failover::FAILOVER_ON`], as a flag states it.
+const FAILOVER_ON: &str = "408,480,500,502,503,504";
 
 impl FuzzFlags {
     /// The cells the flags keep, fuzzed under `config`.
@@ -170,7 +181,9 @@ impl Product for Fuzzed {
     fn configure(&self, flags: &FuzzFlags, args: &mut Args) -> Result<(), String> {
         args.auto_retransmit = true;
         args.explicit.insert("auto_retransmit".into());
-        flags.cells(flags.config()?).map(|_| ())
+        let config = flags.config()?;
+        Failovers::new(&flags.fuzz_failover_on, config)?;
+        flags.cells(config).map(|_| ())
     }
 
     /// The draw follows the network of `layout`.
@@ -179,9 +192,12 @@ impl Product for Fuzzed {
         let config = FuzzConfig { lossy, echoes, ..flags.config()? };
         let cells = Arc::new(flags.cells(config)?);
         let (config, cells) = self.run.get_or_init(|| (config, cells)).clone();
+        let failovers = Arc::new(Failovers::new(&flags.fuzz_failover_on, config)?);
+        let failovers = self.failovers.get_or_init(|| failovers).clone();
         let shipped = ShapeRegistry::with_defaults();
         let mut shapes = wrapped_shapes(&shipped, config, policy);
         shapes.push(cells::shape().load_shared(cells));
+        shapes.push(failover::shape().load_shared(failovers));
         let mut registry = ShapeRegistry::empty();
         for shape in shapes {
             registry.register(shape);
@@ -200,10 +216,12 @@ impl Product for Fuzzed {
     /// them ([`lost_message`]).
     fn faults(&self, _: &FuzzFlags) -> Result<Option<FaultsOf>, String> {
         let (config, cells) = self.run()?.clone();
+        let failovers = self.failovers.get().ok_or("the run's shapes come first")?.clone();
         Ok(Some(Arc::new(move |shape, token| {
-            let seed = match shape {
-                CELL_ID => cells.coming(token),
-                _ => config.seed_of(token),
+            let (seed, config) = match shape {
+                CELL_ID => (cells.coming(token), config),
+                FAILOVER_ID => (failovers.coming(token), callfuzz::failover::config(config)),
+                _ => (config.seed_of(token), config),
             };
             let lost = lost_message(seed, &config);
             CallFaults { seed: seed ^ stable_hash("network"), lost }

@@ -24,6 +24,8 @@ use sip_message::exchange::{ExchangeId, EXCHANGE_FAULTS_MAX};
 use sip_message::sniff::{identity, Identity};
 use sip_net_testkit::{holdable, Fate, NamedLoss, NamedLossWatch, SendFate};
 
+use super::shape::THIRD_PORT;
+
 /// The longest a held datagram waits past the transit, in ms.
 const LATE_MAX_MS: u64 = 2_000;
 
@@ -131,7 +133,8 @@ impl ExchangeFaults {
 
 /// The callee legs a message may be lost on by name, with the port of each
 /// leg's party; `None`: the caller's.
-const LEG_PORTS: [(Option<&str>, u16); 2] = [(None, ALICE_PORT), (Some("bob"), BOB_PORT)];
+const LEG_PORTS: [(Option<&str>, u16); 3] =
+    [(None, ALICE_PORT), (Some("bob"), BOB_PORT), (Some("bob2"), THIRD_PORT)];
 
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
 /// first copy of the message `named` is lost on its leg, whatever it is; the

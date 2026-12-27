@@ -49,7 +49,13 @@ fn senders(call: &ActorCall, config: &FuzzConfig) -> Vec<usize> {
 
 /// Whether `ending` is the caller's establishing INVITE refused.
 fn refuses(ending: Ending) -> bool {
-    matches!(ending, Ending::Refused(_) | Ending::RefusedWhen(..) | Ending::EarlyMediaRefused(_))
+    matches!(
+        ending,
+        Ending::Refused(_)
+            | Ending::RefusedAny
+            | Ending::RefusedWhen(..)
+            | Ending::EarlyMediaRefused(_)
+    )
 }
 
 /// Up to two parties of `call` send a stray during the call, once both they
@@ -96,7 +102,7 @@ pub(crate) fn late(
 /// rings unanswered.
 fn confirms(actor: &ActorSpec) -> bool {
     match actor.disposition {
-        Disposition::Reject(_) | Disposition::RingThenSilent => false,
+        Disposition::Reject(_) | Disposition::RingThenSilent | Disposition::Mute => false,
         Disposition::Held => actor.goals.iter().any(|g| match g.step {
             GoalStep::Answer { .. } => true,
             GoalStep::Final(fin) => (200..300).contains(&fin.status),

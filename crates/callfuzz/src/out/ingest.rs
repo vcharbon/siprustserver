@@ -118,7 +118,7 @@ impl Fed {
                 self.out.call(Call { seed, call_id, datagrams });
             }
             Line::Log { file } => {
-                hand_over(&mut self.out, &file, &self.seeds)?;
+                hand_over(&mut self.out, &file, &self.seeds, |_, _, _| Ok(()))?;
                 self.logged_at = Some(n);
             }
         }

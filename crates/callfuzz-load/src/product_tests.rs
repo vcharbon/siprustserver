@@ -67,6 +67,12 @@ fn a_rate_that_states_no_known_dimension_or_no_percent_is_refused() {
 }
 
 #[test]
+fn the_refusals_failed_over_on_are_those_of_the_shape_unless_stated() {
+    assert_eq!(flags(&[]).fuzz_failover_on, callshapes::failover::FAILOVER_ON);
+    assert_eq!(flags(&["--fuzz-failover-on", "486,503"]).fuzz_failover_on, [486, 503]);
+}
+
+#[test]
 fn the_seeds_are_read_in_decimal_and_in_hex() {
     let config = flags(&["--fuzz-seed", "0x1f", "--fuzz-call-seed", "42"]).config().unwrap();
     assert_eq!((config.run_seed, config.call_seed), (31, Some(42)));
@@ -99,6 +105,7 @@ fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     assert!(refused("--fuzz-seed", "seven").contains("\"seven\" is no seed"));
     assert!(refused("--fuzz-call-seed", "0xzz").contains("\"0xzz\" is no seed"));
     assert!(refused("--fuzz-rate", "offer=101").contains("over 100 percent"));
+    assert!(refused("--fuzz-failover-on", "503,302").contains("refuses with 302"));
     assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
 }
 
@@ -215,6 +222,16 @@ fn a_call_placed_again_meets_its_faults() {
         assert_eq!(faults(&again, CELL_ID, &["z"]), [*met]);
         assert_eq!(met.lost, callfuzz::lost_message(cells.seed_at(nth as u64), &config));
     }
+    let run = faults(&LOSING, FAILOVER_ID, &["a", "b", "c"]);
+    let failovers = Failovers::new(&flags(&LOSING).fuzz_failover_on, config).unwrap();
+    for (nth, met) in run.iter().enumerate() {
+        let seed = failovers.seed_at(nth as u64);
+        let text = seed.to_string();
+        let again = [&LOSING[..], &["--fuzz-call-seed", &text]].concat();
+        assert_eq!(faults(&again, FAILOVER_ID, &["z"]), [*met]);
+        let config = callfuzz::failover::config(config);
+        assert_eq!(met.lost, callfuzz::lost_message(seed, &config));
+    }
     let of_token = faults(&LOSING, "fz_basic_call", &["a", "b"]);
     let seed = config.seed_of("b").to_string();
     let again = [&LOSING[..], &["--fuzz-call-seed", &seed]].concat();
@@ -236,9 +253,11 @@ fn the_parties_recover_what_a_run_loses() {
 }
 
 #[test]
-fn the_shapes_offered_are_the_cell_and_the_wrapped_calls_between_two_parties() {
+fn the_shapes_offered_are_the_drawn_ones_and_the_wrapped_calls_between_two_parties() {
     let registry = registry(&[]);
-    for kept in [CELL_ID, "fz_basic_call", "fz_reinvite", "fz_forked", "fz_invite_reject"] {
+    for kept in
+        [CELL_ID, FAILOVER_ID, "fz_basic_call", "fz_reinvite", "fz_forked", "fz_invite_reject"]
+    {
         assert!(registry.get(kept).is_some(), "{kept} is offered");
     }
     let left_out = [
@@ -256,6 +275,7 @@ fn the_shapes_offered_are_the_cell_and_the_wrapped_calls_between_two_parties() {
     }
     for shape in registry.iter() {
         let roles: Vec<_> = shape.callee_legs().iter().map(|leg| leg.role).collect();
-        assert_eq!(roles, ["bob"], "{} asks for another callee", shape.id);
+        let bound: &[&str] = if shape.id == FAILOVER_ID { &["bob", "bob2"] } else { &["bob"] };
+        assert_eq!(roles, bound, "{} asks for another callee", shape.id);
     }
 }

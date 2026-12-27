@@ -43,6 +43,8 @@ struct Sent<'a> {
 ///   other two parties ([`transferred`]);
 /// - a 487 once a BYE or a CANCEL left on its own leg, or reached or left the
 ///   B2BUA on another while it awaited its final (§15.1.2, §21.4.25);
+/// - a 481 or a 487 once a destination of the call refused it, the dialog the
+///   request names left with it ([`moved_on`]; §12.3);
 /// - a 491, or a 500 with a Retry-After, to a re-INVITE or UPDATE while
 ///   another session change of the call is open ([`change_open`]; §14.1,
 ///   §14.2, RFC 3311 §5.2).
@@ -84,7 +86,9 @@ pub(super) fn refused(
         let pending = matches!(method, "INVITE" | "UPDATE")
             && (code == 491 || retry_later)
             && change_open(&seen, request, answer.at_ms);
-        let caused = relayed || drawn || behind || over || transferred || terminated || pending;
+        let moved = matches!(code, 481 | 487) && moved_on(&seen, answer.at_ms);
+        let caused =
+            relayed || drawn || behind || over || moved || transferred || terminated || pending;
         (!caused).then(|| Unrelayed { party: answer.to, method: method.to_string(), code })
     })
 }
@@ -110,6 +114,14 @@ fn no_dialog(sent: &[Sent<'_>], at: usize, request: &Sent<'_>) -> bool {
         sent[..at].iter().any(|m| m.id.status.is_some_and(|s| s >= 300) && asks(invite, m))
     });
     !opened || bye || refused
+}
+
+/// Whether by `now` a destination the B2BUA invited to the call had refused it.
+fn moved_on(seen: &[Sent<'_>], now: u64) -> bool {
+    let by_then = || seen.iter().take_while(|m| m.at_ms <= now);
+    by_then()
+        .filter(|m| m.id.method == Some("INVITE") && m.id.to_tag.is_none())
+        .any(|invite| by_then().any(|m| m.id.status.is_some_and(|s| s >= 300) && asks(invite, m)))
 }
 
 /// Whether `request` comes from a transferor whose REFER the B2BUA at `b2bua`

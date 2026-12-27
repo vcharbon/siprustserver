@@ -54,7 +54,7 @@ async fn bob_reads_for(scene: &B2buaScene, span: Duration) {
 async fn call_bob_echoes_on(name: &str, echoes: bool) -> (B2buaScene, Dialog) {
     let net = Harness::with_transit_delay(name, TRANSIT_MS);
     net.echo_party("bob", ECHO_PACES[1]);
-    let (scene, _charlie) = super::scene_on(net, echoes).await;
+    let (scene, _charlie) = super::scene_on(&super::Family::Cell.draw(0), net, echoes).await;
     let mut dialog = scene.establish().await;
     for _ in 0..REOFFERS {
         let mut reinvite = dialog.reinvite(Some(OFFER_SDP)).await;

@@ -60,14 +60,22 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
 /// The findings of the call `heard` states, whose joined line is `line`:
 /// those of its audio, the call named as its record's findings name it.
 pub fn heard_findings(line: &Value, heard: &Line) -> Vec<Finding> {
-    let call = call_of(MEDIA, line);
+    named(MEDIA, line, &heard.findings)
+}
+
+/// What `check` found on the call of the joined line `line`, the call named
+/// as its record's findings name it.
+pub fn named(check: &str, line: &Value, found: &[Finding]) -> Vec<Finding> {
+    let call = call_of(check, line);
     let named = |f: &Finding| Finding {
         clause: f.clause.clone(),
+        rule: f.rule.clone(),
+        expected: f.expected.clone(),
         observed: f.observed.clone(),
         at_ms: f.at_ms,
         ..call.clone()
     };
-    heard.findings.iter().map(named).collect()
+    found.iter().map(named).collect()
 }
 
 /// A finding of `check` on the call of the joined line `line`.
