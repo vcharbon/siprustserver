@@ -400,7 +400,8 @@ line's marks.
 `callfuzz-loadgen` (crate `callfuzz-load`) is such a program, for any element
 that routes a call to the generator's callee: this command with the shape
 `fz_cell`, the nth call of which depends on `--fuzz-seed` and n alone, and each
-shipped shape as `fz_<id>`; `CALLFUZZ_DRAWS=<file>` names where its draws go.
+shipped shape as `fz_<id>`; `CALLFUZZ_DRAWS=<file>` names where its draws go
+([docs/testing/callfuzz.md](../../docs/testing/callfuzz.md)).
 
 ---
 
