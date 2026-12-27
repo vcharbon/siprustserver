@@ -35,6 +35,7 @@ mod tcp;
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams};
 pub use counters::{CloseReason, StreamCounters};
 pub use dials::DialLimits;
+pub(crate) use door::Site;
 pub use door::{site_of, DoorLimits, TurnedAway};
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;

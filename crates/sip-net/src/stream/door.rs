@@ -117,7 +117,7 @@ pub fn site_of(address: IpAddr) -> IpAddr {
 
 /// A [`site_of`] an address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct Site(IpAddr);
+pub(crate) struct Site(IpAddr);
 
 impl Site {
     pub fn of(address: IpAddr) -> Self {

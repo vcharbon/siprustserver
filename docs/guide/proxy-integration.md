@@ -242,7 +242,10 @@ does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cf
 - `with(OutsideFace::over_tcp(address))` and `with(OutsideFace::over_tls(address, tls))` add an address.
   `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or peers.
   `advertised_as` sets the name of the certificate. `with_limits` and `queueing` set the bounds.
-- `limited_by` holds each authenticated peer to a number of messages, on all the addresses together.
+- `limited_by` holds each peer to a number of messages, on all the addresses together. A peer over TLS
+  is its name, a peer over TCP its IP address. The default is 100 new calls and 1,000 messages a
+  second for each peer, and twice as many at once: raise it for a peer that sends more. `unlimited`
+  removes it.
   A new call past the limit gets a 503, a request in a dialog a 500 with a `Retry-After`.
 - `counted_in` sets which peers the metrics show apart.
 

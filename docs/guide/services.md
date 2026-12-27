@@ -345,15 +345,18 @@ name to many boxes (`peer`) makes them one peer: raise `limits.door.max_per_peer
 connect from an address you did not state, set `known_addresses` to a `RecentPeers`, or to a memory of your own. Group the peers of an authority
 that can name many: each name it proves takes one of these places for the life of the worker.
 
-`limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer
-the same rates, of new calls and of messages; write a `MessageLimit` of your own to give each
-customer its own. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
+`limited_by` holds each peer to a number of messages, over TCP and TLS. A peer over TLS is its
+name. A peer over TCP is its IP address (IPv6: its /64), so boxes behind one NAT share the rates.
+`PeerRates` gives every peer the same rates, of new calls and of messages; write a `MessageLimit`
+of your own to give each customer its own. The default `PeerRates` allows 100 new calls and 1,000
+messages a second, and twice as many at once. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
 a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
 rate of `limits.refused`, so to refuse it costs little.
 
-Set a limit when you do not trust each peer to send a sensible rate. With none, one peer can use
-all the new calls that the worker accepts in a second, and on a worker of 2 threads it can use
-enough CPU for the worker to refuse the calls of all. Two things stay with a limit. A peer can mark
+Set a limit when you do not trust each peer to send a sensible rate. A worker that holds the
+connections itself has none by default: one peer can then use all the new calls that the worker
+accepts in a second, and on a worker of 2 threads it can use enough CPU for the worker to refuse the
+calls of all. Two things stay with a limit. A peer can mark
 its calls as emergency calls: only a limit that closes the connection holds those. And boxes that
 share one name share its rates, its places and its connections: one that sends too much has the
 calls of the others refused, and a limit that closes can close theirs.

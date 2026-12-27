@@ -109,3 +109,11 @@ fn a_face_knows_every_other_address_of_its_proxy() {
     let udp = ["udp.example:5060", "198.51.100.2:5060"];
     assert_eq!(known, [udp, ["sip1.example:5061", "198.51.100.1:5061"]].concat());
 }
+
+/// A link bounds no single peer: what bounds one is on unless the host says otherwise.
+#[test]
+fn each_peer_is_held_to_a_limit_unless_the_host_lifts_it() {
+    let faces = OutsideFaces::linked(links());
+    assert!(faces.limit.is_some());
+    assert!(faces.unlimited().limit.is_none());
+}

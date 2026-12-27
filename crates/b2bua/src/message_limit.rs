@@ -29,7 +29,8 @@ pub fn limited(
     parser: CustomParser,
     then: PreIngressHook,
 ) -> PreIngressHook {
-    let refuse = move |req: &SipRequest, of: &PeerName, src| refuse(&refusals, (req, of), src);
+    let refuse =
+        move |req: &SipRequest, of: Option<&PeerName>, src| refuse(&refusals, (req, of), src);
     message_limit::limited(limit, traffic, parser, refuse, then)
 }
 
@@ -37,11 +38,11 @@ pub fn limited(
 /// transaction's to answer.
 fn refuse(
     refusals: &Refusals,
-    (req, of): (&SipRequest, &PeerName),
+    (req, of): (&SipRequest, Option<&PeerName>),
     src: SocketAddr,
 ) -> Option<PreIngressAction> {
     let reply = stateless(|req| refusals.answer_later(req), req, src);
-    if *req.method() == Method::Invite && refusals.memo().refuse(req, Some(of)) == Memo::Held {
+    if *req.method() == Method::Invite && refusals.memo().refuse(req, of) == Memo::Held {
         return None;
     }
     Some(reply.unwrap_or(PreIngressAction::Drop))

@@ -111,9 +111,9 @@ moves between proxies, the answers of a worker would come to the one that holds 
   datagrams is. A refused BYE leaves the other party up until the worker next probes the call. A lost
   answer to that probe ends the call, as a lost ACK does once its 2xx is given up.
 - A worker does not hold a link to the share of its event queue that connections of its own have: one
-  peer's flood would stop every peer. The proxy's limit on the messages of a peer bounds what an
-  authenticated one sends. Nothing bounds a peer over plain TCP: its flood can fill the queue, which
-  then drops the datagrams of others.
+  peer's flood would stop every peer. The proxy's limit on the messages of a peer, by its name or over
+  plain TCP its IP address, bounds what one sends. Many peers at once can fill the queue, which then
+  drops the datagrams of others.
 - A worker keeps the name of each authenticated peer it heard for its life: as many as the
   authorities it trusts have certified.
 - A caller nobody can connect to is reached by a request over TLS alone, by its name.

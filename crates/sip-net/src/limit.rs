@@ -1,4 +1,4 @@
-//! How many messages an authenticated peer may send: the operator's to say, by a
+//! How many messages a peer of a connection may send: the operator's to say, by a
 //! [`MessageLimit`] asked as each message is read, ahead of every queue.
 //!
 //! What ends or completes something is never refused, whatever the limit says: a call
@@ -6,6 +6,7 @@
 //! too many closes the connection, and the peer comes back at the rate its listener
 //! allows.
 
+use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
@@ -13,13 +14,39 @@ use sip_message::Transport;
 use tokio::time::Instant;
 
 use crate::poison;
-use crate::stream::{PeerIdentity, PeerName, Rate, Rates};
+use crate::stream::{PeerIdentity, PeerName, Rate, Rates, Site};
 use crate::traffic::{MessageKind, Traffic};
 
-/// A message of an authenticated peer, as it is read from its connection.
+/// Who sent a message on a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sender<'a> {
+    /// The peer the listener authenticated.
+    Named(&'a PeerIdentity),
+    /// Whoever writes from this address, of a listener that authenticates nobody.
+    At(SocketAddr),
+}
+
+impl<'a> Sender<'a> {
+    pub fn name(self) -> Option<&'a PeerName> {
+        match self {
+            Sender::Named(peer) => Some(&peer.name),
+            Sender::At(_) => None,
+        }
+    }
+
+    /// Where it writes from.
+    pub fn address(self) -> SocketAddr {
+        match self {
+            Sender::Named(peer) => peer.ends.peer,
+            Sender::At(address) => address,
+        }
+    }
+}
+
+/// A message of a peer, as it is read from its connection.
 #[derive(Debug, Clone, Copy)]
 pub struct PeerMessage<'a> {
-    pub peer: &'a PeerIdentity,
+    pub sender: Sender<'a>,
     pub transport: Transport,
     pub kind: MessageKind,
     /// Its bytes.
@@ -94,11 +121,29 @@ pub fn judge(
         Ok(LimitVerdict::Refuse) => (Over::Spared, LimitVerdict::Pass),
         Err(_) => (Over::Fault, LimitVerdict::Pass),
     };
-    traffic.of(Some(&message.peer.name)).limited(over, message.kind);
+    traffic.of(message.sender.name()).limited(over, message.kind);
     verdict
 }
 
-/// The same rates for each peer: of the calls it opens, and of all its messages.
+/// Whose rates a message spends: a peer's by its name, wherever it writes from, else
+/// those of its IP address (IPv6: its /64), which the boxes behind a NAT share.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Payer {
+    Named(PeerName),
+    At(Site),
+}
+
+impl From<Sender<'_>> for Payer {
+    fn from(sender: Sender<'_>) -> Self {
+        match sender {
+            Sender::Named(peer) => Payer::Named(peer.name.clone()),
+            Sender::At(address) => Payer::At(Site::of(address.ip())),
+        }
+    }
+}
+
+/// The same rates for each peer: of the calls it opens, and of all its messages. A peer
+/// nobody authenticated is its IP address.
 #[derive(Debug)]
 pub struct PeerRates {
     spent: Mutex<Spent>,
@@ -106,9 +151,9 @@ pub struct PeerRates {
 
 #[derive(Debug)]
 struct Spent {
-    calls: Rates<PeerName>,
-    messages: Rates<PeerName>,
-    before_close: Option<Rates<PeerName>>,
+    calls: Rates<Payer>,
+    messages: Rates<Payer>,
+    before_close: Option<Rates<Payer>>,
 }
 
 impl PeerRates {
@@ -134,21 +179,35 @@ impl PeerRates {
     }
 }
 
+impl Default for PeerRates {
+    /// 100 new calls a second and 1,000 messages, twice as many at once; the connection
+    /// ends past 4,000 a second.
+    fn default() -> Self {
+        let rate = |per_second| Rate { per_second, burst: 2 * per_second };
+        let spent = Spent {
+            calls: Rates::new(rate(100)),
+            messages: Rates::new(rate(1_000)),
+            before_close: Some(Rates::new(rate(4_000))),
+        };
+        Self { spent: Mutex::new(spent) }
+    }
+}
+
 impl MessageLimit for PeerRates {
     fn judge(&self, message: &PeerMessage<'_>) -> LimitVerdict {
-        let (peer, now) = (&message.peer.name, Instant::now());
+        let (peer, now) = (Payer::from(message.sender), Instant::now());
         let mut spent = poison::peer_rates(&self.spent);
         let Spent { calls, messages, before_close } = &mut *spent;
         if before_close.as_mut().is_some_and(|rates| !rates.take(peer.clone(), now)) {
             return LimitVerdict::Close;
         }
         let opens = message.opens_a_call;
-        if !messages.has_one(peer, now) || (opens && !calls.has_one(peer, now)) {
+        if !messages.has_one(&peer, now) || (opens && !calls.has_one(&peer, now)) {
             return LimitVerdict::Refuse;
         }
         messages.take(peer.clone(), now);
         if opens {
-            calls.take(peer.clone(), now);
+            calls.take(peer, now);
         }
         LimitVerdict::Pass
     }

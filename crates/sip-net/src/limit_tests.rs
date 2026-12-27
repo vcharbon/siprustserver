@@ -19,7 +19,7 @@ fn peer(name: &str) -> PeerIdentity {
 
 fn request<'a>(peer: &'a PeerIdentity, method: &str) -> PeerMessage<'a> {
     PeerMessage {
-        peer,
+        sender: Sender::Named(peer),
         transport: Transport::Tls,
         kind: MessageKind::of_method(method),
         len: 400,
@@ -118,6 +118,48 @@ async fn each_peer_has_rates_of_its_own() {
     assert_eq!(infos, [Pass, Pass, Refuse, Refuse], "five in all");
     advance(Duration::from_secs(1)).await;
     assert_eq!(invites(&a, 2), [Pass, Refuse], "one call a second");
+}
+
+/// Where nobody is authenticated a peer is its IP address, whatever port it writes from,
+/// and shares nothing with a peer of a name there.
+#[tokio::test(start_paused = true)]
+async fn a_peer_nobody_authenticated_is_its_ip_address() {
+    use LimitVerdict::{Pass, Refuse};
+    let limit = PeerRates::new(rate(1, 1), rate(10, 5)).expect("rates");
+    let a = peer("a");
+    let from = |at: &str| {
+        let sender = Sender::At(at.parse().expect("an address"));
+        limit.judge(&PeerMessage { sender, transport: Transport::Tcp, ..request(&a, "INVITE") })
+    };
+    for (at, verdict) in [
+        ("192.0.2.1:5060", Pass),
+        ("192.0.2.1:40000", Refuse),
+        ("[::ffff:192.0.2.1]:5060", Refuse),
+        ("192.0.2.2:5060", Pass),
+        ("[2001:db8::1]:5060", Pass),
+        ("[2001:db8:1::1]:5060", Pass),
+        ("[2001:db8::2]:5060", Refuse),
+    ] {
+        assert_eq!(from(at), verdict, "{at}");
+    }
+    assert_eq!(limit.judge(&request(&a, "INVITE")), Pass, "the name's own rate");
+}
+
+/// The rates of a host that states none: a flood of what is never refused ends.
+#[tokio::test(start_paused = true)]
+async fn the_default_rates_hold_calls_then_messages_then_the_connection() {
+    use LimitVerdict::{Close, Pass, Refuse};
+    let (limit, a) = (PeerRates::default(), peer("a"));
+    let passed = |method: &str| {
+        (0..20_000).take_while(|_| limit.judge(&request(&a, method)) == Pass).count()
+    };
+    assert_eq!((passed("INVITE"), passed("INFO")), (200, 1_800));
+    let (box_a, traffic) = (peer("b"), Traffic::default());
+    let acks =
+        (0..20_000).take_while(|_| judge(&limit, &request(&box_a, "ACK"), &traffic) != Close);
+    assert_eq!(acks.count(), 8_000);
+    assert_eq!(limit.judge(&request(&box_a, "INFO")), Close);
+    assert_eq!(limit.judge(&request(&a, "INVITE")), Refuse);
 }
 
 /// A call that one rate refuses costs the other nothing.

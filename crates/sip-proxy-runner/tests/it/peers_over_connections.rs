@@ -394,13 +394,17 @@ async fn a_proxy_and_its_worker_serve_peers_over_connections() {
     anyone.hangs_up(&callee, &by_anyone).await;
 
     limit.0.store(true, Ordering::Relaxed);
-    let past = Call::new("one-too-many", places.over_tls);
-    trunk.says("INVITE", 1, &past).await;
-    let refused = past.answered_by(&trunk.hears("SIP/2.0 503 ").await);
-    trunk.says("ACK", 1, &refused).await;
+    for (nth, caller) in [&trunk, &anyone].into_iter().enumerate() {
+        let past = Call::new(&format!("one-too-many-{nth}"), caller.proxy);
+        caller.says("INVITE", 1, &past).await;
+        let refused = past.answered_by(&caller.hears("SIP/2.0 503 ").await);
+        caller.says("ACK", 1, &refused).await;
+    }
     let of_trunk = "peer=\"trunk.example\"";
     for line in [
         format!("sip_net_message_limit_total{{{of_trunk},verdict=\"refused\",kind=\"INVITE\"}} 1"),
+        "sip_net_message_limit_total{peer=\"_none\",verdict=\"refused\",kind=\"INVITE\"} 1"
+            .to_string(),
         format!("sip_net_connections_open{{{of_trunk},transport=\"tls\",direction=\"in\"}} 1"),
         format!(
             "sip_net_listener_handshakes_total{{listener=\"tls/{}\",result=\"secured\"}} 1",

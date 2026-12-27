@@ -5,8 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::generators::{generate_response, GenerateError, GenerateResponseOpts};
-use sip_message::{CustomParser, Method, SipHeader, SipMessage, SipRequest, SipResponse};
-use sip_net::limit::{judge, LimitVerdict, MessageLimit, PeerMessage};
+use sip_message::{
+    CustomParser, Method, SipHeader, SipMessage, SipRequest, SipResponse, Transport,
+};
+use sip_net::limit::{judge, LimitVerdict, MessageLimit, PeerMessage, Sender};
 use sip_net::stream::PeerName;
 use sip_net::traffic::{MessageKind, Traffic};
 use sip_net::types::{PreIngressAction, PreIngressHook};
@@ -14,23 +16,27 @@ use sip_net::{Arrival, QueueLoad};
 
 use crate::invite_class::{class_of, InviteClass};
 
-/// `then` with `limit` asked before it of each message of an authenticated peer, its
+/// `then` with `limit` asked before it of each message that comes on a connection, its
 /// verdicts counted in `traffic`. `parser` is the process's one parser. `refuse` answers a
-/// request past the limit, `None` leaving it to `then`. A datagram, and a message of a
-/// listener that authenticates nobody, meets `then` alone.
+/// request past the limit, of the peer it names if any, `None` leaving it to `then`. A
+/// datagram, whose sender nothing proves, meets `then` alone.
 pub fn limited(
     limit: Arc<dyn MessageLimit>,
     traffic: Arc<Traffic>,
     parser: CustomParser,
-    refuse: impl Fn(&SipRequest, &PeerName, SocketAddr) -> Option<PreIngressAction>
+    refuse: impl Fn(&SipRequest, Option<&PeerName>, SocketAddr) -> Option<PreIngressAction>
         + Send
         + Sync
         + 'static,
     then: PreIngressHook,
 ) -> PreIngressHook {
     Arc::new(move |arrival: &mut Arrival, src: SocketAddr, load: QueueLoad| {
-        let Some(peer) = arrival.peer().cloned() else { return then(arrival, src, load) };
         let (transport, len) = (arrival.transport(), arrival.raw().len());
+        if transport == Transport::Udp {
+            return then(arrival, src, load);
+        }
+        let peer = arrival.peer().cloned();
+        let sender = peer.as_deref().map_or(Sender::At(src), Sender::Named);
         let written = MessageKind::of_written(arrival.raw());
         let (kind, request) = match arrival.parse(&parser) {
             Ok(Ok(message @ SipMessage::Request(request))) => {
@@ -41,7 +47,7 @@ pub fn limited(
         };
         let class = request.filter(|req| *req.method() == Method::Invite).map(class_of);
         let message = PeerMessage {
-            peer: &peer,
+            sender,
             transport,
             kind,
             len,
@@ -53,7 +59,7 @@ pub fn limited(
             (LimitVerdict::Close, _) => PreIngressAction::Close,
             (LimitVerdict::Refuse, None) => PreIngressAction::Drop,
             (LimitVerdict::Refuse, Some(req)) => {
-                let refused = refuse(req, &peer.name, src);
+                let refused = refuse(req, sender.name(), src);
                 refused.unwrap_or_else(|| then(arrival, src, load))
             }
         }

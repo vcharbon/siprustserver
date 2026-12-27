@@ -38,7 +38,7 @@ impl Connections {
         self
     }
 
-    /// The messages of the authenticated peers, on every home, held to `limit`: a
+    /// The messages of the peers that connect, on every home, held to `limit`: a
     /// [`PeerRates`](sip_net::PeerRates), or one of the host's own. Without it, no peer
     /// is held to any but the bounds of its connections.
     pub fn limited_by(mut self, limit: Arc<dyn MessageLimit>) -> Self {

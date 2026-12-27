@@ -16,7 +16,7 @@ use sip_txn::message_limit::{self, answer_later_in_dialog};
 
 use crate::refusals::Refusals;
 
-/// The hook of a listener whose authenticated peers are held to `limit`, its verdicts
+/// The hook of a listener whose peers are held to `limit`, its verdicts
 /// counted in `traffic`. `refusals` is the instance of the core that reads the listener.
 pub fn limited(
     limit: Arc<dyn MessageLimit>,
@@ -26,7 +26,7 @@ pub fn limited(
     parser: CustomParser,
 ) -> PreIngressHook {
     let accept: PreIngressHook = Arc::new(|_, _, _| PreIngressAction::Accept);
-    let refuse = move |req: &SipRequest, _: &_, src| {
+    let refuse = move |req: &SipRequest, _: Option<&_>, src| {
         let now_ms = u64::try_from(clock.now_ms()).unwrap_or(0);
         Some(refuse(&refusals, req, src, now_ms))
     };

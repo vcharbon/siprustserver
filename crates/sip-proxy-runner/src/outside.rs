@@ -16,7 +16,8 @@ use sip_net::listeners::{self, Listener};
 use sip_net::stream::{open_files, Securing, TcpStreams};
 use sip_net::types::{BindUdpOpts, PreIngressAction, PreIngressHook};
 use sip_net::{
-    BindError, BindStreamOpts, MessageLimit, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint,
+    BindError, BindStreamOpts, MessageLimit, PeerRates, SignalingNetwork, StreamLimits, Traffic,
+    UdpEndpoint,
 };
 use sip_proxy::message_limit::limited;
 use sip_proxy::registry::WorkerRegistry;
@@ -145,9 +146,10 @@ impl OutsideFaces {
         Self { faces: Vec::new(), links: None, traffic: Arc::default(), limit: None }
     }
 
-    /// None yet, the workers linked to as `links` says.
+    /// None yet, the workers linked to as `links` says, each peer held to the default
+    /// [`PeerRates`]: a link has no other bound on what one peer sends a worker.
     pub fn linked(links: Links) -> Self {
-        Self { links: Some(links), ..Self::none() }
+        Self { links: Some(links), ..Self::none() }.limited_by(Arc::new(PeerRates::default()))
     }
 
     pub fn with(mut self, face: OutsideFace) -> Self {
@@ -160,11 +162,16 @@ impl OutsideFaces {
         Self { traffic, ..self }
     }
 
-    /// The messages of the authenticated peers, at every address, held to `limit`: a
-    /// [`PeerRates`](sip_net::PeerRates), or one of the host's own. Without it, no peer is
-    /// held to any but the bounds of its connections.
+    /// The messages of each peer, at every address, held to `limit`: a [`PeerRates`], or
+    /// one of the host's own.
     pub fn limited_by(self, limit: Arc<dyn MessageLimit>) -> Self {
         Self { limit: Some(limit), ..self }
+    }
+
+    /// No peer held to any but the bounds of its connections: one can fill the event queue
+    /// of a worker, which then drops the datagrams of others.
+    pub fn unlimited(self) -> Self {
+        Self { limit: None, ..self }
     }
 
     pub fn len(&self) -> usize {

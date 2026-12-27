@@ -104,8 +104,13 @@ async fn a_request_of_a_dialog_past_the_limit_is_told_when_to_come_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_peer_far_past_the_limit_is_cut_and_one_nobody_knows_is_not_judged() {
+async fn a_peer_far_past_the_limit_is_cut_and_a_datagram_is_not_judged() {
     let limited = Limited::by(LimitVerdict::Close);
-    assert_eq!(limited.read(&request("BYE", 1, ";tag=theirs"), true), PreIngressAction::Close);
-    assert_eq!(limited.read(&request("INVITE", 2, ""), false), PreIngressAction::Accept);
+    for is_known in [true, false] {
+        let judged = limited.read(&request("BYE", 1, ";tag=theirs"), is_known);
+        assert_eq!(judged, PreIngressAction::Close);
+    }
+    let raw: Bytes = serialize(&SipMessage::Request(request("INVITE", 2, ""))).into();
+    let judged = (limited.hook)(&mut Arrival::new(raw), from(), QueueLoad::at_depth(0));
+    assert_eq!(judged, PreIngressAction::Accept);
 }
