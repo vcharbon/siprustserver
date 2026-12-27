@@ -107,3 +107,27 @@ async fn a_relay_that_takes_every_change_at_once_holds_within_two_packets() {
         assert_eq!(clauses(&heard.held_within(Some(40))), [""; 0]);
     }
 }
+
+/// The voice that follows a digit is dropped for as long as the relay goes on
+/// taking the event.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_takes_the_voice_after_a_digit_300_ms_late_fails_a_run_that_allows_200() {
+    let dials = |text: &str| text.contains("alice:digits(") && !text.contains("bob");
+    let mut heard = Vec::new();
+    for late in [0, 15] {
+        let mut call = called(first(&[(Dim::Digits, 50)], "400", dials)).await;
+        (call.misdeed, call.left) = (Misdeed::TakesTheVoiceLate, late);
+        call.is_answered();
+        call.goes_on_for(6000).await;
+        call.hangs_up();
+        heard.push(call.heard().await);
+    }
+    for (heard, late_ms) in heard.iter().zip([0, 300]) {
+        let changes = toward(heard, "digits", CALLEE);
+        assert!(changes.iter().any(|c| c.owed_ms > 300), "{changes:?}");
+        assert!(changes.iter().all(|c| c.interrupted_ms == late_ms.min(c.owed_ms)), "{changes:?}");
+        assert!(toward(heard, "digits", CALLER).is_empty());
+    }
+    let [sound, late] = [0, 1].map(|nth| heard[nth].clone().held_within(Some(200)));
+    assert!(!clauses(&sound).contains(&SLOW_CHANGE) && clauses(&late).contains(&SLOW_CHANGE));
+}

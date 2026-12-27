@@ -4,6 +4,7 @@
 
 use layer_harness::TransportKind;
 use media_signalling::{Message, Reading};
+use pivot_replay::media::script::EVENT_PAYLOAD_TYPE;
 use rtp_rules::Instants;
 use scenario_harness::AgentBinder;
 use sip_clock::testkit::advance_settled;
@@ -46,6 +47,8 @@ pub(super) enum Misdeed {
     GoesOn,
     /// It drops what each source it did not know says first.
     TakesASourceLate,
+    /// It drops what each party says first after a digit.
+    TakesTheVoiceLate,
 }
 
 /// A call through the stand-in relay, its parties alone recorded, as those of
@@ -62,6 +65,8 @@ pub(super) struct Call {
     pub(super) left: usize,
     /// How many packets of each source it took.
     took: BTreeMap<[u8; 4], usize>,
+    /// How many packets of voice each party sent since its last digit.
+    voiced: [Option<usize>; 2],
     signalled: Reading<usize>,
 }
 
@@ -88,7 +93,8 @@ impl Call {
         }
         let (misdeed, left, signalled) = (Misdeed::None, 0, Reading::new());
         let (own, took) = (system(nth), BTreeMap::new());
-        Self { clock, binder, audio, ports, own, parties, misdeed, left, took, signalled }
+        let voiced = [None; 2];
+        Self { clock, binder, audio, ports, own, parties, misdeed, left, took, voiced, signalled }
     }
 
     async fn doing(misdeed: Misdeed, packets: usize) -> Self {
@@ -117,6 +123,14 @@ impl Call {
         *took += 1;
         if self.misdeed == Misdeed::TakesASourceLate && sources >= 2 && *took <= self.left {
             return;
+        }
+        if packet.raw[1] & 0x7f == EVENT_PAYLOAD_TYPE {
+            self.voiced[nth] = Some(0);
+        } else if let Some(voiced) = self.voiced[nth].as_mut() {
+            *voiced += 1;
+            if self.misdeed == Misdeed::TakesTheVoiceLate && *voiced <= self.left {
+                return;
+            }
         }
         let doing = self.left > 0 && nth == 0;
         let others = |mark: u8| {
