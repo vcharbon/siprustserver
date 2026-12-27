@@ -67,6 +67,13 @@ impl LegObservation {
 }
 
 impl StateInner {
+    /// Whether the call's loss model dropped a copy of a `method` request on
+    /// any leg, either way.
+    pub fn request_lost(&self, method: &str) -> bool {
+        let mut lost = self.legs.values().flat_map(LegObservation::lost);
+        lost.any(|m| m.method.as_deref() == Some(method))
+    }
+
     /// Whether `role` received a provisional above 100 to an INVITE, or the
     /// call's loss model dropped one sent unreliably on any leg, so her
     /// ringing may never come: the gate of a step timed from the caller's

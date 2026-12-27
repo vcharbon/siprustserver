@@ -223,7 +223,9 @@ fn bye_behind_the_cancel(b: &mut Build) {
 /// From the gate G, the callee's 2xx leaves at G + ring and the SUT relays it
 /// at G + ring + T (T: [`TRANSIT`]); a CANCEL leaving the caller at G + d
 /// reaches the SUT at G + d + T and the callee at G + d + 2T. Every CANCEL
-/// also waits for a provisional at the caller (§9.1).
+/// also waits for a provisional at the caller (§9.1). A callee yet to answer
+/// when a CANCEL is lost rings on until its repeat arrives, T1 later: an
+/// answer timed there would tie with it.
 pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
     let ring = env.ring_delay.max(RINGS_UNDER_A_CANCEL);
     let trying = Barrier::pred("trying", |s| s.leg("alice").heard_provisional());
@@ -255,9 +257,9 @@ pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
         .push(Goal::new(Barrier::pred("answered", answered_or_ended), GoalStep::ByeIfConfirmed));
     if let Some(winner) = b.held_answer.take() {
         let gate = b.gate.clone();
-        b.callee_mut(b.winner)
-            .goals
-            .push(Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(ring));
+        let answer = GoalStep::Answer { winner, loser_late_200: None };
+        let cancel_lost = Barrier::pred("cancel_lost", |s| s.request_lost("CANCEL"));
+        b.callee_mut(b.winner).goals.push(Goal::new(gate, answer).after(ring).until(cancel_lost));
     }
     b.expect = expect;
 }
