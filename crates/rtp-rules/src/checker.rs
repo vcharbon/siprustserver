@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
 use crate::elements::Elements;
-use crate::finding::{Facts, Findings};
+use crate::finding::Findings;
 use crate::flow::{Context, FlowState};
 use crate::formats::Formats;
 use crate::losses::Losses;
@@ -101,14 +101,18 @@ impl Checker {
 
     /// The trace's next record, at a stamp after the last one fed. An
     /// element's faithful copy of a packet in raises none of the facts that
-    /// packet raised: the element did nothing (ADR-0082 §7).
+    /// packet raised: the element did nothing (ADR-0082 §7). Nor does it a
+    /// step or a gap its sender made, that shows on the copy alone because
+    /// the element withheld the packets before it.
     pub fn feed(&mut self, record: &MediaRecord) {
-        let inherited = match &mut self.pass_through {
+        let original = match &mut self.pass_through {
             Some(pass_through) => pass_through.leaving(record, &mut self.findings),
-            None => Facts::new(),
+            None => None,
         };
+        let sent_ms = original.as_ref().map(|original| original.sent_ms);
+        let inherited = original.map(|original| original.raised).unwrap_or_default();
         self.findings.begin(record.stamp, inherited);
-        let entitled = self.judge(record);
+        let entitled = self.judge(record, sent_ms);
         self.granted_once(record);
         let raised = self.findings.end();
         let negotiated = &self.negotiated;
@@ -141,8 +145,9 @@ impl Checker {
     }
 
     /// The rules but rule 11 on `record`; whether it passed the rules
-    /// against the signalling, which an element owes it forwarding by.
-    fn judge(&mut self, record: &MediaRecord) -> bool {
+    /// against the signalling, which an element owes it forwarding by. A
+    /// faithful copy's packet in was sent at `sent_ms`.
+    fn judge(&mut self, record: &MediaRecord, sent_ms: Option<u64>) -> bool {
         let copy = self.pass_through.as_ref().is_some_and(|p| p.is_port(record.from));
         let entitled = self
             .negotiated
@@ -157,9 +162,14 @@ impl Checker {
                     tolerance: self.options.tolerance,
                     losses: &self.losses,
                     held: self.pass_through.as_ref().filter(|_| measures),
+                    sent_ms,
                 };
                 let state = self.flows.entry(flow).or_insert_with(|| FlowState::starting(rtp));
                 state.feed(record, rtp, &cx, &mut self.findings);
+                let into = self.pass_through.as_ref().is_some_and(|p| p.is_port(record.to));
+                if let Some(skipped) = state.skipped().filter(|_| into) {
+                    self.losses.record_after(rtp.ssrc, skipped);
+                }
                 self.paths.feed(record, rtp, self.options.tolerance, &mut self.findings);
                 self.rtcp.rtp(record, rtp);
                 if matches!(record.fate, Fate::Lost | Fate::Refused | Fate::Released) {

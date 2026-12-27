@@ -58,6 +58,14 @@ pub(crate) type Facts = BTreeMap<Kind, String>;
 /// The key one finding is counted under.
 type Key = (Kind, SocketAddr, SocketAddr, Option<Ssrc>);
 
+/// The packet in of an element's faithful copy: when it was sent to the
+/// element, and the facts it raised on its hop in.
+#[derive(Debug, Clone)]
+pub(crate) struct Original {
+    pub sent_ms: u64,
+    pub raised: Facts,
+}
+
 /// The record the rules judge now: its stamp, the facts its packet in
 /// raised when it is an element's faithful copy, and the facts it raised.
 #[derive(Debug, Clone, Default)]
@@ -85,6 +93,13 @@ impl Findings {
     /// `inherited`, which its packet in already raised, is not raised again.
     pub(crate) fn begin(&mut self, stamp: u64, inherited: Facts) {
         self.current = Some(Current { stamp, inherited, raised: Facts::new() });
+    }
+
+    /// Whether the record begun last is a faithful copy whose packet in
+    /// raised `fact` of `kind`.
+    pub(crate) fn inherits(&self, kind: Kind, fact: &str) -> bool {
+        let inherited = self.current.as_ref().and_then(|c| c.inherited.get(&kind));
+        inherited.is_some_and(|raised| raised == fact)
     }
 
     /// The facts the record begun last raised, its judging over.

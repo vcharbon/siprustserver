@@ -239,6 +239,9 @@ the measure and the strict suites brought; *older* one they found and keep as it
   with none in force before a first answer that closes it, the packet fails rule 9.
 - **A copy's facts.** A copy inherits a fact, not a kind, from its packet in; the facts of a
   payload type and of a silent sender name no hop, so a faithful copy's equal its packet's.
+  Where the relay withheld what came before, the copy steps from another packet and the facts
+  differ: a step is still the sender's where the two copies left as far apart as their packets
+  came, and a number it had not sent yet explains the gap over it.
 
 ## Scenarios the levels answer
 
