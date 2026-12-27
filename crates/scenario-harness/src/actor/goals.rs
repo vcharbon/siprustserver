@@ -151,7 +151,7 @@ pub enum GoalStep {
     /// the leg's `reneg` sub-flow once answered.
     Reoffer { change: super::SessionChange, by: Reoffer },
     /// Refuse every re-INVITE taken from here on with this final (RFC 3261
-    /// §14.2), whatever [`Answers`](super::Answers) stated.
+    /// §14.2), whatever [`Answers`](super::answers::Answers) stated.
     RefuseReinvites(u16),
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
