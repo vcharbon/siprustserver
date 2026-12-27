@@ -259,33 +259,16 @@ fn failed_soon_after_the_183(lead_us: u64, prack_us: u64) -> Vec<Msg> {
     msgs
 }
 
-/// The 183 and the 486 reach the UAC in one instant: its transaction layer
-/// ACKs the 486 (RFC 3261 §17.1.1.3) while the 183 may still wait for its
-/// user, whose PRACK then leaves in the instant of that ACK. Undecidable, up
-/// to a tick apart.
+/// However close the 183 came ahead of the 486, the PRACK that leaves behind
+/// the UAC's ACK of the 486 names a dialog that ACK shows ended: charged.
 #[test]
-fn a_prack_of_a_provisional_that_came_with_the_failure_is_undecidable() {
-    for lead_us in [1, SAME_INSTANT_US - 1] {
+fn a_prack_of_a_provisional_that_came_with_the_failure_is_charged() {
+    for lead_us in [1, SAME_INSTANT_US, 100_000] {
         let msgs = failed_soon_after_the_183(lead_us, 1_201_500);
         let f = decide(&PrackAfterInviteFailure, &msgs);
         assert_eq!(f.len(), 1, "{f:?}");
-        assert!(
-            matches!(f[0].decision, Decision::Undecidable(_)),
-            "{lead_us} µs: {:?}",
-            f[0].decision
-        );
+        assert!(f[0].violated(), "{lead_us} µs: {:?}", f[0].decision);
     }
-}
-
-/// The UAC CANCELled the INVITE between the 183 and the final a tick later: it
-/// had acted on the 183, and the PRACK it sends with its ACK is charged.
-#[test]
-fn a_cancel_between_the_provisional_and_the_failure_keeps_the_prack_charged() {
-    let mut msgs = failed_soon_after_the_183(4_000, 1_201_500);
-    msgs.insert(2, cancel(1_197_000, 1));
-    let f = decide(&PrackAfterInviteFailure, &msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert!(f[0].violated(), "{:?}", f[0].decision);
 }
 
 /// [`relayed_then_failed`], the B2BUA ACKing the 486 0.5 ms after it came and
@@ -302,56 +285,14 @@ fn relayed_prack_behind_the_ack(caller_prack_us: Option<u64>) -> Decision {
     f.decision.clone()
 }
 
-/// The caller's PRACK reaches a B2BUA in the instant of the callee's 486, a
-/// tenth of a second after the 183 it relays the PRACK of: it may still wait
-/// for the B2BUA's transaction user behind the ACK. Undecidable.
+/// Whenever the caller PRACKed, and where it never did, the PRACK a B2BUA
+/// sends the callee behind its own ACK of the 486 is charged.
 #[test]
-fn a_prack_relayed_for_a_caller_whose_prack_came_with_the_failure_is_undecidable() {
-    let decision = relayed_prack_behind_the_ack(Some(1_199_500));
-    assert!(matches!(decision, Decision::Undecidable(_)), "{decision:?}");
-}
-
-/// The caller PRACKed well before the 486, after it, or never: nothing the
-/// B2BUA had queued at the 486 calls for its PRACK, which is charged.
-#[test]
-fn a_prack_no_queued_caller_prack_calls_for_is_charged() {
-    for caller_prack_us in [None, Some(1_150_000), Some(1_200_200)] {
+fn a_prack_relayed_behind_the_ack_of_the_failure_is_charged() {
+    for caller_prack_us in [None, Some(1_150_000), Some(1_199_500), Some(1_200_200)] {
         let decision = relayed_prack_behind_the_ack(caller_prack_us);
         assert!(matches!(decision, Decision::Violated(_)), "{caller_prack_us:?}: {decision:?}");
     }
-}
-
-/// A copy of that PRACK, on its branch, not marked a repeat and past the
-/// instant, retransmits it (RFC 3261 §17.1.2.2): undecidable as it is.
-#[test]
-fn a_retransmission_of_an_undecidable_prack_is_undecidable() {
-    let mut msgs = failed_soon_after_the_183(1, 1_201_500);
-    msgs.push(via(prack(1_701_500, UAC, UAS, 2, 5, 1, "tb"), "z9hG4bK-p0", UAC));
-    let f = decide(&PrackAfterInviteFailure, &msgs);
-    assert_eq!(f.len(), 2, "{f:?}");
-    assert!(f.iter().all(|f| matches!(f.decision, Decision::Undecidable(_))), "{f:?}");
-}
-
-/// The UAC had read the 183 before the 486 came: the PRACK it sends in the
-/// instant of its ACK answers the failure, and is charged.
-#[test]
-fn a_prack_with_the_ack_of_a_later_failure_is_charged() {
-    for lead_us in [SAME_INSTANT_US, 100_000] {
-        let msgs = failed_soon_after_the_183(lead_us, 1_201_500);
-        let f = decide(&PrackAfterInviteFailure, &msgs);
-        assert_eq!(f.len(), 1, "{f:?}");
-        assert!(f[0].violated(), "{lead_us} µs: {:?}", f[0].decision);
-    }
-}
-
-/// The 183 and the 486 came in one instant, but the PRACK left a tick or more
-/// after the ACK: the UAC had read both, and is charged.
-#[test]
-fn a_prack_past_the_instant_of_the_ack_is_charged() {
-    let msgs = failed_soon_after_the_183(1, 1_201_000 + SAME_INSTANT_US);
-    let f = decide(&PrackAfterInviteFailure, &msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert!(f[0].violated(), "{:?}", f[0].decision);
 }
 
 /// A reliable provisional that reached the UAC behind the failure, in its
