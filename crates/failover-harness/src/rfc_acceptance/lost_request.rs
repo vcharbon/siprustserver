@@ -8,6 +8,7 @@
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
+use crate::harness::connections::is_link_lane;
 use crate::harness::RULE_CSEQ_IN_DIALOG_ORDER;
 
 /// The promise that explains it, as the report names it.
@@ -37,7 +38,7 @@ fn skips_a_lost_one(i: usize, capture: &CaptureIndex, whole: &CaptureIndex) -> b
     let highest = had.map(|(_, _, m)| m.cseq).max().unwrap_or(0);
     let is_lost = |cseq: u32| {
         whole.iter().any(|(_, e, m)| {
-            let on_a_link = e.from_lane.as_deref().is_some_and(|lane| lane.contains('#'));
+            let on_a_link = e.from_lane.as_deref().is_some_and(is_link_lane);
             on_a_link && !e.delivered && m.cseq == cseq && of_its_sender(m)
         })
     };
@@ -51,7 +52,7 @@ mod tests {
     use super::*;
 
     const BOB: &str = "127.0.0.1:5070";
-    const LINK: Option<&str> = Some("127.0.0.1:5091#one");
+    const LINK: Option<&str> = Some("127.0.0.1:5091#tcp-5060");
 
     fn request(seq: u64, cseq: u32, to: &str, lane: Option<&str>) -> RecordedSipEntry {
         let raw = format!(
@@ -90,6 +91,8 @@ mod tests {
         assert!(is_explained(3, LINK, 4));
         assert!(!is_explained(3, None, 4), "a request somebody took");
         assert!(!is_explained(3, Some("127.0.0.1:5091"), 4), "lost over datagrams: sent again");
+        let of_a_pair = Some("127.0.0.1:5091#proxy-a");
+        assert!(!is_explained(3, of_a_pair, 4), "a proxy that shares its address");
         assert!(!is_explained(3, LINK, 5), "two are missing");
         assert!(!is_explained(1, LINK, 4), "another is");
         assert!(!is_explained(3, LINK, 1), "an order no loss makes");

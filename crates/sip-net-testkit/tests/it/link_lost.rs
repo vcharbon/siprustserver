@@ -59,6 +59,37 @@ async fn what_the_worker_s_machine_never_had_goes_to_the_other_owner() {
     assert_eq!(proxy.links.counters().to_the_other, 3);
 }
 
+/// A worker that lives and reads nothing, its queue and the kernel's buffers full, is lost
+/// as a silent machine is: what found no room there goes to the other owner, once.
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_stops_reading_is_lost_as_a_silent_machine_is() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let limits = LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT };
+    streams.unacknowledged_within(limits.unacknowledged);
+    let its = worker_at(&streams, WORKER, limits).await;
+    let other = worker_at(&streams, OTHER_WORKER, LinkLimits::DEFAULT).await;
+    let proxy = proxy_to(&streams, PROXY, &[WORKER, OTHER_WORKER], LinkLimits::DEFAULT);
+    advance_settled(limits.resumed_within + Duration::from_millis(20)).await;
+    let sent: Vec<usize> = (0..40).map(|nth| 8_000 + nth).collect();
+    for len in &sent {
+        sends(&proxy, *len).await;
+    }
+    advance_settled(GIVEN_UP).await;
+    let mut had = Vec::new();
+    loop {
+        let read = lengths(&*its.tcp);
+        if read.is_empty() {
+            break;
+        }
+        had.extend(read);
+        advance_settled(Duration::from_millis(5)).await;
+    }
+    let moved = lengths(&*other.tcp);
+    assert!(!had.is_empty() && !moved.is_empty(), "{} there, {} moved", had.len(), moved.len());
+    had.extend(moved);
+    assert_eq!(had, sent.iter().map(|len| asks(*len).len()).collect::<Vec<_>>());
+}
+
 /// With no link to the worker, the other owner is given the message at once.
 #[tokio::test(start_paused = true)]
 async fn a_message_for_a_worker_with_no_link_goes_to_the_other_owner_at_once() {

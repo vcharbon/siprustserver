@@ -167,6 +167,12 @@ impl Outbox {
         waiting.forget(acknowledged);
     }
 
+    /// The far machine still acknowledges, however slowly it reads: it will have all that is
+    /// written, which is given to nobody else.
+    pub fn leave_written(&self) {
+        poison::link(&self.waiting).kept.clear();
+    }
+
     /// The connection is lost and another is to carry the link on: what the far machine
     /// may not have is written again, ahead of what waits.
     pub fn rewind(&self) {

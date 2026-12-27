@@ -32,6 +32,13 @@ pub(crate) fn name_of(outside: &Outside) -> String {
     format!("{}-{}", outside.transport.in_via().to_ascii_lowercase(), outside.address.port())
 }
 
+/// Whether the capture lane `key` is an end of a link: its label names an outside
+/// address, where that of a proxy sharing one names the proxy.
+pub(crate) fn is_link_lane(key: &str) -> bool {
+    let label = key.split_once('#').map(|(_, label)| label);
+    label.is_some_and(|label| label.starts_with("tcp-") || label.starts_with("tls-"))
+}
+
 /// What the proxy holds connections with, ended with it.
 pub(super) struct OutsideFaces {
     links: ProxyLinks,
@@ -206,6 +213,11 @@ impl FailoverHarness {
             tasks.push(parts.task);
         }
         proxy.connections = Some(OutsideFaces { links, metrics, tasks });
+    }
+
+    /// The lanes of the links of every worker of the run, at its end of them.
+    pub(crate) fn worker_link_lanes(&self) -> std::collections::HashSet<String> {
+        self.link_lanes(self.all_worker_sip_addrs.iter().copied()).collect()
     }
 
     /// The lanes of the links of the workers at `at`.

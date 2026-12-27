@@ -117,6 +117,7 @@ async fn write(outbox: &Outbox, within: Duration, mut writer: impl AsyncWrite + 
             Ok(Ok(())) => outbox.written(&turn),
             Ok(Err(error)) => return Ended::by(&error),
             Err(_) => {
+                outbox.leave_written();
                 let _ = timeout(within, writer.shutdown()).await;
                 return Ended::for_good(CloseReason::NotReading);
             }

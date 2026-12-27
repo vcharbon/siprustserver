@@ -261,3 +261,7 @@ impl End {
         self.inlets.iter().for_each(|inlet| inlet.queue.close());
     }
 }
+
+#[cfg(test)]
+#[path = "end_tests.rs"]
+mod tests;

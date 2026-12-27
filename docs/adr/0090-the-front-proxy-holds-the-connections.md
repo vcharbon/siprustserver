@@ -72,7 +72,9 @@ link: that is opened again sooner. The UDP core places by health alone. The prox
 worker it probes, wherever its address moves.
 
 An end with no room stops reading its link, so nothing read is lost. The other end's room fills, and
-it refuses the next request at once. Past `write_within` it closes the link. What a closed link did not carry
+it refuses the next request at once. A worker that reads nothing for as long as a silent machine is given is
+lost (ADR-0089 §5); one that reads on, but takes longer than `write_within` for one message, has its link closed
+and still gets what was written. What a closed link did not carry
 goes to the call's other owner or is refused to its sender (ADR-0089 §5); at a worker it leaves by
 another link, else its transaction ends as `unreachable`.
 

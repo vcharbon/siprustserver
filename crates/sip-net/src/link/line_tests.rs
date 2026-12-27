@@ -62,3 +62,27 @@ async fn a_write_that_fails_ends_no_read_before_its_last_message() {
     assert_eq!((ended.await.reason, taken), (CloseReason::Broken, 3));
     assert!(!line.outbox.is_ending(), "the far machine answers: the line may be resumed");
 }
+
+/// A far machine that acknowledges slowly outlives the time a write may take: what is
+/// written reaches it, and only what is not goes elsewhere.
+#[tokio::test(start_paused = true)]
+async fn a_slow_reader_still_gets_what_was_written() {
+    let limits = LinkLimits::DEFAULT;
+    let (near, _far) = tokio::io::duplex(8);
+    let line = Line::new(1, SocketAddr::from(([198, 51, 100, 1], 5060)), &limits);
+    for message in ["written", "not written"] {
+        let message = Bytes::from_static(message.as_bytes());
+        line.outbox.push(Given { message, other: None }).expect("takes it");
+    }
+    let elsewhere = Mutex::new(Vec::new());
+    let ended = line.carry(
+        (near, |_| Some(7)),
+        &limits,
+        |_| std::future::ready(()),
+        || elsewhere.lock().unwrap().extend(line.outbox.take_all()),
+    );
+    assert_eq!(ended.await.reason, CloseReason::NotReading);
+    let elsewhere: Vec<_> =
+        elsewhere.into_inner().unwrap().into_iter().map(|given| given.message).collect();
+    assert_eq!(elsewhere, [Bytes::from_static(b"not written")]);
+}
