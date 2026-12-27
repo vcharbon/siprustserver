@@ -12,9 +12,9 @@ use super::read::RunFiles;
 use super::verdict::{call_of, Run, Verdict};
 
 /// The commands a lane prints a call's ladder and replays it with, each a
-/// template: `{dir}` stands for the run's directory, `{seed}` for the call's
-/// seed. A call without one has its Call-ID, quoted for the shell, in the
-/// ladder's, and no replay.
+/// template: `{dir}` stands for the run's directory, quoted for the shell,
+/// `{seed}` for the call's seed. A call without one has its Call-ID, quoted
+/// too, in the ladder's, and no replay.
 #[derive(Debug, Clone, Default)]
 pub struct Commands {
     pub ladder: Option<String>,
@@ -126,7 +126,7 @@ impl Output {
         let seed =
             f.seed.as_deref().map(|s| parse_seed(s).map_or_else(|| s.to_string(), seed_text));
         let command = |template: &Option<String>, call: Option<&str>| {
-            let dir = self.dir.display().to_string();
+            let dir = shell_word(&self.dir.display().to_string());
             Some(template.as_ref()?.replace("{dir}", &dir).replace("{seed}", call?))
         };
         let call = seed.clone().or_else(|| f.call_id.as_deref().map(shell_word));

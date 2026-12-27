@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::command::{Again, Recorded};
+use super::command::{typed, Again, Recorded};
 use super::place::{free, place, Original};
 use super::replay::Options;
 use super::{Refused, Say};
@@ -16,8 +16,9 @@ const TIMES: u32 = 3;
 /// What the call of `seed` of the run under `dir` needs to
 /// fail as it first did: each dimension it drew, in the table's order, put at
 /// rate 0 and left there where the failure still shows in one call at least of
-/// a step, then the commands that still fail. Its cell stays. A failure the
-/// call does not show again is said, and nothing is reduced.
+/// a step, then the commands that still fail, the generator's naming a
+/// directory not written yet. Its cell stays. A failure the call does not show
+/// again is said, and nothing is reduced.
 pub fn minimise(
     generator: &Path,
     dir: &Path,
@@ -34,33 +35,30 @@ pub fn minimise(
     })?;
     let times = options.times.unwrap_or(TIMES);
     let into = free(dir.join(format!("minimise-{}", seed_text(seed))));
-    let mut last = None;
-    let mut fails = |name: &str, rates: &[String]| {
-        let rates: Vec<String> = options.rates.iter().chain(rates).cloned().collect();
-        let call = Again { seed, shape: &original.shape, times, rates: &rates };
+    let stated = |rates: &[String]| [&options.rates[..], rates].concat();
+    let mut step = |name: &str, rates: &[String]| {
+        let call = Again { seed, shape: &original.shape, times, rates: &stated(rates) };
         let placed = place(generator, &run, &original, &call, &into.join(name))?;
-        let shown = placed.failed(|f| f.sig == held.sig);
-        let told = format!("{shown} of {}", placed.calls);
-        if shown > 0 {
-            last = Some(placed.command);
-        }
-        Ok((shown > 0, told))
+        let drew = drawn_in(&placed.draw).iter().map(|dim| dim.row().word).collect();
+        Ok(Shown { failing: placed.failed(|f| f.sig == held.sig), calls: placed.calls, drew })
     };
     let words = [Some(&held.check), Some(&held.clause), held.rule.as_ref(), held.step.as_ref()];
     let held_as = words.into_iter().flatten().cloned().collect::<Vec<_>>().join(" ");
     say(format!("holding {} {held_as}, {times} calls a step", held.sig));
-    let drawn: Vec<&str> = drawn_in(&original.draw).iter().map(|dim| dim.row().word).collect();
-    let Some(rates) = reduce(&drawn, &mut fails, say)? else {
+    let Some(rates) = reduce(&mut step, say)? else {
         say(format!("not reduced: the call did not fail so again; read {}", into.display()));
         return Ok(());
     };
+    let rates = stated(&rates);
     let reader = std::env::args().next().unwrap_or_else(|| "callfuzz-out".into());
-    let stated = options.rates.iter().chain(&rates);
-    let stated: String = stated.map(|rate| format!(" --fuzz-rate {rate}")).collect();
-    let at = shell_word(&dir.display().to_string());
+    let flags: String = rates.iter().map(|rate| format!(" --fuzz-rate {rate}")).collect();
+    let (reader, at) = (shell_word(&reader), shell_word(&dir.display().to_string()));
+    let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
+    let call = Again { seed, shape: &original.shape, times, rates: &rates };
+    let args = run.again(&call, &next).map_err(Refused::Nothing)?;
     say("the shortest that still fails:".into());
-    say(format!("  {} replay {at} {}{stated}", shell_word(&reader), seed_text(seed)));
-    last.into_iter().for_each(|command| say(format!("  {command}")));
+    say(format!("  {reader} replay {at} {} --times {times}{flags}", seed_text(seed)));
+    say(format!("  {}", typed(generator, &args, &next)));
     Ok(())
 }
 
@@ -69,35 +67,79 @@ fn first_of(findings: &[Finding], seed: u64) -> Option<&Finding> {
     by_call(findings).get(seed_text(seed).as_str())?.findings.first().copied()
 }
 
-/// One step: whether the failure shows with these rates, and in how many
-/// calls, under the step's name.
-type Fails<'a> = dyn FnMut(&str, &[String]) -> Result<(bool, String), Refused> + 'a;
+/// What one step showed: the calls that failed so, of those placed, and the
+/// words of the dimensions each drew.
+pub(super) struct Shown {
+    pub failing: usize,
+    pub calls: u64,
+    pub drew: Vec<&'static str>,
+}
 
-/// The rates that take away the dimensions of `drawn` the failure does
-/// without, what each does to it told as it is known; none where the failure
-/// does not show at the start.
+impl Shown {
+    /// `k of n`.
+    fn told(&self) -> String {
+        format!("{} of {}", self.failing, self.calls)
+    }
+}
+
+/// Places the call with these rates, under a name no other step has.
+type Step<'a> = dyn FnMut(&str, &[String]) -> Result<Shown, Refused> + 'a;
+
+/// The rates that take away the dimensions of the call the failure does
+/// without, those a drop lets in among them, what each step showed told as it
+/// is known; none where the failure does not show at the start.
 pub(super) fn reduce(
-    drawn: &[&str],
-    fails: &mut Fails<'_>,
+    step: &mut Step<'_>,
     say: &mut Say<'_>,
 ) -> Result<Option<Vec<String>>, Refused> {
-    let (shows, told) = fails("all", &[])?;
-    say(format!("  {told}\tas drawn: {}", drawn.join(" ")));
-    if !shows {
+    let first = step("all", &[])?;
+    say(format!("  as drawn, {}: {}", first.told(), first.drew.join(" ")));
+    if first.failing == 0 {
         return Ok(None);
     }
+    if (first.failing as u64) < first.calls {
+        say("  it fails so only sometimes: a dimension may be kept by chance, state a higher \
+             --times"
+            .into());
+    }
     let mut rates: Vec<String> = Vec::new();
-    for word in drawn {
-        rates.push(format!("{word}=0"));
-        let (shows, told) = fails(&format!("no-{word}"), &rates)?;
-        let kept = match shows {
-            true => "dropped: it still fails",
-            false => {
-                rates.pop();
-                "kept: the failure goes with it"
-            }
+    for word in &first.drew {
+        let before = rates.len();
+        let shown = without(word, &first.drew, &mut rates, step)?;
+        let told = shown.told();
+        if shown.failing == 0 {
+            rates.truncate(before);
+            say(format!("  {word} kept: {told} without it"));
+            continue;
+        }
+        let let_in = match rates[before + 1..].join(" ") {
+            none if none.is_empty() => none,
+            rates => format!(", and with what that lets in at 0 ({rates})"),
         };
-        say(format!("  {told}\twithout {word}\t{kept}"));
+        say(format!("  {word} dropped: {told} without it{let_in}"));
     }
     Ok(Some(rates))
+}
+
+/// The step with `word` at rate 0, added to `rates` with each dimension that
+/// comes in for it: one the call draws that is none of `drawn`.
+fn without(
+    word: &str,
+    drawn: &[&str],
+    rates: &mut Vec<String>,
+    step: &mut Step<'_>,
+) -> Result<Shown, Refused> {
+    let mut name = format!("no-{word}");
+    rates.push(format!("{word}=0"));
+    loop {
+        let shown = step(&name, rates)?;
+        let zeroed = |word: &str| rates.contains(&format!("{word}=0"));
+        let came: Vec<_> =
+            shown.drew.iter().filter(|w| !drawn.contains(w) && !zeroed(w)).copied().collect();
+        if came.is_empty() {
+            return Ok(shown);
+        }
+        name = format!("{name}-{}", came.join("-"));
+        rates.extend(came.iter().map(|word| format!("{word}=0")));
+    }
 }

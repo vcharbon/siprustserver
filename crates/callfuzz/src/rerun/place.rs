@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::command::{typed, Again, Recorded};
+use super::command::{Again, Recorded};
 use super::Refused;
 use crate::draws::{read_draws, DRAWS};
 use crate::out::{judge, Finding, Message, RunFiles, RECORDS};
@@ -55,8 +55,6 @@ impl Original {
 #[derive(Debug, Clone)]
 pub(super) struct Placed {
     pub dir: PathBuf,
-    /// The command that placed them, as a shell reads it.
-    pub command: String,
     pub calls: u64,
     pub findings: Vec<Finding>,
     /// What the first of them was drawn as.
@@ -116,8 +114,7 @@ pub(super) fn place(
     let calls = verdict.run.asked;
     let draws = read_draws(&dir.join(DRAWS)).map_err(Refused::Io)?;
     let draw = draws.into_values().next().map(|d| d.desc).unwrap_or_default();
-    let command = typed(generator, &args, dir);
-    let placed = Placed { dir: dir.to_path_buf(), command, calls, findings, draw };
+    let placed = Placed { dir: dir.to_path_buf(), calls, findings, draw };
     let passed = placed.failed(|_| true) < usize::try_from(calls).unwrap_or(usize::MAX);
     if !original.silent && !passed && !answered(&messages) {
         return Err(Refused::Nothing(format!(

@@ -26,7 +26,8 @@ USAGE
                                          media-records.jsonl  what the system under test
                                                               recorded of the media of each
                                                               call (callfuzz::carried), if any
-                                         load-result.json     the target's address, if there
+                                         load-result.json     the target's address and the
+                                                              run's command, if there
   callfuzz-out ladder <run> <call>     the text ladder of <call>
   callfuzz-out pcap <run> <call> [<file>]
                                        its pcapng, <run>/<call>.pcapng by default: a dropped
@@ -48,9 +49,11 @@ USAGE
                                        failed, and how many each way
   callfuzz-out minimise <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
                                        what the call needs to fail as it first did: each dimension
-                                       it drew taken away in turn, n calls (3) a step, left out
-                                       while one of them still fails so; then the shortest
-                                       commands that fail
+                                       it drew taken away in turn, with any it lets in, n calls (3)
+                                       a step, left out while one of them still fails so; then the
+                                       shortest commands that fail. One kept is one the failure was
+                                       not seen without: where it shows only sometimes, state more
+                                       calls a step
                                        Both place calls at the address the run called: have the
                                        system under test running there, and run them where the run
                                        was started, its generator ended.

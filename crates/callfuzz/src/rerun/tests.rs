@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::command::{typed, Again};
-use super::minimise::reduce;
+use super::minimise::{reduce, Shown};
 use super::place::{answered, Placed};
 use super::*;
 use crate::out::{Datagram, Finding, Message, LOAD_RESULT};
@@ -90,7 +90,6 @@ fn a_signature_counts_the_calls_that_show_it() {
     };
     let placed = Placed {
         dir: "r".into(),
-        command: String::new(),
         calls: 3,
         findings: vec![
             finding("a", "c1"),
@@ -105,28 +104,82 @@ fn a_signature_counts_the_calls_that_show_it() {
     assert_eq!((rows, placed.failed(|_| true)), (vec![("b", 2), ("a", 1)], 2));
 }
 
-/// A dimension the failure does without goes and stays away from the later
-/// steps; one it goes with is kept. A failure not seen at the start reduces
-/// nothing.
-#[test]
-fn a_dimension_the_failure_needs_is_kept() {
-    let mut steps = Vec::new();
-    let mut fails = |name: &str, rates: &[String]| {
+/// What [`reduce`] keeps at 0, the steps it takes, by name and rates, and the
+/// lines it tells, of a call that draws `drew(rates)` and fails in
+/// `failing(rates)` of 3.
+type Reduced = (Option<Vec<String>>, Vec<String>, Vec<String>);
+
+fn reduced(
+    drew: impl Fn(&dyn Fn(&str) -> bool) -> Vec<&'static str>,
+    failing: impl Fn(&dyn Fn(&str) -> bool) -> usize,
+) -> Reduced {
+    let (mut steps, mut lines) = (Vec::new(), Vec::new());
+    let mut step = |name: &str, rates: &[String]| {
         steps.push(format!("{name}:{}", rates.join(",")));
-        Ok((!rates.contains(&"nat=0".to_string()), "k of 3".to_string()))
+        let off = |word: &str| rates.contains(&format!("{word}=0"));
+        Ok(Shown { failing: failing(&off), calls: 3, drew: drew(&off) })
     };
-    let mut lines = Vec::new();
-    let say = &mut |line| lines.push(line);
-    let rates = reduce(&["jitter", "nat", "tel"], &mut fails, say).unwrap();
+    let rates = reduce(&mut step, &mut |line| lines.push(line)).unwrap();
+    (rates, steps, lines)
+}
+
+/// A dimension the failure does without goes and stays away from the later
+/// steps; one it is not seen without is kept, told as what was seen. A failure
+/// not seen at the start reduces nothing.
+#[test]
+fn a_dimension_the_failure_is_not_seen_without_is_kept() {
+    let drew = |off: &dyn Fn(&str) -> bool| {
+        ["jitter", "nat", "tel"].into_iter().filter(|word| !off(word)).collect::<Vec<_>>()
+    };
+    let (rates, steps, lines) = reduced(drew, |off| if off("nat") { 0 } else { 3 });
     assert_eq!(rates.unwrap(), ["jitter=0", "tel=0"]);
     assert_eq!(
         steps,
         ["all:", "no-jitter:jitter=0", "no-nat:jitter=0,nat=0", "no-tel:jitter=0,tel=0"]
     );
-    assert_eq!(lines.len(), 4);
-    assert!(lines[2].contains("without nat") && lines[2].contains("kept"), "{lines:?}");
-    let unseen = &mut |_: &str, _: &[String]| Ok((false, "0 of 3".into()));
-    assert_eq!(reduce(&["nat"], unseen, &mut |_| ()).unwrap(), None);
+    let told = [
+        "as drawn, 3 of 3: jitter nat tel",
+        "jitter dropped: 3 of 3 without it",
+        "nat kept: 0 of 3 without it",
+        "tel dropped: 3 of 3 without it",
+    ];
+    assert_eq!(lines.iter().map(|line| line.trim()).collect::<Vec<_>>(), told);
+    assert_eq!(reduced(drew, |_| 0).0, None);
+}
+
+/// A step holds nothing the call did not draw: what a drop lets in goes in
+/// the same step, stays away with the drop and comes back with it.
+#[test]
+fn what_a_drop_lets_in_is_taken_away_with_it() {
+    let drew = |off: &dyn Fn(&str) -> bool| {
+        let mut drew = vec!["cancel", "jitter"];
+        drew.retain(|word| !off(word));
+        if off("cancel") {
+            drew.extend(["stray", "stray-late"].into_iter().filter(|word| !off(word)));
+        }
+        drew
+    };
+    let (rates, steps, lines) = reduced(drew, |_| 3);
+    assert_eq!(rates.unwrap(), ["cancel=0", "stray=0", "stray-late=0", "jitter=0"]);
+    assert_eq!(
+        steps[1..3],
+        ["no-cancel:cancel=0", "no-cancel-stray-stray-late:cancel=0,stray=0,stray-late=0"]
+    );
+    assert!(lines[1].contains("lets in at 0 (stray=0 stray-late=0)"), "{lines:?}");
+    let (rates, steps, _) = reduced(drew, |off| if off("cancel") { 0 } else { 3 });
+    assert_eq!(rates.unwrap(), ["jitter=0"]);
+    assert_eq!(steps.last().unwrap(), "no-jitter:jitter=0");
+}
+
+/// A failure seen in some calls only of the first step is told so.
+#[test]
+fn a_failure_that_shows_only_sometimes_asks_for_more_calls() {
+    let drew = |_: &dyn Fn(&str) -> bool| vec!["jitter"];
+    let asks = |failing: usize| {
+        let (_, _, lines) = reduced(drew, |_| failing);
+        lines.iter().any(|line| line.contains("a higher --times"))
+    };
+    assert_eq!([0, 1, 2, 3].map(asks), [false, true, true, false]);
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;
