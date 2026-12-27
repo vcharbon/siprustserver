@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use e2e_model::LegSpec;
 use scenario_harness::dialogs::DIALOG_ENDED_ANSWERED;
 use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
@@ -18,7 +19,8 @@ use sip_message::sniff;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
-use super::{call_binder, call_key};
+use super::{call_binder, call_key, call_routing};
+use crate::driver::MuxTransport;
 use crate::loss_store::LossStore;
 use crate::mux::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
 use crate::{DropDir, TargetedDrop};
@@ -133,4 +135,54 @@ fn a_call_id_key_names_its_run_and_outlives_a_64_character_bound() {
     let (one, other) = (key(), key());
     assert!(one.ends_with(nonce) && one != other, "{one} {other}");
     assert!(format!("leg12-{one}").len() <= 64, "{one}");
+}
+
+/// A leg that declares no Request-URI prefix is reached at the run's third
+/// address under whatever user the SUT names, however long another leg rang
+/// first.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_leg_told_apart_by_its_address_waits_out_another_that_rings() {
+    let sim = Arc::new(SimulatedSignalingNetwork::new(1));
+    let clock = Clock::test_at(0);
+    let (caller, callee, third) = (47200, BOB, 47202);
+    let callee_at = |port| EndpointSpec { addr: addr(port), role: Role::Callee };
+    let correlation = Correlation::header("X-Loadgen-Id");
+    let core = MuxCore::bind_on(
+        sim.as_ref(),
+        vec![callee_at(callee), callee_at(third)],
+        correlation.clone(),
+        64,
+        0,
+        RECV,
+        clock.clone(),
+    )
+    .await
+    .unwrap();
+    let transport = MuxTransport {
+        core: core.clone(),
+        uac_addr: addr(caller),
+        uas_addr: addr(callee),
+        refer_addr: addr(third),
+        correlation,
+        recv_timeout: RECV,
+        clock: clock.clone(),
+    };
+    let legs = [
+        LegSpec { role: "bob", ruri_prefixes: &["bob"] },
+        LegSpec { role: "bob2", ruri_prefixes: &[] },
+    ];
+    let net = Arc::new(core.network(call_routing(&transport, &legs, "tok-ahead")));
+    let binder = call_binder(net, (clock, RECV), false, &LossStore::new(true, None));
+    let _bob = binder.agent("bob", "127.0.0.1:47201").await;
+    let bob2 = binder.agent("bob2", "127.0.0.1:47202").await;
+    let peer = sim.bind_udp(BindUdpOpts::new(addr(PEER), 64)).await.unwrap();
+
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    peer.send_to(&invite(), addr(third)).await.unwrap();
+    let mut uas = bob2.receive("INVITE").await;
+    uas.respond(486, "Busy Here").await;
+    let busy = take(peer.as_ref(), "SIP/2.0 486").await;
+    peer.send_to(&ack(&busy), addr(third)).await.unwrap();
+    uas.expect_ack().await;
 }

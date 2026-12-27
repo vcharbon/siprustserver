@@ -1,6 +1,7 @@
 //! A call's agent layout on the mux: its routing, its binder, its agent
 //! binds, its correlation key, and the outcome of a refused bind.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,7 +45,8 @@ pub(super) fn call_binder(
 /// arrive under their role (`sip:bob2@…`, `sip:charlie@…`: the reroute plan's
 /// `new_ruri`, the transfer's Refer-To user); an open-registry shape's legs
 /// arrive under number-plan digits (`+1555…`, `9007…`) that its specs map back
-/// to the role. Either way no leg needs a per-leg socket.
+/// to the role. A leg that declares no prefix is told apart by its address
+/// instead ([`leg_addr`]).
 pub(super) fn call_routing(transport: &MuxTransport, legs: &[LegSpec], token: &str) -> CallRouting {
     let mut routing = CallRouting::new(token);
     // Shared-socket layout: the caller binds the callee legs' address, so
@@ -53,9 +55,12 @@ pub(super) fn call_routing(transport: &MuxTransport, legs: &[LegSpec], token: &s
         routing = routing.caller(transport.uac_addr);
     }
     for leg in legs {
-        routing = routing.leg(transport.uas_addr, leg.role);
+        routing = routing.leg(leg_addr(transport, leg), leg.role);
+        if leg.ruri_prefixes.is_empty() {
+            routing = routing.pending_for(LAST_RESORT);
+        }
     }
-    if legs.len() > 1 {
+    if legs.iter().filter(|leg| !leg.ruri_prefixes.is_empty()).count() > 1 {
         // The SUT originates its PRIMARY callee leg from its own route config, so
         // that INVITE's R-URI is the bare route target (`sip:host:port`, userless)
         // — unlike a transfer (Refer-To → `sip:charlie@…`) or reroute
@@ -74,6 +79,21 @@ pub(super) fn call_routing(transport: &MuxTransport, legs: &[LegSpec], token: &s
     routing
 }
 
+/// How long a call holds the address of a leg told apart by it: that leg may
+/// be a destination the SUT tries once another has rung for as long as it
+/// lets one, over 3 min at a proxy (RFC 3261 §16.6, Timer C).
+const LAST_RESORT: Duration = Duration::from_secs(240);
+
+/// Where `leg`'s party binds: the callee address, which its Request-URI
+/// prefixes tell it apart on, or, with none, the third address of the run
+/// (`--base-port` + 2), whatever Request-URI the SUT names it by.
+fn leg_addr(transport: &MuxTransport, leg: &LegSpec) -> SocketAddr {
+    match leg.ruri_prefixes.is_empty() {
+        true => transport.refer_addr,
+        false => transport.uas_addr,
+    }
+}
+
 /// Bind the call's agents: alice, then the callee legs in `legs` order (the
 /// order the routing declares them — load-bearing on a shared socket). A
 /// refusal is returned as is (see [`bind_refusal`]); the agents bound so far
@@ -86,7 +106,7 @@ pub(super) async fn bind_agents(
     let alice = binder.try_agent(CALLER, transport.uac_addr).await?;
     let mut callees = Vec::with_capacity(legs.len());
     for leg in legs {
-        callees.push((leg.role, binder.try_agent(leg.role, transport.uas_addr).await?));
+        callees.push((leg.role, binder.try_agent(leg.role, leg_addr(transport, leg)).await?));
     }
     Ok((alice, callees))
 }

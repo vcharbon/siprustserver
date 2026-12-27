@@ -59,7 +59,8 @@ pub struct MuxTransport {
     /// to [`uac_addr`](Self::uac_addr) in the shared-socket layout, where the
     /// SUT returns each new leg to the ip:port that originated the call.
     pub uas_addr: SocketAddr,
-    /// The transfer-target (REFER) endpoint address.
+    /// The transfer-target (REFER) endpoint address, also that of a callee leg
+    /// told apart by its address ([`e2e_model::LegSpec::ruri_prefixes`]).
     pub refer_addr: SocketAddr,
     /// How the correlation token travels through the SUT.
     pub correlation: Correlation,
