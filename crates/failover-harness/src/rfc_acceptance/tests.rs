@@ -330,9 +330,14 @@ fn a_scoped_out_worker_is_judged_by_the_rules_decided_at_one_node_alone() {
 #[test]
 fn an_ack_is_judged_by_the_invite_another_worker_sent() {
     let row = |raw: String, to: &str, route: &str| {
-        raw.replace("To: <sip:b@x>;tag=b", to).replacen("CSeq", &format!("{route}CSeq"), 1)
+        raw.replace("To: <sip:b@x>;tag=b", to).replacen(
+            "CSeq",
+            &format!("Max-Forwards: 70\r\n{route}CSeq"),
+            1,
+        )
     };
-    let routes = "Route: <sip:127.0.0.1:5080;lr>\r\nRoute: <sip:127.0.0.1:5075;lr>\r\n";
+    let hop = "Route: <sip:127.0.0.1:5075;lr>\r\n";
+    let routes = &format!("Route: <sip:127.0.0.1:5080;outbound;lr>\r\n{hop}");
     let judged = |invited_to: &str, invited_by: &str, ended: bool, acked_on: &str| {
         let mut events = vec![
             sent_at(
@@ -361,17 +366,21 @@ fn an_ack_is_judged_by_the_invite_another_worker_sent() {
         (gating, out.explained.iter().filter(|(f, _)| of_the_rule(&f.0)).count())
     };
     let (dialling, in_dialog) = ("To: <sip:b@x>", "To: <sip:b@x>;tag=b");
-    let short = "Route: <sip:127.0.0.1:5080;lr>\r\n";
+    let (proxy, elsewhere) = ("Route: <sip:127.0.0.1:5080;lr>\r\n", "<sip:127.0.0.1:5074;lr>");
+    let rebuilt = &format!("{proxy}{hop}");
+    for lost in [proxy, hop, "", &format!("{proxy}Route: {elsewhere}\r\n")] {
+        assert_eq!(judged(dialling, WORKER, false, lost), (1, 0), "a hop is lost: {lost}");
+    }
     assert_eq!(judged(in_dialog, WORKER, false, routes), (0, 0), "the INVITE's Route");
-    assert_eq!(judged(in_dialog, WORKER, false, short), (1, 0), "it holds the dialog");
-    assert_eq!(judged(in_dialog, WORKER, true, short), (0, 1), "the dialog ended");
+    assert_eq!(judged(in_dialog, WORKER, false, rebuilt), (1, 0), "it holds the dialog");
+    assert_eq!(judged(in_dialog, WORKER, true, rebuilt), (0, 1), "the dialog ended");
     assert_eq!(
-        judged(in_dialog, OTHER_WORKER, true, short),
+        judged(in_dialog, OTHER_WORKER, true, rebuilt),
         (1, 0),
         "it sent the re-INVITE itself"
     );
-    assert_eq!(judged(dialling, WORKER, false, short), (0, 1), "it holds nothing of the INVITE");
-    assert_eq!(judged(dialling, OTHER_WORKER, false, short), (1, 0), "it sent the INVITE itself");
+    assert_eq!(judged(dialling, WORKER, false, rebuilt), (0, 1), "it holds nothing of the INVITE");
+    assert_eq!(judged(dialling, OTHER_WORKER, false, rebuilt), (1, 0), "it sent the INVITE itself");
 }
 
 /// The table, not the strikes, orders the rows.

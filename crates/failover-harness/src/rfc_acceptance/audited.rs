@@ -58,13 +58,16 @@ impl AuditedEvents {
     }
 }
 
-/// `stamped`, its bind named as the first of `workers` when it is one of them.
+/// `stamped`, its bind named as the first of `workers` when it is one of them, or a
+/// link of one, whose label it keeps.
 fn under_one_name(
     mut stamped: Stamped<SignalingNetworkEvent>,
     workers: &[String],
 ) -> Stamped<SignalingNetworkEvent> {
-    if workers.contains(stamped.event.bind_key()) {
-        stamped.event.rename_bind(&workers[0]);
+    let key = stamped.event.bind_key().clone();
+    let (address, label) = key.split_at(key.find('#').unwrap_or(key.len()));
+    if workers.iter().any(|worker| worker == address) {
+        stamped.event.rename_bind(&format!("{}{label}", workers[0]));
     }
     stamped
 }

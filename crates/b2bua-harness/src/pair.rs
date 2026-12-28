@@ -21,7 +21,7 @@ use b2bua::repl::{
 };
 use b2bua::turn_probe::{Hold, TurnMark, TurnProbe};
 use b2bua::{B2buaCore, ReplicationSetup, TurnProbes};
-use call::{Call, Obligation, TimerScope};
+use call::{Call, CallModelState, Obligation, TimerScope};
 use repl_net::transport::{ReplicationListener, ReplicationNetwork};
 use repl_net_testkit::{Fault, SimulatedReplicationNetwork};
 use sip_clock::Clock;
@@ -397,15 +397,19 @@ async fn settled() {
 
 /// Whether `core` serves a call and has nothing under way: its backup applied
 /// every write, and no consult, limiter release nor, unless `amid`, request
-/// waits for an answer.
+/// waits for an answer. A call that ended is under way until the worker let it
+/// go: one it never lets go stays, for the test's end to find.
 async fn quiet(core: &B2buaCore, amid: bool) -> bool {
     let calls = core.live_calls_probe()().unwrap_or_default();
     !calls.is_empty()
-        && calls.iter().all(|call| call.awaited.is_empty())
+        && calls
+            .iter()
+            .all(|call| call.awaited.is_empty() && call.state != CallModelState::Terminated)
         && core.unborn_calls() == 0
         && core.limiter().waiting() + core.limiter().refreshes_due() == 0
         && core.backups_caught_up()
         && (amid || (!calls.iter().any(awaits_a_prack) && core.unanswered_requests().await == 0))
+        && core.queues_are_of_held_calls()
 }
 
 /// Whether a reliable provisional of `call` waits for its PRACK (RFC 3262 §3).

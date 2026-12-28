@@ -106,6 +106,12 @@ impl B2buaCore {
         held.iter().filter(|call_ref| self.ctx.dispatcher.has_queue(call_ref)).count()
     }
 
+    /// Whether every open queue is that of a call it holds: false while a
+    /// call that ended closes its own.
+    pub fn queues_are_of_held_calls(&self) -> bool {
+        self.ctx.dispatcher.queue_count() == self.counted_calls()
+    }
+
     /// [`active_calls`](Self::active_calls) and the new calls admitted and not
     /// born yet, whose callers are owed a final, as an OWNED probe: the input
     /// of [`drain_probe`](Self::drain_probe) that says the node holds nothing,

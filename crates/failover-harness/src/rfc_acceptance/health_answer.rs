@@ -17,8 +17,8 @@ pub(super) const PROMISE: &str = "ADR-0050 §2 (a worker's health as it answers)
 
 /// Whether the finding of `rule` whose offending message is the 1-based
 /// `offending` index into `capture` is a worker's answer to a health probe, a
-/// response to an OPTIONS that states its readiness, equal to the first one of
-/// its transaction but for what the worker states about itself.
+/// response to an OPTIONS that states its readiness, when all those of its
+/// transaction are equal but for what the worker states about itself.
 pub(super) fn explained(rule: &str, offending: Option<usize>, capture: &CaptureIndex) -> bool {
     let i = offending.and_then(|i| i.checked_sub(1));
     rule == RULE_SAME_COPY && i.is_some_and(|i| states_a_workers_health(i, capture))
@@ -38,10 +38,10 @@ fn states_a_workers_health(i: usize, capture: &CaptureIndex) -> bool {
         })
     };
     let health = [X_READINESS, X_OVERLOAD, X_INCARNATION].map(Except::Header);
-    capture
-        .before(i)
-        .find(|(j, e, _)| (e.from, e.to) == (entry.from, entry.to) && same_transaction(*j))
-        .is_some_and(|(_, first, _)| equal_except(&first.raw, &entry.raw, &health))
+    let mut copies = capture
+        .iter()
+        .filter(|(j, e, _)| (e.from, e.to) == (entry.from, entry.to) && same_transaction(*j));
+    copies.all(|(_, other, _)| equal_except(&other.raw, &entry.raw, &health))
 }
 
 #[cfg(test)]
@@ -83,6 +83,12 @@ mod tests {
         let other_row = format!("Allow: INVITE\r\n{refusing}");
         assert!(judged(RULE_SAME_COPY, "OPTIONS", READY, refusing));
         assert!(!judged(RULE_SAME_COPY, "OPTIONS", READY, &other_row), "another row differs");
+        let three = vec![
+            entry(1, "OPTIONS", READY),
+            entry(2, "OPTIONS", refusing),
+            entry(3, "OPTIONS", &other_row),
+        ];
+        assert!(!explained(RULE_SAME_COPY, Some(2), &CaptureIndex::new(three)), "a later copy's");
         assert!(!judged(RULE_SAME_COPY, "OPTIONS", "", "Allow: INVITE\r\n"), "no health stated");
         assert!(!judged(RULE_SAME_COPY, "INVITE", READY, refusing));
         assert!(!judged("ack-preserves-invite-route", "OPTIONS", READY, refusing));
