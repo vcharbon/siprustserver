@@ -40,11 +40,7 @@ async fn unanswered_bye_is_reaped_by_safety_timer() {
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
 
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "exactly one active call after setup",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "exactly one active call after setup");
 
     // ── alice hangs up; the B2BUA relays BYE to bob — bob NEVER answers ───────
     // Receiving the relayed BYE proves the B2BUA processed alice's BYE and is now

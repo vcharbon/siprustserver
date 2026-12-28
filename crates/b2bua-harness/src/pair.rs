@@ -8,7 +8,6 @@
 //! `docs/guide/ha.md` lists.
 
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -135,16 +134,10 @@ fn note(line: &str) {
 /// worker takes: a call taken back is written to the backup, which is none.
 struct Placing {
     turns: Arc<Notify>,
-    /// The calls the live incarnation took back and has not counted yet.
-    taken_back: Arc<Mutex<HashSet<String>>>,
-    metrics: B2buaMetrics,
 }
 
 impl TurnProbe for Placing {
     fn reached(&self, mark: &TurnMark<'_>) -> Option<Hold> {
-        if self.taken_back.lock().expect("the calls taken back").remove(mark.call_ref) {
-            self.metrics.uncount_creation();
-        }
         if mark.node == WORKER {
             self.turns.notify_one();
         }
@@ -238,7 +231,7 @@ pub(crate) struct Recipe {
     config: Mutex<Option<B2buaConfig>>,
     fabric: Fabric,
     turns: Arc<Notify>,
-    taken_back: Arc<Mutex<HashSet<String>>>,
+    metrics: B2buaMetrics,
     _backup: B2buaCore,
 }
 
@@ -256,15 +249,11 @@ impl Recipe {
         }
         let fabric = Fabric { net, clock: params.clock.clone() };
         let turns = Arc::new(Notify::new());
-        let taken_back = Arc::default();
         let traffic = sip_net::UdpEndpoint::traffic(&endpoint).unwrap_or_default();
         let metrics = B2buaMetrics::new().counting_in(traffic);
-        let probe = TurnProbes::new(Arc::new(Placing {
-            turns: turns.clone(),
-            taken_back: Arc::clone(&taken_back),
-            metrics: metrics.clone(),
-        }));
-        let params = B2buaSpawnParams { turn_probe: Some(probe), metrics: Some(metrics), ..params };
+        let probe = TurnProbes::new(Arc::new(Placing { turns: turns.clone() }));
+        let params =
+            B2buaSpawnParams { turn_probe: Some(probe), metrics: Some(metrics.clone()), ..params };
         let backup = {
             let sip = SimulatedSignalingNetwork::new(1);
             let at = SocketAddr::from(([10, 9, 0, 2], 5060));
@@ -288,7 +277,7 @@ impl Recipe {
             config: Mutex::default(),
             fabric,
             turns,
-            taken_back,
+            metrics,
             _backup: backup,
         }
     }
@@ -385,16 +374,16 @@ impl Recipe {
         }
     }
 
-    /// End the worker's process: its wires die with what they carry, and the
-    /// calls it held are counted gone.
+    /// End the worker's process: its wires die with what they carry, and each
+    /// call it counted and did not remove is no longer counted.
     fn kill(&self, live: &LiveCore) {
         let core = live.now();
         note(&format!("restarted with {} call(s)", core.active_calls()));
         self.fabric.net.apply_fault(Fault::Crash { node: listen_of(WORKER) });
         core.abort();
-        let calls = core.live_calls_probe()().unwrap_or_default();
-        let mut taken_back = self.taken_back.lock().expect("the calls taken back");
-        taken_back.extend(calls.into_iter().map(|call| call.call_ref));
+        for _ in self.metrics.removals_total()..self.metrics.creations_total() {
+            self.metrics.uncount_creation();
+        }
     }
 }
 

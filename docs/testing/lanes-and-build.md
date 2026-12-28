@@ -41,11 +41,12 @@ crates all do. A test that binds a network without a `Harness` is not replayed.
 again, each `B2buaSut` on a worker with a backup (`SCENARIO_HA=restarts`). It is part of
 `test-slow`, never of `test`. Each time the worker serves a call and has nothing under way
 (every write applied, no request, consult or limiter release waiting; an INVITE that drew a
-provisional may), it is killed and started again at its address with an empty store. The script
+provisional may, unless that provisional awaits its PRACK or the INVITE was cancelled), it is killed and started again at its address with an empty store. The script
 and the parties are told nothing, and R1 of [ha.md](../guide/ha.md) says what they may see. A
-final, an ACK or a ringing INVITE the restart sends again (R1, exception 4) is kept off the wire,
+final, an ACK or a ringing INVITE the restart sends again (R1, exceptions 3 and 4) is kept off the wire,
 so a test may count what a party receives; that INVITE draws its last provisional again. A live
-clock is frozen, so the restarts fall at the same instants at every run.
+clock is frozen, so the restarts fall at the same instants at every run. The pair replicates at
+sync level `off`, and a call taken back keeps its keepalive times.
 
 No test is listed. A SUT the test reaches into (turn probe, inbound pace, store faults), and one
 with several homes, a media relay, connections or several threads, stays on one worker by

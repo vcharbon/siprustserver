@@ -13,7 +13,7 @@ trap 'rm -f "$SCENARIO_HA_CENSUS"' EXIT
 cargo nextest run --workspace --no-tests=pass --no-fail-fast -E "$crates${filter:+ & ($filter)}"
 verdict=$?
 cut -f1 "$SCENARIO_HA_CENSUS" | sed 's/^restarted.*/restarted/' | sort | uniq -c | sort -rn
-if [ -z "$filter" ] && ! grep -q '^restarted' "$SCENARIO_HA_CENSUS"; then
+if [ -z "$filter" ] && [ "$SCENARIO_HA" != backed ] && ! grep -q '^restarted' "$SCENARIO_HA_CENSUS"; then
   echo "test-restarts: no worker restarted" >&2
   exit 1
 fi

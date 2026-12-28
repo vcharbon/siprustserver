@@ -640,7 +640,7 @@ impl B2buaSut {
     /// [`active_calls`](Self::active_calls) as an owned probe, for a reader
     /// that outlives a borrow of the SUT (a [`cdr_tap`](B2buaSutBuilder::cdr_tap)).
     pub fn active_calls_probe(&self) -> Arc<dyn Fn() -> usize + Send + Sync> {
-        self.live.now().active_calls_probe()
+        self.live.active_calls_probe()
     }
 
     /// Ground-truth live call-map size (`inner.calls.len()`). An orphan-reject

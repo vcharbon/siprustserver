@@ -12,11 +12,13 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sip_message::parser::custom::CustomParser;
 use sip_message::sniff::rseq_of;
 use sip_message::{Method, SipMessage, SipParser, SipRequest};
 use sip_net::UdpPacket;
+use tokio::time::Instant;
 
 /// The messages that left the worker's address, and whether the worker is
 /// taking its calls back.
@@ -38,8 +40,10 @@ struct Said {
 
 #[derive(Default)]
 struct Dialled {
+    /// The INVITE as sent, and where.
+    sent: Option<(SocketAddr, Vec<u8>)>,
     provisional: Option<UdpPacket>,
-    cancelled: bool,
+    cancelled: Option<Instant>,
 }
 
 impl SaidAgain {
@@ -65,7 +69,7 @@ impl SaidAgain {
     pub(crate) fn holds_back(&self, datagram: &[u8], dst: SocketAddr) -> bool {
         let Ok(message) = CustomParser::built().parse(datagram) else { return false };
         if let SipMessage::Request(request) = &message {
-            if self.is_answered_for_the_peer(request) {
+            if self.is_answered_for_the_peer(request, datagram, dst) {
                 return true;
             }
         }
@@ -88,16 +92,28 @@ impl SaidAgain {
         }
     }
 
-    /// Whether `request` is a copy of an INVITE whose provisional the worker
-    /// takes again in its place.
-    fn is_answered_for_the_peer(&self, request: &SipRequest) -> bool {
+    /// Whether `request`, `datagram` to `dst`, is a copy, byte for byte, of an
+    /// INVITE whose provisional the worker takes again in its place.
+    fn is_answered_for_the_peer(
+        &self,
+        request: &SipRequest,
+        datagram: &[u8],
+        dst: SocketAddr,
+    ) -> bool {
         let mut said = self.said.lock().expect("the messages sent");
         let said = &mut *said;
         let Some(branch) = request.top_via().branch().map(str::to_string) else { return false };
         match request.method() {
             Method::Invite => {
                 let dialled = said.dialled.entry(branch).or_default();
-                let Some(provisional) = &dialled.provisional else { return false };
+                let this = Some((dst, datagram.to_vec()));
+                let Some(provisional) = &dialled.provisional else {
+                    dialled.sent = this;
+                    return false;
+                };
+                if dialled.sent != this {
+                    return false;
+                }
                 if said.taking_back {
                     said.repeated.push(provisional.clone());
                 }
@@ -105,7 +121,7 @@ impl SaidAgain {
             }
             Method::Cancel => {
                 if let Some(dialled) = said.dialled.get_mut(&branch) {
-                    dialled.cancelled = true;
+                    dialled.cancelled.get_or_insert_with(Instant::now);
                 }
                 false
             }
@@ -133,8 +149,13 @@ impl SaidAgain {
         self.said.lock().expect("the messages sent").repeated.pop()
     }
 
-    /// Whether an INVITE it cancelled still waits for its final.
+    /// Whether an INVITE it cancelled still waits for its final, 64·T1 at most (RFC 3261 §9.1).
     pub(crate) fn awaits_a_cancelled_final(&self) -> bool {
-        self.said.lock().expect("the messages sent").dialled.values().any(|d| d.cancelled)
+        self.said
+            .lock()
+            .expect("the messages sent")
+            .dialled
+            .values()
+            .any(|d| d.cancelled.is_some_and(|at| at.elapsed() < Duration::from_secs(32)))
     }
 }

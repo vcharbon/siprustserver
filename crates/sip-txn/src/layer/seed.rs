@@ -440,7 +440,7 @@ impl Owner {
 
     /// A client INVITE nothing answered by its Timer B, keyed and
     /// attributed as [`seed_client_invite`](Self::seed_client_invite) does,
-    /// held for `bound_ms` from now as that node's give-up holds it, `cancel`
+    /// held for `bound_ms` from now as a give-up holds it, `cancel`
     /// awaiting a late provisional (RFC 3261 §9.1). Where it `takes_2xx`, a late
     /// one is handed up, as after a give-up in Proceeding
     /// ([`Transaction::owes_2xx_nothing`](super::txn::Transaction::owes_2xx_nothing)).

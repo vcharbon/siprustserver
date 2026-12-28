@@ -33,6 +33,14 @@ impl LiveCore {
         self.0.read().expect("the live core").clone()
     }
 
+    /// How many calls the live worker holds, read as [`calls_probe`](Self::calls_probe) reads.
+    pub(crate) fn active_calls_probe(&self) -> Arc<dyn Fn() -> usize + Send + Sync> {
+        let live = Arc::downgrade(&self.0);
+        Arc::new(move || {
+            live.upgrade().map_or(0, |live| live.read().expect("the live core").active_calls())
+        })
+    }
+
     pub(crate) fn limiter(&self) -> LiveLimiter {
         self.1.clone()
     }
