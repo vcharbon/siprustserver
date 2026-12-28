@@ -375,13 +375,14 @@ impl Recipe {
     }
 
     /// End the worker's process: its wires die with what they carry, and each
-    /// call it counted and did not remove is no longer counted.
+    /// call it holds is counted no more. One it counted and lost still is: a leak.
     fn kill(&self, live: &LiveCore) {
         let core = live.now();
         note(&format!("restarted with {} call(s)", core.active_calls()));
         self.fabric.net.apply_fault(Fault::Crash { node: listen_of(WORKER) });
+        let counted = core.counted_calls();
         core.abort();
-        for _ in self.metrics.removals_total()..self.metrics.creations_total() {
+        for _ in 0..counted {
             self.metrics.uncount_creation();
         }
     }

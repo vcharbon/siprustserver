@@ -99,6 +99,13 @@ impl B2buaCore {
         self.ctx.state.active_count()
     }
 
+    /// How many of the calls it holds have a queue open, which the creation
+    /// count counts: a call taken back has none until its first event.
+    pub fn counted_calls(&self) -> usize {
+        let held = self.ctx.state.live_call_refs();
+        held.iter().filter(|call_ref| self.ctx.dispatcher.has_queue(call_ref)).count()
+    }
+
     /// [`active_calls`](Self::active_calls) and the new calls admitted and not
     /// born yet, whose callers are owed a final, as an OWNED probe: the input
     /// of [`drain_probe`](Self::drain_probe) that says the node holds nothing,

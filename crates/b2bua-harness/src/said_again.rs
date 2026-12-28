@@ -1,6 +1,6 @@
 //! What a restarted worker says again: a message its previous incarnation
 //! already sent, sent once more as the calls are taken back (`docs/guide/ha.md`,
-//! R1, exception 4). [`SaidAgain`] keeps these copies off the wire, so a script
+//! R1, exceptions 3 and 4). [`SaidAgain`] keeps these copies off the wire, so a script
 //! that counts what a party receives counts what one worker sends. The 2xx of an
 //! INVITE and a reliable provisional go through: each is repeated until its
 //! ACK (RFC 3261 §13.3.1.4) or its PRACK (RFC 3262 §3).
