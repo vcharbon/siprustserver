@@ -476,3 +476,19 @@ async fn the_links_end_after_the_flush_with_a_time_of_their_own() {
     assert_eq!(asked.len(), 2, "the write served last was applied before the exit: {asked:?}");
     assert_eq!(out.elapsed, Duration::from_millis(4_014));
 }
+
+/// With no flush bound a clean exit still leaves the links the time up to the grace.
+#[tokio::test(start_paused = true)]
+async fn a_drain_that_flushes_nothing_gives_its_links_the_time_to_the_grace() {
+    let secs = Duration::from_secs;
+    let given = Arc::new(std::sync::Mutex::new(vec![]));
+    let noted = given.clone();
+    let inputs = DrainInputs::new(|| 1, || true, || true).with_links_ended_by(move |within| {
+        noted.lock().unwrap().push(within);
+        Box::pin(async { true })
+    });
+    let out =
+        drain_until_quiescent(inputs, DrainBounds { floor: secs(1), ..bounds(secs(8)) }).await;
+    assert_eq!((out.exit, out.elapsed), (DrainExit::CaughtUp, secs(1)));
+    assert_eq!(*given.lock().unwrap(), [secs(7)]);
+}

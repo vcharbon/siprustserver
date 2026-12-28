@@ -36,6 +36,7 @@ mod hop_alive;
 mod invite_give_up;
 mod keepalive_lane;
 mod late_cancel_hold;
+mod leave;
 mod lifetime;
 mod long_ring_holds;
 mod new_call_gate;

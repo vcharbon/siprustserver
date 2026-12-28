@@ -191,7 +191,7 @@ seconds when the CDR broker is slow, 20 s at most. It does not hold for a worker
 from the slice without the `terminating` state, as when a label of its pod changes: its links are cut at once.
 
 Temporary limitation, over TCP or TLS: the backup can send once more the ACK of the call and the
-last request of the worker, and a keepalive can come early or late.
+last request of the worker, or the INVITE it was cancelling, and a keepalive can come early or late.
 
 ### R6. A new call fails fast
 

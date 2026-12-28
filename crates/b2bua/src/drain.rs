@@ -284,8 +284,9 @@ pub struct DrainBounds {
 /// closed, this waits for the first of: the live calls clearing, a withdrawn
 /// node's backups holding them past the floor, or the grace; then flushes the
 /// release queue within `release_flush`, and ends the links of the front proxies
-/// ([`DrainInputs::end_links`]) within the grace plus the flush bound, whatever the flush
-/// took. An exit is taken only if it still holds once both are done (a clean exit's
+/// ([`DrainInputs::end_links`]) with what is left of the grace plus the flush bound: all the
+/// flush did not take, so nothing after one that begins at the grace and runs to its bound.
+/// An exit is taken only if it still holds once both are done (a clean exit's
 /// condition, and an empty release queue); otherwise the wait goes on, and the
 /// drain never returns later than the grace plus the flush bound, where what
 /// is still queued is given up. At the grace the calls no peer holds are

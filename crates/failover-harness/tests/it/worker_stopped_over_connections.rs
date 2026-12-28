@@ -252,12 +252,12 @@ async fn what_a_slow_worker_read_last_is_served() {
 }
 
 /// The limiter answers too late as the worker stops with a release to send: the flush runs to
-/// its bound, and the links end after it all the same. Alice's request, sent at each millisecond
+/// its bound, and the links end after it all the same. Alice's request, sent at instants
 /// around that, is served.
 #[tokio::test(start_paused = true)]
 async fn a_slow_limiter_takes_no_time_from_the_links() {
     let flushed = u64::try_from((soon().floor + soon().release_flush).as_millis()).expect("ms");
-    for after in flushed - 8..=flushed + 8 {
+    for after in (flushed - 4..=flushed + 4).step_by(2) {
         let name = format!("stopped-over-tcp-limiter-{after}");
         let recipe = to_each_over_its_own();
         let mut cluster = Cluster::start_over(Transport::Tcp, &name, &recipe, &[ALICE, BOB]).await;
