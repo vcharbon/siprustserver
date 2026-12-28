@@ -68,3 +68,13 @@ failover_harness::stream_quiet_sweep! {
     tls_quiet_sweep over Tls, ratchet: concat!(env!("CARGO_MANIFEST_DIR"), "/quiet-sweep.ratchet");
     basic => Basic,
 }
+
+failover_harness::proxy_quiet_sweep! {
+    tcp_proxy_quiet_sweep over Tcp, losing: Caller, ratchet: concat!(env!("CARGO_MANIFEST_DIR"), "/proxy-sweep.ratchet");
+    basic => Basic,
+}
+
+failover_harness::proxy_quiet_sweep! {
+    tls_proxy_quiet_sweep over Tls, losing: Caller, ratchet: concat!(env!("CARGO_MANIFEST_DIR"), "/proxy-sweep.ratchet");
+    basic => Basic,
+}

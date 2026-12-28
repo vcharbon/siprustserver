@@ -613,56 +613,48 @@ macro_rules! stream_quiet_sweep {
     };
 }
 
-/// Expand shapes into the quiet sweep's tests of two proxies, one per shape, incident and
-/// side of the call whose address is struck, each holding its cells to the ratchet at
-/// `$ratchet` (a path): `<module>::<shape>::<side>::<incident>`.
+/// Expand shapes into the quiet sweep's tests of two proxies, the address of the side of the
+/// call `losing` names being struck, one per shape and incident, each holding its cells to the
+/// ratchet at `$ratchet` (a path): `<module>::<shape>::<incident>`.
 #[macro_export]
 macro_rules! proxy_quiet_sweep {
-    ($module:ident over $transport:ident, ratchet: $ratchet:expr;
+    ($module:ident over $transport:ident, losing: $lost:ident, ratchet: $ratchet:expr;
      $( $name:ident => $shape:expr ),+ $(,)?) => {
         mod $module {
             #[allow(unused_imports)]
             use super::*;
+            use $crate::sweep::{quiet::proxy_quiet_sweep, Incident, Lost, Ratchet};
             $(
                 mod $name {
                     #[allow(unused_imports)]
                     use super::*;
-                    $crate::proxy_quiet_sweep!(@side caller, Caller, $transport, $ratchet, $shape);
-                    $crate::proxy_quiet_sweep!(@side callees, Callees, $transport, $ratchet, $shape);
+
+                    fn run(incident: Incident) {
+                        let struck = ($crate::Transport::$transport, Lost::$lost);
+                        proxy_quiet_sweep(&$shape, struck, incident, &Ratchet::load($ratchet));
+                    }
+
+                    #[test]
+                    fn proxy_killed() {
+                        run(Incident::ProxyKilled);
+                    }
+
+                    #[test]
+                    fn proxy_vanished() {
+                        run(Incident::ProxyVanished);
+                    }
+
+                    #[test]
+                    fn proxy_stopped() {
+                        run(Incident::ProxyStopped);
+                    }
+
+                    #[test]
+                    fn address_moved() {
+                        run(Incident::AddressMoved);
+                    }
                 }
             )+
-        }
-    };
-    (@side $side:ident, $lost:ident, $transport:ident, $ratchet:expr, $shape:expr) => {
-        mod $side {
-            #[allow(unused_imports)]
-            use super::*;
-            use $crate::sweep::{quiet::proxy_quiet_sweep, Incident, Lost, Ratchet};
-
-            fn run(incident: Incident) {
-                let struck = ($crate::Transport::$transport, Lost::$lost);
-                proxy_quiet_sweep(&$shape, struck, incident, &Ratchet::load($ratchet));
-            }
-
-            #[test]
-            fn proxy_killed() {
-                run(Incident::ProxyKilled);
-            }
-
-            #[test]
-            fn proxy_vanished() {
-                run(Incident::ProxyVanished);
-            }
-
-            #[test]
-            fn proxy_stopped() {
-                run(Incident::ProxyStopped);
-            }
-
-            #[test]
-            fn address_moved() {
-                run(Incident::AddressMoved);
-            }
         }
     };
 }
