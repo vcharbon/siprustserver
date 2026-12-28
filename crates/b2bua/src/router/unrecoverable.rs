@@ -59,7 +59,7 @@ pub(super) fn record_reads(call: &Call, now_ms: i64) -> Result<(), String> {
 pub(super) async fn discharge_after_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
-    event: &CallEvent,
+    (event, matched_client_txn): (&CallEvent, bool),
     now_ms: i64,
     ids: &mut TurnIds,
 ) -> bool {
@@ -68,7 +68,7 @@ pub(super) async fn discharge_after_turn(
     if let Some(call) = resident {
         discharge(ctx, call_ref, call, now_ms, &"a step of its turn read it").await;
     }
-    answer_vanished(ctx, event, ids).await;
+    answer_vanished(ctx, (event, matched_client_txn), ids).await;
     discharged
 }
 

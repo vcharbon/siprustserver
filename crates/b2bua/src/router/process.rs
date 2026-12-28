@@ -138,7 +138,7 @@ pub(super) async fn process(
         if of_another_incarnation(ctx, event, res, |stamp| {
             ctx.state.is_incarnation(&call_ref, stamp) == Some(false)
         }) {
-            answer_no_call(ctx, event, &mut turn.ids).await;
+            answer_no_call(ctx, (event, matched_client_txn), &mut turn.ids).await;
             return false;
         }
         if super::store_fault_gate::in_dialog_store_fault_gate(ctx, event, &call_ref, now_ms).await
@@ -155,7 +155,7 @@ pub(super) async fn process(
         let Some(mut call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await
         else {
             if !left_for_the_restore(ctx, &call_ref, event).await {
-                answer_no_call(ctx, event, &mut turn.ids).await;
+                answer_no_call(ctx, (event, matched_client_txn), &mut turn.ids).await;
             }
             // An admit report for a vanished call (a route fold, a service's
             // admit result): no call is left to own the set its admit may
@@ -166,7 +166,7 @@ pub(super) async fn process(
         res.bind_indexed_leg(&call, event);
         // A copy this event materialised is checked as a resident one was.
         if of_another_incarnation(ctx, event, res, |stamp| call.incarnation() != stamp) {
-            answer_no_call(ctx, event, &mut turn.ids).await;
+            answer_no_call(ctx, (event, matched_client_txn), &mut turn.ids).await;
             return false;
         }
         if super::wrong_home::refused_in_turn(ctx, (event, matched_client_txn), res, &call).await {
@@ -275,7 +275,7 @@ pub(super) async fn process(
             super::notes::drain_discarded(ctx, &mut turn);
         }
         let ids = &mut turn.ids;
-        if !discharge_after_turn(ctx, &call_ref, event, now_ms, ids).await {
+        if !discharge_after_turn(ctx, &call_ref, (event, matched_client_txn), now_ms, ids).await {
             drop(_guard);
             release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
         }

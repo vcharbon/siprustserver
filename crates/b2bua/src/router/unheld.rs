@@ -26,14 +26,16 @@ use crate::effects::{OutboundBody, OutboundTxnMode};
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
 /// with no call to hold it, from that home (ADR-0080), to `peer`, the
 /// authenticated one that sent it, and to no other. `ids` draws the branches.
-/// A 2xx to an INVITE this node sent goes back to the transaction layer.
+/// Any response to a request this node sent is its transaction layer's, a 2xx to an INVITE
+/// handed back to it: `matched_client_txn` when it matched one of the layer's transactions,
+/// which keeps the Via of the lost node whose INVITE it took over.
 pub(super) async fn answer(
     ctx: &RouterCtx,
-    resp: &SipResponse,
+    (resp, matched_client_txn): (&SipResponse, bool),
     (src, home, peer): (SocketAddr, u8, Option<PeerAt>),
     ids: &mut TurnIds,
 ) {
-    if ctx.config.home_stated_by(resp.top_via()).is_some() {
+    if matched_client_txn || ctx.config.home_stated_by(resp.top_via()).is_some() {
         return hand_back(&ctx.txn, resp).await;
     }
     let from = (src.ip().to_string(), src.port());
@@ -97,7 +99,7 @@ pub(super) async fn answer_unheld_final(
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, (*src, *home, sender_of(event)), ids).await;
+    answer(ctx, (resp, false), (*src, *home, sender_of(event)), ids).await;
 }
 
 #[cfg(test)]
