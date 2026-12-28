@@ -107,7 +107,8 @@ impl ActionExecutor<'_> {
     /// the callee's early dialogs (every one past the first gets its own tag,
     /// RFC 3262 §3/§4); a masking policy, a confirmed a-leg, or an `answering`
     /// response (a 2xx toward her) mints only for a second dialog of the same
-    /// leg and gives a fresh leg the primary.
+    /// leg and gives a fresh leg the primary, unless the primary carries
+    /// another author's session ([`primary_is_anothers`]).
     pub(super) fn a_face_tag(
         &mut self,
         call: &mut Call,
@@ -130,7 +131,7 @@ impl ActionExecutor<'_> {
                 fronts.any(|f| f.leg_id == b_leg_id)
             }
         };
-        let a_face = if already_published || primary_shows_media(call, &primary) {
+        let a_face = if already_published || primary_is_anothers(call, &primary, b_leg_id) {
             crate::caller_tags::fronting(call, b_leg_id, b_tag)
         } else {
             primary
@@ -141,8 +142,9 @@ impl ActionExecutor<'_> {
 
     /// The tag a 2xx of `b_leg_id`, a leg the record lacks, was relayed to the
     /// caller under, as [`Self::a_face_tag`] chose it for an answer from a
-    /// leg nothing fronts yet: the fronting tag beside a media leg's early
-    /// media, else the primary. Its early dialog is opened under it.
+    /// leg nothing fronts yet: the fronting tag where the primary carries
+    /// another author's session ([`primary_is_anothers`]), else the primary.
+    /// Its early dialog is opened under it.
     pub(super) fn unknown_leg_face_tag(
         &mut self,
         call: &mut Call,
@@ -150,12 +152,37 @@ impl ActionExecutor<'_> {
         b_tag: &str,
     ) -> String {
         let primary = self.ensure_a_dialog(call);
-        if !primary_shows_media(call, &primary) {
+        if !primary_is_anothers(call, &primary, b_leg_id) {
             return primary;
         }
         let a_face = crate::caller_tags::fronting(call, b_leg_id, b_tag);
         open_early_a_dialog(call, &a_face);
         a_face
+    }
+
+    /// The tag a masking policy shows the callee dialog `(b_leg_id, b_tag)`
+    /// under: the one its earlier bare 180 pinned (`pinned`), else the
+    /// primary, else, where the primary carries another author's session
+    /// ([`primary_is_anothers`]), one of its own.
+    pub(super) fn masked_face_tag(
+        &mut self,
+        call: &mut Call,
+        pinned: Option<String>,
+        b_leg_id: &str,
+        b_tag: &str,
+    ) -> String {
+        if let Some(pinned) = pinned {
+            if caller_dialog(call, &pinned).is_some() {
+                return pinned;
+            }
+            return self.ensure_a_dialog_with(call, Some(pinned));
+        }
+        let primary = self.ensure_a_dialog(call);
+        if primary_is_anothers(call, &primary, b_leg_id) {
+            crate::caller_tags::fronting(call, b_leg_id, b_tag)
+        } else {
+            primary
+        }
     }
 
     /// The caller-facing tag an early-media provisional whose body `author`
@@ -335,10 +362,17 @@ impl ActionExecutor<'_> {
     }
 }
 
-/// Whether the caller's dialog `primary` carries a media leg's early media:
-/// a callee's dialog is then another session, under another tag (RFC 3264 §8).
-fn primary_shows_media(call: &Call, primary: &str) -> bool {
-    caller_dialog(call, primary).is_some_and(|d| d.shows_media.is_some())
+/// Whether the caller's dialog `primary` carries a session `b_leg_id`'s peer
+/// is not the author of: a media leg's early media, or, before her INVITE's
+/// answer, a description a provisional already brought her there. She ignores
+/// a second description in that dialog (RFC 3261 §13.2.1), so `b_leg_id`'s
+/// session goes in a dialog of its own (§12.1.2, RFC 3264 §8).
+fn primary_is_anothers(call: &Call, primary: &str, b_leg_id: &str) -> bool {
+    caller_dialog(call, primary).is_some_and(|d| {
+        let unanswered = call.a_leg.state() != LegState::Confirmed;
+        d.shows_media.is_some()
+            || (unanswered && relay::described_by_another(call, &d.id(), b_leg_id))
+    })
 }
 
 /// Record that the caller-facing dialog `tag` shows the early media of the

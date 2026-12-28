@@ -418,7 +418,7 @@ impl ActionExecutor<'_> {
             return;
         }
         let stored = call::helpers::relay_first_18x_stored_a_tag(call).map(str::to_string);
-        let a_facing_tag = self.ensure_a_dialog_with(call, stored);
+        let a_facing_tag = self.masked_face_tag(call, stored, leg_id, b_tag);
         self.map_a_face(call, &a_facing_tag, leg_id, b_tag);
         call::helpers::set_relay_first_18x_relayed(call, &a_facing_tag);
         if let Some(resp) = ctx.response() {

@@ -120,8 +120,8 @@ pub use owned_origin::{
     state_leg_origin, ORIGIN_EXT,
 };
 pub use sdp_dialogs::{
-    adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
-    next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
+    adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, described_by_another,
+    in_dialog_session, next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
 };
 pub(crate) use sdp_role::offers_in;
 pub use sdp_role::{Carried, Rides};

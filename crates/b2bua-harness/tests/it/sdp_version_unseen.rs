@@ -213,12 +213,12 @@ async fn an_answer_to_the_stack_at_the_held_version_restates_nothing() {
     assert_eq!(received, offer);
 }
 
-/// alice re-offers in an early UPDATE to bob1, who then refuses the call: bob2,
-/// dialled with her INVITE's description, never saw her version 2 and receives
-/// her version 3 as her version 2. The two share one media address, so his 2xx
-/// states no other transport plan than the reliable 183 (RFC 3261 §13.2.1).
+/// alice re-offers in an early UPDATE to bob1, who then refuses the call. bob2,
+/// dialled with her INVITE's description, answers in a dialog of its own
+/// (RFC 3261 §13.2.1), whose session is her INVITE's: her re-INVITE there
+/// offers its version 2, and reaches bob2 as written.
 #[tokio::test(start_paused = true)]
-async fn an_offer_a_failed_leg_took_leaves_no_gap_toward_the_next() {
+async fn an_offer_a_failed_leg_took_is_unknown_in_the_next_ones_dialog() {
     let h = Harness::new("sdp-version-unseen-failed-leg");
     let alice = h.agent_auto("alice").await;
     let bob1 = h.agent_auto("bob1").await;
@@ -255,9 +255,10 @@ async fn an_offer_a_failed_leg_took_leaves_no_gap_toward_the_next() {
     uas2.respond(200, "OK").with_sdp(&audio("carol", 1, 20000)).await;
     call.expect(200).await;
     let mut dialog = call.ack().await;
+    dialog.set_local_cseq(call.invite_cseq());
     bob2.receive("ACK").await;
     let received =
-        reinvite(&mut dialog, &bob2, &audio("alice", 3, 10004), &audio("carol", 2, 30002)).await;
+        reinvite(&mut dialog, &bob2, &audio("alice", 2, 10004), &audio("carol", 2, 30002)).await;
 
     let mut bye = dialog.bye().await;
     bob2.receive("BYE").await.respond(200, "OK").await;

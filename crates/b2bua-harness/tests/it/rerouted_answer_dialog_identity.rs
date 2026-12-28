@@ -96,9 +96,16 @@ impl Scene {
 
     /// bob2's answer reached alice under a tag that is not `described`, the
     /// one bob1's description came under, with his description as he wrote it.
-    /// She ACKs with `answer` where he made the offer; a BYE under `described`
-    /// names no dialog (§12.2.2), one under the answer's ends the call.
-    async fn answered_apart(self, mut call: ClientInvite, described: &str, answer: Option<&str>) {
+    /// She ACKs with `answer` where he made the offer; a BYE under
+    /// `described`, where she sent `spent` requests, names no dialog
+    /// (§12.2.2), one under the answer's ends the call.
+    async fn answered_apart(
+        self,
+        mut call: ClientInvite,
+        described: &str,
+        spent: u32,
+        answer: Option<&str>,
+    ) {
         let ok = call.expect(200).await;
         assert_ne!(tag(&ok), described, "a dialog of its own for the second destination");
         assert_eq!(
@@ -113,7 +120,8 @@ impl Scene {
         let ack = self.bob2.receive("ACK").await;
         assert_eq!(ack.request().sdp(), answer.map(str::as_bytes), "her answer reaches him");
 
-        let cseq = dialog.local_cseq();
+        let cseq = call.invite_cseq();
+        dialog.set_local_cseq(cseq + spent);
         let mut stale =
             dialog.send_request(InDialogMethod::Bye).with_to_tag(described).send().await;
         dialog.set_local_cseq(cseq);
@@ -140,7 +148,7 @@ async fn an_answer_behind_a_refused_destinations_description_opens_its_own_dialo
     let described = tag(&call.expect(183).await);
     let mut second = s.refused(&mut uas).await;
     second.respond(200, "OK").with_sdp(SECOND).await;
-    s.answered_apart(call, &described, None).await;
+    s.answered_apart(call, &described, 0, None).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -154,7 +162,7 @@ async fn an_answer_behind_a_silent_destinations_description_opens_its_own_dialog
     let mut second = s.bob2.receive("INVITE").await;
     s.bob1.receive("ACK").await;
     second.respond(200, "OK").with_sdp(SECOND).await;
-    s.answered_apart(call, &described, None).await;
+    s.answered_apart(call, &described, 0, None).await;
 }
 
 /// bob1's description comes in a reliable 183 alice PRACKs, `answer` in the
@@ -185,7 +193,7 @@ async fn an_answer_behind_a_pracked_answer_opens_its_own_dialog() {
     let described = described_reliably(&s, &mut call, &mut uas, None).await;
     let mut second = s.refused(&mut uas).await;
     second.respond(200, "OK").with_sdp(SECOND).await;
-    s.answered_apart(call, &described, None).await;
+    s.answered_apart(call, &described, 1, None).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -195,7 +203,7 @@ async fn an_offer_behind_a_pracked_offer_opens_its_own_dialog() {
     let described = described_reliably(&s, &mut call, &mut uas, Some(OFFER)).await;
     let mut second = s.refused(&mut uas).await;
     second.respond(200, "OK").with_sdp(SECOND).await;
-    s.answered_apart(call, &described, Some(OFFER)).await;
+    s.answered_apart(call, &described, 1, Some(OFFER)).await;
 }
 
 /// The mask shows one bare 180, in a dialog holding no other destination's
@@ -211,7 +219,7 @@ async fn a_masked_ring_behind_a_description_opens_its_own_dialog() {
     let ringing = call.expect(180).await;
     assert_ne!(tag(&ringing), described, "the bare 180 opens the dialog the answer takes");
     second.respond(200, "OK").with_sdp(SECOND).await;
-    s.answered_apart(call, &described, None).await;
+    s.answered_apart(call, &described, 0, None).await;
 }
 
 #[tokio::test(start_paused = true)]

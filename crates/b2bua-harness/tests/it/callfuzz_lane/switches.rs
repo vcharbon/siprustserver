@@ -2,7 +2,7 @@
 //! loses nothing and with one message lost by name: every net passes them.
 
 use callfuzz::Dim;
-use callshapes::failover::{Before, Cell, Fails, Outcome};
+use callshapes::failover::Fails;
 
 use super::faults::Faults;
 use super::shape::{Drawn, Family};
@@ -11,21 +11,13 @@ use super::{fuzz_one, lane_config};
 /// The calls of each way to fail.
 const CALLS: usize = 12;
 
-/// Whether the second destination answers a caller who heard no provisional of
-/// it, on a dialog the first may have described its media on: any it rang on
-/// may carry a description.
-fn answers_unheard(cell: &Cell) -> bool {
-    cell.before != Before::Nothing && cell.outcome == Outcome::AnswersUnrung
-}
-
 /// The first [`CALLS`] calls the lane draws whose first destination `fails`
-/// so, `lost` percent of them losing one message by name, pass every net. The
-/// calls [`answers_unheard`] names are the campaigns' alone.
+/// so, `lost` percent of them losing one message by name, pass every net.
 fn calls_pass(fails: Fails, lost: u64) {
     let config = lane_config(1).with(Dim::LostMessage, lost);
     let seeds = (0..).map(|n| config.seed_of(&format!("switch-{n}")));
     let drawing = seeds.filter(|seed| match Family::Failover.draw(*seed) {
-        Drawn::Failover(cell) => cell.fails == fails && !answers_unheard(&cell),
+        Drawn::Failover(cell) => cell.fails == fails,
         Drawn::Cell(_) => false,
     });
     for seed in drawing.take(CALLS) {

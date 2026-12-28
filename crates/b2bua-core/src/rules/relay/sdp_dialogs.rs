@@ -61,6 +61,14 @@ pub(super) fn dialog_session<'a>(
     }
 }
 
+/// Whether the caller was sent, on her dialog `id`, a session description
+/// whose session is not `b_leg_id`'s peer's.
+pub fn described_by_another(call: &Call, id: &DialogId, b_leg_id: &str) -> bool {
+    dialog_session(call, &call.a_leg.leg_id, Some(id)).is_some_and(|session| {
+        session.sent_origin.is_some() && session.session_author.as_deref() != Some(b_leg_id)
+    })
+}
+
 /// [`dialog_session`], to change.
 pub(super) fn dialog_session_mut<'a>(
     call: &'a mut Call,
