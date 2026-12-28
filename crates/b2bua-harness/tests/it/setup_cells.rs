@@ -37,7 +37,7 @@ const NO_ANSWER_MS: i64 = 15_130;
 const PAST_TIMER_B: Duration = Duration::from_secs(33);
 
 /// What `route` activates for `mode`.
-fn features(route: RouteDecision, mode: Mode) -> FeatureActivations {
+pub(crate) fn features(route: RouteDecision, mode: Mode) -> FeatureActivations {
     let mut features = route.features;
     let strategy = match mode {
         Mode::Transparent => return features,

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use callshapes::failover::{
-    cells, refusals, Cell, Crossing, Failover, CANCELLED, FIRST, REFUSALS, SECOND,
+    cells, refusals, Cell, Crossing, Failover, System, CANCELLED, FIRST, REFUSALS, SECOND,
 };
 use callshapes::shapes::default_binder;
 
@@ -66,11 +66,12 @@ pub fn refused(cell: &Cell) -> Vec<Refusal> {
     finals.iter().map(|code| (Requester::Caller, "UPDATE", *code, None)).collect()
 }
 
-/// The call of `seed`, playing `cell`, under `config` ([`config()`]).
-pub fn wrap(seed: u64, cell: Cell, config: FuzzConfig) -> FuzzWrap {
+/// The call of `seed`, playing `cell` through `system`, under `config`
+/// ([`config()`]).
+pub fn wrap(seed: u64, cell: Cell, system: System, config: FuzzConfig) -> FuzzWrap {
     FuzzWrap {
         id: FAILOVER_ID,
-        inner: Arc::new(Failover { id: FAILOVER_ID, cell, binder: default_binder() }),
+        inner: Arc::new(Failover { id: FAILOVER_ID, cell, system, binder: default_binder() }),
         policy: Policy {
             cancel_endings: Some(CANCELLED),
             callee_reliable: false,
@@ -126,7 +127,9 @@ mod tests {
                 Crossing::None => false,
                 _ => continue,
             };
-            let call = wrap(seed, cell, FuzzConfig::default()).build(&env).expect("it builds");
+            let call = wrap(seed, cell, System::default(), FuzzConfig::default())
+                .build(&env)
+                .expect("it builds");
             let second = call.actors.iter().find(|a| a.role == SECOND).expect("bob2");
             let answers = second
                 .goals
@@ -138,7 +141,12 @@ mod tests {
                 dropped.extend(cancelled.then(|| format!("{:?}", cell.outcome)));
             }
         }
-        let answering = [Outcome::Answers, Outcome::AnswersReliably, Outcome::AnswersUnrung];
+        let answering = [
+            Outcome::Answers,
+            Outcome::AnswersReliably,
+            Outcome::AnswersForked,
+            Outcome::AnswersUnrung,
+        ];
         assert_eq!(dropped, answering.map(|outcome| format!("{outcome:?}")).into());
         h.finish().await;
     }

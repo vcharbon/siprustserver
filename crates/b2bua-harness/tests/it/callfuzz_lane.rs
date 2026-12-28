@@ -247,7 +247,7 @@ async fn run_call(config: FuzzConfig, token: &str, cell: Drawn, net: Harness, re
     let callee = scene.bob.addr();
     let kept = match cell {
         Drawn::Cell(_) => identity::kept(&events, scene.b2bua.addr, &[callee], Some(third.addr())),
-        Drawn::Failover(_) => {
+        Drawn::Failover(..) => {
             identity::kept(&events, scene.b2bua.addr, &[callee, third.addr()], None)
         }
     };

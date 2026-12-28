@@ -357,6 +357,17 @@ impl ActorScenario for Setup {
     }
 }
 
+impl fmt::Display for Mode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Mode::Transparent => "transparent",
+            Mode::Unreliable => "unreliable",
+            Mode::PrackedHere => "pracked-here",
+            Mode::PrackedHereAlone => "pracked-here-alone",
+        })
+    }
+}
+
 impl fmt::Display for Rings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let word = |said| match said {
@@ -387,13 +398,7 @@ impl fmt::Display for Cell {
     /// Every dimension's value, in one line: `mode=… 1st=… then=… last=…
     /// ends=…`, `1st` and `then` where the call has two destinations.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mode = match self.mode {
-            Mode::Transparent => "transparent",
-            Mode::Unreliable => "unreliable",
-            Mode::PrackedHere => "pracked-here",
-            Mode::PrackedHereAlone => "pracked-here-alone",
-        };
-        write!(f, "mode={mode} ")?;
+        write!(f, "mode={} ", self.mode)?;
         if let Some((rings, fails)) = self.failed {
             write!(f, "1st={rings} then={fails} ")?;
         }

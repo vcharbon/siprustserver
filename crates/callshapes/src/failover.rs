@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    phase, ActorCall, ActorScenario, ActorSpec, Barrier, Branch, Disposition, Expect, Goal,
-    GoalStep, LegPhase, MediaState, Provisional, Reoffer, Stance, StateInner,
+    phase, ActorCall, ActorScenario, ActorSpec, Barrier, Branch, Disposition, Expect, ForkWinner,
+    Goal, GoalStep, LegPhase, MediaState, Provisional, Reoffer, Stance, StateInner,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP};
@@ -102,12 +102,15 @@ pub enum Outcome {
     Answers,
     /// It rings reliably, then answers (RFC 3262).
     AnswersReliably,
+    /// It rings on two early dialogs, then the later answers.
+    AnswersForked,
     /// It answers without ringing, so nothing of it reached the caller before
     /// its 2xx.
     AnswersUnrung,
     /// It rings, then refuses.
     Refuses,
-    /// It rings until the caller gives up.
+    /// It rings until the caller gives up, or the system does
+    /// ([`System::gives_up`]).
     Silent,
 }
 
@@ -154,9 +157,10 @@ const CROSSINGS: [Crossing; 7] = [
     Crossing::LateRinging,
     Crossing::LateAnswer,
 ];
-const OUTCOMES: [Outcome; 5] = [
+pub const OUTCOMES: [Outcome; 6] = [
     Outcome::Answers,
     Outcome::AnswersReliably,
+    Outcome::AnswersForked,
     Outcome::AnswersUnrung,
     Outcome::Refuses,
     Outcome::Silent,
@@ -265,14 +269,35 @@ pub fn refusals(fails: Fails, failover_on: &[u16]) -> Vec<u16> {
     }
 }
 
+/// What the system under test does with a call, beside failing over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct System {
+    /// It shows the caller a bare `180` for whatever a destination rings
+    /// with, so she holds no early session and PRACKs nothing.
+    pub masks: bool,
+    /// It gives up a second destination that never answers, by a deadline of
+    /// its own.
+    pub gives_up: bool,
+}
+
 /// The scenario of one [`Cell`].
 pub struct Failover {
     pub id: ScenarioId,
     pub cell: Cell,
+    pub system: System,
     pub binder: Arc<dyn RouteBinder>,
 }
 
 impl Failover {
+    /// Whether the system can be sent the cell's call, or why not.
+    fn playable(&self) -> Result<(), &'static str> {
+        let updates = matches!(self.cell.crossing, Crossing::UpdateAhead | Crossing::UpdateBehind);
+        if updates && self.system.masks {
+            return Err("an early UPDATE needs the caller's offer answered (RFC 3311 §5.1)");
+        }
+        compatible(&self.cell)
+    }
+
     /// The plan of the call as if it met the second destination's answer.
     fn answered_plan(&self) -> ShapePlan {
         let script = match self.cell.then {
@@ -348,10 +373,15 @@ impl Failover {
         let cancelled = self.cell.crossing == Crossing::CancelBehind;
         let rings = |reliable| Some(GoalStep::Ring { forks: &[], reliable });
         let answer = GoalStep::Answer { winner: None, loser_late_200: None };
+        let forked = (
+            GoalStep::Ring { forks: FORKS, reliable: false },
+            GoalStep::Answer { winner: Some(ForkWinner::Tag(FORKS[1])), loser_late_200: None },
+        );
         let (ringing, last) = match self.cell.outcome {
             Outcome::Answers if !cancelled => return,
             Outcome::Answers => (rings(false), answer),
             Outcome::AnswersReliably => (rings(true), answer),
+            Outcome::AnswersForked => (Some(forked.0), forked.1),
             Outcome::AnswersUnrung => (None, answer),
             Outcome::Refuses => {
                 let status = self.cell.second_refusal;
@@ -373,15 +403,15 @@ impl Failover {
 
     /// The caller heard what the first destination sent before it failed: a
     /// provisional, its ringing unless the network lost it, or, for a reliable
-    /// one, the answer to her PRACK.
+    /// one she is shown as such, the answer to her PRACK.
     fn heard_first(&self) -> Barrier {
-        let before = self.cell.before;
+        let (before, masks) = (self.cell.before, self.system.masks);
         let pracked = answered("pracked", "alice", "PRACK", 1);
         Barrier::pred("heard_first", move |s| {
             s.leg("alice").heard_provisional()
                 && match before {
                     Before::Nothing => true,
-                    Before::Reliable => pracked.holds(s),
+                    Before::Reliable if !masks => pracked.holds(s),
                     _ => s.rang_or_ring_lost("alice"),
                 }
         })
@@ -420,7 +450,7 @@ impl Failover {
             Crossing::UpdateBehind => Some(still_early(crosses(true, update))),
             Crossing::None | Crossing::LateRinging | Crossing::LateAnswer => None,
         };
-        let gives_up = (self.cell.outcome == Outcome::Silent)
+        let gives_up = (self.cell.outcome == Outcome::Silent && !self.system.gives_up)
             .then(|| Goal::new(second_tried(), cancel).after(PATIENCE));
         crossing.into_iter().chain(gives_up)
     }
@@ -469,7 +499,7 @@ impl ActorScenario for Failover {
     }
 
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        compatible(&self.cell).map_err(|why| StepError::UnexpectedKind {
+        self.playable().map_err(|why| StepError::UnexpectedKind {
             who: self.id.to_string(),
             detail: format!("{}: {why}", self.cell),
         })?;
@@ -545,6 +575,7 @@ impl fmt::Display for Cell {
         let outcome = match self.outcome {
             Outcome::Answers => "answers".into(),
             Outcome::AnswersReliably => "answers-reliably".into(),
+            Outcome::AnswersForked => "answers-forked".into(),
             Outcome::AnswersUnrung => "answers-unrung".into(),
             Outcome::Refuses => format!("refuses-{}", self.second_refusal),
             Outcome::Silent => "silent".into(),

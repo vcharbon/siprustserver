@@ -5,7 +5,7 @@ use std::sync::PoisonError;
 
 use callfuzz::failover::{cell_of, refused, wrap, FAILOVER_ID};
 use callfuzz::{call_seed, FuzzConfig};
-use callshapes::failover::{FIRST, REFUSALS, SECOND};
+use callshapes::failover::{System, FIRST, REFUSALS, SECOND};
 use e2e_model::{LegSpec, ShapeDescriptor};
 use scenario_harness::actor::{ActorCall, ActorScenario};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
@@ -65,7 +65,7 @@ impl ActorScenario for Failovers {
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_at(self.placed.of(&env.token, true));
         let cell = cell_of(seed, &self.failover_on);
-        let call = wrap(seed, cell, self.config).build(env)?;
+        let call = wrap(seed, cell, System::default(), self.config).build(env)?;
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
             draw.refusals.extend(refused(&cell));
