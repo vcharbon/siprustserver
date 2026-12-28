@@ -162,6 +162,16 @@ fn measure_uncut(
     cell.windows = window::measure(points, call_ref, turns, &entries, primary);
 }
 
+/// The parties of `ctx` accept what `strike` may cost them.
+fn accept_what_it_costs(ctx: &CallCtx, strike: Strike, level: SyncLevel, cut: Cut) {
+    if goal_drop_row(strike, level).is_some() {
+        ctx.accept_clean_ends();
+    }
+    if cut.incident.kills_the_primary() {
+        ctx.accept_lost_provisionals();
+    }
+}
+
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
 /// `report` keeps the cell's unified report under `target/seq-reports/`, and
 /// its capture in what it measured. `owned` holds the cell's lease to a
@@ -232,12 +242,7 @@ pub async fn run_cell(
                     !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
                 quiet::excuse_what_dies_unread(shape, cut, silent_for, &cluster.fh);
                 let strike = strike(&mut cluster, &placement, cut, held);
-                if goal_drop_row(strike, level).is_some() {
-                    ctx.accept_clean_ends();
-                }
-                if cut.incident.kills_the_primary() {
-                    ctx.accept_lost_provisionals();
-                }
+                accept_what_it_costs(&ctx, strike, level, cut);
                 struck = Some(strike);
                 aftermath = Aftermath::of(cut.incident, &mut cluster, &placement.primary);
             }
