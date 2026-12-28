@@ -155,8 +155,8 @@ impl FailoverHarness {
     /// reads a gap no party made. A relay lane, a face of a dual-face proxy or
     /// one of a proxy pair, carries part of a dialog too. So these binds are
     /// judged only by the rules decided on one message or one transaction at
-    /// one node: `response-destination`, `rport-echo` and
-    /// `update-491-without-a-body`. Every other rule, the rest of the advisory
+    /// one node: `response-destination`, `rport-echo`, `update-491-without-a-body`,
+    /// `ack-preserves-invite-route` and `rung-byte-identical`. Every other rule, the rest of the advisory
     /// rules that gate the system under test included
     /// (`no-new-offer-while-offer-pending`, `answer-direction-matches-offer`,
     /// `zero-port-propagation`, `retry-after-491-backs-off`,

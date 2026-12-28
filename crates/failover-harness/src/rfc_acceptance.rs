@@ -35,6 +35,7 @@ use crate::windows::{Kind, Row, TABLE};
 
 mod audited;
 mod call_owner;
+mod health_answer;
 mod lost_request;
 mod serving_node_trying;
 
@@ -335,6 +336,9 @@ fn promise(
     }
     if lost_request::explained(rule, offending, capture, whole) {
         return Some(lost_request::PROMISE);
+    }
+    if health_answer::explained(rule, offending, capture) {
+        return Some(health_answer::PROMISE);
     }
     call_owner::explained(rule, offending, capture, owners).then_some(call_owner::PROMISE)
 }

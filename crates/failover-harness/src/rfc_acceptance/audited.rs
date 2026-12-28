@@ -8,8 +8,13 @@ use sip_net_testkit::{cross_audit_event, SignalingNetworkEvent};
 
 /// The rules decided on one message, or one transaction, at the node that
 /// sent it: a call served by several nodes leaves each of them judgeable.
-const AT_EVERY_NODE: [&str; 3] =
-    ["response-destination", "rport-echo", "update-491-without-a-body"];
+const AT_EVERY_NODE: [&str; 5] = [
+    "response-destination",
+    "rport-echo",
+    "update-491-without-a-body",
+    "ack-preserves-invite-route",
+    "rung-byte-identical",
+];
 
 /// Whether `rule` is judged at every node, the binds a harness scopes out
 /// included.
