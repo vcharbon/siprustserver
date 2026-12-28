@@ -251,7 +251,8 @@ impl DropModel {
     }
 
     /// The same model, the first copy of `message` lost too, counted among
-    /// its exchange's faulted copies.
+    /// its exchange's faulted copies and held under their cap: past it, no
+    /// copy of `message` is lost by name.
     pub(super) fn losing(mut self, message: Option<Named>) -> Self {
         self.named = message.map(NamedLossWatch::new);
         self
@@ -284,16 +285,12 @@ impl DropModel {
     }
 
     /// Whether this copy of the message `id` names, `inbound` or sent, is
-    /// lost: the named message's first, or its random draw unless the cap
+    /// lost: the named message's first, or its random draw, unless the cap
     /// already holds its exchange's faulted copies.
     fn loses(&self, id: &Identity<'_>, inbound: bool) -> bool {
-        let admitted = || self.capped.as_ref().is_none_or(|c| c.admits(id));
         let drawn = self.random.draw(id, inbound).is_some();
-        if self.named.as_ref().is_some_and(|named| named.takes(id)) {
-            admitted();
-            return true;
-        }
-        drawn && admitted()
+        let named = self.named.as_ref().is_some_and(|named| named.takes(id));
+        (named || drawn) && self.capped.as_ref().is_none_or(|c| c.admits(id))
     }
 
     /// Whether the model drops this copy, being sent, of the message `id`

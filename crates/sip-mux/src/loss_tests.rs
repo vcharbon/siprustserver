@@ -206,3 +206,15 @@ fn a_named_loss_takes_one_copy_and_counts_against_its_exchange() {
     let lossy = DropModel::new(1.0, 7, None).with_faults(faults, 9).losing(Some(Named::Refusal));
     assert_eq!([(); 3].map(|()| drops(&lossy, &busy)), [true, true, false]);
 }
+
+/// An INVITE and its 100 are one exchange: under a cap of 2, two lost copies
+/// of the INVITE spend it, and the 100 named to be lost passes.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_named_loss_past_the_cap_loses_nothing() {
+    let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
+    let model = DropModel::new(1.0, 7, None).with_faults(faults, 9).losing(Some(Named::Trying));
+    let trying = String::from_utf8(refused("486")).unwrap().replace("486 Busy Here", "100 Trying");
+    let copies = [refused("invite"), refused("invite"), trying.into_bytes()];
+    assert_eq!(copies.map(|copy| model.drops(&identity(&copy))), [true, true, false]);
+}

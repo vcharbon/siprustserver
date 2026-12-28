@@ -137,8 +137,8 @@ const LEG_PORTS: [(Option<&str>, u16); 3] =
     [(None, ALICE_PORT), (Some("bob"), BOB_PORT), (Some("bob2"), THIRD_PORT)];
 
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
-/// first copy of the message `named` is lost on its leg, whatever it is; the
-/// first copy of any other [`losable`] message draws its loss; a later copy
+/// first copy of the message `named` is lost on its leg, [`losable`] or not;
+/// the first copy of any other losable message draws its loss; a later copy
 /// is never lost; and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies
 /// lost or held on its hop, either way. A datagram sent from port
 /// [`B2BUA_PORT`] is the system under test's.
@@ -161,13 +161,9 @@ pub(super) fn fate_of(
         let first_copy = sent.lock().expect("sent copies").insert(copy_key(raw));
         let id = identity(raw);
         let on_leg = |port: u16| src.port() == port || dst.port() == port;
-        if named.as_ref().is_some_and(|(port, watch)| on_leg(*port) && watch.takes(&id)) {
-            capped.admits(src, dst, &id);
-            tally.lost.fetch_add(1, Ordering::Relaxed);
-            return Fate::Lose;
-        }
-        let lose = first_copy && rng.chance(faults.drop) && losable(&id);
-        if lose && capped.admits(src, dst, &id) {
+        let named = named.as_ref().is_some_and(|(port, watch)| on_leg(*port) && watch.takes(&id));
+        let drawn = first_copy && rng.chance(faults.drop) && losable(&id);
+        if (named || drawn) && capped.admits(src, dst, &id) {
             tally.lost.fetch_add(1, Ordering::Relaxed);
             return Fate::Lose;
         }
@@ -260,6 +256,33 @@ mod tests {
             fates.as_slice(),
             [Fate::Lose, Fate::Late(_), Fate::Deliver, Fate::Deliver]
         ));
+    }
+
+    /// An INVITE lost and its 100 held spend their exchange's count: the first
+    /// copy of the reliable provisional, named to be lost, is delivered.
+    #[test]
+    fn a_named_loss_past_the_cap_loses_nothing() {
+        let message = |start: &str| {
+            format!(
+                "{start}\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-5\r\n\
+                 Call-ID: c5@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\n\
+                 To: <sip:bob@192.0.2.2>\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\nRSeq: 1\r\n\r\n"
+            )
+            .into_bytes()
+        };
+        let invite = message("INVITE sip:bob@192.0.2.2 SIP/2.0");
+        let trying = message("SIP/2.0 100 Trying");
+        let progress = message("SIP/2.0 183 Session Progress");
+        let named = NamedLoss { message: sip_net_testkit::Named::Reliable18x, leg: Some("bob") };
+        let ua = SocketAddr::from(([192, 0, 2, 2], BOB_PORT));
+        let b2bua = SocketAddr::from(([192, 0, 2, 1], B2BUA_PORT));
+        let fates = |percent| {
+            let faults = Faults { drop: percent, late: percent };
+            let fate = fate_of(faults, Some(named), 1, Arc::new(Tally::default()));
+            [fate(b2bua, ua, &invite), fate(ua, b2bua, &trying), fate(ua, b2bua, &progress)]
+        };
+        assert!(matches!(fates(100), [Fate::Lose, Fate::Late(_), Fate::Deliver]));
+        assert!(matches!(fates(0), [Fate::Deliver, Fate::Deliver, Fate::Lose]));
     }
 
     /// A UA's BYE and the SUT's 200 to it are one exchange on one hop: on a
