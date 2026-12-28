@@ -23,6 +23,7 @@ use callshapes::setup::{self, Cell, Mode, Setup, REFUSAL};
 use callshapes::shapes::default_binder;
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Harness, RunReport};
+use sip_message::header::HeaderName;
 use sip_message::{CustomParser, SipMessage, SipParser, SipResponse};
 
 use super::call_shape_cells::{plays, run_each};
@@ -81,7 +82,7 @@ fn decisions(cell: &Cell, bob: u16) -> ScriptedDecisionEngine {
 /// Drive one cell to its end and run every net over it.
 async fn run_cell(cell: Cell) {
     let since = model_gate::Mark::now();
-    let scene = B2buaScene::on_harness(Harness::new(&format!("setup {cell}")), |bob| {
+    let scene = B2buaScene::on_harness(Harness::new(format!("setup {cell}")), |bob| {
         B2buaSut::builder(Arc::new(decisions(&cell, bob)))
     })
     .await;
@@ -97,6 +98,10 @@ async fn run_cell(cell: Cell) {
     let alice = scene.alice.addr();
     let report = scene.finish().await;
     assert!(report.passed(), "cell {cell}: the RFC audit failed");
+    offered_100rel_as_the_mode_says(&report, sut, cell.mode);
+    if cell.mode != Mode::Transparent {
+        one_bare_180_at_most(&report, sut, alice);
+    }
     one_source_a_dialog(&report, sut, alice);
     let rang_first = cell.failed.is_some_and(|(rings, _)| rings.first.is_some());
     if cell.mode != Mode::Transparent && rang_first && cell.answered() {
@@ -113,6 +118,38 @@ fn responses(report: &RunReport, sut: SocketAddr, alice: SocketAddr) -> Vec<SipR
         _ => None,
     })
     .collect()
+}
+
+/// Each destination's INVITE offers `100rel` in every mode but
+/// [`Mode::Unreliable`]: without it a destination would ring unreliably (RFC
+/// 3262 §3) and the call would play another cell than its own.
+fn offered_100rel_as_the_mode_says(report: &RunReport, sut: SocketAddr, mode: Mode) {
+    let mut invites = 0;
+    for entry in report.entries().iter().filter(|e| e.from == sut) {
+        let Ok(SipMessage::Request(req)) = CustomParser::new().parse(&entry.raw) else {
+            continue;
+        };
+        if req.method() != "INVITE" {
+            continue;
+        }
+        invites += 1;
+        let offered = req.raw(HeaderName::Supported).any(|line| line.contains("100rel"));
+        assert_eq!(offered, mode != Mode::Unreliable, "100rel offered to a destination");
+    }
+    assert!(invites > 0, "no destination was invited");
+}
+
+/// A masking mode shows the caller one `180` at most, with no description and
+/// nothing to PRACK, whatever the destinations rang with.
+fn one_bare_180_at_most(report: &RunReport, sut: SocketAddr, alice: SocketAddr) {
+    let shown = responses(report, sut, alice);
+    let rings: Vec<&SipResponse> =
+        shown.iter().filter(|r| (101..200).contains(&r.status())).collect();
+    assert!(rings.len() <= 1, "{} provisionals shown", rings.len());
+    for ring in rings {
+        let bare = ring.sdp().is_none() && !ring.has(&HeaderName::RSeq);
+        assert!(ring.status() == 180 && bare, "a {} that is no bare 180", ring.status());
+    }
 }
 
 /// Every description the caller's INVITE drew on one dialog names one source:

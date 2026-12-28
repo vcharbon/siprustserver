@@ -31,8 +31,8 @@ fn calls_pass(fails: Fails, lost: u64) {
     }
 }
 
-/// The lane's first 2,000 seeds meet every way a second destination ends the
-/// call in every mode, and one that never answers given up by either side.
+/// 2,000 draws meet every way a second destination ends the call in every
+/// mode, and one that never answers given up by either side.
 #[test]
 fn the_draws_meet_every_mode_with_every_ending() {
     let (mut endings, mut given_up) = (HashSet::new(), HashSet::new());
