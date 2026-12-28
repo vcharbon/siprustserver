@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use callshapes::setup::{self, Cell, Mode, Setup, REFUSAL};
 use callshapes::shapes::default_binder;
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Harness, RunReport};
-use sip_message::{CustomParser, SipMessage, SipParser};
+use sip_message::{CustomParser, SipMessage, SipParser, SipResponse};
 
 use super::call_shape_cells::{plays, run_each};
 
@@ -97,6 +98,21 @@ async fn run_cell(cell: Cell) {
     let report = scene.finish().await;
     assert!(report.passed(), "cell {cell}: the RFC audit failed");
     one_source_a_dialog(&report, sut, alice);
+    let rang_first = cell.failed.is_some_and(|(rings, _)| rings.first.is_some());
+    if cell.mode != Mode::Transparent && rang_first && cell.answered() {
+        the_second_answers_in_its_own_dialog(&report, sut, alice);
+    }
+}
+
+/// The responses `sut` sent `alice`, in order.
+fn responses(report: &RunReport, sut: SocketAddr, alice: SocketAddr) -> Vec<SipResponse> {
+    let entries = report.entries();
+    let sent = entries.iter().filter(|e| e.from == sut && e.to == alice);
+    sent.filter_map(|e| match CustomParser::new().parse(&e.raw) {
+        Ok(SipMessage::Response(resp)) => Some(resp),
+        _ => None,
+    })
+    .collect()
 }
 
 /// Every description the caller's INVITE drew on one dialog names one source:
@@ -104,10 +120,7 @@ async fn run_cell(cell: Cell) {
 /// a dialog of its own (§12.1.2).
 fn one_source_a_dialog(report: &RunReport, sut: SocketAddr, alice: SocketAddr) {
     let mut sources: HashMap<String, String> = HashMap::new();
-    for entry in report.entries().iter().filter(|e| e.from == sut && e.to == alice) {
-        let Ok(SipMessage::Response(resp)) = CustomParser::new().parse(&entry.raw) else {
-            continue;
-        };
+    for resp in responses(report, sut, alice) {
         let (Some(tag), Some(sdp)) = (resp.to().tag(), resp.sdp()) else { continue };
         let sdp = String::from_utf8_lossy(sdp);
         let source: Vec<&str> =
@@ -116,6 +129,21 @@ fn one_source_a_dialog(report: &RunReport, sut: SocketAddr, alice: SocketAddr) {
         let first = sources.entry(tag.to_string()).or_insert_with(|| source.clone());
         assert_eq!(*first, source, "two descriptions under the To-tag {tag}");
     }
+}
+
+/// The caller, shown a bare 180 for a first destination's ringing, gets the
+/// second one's answer in another dialog (RFC 3261 §12.1.2).
+fn the_second_answers_in_its_own_dialog(report: &RunReport, sut: SocketAddr, alice: SocketAddr) {
+    let responses = responses(report, sut, alice);
+    let of_status = |statuses: Range<u16>| {
+        let mut all = responses
+            .iter()
+            .filter(|r| r.cseq().method() == "INVITE" && statuses.contains(&r.status()));
+        all.next().and_then(|r| r.to().tag().map(str::to_string))
+    };
+    let (rang, answered) = (of_status(101..200), of_status(200..300));
+    assert!(rang.is_some() && answered.is_some(), "a ringing and an answer were shown");
+    assert_ne!(rang, answered, "the second destination answered in the first one's dialog");
 }
 
 /// Part `part` (0..`of`) of `cells`: every cell is in exactly one part, and
