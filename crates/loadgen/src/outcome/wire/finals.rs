@@ -400,3 +400,7 @@ mod took_tests;
 #[cfg(test)]
 #[path = "finals_body_tests.rs"]
 mod body_tests;
+
+#[cfg(test)]
+#[path = "finals_lost_answer_tests.rs"]
+mod lost_answer_tests;
