@@ -436,6 +436,7 @@ async fn a_prack_round_and_a_reinvite_round_add_their_rows() {
 
 #[tokio::test(start_paused = true)]
 async fn retransmissions_add_nothing() {
+    b2bua_harness::one_worker("it counts the turns, and a restart takes some");
     let h = Harness::new("message-ring-retransmissions");
     let alice = h.agent("alice", ALICE).await;
     let bob = h.agent("bob", BOB).await;
@@ -615,6 +616,7 @@ async fn a_late_first_ack_after_the_give_up_is_recorded() {
 /// rows of its a-leg.
 #[tokio::test(start_paused = true)]
 async fn a_stray_cancel_and_its_481_are_recorded() {
+    b2bua_harness::one_worker("it counts the turns, and a restart takes some");
     let h = Harness::new("message-ring-stray-cancel");
     // The stray CANCEL is alice's deliberate one (RFC 3261 §9.1 left her
     // nothing to cancel); the SUT's 481 stays under the audit.

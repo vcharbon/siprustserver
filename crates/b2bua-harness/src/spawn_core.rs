@@ -159,6 +159,7 @@ pub(crate) fn spawn_core(
         node,
         generations,
         rewrite_notes,
+        metrics,
     } = params;
     let node: Arc<str> = Arc::from(node.as_deref().unwrap_or(&ordinal));
     let mut config = B2buaConfig {
@@ -189,7 +190,7 @@ pub(crate) fn spawn_core(
         refusals: Some(refusals),
         deferred_ceilings,
         replication,
-        metrics: B2buaMetrics::new().counting_in(traffic),
+        metrics: metrics.unwrap_or_else(|| B2buaMetrics::new().counting_in(traffic)),
         adaptation_http,
         compose,
         capacity,

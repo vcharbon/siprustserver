@@ -82,6 +82,7 @@ fn byes_sent(report: &RunReport, sut: SocketAddr, to: SocketAddr) -> usize {
 /// rungs, and the caller's BYE is the only BYE on her wire.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_ladder_rung_does_not_count_toward_the_message_cap() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let h = Harness::new("b2bua-2xx-rung-not-a-message");
     let alice = h.agent("alice", "127.0.0.1:5461").await;
     let bob = h.agent("bob", "127.0.0.1:5471").await;
@@ -260,6 +261,7 @@ async fn repeat_2xx(
 /// under `MessageCap`, and the call still ends properly with one CDR.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_inbound_2xx_counts_toward_the_message_cap() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let h = Harness::new("b2bua-repeated-2xx-counts");
     let alice = h.agent("alice", "127.0.0.1:5463").await;
     let bob = h.agent("bob", "127.0.0.1:5473").await;

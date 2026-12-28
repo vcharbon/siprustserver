@@ -146,6 +146,10 @@ pub(in crate::layer) enum Command {
         branch: String,
         reply: oneshot::Sender<bool>,
     },
+    /// See [`TransactionLayer::unanswered`](super::TransactionLayer::unanswered).
+    Unanswered {
+        reply: oneshot::Sender<usize>,
+    },
     /// Whether a client transaction on `branch` is resident.
     HoldsClient {
         branch: String,

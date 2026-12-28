@@ -57,6 +57,7 @@ const PAST_TIMER_D: Duration = Duration::from_secs(33);
 /// still Completed.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_to_a_reinvite_that_took_a_non_2xx_final_is_dropped() {
+    b2bua_harness::one_worker("it reads the transactions the process holds");
     let name = "b2bua-late-first-reinvite-2xx";
     the_late_200_is_dropped(name, Duration::ZERO, DroppedBy::Transaction).await;
 }

@@ -716,11 +716,11 @@ async fn a_refresh_landing_after_a_refused_reroute_dropped_the_set_re_creates_no
     let _ = h.finish().await;
 }
 
-/// A `LimiterRefresh` fire the driver lost (a full per-call queue drops it):
-/// the set lapses, and the call's next turn re-arms the refresh, which
-/// re-registers the set. Nothing but the turn heals it.
+/// A `LimiterRefresh` fire the driver lost (a full per-call queue drops it): the set
+/// lapses, until the call's next turn, alone, re-arms the refresh, which re-registers it.
 #[tokio::test(start_paused = true)]
 async fn a_dropped_refresh_fire_is_re_armed_by_the_call_s_next_turn() {
+    b2bua_harness::one_worker("the refresh fire it drops is the process's");
     const CALL_ID: &str = "dropped-fire@127.0.0.1";
     const FROM_TAG: &str = "dropped-fire-tag";
     let h = Harness::new("keyed-holds-dropped-refresh-fire");

@@ -65,6 +65,9 @@ fn invite_answers(h: &Harness, b2bua: SocketAddr, to: SocketAddr, from: usize) -
 
 #[tokio::test(start_paused = true)]
 async fn the_callers_invite_re_sent_past_64_t1_after_its_2xx_draws_nothing() {
+    b2bua_harness::one_worker(
+        "a restarted worker answers a copy of an ACKed INVITE with its 200 again",
+    );
     let h = Harness::with_transit_delay("b2bua-late-invite-copies", 1);
     caller_copies_her_answered_invite(&h);
     let alice = h.agent_auto("alice").await;

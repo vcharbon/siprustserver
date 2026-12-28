@@ -414,6 +414,7 @@ async fn a_copy_of_an_earlier_2xx_completes_no_reroute() {
 /// final, releases nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_ack_releases_the_a_realign_once() {
+    b2bua_harness::one_worker("it counts the ACKs of a 2xx, which a restart repeats");
     let name = "reroute-realign-awaits-ack-repeat";
     let holds = &[FIRST_ACK_HELD_PAST_T1, REPEAT_HELD];
     let mut t = a_realign_due(name, 2, Setup::alice_acks_held(holds)).await;
@@ -493,6 +494,7 @@ async fn a_copy_of_an_earlier_callee_ack_releases_nothing() {
 /// re-INVITE awaits A's final, releases nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_callee_ack_releases_the_a_realign_once() {
+    b2bua_harness::one_worker("it counts the ACKs of a 2xx, which a restart repeats");
     let name = "reroute-realign-awaits-callee-ack-repeat";
     let holds = &[FIRST_ACK_HELD_PAST_T1, REPEAT_HELD];
     let mut t = a_realign_due(name, 6, Setup::bob_acks_held(holds)).await;

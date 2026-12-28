@@ -170,6 +170,7 @@ async fn emergency_invite_bypasses_the_empty_bucket_and_establishes() {
 /// and no token can refill while the calls run.
 #[tokio::test(start_paused = true)]
 async fn non_emergency_admission_resumes_one_refill_after_an_emergency_run() {
+    b2bua_harness::one_worker("the admission counters and bucket are the process's");
     let h = Harness::with_transit_delay("b2bua-router-admission-emergency-no-debt", 0)
         .describe("emergency calls past an empty bucket leave no debt for the next call");
     let alice = h.agent("alice", "127.0.0.1:5067").await;
@@ -232,6 +233,7 @@ async fn non_emergency_admission_resumes_one_refill_after_an_emergency_run() {
 /// admitted counter moves on admit, end-to-end.
 #[tokio::test]
 async fn admitted_non_emergency_invite_advances_the_adm_counter() {
+    b2bua_harness::one_worker("the admission counters and bucket are the process's");
     let h = Harness::with_transit_delay("b2bua-router-admission-admit-counts", 0)
         .describe("an admitted non-emergency INVITE advances the published adm counter");
     let alice = h.agent("alice", "127.0.0.1:5065").await;

@@ -90,6 +90,7 @@ fn shape(record: &CdrRecord) -> Shape {
 
 #[tokio::test(start_paused = true)]
 async fn a_cordoned_worker_refuses_new_calls_with_their_record_and_serves_its_dialogs() {
+    b2bua_harness::one_worker("a cordon is the process's");
     let down = Arc::new(AtomicBool::new(false));
     let decision = down.clone();
     let s = B2buaScene::with_b2bua("cordon", move |bob_port| {

@@ -19,6 +19,7 @@ async fn options(s: &B2buaScene) -> (u16, Option<Readiness>) {
 
 #[tokio::test(start_paused = true)]
 async fn an_open_backend_breaker_refuses_new_calls_until_it_closes() {
+    b2bua_harness::one_worker("the breaker is the process's");
     let s = B2buaScene::new("options-backend-gate").await;
     let (breaker, open) = watch::channel(false);
     s.b2bua.readiness().gate_options_on(open);

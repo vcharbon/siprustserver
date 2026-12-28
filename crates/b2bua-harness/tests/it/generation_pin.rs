@@ -101,6 +101,7 @@ fn assert_unpinned_bytes(records: [Call; 2]) {
 
 #[tokio::test(start_paused = true)]
 async fn an_engine_given_no_generations_writes_records_with_no_pin() {
+    b2bua_harness::one_worker("it compares the record's bytes, which name a backup");
     let records = answered_and_ended_records("generation-pin-inert", |sut| sut, || {}).await;
     assert_unpinned_bytes(records);
 }
@@ -110,6 +111,7 @@ async fn an_engine_given_no_generations_writes_records_with_no_pin() {
 /// is all the pin adds to them.
 #[tokio::test(start_paused = true)]
 async fn a_call_keeps_the_generation_current_at_its_creation_to_its_end() {
+    b2bua_harness::one_worker("it compares the record's bytes, which name a backup");
     let created_under = u64::MAX - 0x5a;
     let source = Arc::new(Switched(AtomicU64::new(created_under)));
     let given = source.clone();

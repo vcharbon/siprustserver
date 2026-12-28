@@ -204,6 +204,7 @@ async fn a_forks_offer_as_a_cancelled_call_ends_is_answered_rejecting_every_stre
 /// the second fork's 2xx arrives.
 #[tokio::test(start_paused = true)]
 async fn a_forks_2xx_as_a_hung_up_call_ends_is_acked_and_byed() {
+    b2bua_harness::one_worker("a 2xx past the call's end is taken by the process that ended it");
     let Ringing { h, alice, bob, b2bua, mut call, mut uas } =
         rung("fork-2xx-hangup", Some(OFFER), &[FIRST, SECOND], to_bob(None)).await;
     uas.respond(200, "OK").with_to_tag(FIRST).with_sdp(FIRST_SDP).await;

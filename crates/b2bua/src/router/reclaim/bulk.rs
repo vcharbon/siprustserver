@@ -172,14 +172,14 @@ pub(in crate::router) enum BatchEnd {
 }
 
 /// The keepalive smoothing of a bulk cohort whose largest past-due gap is
-/// `l_max` ms, read at `now_ms`.
-pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
-    Smoothing {
+/// `l_max` ms, read at `now_ms`; none under a probe that keeps their schedule.
+pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Option<Smoothing> {
+    (!ctx.turn_probe.keeps_probe_schedule()).then(|| Smoothing {
         now_ms,
         l_max,
         speedup: ctx.replica.keepalive_catchup_speedup.max(1),
         cap_ms: ctx.replica.max_catchup_window_sec.map(|s| s.saturating_mul(1000)),
-    }
+    })
 }
 
 /// **Bulk reclaim, second pass**: arm every parked call once the node's own
@@ -327,8 +327,8 @@ impl Arming {
 
 /// Arm the parked `call_ref`, its lock held, and settle it while undecided;
 /// `false` when it is not parked.
-async fn arm_one(ctx: &Arc<RouterCtx>, call_ref: &str, smoothing: Smoothing) -> bool {
-    let Some((call, seeded)) = arm(ctx, call_ref, Some(smoothing)).await else { return false };
+async fn arm_one(ctx: &Arc<RouterCtx>, call_ref: &str, smoothing: Option<Smoothing>) -> bool {
+    let Some((call, seeded)) = arm(ctx, call_ref, smoothing).await else { return false };
     if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
         settle_undecided(ctx, call_ref, call, seeded).await;
     }

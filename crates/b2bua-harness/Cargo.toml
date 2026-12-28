@@ -48,6 +48,10 @@ async-trait = { workspace = true }
 http-net = { path = "../http-net" }
 http-net-testkit = { path = "../http-net-testkit" }
 call-limiter = { path = "../call-limiter" }
+# The backup of a SUT replayed on a pair (`src/pair.rs`).
+repl-net = { path = "../repl-net" }
+repl-net-testkit = { path = "../repl-net-testkit" }
+topology = { path = "../topology" }
 # The node a spawned SUT serves rides its tasks (`observe::spawn_keeping_node`).
 observe = { path = "../observe", default-features = false }
 

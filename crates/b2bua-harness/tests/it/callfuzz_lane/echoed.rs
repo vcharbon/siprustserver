@@ -85,6 +85,7 @@ async fn an_echo_party_s_repeats_do_not_end_a_long_call() {
 /// default cap: the B2BUA ends the call with a BYE to each party.
 #[tokio::test(start_paused = true)]
 async fn the_default_message_cap_ends_a_call_drawn_without_an_echo_party() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let (scene, _dialog) = call_bob_echoes_on("callfuzz-default-message-cap", false).await;
     assert_eq!(scene.b2bua.metrics().message_cap_terminated_total(), 1);
     scene.h.end_echoes();

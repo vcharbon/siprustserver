@@ -108,11 +108,7 @@ async fn ringing_forever_is_torn_down_at_setup_timeout_and_releases_the_limiter(
     call.expect(180).await;
 
     assert_eq!(store.stats().current_total, 1, "limiter hold taken at route time");
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "one call wedged in setup",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "one call wedged in setup",);
 
     // ── At the setup deadline the call must resolve ──────────────────────────
     // 151 s: past the 150 s SetupTimeout, before the configured 158 s (default)

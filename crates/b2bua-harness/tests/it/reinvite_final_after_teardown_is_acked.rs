@@ -362,6 +362,7 @@ fn acks_to(report: &RunReport, sut: SocketAddr, callee: SocketAddr) -> Vec<Vec<u
 /// layer is empty afterwards: no transaction, no timer, no call.
 #[tokio::test(start_paused = true)]
 async fn a_late_487_is_re_acked_on_each_repeat_and_purged_at_timer_d() {
+    b2bua_harness::one_worker("it reads the transactions a process holds past the call");
     let h = Harness::new("b2bua-reinvite-487-timer-d");
     let alice = h.agent("alice", "127.0.0.1:5069").await;
     let bob = h.agent("bob", "127.0.0.1:5079").await;
@@ -439,6 +440,7 @@ async fn a_late_487_is_re_acked_on_each_repeat_and_purged_at_timer_d() {
 /// purged with its ACK when it fires.
 #[tokio::test(start_paused = true)]
 async fn a_late_2xx_is_re_acked_on_each_repeat_and_purged_at_timer_m() {
+    b2bua_harness::one_worker("it reads the transactions a process holds past the call");
     let h = Harness::new("b2bua-reinvite-2xx-timer-m");
     let alice = h.agent("alice", "127.0.0.1:5066").await;
     let bob = h.agent("bob", "127.0.0.1:5076").await;
@@ -510,6 +512,7 @@ async fn a_late_2xx_is_re_acked_on_each_repeat_and_purged_at_timer_m() {
 /// CANCEL may still provoke (§9.1), and is purged having ACKed nothing.
 #[tokio::test(start_paused = true)]
 async fn a_relayed_reinvite_that_draws_nothing_is_purged_after_timer_b() {
+    b2bua_harness::one_worker("it reads the transactions a process holds past the call");
     let h = Harness::new("b2bua-reinvite-timer-b");
     let alice = h.agent("alice", "127.0.0.1:5064").await;
     let bob = h.agent("bob", "127.0.0.1:5074").await;

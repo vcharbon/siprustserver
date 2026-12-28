@@ -442,7 +442,7 @@ async fn a_leg_dialled_through_a_proxy_is_with_the_proxy() {
     let h = Harness::over_connections_of_known_peers("known-peers-proxied", net);
     let carol = h.agent("carol", "192.0.2.3:5060").await;
     let bob = h.agent("bob", BOB).await;
-    let proxy = spawn_lb_proxy(&h, "192.0.2.20:5060", "b2bua", NODE.parse().unwrap()).await;
+    let proxy = spawn_lb_proxy(&h, "192.0.2.20:5060", "w0", NODE.parse().unwrap()).await;
     let sut = B2buaSut::route_all_to("192.0.2.2", 5060).behind_proxy("192.0.2.20", 5060);
     let sut = sut.start(&h, "b2bua", NODE).await;
     let mut call = carol.invite(&bob).with_sdp(OFFER_SDP).through(proxy.addr()).send().await;

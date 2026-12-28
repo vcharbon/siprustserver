@@ -282,6 +282,7 @@ fn allow_a_request_past_the_rejection(h: &Harness) {
 /// with `Retry-After`, and the callee's answer completes the call.
 #[tokio::test(start_paused = true)]
 async fn a_caller_request_with_no_callee_dialog_yet_is_told_to_retry() {
+    b2bua_harness::one_worker("its service answers the callee's repeated 180 as a new one");
     let s = scene("dialog-gate-no-callee-dialog-yet", |bob| {
         route_to_bob(bob).services(vec![own_then_stated::service_def()])
     })

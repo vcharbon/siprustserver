@@ -106,6 +106,7 @@ pub const fn service_id_check(id: &str) -> usize {
 /// A registered callflow service: its id (== its [`MachineId`](call::MachineId)),
 /// the setup `init` hook (returns `None` to stay dormant — a vanilla call pays
 /// nothing), and a factory for its state-gated rules.
+#[derive(Clone, Copy)]
 pub struct ServiceDef {
     /// Never begins with [`CORE_SLOT_PREFIX`]: [`define_service!`](crate::define_service)
     /// refuses such an id at compile time, and a definition built by hand

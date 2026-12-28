@@ -528,6 +528,8 @@ dependencies = [
  "observe",
  "observe-testkit",
  "proptest",
+ "repl-net",
+ "repl-net-testkit",
  "rfc-rules",
  "scenario-harness",
  "serde_json",
@@ -542,6 +544,7 @@ dependencies = [
  "sip-tls-testkit",
  "sip-txn",
  "tokio",
+ "topology",
  "wire-mutations",
 ]
 

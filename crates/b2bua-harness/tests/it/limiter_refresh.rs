@@ -98,6 +98,7 @@ async fn refresh_keeps_a_long_call_counted_across_its_lease() {
 
 #[tokio::test(start_paused = true)]
 async fn a_one_second_lease_keeps_a_long_call_counted_under_the_default_pace() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     let h = Harness::with_transit_delay("limiter-refresh-short-lease", 1);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let carol = h.agent("carol", "127.0.0.1:5061").await;

@@ -201,6 +201,7 @@ fn distinct(mut keys: Vec<String>) -> Vec<String> {
 /// while open sends no release; every limiter drains to 0.
 #[tokio::test(start_paused = true)]
 async fn a_stalled_limiter_opens_the_breaker_and_its_return_closes_it_within_one_probe() {
+    b2bua_harness::one_worker("the breaker is the process's");
     let s = Scene::new("limiter-breaker-stall").await;
     let (mut counted, _) = s.establish().await;
     assert_eq!(s.holds(), [1, 1, 1], "the call before the outage is counted");
@@ -269,6 +270,7 @@ async fn a_stalled_limiter_opens_the_breaker_and_its_return_closes_it_within_one
 /// The calls admitted while open send no release.
 #[tokio::test(start_paused = true)]
 async fn a_cut_limiter_opens_the_breaker_until_a_probe_answers() {
+    b2bua_harness::one_worker("the breaker is the process's");
     let s = Scene::new("limiter-breaker-cut").await;
     s.net.apply_fault(Fault::Cut { dst: laddr() });
     let mut dialogs = Vec::new();

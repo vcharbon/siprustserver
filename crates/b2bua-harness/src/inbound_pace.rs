@@ -13,6 +13,8 @@ use sip_net::{Recipient, SendError, StreamCounters, UdpEndpoint, UdpEndpointCoun
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::said_again::SaidAgain;
+
 #[derive(Default)]
 struct Pacing {
     /// The time between two takes; zero runs free.
@@ -65,21 +67,35 @@ impl InboundPace {
 
 /// An endpoint whose `recv` hands over one datagram per interval of its
 /// [`InboundPace`], and none while it is held. Cancelling a `recv` loses no
-/// datagram: the wait comes before the take.
+/// datagram: the wait comes before the take. A clone takes from the same queue.
+#[derive(Clone)]
 pub struct PacedInbound {
-    inner: Box<dyn UdpEndpoint>,
+    inner: Arc<dyn UdpEndpoint>,
     pace: InboundPace,
+    said: Option<SaidAgain>,
 }
 
 impl PacedInbound {
     pub fn new(inner: Box<dyn UdpEndpoint>, pace: InboundPace) -> Self {
-        Self { inner, pace }
+        Self { inner: Arc::from(inner), pace, said: None }
+    }
+
+    /// The endpoint with the copies `said` holds back kept off the wire.
+    pub(crate) fn less(self, said: SaidAgain) -> Self {
+        Self { said: Some(said), ..self }
+    }
+
+    fn holds_back(&self, datagram: &[u8], dst: SocketAddr) -> bool {
+        self.said.as_ref().is_some_and(|said| said.holds_back(datagram, dst))
     }
 }
 
 #[async_trait]
 impl UdpEndpoint for PacedInbound {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        if self.holds_back(buf, dst) {
+            return Ok(());
+        }
         self.inner.send_to(buf, dst).await
     }
     async fn recv(&self) -> Option<UdpPacket> {
@@ -91,11 +107,17 @@ impl UdpEndpoint for PacedInbound {
             if let Some(at) = self.pace.next_take() {
                 tokio::time::sleep_until(at).await;
             }
+            if let Some(again) = self.said.as_ref().and_then(SaidAgain::repeated) {
+                return Some(again);
+            }
             tokio::select! {
                 biased;
                 _ = held.changed() => {}
                 packet = self.inner.recv() => {
                     self.pace.taken();
+                    if let (Some(said), Some(packet)) = (&self.said, &packet) {
+                        said.taken(packet);
+                    }
                     return packet;
                 }
             }
@@ -144,6 +166,9 @@ impl UdpEndpoint for PacedInbound {
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
+        if self.holds_back(buf, dst) {
+            return Ok(());
+        }
         self.inner.send_on(buf, dst, recipient).await
     }
     async fn leave(&self) -> bool {

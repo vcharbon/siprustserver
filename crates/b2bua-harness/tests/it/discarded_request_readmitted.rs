@@ -211,6 +211,7 @@ async fn on_a_connection_a_stray_cancel_at_the_call_cap_draws_481() {
 /// (RFC 3261 §15.1.2).
 #[tokio::test(start_paused = true)]
 async fn a_late_bye_dropped_at_the_call_cap_draws_481_once_the_cap_frees() {
+    b2bua_harness::one_worker("the discarded copies are counted by the process");
     let s = B2buaScene::on_harness(resending("b2bua-bye-dropped-at-cap"), |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.per_call_queue_cap = 1)
     })

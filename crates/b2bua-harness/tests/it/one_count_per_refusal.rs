@@ -80,6 +80,7 @@ async fn finish(s: B2buaScene) {
 /// The rungs in the router: capacity, the queue cap, panic-ELU, the bucket.
 #[tokio::test(start_paused = true)]
 async fn a_router_rung_refusal_moves_one_family_once() {
+    b2bua_harness::one_worker("the ceilings are filled by hand on the process");
     let (probe, _system) = simulated();
     let (sampler, load) = load_shed::simulated();
     let s = B2buaScene::with_b2bua("one-count-router-rungs", |bob_port| {

@@ -37,6 +37,26 @@ hop, which nothing is over connections, else
 harnesses ran over connections and how many kept UDP, by reason: the failover
 crates all do. A test that binds a network without a `Harness` is not replayed.
 
+`just test-restarts [filterset]` runs the default lane of every crate that uses `b2bua-harness`
+again, each `B2buaSut` on a worker with a backup (`SCENARIO_HA=restarts`). It is part of
+`test-slow`, never of `test`. Each time the worker serves a call and has nothing under way
+(every write applied, no request, consult or limiter release waiting; an INVITE that drew a
+provisional may), it is killed and started again at its address with an empty store. The script
+and the parties are told nothing, and R1 of [ha.md](../guide/ha.md) says what they may see. A
+final, an ACK or a ringing INVITE the restart sends again (R1, exception 4) is kept off the wire,
+so a test may count what a party receives; that INVITE draws its last provisional again. A live
+clock is frozen, so the restarts fall at the same instants at every run.
+
+No test is listed. A SUT the test reaches into (turn probe, inbound pace, store faults), and one
+with several homes, a media relay, connections or several threads, stays on one worker by
+itself. A test of what one process holds, a count or a cap, declares it on its first line:
+`b2bua_harness::one_worker(reason)`. The lane ends with the restarts and the reasons. To place a
+red, `SCENARIO_HA=restart-<n>` restarts at the nth quiet instant alone.
+
+`SCENARIO_HA=amid-restarts` (and `amid-restart-<n>`) restarts the worker while requests await
+their answers too. It is a hunt, not a gate: most of its reds are what R1 allows. Losses in the
+middle of a turn, takeovers and two live owners belong to the failover sweep.
+
 ## Compiling ([ADR-0029](../adr/0029-dev-build-cost.md))
 
 `just` is the entry point, run it bare to list the lanes. `just comments-added`, `just clippy-new`

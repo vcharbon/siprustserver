@@ -120,6 +120,7 @@ async fn advance_to(h: &Harness, at: tokio::time::Instant) {
 /// (ADR-0057 §10).
 #[tokio::test(start_paused = true)]
 async fn a_copy_of_a_2xx_two_invites_back_draws_its_retained_ack() {
+    b2bua_harness::one_worker("the copies of a 2xx are counted by the process");
     let h = Harness::with_transit_delay("b2bua-reack-two-invites-back", TRANSIT_MS);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;

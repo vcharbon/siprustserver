@@ -162,7 +162,7 @@ async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: 
             return;
         }
         let smoothing = smoothing(ctx, ctx.clock.now_ms(), l_max);
-        let armed = arm(ctx, call_ref, Some(smoothing)).await;
+        let armed = arm(ctx, call_ref, smoothing).await;
         report.ended = ArmingEnded::Ran;
         if let Some((call, seeded)) = armed {
             if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {

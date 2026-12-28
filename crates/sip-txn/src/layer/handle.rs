@@ -560,6 +560,12 @@ impl TransactionLayer {
         self.roundtrip(|reply| Command::ActiveTxnCount { call_ref, call_ids, reply }).await
     }
 
+    /// How many transactions, client and server, wait for a message: an INVITE
+    /// for its first response, any other request for its final.
+    pub async fn unanswered(&self) -> Result<usize, TransactionLayerClosed> {
+        self.roundtrip(|reply| Command::Unanswered { reply }).await
+    }
+
     /// Whether this layer holds a client transaction on `branch`: the final to
     /// the request sent on it arrives here (RFC 3261 §17.1.3).
     pub async fn holds_client(&self, branch: &str) -> Result<bool, TransactionLayerClosed> {

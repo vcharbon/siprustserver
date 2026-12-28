@@ -438,7 +438,7 @@ impl Owner {
         true
     }
 
-    /// A client INVITE Timer B ended on the node that sent it, keyed and
+    /// A client INVITE nothing answered by its Timer B, keyed and
     /// attributed as [`seed_client_invite`](Self::seed_client_invite) does,
     /// held for `bound_ms` from now as that node's give-up holds it, `cancel`
     /// awaiting a late provisional (RFC 3261 §9.1). Where it `takes_2xx`, a late

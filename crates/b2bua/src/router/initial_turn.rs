@@ -256,6 +256,10 @@ async fn initial_invite_turn(
     // backlog toward that backup may leave the call with none, for life
     // (ADR-0055 §3).
     let topology = topology_from_cookie(req, &ctx.config.self_ordinal, call_ref);
+    let topology = match topology {
+        Some(placed) if !placed.bak.is_empty() => Some(placed),
+        unbacked => ctx.turn_probe.unplaced(&ctx.config.self_ordinal).or(unbacked),
+    };
     let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
     if super::commit::fenced(ctx, call_ref) {
         return Turn::Consumed;

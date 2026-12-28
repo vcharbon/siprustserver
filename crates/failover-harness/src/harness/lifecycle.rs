@@ -36,7 +36,7 @@ impl ReplicatedB2buaSut {
     /// The machine vanishes: as [`crash`](Self::crash), but it closes nothing, so a peer
     /// reads its streams silent. The caller stalled them.
     pub fn vanish(&mut self) {
-        if let Some(mut core) = self.core.take() {
+        if let Some(core) = self.core.take() {
             core.abort();
         }
         self.crash();
@@ -49,7 +49,7 @@ impl ReplicatedB2buaSut {
     /// frame. Its memory goes as on a crash; the node is inert until
     /// [`reboot`](Self::reboot).
     pub async fn exit(&mut self, bounds: b2bua::drain::DrainBounds) {
-        if let Some(mut core) = self.core.take() {
+        if let Some(core) = self.core.take() {
             core.close_drained(bounds).await;
             core.abort();
         }
@@ -79,7 +79,7 @@ impl ReplicatedB2buaSut {
     /// End the live process, if any: its repl wires die with what they hold
     /// in transit, then its core's tasks are aborted.
     fn end_process(&mut self) {
-        if let Some(mut core) = self.core.take() {
+        if let Some(core) = self.core.take() {
             self.wiring.fabric.apply_fault(Fault::Crash { node: self.wiring.listen_addr });
             core.abort();
         }

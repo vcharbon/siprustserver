@@ -107,6 +107,7 @@ async fn the_call_ceilings_refuse_then_reopen() {
 /// not counted against it.
 #[tokio::test(start_paused = true)]
 async fn the_transaction_ceiling_refuses_a_new_call() {
+    b2bua_harness::one_worker("the ceilings are filled by hand on the process");
     let s = B2buaScene::with_b2bua("b2bua-capacity-transactions", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.capacity.transactions = Ceilings { normal: Some(1), emergency: None };
@@ -192,6 +193,7 @@ async fn a_capacity_reject_spends_no_cps_token() {
 /// re-INVITEs and BYEs still complete, each call ending with its CDR.
 #[tokio::test(start_paused = true)]
 async fn past_the_new_call_ceiling_only_new_calls_are_refused() {
+    b2bua_harness::one_worker("the ceilings are filled by hand on the process");
     let s = B2buaScene::with_b2bua("b2bua-capacity-margin", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.keepalive_interval_sec = 300)
     })

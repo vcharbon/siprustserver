@@ -93,8 +93,8 @@ impl B2buaCore {
     /// per-connection/per-puller tasks lose their driver and unwind, and dropping
     /// this `B2buaCore` afterwards releases the last store/supervisor `Arc`s so a
     /// reboot can re-listen on the same addresses. No per-call body runs on.
-    pub fn abort(&mut self) {
-        for t in std::mem::take(&mut self.tasks) {
+    pub fn abort(&self) {
+        for t in &self.tasks {
             t.abort();
         }
         self.fence.close();

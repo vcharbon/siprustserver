@@ -27,6 +27,7 @@ const HELD_BOUND: Duration = Duration::from_millis(200);
 /// the permit, the call ends: bob is CANCELed, alice sees nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_caller_cancel_on_a_capped_ringing_call_ends_it_as_a_cancelled_setup() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let s = one_permit_one_deep_with("b2bua-cancel-on-a-capped-call", |c| {
         c.max_messages_per_call_lifetime = LIFETIME_CAP;
         c.reaper_sweep_interval_sec = 3600;

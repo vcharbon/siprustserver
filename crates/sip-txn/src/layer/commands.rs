@@ -11,6 +11,8 @@ use super::call_txns::CallTxns;
 use super::handle::Command;
 use super::home::{Homes, Served};
 use super::owner::Owner;
+use super::txn::TxnState;
+use call::TxnKind;
 
 impl Owner {
     pub(super) async fn handle_command(&mut self, homes: &Homes, cmd: Command) {
@@ -91,6 +93,15 @@ impl Owner {
             Command::ActiveTxnCount { call_ref, call_ids, reply } => {
                 let on_books = self.txn_index.get(call_ref.as_str()).map_or(0, CallTxns::on_books);
                 let _ = reply.send(on_books + self.unattributed_serving(&call_ids));
+            }
+            Command::Unanswered { reply } => {
+                let waits = |kind: &TxnKind, state: TxnState| match kind {
+                    TxnKind::Invite => state == TxnState::Trying,
+                    _ => state.is_active(),
+                };
+                let clients = self.clients.values().filter(|t| waits(&t.kind, t.state));
+                let servers = self.servers.values().filter(|t| waits(&t.kind, t.state));
+                let _ = reply.send(clients.count() + servers.count());
             }
             Command::HoldsClient { branch, reply } => {
                 let _ = reply.send(self.clients.contains_key(&branch));

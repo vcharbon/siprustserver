@@ -87,6 +87,13 @@ impl B2buaCore {
         self.ctx.txn.metrics()
     }
 
+    /// How many SIP transactions of this worker wait for a message, an INVITE
+    /// for its first response, any other request for its final; none once
+    /// its transaction layer stopped (test/observability).
+    pub async fn unanswered_requests(&self) -> usize {
+        self.ctx.txn.unanswered().await.unwrap_or(0)
+    }
+
     /// Active call count (test/observability).
     pub fn active_calls(&self) -> usize {
         self.ctx.state.active_count()

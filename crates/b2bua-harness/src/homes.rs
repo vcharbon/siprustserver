@@ -63,6 +63,11 @@ impl B2buaSutBuilder {
 }
 
 impl HomeBinds {
+    /// Whether the SUT serves one home.
+    pub(crate) fn is_single(&self) -> bool {
+        self.others.is_empty()
+    }
+
     /// Bind each further home of the SUT `sut` on `h`'s fabric, in order,
     /// each under the pre-ingress hook `brake` where there is one.
     pub(crate) async fn bind(

@@ -215,6 +215,7 @@ impl ReplicatedB2buaSut {
             node: Some(self.incarnation_key()),
             generations: self.given.generations.clone(),
             rewrite_notes: self.given.rewrite_notes.clone(),
+            metrics: None,
         }
     }
 
