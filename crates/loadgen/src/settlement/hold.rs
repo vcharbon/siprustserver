@@ -97,14 +97,14 @@ pub(crate) async fn hold(
     let CallEnd { failed, open, recorded } = end;
     let quiesce = match (failed, open, recorded) {
         (false, false, _) => {
-            take_unread(caller, callees).await;
+            Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Permit { _permit: permit });
         }
         (false, true, true) => {
             let held = tails.read_owned().await;
             drop(permit);
             net.peer_settled().await;
-            take_unread(caller, callees).await;
+            Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Tails { _tails: held });
         }
         (true, ..) => quiesce,
