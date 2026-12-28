@@ -36,7 +36,7 @@ use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
 use super::originate::{originate_reinvite, retry_update};
-use super::react::{default_react, react_queued};
+use super::react::{default_react, react_before, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
 use super::session::DialogKey;
 use super::shared_endpoint::{EndpointHandle, Inbox};
@@ -506,11 +506,9 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                     if matches!(*step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. }) {
                         st.invite_goal = st.goals.pending();
                     }
-                    // A final already delivered is handled before the CANCEL (RFC 3261 §9.1).
-                    if matches!(*step, GoalStep::Cancel { .. }) {
-                        Box::pin(react_queued(st, &mut inbox, |st| st.dialogs.pending_invite.is_some())).await?;
+                    if Box::pin(react_before(st, &mut inbox, &step)).await? {
+                        Box::pin(drive_goal(st, *step)).await?;
                     }
-                    Box::pin(drive_goal(st, *step)).await?;
                 }
                 st.goals.advance();
                 // Requeue on advance: auto-react any parked request no

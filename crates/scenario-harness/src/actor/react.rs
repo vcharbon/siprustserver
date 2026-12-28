@@ -15,6 +15,7 @@ use super::answer::{
 use super::clean_end::Ending;
 use super::endpoint::{Disposition, SUBFLOW_REALIGN};
 use super::facts::{in_dialog_arrival, record_request, refused_arrival};
+use super::goals::GoalStep;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::offer_rounds::Round;
 use super::response::react_response;
@@ -539,6 +540,29 @@ pub(super) async fn react_queued(
         default_react(st, m).await?;
     }
     Ok(())
+}
+
+/// React to what landed with `step` where it decides the step, and say whether
+/// the step still has its INVITE to act on: a final already delivered goes
+/// before our CANCEL (RFC 3261 §9.1), and a CANCEL before the final to the
+/// INVITE our callee holds, which draws 487 in its place (§9.2).
+pub(super) async fn react_before(
+    st: &mut ActorState<'_>,
+    inbox: &mut Inbox,
+    step: &GoalStep,
+) -> Result<bool, StepError> {
+    match step {
+        GoalStep::Cancel { .. } => {
+            react_queued(st, inbox, |st| st.dialogs.pending_invite.is_some()).await?;
+            Ok(true)
+        }
+        GoalStep::Answer { .. } | GoalStep::Reject { .. } | GoalStep::Final(_) => {
+            tokio::task::yield_now().await;
+            react_queued(st, inbox, |st| st.held.is_some()).await?;
+            Ok(st.held.is_some())
+        }
+        _ => Ok(true),
+    }
 }
 
 /// Whether the offer `uas` brings glares with one of ours still awaiting its
