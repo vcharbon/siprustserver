@@ -81,8 +81,8 @@ pub const CANCEL_AFTER_LOSS: Duration = Duration::from_millis(1800);
 
 /// The caller CANCELs within 3 s of its first provisional (from
 /// [`CANCEL_AFTER_LOSS`] on a lossy network), unless the call is confirmed by
-/// then (RFC 3261 §9.1), named in `notes`. Past it she asks nothing more on
-/// her early dialogs, which its 487 ends.
+/// then (RFC 3261 §9.1), named in `notes`. Past it, or past the answer, she asks
+/// nothing more on her early dialogs, which its 487 or the 2xx ends.
 pub(crate) fn cancel(
     rng: &mut Rng,
     call: &mut ActorCall,
@@ -106,7 +106,9 @@ pub(crate) fn cancel(
     for goal in actor.goals.iter_mut().skip(place).filter(|goal| is_early(&goal.step)) {
         let past = goal.until.take();
         let cancelled = move |s: &StateInner| {
-            s.leg(caller).cancel_sent() || past.as_ref().is_some_and(|past| past.holds(s))
+            s.leg(caller).cancel_sent()
+                || confirmed(s)
+                || past.as_ref().is_some_and(|past| past.holds(s))
         };
         goal.until = Some(Barrier::pred("fz_cancelled", cancelled));
     }
