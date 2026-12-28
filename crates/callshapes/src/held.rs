@@ -217,6 +217,11 @@ fn bye_behind_the_cancel(b: &mut Build) {
     ]);
 }
 
+/// The network lost a copy of a CANCEL of the call, on whichever leg.
+pub(crate) fn cancel_lost() -> Barrier {
+    Barrier::pred("cancel_lost", |s| s.request_lost("CANCEL"))
+}
+
 /// The caller's CANCEL at `at`, then her BYE should an answer cross it; the
 /// held callee answers on the same gate the CANCEL is timed from.
 ///
@@ -258,8 +263,8 @@ pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
     if let Some(winner) = b.held_answer.take() {
         let gate = b.gate.clone();
         let answer = GoalStep::Answer { winner, loser_late_200: None };
-        let cancel_lost = Barrier::pred("cancel_lost", |s| s.request_lost("CANCEL"));
-        b.callee_mut(b.winner).goals.push(Goal::new(gate, answer).after(ring).until(cancel_lost));
+        let answer = Goal::new(gate, answer).after(ring).until(cancel_lost());
+        b.callee_mut(b.winner).goals.push(answer);
     }
     b.expect = expect;
 }

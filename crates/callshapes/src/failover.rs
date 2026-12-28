@@ -19,6 +19,7 @@ use sip_message::generators::InDialogMethod;
 
 use crate::binder::RouteBinder;
 use crate::generator::SHORT_TALK;
+use crate::held::cancel_lost;
 use crate::plan::{
     answered, ByeFeed, DwellKnob, Establishment, Party, Script, ShapePlan, Stage, Teardown, TRANSIT,
 };
@@ -339,13 +340,17 @@ impl Failover {
     /// `bob2`: his media, and how he takes the call. One who rings reliably
     /// answers a `ring` after his ringing, so his answer leaves apart from the
     /// PRACK's; one who does not ring does so too, so an act of the caller on
-    /// the switch meets it.
+    /// the switch meets it. One she CANCELs across the switch rings on where a
+    /// CANCEL was lost: a stateful proxy answers hers at once (RFC 3261
+    /// §16.10), so his answer would reach her behind that final.
     fn second(&self, bob2: &mut ActorSpec, ring: Duration) {
         bob2.media = MediaState::answer(ANSWER_SDP).with_address(SECOND_MEDIA);
+        let cancelled = self.cell.crossing == Crossing::CancelBehind;
         let rings = |reliable| Some(GoalStep::Ring { forks: &[], reliable });
         let answer = GoalStep::Answer { winner: None, loser_late_200: None };
         let (ringing, last) = match self.cell.outcome {
-            Outcome::Answers => return,
+            Outcome::Answers if !cancelled => return,
+            Outcome::Answers => (rings(false), answer),
             Outcome::AnswersReliably => (rings(true), answer),
             Outcome::AnswersUnrung => (None, answer),
             Outcome::Refuses => {
@@ -359,7 +364,10 @@ impl Failover {
         };
         bob2.disposition = Disposition::Held;
         let ringing = ringing.map(|step| Goal::new(Barrier::None, step));
-        let last = Goal::new(Barrier::None, last).after(ring);
+        let mut last = Goal::new(Barrier::None, last).after(ring);
+        if cancelled {
+            last = last.until(cancel_lost());
+        }
         bob2.goals.splice(0..0, ringing.into_iter().chain([last]));
     }
 

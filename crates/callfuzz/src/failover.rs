@@ -84,9 +84,64 @@ pub fn wrap(seed: u64, cell: Cell, config: FuzzConfig) -> FuzzWrap {
 mod tests {
     use std::collections::BTreeSet;
 
-    use callshapes::failover::FAILOVER_ON;
+    use callshapes::failover::{Outcome, FAILOVER_ON};
+    use scenario_harness::actor::{ActorScenario, GoalStep, Observation, ObservedState};
+    use scenario_harness::realcall::{CallEnv, LostMessage};
+    use scenario_harness::Harness;
 
     use super::*;
+
+    /// A second destination the caller CANCELs across the switch drops its
+    /// answer once a CANCEL is lost, however it answers; one she lets answer
+    /// does so whatever CANCEL the first destination's leg lost.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_destination_cancelled_drops_its_answer_on_a_lost_cancel() {
+        let h = Harness::new("failover-cancel-lost");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let bob = h.agent("bob", "127.0.0.1:5070").await;
+        let bob2 = h.agent("bob2", "127.0.0.1:5090").await;
+        let env =
+            CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t").with_bob2(&bob2);
+        let lost = ObservedState::new();
+        let message = LostMessage {
+            leg: Some(FIRST.into()),
+            inbound: true,
+            method: Some("CANCEL".into()),
+            status: None,
+            cseq_method: "CANCEL".into(),
+            sdp: false,
+            reliable: false,
+            to_tag: String::new(),
+            call_id: "c".into(),
+            from_tag: "a".into(),
+            cseq: 1,
+            arrived_before: Vec::new(),
+        };
+        lost.record(Observation::Lost { leg: FIRST, message }, tokio::time::Instant::now());
+        let mut dropped = BTreeSet::new();
+        for seed in 0..600 {
+            let cell = cell_of(seed, &FAILOVER_ON);
+            let cancelled = match cell.crossing {
+                Crossing::CancelBehind => true,
+                Crossing::None => false,
+                _ => continue,
+            };
+            let call = wrap(seed, cell, FuzzConfig::default()).build(&env).expect("it builds");
+            let second = call.actors.iter().find(|a| a.role == SECOND).expect("bob2");
+            let answers = second
+                .goals
+                .iter()
+                .filter(|g| matches!(g.step, GoalStep::Answer { .. } | GoalStep::Final(_)));
+            for goal in answers {
+                let drops = |s: &_| goal.until.as_ref().is_some_and(|past| past.holds(s));
+                assert_eq!(lost.with_snapshot(drops), cancelled, "{seed}: {cell}");
+                dropped.extend(cancelled.then(|| format!("{:?}", cell.outcome)));
+            }
+        }
+        let answering = [Outcome::Answers, Outcome::AnswersReliably, Outcome::AnswersUnrung];
+        assert_eq!(dropped, answering.map(|outcome| format!("{outcome:?}")).into());
+        h.finish().await;
+    }
 
     /// A run draws every value of every dimension, each refusal by what the
     /// system does with it.
