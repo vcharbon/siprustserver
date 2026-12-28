@@ -396,11 +396,12 @@ impl ActionExecutor<'_> {
         if relay::provisional_after_final(call, fx, status) {
             return;
         }
-        let to_tag = self.early_media_tag(call, to_tag, author);
         // SDP early-media body defaults to application/sdp (mirrors the request path).
         let content_type = content_type
             .and_then(relay::media_type)
             .or_else(|| (!body.is_empty()).then(relay::sdp));
+        let sdp = relay::description_of(body, content_type.as_ref(), descriptors);
+        let to_tag = self.early_media_tag(call, to_tag, author, sdp);
         let Some(a_invite) = self.caller_invite(call) else { return };
         let contact = relay::leg_contact(call, &call.a_leg.leg_id);
         let mut extra_headers = Vec::new();
@@ -441,7 +442,9 @@ impl ActionExecutor<'_> {
     /// abandoned early dialog / the ADR-0022 `invariants::enforce` unanswered-a-leg
     /// funnel own the failure paths). Steps: mint/adopt A2, OVERWRITE the a-dialog
     /// `local_tag` to A2 (the MRF `ConfirmDialog` / an earlier 18x pinned A1),
-    /// relay the final/SDP under A2, and confirm the a-leg. The answer's
+    /// relay the final/SDP under A2, and confirm the a-leg. A2 is the stated tag
+    /// ([`super::dialog_track::stated_face`]), else the call's answering one
+    /// ([`crate::caller_tags::answering`]). The answer's
     /// description is kept as the dialog's `cached_sdp` (the relayFirst18x / fake-PRACK
     /// cache, mirroring `confirm_dialog`); the §13.3.1.4 repeat needs none of
     /// it — it re-sends the retained datagram.
@@ -478,14 +481,15 @@ impl ActionExecutor<'_> {
         if !(200..300).contains(&status) {
             return;
         }
-        // A2: the caller-supplied tag verbatim, else the one the call derives
-        // for the answering dialog, distinct from every early-media tag (RFC
-        // 3264 §5.1).
-        let a2 = to_tag.map(str::to_string).unwrap_or_else(|| crate::caller_tags::answering(call));
         // SDP answer defaults to application/sdp (mirrors the provisional path).
         let content_type = content_type
             .and_then(relay::media_type)
             .or_else(|| (!body.is_empty()).then(relay::sdp));
+        let sdp = relay::description_of(body, content_type.as_ref(), descriptors);
+        let a2 = match to_tag {
+            Some(stated) => super::dialog_track::stated_face(call, stated, author, sdp),
+            None => crate::caller_tags::answering(call),
+        };
         let Some(a_invite) = self.caller_invite(call) else { return };
         let contact = relay::leg_contact(call, &call.a_leg.leg_id);
         // §16.6: the delivered final's lines ride as received, except the names

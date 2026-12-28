@@ -119,10 +119,6 @@ impl ActionExecutor<'_> {
             && adopted
             && !crossed_cancel
             && call.a_leg.invite_final_sent().is_none();
-        // The caller-facing tag of the dialog this 2xx creates: the one its
-        // relayed provisional or `MapUnshownDialog` showed, or the one the
-        // relay of a live answer takes now (`a_face_tag`). A 2xx crossing the
-        // leg's CANCEL that no caller-facing dialog fronts gives her none.
         let preferred = match fronting_dialog(call, leg_id, winner) {
             Some(d) => Some(d.our_tag.clone()),
             None if answers_the_caller && !winner.is_empty() => {

@@ -69,6 +69,13 @@ pub fn described_by_another(call: &Call, id: &DialogId, b_leg_id: &str) -> bool 
     })
 }
 
+/// [`described_by_another`], the last description sent there other than `sdp`.
+pub fn holds_anothers_other(call: &Call, id: &DialogId, b_leg_id: &str, sdp: &[u8]) -> bool {
+    let session = dialog_session(call, &call.a_leg.leg_id, Some(id));
+    let sent = session.and_then(|s| s.sent_description.as_deref());
+    described_by_another(call, id, b_leg_id) && sent.is_none_or(|sent| sent.bytes != sdp)
+}
+
 /// [`dialog_session`], to change.
 pub(super) fn dialog_session_mut<'a>(
     call: &'a mut Call,

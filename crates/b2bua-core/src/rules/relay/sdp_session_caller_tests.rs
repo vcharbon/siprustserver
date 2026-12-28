@@ -61,8 +61,7 @@ fn each_caller_facing_early_dialog_carries_its_own_session() {
 }
 
 /// One early dialog is one session: a second author's opening description in
-/// it (a second media leg, a rerouted callee shown under the same tag) is
-/// restated as the next version of the session the dialog carries.
+/// it (a second media leg shown under the same tag) is restated as the next version of the session the dialog carries.
 #[test]
 fn another_authors_opening_description_continues_the_early_dialogs_session() {
     let mut c = early_caller();

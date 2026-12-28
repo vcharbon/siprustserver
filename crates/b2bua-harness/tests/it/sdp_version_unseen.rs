@@ -22,7 +22,7 @@ use std::sync::Arc;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallFailureResponse, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
-use scenario_harness::{Agent, Dialog, Harness};
+use scenario_harness::{Agent, Dialog, Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 /// `user`'s description at `version` of its session, its stream on `port`.
@@ -216,10 +216,20 @@ async fn an_answer_to_the_stack_at_the_held_version_restates_nothing() {
 /// alice re-offers in an early UPDATE to bob1, who then refuses the call. bob2,
 /// dialled with her INVITE's description, answers in a dialog of its own
 /// (RFC 3261 §13.2.1), whose session is her INVITE's: her re-INVITE there
-/// offers its version 2, and reaches bob2 as written.
-#[tokio::test(start_paused = true)]
-async fn an_offer_a_failed_leg_took_is_unknown_in_the_next_ones_dialog() {
-    let h = Harness::new("sdp-version-unseen-failed-leg");
+/// offers its version 2, and reaches bob2 as written. One who counts her
+/// versions across her dialogs offers version 3 (RFC 3264 §8, waived on her):
+/// it reaches bob2 as his version 2 all the same.
+async fn an_offer_a_failed_leg_took(name: &str, next_version: u64) {
+    let h = Harness::new(name);
+    if next_version != 2 {
+        h.waive(
+            WaiverScope::rule(
+                "sdp-origin-continuity",
+                "alice counts one version for all her dialogs: the subject of the test",
+            )
+            .on_party("alice"),
+        );
+    }
     let alice = h.agent_auto("alice").await;
     let bob1 = h.agent_auto("bob1").await;
     let bob2 = h.agent_auto("bob2").await;
@@ -257,8 +267,13 @@ async fn an_offer_a_failed_leg_took_is_unknown_in_the_next_ones_dialog() {
     let mut dialog = call.ack().await;
     dialog.set_local_cseq(call.invite_cseq());
     bob2.receive("ACK").await;
-    let received =
-        reinvite(&mut dialog, &bob2, &audio("alice", 2, 10004), &audio("carol", 2, 30002)).await;
+    let received = reinvite(
+        &mut dialog,
+        &bob2,
+        &audio("alice", next_version, 10004),
+        &audio("carol", 2, 30002),
+    )
+    .await;
 
     let mut bye = dialog.bye().await;
     bob2.receive("BYE").await.respond(200, "OK").await;
@@ -267,6 +282,16 @@ async fn an_offer_a_failed_leg_took_is_unknown_in_the_next_ones_dialog() {
     b2bua.assert_fully_reaped();
     h.finish().await;
     assert_eq!(received, audio("alice", 2, 10004));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offer_a_failed_leg_took_is_unknown_in_the_next_ones_dialog() {
+    an_offer_a_failed_leg_took("sdp-version-unseen-failed-leg", 2).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offer_a_failed_leg_took_leaves_no_gap_toward_the_next() {
+    an_offer_a_failed_leg_took("sdp-version-unseen-failed-leg-counted", 3).await;
 }
 
 /// alice's version 2 rides a re-INVITE requiring an extension this stack does

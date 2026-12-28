@@ -136,14 +136,6 @@ pub enum RuleAction {
     ConfirmDialog {
         leg_id: String,
     },
-    /// Map the callee early dialog `(b_leg_id, b_tag)`, one no provisional
-    /// showed the caller, to a FRESH a-facing To-tag, so its 2xx opens a caller
-    /// dialog of its own (RFC 3261 §12.1.2). A dialog already mapped keeps its
-    /// tag.
-    MapUnshownDialog {
-        b_leg_id: String,
-        b_tag: String,
-    },
     Merge {
         leg_a: String,
         leg_b: String,
@@ -360,7 +352,8 @@ pub enum RuleAction {
     /// Broker an unadopted leg's SDP onto the a-leg as an **unreliable** `1xx`
     /// (RFC 3262 §3 early media). Only the a-leg is answered. The early media rides
     /// an early dialog of its own (RFC 3261 §12.1.2): under `to_tag`, else one the
-    /// B2BUA picks (its own where the caller saw none, else fresh). A callee answers
+    /// B2BUA picks (its own where the caller saw none, else fresh), as it does where
+    /// a callee described another session to her under `to_tag`. A callee answers
     /// under another tag, its 2xx ending that early dialog (RFC 3264 §8).
     /// `p_early_media` stamps the RFC 5009 `P-Early-Media` header when set.
     SendProvisionalToLeg {
@@ -627,8 +620,8 @@ pub enum RuleAction {
         status: u16,
         reason: String,
         body: Option<Body>,
-        /// Explicit a-facing To-tag A2. `None` ⇒ mint a fresh one (guaranteed
-        /// distinct from any prior early-media tag).
+        /// Explicit a-facing To-tag A2. `None`, or one a callee described
+        /// another session to the caller under ⇒ one of its own.
         to_tag: Option<String>,
         /// Non-structural header sets/removes (structural keys are ignored),
         /// same discipline as [`Self::RespondToALeg`]. An entry naming a header

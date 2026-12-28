@@ -5,8 +5,9 @@
 //! ignores a later one there, so a destination answering behind another's
 //! description answers under a To-tag of its own: whether that description
 //! came in an unreliable provisional or a PRACKed one, answered her offer or
-//! made one, and whatever ended the first attempt. A provisional that
-//! described nothing leaves its tag to the answer.
+//! made one, and whatever ended the first attempt. So does a description a
+//! service brings her under a tag it states. A provisional that described
+//! nothing leaves its tag to the answer.
 //!
 //! ```text
 //!   alice                    b2bua                  bob1      bob2
@@ -46,6 +47,11 @@ struct Scene {
 /// A B2BUA routing to bob1, then to bob2 once bob1 failed, `masked` hiding
 /// bob2's provisionals behind a bare 180.
 async fn scene(name: &str, masked: bool) -> Scene {
+    scene_with(name, masked, Vec::new()).await
+}
+
+/// [`scene`], running `services`.
+async fn scene_with(name: &str, masked: bool, services: Vec<b2bua::rules::ServiceDef>) -> Scene {
     let h = Harness::with_transit_delay(name, 1);
     let alice = h.agent_auto("alice").await;
     let bob1 = h.agent_auto("bob1").await;
@@ -67,8 +73,10 @@ async fn scene(name: &str, masked: bool) -> Scene {
             })
         })
         .build();
-    let b2bua =
-        B2buaSut::builder(Arc::new(decision)).start(&h, "b2bua", &h.next_addr().to_string()).await;
+    let b2bua = B2buaSut::builder(Arc::new(decision))
+        .services(services)
+        .start(&h, "b2bua", &h.next_addr().to_string())
+        .await;
     Scene { h, alice, bob1, bob2, b2bua }
 }
 
@@ -236,4 +244,74 @@ async fn an_answer_behind_a_ring_that_described_nothing_keeps_its_tag() {
     let dialog = call.ack().await;
     s.bob2.receive("ACK").await;
     s.hung_up(dialog).await;
+}
+
+/// The service that shows bob2's early media itself: his 183 reaches the
+/// caller as a 183 with his description, under the call's own To-tag.
+mod restated {
+    use b2bua::rules::{
+        Effect, Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult,
+        ServiceSeed, Terminal,
+    };
+    use b2bua::{define_service, sm_rule};
+    use b2bua_sdk::body::Body;
+    use call::{Direction, LegState};
+
+    define_service! {
+        id: "restated",
+        machine: RESTATED,
+        states: RestatedState { Waiting },
+        init: |_call: &RuleCall| Some(ServiceSeed::new(RestatedState::Waiting.label())),
+        rules: [ restated_183() ],
+    }
+
+    fn restated_183() -> RuleDefinition {
+        sm_rule! {
+            id: "restated-183",
+            machine: RESTATED,
+            active: [ RestatedState::Waiting ],
+            transitions: [ RestatedState::Waiting => Terminal ],
+            effects: [
+                Effect::Provisional { status: 183, label: "183 under the call's own To-tag" },
+            ],
+            matcher: Match::response()
+                .method("INVITE")
+                .status_code(183)
+                .direction(Direction::FromB)
+                .leg_states(&[LegState::Trying, LegState::Early])
+                .filter(|ctx| ctx.source_leg_id == "b-2"),
+            handle: |ctx: &RuleContext| {
+                let sdp = ctx.response()?.sdp()?.to_vec();
+                Some(RuleHandleResult::new(vec![
+                    RuleAction::SendProvisionalToLeg {
+                        leg_id: ctx.call.a_leg().leg_id.clone(),
+                        status: 183,
+                        reason: "Session Progress".into(),
+                        body: Some(Body::from_leg(sdp, ctx.source_leg_id)),
+                        to_tag: Some(ctx.call.caller_tag()),
+                        p_early_media: None,
+                    },
+                    RuleAction::ClearState { machine: RESTATED },
+                ]))
+            },
+        }
+    }
+}
+
+/// A service states the tag bob1's description came under for bob2's: she
+/// reads his 183 under another, in a session he opens there.
+#[tokio::test(start_paused = true)]
+async fn a_stated_tag_behind_a_description_opens_its_own_dialog() {
+    let services = vec![restated::service_def()];
+    let s = scene_with("rerouted-stated-tag-behind-a-refusal", false, services).await;
+    let (mut call, mut uas) = s.dialled(Some(OFFER)).await;
+    uas.respond(183, "Session Progress").with_sdp(FIRST).await;
+    let described = tag(&call.expect(183).await);
+    let mut second = s.refused(&mut uas).await;
+    second.respond(183, "Session Progress").with_sdp(SECOND).await;
+    let early = call.expect(183).await;
+    assert_ne!(tag(&early), described, "a dialog of its own for the second description");
+    assert_eq!(early.sdp(), Some(SECOND.as_bytes()), "his session, as he wrote it");
+    second.respond(200, "OK").with_sdp(SECOND).await;
+    s.answered_apart(call, &described, 0, None).await;
 }

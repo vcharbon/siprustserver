@@ -13,8 +13,9 @@
 //! session the peer holds, it carries that session byte for byte where
 //! nothing left after it; where an offer did, it carries no description (RFC
 //! 6337 §3.1.1), as the held bytes would state a version below one already
-//! sent there. From another author (a destination rerouted to behind that
-//! provisional) it answers the INVITE's offer as a first response does; to an
+//! sent there. From another author (a second media leg a service shows under
+//! the tag of the first; a destination rerouted to has a dialog of its own) it
+//! answers the INVITE's offer as a first response does; to an
 //! offerless INVITE it carries no description, PRACKed or not, a second offer
 //! being barred there (RFC 3261 §13.2.1).
 

@@ -393,13 +393,15 @@ impl ActionExecutor<'_> {
 
     /// Bare-180 downgrade relay ([`b2bua_sdk::model::RuleAction::RelayFirstBare180`]).
     /// The bare 180 ESTABLISHES the a-leg dialog it shows the caller, so that
-    /// dialog's local tag is the owned a-facing To-tag: every later relayed 18x,
-    /// every non-2xx final and the transaction layer's own 487 answer under it
-    /// (RFC 3261 §8.2.6.2, §17.2.1), and so does the 2xx of a callee dialog it
-    /// mapped. A LATER 18x the `Relay18xMessages` policy relays again (ALL /
+    /// dialog's local tag is the owned a-facing To-tag: every later relayed 18x
+    /// and the 2xx of a callee dialog it mapped answer under it, and every
+    /// non-2xx final and the transaction layer's own 487 under the first tag
+    /// she was shown (RFC 3261 §8.2.6.2, §17.2.1), this one unless it rings
+    /// behind another destination's description ([`Self::masked_face_tag`]). A
+    /// LATER 18x the `Relay18xMessages` policy relays again (ALL /
     /// ONE_PER_VALUE) reads back the same tag, so the caller holds ONE early
     /// dialog regardless of which fork rings; the 2xx of a dialog it never
-    /// showed her opens a second (`answering-dialog-identity`). The a-facing
+    /// showed her opens a second ([`Self::a_face_tag`]). The a-facing
     /// dialog fronts this b-leg dialog; record it (+ the upstream status value
     /// for ONE_PER_VALUE dedupe), then relay the current 1xx as a bare 180. The
     /// relay path resolves the a-facing tag from the fronting dialog
