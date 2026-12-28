@@ -4,6 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua::repl::ReplicatingCallStore;
 use b2bua::B2buaCore;
@@ -14,6 +15,9 @@ use crate::views::{Belief, Incarnation};
 
 mod closing_cdr;
 pub(crate) use closing_cdr::NodeCdr;
+
+/// How long a process takes to end once its drained close ran.
+const ENDS_AFTER: Duration = Duration::from_millis(5);
 
 impl ReplicatedB2buaSut {
     /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
@@ -53,12 +57,14 @@ impl ReplicatedB2buaSut {
     }
 
     /// Begin the [`exit`](Self::exit) of a drained process beside the test; once it ended,
-    /// [`exited`](Self::exited) is owed.
+    /// [`exited`](Self::exited) is owed. A process outlives its drained close a while
+    /// ([`ENDS_AFTER`]).
     pub fn begin_exit(&mut self, bounds: b2bua::drain::DrainBounds) -> tokio::task::JoinHandle<()> {
         let core = self.core.take();
         tokio::spawn(async move {
             if let Some(mut core) = core {
                 core.close_drained(bounds).await;
+                tokio::time::sleep(ENDS_AFTER).await;
                 core.abort();
             }
         })

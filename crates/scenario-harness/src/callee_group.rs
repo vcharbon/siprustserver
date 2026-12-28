@@ -235,6 +235,9 @@ impl UdpEndpoint for SubEndpoint {
     ) -> Result<(), SendError> {
         self.shared.send_on(buf, dst, recipient).await
     }
+    async fn leave(&self) -> bool {
+        self.shared.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.shared.reached_on(recipient, dst)
     }

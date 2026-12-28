@@ -55,6 +55,16 @@ impl EventAges {
         self.entered.store(place + 1, Release);
     }
 
+    /// How many events entered the queue since it opened. Producer only.
+    pub(crate) fn entered_so_far(&self) -> u64 {
+        self.entered.load(Relaxed)
+    }
+
+    /// Whether the consumer took the first `count` events.
+    pub(crate) fn took(&self, count: u64) -> bool {
+        self.taken.load(Acquire) >= count
+    }
+
     /// One event left the queue. Consumer only.
     pub(crate) fn taken(&self) {
         let taken = self.taken.load(Relaxed);

@@ -7,6 +7,7 @@ mod end;
 mod endpoint;
 mod facts;
 pub mod families;
+mod leaving;
 mod limits;
 mod line;
 mod outbox;

@@ -4,6 +4,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -34,6 +35,10 @@ pub(super) struct Line {
     pub outbox: Outbox,
     /// Where an end that opens none takes the next connection of a line whose own broke.
     next: Mutex<Option<oneshot::Sender<ByteStream>>>,
+    /// Whether the far end was asked to send no more.
+    asked: AtomicBool,
+    /// Whether it then ended, all it sent being taken.
+    has_all: AtomicBool,
 }
 
 /// How a connection of a line ended.
@@ -59,7 +64,26 @@ impl Ended {
 
 impl Line {
     pub fn new(serial: u32, far: SocketAddr, limits: &LinkLimits) -> Self {
-        Self { serial, far, outbox: Outbox::new(limits.max_unwritten), next: Mutex::default() }
+        Self {
+            serial,
+            far,
+            outbox: Outbox::new(limits.max_unwritten),
+            next: Mutex::default(),
+            asked: AtomicBool::default(),
+            has_all: AtomicBool::default(),
+        }
+    }
+
+    /// Asks the far end, by `message`, to send no more; once only.
+    pub fn ask_for_no_more(&self, message: Bytes) {
+        if !self.asked.swap(true, Relaxed) {
+            self.outbox.say(message);
+        }
+    }
+
+    /// Whether the far end was asked for no more and all it sent is taken.
+    pub fn has_all(&self) -> bool {
+        self.has_all.load(Relaxed)
     }
 
     /// Carries what `outbox` holds to the other end and hands `take` each message of
@@ -69,21 +93,38 @@ impl Line {
     /// on, or the other end did not read, the line is over: `write_failed` is told, and
     /// the reads have as long as a write may take. An end that did not read is told that
     /// no more comes, so it ends the connection as soon as it reads on.
+    ///
+    /// Each half ends alone where one end asked for no more. The end that
+    /// asked tells `has_all` once it read the other to its end, and writes until it is
+    /// released. The other closes its half once it wrote what it was given before, and reads
+    /// on for as long as `left_within`.
     pub async fn carry<S: AsyncRead + AsyncWrite + Unpin, T: Future<Output = ()>>(
         &self,
         (stream, unacknowledged): (S, fn(&S) -> Option<usize>),
         limits: &LinkLimits,
         take: impl FnMut(Bytes) -> T,
-        write_failed: impl FnOnce(),
+        (write_failed, has_all): (impl FnOnce(), impl FnOnce()),
     ) -> Ended {
         let stream = Told::new(stream, unacknowledged, self.outbox.acknowledged());
         let (reader, writer) = tokio::io::split(stream);
         let mut reading = std::pin::pin!(read(&self.outbox, reader, limits.max_message, take));
+        let mut writing = std::pin::pin!(write(&self.outbox, limits.write_within, writer));
         let written = tokio::select! {
             biased;
-            ended = &mut reading => return ended,
-            ended = write(&self.outbox, limits.write_within, writer) => ended,
+            ended = &mut reading => {
+                if ended.reason != CloseReason::PeerClosed || !self.asked.load(Relaxed) {
+                    return ended;
+                }
+                self.has_all.store(true, Relaxed);
+                has_all();
+                return Ended::for_good(writing.await.reason);
+            }
+            ended = &mut writing => ended,
         };
+        if written.reason == CloseReason::Released && self.outbox.is_held() {
+            let read = timeout(limits.left_within, reading).await;
+            return Ended::for_good(read.map_or(CloseReason::NotReading, |read| read.reason));
+        }
         if written.may_resume {
             if let Ok(read) = timeout(limits.resumed_within, &mut reading).await {
                 return Ended { may_resume: read.may_resume, ..written };

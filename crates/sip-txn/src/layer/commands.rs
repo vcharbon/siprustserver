@@ -30,6 +30,10 @@ impl Owner {
                 };
                 let _ = reply.send(sent);
             }
+            Command::EventsEntered { reply } => {
+                let entered = || self.event_ages.entered_so_far();
+                let _ = reply.send(self.deferred_events.is_empty().then(entered));
+            }
             Command::SendStatelessResponse { msg, dest, home, reply } => {
                 let sent = self.do_send_stateless_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);

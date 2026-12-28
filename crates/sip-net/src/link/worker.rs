@@ -4,10 +4,11 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
 use tokio::task::JoinHandle;
@@ -16,6 +17,7 @@ use tokio::time::timeout;
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
+use super::leaving;
 use super::limits::LinkLimits;
 use super::line::Line;
 use super::outbox::Given;
@@ -59,6 +61,7 @@ struct Shared {
     /// The name of each peer heard, by its key: an answer names a connection, and so
     /// its peer.
     named: Mutex<HashMap<PeerKey, PeerName>>,
+    is_leaving: AtomicBool,
 }
 
 struct Own {
@@ -90,6 +93,7 @@ impl WorkerLinks {
             serials: AtomicU32::new(1),
             keys: PeerKeys::default(),
             named: Mutex::default(),
+            is_leaving: AtomicBool::default(),
         });
         let accepting = tokio::spawn(accept(shared.clone(), listener));
         Ok(Self(Arc::new(Own { shared, accepting })))
@@ -137,6 +141,9 @@ impl Shared {
     /// state that would absorb the copy. What was not goes on another line of that proxy,
     /// else on the most recent one: a proxy gone for good left its outside addresses to it.
     async fn serve(&self, stream: ByteStream, proxy: SocketAddr) {
+        if self.is_leaving.load(Relaxed) {
+            return;
+        }
         let Err(mut stream) = self.resume(stream, proxy) else {
             return self.end.count_resumed();
         };
@@ -158,9 +165,14 @@ impl Shared {
         loop {
             let take = |message: Bytes| self.take(&line, message);
             let untold = |_: &ByteStream| None;
-            let ended = line.carry((stream, untold), &self.end.limits, take, take_back).await;
+            let told = (take_back, || self.end.tell_settled());
+            let ended = line.carry((stream, untold), &self.end.limits, take, told).await;
             if ended.reason == CloseReason::Framing {
                 bump(&self.end.tally.misread);
+            }
+            if self.is_leaving.load(Relaxed) {
+                tracing::info!(%proxy, reason = ended.reason.label(), "the link of a proxy ended");
+                return;
             }
             tracing::warn!(%proxy, reason = ended.reason.label(), "the link of a proxy broke");
             if !ended.may_resume || self.end.line(|other| is_beside(other, &line)).is_some() {
@@ -188,6 +200,9 @@ impl Shared {
 
     async fn take(&self, line: &Line, message: Bytes) {
         let Some((came, message)) = self.end.read::<CameOn>(&message) else { return };
+        if came.leaving {
+            return;
+        }
         if came.unreached && !message.starts_with(ANSWER) {
             return bump(&self.end.tally.misread);
         }
@@ -216,9 +231,24 @@ impl Shared {
     }
 }
 
+#[async_trait]
 impl Way for Own {
     fn local(&self) -> SocketAddr {
         self.shared.local
+    }
+
+    /// No other proxy is taken from here on, nor a connection in place of one that breaks.
+    async fn leave(&self) -> bool {
+        let shared = &self.shared;
+        shared.is_leaving.store(true, Relaxed);
+        self.accepting.abort();
+        let Some(outside) = shared.end.inlets().first().map(|inlet| inlet.outside) else {
+            return false;
+        };
+        let ends = |line: &Line| (shared.local, line.far);
+        let asking = |line: &Line| leaving::asks_for_no_more(outside, ends(line), line.serial);
+        shared.end.ask_for_no_more(asking).await;
+        true
     }
 
     fn clock(&self) -> &Clock {
@@ -246,7 +276,7 @@ impl Way for Own {
             let message = "peers are named over TLS, and there alone".to_string();
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
-        let facts = GoesTo { outside, peer };
+        let facts = GoesTo { outside, peer, leaving: false };
         let line = || Some((self.shared.line_for(outside, connection)?, None));
         self.shared.end.put(line, &facts, buf).map(drop)
     }

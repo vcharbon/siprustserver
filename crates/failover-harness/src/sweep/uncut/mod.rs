@@ -20,8 +20,10 @@
 //!   time of an unannounced kill, seen from either side: the callee is
 //!   answered and released, the caller answered and hanging up at once or
 //!   keeping its 487, the call's one CDR saying so (`cancel_race`);
-//! - the ACK the survivor's copy holds, sent once more as it takes the call:
-//!   the one entry a primary that stops on purpose adds;
+//! - the ACK the survivor's copy holds, sent once more as it takes the call.
+//!   A primary that stops on purpose adds this alone, and the one request it
+//!   had just sent, once more: a limitation (ADR-0089 §4) that goes from here with
+//!   its cause;
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!

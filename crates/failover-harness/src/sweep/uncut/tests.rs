@@ -166,10 +166,11 @@ fn a_call_that_kept_its_serving_worker_sees_nothing_of_its_loss() {
     }
 }
 
-/// The backup of a primary that stops on purpose repeats the ACK its copy holds, once and
-/// before the call's BYE: nothing else is excused, no worker being lost.
+/// The backup of a primary that stops on purpose repeats the ACK and one other request
+/// its copy holds, once each and before the call's BYE unless it is that BYE: nothing else is
+/// excused, no worker being lost.
 #[test]
-fn a_planned_stop_adds_one_repeated_ack_and_nothing_else() {
+fn a_planned_stop_repeats_the_ack_and_one_request_and_adds_nothing_else() {
     let ack = || req("ACK", 1, "x", "b");
     let with = |at: usize, seen: Seen| {
         let mut bob = callee("x", 1);
@@ -179,8 +180,14 @@ fn a_planned_stop_adds_one_repeated_ack_and_nothing_else() {
     for stopped in [Incident::PrimaryStopped, Incident::PrimaryStoppedAtOnce] {
         assert_eq!(differs(&with(2, ack()), stopped), Vec::<String>::new());
         assert_eq!(differs(&with(3, ack()), stopped).len(), 1, "after the BYE");
-        assert_eq!(differs(&with(1, req("INVITE", 1, "x", "")), stopped).len(), 1);
-        assert_eq!(differs(&with(3, req("BYE", 2, "x", "b")), stopped).len(), 1);
+        assert_eq!(differs(&with(1, req("INVITE", 1, "x", "")), stopped), Vec::<String>::new());
+        assert_eq!(differs(&with(3, req("BYE", 2, "x", "b")), stopped), Vec::<String>::new());
+        let mut twice = callee("x", 1);
+        twice.insert(2, ack());
+        twice.insert(1, req("INVITE", 1, "x", ""));
+        assert_eq!(differs(&with_bob(twice.clone()), stopped), Vec::<String>::new());
+        twice.push(req("BYE", 2, "x", "b"));
+        assert_eq!(differs(&with_bob(twice), stopped).len(), 1, "two requests repeated");
         let mut trying = uncut();
         trying.parties.get_mut("alice").unwrap().insert(1, resp(100, 7, "INVITE"));
         assert_eq!(differs(&trying, stopped).len(), 1, "a second 100");

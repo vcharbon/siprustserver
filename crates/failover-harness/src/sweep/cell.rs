@@ -35,6 +35,7 @@ use super::at::At;
 use super::end_known::{self, Survival};
 use super::parties::{self, Parties, ALICE};
 use super::quiet::{self, Silence};
+use super::stopping::MetByTheExit;
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
@@ -79,8 +80,8 @@ pub struct CellReport {
     pub silences: Vec<Silence>,
     /// When its last message was over, in ms from its placement.
     pub over_ms: u64,
-    /// A message was on its way to the primary as its drain ended.
-    pub met_the_exit: bool,
+    /// What the exit of a primary that stops on purpose met.
+    pub met_by_the_exit: MetByTheExit,
     /// How long no message of the call had been on any hop when the incident
     /// struck.
     pub silent_for: Duration,
@@ -130,10 +131,15 @@ impl CellReport {
     }
 }
 
-/// Whether a message was on its way to the primary at `primary` as its drain ended.
-fn met_the_exit(cluster: &Cluster, primary: SocketAddr, aftermath: &Aftermath) -> bool {
-    let entries = || cluster.fh.sip_entries();
-    aftermath.drained_ms().is_some_and(|at| quiet::is_on_its_way_to(primary, &entries(), at))
+/// What the exit of the primary at `primary` met.
+fn met_by_the_exit(cluster: &Cluster, primary: SocketAddr, aftermath: &Aftermath) -> MetByTheExit {
+    let Some(asked_ms) = aftermath.asked_ms() else { return MetByTheExit::default() };
+    MetByTheExit {
+        asked: true,
+        crossed: quiet::is_read_about(primary, &cluster.fh.sip_entries(), asked_ms),
+        kept: cluster.proxy.link_counters().to_the_other > 0,
+        held_for: aftermath.held_for(),
+    }
 }
 
 /// Notes in `cell` what the uncut `call`, placed at `placed_ms`, gives to cut: its silences,
@@ -299,7 +305,7 @@ pub async fn run_cell(
     if report {
         cell.entries = cluster.fh.sip_entries();
     }
-    cell.met_the_exit = met_the_exit(&cluster, primary_addr, &aftermath);
+    cell.met_by_the_exit = met_by_the_exit(&cluster, primary_addr, &aftermath);
     for pass in turn_points.all_bound_passes() {
         cell.passed_on(pass.node);
     }

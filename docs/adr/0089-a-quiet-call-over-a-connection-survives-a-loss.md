@@ -78,6 +78,11 @@ A cell measures its silence from its own recorded messages; its plan is never be
 quiet counts for nothing, and a shape with no silence fails its test. The count of quiet Guaranteed
 cells is held exactly by `quiet-sweep.ratchet`, apart from the turn-point sweep's.
 
+A worker's planned exit loses no message, so every stream call is held to its uncut run, quiet or
+not, and is also cut so that the exit comes at each millisecond of each exchange. The backup may repeat the
+ACK it holds and the one request the worker had just sent, and shift a keepalive. This is a
+limitation, not the rule: the judge admits no more, and stops admitting it once the backup sends neither.
+
 A stream call that was not quiet is still held to R3 and R4, and to the protocol: a worker that
 outlives the loss answers each request it took. The one gap it
 may leave in a dialog's CSeqs is that of a request the capture shows lost on a link.
@@ -97,6 +102,10 @@ may leave in a dialog's CSeqs is that of a request the capture shows lost on a l
 - **The backup asks before it serves.** A message that comes on a link for another worker's call is
   held while that worker's death is asked of the replication, however lately it was heard. Alive, the
   worker keeps the call and the request is refused.
+- **A worker that exits asks each proxy for no more**, by an OPTIONS on the link (RFC 3261 §11). The proxy
+  answers 200, writes what it was given before and closes its half. The worker reads to that end,
+  serves it all, and only then checks again that its backups hold its calls. What the proxy is given
+  meanwhile waits for up to `left_within`, and goes to the other worker once this one is gone.
 - **A refusal taken over leaves at the takeover.** No copy of the INVITE comes to draw it.
 
 Workers exchange the call's context alone: no message goes from one to the other.

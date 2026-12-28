@@ -270,12 +270,13 @@ the proxy nodes reach the SIP port of a worker on TCP.
 | `connect_within`, `reopened_after` | 500 ms, 100 ms | The time to open a link, and the pause before the next try. |
 | `resumed_within` | 500 ms | A link that breaks is opened again at once. Past this time, its messages go to the other worker of each call. |
 | `unacknowledged` | 500 ms | The time without an acknowledgement after which the machine of the worker is lost. The kernel sees it up to twice as late. A worker that reads nothing for this time, its queue full, is lost too. |
+| `left_within` | 20 s | The time the proxy keeps messages for a worker that stops and asked for no more. Then the link is closed, and they go to the other worker of each call. Longer than the last steps of a planned exit, below 32 s. |
 | `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
 | `max_lines` | 64 | The links a worker accepts. |
 
 A proxy on two nodes needs one address of this kind for each proxy: a connection does not move to
-the other proxy. The loss of a worker is covered ([ha.md](ha.md)). A planned exit of a worker, and a
-proxy that stops, can end calls of these peers.
+the other proxy. The loss and the planned exit of a worker are covered ([ha.md](ha.md)). A proxy that
+stops can end calls of these peers.
 
 ## What to monitor
 
@@ -292,6 +293,7 @@ proxy that stops, can end calls of these peers.
 | `sip_net_link_misread_total`, `sip_net_link_unserved_total`, `sip_net_link_turned_away_total` | Always 0. If not, the proxy and the worker do not have the same addresses, or a connection came from an address that is not a proxy. |
 | `sip_net_link_unsent_total` | Messages that no link took: none open, or full. |
 | `sip_net_link_resumed_total` | Links that broke and were opened again in time. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
+| `sip_net_link_left_total` | Links whose worker stopped on purpose and asked for no more: one for each worker of a rollout. |
 | `sip_net_link_to_the_other_total` | Messages given to the other worker of their call, because the first was out of reach. It climbs when a worker is lost, and stops when it is back. |
 | `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |

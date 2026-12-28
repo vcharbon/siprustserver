@@ -115,6 +115,9 @@ impl UdpEndpoint for Unwrapping {
     ) -> Result<(), SendError> {
         self.inner.send_on(buf, dst, recipient).await
     }
+    async fn leave(&self) -> bool {
+        self.inner.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
     }

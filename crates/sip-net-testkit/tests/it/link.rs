@@ -26,10 +26,10 @@ pub(crate) fn at(last: u8) -> SocketAddr {
 
 pub(crate) const PROXY: u8 = 1;
 pub(crate) const WORKER: u8 = 2;
-const OTHER_PROXY: u8 = 3;
+pub(crate) const OTHER_PROXY: u8 = 3;
 pub(crate) const OTHER_WORKER: u8 = 4;
 
-fn over(transport: Transport) -> Outside {
+pub(crate) fn over(transport: Transport) -> Outside {
     let port = if transport == Transport::Tls { 5061 } else { 5060 };
     Outside { transport, address: SocketAddr::from(([198, 51, 100, 1], port)) }
 }

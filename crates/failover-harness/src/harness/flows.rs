@@ -28,6 +28,13 @@ impl ReplicatedB2buaSut {
             .is_some_and(|s| s.changelog().flow_open(peer, partition))
     }
 
+    /// Whether `peer` still pulls from this node: until it does not, it reads the node alive.
+    /// Told of a process that [ends](Self::begin_exit) too.
+    pub fn feeds(&self, peer: &str) -> bool {
+        let is_open = |partition| self.store.changelog().flow_open(peer, partition);
+        is_open(Partition::Bak) || is_open(Partition::Pri)
+    }
+
     /// Whether THIS node's change log holds an entry of `call_ref` toward
     /// `peer` on `partition`. `false` while crashed.
     pub fn logs_toward(&self, peer: &str, partition: Partition, call_ref: &str) -> bool {

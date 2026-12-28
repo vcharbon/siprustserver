@@ -84,18 +84,47 @@ fn exits_in_exchanges(uncut: &Baseline) -> Vec<At> {
     exits.collect()
 }
 
-/// Panics where none of the exits `ran` made amid an exchange had a message on its way to
-/// the primary: they then test nothing.
-pub(super) fn assert_met(prefix: &str, ran: &[Ran]) {
-    let mut met: BTreeMap<usize, usize> = BTreeMap::new();
+/// What an exit on purpose met.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MetByTheExit {
+    /// The primary asked the proxy for no more.
+    pub asked: bool,
+    /// The primary read a message as it asked.
+    pub crossed: bool,
+    /// The proxy gave the backup a message it had kept for the primary.
+    pub kept: bool,
+    /// How long after it asked its process was gone: what a kept message waited at most.
+    pub held_for: Option<Duration>,
+}
+
+/// How long a message is kept at most: with nothing slow, a primary has read its links to
+/// their end, checked its backup again and left within this.
+const HELD_WITHIN: Duration = Duration::from_millis(100);
+
+/// Panics where a primary among `ran` left without asking the proxy for no more, or long
+/// after it asked, or where
+/// none of the exits made amid an exchange met a message, crossed or kept: they then test
+/// nothing.
+pub(super) fn assert_met(prefix: &str, incident: Incident, ran: &[Ran]) {
+    if !incident.is_planned() {
+        return;
+    }
+    let mut met: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
     for cell in ran {
+        let by = cell.measured.met_by_the_exit;
+        assert!(by.asked, "{}: the primary left without asking", cell.name);
+        let is_soon = by.held_for.is_some_and(|held| held <= HELD_WITHIN);
+        assert!(is_soon, "{}: the primary was gone {:?} after it asked", cell.name, by.held_for);
         if let At::Exit(at) = cell.at {
-            *met.entry(at.exchange).or_default() += usize::from(cell.measured.met_the_exit);
+            let (crossed, kept) = met.entry(at.exchange).or_default();
+            *crossed += usize::from(by.crossed);
+            *kept += usize::from(by.kept);
         }
     }
     if !met.is_empty() {
-        eprintln!("{prefix}: exits that met a message, by exchange: {met:?}");
-        assert!(met.values().any(|cells| *cells > 0), "{prefix}: no exit met a message");
+        eprintln!("{prefix}: exits with a message (crossed, kept), by exchange: {met:?}");
+        let is_met = |(crossed, kept): &(usize, usize)| crossed + kept > 0;
+        assert!(met.values().any(is_met), "{prefix}: no exit met a message");
     }
 }
 
@@ -111,7 +140,9 @@ pub(super) struct Stopping {
     phase: Phase,
     bounds: DrainBounds,
     pub(super) poll_at: Instant,
-    pub(super) drained_ms: Option<u64>,
+    pub(super) asked_ms: Option<u64>,
+    /// How long after that its process was gone.
+    pub(super) held_for: Option<Duration>,
 }
 
 impl Stopping {
@@ -124,17 +155,20 @@ impl Stopping {
             phase: Phase::Draining(drain),
             bounds,
             poll_at: Instant::now(),
-            drained_ms: None,
+            asked_ms: None,
+            held_for: None,
         })
     }
 
     /// Goes on with the exit of `primary`; whether it has left the slice.
     pub(super) async fn is_over(&mut self, cluster: &mut Cluster, primary: &str) -> bool {
         self.poll_at = Instant::now() + POLL;
+        if self.asked_ms.is_none() && cluster.proxy.link_counters().left > 0 {
+            self.asked_ms = u64::try_from(cluster.fh.clock().now_ms()).ok();
+        }
         match &mut self.phase {
             Phase::Draining(drain) => {
                 if drain.poll().is_some() {
-                    self.drained_ms = u64::try_from(cluster.fh.clock().now_ms()).ok();
                     let node = cluster.node_mut(primary);
                     self.phase = Phase::Closing(node.begin_exit(self.bounds));
                 }
@@ -143,6 +177,9 @@ impl Stopping {
             Phase::Closing(closing) if closing.is_finished() => {
                 closing.await.expect("the exit ends whole");
                 cluster.node_mut(primary).exited();
+                let now_ms = u64::try_from(cluster.fh.clock().now_ms()).ok();
+                let held_ms = now_ms.zip(self.asked_ms).map(|(now, asked)| now - asked);
+                self.held_for = held_ms.map(Duration::from_millis);
                 self.poll_at = Instant::now() + DEPARTS_AFTER;
                 self.phase = Phase::Gone;
                 false

@@ -31,6 +31,7 @@ pub mod worker;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub use class::{DispatchClass, Owed, PermitPool, QueueThreshold, Room, Row};
 pub use queue::{CallQueue, Discard, Discarded, Limits, Offer, Outcome, PastBound};
@@ -39,6 +40,9 @@ pub use worker::{DispatchBody, FailureHook, HandlerFailure, InFlight, Runnable};
 use crate::metrics::{B2buaMetrics, RemovalClass};
 use crate::poison::{locked, DISPATCH_QUEUE, DISPATCH_SLOTS};
 use worker::{Permits, Slot, Slots, WorkerCtx};
+
+/// How often [`PerCallDispatcher::served`] looks at the calls it waits for.
+const SERVED_LOOK: Duration = Duration::from_millis(1);
 
 /// The dispatcher handle over items of type `T`. Clone-cheap.
 pub struct PerCallDispatcher<T> {
@@ -237,6 +241,20 @@ impl<T> PerCallDispatcher<T> {
     pub fn is_idle(&self, call_ref: &str) -> bool {
         let slot = locked(&self.slots, DISPATCH_SLOTS).get(call_ref).cloned();
         slot.is_none_or(|slot| locked(&slot.queue, DISPATCH_QUEUE).is_empty())
+    }
+
+    /// Resolves once each call was seen with nothing queued and nothing running, one that
+    /// got its first item since excepted: what is queued now has run.
+    pub async fn served(&self) {
+        let mut busy: Vec<Arc<Slot<T>>> =
+            locked(&self.slots, DISPATCH_SLOTS).values().cloned().collect();
+        loop {
+            busy.retain(|slot| !slot.is_served());
+            if busy.is_empty() {
+                return;
+            }
+            tokio::time::sleep(SERVED_LOOK).await;
+        }
     }
 
     pub fn queue_count(&self) -> usize {

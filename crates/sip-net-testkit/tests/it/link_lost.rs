@@ -16,7 +16,7 @@ use crate::link::{
 const GIVEN_UP: Duration = Duration::from_secs(2);
 
 /// A proxy linked to the two owners of a call.
-async fn two_owners(streams: &SimulatedStreams) -> (Proxy, Worker, Worker) {
+pub(crate) async fn two_owners(streams: &SimulatedStreams) -> (Proxy, Worker, Worker) {
     let limits = LinkLimits::DEFAULT;
     streams.unacknowledged_within(limits.unacknowledged);
     let its = worker_at(streams, WORKER, limits).await;
@@ -28,12 +28,12 @@ async fn two_owners(streams: &SimulatedStreams) -> (Proxy, Worker, Worker) {
 }
 
 /// Sends `len` bytes to the worker at [`WORKER`], for the other owner once it is lost.
-async fn sends(proxy: &Proxy, len: usize) {
+pub(crate) async fn sends(proxy: &Proxy, len: usize) {
     let other = Some(at(OTHER_WORKER));
     proxy.tcp.pass_on(&asks(len), at(WORKER), Origin::Nobody, other).await.expect("sends");
 }
 
-fn lengths(endpoint: &dyn UdpEndpoint) -> Vec<usize> {
+pub(crate) fn lengths(endpoint: &dyn UdpEndpoint) -> Vec<usize> {
     let read = std::iter::from_fn(|| endpoint.try_recv());
     read.map(|packet| packet.raw.len()).collect()
 }

@@ -73,8 +73,10 @@ pub(super) struct Aftermath {
     dead_turns: Option<Vec<Turn>>,
     /// The exit of a primary that stops on purpose.
     stopping: Option<Stopping>,
-    /// When the drain of such an exit ended.
-    drained_ms: Option<u64>,
+    /// When such an exit asked the proxy for no more.
+    asked_ms: Option<u64>,
+    /// How long after that its process was gone.
+    held_for: Option<Duration>,
 }
 
 #[derive(Clone, Copy)]
@@ -117,13 +119,19 @@ impl Aftermath {
             rebooted: None,
             dead_turns: None,
             stopping: Stopping::begin(cluster, primary, incident),
-            drained_ms: None,
+            asked_ms: None,
+            held_for: None,
         }
     }
 
-    /// When the drain of a primary that stops on purpose ended, in ms.
-    pub(super) fn drained_ms(&self) -> Option<u64> {
-        self.drained_ms
+    /// When the proxy heard a primary that stops on purpose ask for no more, in ms.
+    pub(super) fn asked_ms(&self) -> Option<u64> {
+        self.asked_ms
+    }
+
+    /// How long after it asked the process of such a primary was gone.
+    pub(super) fn held_for(&self) -> Option<Duration> {
+        self.held_for
     }
 
     /// The call's turns as they stood when its primary restarted, once it
@@ -156,7 +164,8 @@ impl Aftermath {
         let primary = placement.primary.as_str();
         if let Some(stopping) = self.stopping.as_mut() {
             let is_over = stopping.is_over(cluster, primary).await;
-            self.drained_ms = stopping.drained_ms;
+            self.asked_ms = stopping.asked_ms;
+            self.held_for = stopping.held_for;
             if is_over {
                 self.stopping = None;
             }

@@ -34,6 +34,10 @@ pub struct LinkLimits {
     /// twice as late. A machine that answers but takes nothing for so long, its process
     /// having stopped reading and its buffers being full, is lost as well.
     pub unacknowledged: Duration,
+    /// How long a worker that asked for no more may take to end: past it,
+    /// what waits for it goes to the other owner of each call. Over the longest its shutdown
+    /// takes once its calls are drained, or that owner still hears it and refuses them.
+    pub left_within: Duration,
     /// The silence after which the kernel asks the far machine whether it is there, in whole
     /// seconds, so that a link nothing is sent on is lost with it too.
     pub keepalive: Duration,
@@ -57,6 +61,7 @@ impl LinkLimits {
         reopened_after: Duration::from_millis(100),
         resumed_within: Duration::from_millis(500),
         unacknowledged: Duration::from_millis(500),
+        left_within: Duration::from_secs(20),
         keepalive: Duration::from_secs(1),
         max_lines: 64,
     };
@@ -80,6 +85,7 @@ impl LinkLimits {
             ("reopened_after", self.reopened_after),
             ("resumed_within", self.resumed_within),
             ("unacknowledged", self.unacknowledged),
+            ("left_within", self.left_within),
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
@@ -106,12 +112,14 @@ impl LinkLimits {
                 self.write_within, self.unacknowledged
             ));
         }
-        if self.write_within >= TIMER_F {
-            return Err(format!(
-                "write_within of the link, {:?}, is not under {TIMER_F:?}: what it gives back \
-                 would be given up already",
-                self.write_within
-            ));
+        for (name, time) in [("write_within", self.write_within), ("left_within", self.left_within)]
+        {
+            if time >= TIMER_F {
+                return Err(format!(
+                    "{name} of the link, {time:?}, is not under {TIMER_F:?}: what it gives back \
+                     would be given up already"
+                ));
+            }
         }
         Ok(())
     }
@@ -155,6 +163,8 @@ mod tests {
             (LinkLimits { max_unwritten: GOOD.max_message - 1, ..GOOD }, "never find room"),
             (LinkLimits { keepalive: Duration::from_millis(999), ..GOOD }, "whole ones"),
             (LinkLimits { write_within: TIMER_F, ..GOOD }, "given up already"),
+            (LinkLimits { left_within: Duration::ZERO, ..GOOD }, "left_within"),
+            (LinkLimits { left_within: TIMER_F, ..GOOD }, "left_within of the link, 32s"),
             (LinkLimits { write_within: Duration::from_millis(999), ..GOOD }, "still reach"),
         ];
         for (limits, why) in refused {

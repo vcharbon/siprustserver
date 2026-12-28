@@ -110,6 +110,15 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
+    /// Asks whoever sends here on a link ([`crate::link`]) to send no more, and resolves
+    /// once all they sent is queued and all this side sent is written. It goes on sending.
+    /// Every endpoint of the link does it for all of them, and a second call asks nothing
+    /// again. `false` at once where nobody sends on a link. An endpoint that wraps another
+    /// forwards it.
+    async fn leave(&self) -> bool {
+        false
+    }
+
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
     async fn recv(&self) -> Option<UdpPacket>;
@@ -265,6 +274,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         (**self).address_of(name)
+    }
+    async fn leave(&self) -> bool {
+        (**self).leave().await
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

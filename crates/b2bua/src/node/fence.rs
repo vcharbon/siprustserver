@@ -4,12 +4,16 @@
 //! peer can pull, no CDR — and no call is drained.
 
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use tokio::task::AbortHandle;
 
 use super::B2buaCore;
 use crate::repl::ReplicationSupervisor;
 use crate::router::RouterCtx;
+
+/// How often the end of the changelog server is looked at.
+const ENDED_LOOK: Duration = Duration::from_millis(1);
 
 /// What stopping the worker's authoring reaches.
 pub(super) struct Fence {
@@ -18,6 +22,8 @@ pub(super) struct Fence {
     pub(super) tasks: Vec<AbortHandle>,
     pub(super) ctx: Weak<RouterCtx>,
     pub(super) supervisor: Option<ReplicationSupervisor>,
+    /// The changelog server, one of `tasks`.
+    pub(super) serving: Option<AbortHandle>,
 }
 
 impl Fence {
@@ -33,6 +39,19 @@ impl Fence {
         }
         if let Some(supervisor) = &self.supervisor {
             supervisor.shutdown();
+        }
+    }
+
+    /// Ends the replication alone, both ways: a peer reads this worker gone while its SIP
+    /// endpoint is still open.
+    pub(super) async fn end_replication(&self) {
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.shutdown();
+        }
+        let Some(serving) = &self.serving else { return };
+        serving.abort();
+        while !serving.is_finished() {
+            tokio::time::sleep(ENDED_LOOK).await;
         }
     }
 

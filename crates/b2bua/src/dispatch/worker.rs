@@ -243,11 +243,27 @@ async fn take(pool: &Arc<Semaphore>, waits: impl FnOnce()) -> OwnedSemaphorePerm
 pub(super) struct Slot<T> {
     pub(super) queue: Mutex<CallQueue<T>>,
     wake: Notify,
+    /// Whether an item taken off the queue is not over. Written under the queue's lock.
+    is_turning: AtomicBool,
 }
 
 impl<T> Slot<T> {
     pub(super) fn new(queue: CallQueue<T>) -> Self {
-        Self { queue: Mutex::new(queue), wake: Notify::new() }
+        Self { queue: Mutex::new(queue), wake: Notify::new(), is_turning: AtomicBool::new(false) }
+    }
+
+    /// The next entry, the item taken before being over.
+    fn next(&self, metrics: &B2buaMetrics) -> Option<Popped<T>> {
+        let mut queue = locked(&self.queue, DISPATCH_QUEUE);
+        let next = queue.pop(metrics);
+        self.is_turning.store(matches!(next, Some(Popped::Item(..))), Ordering::Relaxed);
+        next
+    }
+
+    /// Whether nothing waits on the queue and no item of it is running.
+    pub(super) fn is_served(&self) -> bool {
+        let queue = locked(&self.queue, DISPATCH_QUEUE);
+        queue.is_empty() && !self.is_turning.load(Ordering::Relaxed)
     }
 
     /// Wake the worker for an entry just queued. A wake with no worker
@@ -275,8 +291,7 @@ pub(super) async fn run<T: Runnable>(call_ref: String, slot: Arc<Slot<T>>, ctx: 
     // further item of the call runs here (ADR-0057 §6).
     let mut fenced = false;
     loop {
-        let next = locked(&slot.queue, DISPATCH_QUEUE).pop(&ctx.metrics);
-        match next {
+        match slot.next(&ctx.metrics) {
             None => slot.wake.notified().await,
             Some(Popped::Release(class)) => {
                 // What waits behind the release opens the call's next queue;

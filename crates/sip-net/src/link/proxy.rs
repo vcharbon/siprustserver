@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::sync::watch;
@@ -16,6 +17,7 @@ use tokio::time::{sleep, timeout, Instant};
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
+use super::leaving;
 use super::limits::LinkLimits;
 use super::line::Line;
 use super::outbox::Given;
@@ -129,9 +131,13 @@ impl Shared {
             let opened = Instant::now();
             let take = |message: Bytes| self.take(&line, message);
             let counted = |stream: &_| CountedStream::unacknowledged(AsRef::as_ref(stream));
-            let ended = line.carry((stream, counted), limits, take, take_back).await;
+            let ended = line.carry((stream, counted), limits, take, (take_back, || ())).await;
             if ended.reason == CloseReason::Framing {
                 bump(&self.end.tally.misread);
+            }
+            if line.outbox.is_held() {
+                tracing::info!(%worker, reason = ended.reason.label(), "a worker that left closed its link");
+                return;
             }
             tracing::warn!(%worker, reason = ended.reason.label(), "the link to a worker broke");
             if !ended.may_resume || opened.elapsed() < limits.resumed_within {
@@ -161,6 +167,9 @@ impl Shared {
 
     async fn take(&self, line: &Line, message: Bytes) {
         let Some((to, message)) = self.end.read::<GoesTo>(&message) else { return };
+        if to.leaving {
+            return self.let_leave(line, (to.outside, &message));
+        }
         let packet = UdpPacket::unparsed(message, line.far, 0);
         let packet = UdpPacket { meant_for: to.peer.map(Box::new), ..packet };
         if self.end.inlet(to.outside).is_none() {
@@ -170,6 +179,20 @@ impl Shared {
             return self.end.deliver(line, any.outside, told).await;
         }
         self.end.deliver(line, to.outside, packet).await;
+    }
+}
+
+impl Shared {
+    /// `line`'s worker asked for no more, by `asked`, which states `outside`.
+    fn let_leave(&self, line: &Line, (outside, asked): (Outside, &[u8])) {
+        if line.outbox.is_held() {
+            return;
+        }
+        bump(&self.end.tally.left);
+        if let Some(answer) = leaving::answers(outside, asked) {
+            line.outbox.say(answer);
+        }
+        line.outbox.hold();
     }
 }
 
@@ -233,6 +256,7 @@ async fn keep_open(shared: Arc<Shared>, worker: SocketAddr) {
     }
 }
 
+#[async_trait]
 impl Way for Own {
     fn local(&self) -> SocketAddr {
         self.shared.local
@@ -258,7 +282,7 @@ impl Way for Own {
             Origin::Unreached => (None, true),
             Origin::Nobody => (None, false),
         };
-        let facts = CameOn { outside, peer, unreached };
+        let facts = CameOn { outside, peer, unreached, leaving: false };
         let its_own = || Some((self.shared.line_to(dst)?, other));
         let of_the_other = || Some((self.shared.line_to(other?)?, None));
         let end = &self.shared.end;

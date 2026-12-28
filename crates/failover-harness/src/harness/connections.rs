@@ -10,7 +10,7 @@ use b2bua_harness::ExternalProxyFace;
 use scenario_harness::Harness;
 use sip_message::Transport;
 use sip_net::link::{
-    LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
+    LinkCounters, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
 };
 use sip_net::stream::ByteStreams;
 use sip_net::{UaRole, UdpEndpoint};
@@ -233,6 +233,11 @@ impl ProxySut {
     /// Whether the link of the worker at `address` is open.
     pub fn is_linked_to(&self, address: SocketAddr) -> bool {
         self.connections.as_ref().is_some_and(|held| held.links.serves(address))
+    }
+
+    /// What the proxy's ends of its links counted; nothing where it holds none.
+    pub fn link_counters(&self) -> LinkCounters {
+        self.connections.as_ref().map(|held| held.links.counters()).unwrap_or_default()
     }
 
     /// The metrics of the core of each outside address, in their order.

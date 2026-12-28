@@ -51,9 +51,15 @@ const TO_THE_OTHER: Family = Family::counter(
     "Messages of a peer for a worker out of reach, given to the other worker that holds their call.",
 );
 
+const LEFT: Family = Family::counter(
+    "sip_net_link_left_total",
+    Labels::None,
+    "Links whose worker, about to stop, asked its proxy for no more. On a proxy, one per planned stop of a worker.",
+);
+
 /// The families of the links, in exposition order.
 pub const FAMILIES: &[Family] =
-    &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT, RESUMED, TO_THE_OTHER];
+    &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT, RESUMED, TO_THE_OTHER, LEFT];
 
 /// The exposition of [`FAMILIES`], all zero where this side holds no link.
 pub fn prometheus_text(counted: LinkCounters) -> String {
@@ -69,5 +75,6 @@ pub fn prometheus_text(counted: LinkCounters) -> String {
     UNSENT.render_value(&mut text, unsent);
     RESUMED.render_value(&mut text, counted.resumed);
     TO_THE_OTHER.render_value(&mut text, counted.to_the_other);
+    LEFT.render_value(&mut text, counted.left);
     text
 }

@@ -277,6 +277,15 @@ impl TransactionMetrics {
         Self { inner, events_tx, ages, inbound, refusals }
     }
 
+    pub(crate) fn ages(&self) -> &EventAges {
+        &self.ages
+    }
+
+    /// The endpoints of the homes, while the owner holds them.
+    pub(crate) fn endpoints(&self) -> impl Iterator<Item = Arc<dyn UdpEndpoint>> + '_ {
+        self.inbound.iter().filter_map(Weak::upgrade)
+    }
+
     /// Current number of active transactions (gauge).
     pub fn active_transactions(&self) -> usize {
         self.inner.active_transactions.load(Ordering::Relaxed)

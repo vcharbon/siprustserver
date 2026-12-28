@@ -31,6 +31,8 @@ pub(super) struct Given {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Turn {
     Pong,
+    /// A message of the link itself, kept for nobody.
+    OfTheLink(Bytes),
     Message(Bytes),
 }
 
@@ -38,7 +40,7 @@ impl Turn {
     pub fn bytes(&self) -> &[u8] {
         match self {
             Self::Pong => PONG,
-            Self::Message(message) => message,
+            Self::OfTheLink(message) | Self::Message(message) => message,
         }
     }
 }
@@ -64,6 +66,10 @@ struct Waiting {
     written: u64,
     /// Whether a keepalive waits for its answer: one answers them all.
     pong: bool,
+    of_the_link: Option<Bytes>,
+    /// Once the far end asked for no more, how many of `messages`, the oldest, are still
+    /// written to it.
+    still_written: Option<usize>,
     is_ending: bool,
 }
 
@@ -82,6 +88,8 @@ pub(super) struct Outbox {
     acknowledged: Arc<AtomicU64>,
     /// Woken for the writer, the one task that takes messages.
     changed: Notify,
+    /// Woken as no message waits any more.
+    emptied: Notify,
     max_bytes: usize,
 }
 
@@ -91,6 +99,7 @@ impl Outbox {
             waiting: Mutex::default(),
             acknowledged: Arc::default(),
             changed: Notify::new(),
+            emptied: Notify::new(),
             max_bytes,
         }
     }
@@ -122,6 +131,39 @@ impl Outbox {
         self.changed.notify_one();
     }
 
+    /// Writes `message`, one of the link itself, ahead of the messages that wait and
+    /// whatever their room.
+    pub fn say(&self, message: Bytes) {
+        poison::link(&self.waiting).of_the_link = Some(message);
+        self.changed.notify_one();
+    }
+
+    /// The far end asked for no more: what waits now is written, and what is given from
+    /// here on waits for [`take_all`](Self::take_all).
+    pub fn hold(&self) {
+        let mut waiting = poison::link(&self.waiting);
+        let before = waiting.messages.len();
+        waiting.still_written.get_or_insert(before);
+        drop(waiting);
+        self.changed.notify_one();
+    }
+
+    pub fn is_held(&self) -> bool {
+        poison::link(&self.waiting).still_written.is_some()
+    }
+
+    /// Resolves once no message waits to be written.
+    pub async fn is_written(&self) {
+        loop {
+            let mut emptied = std::pin::pin!(self.emptied.notified());
+            emptied.as_mut().enable();
+            if poison::link(&self.waiting).messages.is_empty() {
+                return;
+            }
+            emptied.await;
+        }
+    }
+
     /// Take no more, and end once everything that waits is written.
     pub fn finish(&self) {
         poison::link(&self.waiting).is_ending = true;
@@ -133,13 +175,20 @@ impl Outbox {
     }
 
     /// What to write next, which waits on until it is [`written`](Self::written); `None`
-    /// once the link is ending and nothing waits.
+    /// once the link is ending and nothing waits, or it is held and what came before is
+    /// written.
     pub async fn next(&self) -> Option<Turn> {
         loop {
             {
                 let mut waiting = poison::link(&self.waiting);
                 if std::mem::take(&mut waiting.pong) {
                     return Some(Turn::Pong);
+                }
+                if let Some(message) = waiting.of_the_link.take() {
+                    return Some(Turn::OfTheLink(message));
+                }
+                if waiting.still_written == Some(0) {
+                    return None;
                 }
                 if let Some(given) = waiting.messages.front() {
                     return Some(Turn::Message(given.message.clone()));
@@ -162,9 +211,13 @@ impl Outbox {
         if matches!(turn, Turn::Message(_)) {
             waiting.bytes = waiting.bytes.saturating_sub(len);
             let given = waiting.messages.pop_front();
+            waiting.still_written = waiting.still_written.map(|still| still.saturating_sub(1));
             waiting.kept.extend(given.map(|given| (end, given)));
         }
         waiting.forget(acknowledged);
+        if waiting.messages.is_empty() {
+            self.emptied.notify_waiters();
+        }
     }
 
     /// The far machine still acknowledges, however slowly it reads: it will have all that is
@@ -194,6 +247,7 @@ impl Outbox {
         self.rewind();
         let mut waiting = poison::link(&self.waiting);
         waiting.bytes = 0;
+        self.emptied.notify_waiters();
         std::mem::take(&mut waiting.messages).into()
     }
 }

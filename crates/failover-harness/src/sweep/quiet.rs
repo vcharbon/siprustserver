@@ -102,10 +102,12 @@ pub(super) fn silent_for(entries: &[RecordedSipEntry], now_ms: u64) -> Duration 
     Duration::from_millis(now_ms.saturating_sub(over_ms(entries)))
 }
 
-/// Whether a message of `entries` was on its way to `node` at `at_ms`.
-pub(super) fn is_on_its_way_to(node: SocketAddr, entries: &[RecordedSipEntry], at_ms: u64) -> bool {
-    let held = |e: &RecordedSipEntry| e.sent_ms..=e.received_ms.unwrap_or(u64::MAX);
-    entries.iter().any(|e| e.to == node && held(e).contains(&at_ms))
+/// Whether `node` read one of `entries` as it asked for no more, which was seen at
+/// `asked_ms`: one hop, and one look, after it did.
+pub(super) fn is_read_about(node: SocketAddr, entries: &[RecordedSipEntry], asked_ms: u64) -> bool {
+    let about = asked_ms.saturating_sub(2)..=asked_ms;
+    let is_read = |e: &RecordedSipEntry| e.received_ms.is_some_and(|at| about.contains(&at));
+    entries.iter().any(|e| e.to == node && is_read(e))
 }
 
 /// When the last of `entries` was over.
@@ -374,7 +376,7 @@ pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet
     let prefix = prefix(shape, incident);
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
-    stopping::assert_met(&prefix, &ran);
+    stopping::assert_met(&prefix, incident, &ran);
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
 }
 

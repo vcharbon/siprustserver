@@ -320,7 +320,7 @@ impl Cluster {
             .unwrap_or_else(|| panic!("no worker {ordinal}"))
     }
 
-    pub(crate) fn node_mut(&mut self, ordinal: &str) -> &mut ReplicatedB2buaSut {
+    pub fn node_mut(&mut self, ordinal: &str) -> &mut ReplicatedB2buaSut {
         self.workers
             .iter_mut()
             .find(|w| w.ordinal() == ordinal)

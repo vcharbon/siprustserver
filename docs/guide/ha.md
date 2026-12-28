@@ -138,8 +138,8 @@ the whole call under it.
 - A busier call has no promise on how it goes on or ends, but R3 and R4 hold.
 
 This holds when one worker is lost, or when its link to the proxy is reset. It does not hold when that
-link goes silent with the two ends alive: what the worker sent on it in the last second is lost. A planned exit of a worker and the loss
-of a proxy are not covered yet: they can end these calls.
+link goes silent with the two ends alive: what the worker sent on it in the last second is lost. The loss
+of a proxy is not covered yet: it can end these calls. A planned exit is [R5](#r5-a-planned-exit-and-the-loss-of-a-backup).
 
 ### R2. When protection fails, a call is never worse off than without HA
 
@@ -184,6 +184,13 @@ the calls they shared.
 
 A planned exit (drain, rollout, scale-down) and the loss of a call's backup change nothing for a
 call that a backup holds.
+
+Over TCP or TLS this holds with no silence before the exit: the worker asks each proxy for no more, and
+the proxy keeps the next messages for the backup. They wait a few tenths of a second, and several
+seconds when the limiter or the CDR broker is slow, 20 s at most.
+
+Temporary limitation, over TCP or TLS: the backup can send once more the ACK of the call and the
+last request of the worker, and a keepalive can come early or late.
 
 ### R6. A new call fails fast
 
@@ -556,7 +563,7 @@ cells, which must not fall.
 | R2 | In the Degraded and Off tiers, every deviation must be a row of the window table, and each row names a cell that must trigger it. An incident that loses no worker (a replication cut, proxies that disagree) is compared with the uncut run in every tier. |
 | R3 | A teardown ends every failover run, each sweep cell and each hand-written test: once the calls are over, the limiter holds no set and none was freed by its lease where a surviving copy knew the call ended; past the copy lifetime no worker holds a call, copy, transaction or timer. |
 | R4 | `bystander_of_a_lost_worker.rs`: among three workers, a call whose owners both survive sees what it sees with no loss, an INFO in flight across the loss included. |
-| R5 | The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are compared with the uncut run in every tier. |
+| R5 | The `primary_stopped` cells of the TCP and TLS quiet sweeps compare each exit with the uncut run. The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are compared with the uncut run in every tier. |
 | R6 | A cell whose caller heard no response at a kill and was not served must get a bare 5xx, or a timeout no longer than the detection window. One the pool then served is compared with the uncut run. |
 
 A cell that departs from its rule is listed in the ratchet with its cause until its correction

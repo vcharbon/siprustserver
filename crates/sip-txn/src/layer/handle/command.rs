@@ -105,6 +105,11 @@ pub(in crate::layer) enum Command {
         key: ServerTxnKey,
         reply: oneshot::Sender<bool>,
     },
+    /// Reply, every packet taken before being handled, with how many events entered the
+    /// queue so far; `None` while some wait for room in it.
+    EventsEntered {
+        reply: oneshot::Sender<Option<u64>>,
+    },
     /// Attribute the server transaction `key`, opened attributed to no call,
     /// to `call_ref`. Nothing replies: the commands sent after it are taken
     /// after it.

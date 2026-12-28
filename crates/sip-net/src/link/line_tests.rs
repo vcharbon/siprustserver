@@ -57,7 +57,7 @@ async fn a_write_that_fails_ends_no_read_before_its_last_message() {
             taken += 1;
             std::future::ready(())
         },
-        || line.outbox.finish(),
+        (|| line.outbox.finish(), || ()),
     );
     assert_eq!((ended.await.reason, taken), (CloseReason::Broken, 3));
     assert!(!line.outbox.is_ending(), "the far machine answers: the line may be resumed");
@@ -79,7 +79,7 @@ async fn a_slow_reader_still_gets_what_was_written() {
         (near, |_| Some(7)),
         &limits,
         |_| std::future::ready(()),
-        || elsewhere.lock().unwrap().extend(line.outbox.take_all()),
+        (|| elsewhere.lock().unwrap().extend(line.outbox.take_all()), || ()),
     );
     assert_eq!(ended.await.reason, CloseReason::NotReading);
     let elsewhere: Vec<_> =

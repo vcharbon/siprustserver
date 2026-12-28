@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use sip_clock::Clock;
 use sip_message::Bytes;
+use tokio::sync::Notify;
 
 use super::facts::{Outside, Stated};
 use super::limits::LinkLimits;
@@ -39,6 +40,8 @@ pub struct LinkCounters {
     pub resumed: u64,
     /// Messages for a worker given to the other owner of their call, its own being lost.
     pub to_the_other: u64,
+    /// Links whose worker asked for no more.
+    pub left: u64,
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +54,7 @@ pub(super) struct Tally {
     pub unsent: AtomicU64,
     pub resumed: AtomicU64,
     pub to_the_other: AtomicU64,
+    pub left: AtomicU64,
 }
 
 pub(super) fn bump(counter: &AtomicU64) {
@@ -93,6 +97,8 @@ pub(super) struct End {
     pub tally: Tally,
     inlets: Vec<Arc<Inlet>>,
     lines: Mutex<Vec<Arc<Line>>>,
+    /// Told as a line is held or let go, and as one has all it was to have.
+    settled: Notify,
 }
 
 impl End {
@@ -112,6 +118,7 @@ impl End {
             tally: Tally::default(),
             inlets: outsides.iter().map(inlet).collect(),
             lines: Mutex::default(),
+            settled: Notify::new(),
         }
     }
 
@@ -156,6 +163,7 @@ impl End {
         }
         lines.push(line.clone());
         bump(&self.tally.opened);
+        self.settled.notify_waiters();
         true
     }
 
@@ -171,8 +179,36 @@ impl End {
         lines.iter().rev().filter(|line| line.far.ip() == ip).cloned().collect()
     }
 
+    /// Told that a line has all it was to have.
+    pub fn tell_settled(&self) {
+        self.settled.notify_waiters();
+    }
+
     pub fn let_go(&self, line: &Line) {
         poison::link(&self.lines).retain(|held| held.serial != line.serial);
+        self.settled.notify_waiters();
+    }
+
+    /// Asks the far end of each line, by the message `asking` makes for it, for no more, and
+    /// waits until each line has all that was sent on it, and what it was given is written.
+    pub async fn ask_for_no_more(&self, asking: impl Fn(&Line) -> Option<Bytes>) {
+        loop {
+            let mut settled = std::pin::pin!(self.settled.notified());
+            settled.as_mut().enable();
+            let lines = poison::link(&self.lines).clone();
+            for line in &lines {
+                if let Some(message) = asking(line) {
+                    line.ask_for_no_more(message);
+                }
+            }
+            if lines.iter().all(|line| line.has_all()) {
+                for line in &lines {
+                    line.outbox.is_written().await;
+                }
+                return;
+            }
+            settled.await;
+        }
     }
 
     /// `line` takes no more, and each message on it that the other end may not have goes on
@@ -252,6 +288,7 @@ impl End {
             unsent: read(&self.tally.unsent),
             resumed: read(&self.tally.resumed),
             to_the_other: read(&self.tally.to_the_other),
+            left: read(&self.tally.left),
         }
     }
 

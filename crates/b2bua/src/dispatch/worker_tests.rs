@@ -544,3 +544,21 @@ async fn after_a_fenced_body_ends_its_call_runs_no_further_item() {
     drained(&d).await;
     assert_eq!(*order.lock().unwrap(), vec!["other"], "the item behind the fenced body never ran");
 }
+
+/// What is queued or runs is waited for, a call that does nothing or comes later is not.
+#[tokio::test(start_paused = true)]
+async fn served_waits_for_what_is_queued_now_and_for_nothing_later() {
+    let d = Dispatcher::new(8, 8, 1024, B2buaMetrics::new());
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let gate = park(&d, "busy").await;
+    let _ = d.offer("busy", record(&order, "queued"), DispatchClass::OtherRequest);
+    let _ = d.offer("idle", record(&order, "ran"), DispatchClass::OtherRequest);
+    settle().await;
+    let mut served = std::pin::pin!(d.served());
+    let within = std::time::Duration::from_secs(1);
+    assert!(tokio::time::timeout(within, served.as_mut()).await.is_err(), "a body runs");
+    let _later = park(&d, "later").await;
+    gate.notify_one();
+    assert!(tokio::time::timeout(within, served).await.is_ok(), "all that was queued ran");
+    assert_eq!(*order.lock().unwrap(), ["ran", "queued"]);
+}

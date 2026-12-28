@@ -26,6 +26,7 @@ pub(super) enum Whose<'a> {
 }
 
 /// How an end sends.
+#[async_trait]
 pub(super) trait Way: Send + Sync {
     fn local(&self) -> SocketAddr;
 
@@ -38,6 +39,11 @@ pub(super) trait Way: Send + Sync {
         dst: SocketAddr,
         whose: Whose<'_>,
     ) -> Result<(), SendError>;
+
+    /// [`UdpEndpoint::leave`]. A proxy asks nothing: its links end with it.
+    async fn leave(&self) -> bool {
+        false
+    }
 
     /// The node a message for `recipient` leaves for.
     fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr>;
@@ -85,6 +91,10 @@ impl UdpEndpoint for LinkEndpoint {
 
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.way.reached(self.inlet.outside, recipient).unwrap_or(dst)
+    }
+
+    async fn leave(&self) -> bool {
+        self.way.leave().await
     }
 
     async fn recv(&self) -> Option<UdpPacket> {

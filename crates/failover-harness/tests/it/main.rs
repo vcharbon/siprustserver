@@ -274,3 +274,4 @@ mod whole_process_freeze;
 mod withdrawn_endpoint_replacement;
 mod withdrawn_primary_answers_in_its_window;
 mod withdrawn_worker_latches_draining;
+mod worker_stopped_over_connections;

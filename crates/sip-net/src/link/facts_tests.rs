@@ -17,7 +17,12 @@ fn came_from(certificate: Option<PeerCertificate>) -> CameOn {
         ends: Ends { local: at("198.51.100.1:5061"), peer: at("[2001:db8::7]:40312") },
         version: TlsVersion::V1_3,
     };
-    CameOn { outside: outside(Transport::Tls), peer: Some(Arc::new(peer)), unreached: false }
+    CameOn {
+        outside: outside(Transport::Tls),
+        peer: Some(Arc::new(peer)),
+        unreached: false,
+        leaving: false,
+    }
 }
 
 fn certificate(names: &[&str]) -> PeerCertificate {
@@ -39,9 +44,19 @@ fn there_and_back<S: Stated + PartialEq + std::fmt::Debug>(stated: S) {
 #[test]
 fn what_one_end_states_the_other_reads() {
     for unreached in [false, true] {
-        there_and_back(CameOn { outside: outside(Transport::Tcp), peer: None, unreached });
+        there_and_back(CameOn {
+            outside: outside(Transport::Tcp),
+            peer: None,
+            unreached,
+            leaving: false,
+        });
     }
-    there_and_back(CameOn { outside: outside(Transport::Tls), peer: None, unreached: true });
+    there_and_back(CameOn {
+        outside: outside(Transport::Tls),
+        peer: None,
+        unreached: true,
+        leaving: false,
+    });
     there_and_back(came_from(None));
     there_and_back(came_from(Some(certificate(&["a.example", "*.b.example"]))));
     there_and_back(came_from(Some(certificate(&[
@@ -50,10 +65,14 @@ fn what_one_end_states_the_other_reads() {
         "a;peer=victim.example",
         "é%3b",
     ]))));
-    there_and_back(GoesTo { outside: outside(Transport::Tcp), peer: None });
+    there_and_back(GoesTo { outside: outside(Transport::Tcp), peer: None, leaving: false });
     for last_at in [None, Some(at("203.0.113.9:5061"))] {
         let peer = PeerAt { name: PeerName::new("one.example").expect("a name"), last_at };
-        there_and_back(GoesTo { outside: outside(Transport::Tls), peer: Some(peer) });
+        there_and_back(GoesTo {
+            outside: outside(Transport::Tls),
+            peer: Some(peer),
+            leaving: false,
+        });
     }
 }
 
@@ -61,8 +80,9 @@ fn what_one_end_states_the_other_reads() {
 fn a_peer_is_named_over_tls_and_there_alone() {
     let named = came_from(None);
     let unsound = [
-        CameOn { outside: outside(Transport::Tls), peer: None, unreached: false },
+        CameOn { outside: outside(Transport::Tls), peer: None, unreached: false, leaving: false },
         CameOn { unreached: true, ..named.clone() },
+        CameOn { leaving: true, ..named.clone() },
         CameOn { outside: outside(Transport::Tcp), ..named },
     ];
     for stated in unsound {
@@ -89,6 +109,8 @@ fn a_value_that_says_less_or_twice_is_refused_and_one_of_another_name_is_not_rea
         format!("{whole};peer=victim.example"),
         format!("{whole};unreached=yes"),
         "tcp/198.51.100.1:5060;unreached=no".into(),
+        "tcp/198.51.100.1:5060;leaving=no".into(),
+        format!("{whole};leaving=yes"),
         format!("{whole};sha256=a7"),
         format!("{whole};sha256={};serial=0;issuer=30", "a7".repeat(32)),
         format!("{whole};sha256={};serial=0g;issuer=30", "a7".repeat(32)),

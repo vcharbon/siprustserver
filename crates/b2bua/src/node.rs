@@ -36,6 +36,7 @@ pub mod holdings;
 mod homes_refused;
 pub use homes_refused::HomesRefused;
 mod introspection;
+mod leave;
 #[cfg(test)]
 mod loops_tests;
 mod readiness;
@@ -369,7 +370,7 @@ impl B2buaCore {
             tasks: &mut tasks,
             vital: &mut vital,
         };
-        let repl_wiring::Wired { state, readiness, supervisor, thaw, fail_back } =
+        let repl_wiring::Wired { state, readiness, supervisor, thaw, fail_back, serving } =
             repl_wiring::wire(replication, state, shared);
         readiness.gate_options_on_queue(config.event_queue_gate, txn.metrics().clone(), switch);
         // One `Option` holds both halves of the fail-back channel: the router's
@@ -514,6 +515,7 @@ impl B2buaCore {
             tasks: tasks.iter().map(|t| t.abort_handle()).collect(),
             ctx: Arc::downgrade(&ctx),
             supervisor: supervisor.clone(),
+            serving,
         });
         tasks.push(spawn_keeping_node(fence.clone().on_superseded()));
 
