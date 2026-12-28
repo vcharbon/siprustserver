@@ -190,7 +190,14 @@ fn second_destination_from_env() -> Result<Option<SecondDestination>, String> {
     let failover_on = statuses.split(',').map(status).collect::<Result<_, _>>()?;
     let rings = env_or("B2BUA_NO_ANSWER_MS", "20000");
     let no_answer_ms = rings.parse().map_err(|e| format!("B2BUA_NO_ANSWER_MS {rings:?}: {e}"))?;
-    Ok(Some(SecondDestination { host, port, failover_on, no_answer_ms: Some(no_answer_ms) }))
+    Ok(Some(SecondDestination {
+        host,
+        port,
+        failover_on,
+        no_answer_ms: Some(no_answer_ms),
+        second_no_answer_ms: None,
+        features: None,
+    }))
 }
 
 fn main() -> std::process::ExitCode {

@@ -26,13 +26,15 @@
 //! requests, the request after the answer, the answering fork, reliable
 //! provisionals, the ending, the talk time) into cells, refuses the
 //! RFC-illegal ones, and turns each into a [`ShapePlan`]. [`failover`] does the
-//! same for a call whose first destination fails and whose second one is tried.
+//! same for a call whose first destination fails and whose second one is tried, and
+//! [`setup`] for what one or two destinations ring with before the call's final.
 
 pub mod binder;
 pub mod failover;
 pub mod generator;
 mod held;
 pub mod plan;
+pub mod setup;
 pub mod shapes;
 pub mod timers;
 

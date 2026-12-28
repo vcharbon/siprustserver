@@ -138,6 +138,8 @@ impl Drawn {
                 port: THIRD_PORT,
                 failover_on: FAILOVER_ON.to_vec(),
                 no_answer_ms: Some(NO_ANSWER_MS),
+                second_no_answer_ms: None,
+                features: None,
             };
             let engine =
                 ScriptedDecisionEngine::route_all_with_second("127.0.0.1", bob_port, second, None);

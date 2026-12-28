@@ -497,6 +497,8 @@ async fn a_call_goes_to_the_second_destination_once_the_first_fails() {
         port: 5090,
         failover_on: vec![503],
         no_answer_ms: Some(20_000),
+        second_no_answer_ms: None,
+        features: None,
     };
     let eng = ScriptedDecisionEngine::route_all_with_second("127.0.0.1", 5070, second, None);
     let NewCallResponse::Route(first) = eng.new_call(req("bob")).await.unwrap() else {
