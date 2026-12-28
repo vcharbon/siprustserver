@@ -34,6 +34,8 @@ pub const OUTSIDE: &str = "127.0.0.1:5081";
 pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
 /// Where the links of the second of two proxies leave from; those of the first, [`PROXY`].
 pub const OTHER_INSIDE: &str = "127.0.0.1:5083";
+/// Where they do in a cluster behind two proxies that both serve every outside address.
+pub const CROSSED_INSIDE: &str = "127.0.0.2:5080";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
@@ -50,6 +52,8 @@ enum Behind<'a> {
     ProxyWithConnections(Transport, &'a [&'a str]),
     /// Two such instances, the first at [`OUTSIDE`] and the second at [`OTHER_OUTSIDE`].
     TwoProxiesWithConnections(Transport, &'a [&'a str]),
+    /// Two that both listen at both addresses, each address led to one of them.
+    CrossedProxies(Transport, &'a [&'a str]),
 }
 
 fn addr(s: &str) -> SocketAddr {
@@ -217,6 +221,18 @@ impl Cluster {
         Self::start_with(name, recipe, level, behind).await
     }
 
+    /// [`start_over_at`](Self::start_over_at) behind two proxies that both listen at both
+    /// outside addresses: [`OUTSIDE`] is led to the first, [`OTHER_OUTSIDE`] to the second.
+    pub async fn start_over_crossed_proxies(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+        level: SyncLevel,
+    ) -> Cluster {
+        Self::start_with(name, recipe, level, Behind::CrossedProxies(transport, parties)).await
+    }
+
     async fn start_with(
         name: &str,
         recipe: &ClusterRecipe,
@@ -238,7 +254,8 @@ impl Cluster {
         let tune = recipe.tune.clone();
         let harness = match behind {
             Behind::ProxyWithConnections(transport, parties)
-            | Behind::TwoProxiesWithConnections(transport, parties) => {
+            | Behind::TwoProxiesWithConnections(transport, parties)
+            | Behind::CrossedProxies(transport, parties) => {
                 let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
                 FailoverHarness::over_connections(name, &ordinals, at, parties)
             }
@@ -269,6 +286,11 @@ impl Cluster {
                 let inside_b = addr(OTHER_INSIDE);
                 let pair = fh.spawn_proxy_pair_with_connections(PROXY, inside_b, &pool).await;
                 let ProxyPair { a, b, .. } = pair;
+                (a, Some(b))
+            }
+            Behind::CrossedProxies(..) => {
+                let ProxyPair { a, b, .. } =
+                    fh.spawn_crossed_proxies(PROXY, addr(CROSSED_INSIDE), &pool).await;
                 (a, Some(b))
             }
             Behind::TwoProxies(senders) => {

@@ -13,11 +13,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
-use sip_net::link::ProxyLinks;
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::WorkerRegistry;
 use sip_proxy::ProxyAddr;
+
+/// Whether a proxy has a link to the worker at an address now.
+pub type HasLink = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 
 /// Every SIP address each worker ordinal held during the run.
 pub type WorkerAddrs = HashMap<String, HashSet<SocketAddr>>;
@@ -79,8 +82,8 @@ impl ProxyReads {
 struct Watched {
     reads: ProxyReads,
     registry: SimulatedWorkerRegistry,
-    /// The links it reaches them on; `None` over datagrams.
-    links: Option<ProxyLinks>,
+    /// Where it reaches them on links; `None` over datagrams.
+    links: Option<HasLink>,
 }
 
 /// The run's front proxies, with what each read so far.
@@ -97,7 +100,7 @@ impl WatchedProxies {
         &mut self,
         lanes: impl IntoIterator<Item = String>,
         registry: SimulatedWorkerRegistry,
-        links: Option<ProxyLinks>,
+        links: Option<HasLink>,
     ) {
         self.proxies.push(Watched { reads: ProxyReads::on(lanes), registry, links });
     }
@@ -113,7 +116,7 @@ impl WatchedProxies {
                     let held = registry
                         .lookup_by_address(&bound)
                         .is_some_and(|w| w.id == *ordinal && w.serves_dialogs())
-                        && links.as_ref().is_none_or(|links| links.serves(*at));
+                        && links.as_ref().is_none_or(|has_link| has_link(*at));
                     reads.read(*at, held, before, now);
                 }
             }

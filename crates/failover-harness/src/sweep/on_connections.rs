@@ -21,15 +21,54 @@ use sip_net::link::Outside;
 use sip_net_testkit::PeersByAddress;
 
 use super::{baseline, uncut, ServiceDeadline, SweepShape};
-use crate::cluster::{ClusterRecipe, OUTSIDE};
+use crate::cluster::{ClusterRecipe, OTHER_OUTSIDE, OUTSIDE};
 use crate::harness::connections::name_of as home_named_after;
+
+/// The proxies that hold the connections of a shape's parties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Front {
+    /// One, every party at its first address.
+    #[default]
+    OneProxy,
+    /// Two that share both addresses, each address led to one of them. An incident of a proxy
+    /// befalls the first, whose address is that of this side of the call.
+    TwoProxies(Lost),
+}
+
+/// The side of a call whose address leaves its proxy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    Caller,
+    Callees,
+}
+
+impl Front {
+    /// The address the caller calls at, and the one every other party is dialled from.
+    fn addresses(self) -> (&'static str, &'static str) {
+        match self {
+            Self::OneProxy => (OUTSIDE, OUTSIDE),
+            Self::TwoProxies(Lost::Caller) => (OUTSIDE, OTHER_OUTSIDE),
+            Self::TwoProxies(Lost::Callees) => (OTHER_OUTSIDE, OUTSIDE),
+        }
+    }
+
+    /// What it adds to the name of a shape's cells.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::OneProxy => "",
+            Self::TwoProxies(Lost::Caller) => "-caller",
+            Self::TwoProxies(Lost::Callees) => "-callees",
+        }
+    }
+}
 
 /// Run `shape` with no incident over UDP then over `transport`, each held to every check of
 /// a cell. Panics where a party, or a CDR, tells the two apart.
 pub fn uncut_over(shape: &dyn SweepShape, transport: Transport) {
     let level = SyncLevel::Applied;
     let datagrams = baseline(shape, level).observed;
-    let on_connections = baseline(&OnConnections { shape, transport }, level).observed;
+    let on_connections =
+        baseline(&OnConnections { shape, transport, front: Front::OneProxy }, level).observed;
     let found = uncut::differences_of_a_bystander(&datagrams, &on_connections);
     let (id, transport) = (shape.id(), transport.in_via());
     assert!(found.is_empty(), "[{id} over {transport}] not as over UDP: {}", found.join("; "));
@@ -39,6 +78,7 @@ pub fn uncut_over(shape: &dyn SweepShape, transport: Transport) {
 pub(super) struct OnConnections<'a> {
     pub shape: &'a dyn SweepShape,
     pub transport: Transport,
+    pub front: Front,
 }
 
 impl SweepShape for OnConnections<'_> {
@@ -50,11 +90,18 @@ impl SweepShape for OnConnections<'_> {
         Some(self.transport)
     }
 
+    fn front(&self) -> Front {
+        self.front
+    }
+
     fn recipe(&self) -> ClusterRecipe {
         let mut recipe = self.shape.recipe();
         let (decision, transport) = (recipe.decision.clone(), self.transport);
-        recipe.decision =
-            Arc::new(move |worker| Arc::new(DialsOver { transport, engine: decision(worker) }));
+        let address = self.front.addresses().1.parse().expect("an address");
+        let home = home_named_after(&Outside { transport, address });
+        recipe.decision = Arc::new(move |worker| {
+            Arc::new(DialsOver { transport, home: home.clone(), engine: decision(worker) })
+        });
         recipe
     }
 
@@ -67,7 +114,7 @@ impl SweepShape for OnConnections<'_> {
     }
 
     fn call_env(&self, env: &mut CallEnv<'_>) {
-        env.via = OUTSIDE.parse().expect("an address");
+        env.via = self.front.addresses().0.parse().expect("an address");
         self.shape.call_env(env);
     }
 
@@ -92,9 +139,10 @@ impl SweepShape for OnConnections<'_> {
     }
 }
 
-/// What `engine` decides, every leg over `transport`.
+/// What `engine` decides, every leg over `transport`, from the address `home` is named after.
 struct DialsOver {
     transport: Transport,
+    home: String,
     engine: Arc<dyn CallDecisionEngine>,
 }
 
@@ -102,6 +150,7 @@ impl DialsOver {
     /// Over TLS the leg names its peer: behind the proxy a worker knows nobody by an address.
     fn dial(&self, to: &mut SipDestination) {
         to.transport = Some(self.transport.in_via().to_ascii_lowercase());
+        to.home = Some(self.home.clone());
         to.peer = self.peer_at(&to.host, to.port.unwrap_or(SipDestination::DEFAULT_PORT));
     }
 
@@ -112,13 +161,11 @@ impl DialsOver {
 
     /// Both legs `request` has the announcement service dial.
     fn dial_announced(&self, request: &mut serde_json::Value) {
-        let address = OUTSIDE.parse().expect("an address");
-        let home = home_named_after(&Outside { transport: self.transport, address });
         for party in ["mrf", "dest"] {
             let port = request[format!("{party}_port")].as_u64().and_then(|p| p.try_into().ok());
             let host = request[format!("{party}_host")].as_str().expect("a host");
             let peer = self.peer_at(host, port.expect("a port"));
-            request[format!("{party}_home")] = home.clone().into();
+            request[format!("{party}_home")] = self.home.clone().into();
             request[format!("{party}_peer")] = peer.into();
         }
     }

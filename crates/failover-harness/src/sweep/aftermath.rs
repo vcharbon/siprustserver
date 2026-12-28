@@ -42,6 +42,9 @@ const DEPARTS_AFTER: Duration = Duration::from_secs(300);
 pub(super) const REBOOT_AFTER: Duration = Duration::from_secs(1);
 /// How long a process takes to start again in place ([`Incident::PrimaryRestarted`]).
 const RESTART_AFTER: Duration = Duration::from_millis(100);
+/// How long after its address left it a proxy that stops exits: its routes are gone about 4 s
+/// after it is told to stop, and it exits at the 8.8 s of its drain grace.
+const PROXY_EXITS_AFTER: Duration = Duration::from_millis(4_800);
 /// How often a restarted primary is looked at until it is ready.
 pub(super) const READY_POLL: Duration = Duration::from_millis(100);
 /// How long a restarted primary has to become ready.
@@ -58,6 +61,7 @@ enum Step {
     Depart,
     Reboot,
     Restart,
+    ProxyExits,
 }
 
 /// The steps an incident still owes the call, in the order they come.
@@ -112,7 +116,11 @@ impl Aftermath {
             | Incident::ProxiesDisagree
             | Incident::LinkReset
             | Incident::PrimaryStopped
-            | Incident::PrimaryStoppedAtOnce => vec![],
+            | Incident::PrimaryStoppedAtOnce
+            | Incident::ProxyKilled
+            | Incident::ProxyVanished
+            | Incident::AddressMoved => vec![],
+            Incident::ProxyStopped => vec![(PROXY_EXITS_AFTER, Step::ProxyExits)],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),
@@ -188,6 +196,7 @@ impl Aftermath {
                 }
                 Step::NotReady => cluster.fh.flap_not_ready(primary),
                 Step::Depart => cluster.fh.depart(primary),
+                Step::ProxyExits => cluster.end_the_first_proxy(),
                 Step::Restart => {
                     let taken = cluster.fh.turn_points().first_call().map(|(_, t)| t);
                     self.dead_turns = Some(taken.unwrap_or_default());

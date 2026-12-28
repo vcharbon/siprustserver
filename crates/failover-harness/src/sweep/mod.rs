@@ -42,6 +42,7 @@ mod ratchet;
 pub mod report;
 mod service_deadline;
 mod stopping;
+mod striking;
 mod taken;
 pub mod uncut;
 pub mod window;
@@ -59,7 +60,7 @@ use sip_net_testkit::RecordedSipEntry;
 
 pub use at::{At, SilentAt};
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
-pub use on_connections::uncut_over;
+pub use on_connections::{uncut_over, Front, Lost};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
 pub use service_deadline::{ArmedAt, Gives, ServiceDeadline};
@@ -85,6 +86,11 @@ pub trait SweepShape: Send + Sync {
     /// What the parties reach the proxy over, and it them, where that is a connection.
     fn connections(&self) -> Option<Transport> {
         None
+    }
+
+    /// The proxies those connections are to.
+    fn front(&self) -> Front {
+        Front::OneProxy
     }
 
     /// What the parties play.

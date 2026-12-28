@@ -29,7 +29,7 @@ use sip_retransmit::{Class, Schedule};
 
 use super::aftermath::{probe_reads_dead_after, READY_POLL, REBOOT_AFTER};
 use super::at::{At, SilentAt};
-use super::on_connections::OnConnections;
+use super::on_connections::{Front, Lost, OnConnections};
 use super::stopping;
 use super::uncut::{self, Late};
 use super::{in_cell, panic_text, run_cell, uncut_finding};
@@ -45,6 +45,10 @@ use crate::FailoverHarness;
 /// about when a proxy nobody told reads the primary dead.
 const BEFORE_THE_NEXT: [Duration; 3] =
     [Duration::from_millis(1), Duration::from_millis(700), Duration::from_millis(3_500)];
+
+/// The one more where a message is promised nothing right after the strike too
+/// ([`Incident::moves_an_address`]).
+const PAST_THE_WORD: Duration = Duration::from_millis(150);
 
 /// The sync level the sweep runs at: a quiet call is promised nothing at `off`.
 const LEVEL: SyncLevel = SyncLevel::Applied;
@@ -110,6 +114,17 @@ pub(super) fn is_read_about(node: SocketAddr, entries: &[RecordedSipEntry], aske
     entries.iter().any(|e| e.to == node && is_read(e))
 }
 
+/// How long after `struck` the first message of `entries` was sent past the last of then: the
+/// instant in ms, and the capture place of that one.
+pub(super) fn next_after(
+    entries: &[RecordedSipEntry],
+    (struck_ms, last): (u64, Option<u64>),
+) -> Option<Duration> {
+    let later = entries.iter().filter(|e| Some(e.seq) > last);
+    let next_ms = later.map(|e| e.sent_ms).min()?;
+    Some(Duration::from_millis(next_ms.saturating_sub(struck_ms)))
+}
+
 /// When the last of `entries` was over.
 pub(super) fn over_ms(entries: &[RecordedSipEntry]) -> u64 {
     entries.iter().map(over).max().unwrap_or(0)
@@ -132,14 +147,15 @@ pub(super) struct Point {
     pub own: bool,
 }
 
-/// The cut points of `silences`, in a call of `turns`: each instant at least the
-/// sync cap into its silence, and the sub-points of the turn that ended it.
-fn cut_points(silences: &[Silence], turns: &[Turn]) -> Vec<Point> {
+/// The cut points of `silences` by `incident`, in a call of `turns`: each instant at least
+/// the sync cap into its silence, and the sub-points of the turn that ended it.
+fn cut_points(incident: Incident, silences: &[Silence], turns: &[Turn]) -> Vec<Point> {
+    let past_the_word = incident.moves_an_address().then_some(PAST_THE_WORD);
     let mut points = Vec::new();
     for (i, silence) in silences.iter().enumerate() {
         let ender = silence.turn.and_then(|turn| Some((turn, turns.get(turn - 1)?)));
         let own = ender.is_some();
-        for before_the_next in BEFORE_THE_NEXT {
+        for before_the_next in BEFORE_THE_NEXT.into_iter().chain(past_the_word) {
             let after_placement =
                 Duration::from_millis(silence.until_ms).saturating_sub(before_the_next);
             if after_placement >= Duration::from_millis(silence.from_ms + sync_cap_ms()) {
@@ -206,11 +222,21 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
 ///   the replication and one connect nobody answers.
 /// - What the primary owed by itself waits for the probe's verdict, as over UDP, then as
 ///   long for the confirmation, and leaves with the takeover.
+/// - What a worker sends by a proxy that is lost waits until its link is given up, then
+///   goes by the other one.
 fn late_on_connections_by(incident: Incident, point: Point, answers_after: Duration) -> Duration {
     if incident.is_planned() {
         return STOPPED_WITHIN;
     }
     let limits = LinkLimits::DEFAULT;
+    if incident.strikes_a_proxy() {
+        return HOPS
+            + match incident {
+                Incident::ProxyKilled => limits.resumed_within,
+                Incident::ProxyVanished => UNACKNOWLEDGED,
+                _ => Duration::ZERO,
+            };
+    }
     let reopened = limits.reopened_after + HOPS;
     if !incident.kills_the_primary() {
         return reopened;
@@ -268,6 +294,10 @@ impl SweepShape for Paused<'_> {
         self.0.connections()
     }
 
+    fn front(&self) -> Front {
+        self.0.front()
+    }
+
     fn recipe(&self) -> ClusterRecipe {
         self.0.recipe()
     }
@@ -316,7 +346,7 @@ impl SweepShape for Paused<'_> {
 fn paced(shape: &dyn SweepShape, incident: Incident) -> (Paused<'_>, Baseline, Vec<Point>) {
     let paused = Paused(shape);
     let uncut = super::baseline(&paused, LEVEL);
-    let mut points = cut_points(&uncut.silences, &uncut.turns);
+    let mut points = cut_points(incident, &uncut.silences, &uncut.turns);
     assert!(!points.is_empty(), "{}: no silence to cut, so nothing is tested", shape.id());
     stopping::cut_amid_messages(incident, &uncut, &mut points);
     (paused, uncut, points)
@@ -344,7 +374,8 @@ fn run_point(
     let late = uncut::lateness(&uncut.observed, &measured.observed);
     let extremes = (late.iter().map(|l| l.1).min(), late.iter().map(|l| l.1).max());
     eprintln!("[{name}] silent for {:?}, late by {extremes:?} ms", measured.silent_for);
-    let timed = if incident.is_planned() || is_quiet(&measured) { &late[..] } else { &[] };
+    let is_timed = incident.is_planned() || is_quiet(incident, &measured);
+    let timed = if is_timed { &late[..] } else { &[] };
     let failure = match outcome {
         Err(payload) => Some(panic_text(payload.as_ref())),
         Ok(_) if is_promised_nothing(shape, Some(incident), &measured) => None,
@@ -358,7 +389,7 @@ fn run_point(
 fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
     let over = |over: Transport| format!("-over-{}", over.in_via().to_ascii_lowercase());
     let over = shape.connections().map(over).unwrap_or_default();
-    format!("{}{over}/quiet/{}/", shape.id(), incident.label())
+    format!("{}{over}{}/quiet/{}/", shape.id(), shape.front().label(), incident.label())
 }
 
 /// Cut `shape` by `incident` in every silence of its baseline and hold the
@@ -371,7 +402,7 @@ pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet
     let guaranteed = ran
         .iter()
         .filter(|r| r.measured.tier == Some(Tier::Guaranteed))
-        .filter(|r| incident.is_planned() || is_quiet(&r.measured))
+        .filter(|r| incident.is_planned() || is_quiet(incident, &r.measured))
         .count();
     let prefix = prefix(shape, incident);
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
@@ -387,12 +418,29 @@ pub fn stream_quiet_sweep(
     incident: Incident,
     ratchet: &Ratchet,
 ) {
-    quiet_sweep(&OnConnections { shape, transport }, incident, ratchet);
+    quiet_sweep(&OnConnections { shape, transport, front: Front::OneProxy }, incident, ratchet);
 }
 
-/// [`replay`] of a cell of [`stream_quiet_sweep`].
-pub fn replay_over(shape: &dyn SweepShape, transport: Transport, incident: Incident, cut: &str) {
-    replay(&OnConnections { shape, transport }, incident, cut);
+/// [`quiet_sweep`] of `shape` over `transport` behind two proxies, `incident` befalling the
+/// one that holds the address of the side `lost`.
+pub fn proxy_quiet_sweep(
+    shape: &dyn SweepShape,
+    (transport, lost): (Transport, Lost),
+    incident: Incident,
+    ratchet: &Ratchet,
+) {
+    let front = Front::TwoProxies(lost);
+    quiet_sweep(&OnConnections { shape, transport, front }, incident, ratchet);
+}
+
+/// [`replay`] of a cell of [`stream_quiet_sweep`], or of [`proxy_quiet_sweep`] by `front`.
+pub fn replay_over(
+    shape: &dyn SweepShape,
+    (transport, front): (Transport, Front),
+    incident: Incident,
+    cut: &str,
+) {
+    replay(&OnConnections { shape, transport, front }, incident, cut);
 }
 
 /// Run the one quiet cell of `shape` whose name ends in `cut`, as `q2-700ms`,
@@ -408,9 +456,11 @@ pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
     }
 }
 
-/// Whether the call was quiet when the incident struck `cell`.
-fn is_quiet(cell: &CellReport) -> bool {
-    is_quiet_for(cell.silent_for)
+/// Whether the call was quiet when `incident` struck `cell`, and after it as long as a
+/// worker may take to be told where an address went (ADR-0089 §2).
+fn is_quiet(incident: Incident, cell: &CellReport) -> bool {
+    let is_told = !incident.moves_an_address() || cell.next_after.is_none_or(is_quiet_for);
+    is_quiet_for(cell.silent_for) && is_told
 }
 
 /// Whether a call silent for `silent_for` is quiet.
@@ -419,14 +469,21 @@ pub(super) fn is_quiet_for(silent_for: Duration) -> bool {
 }
 
 /// A call of `shape` over connections with a message on its way within `silent_for` of the
-/// strike may lose one request with its worker, which nobody sends again: its parties may
-/// each miss that one.
+/// strike of `cut` may lose one request with its worker or its proxy, which nobody sends
+/// again: its parties may each miss that one. So may one with a message right after an
+/// address left a live proxy.
 pub(super) fn excuse_what_dies_unread(
     shape: &dyn SweepShape,
+    cut: Cut,
     silent_for: Duration,
     fh: &FailoverHarness,
 ) {
-    if shape.connections().is_some() && !is_quiet_for(silent_for) {
+    let is_told_first = match cut.at {
+        At::Silent(at) => is_quiet_for(at.before_the_next),
+        At::Turn(_) | At::Exit(_) => false,
+    };
+    let is_quiet = is_quiet_for(silent_for) && (is_told_first || !cut.incident.moves_an_address());
+    if shape.connections().is_some() && !cut.incident.is_planned() && !is_quiet {
         fh.excuse_one_lost_request();
     }
 }
@@ -440,8 +497,8 @@ pub(super) fn is_promised_nothing(
     incident: Option<Incident>,
     cell: &CellReport,
 ) -> bool {
-    let is_planned = incident.is_some_and(Incident::is_planned);
-    shape.connections().is_some() && cell.tier.is_some() && !is_planned && !is_quiet(cell)
+    let is_owed = |incident: Incident| incident.is_planned() || is_quiet(incident, cell);
+    shape.connections().is_some() && cell.tier.is_some() && !incident.is_some_and(is_owed)
 }
 
 /// Expand shapes into the quiet sweep's tests, one per shape and incident,
@@ -552,6 +609,60 @@ macro_rules! stream_quiet_sweep {
                     }
                 }
             )+
+        }
+    };
+}
+
+/// Expand shapes into the quiet sweep's tests of two proxies, one per shape, incident and
+/// side of the call whose address is struck, each holding its cells to the ratchet at
+/// `$ratchet` (a path): `<module>::<shape>::<side>::<incident>`.
+#[macro_export]
+macro_rules! proxy_quiet_sweep {
+    ($module:ident over $transport:ident, ratchet: $ratchet:expr;
+     $( $name:ident => $shape:expr ),+ $(,)?) => {
+        mod $module {
+            #[allow(unused_imports)]
+            use super::*;
+            $(
+                mod $name {
+                    #[allow(unused_imports)]
+                    use super::*;
+                    $crate::proxy_quiet_sweep!(@side caller, Caller, $transport, $ratchet, $shape);
+                    $crate::proxy_quiet_sweep!(@side callees, Callees, $transport, $ratchet, $shape);
+                }
+            )+
+        }
+    };
+    (@side $side:ident, $lost:ident, $transport:ident, $ratchet:expr, $shape:expr) => {
+        mod $side {
+            #[allow(unused_imports)]
+            use super::*;
+            use $crate::sweep::{quiet::proxy_quiet_sweep, Incident, Lost, Ratchet};
+
+            fn run(incident: Incident) {
+                let struck = ($crate::Transport::$transport, Lost::$lost);
+                proxy_quiet_sweep(&$shape, struck, incident, &Ratchet::load($ratchet));
+            }
+
+            #[test]
+            fn proxy_killed() {
+                run(Incident::ProxyKilled);
+            }
+
+            #[test]
+            fn proxy_vanished() {
+                run(Incident::ProxyVanished);
+            }
+
+            #[test]
+            fn proxy_stopped() {
+                run(Incident::ProxyStopped);
+            }
+
+            #[test]
+            fn address_moved() {
+                run(Incident::AddressMoved);
+            }
         }
     };
 }
