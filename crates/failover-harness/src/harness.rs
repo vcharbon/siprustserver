@@ -891,7 +891,7 @@ impl FailoverHarness {
             // Placeholder; replaced by the real handle setup() builds, just below.
             membership: Arc::new(SimulatedMembership::new(vec![])),
             harness: self.harness.clone(),
-            linked: connections::Linked::at(&self.outsides),
+            linked: connections::Linked::at(&self.outsides, self.link_streams()),
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),

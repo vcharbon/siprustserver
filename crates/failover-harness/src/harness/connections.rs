@@ -12,7 +12,7 @@ use sip_message::Transport;
 use sip_net::link::{
     LinkCounters, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
 };
-use sip_net::stream::ByteStreams;
+use sip_net::stream::{ByteStreams, TcpStreams};
 use sip_net::{UaRole, UdpEndpoint};
 use sip_net_testkit::{Dial, Dialling};
 use sip_proxy::registry::WorkerRegistry;
@@ -24,7 +24,7 @@ use super::{signalling, FailoverHarness, ProxySut, ReplicatedB2buaSut};
 /// The Via-branch seed of the core of the first outside address; the next ones count on.
 const FIRST_SEED: u64 = 0xC0FF_EE01;
 
-/// How long what is sent on a connection stays unacknowledged before it is dead.
+/// How long what is sent on a link stays unacknowledged before it is dead.
 pub(crate) const UNACKNOWLEDGED: Duration = LinkLimits::DEFAULT.unacknowledged;
 
 /// The name of the lane, and of the workers' home, of `outside`.
@@ -58,11 +58,12 @@ impl Drop for OutsideFaces {
 #[derive(Clone)]
 pub(super) struct Linked {
     outsides: Vec<Outside>,
+    streams: Arc<dyn ByteStreams>,
 }
 
 impl Linked {
-    pub(super) fn at(outsides: &[Outside]) -> Self {
-        Self { outsides: outsides.to_vec() }
+    pub(super) fn at(outsides: &[Outside], streams: Arc<dyn ByteStreams>) -> Self {
+        Self { outsides: outsides.to_vec(), streams }
     }
 
     /// The homes of a worker at `own`: its own, over UDP, and one for each outside
@@ -112,7 +113,7 @@ impl FailoverHarness {
             address: at.parse().unwrap_or_else(|why| panic!("bad addr {at:?}: {why}")),
         };
         fh.outsides = outsides.iter().map(outside).collect();
-        fh.sip_net.streams().unacknowledged_within(UNACKNOWLEDGED);
+        fh.sip_net.streams().unacknowledged_within(TcpStreams::default().unacknowledged);
         fh
     }
 
@@ -148,8 +149,9 @@ impl FailoverHarness {
         self.sip_net.streams().set_dial(party, Dial::Answered);
     }
 
-    fn byte_streams(&self) -> Arc<dyn ByteStreams> {
-        self.harness.network().byte_streams().expect("the fabric carries byte streams")
+    /// What the links run over, at the proxy and at the workers.
+    pub(super) fn link_streams(&self) -> Arc<dyn ByteStreams> {
+        Arc::new(self.sip_net.streams().giving_up_after(UNACKNOWLEDGED))
     }
 
     /// `proxy` holding connections at each outside address of this
@@ -179,7 +181,7 @@ impl FailoverHarness {
             limits: LinkLimits::DEFAULT,
             clock: self.clock.clone(),
         };
-        let links = ProxyLinks::open(self.byte_streams(), opts);
+        let links = ProxyLinks::open(self.link_streams(), opts);
         let roles = || std::collections::HashSet::from([UaRole::Proxy]);
         let (mut metrics, mut tasks) = (Vec::new(), Vec::new());
         let faces = held.into_iter().zip(links.endpoints());
@@ -254,7 +256,6 @@ impl ReplicatedB2buaSut {
         if outsides.is_empty() {
             return Vec::new();
         }
-        let network = self.harness.network();
         let proxy = self.front.outbound_proxy().expect("a worker behind the proxy").0.clone();
         let opts = WorkerLinksOpts {
             local: self.sip_addr,
@@ -263,8 +264,7 @@ impl ReplicatedB2buaSut {
             limits: LinkLimits::DEFAULT,
             clock: self.clock.clone(),
         };
-        let streams = network.byte_streams().expect("the fabric carries byte streams");
-        let links = WorkerLinks::listen(streams, opts)
+        let links = WorkerLinks::listen(self.linked.streams.clone(), opts)
             .await
             .unwrap_or_else(|why| panic!("{} listens for links: {why}", self.ordinal));
         let recorded = |(outside, link): (&Outside, Box<dyn UdpEndpoint>)| {

@@ -18,6 +18,7 @@ mod released_binds;
 mod shared_address;
 mod simulated;
 mod stream_dials;
+mod stream_led;
 mod stream_loss;
 mod stream_places;
 mod stream_pull;
