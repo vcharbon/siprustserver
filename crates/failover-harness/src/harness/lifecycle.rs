@@ -62,7 +62,7 @@ impl ReplicatedB2buaSut {
     pub fn begin_exit(&mut self, bounds: b2bua::drain::DrainBounds) -> tokio::task::JoinHandle<()> {
         let core = self.core.take();
         tokio::spawn(async move {
-            if let Some(mut core) = core {
+            if let Some(core) = core {
                 core.close_drained(bounds).await;
                 tokio::time::sleep(ENDS_AFTER).await;
                 core.abort();
