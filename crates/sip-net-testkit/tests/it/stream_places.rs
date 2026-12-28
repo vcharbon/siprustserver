@@ -106,7 +106,7 @@ impl Node {
                 tokio::spawn(async move {
                     tokio::time::sleep(after).await;
                     let _ = stream.write_all(line.as_bytes()).await;
-                    holds.lock().unwrap().push(stream);
+                    holds.lock().unwrap().push(stream as ByteStream);
                 });
             }
         });

@@ -18,7 +18,7 @@ use super::limits::LinkLimits;
 use super::outbox::Outbox;
 use super::told::Told;
 use crate::poison;
-use crate::stream::{ByteStream, CloseReason};
+use crate::stream::{CloseReason, CountedStream};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 65_536;
@@ -34,7 +34,7 @@ pub(super) struct Line {
     pub far: SocketAddr,
     pub outbox: Outbox,
     /// Where an end that opens none takes the next connection of a line whose own broke.
-    next: Mutex<Option<oneshot::Sender<ByteStream>>>,
+    next: Mutex<Option<oneshot::Sender<Box<dyn CountedStream>>>>,
     /// Whether the far end was asked to send no more.
     asked: AtomicBool,
     /// Whether it then ended, all it sent being taken.
@@ -137,14 +137,14 @@ impl Line {
 
     /// The connection that takes the line over, handed by [`resume`](Self::resume) from
     /// here on.
-    pub fn next_connection(&self) -> oneshot::Receiver<ByteStream> {
+    pub fn next_connection(&self) -> oneshot::Receiver<Box<dyn CountedStream>> {
         let (hand, handed) = oneshot::channel();
         *poison::link(&self.next) = Some(hand);
         handed
     }
 
     /// Has the line go on over `stream`; gives it back where it waits for none.
-    pub fn resume(&self, stream: ByteStream) -> Result<(), ByteStream> {
+    pub fn resume(&self, stream: Box<dyn CountedStream>) -> Result<(), Box<dyn CountedStream>> {
         match poison::link(&self.next).take() {
             Some(hand) => hand.send(stream),
             None => Err(stream),

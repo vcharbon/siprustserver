@@ -25,7 +25,7 @@ use super::proxy::LetGo;
 use crate::net::UdpEndpoint;
 use crate::poison;
 use crate::stream::{
-    canonical, ByteListener, ByteStream, ByteStreams, CloseReason, Ends, PeerKey, PeerKeys,
+    canonical, ByteListener, ByteStreams, CloseReason, CountedStream, Ends, PeerKey, PeerKeys,
     PeerName,
 };
 use crate::types::{ConnectionId, PeerAt, Recipient, SendError, SendErrorKind, UdpPacket};
@@ -137,10 +137,11 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
 
 impl Shared {
     /// Carries the link of `proxy` on `stream`, and on each connection it opens in time for
-    /// one that broke. What was written on that one is not written again: the proxy keeps no
-    /// state that would absorb the copy. What was not goes on another line of that proxy,
-    /// else on the most recent one: a proxy gone for good left its outside addresses to it.
-    async fn serve(&self, stream: ByteStream, proxy: SocketAddr) {
+    /// one that broke. What its machine may not have goes on that one, else on another line
+    /// of that proxy, else on the most recent one: a proxy gone for good left its outside
+    /// addresses to it. A copy has the branch of the first at any proxy (RFC 3261 §16.11): the
+    /// transaction of the peer absorbs it while it is open.
+    async fn serve(&self, stream: Box<dyn CountedStream>, proxy: SocketAddr) {
         if self.is_leaving.load(Relaxed) {
             return;
         }
@@ -157,16 +158,17 @@ impl Shared {
                 let beside = self.end.line(|other| is_beside(other, &line));
                 beside.or_else(|| self.end.line(|other| other.serial != line.serial))
             };
-            self.end.take_back(&line, another, |inlet, _: GoesTo, message| {
+            let moved = self.end.take_back(&line, another, |inlet, _: GoesTo, message| {
                 inlet.tell_unreached(&message, line.far);
             });
+            self.end.tally.to_the_other.fetch_add(moved, Relaxed);
         };
         let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
         loop {
             let take = |message: Bytes| self.take(&line, message);
-            let untold = |_: &ByteStream| None;
+            let counted = |stream: &_| CountedStream::unacknowledged(AsRef::as_ref(stream));
             let told = (take_back, || self.end.tell_settled());
-            let ended = line.carry((stream, untold), &self.end.limits, take, told).await;
+            let ended = line.carry((stream, counted), &self.end.limits, take, told).await;
             if ended.reason == CloseReason::Framing {
                 bump(&self.end.tally.misread);
             }
@@ -187,7 +189,11 @@ impl Shared {
 
     /// Has a line of `proxy` whose connection broke go on over `stream`; gives it back where
     /// none waits. The kernel gives a proxy another port for each, so its IP address tells it.
-    fn resume(&self, stream: ByteStream, proxy: SocketAddr) -> Result<(), ByteStream> {
+    fn resume(
+        &self,
+        stream: Box<dyn CountedStream>,
+        proxy: SocketAddr,
+    ) -> Result<(), Box<dyn CountedStream>> {
         let mut stream = stream;
         for line in self.end.lines_from(proxy.ip()) {
             match line.resume(stream) {

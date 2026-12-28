@@ -69,7 +69,7 @@ pub enum Dial {
     Unanswered,
 }
 
-type Accepted = (ByteStream, Ends);
+type Accepted = (Box<dyn CountedStream>, Ends);
 
 /// Who listens and dials with one handle; 0 is every handle nobody told apart.
 type Holder = u32;

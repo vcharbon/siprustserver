@@ -38,7 +38,8 @@ pub struct LinkCounters {
     pub unsent: u64,
     /// Links a new connection resumed.
     pub resumed: u64,
-    /// Messages for a worker given to the other owner of their call, its own being lost.
+    /// Messages of a lost link given to another: those for a worker to the other owner of
+    /// their call, those of a worker to the other proxy.
     pub to_the_other: u64,
     /// Links whose worker asked for no more.
     pub left: u64,

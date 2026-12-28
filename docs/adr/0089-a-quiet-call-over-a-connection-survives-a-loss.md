@@ -90,8 +90,11 @@ may leave in a dialog's CSeqs is that of a request the capture shows lost on a l
 
 ### 5. What a lost link had taken is written again, or goes to the call's other owner
 
-- **The proxy keeps what it wrote** until the worker's kernel acknowledged it. A worker's end keeps
-  nothing written: the proxy forwards without a state, so a second copy would reach a party.
+- **Each end keeps what it wrote** until the other's kernel acknowledged it. The proxy forwards without a
+  state, and gives each copy of a request one branch (RFC 3261 §16.11), as another proxy does: the
+  party's transaction absorbs a second one while it is open. Over a connection it closes with the final
+  answer (§17.2.2, Timer J), so a request answered just before the loss may be served twice. That call was
+  not quiet.
 - **A link that breaks is opened again at once**, both machines answering, and what was not
   acknowledged is written again first. The worker's transactions absorb a copy.
 - **A worker that does not come back within `resumed_within`, refuses or stays silent is lost.** Each

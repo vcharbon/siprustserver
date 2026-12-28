@@ -1,14 +1,6 @@
 # The ratchet of the quiet sweep of two proxies (ADR-0089): the cells that fail, each
 # with the decision that owns it, and the count of each test's quiet Guaranteed cells.
 
-# A message is gone once written, whatever the lost machine acknowledged of it.
-basic-over-tcp-caller/quiet/proxy-vanished/q1-1ms ADR-0089 §2
-basic-over-tcp-caller/quiet/proxy-vanished/q1-3500ms ADR-0089 §2
-basic-over-tcp-caller/quiet/proxy-vanished/q1-700ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-vanished/q1-1ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-vanished/q1-3500ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-vanished/q1-700ms ADR-0089 §2
-
 # The worker asks the proxy it last heard the address on, which writes to a connection
 # its peer no longer has.
 basic-over-tcp-caller/quiet/address-moved/q1-150ms ADR-0089 §2

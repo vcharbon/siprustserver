@@ -48,7 +48,7 @@ const RESUMED: Family = Family::counter(
 const TO_THE_OTHER: Family = Family::counter(
     "sip_net_link_to_the_other_total",
     Labels::None,
-    "Messages of a peer for a worker out of reach, given to the other worker that holds their call.",
+    "Messages of a link that was lost, or had none, given to another. On a proxy: those of a peer, to the other worker that holds their call. On a worker: its own, to the other proxy.",
 );
 
 const LEFT: Family = Family::counter(

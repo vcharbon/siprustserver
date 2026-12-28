@@ -105,7 +105,7 @@ struct Listening {
 #[async_trait]
 impl ByteListener for Listening {
     /// A connection its peer left already is passed over: the fault is its own.
-    async fn accept(&self) -> io::Result<(ByteStream, Ends)> {
+    async fn accept(&self) -> io::Result<(Box<dyn CountedStream>, Ends)> {
         loop {
             let (stream, peer) = self.listener.accept().await?;
             let local = self.streams.settle(&stream).and_then(|()| stream.local_addr());
