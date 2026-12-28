@@ -49,10 +49,11 @@ pub(crate) struct Awaiting {
     pub(crate) method: String,
     pub(crate) sent_at: i64,
     pub(crate) placed: u64,
-    /// A non-2xx final to the side's initial INVITE reached the caller or
-    /// left the leg while the request awaited its final, or the caller sent
-    /// the request before she ACKed the one that had reached her: the early
-    /// dialog it was sent on ended as the two crossed (RFC 3261 §12.1.2).
+    /// A non-2xx final to the side's initial INVITE reached the caller, lost
+    /// on its way or not, or left the leg while the request awaited its final,
+    /// or the caller sent the request before she ACKed the one that had come:
+    /// the early dialog it was sent on ended as the two crossed (RFC 3261
+    /// §12.1.2).
     pub(crate) setup_refused: bool,
     pub(crate) body: Option<u64>,
     /// When the loss model dropped each copy of the 2xx to this re-INVITE on
