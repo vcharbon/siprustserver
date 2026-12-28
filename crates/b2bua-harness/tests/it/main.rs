@@ -339,6 +339,7 @@ mod required_tag_withheld;
 mod reroute_limiter_holds;
 mod reroute_realign_copy;
 mod reroute_rejection_tag;
+mod rerouted_answer_dialog_identity;
 mod response_contact_scope;
 mod response_destination;
 mod retired_early_dialog_relays;
