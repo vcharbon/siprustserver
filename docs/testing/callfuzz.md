@@ -60,12 +60,12 @@ fails only where the element does not recover.
 ```
 
 - `lost-message`: the first copy of one message is lost, on the caller's leg or a callee's:
-  `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`,
-  `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost-message:2xx@caller`;
-  `:unsent` follows where nothing in the call sends it, and nothing is then lost. A call may
-  lose nothing without saying so, a 2xx a CANCEL beat for one: `[DROPPED]` in the ladder is
-  what was lost. Few calls send a `cancel` or a `non-2xx`: 1,500 calls lose each message on each
-  leg, 200 do not.
+  `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`, `ack-non-2xx`,
+  `cancel`, `bye` or `re-invite`. The draw says which, `lost-message:2xx@caller`; `:unsent` follows
+  where nothing in the call sends it, and nothing is then lost. A call may lose nothing without
+  saying so, a 2xx a CANCEL beat for one, or a message whose exchange the rates below already
+  faulted twice: `[DROPPED]` in the ladder is what was lost. Few calls send a `cancel` or a
+  `non-2xx`: 1,500 calls lose each message on each leg, 200 do not.
 - The rates lose, hold back, repeat or echo any datagram. An exchange meets two at most
   (`--exchange-faults-max`), so a retransmission always gets through.
 - The faults come from the call's seed: a replay loses the same messages.
@@ -101,11 +101,16 @@ The `switched` check reads the parties' datagrams of each call that moved:
   and the CSeq may stay, as on a proxy's forks (§16.6).
 - `answer_unreleased`, `not_cancelled`: the first destination's late 2xx without its ACK and BYE
   (§13.2.2.4), or its ringing without a CANCEL (§9.1).
-- `answered_twice`: the second destination's description under the To tag the first one's came
-  under. The caller keeps the first answer she read (§13.2.1), so she talks to the destination that
-  failed. A To tag of its own for the second makes it legal, after a reliable `183` too (§12.1.2):
-  that is why `before=reliable` is drawn.
-- `stale_media`: the first destination's address in what the caller is told after the switch.
+- `tried_after_cancel`: the second INVITE after the 200 to the caller's CANCEL (§9.2).
+- `answered_twice`: the second destination's description under the To tag of an unreliable `183`
+  that held the first one's. The caller keeps the first answer she read (§13.2.1), so she talks to
+  the destination that failed. A To tag of its own for the second makes it legal, after a reliable
+  `183` too (§12.1.2), as does an UPDATE that moves her there (RFC 3311 §5.1): the RFC audit judges
+  that one.
+- `stale_media`: the first destination's address in what the caller is told after the switch, but the
+  answer to her own early UPDATE, which a destination still ringing gives.
+- `left_on_first`: a confirmed caller whose last description still names the first destination's
+  address.
 
 Not drawn: a first destination that sends a `100` and nothing more (a proxy waits 3 minutes on it,
 §16.6), a redirection or a challenge, a third destination, `reattempt`. Each destination rings a
@@ -151,8 +156,8 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - `needs:` is the cause: here a tab in the CSeq of what bob sends, on a call whose ring is
   reliable. With shape words alone, the element fails a call written plainly. Write that call by
   hand, with the piece and without, before a report.
-- `drop-rate=0.03` there: the call fails only under that rate, and `[DROPPED]` in its ladder is what
-  was lost.
+- `drop-rate=0.03` there, the flag's or the `drop=` of `--scenario`: the call fails only under
+  that rate, and `[DROPPED]` in its ladder is what was lost.
 - A piece goes while the failure shows at least half as often as in step 1. `behind another
   failure` counts calls that also showed one the call as drawn did not: not taken as the same cause.
 - `kept: no call is legal without it` is a word the shape requires, not one seen to matter.
