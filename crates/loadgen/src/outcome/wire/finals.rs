@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use rfc_rules::loss::unanswered_as_the_dialog_ended;
 use sip_message::header::retry_after_seconds;
 use sip_message::sip_str::SipStr;
 use sip_message::sniff::header_values;
@@ -54,12 +55,32 @@ pub(crate) struct Awaiting {
     /// dialog it was sent on ended as the two crossed (RFC 3261 §12.1.2).
     pub(crate) setup_refused: bool,
     pub(crate) body: Option<u64>,
+    /// When the loss model dropped each copy of the 2xx to this re-INVITE on
+    /// its way to the side, in order.
+    pub(crate) lost_2xx_ms: Vec<i64>,
 }
 
 /// The [`PendingKey`] of the request or response of identity `id`.
 pub(crate) fn pending_key(id: &sip_message::sniff::Identity<'_>) -> Option<PendingKey> {
     let tag = id.to_tag.unwrap_or_default().to_string();
     Some((tag, id.cseq?, id.cseq_method?.to_string()))
+}
+
+/// The loss model dropped, at `now`, a copy of the 2xx `id` on its way to the
+/// side: noted on the re-INVITE of `pending` it answers
+/// ([`Awaiting::lost_2xx_ms`]).
+pub(super) fn note_lost_2xx(
+    pending: &mut Pending,
+    id: &sip_message::sniff::Identity<'_>,
+    now: i64,
+) {
+    let answers_invite = id.cseq_method == Some("INVITE");
+    if !answers_invite || !id.status.is_some_and(|s| (200..300).contains(&s)) {
+        return;
+    }
+    if let Some(awaiting) = pending_key(id).and_then(|key| pending.get_mut(&key)) {
+        awaiting.lost_2xx_ms.push(now);
+    }
 }
 
 /// A non-2xx final to the side's initial INVITE reached the caller or left
@@ -88,7 +109,7 @@ pub(super) struct Request<'a> {
 impl<'a> Request<'a> {
     /// The request numbered `cseq` that `awaiting` states.
     pub(super) fn awaited(cseq: u32, awaiting: &'a Awaiting) -> Self {
-        let Awaiting { method, sent_at, placed, setup_refused, body } = awaiting;
+        let Awaiting { method, sent_at, placed, setup_refused, body, lost_2xx_ms: _ } = awaiting;
         let (sent_at, placed, setup_refused, body) = (*sent_at, *placed, *setup_refused, *body);
         Request { method, cseq, sent_at, placed, setup_refused, body }
     }
@@ -368,11 +389,16 @@ pub(super) fn settle_pending(
 }
 
 /// The requests of `pending` other than a BYE, as failures without a code,
-/// in the order they were sent.
-pub(super) fn unanswered(pending: &Pending) -> Vec<WireFailure> {
+/// in the order they were sent; a re-INVITE a BYE of `finals` left without
+/// its lost 2xx is none ([`unanswered_as_the_dialog_ended`]).
+pub(super) fn unanswered(pending: &Pending, finals: &Finals) -> Vec<WireFailure> {
+    let explained = |a: &Awaiting| {
+        let told = |b: &Bye| unanswered_as_the_dialog_ended(&a.lost_2xx_ms, b.at_ms);
+        finals.byes.iter().any(|b| told(b).excuses())
+    };
     let mut left: Vec<WireFailure> = pending
         .values()
-        .filter(|a| a.method != "BYE")
+        .filter(|a| a.method != "BYE" && !explained(a))
         .map(|a| WireFailure {
             at_ms: a.sent_at,
             method: a.method.clone(),

@@ -16,7 +16,14 @@ fn entry(stated: Value) -> Value {
 
 /// A `method` request first sent at `sent_at`, awaiting its final.
 fn awaiting(method: &str, sent_at: i64) -> Awaiting {
-    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false, body: None }
+    Awaiting {
+        method: method.into(),
+        sent_at,
+        placed: 0,
+        setup_refused: false,
+        body: None,
+        lost_2xx_ms: vec![],
+    }
 }
 
 const META: RecordMeta<'static> =

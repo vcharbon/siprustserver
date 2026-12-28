@@ -30,7 +30,7 @@ mod losses;
 mod received;
 mod stray;
 
-use finals::{mark_setup_refused, pending_key, settle_pending, unanswered, Request};
+use finals::{mark_setup_refused, note_lost_2xx, pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
 use losses::{relayed, retain, Answer, SentRequest, StoreView};
 use received::note_request;
@@ -110,7 +110,7 @@ impl LegFacts {
     /// The leg's own in-dialog requests other than a BYE that never drew a
     /// final, as failures without a code, in the order they were sent.
     pub fn unanswered(&self) -> Vec<WireFailure> {
-        unanswered(&self.pending)
+        unanswered(&self.pending, &self.finals)
     }
 }
 
@@ -189,7 +189,7 @@ impl WireFacts {
     /// The caller's in-dialog requests other than the BYE that never drew a
     /// final, as failures without a code, in the order they were sent.
     pub fn unanswered(&self) -> Vec<WireFailure> {
-        unanswered(&self.pending)
+        unanswered(&self.pending, &self.finals)
     }
 
     /// Whether an in-dialog request other than a BYE, the caller's or a
@@ -275,24 +275,29 @@ impl CallWire {
 
     /// The loss model dropped the copy `d` on its way to `side`: one more
     /// lost copy, and an in-dialog request the side was still sent, which a
-    /// 487 may answer as relayed toward it. The call's loss-fact store tells
-    /// each lost copy as it is lost.
+    /// 487 may answer as relayed toward it, or a 2xx its re-INVITE was. The
+    /// call's loss-fact store tells each lost copy as it is lost.
     pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
-        let mut f = self.facts.lock().unwrap();
+        let mut facts = self.facts.lock().unwrap();
+        let f = &mut *facts;
         f.lost_copies += 1;
-        let id = d.id();
-        let (Dir::In, None, Some(method), Some(cseq)) = (dir, id.status, id.method, id.cseq) else {
-            return;
-        };
-        if !in_dialog(method, id) {
+        if dir != Dir::In {
             return;
         }
-        let finals = match side {
-            Side::Caller => Some(&mut f.finals),
-            Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
+        let (id, now) = (d.id(), self.clock.now_ms());
+        let (pending, finals) = match side {
+            Side::Caller => (&mut f.pending, &mut f.finals),
+            Side::Leg(role) => match f.legs.iter_mut().find(|l| l.role == role) {
+                Some(leg) => (&mut leg.pending, &mut leg.finals),
+                None => return,
+            },
         };
-        if let Some(finals) = finals {
-            finals.took(method, cseq, self.clock.now_ms());
+        match (id.status, id.method, id.cseq) {
+            (Some(_), ..) => note_lost_2xx(pending, id, now),
+            (None, Some(method), Some(cseq)) if in_dialog(method, id) => {
+                finals.took(method, cseq, now)
+            }
+            _ => {}
         }
     }
 
@@ -379,7 +384,14 @@ impl<'a> Crossed<'a> {
     fn awaiting(&self, method: &str, now: i64) -> Awaiting {
         let (method, placed) = (method.to_string(), self.at);
         let body = sip_message::sniff::body(self.raw).and_then(sip_message::body_digest);
-        Awaiting { method, sent_at: now, placed, setup_refused: false, body }
+        Awaiting {
+            method,
+            sent_at: now,
+            placed,
+            setup_refused: false,
+            body,
+            lost_2xx_ms: Vec::new(),
+        }
     }
 }
 

@@ -19,7 +19,7 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
 
 1. **One module.** Every explanation that reads loss is a function of `rfc_rules::loss`, one
    per question: a side's own request refused (500 behind a higher CSeq, 481 on an ended
-   dialog); an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
+   dialog) or unanswered, its 2xx lost as a BYE ended the dialog; an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
    gap, a CSeq gone backwards, a request on an ended dialog, a re-INVITE over an accepted
    INVITE, a final's To tag, a reliable provisional after the final); an owed ACK or PRACK
    missing at the taker; a message taken behind a later one it was sent before; a relayed
