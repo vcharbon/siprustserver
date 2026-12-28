@@ -9,7 +9,9 @@ defect. Every flag is in `--help`; this page is the order of work.
 
 The element under test is at `192.0.2.5:5060`, the generator's host at `192.0.2.1`. The caller
 sends from port 6000 (`--base-port`) and the callee listens on the next one: route the calls to
-`192.0.2.1:6001` first.
+`192.0.2.1:6001` first. `fz_cell` expects that one destination and no no-answer time on it: a
+callee whose `PRACK` is withheld rings past 64·T1 (32 s), and an element that gives up sooner
+fails the call.
 
 ```bash
 cargo build --release -p callfuzz-load -p callfuzz
