@@ -12,9 +12,9 @@ use crate::keepalive_shift::{count_difference, Shift};
 /// exception 8 ([`super::lost_bye`]) admitted. Only a call that `lost` a
 /// worker may see a request sent again, an ACK delivered late or an
 /// unreliable provisional missing, but that a backup taking over from a primary that
-/// stopped on purpose repeats the ACK it holds and one other request, a limitation meant to go; only one that changed serving node
-/// (`trying` above zero) a request crossing a BYE answered 481; and only
-/// one whose survivor may also lack its end (`end_lost`) the rest of
+/// stopped on purpose repeats the last ACK and the last other request, a limitation meant to
+/// go; only one that changed serving node (`trying` above zero) a request crossing a BYE
+/// answered 481; and only one whose survivor may also lack its end (`end_lost`) the rest of
 /// exception 8.
 pub(super) fn party_difference(
     uncut: &Transcript,
@@ -33,8 +33,9 @@ pub(super) fn party_difference(
 /// expectation's optional request missing, a request `fold` admits, and,
 /// when the call `lost` a worker:
 /// - a request sent again, once, before its call's BYE unless it is that
-///   BYE: the request whose answer died with the worker. An ACK and one
-///   other in all where the call moved to a survivor (`shift`) with no worker lost;
+///   BYE: the request whose answer died with the worker. The last
+///   ACK and the last other alone where the call moved to a survivor (`shift`) with no
+///   worker lost;
 /// - an ACK delivered later than in the uncut run, the answer of the 2xx's
 ///   retransmission.
 fn requests_difference<'a>(
@@ -47,7 +48,7 @@ fn requests_difference<'a>(
     let (mut i, mut j) = (0, 0);
     let mut late_acks: Vec<&Token> = Vec::new();
     let mut again: HashSet<String> = HashSet::new();
-    let mut repeated = false;
+    let mut repeated: HashSet<bool> = HashSet::new();
     while i < uncut.len() || j < cut.len() {
         let (u, c) = (uncut.get(i), cut.get(j));
         if let Some(pos) = c.and_then(|c| late_acks.iter().position(|a| a.text() == c.text())) {
@@ -59,10 +60,13 @@ fn requests_difference<'a>(
         } else if u.is_some_and(|u| u.optional) {
             i += 1;
         } else if let Some(c) = c.filter(|c| {
-            (lost || (taken_over && (c.is_request("ACK") || !repeated)))
-                && sent_again(c, &cut[..j], &again)
+            sent_again(c, &cut[..j], &again)
+                && (lost
+                    || (taken_over
+                        && !repeated.contains(&c.is_request("ACK"))
+                        && is_last(c, &cut[..j])))
         }) {
-            repeated |= !c.is_request("ACK");
+            repeated.insert(c.is_request("ACK"));
             again.insert(c.text());
             j += 1;
         } else if let Some(u) = u.filter(|u| lost && u.is_request("ACK")) {
@@ -75,6 +79,15 @@ fn requests_difference<'a>(
         }
     }
     late_acks.first().map(|ack| format!("requests: {} never delivered", ack.text()))
+}
+
+/// Whether nothing of the kind of `c`, an ACK or another request, came in its call between
+/// its first copy and it, the CANCEL of an INVITE being of that INVITE.
+fn is_last(c: &Token, earlier: &[Token]) -> bool {
+    let is_ack = c.is_request("ACK");
+    let is_own_cancel = |e: &Token| c.is_request("INVITE") && e.is_request("CANCEL");
+    let kind = |e: &&Token| e.call == c.call && e.is_request("ACK") == is_ack && !is_own_cancel(e);
+    earlier.iter().rev().find(kind).is_some_and(|last| last.text() == c.text())
 }
 
 /// Whether `c`, following `earlier`, is a request sent again: a copy of an

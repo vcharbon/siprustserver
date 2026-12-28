@@ -105,12 +105,16 @@ impl B2buaCore {
                 move |within| {
                     let (limiter, ctx) = (limiter.clone(), ctx.clone());
                     Box::pin(async move {
-                        let until = Instant::now() + within;
                         let relay = crate::anchor::flush(&ctx, within);
-                        let flushed = tokio::join!(limiter.flush(within), relay).0;
-                        leave(&ctx, until.saturating_duration_since(Instant::now())).await;
-                        flushed
+                        tokio::join!(limiter.flush(within), relay).0
                     })
+                }
+            }),
+            end_links: Arc::new({
+                let ctx = self.ctx.clone();
+                move |within| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move { leave(&ctx, within).await })
                 }
             }),
             releases_waiting: Arc::new({

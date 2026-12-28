@@ -270,7 +270,7 @@ the proxy nodes reach the SIP port of a worker on TCP.
 | `connect_within`, `reopened_after` | 500 ms, 100 ms | The time to open a link, and the pause before the next try. |
 | `resumed_within` | 500 ms | A link that breaks is opened again at once. Past this time, its messages go to the other worker of each call. |
 | `unacknowledged` | 500 ms | The time without an acknowledgement after which the machine of the worker is lost. The kernel sees it up to twice as late. A worker that reads nothing for this time, its queue full, is lost too. |
-| `left_within` | 20 s | The time the proxy keeps messages for a worker that stops and asked for no more. Then the link is closed, and they go to the other worker of each call. Longer than the last steps of a planned exit, below 32 s. |
+| `left_within` | 20 s | The time the proxy keeps messages for a worker that stops and asked for no more. Then the link is closed, and they go to the other worker of each call. Below 32 s, and longer than a worker can take from there: `B2BUA_DRAIN_GRACE_MS` − `B2BUA_DRAIN_MIN_MS` + 2 × `B2BUA_DRAIN_RELEASE_FLUSH_MS` + `B2BUA_DRAIN_CDR_FLUSH_MS` + `B2BUA_DRAIN_HEAD_READ_MS`, 17.4 s by default. Nothing checks this: raise it with them. |
 | `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
 | `max_lines` | 64 | The links a worker accepts. |
 

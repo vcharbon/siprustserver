@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use crate::attribution::names_no_call;
 use crate::event::TransactionEvent;
 
+use super::handled::Output;
 use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::stream_gate::{OnStream, Queued};
@@ -106,7 +107,7 @@ impl Owner {
         let Some(tx) = self.unattributed_tx.as_ref() else { return true };
         while let Some(queued) = self.deferred_unattributed.pop_front() {
             match tx.try_send(queued) {
-                Ok(()) => {}
+                Ok(()) => self.event_ages.handled.entered(Output::Unattributed),
                 Err(mpsc::error::TrySendError::Full(refused)) => {
                     self.deferred_unattributed.push_front(refused);
                     self.arm_event_retry();
@@ -132,7 +133,10 @@ impl Owner {
         let refused = match queued {
             None => true,
             Some(queued) => match tx.try_send(queued) {
-                Ok(()) => return true,
+                Ok(()) => {
+                    self.event_ages.handled.entered(Output::Unattributed);
+                    return true;
+                }
                 Err(refused) => matches!(refused, mpsc::error::TrySendError::Full(_)),
             },
         };

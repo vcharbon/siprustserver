@@ -80,7 +80,7 @@ cells is held exactly by `quiet-sweep.ratchet`, apart from the turn-point sweep'
 
 A worker's planned exit loses no message, so every stream call is held to its uncut run, quiet or
 not, and is also cut so that the exit comes at each millisecond of each exchange. The backup may repeat the
-ACK it holds and the one request the worker had just sent, and shift a keepalive. This is a
+last ACK of a call and its last other request, and shift a keepalive. This is a
 limitation, not the rule: the judge admits no more, and stops admitting it once the backup sends neither.
 
 A stream call that was not quiet is still held to R3 and R4, and to the protocol: a worker that

@@ -13,23 +13,34 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
 use super::event_age::EventAges;
+use super::handled::Output;
 use super::stream_gate::Queued;
 use crate::event::TransactionEvent;
 
 /// The receiving end of one lane. Taking an event gives its place back to the
 /// connection it came on.
-pub struct LaneEvents(mpsc::Receiver<Queued>);
+pub struct LaneEvents {
+    events: mpsc::Receiver<Queued>,
+    lane: Output,
+    ages: Arc<EventAges>,
+}
 
 impl LaneEvents {
     /// The next event of the lane; `None` once the layer is gone and the lane is
     /// drained.
     pub async fn recv(&mut self) -> Option<TransactionEvent> {
-        self.0.recv().await.map(|queued| queued.event)
+        self.ages.handled.asks_for_more();
+        let Queued { event, .. } = self.events.recv().await?;
+        self.ages.handled.taken(self.lane);
+        Some(event)
     }
 
     /// The next event of the lane if one is there now.
     pub fn try_recv(&mut self) -> Result<TransactionEvent, TryRecvError> {
-        self.0.try_recv().map(|queued| queued.event)
+        self.ages.handled.asks_for_more();
+        let Queued { event, .. } = self.events.try_recv()?;
+        self.ages.handled.taken(self.lane);
+        Ok(event)
     }
 }
 
@@ -48,13 +59,16 @@ impl TransactionEvents {
         (keepalive, unattributed): (Option<mpsc::Receiver<Queued>>, Option<mpsc::Receiver<Queued>>),
         ages: Arc<EventAges>,
     ) -> Self {
-        let (keepalive, unattributed) = (keepalive.map(LaneEvents), unattributed.map(LaneEvents));
+        let on = |lane, events| LaneEvents { events, lane, ages: ages.clone() };
+        let keepalive = keepalive.map(|events| on(Output::Keepalive, events));
+        let unattributed = unattributed.map(|events| on(Output::Unattributed, events));
         Self { events, keepalive, unattributed, ages }
     }
 
     /// The next event of the queue; `None` once the layer is gone and the
     /// queue is drained.
     pub async fn recv(&mut self) -> Option<TransactionEvent> {
+        self.ages.handled.asks_for_more();
         let Queued { event, .. } = self.events.recv().await?;
         self.ages.taken();
         Some(event)
@@ -62,6 +76,7 @@ impl TransactionEvents {
 
     /// The next event of the queue if one is there now.
     pub fn try_recv(&mut self) -> Result<TransactionEvent, TryRecvError> {
+        self.ages.handled.asks_for_more();
         let Queued { event, .. } = self.events.try_recv()?;
         self.ages.taken();
         Ok(event)

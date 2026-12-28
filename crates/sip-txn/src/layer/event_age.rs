@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::handled::{Handled, Output};
+
 /// The entry stamps of the events in the queue.
 pub(crate) struct EventAges {
     base: Instant,
@@ -22,6 +24,8 @@ pub(crate) struct EventAges {
     entered: AtomicU64,
     /// Events taken from it.
     taken: AtomicU64,
+    /// What the consumer is done with, of this queue and of the lanes.
+    pub(crate) handled: Handled,
 }
 
 impl EventAges {
@@ -36,6 +40,7 @@ impl EventAges {
             mask,
             entered: AtomicU64::new(0),
             taken: AtomicU64::new(0),
+            handled: Handled::default(),
         }
     }
 
@@ -53,22 +58,14 @@ impl EventAges {
     /// The event stamped at `place` is in the queue. Producer only.
     pub(crate) fn entered(&self, place: u64) {
         self.entered.store(place + 1, Release);
-    }
-
-    /// How many events entered the queue since it opened. Producer only.
-    pub(crate) fn entered_so_far(&self) -> u64 {
-        self.entered.load(Relaxed)
-    }
-
-    /// Whether the consumer took the first `count` events.
-    pub(crate) fn took(&self, count: u64) -> bool {
-        self.taken.load(Acquire) >= count
+        self.handled.entered(Output::Events);
     }
 
     /// One event left the queue. Consumer only.
     pub(crate) fn taken(&self) {
         let taken = self.taken.load(Relaxed);
         self.taken.store(taken + 1, Release);
+        self.handled.taken(Output::Events);
     }
 
     /// How long the oldest event in the queue has waited; zero when none

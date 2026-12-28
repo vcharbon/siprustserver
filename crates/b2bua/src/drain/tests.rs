@@ -438,3 +438,41 @@ async fn a_window_still_open_at_the_grace_holds_no_exit_past_it() {
     assert_eq!(out.exit, DrainExit::Grace);
     assert_eq!(out.elapsed, Duration::from_secs(5), "the grace bounds the drain");
 }
+
+/// A flush that runs to its bound takes nothing from the links: they end after it, with all
+/// the time left before the exit's last instant, and the exit is read again behind them.
+#[tokio::test(start_paused = true)]
+async fn the_links_end_after_the_flush_with_a_time_of_their_own() {
+    let secs = Duration::from_secs;
+    let start = tokio::time::Instant::now();
+    let (held, asked) = (Arc::new(AtomicBool::new(true)), Arc::new(std::sync::Mutex::new(vec![])));
+    let (behind, noted) = (held.clone(), asked.clone());
+    let (reading, applied) = (held.clone(), held.clone());
+    let inputs = DrainInputs::new(|| 1, move || reading.load(Ordering::SeqCst), || true)
+        .with_release_flush(flush_taking(secs(60), 1, || {}))
+        .with_links_ended_by(move |within| {
+            let first = {
+                let mut noted = noted.lock().unwrap();
+                noted.push((start.elapsed(), within));
+                noted.len() == 1
+            };
+            let (behind, applied) = (behind.clone(), applied.clone());
+            Box::pin(async move {
+                if first {
+                    behind.store(false, Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(13)).await;
+                        applied.store(true, Ordering::SeqCst);
+                    });
+                }
+                true
+            })
+        });
+    let bounds = DrainBounds { floor: secs(1), release_flush: secs(3), ..bounds(secs(8)) };
+    let out = drain_until_quiescent(inputs, bounds).await;
+    assert_eq!(out.exit, DrainExit::CaughtUp);
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked[0], (secs(4), secs(7)), "after the flush, up to the grace and one flush");
+    assert_eq!(asked.len(), 2, "the write served last was applied before the exit: {asked:?}");
+    assert_eq!(out.elapsed, Duration::from_millis(4_014));
+}

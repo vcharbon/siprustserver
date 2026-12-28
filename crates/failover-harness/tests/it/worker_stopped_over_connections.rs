@@ -16,10 +16,12 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngine};
+use b2bua::limiter::LimiterEntry;
 use b2bua_harness::Pace;
-use failover_harness::cluster::{Cluster, ClusterRecipe, OUTSIDE, PROXY, WORKERS};
+use failover_harness::cluster::{Cluster, ClusterRecipe, LIMITER, OUTSIDE, PROXY, TRUNK, WORKERS};
 use failover_harness::sweep::{ALICE, BOB};
 use failover_harness::{assert_call_fully_over, worker_ordinals, DrainBounds, DrainExit};
+use http_net_testkit::Fault;
 use scenario_harness::{Agent, Dialog};
 use sip_message::generators::InDialogMethod;
 use sip_message::Transport;
@@ -41,7 +43,7 @@ fn soon() -> DrainBounds {
     DrainBounds { accept: Duration::ZERO, floor: Duration::from_millis(100), ..BOUNDS }
 }
 
-/// Bob over TCP, and dave over UDP.
+/// Bob over TCP, and dave over UDP, his calls counted by the limiter.
 fn to_each_over_its_own() -> ClusterRecipe {
     ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {
         let engine = ScriptedDecisionEngine::builder().fallback(move |asked| {
@@ -49,6 +51,9 @@ fn to_each_over_its_own() -> ClusterRecipe {
             let (callee, over) = if is_dave { (DAVE, "udp") } else { (BOB, "tcp") };
             let mut route = route_to("127.0.0.1", at(callee).port());
             route.destination.transport = Some(over.into());
+            if is_dave {
+                route.call_limiter = vec![LimiterEntry { id: TRUNK.into(), limit: 8 }];
+            }
             NewCallResponse::Route(route)
         });
         Arc::new(engine.build())
@@ -65,6 +70,21 @@ async fn answered(caller: &Agent, bob: &Agent, front: &str) -> (Dialog, Dialog, 
     let callers = call.ack().await;
     bob.receive("ACK").await;
     (callers, uas.dialog(), [primary, backup])
+}
+
+/// A call of `caller` over UDP that `worker` serves, answered; those the other took are ended.
+async fn answered_on(worker: &str, caller: &Agent, callee: &Agent) -> Dialog {
+    loop {
+        let (mut dialog, _, [primary, _]) = answered(caller, callee, PROXY).await;
+        if primary == worker {
+            return dialog;
+        }
+        hangs_up(&mut dialog, callee).await;
+    }
+}
+
+fn calls_of(cluster: &Cluster) -> Vec<String> {
+    cluster.fh.turn_points().calls().into_iter().map(|(call, _)| call).collect()
 }
 
 /// One INFO on `dialog`, which `other` answers.
@@ -169,15 +189,8 @@ async fn a_worker_never_idle_still_ends_its_links() {
     let bob = cluster.fh.agent("bob", BOB).await;
     let dave = cluster.fh.agent("dave", DAVE).await;
     let (mut quiet, _, [worker, _]) = answered(&alice, &bob, OUTSIDE).await;
-    let mut calls = vec![cluster.fh.turn_points().first_call().expect("a call").0];
-    let mut talking = loop {
-        let (mut dialog, _, [primary, _]) = answered(&carol, &dave, PROXY).await;
-        if primary == worker {
-            break dialog;
-        }
-        hangs_up(&mut dialog, &dave).await;
-    };
-    calls.extend(cluster.fh.turn_points().calls().into_iter().map(|(call, _)| call).skip(1));
+    let mut talking = answered_on(&worker, &carol, &dave).await;
+    let calls = calls_of(&cluster);
 
     cluster.fh.withdraw_routing(&worker);
     let mut drain = cluster.node(&worker).begin_drain_detached(soon());
@@ -235,5 +248,48 @@ async fn what_a_slow_worker_read_last_is_served() {
         tokio::join!(stops, talks);
         hangs_up(&mut callers, &bob).await;
         ends_clean(cluster, &name, &[call], &[&alice, &bob]).await;
+    }
+}
+
+/// The limiter answers too late as the worker stops with a release to send: the flush runs to
+/// its bound, and the links end after it all the same. Alice's request, sent at each millisecond
+/// around that, is served.
+#[tokio::test(start_paused = true)]
+async fn a_slow_limiter_takes_no_time_from_the_links() {
+    let flushed = u64::try_from((soon().floor + soon().release_flush).as_millis()).expect("ms");
+    for after in flushed - 8..=flushed + 8 {
+        let name = format!("stopped-over-tcp-limiter-{after}");
+        let recipe = to_each_over_its_own();
+        let mut cluster = Cluster::start_over(Transport::Tcp, &name, &recipe, &[ALICE, BOB]).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let carol = cluster.fh.agent("carol", CAROL).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let dave = cluster.fh.agent("dave", DAVE).await;
+        let (mut callers, _, [worker, _]) = answered(&alice, &bob, OUTSIDE).await;
+        let mut counted = answered_on(&worker, &carol, &dave).await;
+        let calls = calls_of(&cluster);
+        let limiter = at(LIMITER);
+        cluster.http.apply_fault(Fault::Delay { dst: limiter, ms: 1_500 });
+        hangs_up(&mut counted, &dave).await;
+        cluster.fh.withdraw_routing(&worker);
+        let mut drain = cluster.node(&worker).begin_drain_detached(soon());
+        let stops = async {
+            let drained = loop {
+                match drain.poll() {
+                    Some(drained) => break drained,
+                    None => tokio::time::sleep(TICK).await,
+                }
+            };
+            assert_eq!(drained.release_flush.given_up, 1, "{drained:?}");
+            leaves(&mut cluster, &worker, soon()).await;
+        };
+        let talks = async {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            asks(&mut callers, &bob).await;
+        };
+        tokio::join!(stops, talks);
+        cluster.http.apply_fault(Fault::Resume { dst: limiter });
+        hangs_up(&mut callers, &bob).await;
+        ends_clean(cluster, &name, &calls, &[&alice, &carol, &bob, &dave]).await;
     }
 }

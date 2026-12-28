@@ -1,6 +1,6 @@
 //! How a layer whose node stops empties the links its messages come on
 //! ([`sip_net::link`]): whoever writes there is asked for no more, and each message
-//! written before is handed to the consumer. What comes elsewhere goes on meanwhile and is
+//! written before is handled by the consumer. What comes elsewhere goes on meanwhile and is
 //! not waited for.
 
 use std::time::Duration;
@@ -12,7 +12,7 @@ use super::handle::{Command, TransactionLayer};
 const LOOK: Duration = Duration::from_millis(1);
 
 impl TransactionLayer {
-    /// Resolves once the consumer took every message that came on a link, its far ends
+    /// Resolves once the consumer handled every message that came on a link, its far ends
     /// writing no more, and what this layer sent there is written; `false` at once where no
     /// home is on a link. The layer goes on sending. A second call waits for what was sent
     /// since the first. The caller bounds the wait.
@@ -36,7 +36,7 @@ impl TransactionLayer {
                 Err(_) => return true,
             }
         };
-        while !self.metrics().ages().took(entered) {
+        while !self.metrics().ages().handled.is_past(entered) {
             tokio::time::sleep(LOOK).await;
         }
         true

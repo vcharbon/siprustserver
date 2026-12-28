@@ -58,7 +58,7 @@ impl ReplicatedB2buaSut {
 
     /// Begin the [`exit`](Self::exit) of a drained process beside the test; once it ended,
     /// [`exited`](Self::exited) is owed. A process outlives its drained close a while
-    /// ([`ENDS_AFTER`]).
+    /// (`ENDS_AFTER`).
     pub fn begin_exit(&mut self, bounds: b2bua::drain::DrainBounds) -> tokio::task::JoinHandle<()> {
         let core = self.core.take();
         tokio::spawn(async move {

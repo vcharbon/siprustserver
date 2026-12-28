@@ -188,6 +188,25 @@ fn a_planned_stop_repeats_the_ack_and_one_request_and_adds_nothing_else() {
         assert_eq!(differs(&with_bob(twice.clone()), stopped), Vec::<String>::new());
         twice.push(req("BYE", 2, "x", "b"));
         assert_eq!(differs(&with_bob(twice), stopped).len(), 1, "two requests repeated");
+        let to_bob = |method: &str, cseq| req(method, cseq, "x", "b");
+        let mut talked = callee("x", 1);
+        talked.splice(2.., [to_bob("INFO", 2), to_bob("INVITE", 3), to_bob("ACK", 3)]);
+        talked.push(to_bob("BYE", 4));
+        let repeating = |request: Seen| {
+            let mut again = talked.clone();
+            again.insert(5, request);
+            differences(&with_bob(talked.clone()), &with_bob(again), stopped, false)
+        };
+        assert_eq!(repeating(to_bob("INVITE", 3)), Vec::<String>::new());
+        assert_eq!(repeating(to_bob("ACK", 3)), Vec::<String>::new());
+        assert_eq!(repeating(to_bob("INFO", 2)).len(), 1, "a request before the last");
+        assert_eq!(repeating(ack()).len(), 1, "an ACK before the last");
+        let invite = || req("INVITE", 1, "x", "");
+        let cancelled = vec![invite(), req("CANCEL", 1, "x", ""), req("ACK", 1, "x", "b")];
+        let mut again = cancelled.clone();
+        again.insert(2, invite());
+        let found = differences(&with_bob(cancelled), &with_bob(again), stopped, false);
+        assert_eq!(found, Vec::<String>::new(), "an INVITE cancelled and not answered yet");
         let mut trying = uncut();
         trying.parties.get_mut("alice").unwrap().insert(1, resp(100, 7, "INVITE"));
         assert_eq!(differs(&trying, stopped).len(), 1, "a second 100");

@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use crate::event::{EventQueueClass, TransactionEvent};
 use crate::timers::ms;
 
+use super::handled::Output;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::stream_gate::Queued;
@@ -57,7 +58,10 @@ impl Owner {
             return self.emit(event);
         };
         match lane.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.event_ages.handled.entered(Output::Keepalive);
+                true
+            }
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics.keepalive_lane_drops.fetch_add(1, Relaxed);
                 false

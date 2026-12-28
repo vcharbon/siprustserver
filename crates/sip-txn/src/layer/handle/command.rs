@@ -14,6 +14,7 @@ use crate::event::ClientTransactionHandle;
 use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 
+use super::super::handled::Mark;
 use super::super::held_cancel::CancelledInvite;
 use super::super::home::HomeId;
 use super::super::key::ServerTxnKey;
@@ -105,10 +106,10 @@ pub(in crate::layer) enum Command {
         key: ServerTxnKey,
         reply: oneshot::Sender<bool>,
     },
-    /// Reply, every packet taken before being handled, with how many events entered the
-    /// queue so far; `None` while some wait for room in it.
+    /// Reply, every packet taken before being read, with how many events entered each
+    /// output so far; `None` while some wait for room in one.
     EventsEntered {
-        reply: oneshot::Sender<Option<u64>>,
+        reply: oneshot::Sender<Option<Mark>>,
     },
     /// Attribute the server transaction `key`, opened attributed to no call,
     /// to `call_ref`. Nothing replies: the commands sent after it are taken

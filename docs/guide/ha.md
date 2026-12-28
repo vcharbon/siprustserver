@@ -187,7 +187,8 @@ call that a backup holds.
 
 Over TCP or TLS this holds with no silence before the exit: the worker asks each proxy for no more, and
 the proxy keeps the next messages for the backup. They wait a few tenths of a second, and several
-seconds when the limiter or the CDR broker is slow, 20 s at most.
+seconds when the CDR broker is slow, 20 s at most. It does not hold for a worker whose endpoint is removed
+from the slice without the `terminating` state, as when a label of its pod changes: its links are cut at once.
 
 Temporary limitation, over TCP or TLS: the backup can send once more the ACK of the call and the
 last request of the worker, and a keepalive can come early or late.
