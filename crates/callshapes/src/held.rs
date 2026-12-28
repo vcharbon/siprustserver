@@ -197,6 +197,8 @@ const RINGS_UNDER_A_CANCEL: Duration = TRANSIT.saturating_mul(6);
 ///   CANCEL lost, or crossed by the answer, ended nothing before the BYE, and
 ///   any final to it will do. Pending, this reception also keeps the goals the
 ///   487 ends the call with.
+/// - The call lasts until her INVITE drew its final: her BYE's 200 ends the
+///   dialog, not the INVITE's client transaction (§17.1.1).
 fn bye_behind_the_cancel(b: &mut Build) {
     let answered = |s: &StateInner| s.leg_ref("alice").is_some_and(|l| l.was_confirmed());
     let not_cancelled = move |s: &StateInner| {
@@ -215,6 +217,9 @@ fn bye_behind_the_cancel(b: &mut Build) {
         Goal::new(Barrier::None, bye).after(TRANSIT / 2).until(Barrier::pred("answered", answered)),
         Goal::new(Barrier::None, refused).until(Barrier::pred("not_cancelled", not_cancelled)),
     ]);
+    b.phases.push(phase("invite_final", move |s| {
+        answered(s) || s.leg_ref("alice").is_some_and(|l| l.first_final().is_some())
+    }));
 }
 
 /// The network lost a copy of a CANCEL of the call, on whichever leg.
