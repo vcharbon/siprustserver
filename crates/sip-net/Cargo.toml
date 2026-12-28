@@ -51,5 +51,7 @@ sip-message = { path = "../sip-message" }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The limits and the door are tested on the paused clock.
+tokio = { workspace = true, features = ["test-util"] }
 # The capture tests read what the endpoint wrote with the capture decoder.
 sip-pcap = { path = "../sip-pcap" }

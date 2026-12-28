@@ -8,13 +8,14 @@
 use std::net::SocketAddr;
 
 use sip_message::generators::{
-    generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts, OutOfDialogMethod,
+    generate_out_of_dialog_request, generate_response, GenerateOutOfDialogRequestOpts,
+    GenerateResponseOpts, OutOfDialogMethod,
 };
 use sip_message::header::{self, Uri, Via};
-use sip_message::sniff::response_to;
-use sip_message::{Bytes, SipStr, Transport};
+use sip_message::{Bytes, CustomParser, SipMessage, SipParser, SipStr, Transport};
 
 use super::facts::{CameOn, GoesTo, Outside, Stated};
+use crate::parse_guard::parse_datagram;
 
 /// The OPTIONS by which the worker at `near` asks the proxy at `far` for no more on their
 /// link, the `serial`th of that worker. `None` where its addresses make none.
@@ -41,17 +42,33 @@ pub(super) fn asks_for_no_more(
     GoesTo { outside, peer: None, leaving: true }.stamp(asked.image()).ok()
 }
 
-/// The proxy's answer to `asked`, which states `outside`.
+/// The proxy's answer to `asked`, which states `outside`. `None` where `asked` is no request.
 pub(super) fn answers(outside: Outside, asked: &[u8]) -> Option<Bytes> {
-    let answer = response_to(asked, 200, "OK", "link")?;
-    CameOn { outside, peer: None, unreached: false, leaving: true }.stamp(&answer).ok()
+    #[expect(clippy::disallowed_methods, reason = "a worker of this stack built it")]
+    let parser = CustomParser::built();
+    let parsed = parse_datagram(Bytes::copy_from_slice(asked), |raw| parser.parse_shared(raw));
+    let SipMessage::Request(asked) = parsed.ok()?.ok()? else { return None };
+    let opts = GenerateResponseOpts { to_tag: Some("link".into()), ..Default::default() };
+    let answer = generate_response(&asked, 200, "OK", &opts).ok()?;
+    CameOn { outside, peer: None, unreached: false, leaving: true }.stamp(answer.image()).ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use sip_message::{CustomParser, SipMessage, SipParser};
-
     use super::*;
+
+    #[test]
+    fn what_is_no_request_is_not_answered() {
+        let outside = Outside {
+            transport: Transport::Tcp,
+            address: "198.51.100.1:5060".parse().expect("an address"),
+        };
+        for asked in
+            ["", "\r\n\r\n", "OPTIONS sip:192.0.2.1 SIP/2.0\r\n\r\n", "SIP/2.0 200 OK\r\n\r\n"]
+        {
+            assert!(answers(outside, asked.as_bytes()).is_none(), "{asked:?}");
+        }
+    }
 
     #[test]
     fn a_worker_asks_with_an_options_and_is_answered_200_over_tcp_and_tls() {

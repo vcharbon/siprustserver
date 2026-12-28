@@ -27,6 +27,8 @@ rfc-rules = { path = "../rfc-rules" }
 rtp-trace = { path = "../rtp-trace" }
 
 [dev-dependencies]
+# The tests advance the paused clock one settled step at a time.
+sip-clock = { path = "../sip-clock", features = ["testkit"] }
 # The RTP and RTCP datagrams the media-plane tests send.
 rtp-wire = { path = "../rtp-wire" }
 # The user-space instruction count behind `tests/it/projection_scaling.rs`.
