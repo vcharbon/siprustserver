@@ -83,6 +83,7 @@ mod discarded_invite_and_cancel;
 mod discarded_request_readmitted;
 mod dropped_responses_meet_the_limits;
 mod duplicate_ack_absorbed;
+mod early_bye_past_a_lost_487;
 mod early_dialog_bye;
 mod early_fork_bye;
 mod early_offerless_update_relay;
