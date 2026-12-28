@@ -43,7 +43,7 @@ pub fn minimise(
         files.verdict.signatures.iter().find(|s| s.sig == held.sig).map_or(&[], |s| &s.words);
     let times = options.times.unwrap_or(TIMES);
     let into = free(dir.join(format!("minimise-{}", seed_text(seed))));
-    let faults = run.faults(&options.rates);
+    let faults = run.faults(&original.shape, &options.rates);
     let stated = |left: &Left| {
         let gone = faults.iter().filter(|fault| !left.faults.contains(fault));
         let rates = options.rates.iter().cloned().chain(gone.map(|fault| without(fault)));

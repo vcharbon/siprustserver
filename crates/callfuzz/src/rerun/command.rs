@@ -33,7 +33,11 @@ const OWN: [(&str, bool); 15] = [
 
 /// The network faults a run states by a flag of their word, each of which a
 /// replay takes away by a rate of 0.
-const FAULTS: [&str; 4] = ["drop-rate", "dup-rate", "late-rate", "echo-rate"];
+const FAULTS: [&str; 4] = [LOSS, "dup-rate", "late-rate", "echo-rate"];
+/// The one of them an entry of the mix may state too, by its token `drop`.
+const LOSS: &str = "drop-rate";
+/// The rate of that token alone, where the run's flag states none.
+const LOSS_UNSTATED: &str = "0.001";
 
 /// A run's command and what it resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +56,8 @@ pub(super) struct Again<'a> {
     pub shape: &'a str,
     pub times: u32,
     /// The rates stated after the run's own, `<word>=<percent>`; one that
-    /// [`takes_a_fault_away`] takes the place of the run's flag.
+    /// [`takes_a_fault_away`] takes the place of the run's flag, and of the
+    /// loss the shape's entry of the mix states.
     pub rates: &'a [String],
     /// The pieces of the draw kept and the cells drawn among, each in place of
     /// the run's own where it is stated.
@@ -79,17 +84,32 @@ impl Recorded {
         })
     }
 
-    /// The [`FAULTS`] the run states above 0, each `<word>=<rate>`, without
-    /// those `rates` takes away.
-    pub(super) fn faults(&self, rates: &[String]) -> Vec<String> {
-        let stated = |word: &str| {
-            let mut args = self.argv.iter().skip_while(|arg| flag_of(arg) != Some(word));
-            let typed = args.next()?.split_once('=').map(|(_, rate)| rate);
-            let rate = typed.or_else(|| args.next().map(String::as_str))?;
-            let kept = !rates.contains(&without(word)) && rate.parse::<f64>().ok()? > 0.0;
-            kept.then(|| format!("{word}={rate}"))
+    /// The [`FAULTS`] the run states above 0 for the calls of `shape`, each
+    /// `<word>=<rate>`, without those `rates` takes away. The loss of the
+    /// shape's own entry of the mix stands over the run's flag.
+    pub(super) fn faults(&self, shape: &str, rates: &[String]) -> Vec<String> {
+        let above_0 = |rate: &&str| rate.parse::<f64>().is_ok_and(|rate| rate > 0.0);
+        let typed = |word: &'static str| self.values(word).next().filter(above_0);
+        let entry = self.values("scenario").find(|spec| shape_of(spec) == shape);
+        let mixed = entry.and_then(|spec| spec.split(',').skip(1).find_map(loss_token));
+        let stated = |word: &'static str| {
+            let rate = match mixed.filter(|_| word == LOSS) {
+                Some(Some(rate)) => Some(rate).filter(above_0),
+                Some(None) => typed(word).or(Some(LOSS_UNSTATED)),
+                None => typed(word),
+            }?;
+            (!rates.contains(&without(word))).then(|| format!("{word}={rate}"))
         };
         FAULTS.into_iter().filter_map(stated).collect()
+    }
+
+    /// Each value the command states for the flag of `word`.
+    fn values<'a>(&'a self, word: &'a str) -> impl Iterator<Item = &'a str> {
+        let args = self.argv.iter().enumerate().filter(move |(_, arg)| flag_of(arg) == Some(word));
+        args.filter_map(|(n, arg)| match arg.split_once('=') {
+            Some((_, value)) => Some(value),
+            None => self.argv.get(n + 1).map(String::as_str),
+        })
     }
 
     /// Whether the run's calls have seeds: the [`GENERATOR`] placed them.
@@ -137,8 +157,11 @@ impl Recorded {
             };
             let value = stated.or_else(|| valued.then(|| args.next().cloned()).flatten());
             talks |= flag == "--fuzz-audio";
-            let of_shape = |spec: &String| spec.split('=').next() == Some(call.shape);
+            let of_shape = |spec: &String| shape_of(spec) == call.shape;
             mix = mix.or(value.filter(|spec| flag == "--scenario" && of_shape(spec)));
+        }
+        if call.rates.contains(&without(LOSS)) {
+            mix = mix.map(|spec| lossless(&spec));
         }
         let (cps, duration) = pace(call.times, self.cps);
         let under = |name: &str| dir.join(name).display().to_string();
@@ -170,6 +193,28 @@ impl Recorded {
         );
         Ok(kept)
     }
+}
+
+/// The shape an entry of the mix places, `<shape>[=<weight>][,<token>]...`.
+fn shape_of(spec: &str) -> &str {
+    spec.split(['=', ',']).next().unwrap_or(spec)
+}
+
+/// The rate of the loss the `token` of a mix entry states, if it states one.
+fn loss_token(token: &str) -> Option<Option<&str>> {
+    let token = token.trim();
+    match token.strip_prefix("drop") {
+        Some("") => Some(None),
+        Some(rate) => rate.strip_prefix('=').map(Some),
+        None => None,
+    }
+}
+
+/// The entry `spec` of the mix without the loss it states.
+fn lossless(spec: &str) -> String {
+    let kept = |(n, token): &(usize, &str)| *n == 0 || loss_token(token).is_none();
+    let kept: Vec<&str> = spec.split(',').enumerate().filter(kept).map(|(_, t)| t).collect();
+    kept.join(",")
 }
 
 /// The rate that takes `fault` away, one of [`FAULTS`] at whatever rate.

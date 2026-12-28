@@ -78,13 +78,38 @@ fn a_call_is_placed_again_under_the_run_s_command() {
 fn a_replay_takes_a_network_fault_of_the_run_away() {
     let faults = ["--drop-rate=0.03", "--late-rate", "0", "--echo-rate", "0.05"];
     let run = recorded("faults", &[&["callfuzz-loadgen"][..], &faults].concat()).unwrap();
-    assert_eq!(run.faults(&[]), ["drop-rate=0.03", "echo-rate=0.05"]);
-    assert_eq!(run.faults(&["drop-rate=0".to_string()]), ["echo-rate=0.05"]);
+    assert_eq!(run.faults("fz_cell", &[]), ["drop-rate=0.03", "echo-rate=0.05"]);
+    assert_eq!(run.faults("fz_cell", &["drop-rate=0".to_string()]), ["echo-rate=0.05"]);
     let rates = ["echo-rate=0.05", "drop-rate=0.03"].map(without);
     let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &rates, only: &[], cells: None };
     let args = run.again(&call, Path::new("r")).unwrap().join(" ");
     assert!(args.starts_with("--late-rate 0 --scenario"), "{args}");
     assert!(args.ends_with("--echo-rate 0 --drop-rate 0"), "{args}");
+}
+
+/// The loss a shape's own entry of the mix states stands over the run's flag
+/// for its calls alone, and is taken away with it.
+#[test]
+fn a_replay_takes_the_loss_of_the_mix_away() {
+    let mix = ["--scenario", "fz_cell=1,drop=0.05,retransmit", "--scenario=fz_failover,drop"];
+    let argv = [&["callfuzz-loadgen", "--drop-rate", "0.03"][..], &mix].concat();
+    let run = recorded("mixed", &argv).unwrap();
+    assert_eq!(run.faults("fz_cell", &[]), ["drop-rate=0.05"]);
+    assert_eq!(run.faults("fz_failover", &[]), ["drop-rate=0.03"], "its token states no rate");
+    assert_eq!(run.faults("fz_other", &[]), ["drop-rate=0.03"]);
+    let unstated = recorded("unstated", &[&["callfuzz-loadgen"][..], &mix].concat()).unwrap();
+    assert_eq!(unstated.faults("fz_failover", &[]), ["drop-rate=0.001"]);
+    let gone = [without("drop-rate=0.05")];
+    assert!(run.faults("fz_cell", &gone).is_empty());
+    let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &gone, only: &[], cells: None };
+    let args = |call| run.again(&call, Path::new("r")).unwrap().join(" ");
+    let lossless = args(call.clone());
+    assert!(lossless.starts_with("--scenario fz_cell=1,retransmit --fuzz"), "{lossless}");
+    assert!(lossless.ends_with("--drop-rate 0"), "{lossless}");
+    let failover = args(Again { shape: "fz_failover", ..call.clone() });
+    assert!(failover.starts_with("--scenario fz_failover --fuzz"), "{failover}");
+    let lossy = args(Again { rates: &[], ..call });
+    assert!(lossy.contains("--scenario fz_cell=1,drop=0.05,retransmit"), "{lossy}");
 }
 
 /// Its finding names the reader beside the generator; a run no fuzzer drew,
