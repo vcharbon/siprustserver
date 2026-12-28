@@ -73,10 +73,11 @@ pub(in crate::layer) enum Command {
         peer: Option<PeerAt>,
         reply: oneshot::Sender<Reoffer>,
     },
-    /// Take back a 2xx this layer handed up, its call released since.
+    /// Take back a 2xx this layer handed up, its call released since. The reply
+    /// says whether it answers an INVITE client transaction no call holds.
     TakeBack2xx {
         resp: Box<SipResponse>,
-        reply: oneshot::Sender<()>,
+        reply: oneshot::Sender<bool>,
     },
     CancelTxnsForCall {
         call_ref: String,

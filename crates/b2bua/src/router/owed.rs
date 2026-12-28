@@ -68,7 +68,8 @@ impl<'a> OwedAnswer<'a> {
         let req = match message.as_ref() {
             SipMessage::Request(req) => req,
             SipMessage::Response(resp) if owed == Owed::HandBack => {
-                return super::unheld::hand_back(self.txn, resp).await;
+                super::unheld::hand_back(self.txn, resp).await;
+                return;
             }
             SipMessage::Response(_) => return,
         };

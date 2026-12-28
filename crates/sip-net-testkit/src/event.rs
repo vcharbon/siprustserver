@@ -108,4 +108,18 @@ impl SignalingNetworkEvent {
             | SignalingNetworkEvent::SendLost { bind_key, .. } => bind_key,
         }
     }
+
+    /// Name the bind this event happened at `name`.
+    pub fn rename_bind(&mut self, name: &str) {
+        match self {
+            SignalingNetworkEvent::BindAcquire { bind_key, .. }
+            | SignalingNetworkEvent::BindRelease { bind_key }
+            | SignalingNetworkEvent::SendCalled { bind_key, .. }
+            | SignalingNetworkEvent::SendResult { bind_key, .. }
+            | SignalingNetworkEvent::RecvItem { bind_key, .. }
+            | SignalingNetworkEvent::RecvConsumed { bind_key, .. }
+            | SignalingNetworkEvent::ReEmit { bind_key, .. }
+            | SignalingNetworkEvent::SendLost { bind_key, .. } => *bind_key = name.into(),
+        }
+    }
 }

@@ -26,17 +26,19 @@ use crate::effects::{OutboundBody, OutboundTxnMode};
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
 /// with no call to hold it, from that home (ADR-0080), to `peer`, the
 /// authenticated one that sent it, and to no other. `ids` draws the branches.
-/// Any response to a request this node sent is its transaction layer's, a 2xx to an INVITE
-/// handed back to it: `matched_client_txn` when it matched one of the layer's transactions,
-/// which keeps the Via of the lost node whose INVITE it took over.
+/// A response to a request this node sent is its transaction layer's, though the request
+/// keeps the Via of the lost node it was taken over from: a non-2xx one that matched a
+/// client transaction (`matched_client_txn`), a 2xx to an INVITE the layer takes back.
 pub(super) async fn answer(
     ctx: &RouterCtx,
     (resp, matched_client_txn): (&SipResponse, bool),
     (src, home, peer): (SocketAddr, u8, Option<PeerAt>),
     ids: &mut TurnIds,
 ) {
-    if matched_client_txn || ctx.config.home_stated_by(resp.top_via()).is_some() {
-        return hand_back(&ctx.txn, resp).await;
+    let taken_back = hand_back(&ctx.txn, resp).await;
+    let refused = matched_client_txn && resp.status() >= 300;
+    if taken_back || refused || ctx.config.home_stated_by(resp.top_via()).is_some() {
+        return;
     }
     let from = (src.ip().to_string(), src.port());
     let now_ms = ctx.clock.now_ms();
@@ -66,11 +68,11 @@ pub(super) async fn answer(
 /// Hand `resp`, a response `txn` handed up for a call no longer here, back to
 /// it when it is a 2xx to an INVITE: its ACK is the layer's once the call
 /// released the INVITE's transaction ([`TransactionLayer::take_back_2xx`]).
-/// Any other response is owed nothing.
-pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) {
-    if (200..300).contains(&resp.status()) && resp.cseq().method() == Method::Invite {
-        let _ = txn.take_back_2xx(resp.clone()).await;
-    }
+/// Any other response is owed nothing. Returns whether the layer took it.
+pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) -> bool {
+    (200..300).contains(&resp.status())
+        && resp.cseq().method() == Method::Invite
+        && txn.take_back_2xx(resp.clone()).await.unwrap_or(false)
 }
 
 /// Where a request owed to a response goes: to `stated`, the address the response

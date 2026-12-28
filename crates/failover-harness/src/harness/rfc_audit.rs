@@ -155,9 +155,11 @@ impl FailoverHarness {
     /// reads a gap no party made. A relay lane, a face of a dual-face proxy or
     /// one of a proxy pair, carries part of a dialog too. So these binds are
     /// judged only by the rules decided on one message or one transaction at
-    /// one node: `response-destination`, `rport-echo`, `update-491-without-a-body`,
-    /// `ack-preserves-invite-route` and `rung-byte-identical`. Every other rule, the rest of the advisory
-    /// rules that gate the system under test included
+    /// one node (`response-destination`, `rport-echo`, `update-491-without-a-body`),
+    /// and by those that compare two messages of one transaction, the workers one
+    /// sender (`ack-preserves-invite-route`, `rung-byte-identical`): a worker that
+    /// takes a call over continues its transactions. Every other rule, the rest of
+    /// the advisory rules that gate the system under test included
     /// (`no-new-offer-while-offer-pending`, `answer-direction-matches-offer`,
     /// `zero-port-propagation`, `retry-after-491-backs-off`,
     /// `uas-2xx-retransmitted-until-ack`), judges the callers, the callees and
@@ -172,7 +174,8 @@ impl FailoverHarness {
             .chain(self.link_lanes(self.all_worker_sip_addrs.iter().copied()))
             .chain(self.link_lanes(self.views.all_sip_addrs().into_iter()))
             .collect();
-        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out)
+        let workers: Vec<_> = self.all_worker_sip_addrs.iter().map(|a| a.to_string()).collect();
+        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out, &workers)
     }
 }
 

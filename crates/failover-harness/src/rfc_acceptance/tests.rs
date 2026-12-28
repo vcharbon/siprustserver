@@ -40,7 +40,7 @@ fn opened(ids: &[&str], from_seq: u64) -> RfcAcceptance {
 
 /// `events` with every bind an endpoint.
 fn audited(events: &[Stamped<SignalingNetworkEvent>]) -> AuditedEvents {
-    AuditedEvents::of(events.to_vec(), HashSet::new())
+    AuditedEvents::of(events.to_vec(), HashSet::new(), &[])
 }
 
 const PROXY: &str = "127.0.0.1:5080";
@@ -316,13 +316,62 @@ fn a_scoped_out_worker_is_judged_by_the_rules_decided_at_one_node_alone() {
     ];
     let gating = |scoped_out: &[&str]| -> Vec<String> {
         let scoped_out = scoped_out.iter().map(|b| b.to_string()).collect();
-        let view = AuditedEvents::of(events.clone(), scoped_out);
+        let view = AuditedEvents::of(events.clone(), scoped_out, &[]);
         let (run, owners) = (ServingChanges::default(), OwnerFacts::default());
         let out = RfcAcceptance::default().partition(&view, |b| b == WORKER, run, &owners);
         out.gating.into_iter().map(|(rule, ..)| rule).collect()
     };
     assert!(gating(&[]).contains(&"max-forwards".to_string()), "{:?}", gating(&[]));
     assert_eq!(gating(&[WORKER]), [TIER_RULE]);
+}
+
+/// The worker that takes a call over ACKs a refusal on the Route of the INVITE the
+/// lost one sent; holding nothing of it, by the refusal alone.
+#[test]
+fn an_ack_is_judged_by_the_invite_another_worker_sent() {
+    let row = |raw: String, to: &str, route: &str| {
+        raw.replace("To: <sip:b@x>;tag=b", to).replacen("CSeq", &format!("{route}CSeq"), 1)
+    };
+    let routes = "Route: <sip:127.0.0.1:5080;lr>\r\nRoute: <sip:127.0.0.1:5075;lr>\r\n";
+    let judged = |invited_to: &str, invited_by: &str, ended: bool, acked_on: &str| {
+        let mut events = vec![
+            sent_at(
+                invited_by,
+                row(request("INVITE", 5, "z9hG4bK-i"), invited_to, routes),
+                PROXY,
+                1,
+            ),
+            sent_at(
+                OTHER_WORKER,
+                row(request("ACK", 5, "z9hG4bK-i"), "To: <sip:b@x>;tag=b", acked_on),
+                PROXY,
+                3,
+            ),
+        ];
+        if ended {
+            events.insert(1, sent_at(PROXY, request("BYE", 9, "z9hG4bK-e"), OTHER_WORKER, 2));
+        }
+        let workers = [WORKER, OTHER_WORKER].map(str::to_string);
+        let view = AuditedEvents::of(events, HashSet::from(workers.clone()), &workers);
+        let (run, owners) = (ServingChanges::default(), OwnerFacts::default());
+        let is_sut = |b: &str| b == WORKER || b == OTHER_WORKER;
+        let out = RfcAcceptance::default().partition(&view, is_sut, run, &owners);
+        let of_the_rule = |rule: &str| rule == "ack-preserves-invite-route";
+        let gating = out.gating.iter().filter(|f| of_the_rule(&f.0)).count();
+        (gating, out.explained.iter().filter(|(f, _)| of_the_rule(&f.0)).count())
+    };
+    let (dialling, in_dialog) = ("To: <sip:b@x>", "To: <sip:b@x>;tag=b");
+    let short = "Route: <sip:127.0.0.1:5080;lr>\r\n";
+    assert_eq!(judged(in_dialog, WORKER, false, routes), (0, 0), "the INVITE's Route");
+    assert_eq!(judged(in_dialog, WORKER, false, short), (1, 0), "it holds the dialog");
+    assert_eq!(judged(in_dialog, WORKER, true, short), (0, 1), "the dialog ended");
+    assert_eq!(
+        judged(in_dialog, OTHER_WORKER, true, short),
+        (1, 0),
+        "it sent the re-INVITE itself"
+    );
+    assert_eq!(judged(dialling, WORKER, false, short), (0, 1), "it holds nothing of the INVITE");
+    assert_eq!(judged(dialling, OTHER_WORKER, false, short), (1, 0), "it sent the INVITE itself");
 }
 
 /// The table, not the strikes, orders the rows.

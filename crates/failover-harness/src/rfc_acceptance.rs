@@ -12,7 +12,9 @@
 //!   `serving_node_trying`), a response the proxy sends to the call's owner
 //!   past its Via (ADR-0055 §8, `call_owner`), the owner that Via names gone or
 //!   the response a dialling INVITE's, a CSeq a request lost with its connection
-//!   leaves out (ADR-0089 §2, `lost_request`).
+//!   leaves out (ADR-0089 §2, `lost_request`), a worker's answers to two copies
+//!   of a health probe (ADR-0050 §2, `health_answer`), the ACK of a refused
+//!   INVITE its sender never sent and holds nothing of (ADR-0055 §12, `unheld_ack`).
 //!
 //! A window is anchored on the recording's **capture order** (`seq`), not on a
 //! timestamp: under a paused clock many messages share one `at_ms`/`sent_ms`, so
@@ -38,6 +40,7 @@ mod call_owner;
 mod health_answer;
 mod lost_request;
 mod serving_node_trying;
+mod unheld_ack;
 
 pub use audited::AuditedEvents;
 pub use call_owner::OwnerFacts;
@@ -248,7 +251,8 @@ impl RfcAcceptance {
 
     /// Run the cross-message audit over `audited` and classify the findings it
     /// judges (`judged`). A rule decided at one node reads every bind's
-    /// events; every other one those of the endpoints, what a scoped-out bind
+    /// events, a rule that compares two messages of one transaction the same
+    /// with the workers as one sender; every other one those of the endpoints, what a scoped-out bind
     /// sent not judged at its taker.
     ///
     /// A finding is accepted, by the row of the first window taking it, when
@@ -271,8 +275,12 @@ impl RfcAcceptance {
         let all = sip_net_testkit::rfc_cross_message_rules();
         let at_every_node = all.iter().filter(|r| audited::at_every_node(r.name()));
         self.classify(at_every_node, (&audited.every_node, &whole), &is_sut, run, owners, &mut out);
+        let across = all.iter().filter(|r| audited::across_workers(r.name()));
+        self.classify(across, (&audited.one_worker, &whole), &is_sut, run, owners, &mut out);
         let scoped = sip_net_testkit::rfc_cross_message_rules_scoped(audited.scoped_out.clone());
-        let at_endpoints = scoped.iter().filter(|r| !audited::at_every_node(r.name()));
+        let at_endpoints = scoped
+            .iter()
+            .filter(|r| !audited::at_every_node(r.name()) && !audited::across_workers(r.name()));
         self.classify(at_endpoints, (&audited.endpoints, &whole), &is_sut, run, owners, &mut out);
         out
     }
@@ -336,6 +344,9 @@ fn promise(
     }
     if lost_request::explained(rule, offending, capture, whole) {
         return Some(lost_request::PROMISE);
+    }
+    if unheld_ack::explained(rule, offending, capture, whole) {
+        return Some(unheld_ack::PROMISE);
     }
     if health_answer::explained(rule, offending, capture) {
         return Some(health_answer::PROMISE);

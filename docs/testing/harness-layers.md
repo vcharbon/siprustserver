@@ -61,10 +61,12 @@ Automatic (you cannot opt out, only waive per-rule):
   the response is a dialling INVITE's, bound for the primary. The same response
   explains an `rport-echo` finding at its taker. At its Drop the
   worker binds, a dual-face proxy's faces and a proxy pair's instances are
-  judged by `response-destination`, `rport-echo`, `update-491-without-a-body`,
-  `ack-preserves-invite-route` and `rung-byte-identical` alone: each is decided at one
-  node. A worker's answers to two copies of a health probe may differ (ADR-0050 §2), and the
-  last rule's finding there is explained. No other rule
+  judged by `response-destination`, `rport-echo` and `update-491-without-a-body`,
+  each decided at one node, and by `ack-preserves-invite-route` and
+  `rung-byte-identical`, which compare two messages of one transaction and read
+  the workers as one sender. Two of their findings are explained: a worker's answers to
+  two copies of a health probe differ in its health (ADR-0050 §2), and the ACK of a
+  refused INVITE this worker never sent and holds nothing of (ADR-0055 §12). No other rule
   judges them there, the other `gating_the_sut` ones included, for a takeover
   or a second face leaves each with part of a dialog. It adds one narrower scope for the **window table** of
   [ADR-0055](../adr/0055-services-are-ha-blind.md) §11, the only SUT-side
