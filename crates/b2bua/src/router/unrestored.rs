@@ -3,7 +3,8 @@
 //! nothing armed. A message for it that does not arm it is answered neither as
 //! a message for no call nor as a duplicate: it is left with nothing sent, its
 //! transaction relinquished, and the restored call answers its sender's next
-//! copy.
+//! copy. A request that came on a connection has none, and its sender is told
+//! to come back ([`let_go`]).
 //!
 //! The copy of the caller's initial INVITE of a call restored here by the
 //! copy's turn is judged at that turn ([`judge`]) and never makes the call
@@ -15,9 +16,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use sip_message::{SipMessage, SipRequest};
-use sip_txn::ServerTxnKey;
 
 use super::materialise::names_caller_invite;
+use super::one_owner::let_go;
 use super::resolve::names_a_dialog;
 use super::unroutable::answer_gone_copy;
 use super::wrong_home::Whence;
@@ -36,15 +37,15 @@ pub(super) async fn left_for_the_restore(
     call_ref: &str,
     event: &CallEvent,
 ) -> bool {
-    let CallEvent::Sip { message, .. } = event else { return false };
+    if !matches!(event, CallEvent::Sip { .. }) {
+        return false;
+    }
     if ctx.readiness.state() != ReadinessState::NotReady
         || partition_of(&ctx.config.self_ordinal, call_ref).0 != PartitionRole::Primary
     {
         return false;
     }
-    if let SipMessage::Request(req) = message.as_ref() {
-        leave_unanswered(ctx, req).await;
-    }
+    let_go(ctx, event).await;
     true
 }
 
@@ -57,17 +58,9 @@ pub(super) async fn left_naming_no_call_ref(ctx: &RouterCtx, event: &CallEvent) 
     let SipMessage::Request(req) = message.as_ref() else { return false };
     let left = names_a_dialog(req) && ctx.readiness.state() == ReadinessState::NotReady;
     if left {
-        leave_unanswered(ctx, req).await;
+        let_go(ctx, event).await;
     }
     left
-}
-
-/// Relinquish the server transaction of `req` while it is unanswered: the
-/// sender's next copy is a new arrival.
-async fn leave_unanswered(ctx: &RouterCtx, req: &SipRequest) {
-    if let Some(key) = ServerTxnKey::of(req) {
-        let _ = ctx.txn.relinquish_unanswered_server(key).await;
-    }
 }
 
 /// Whether `req` retransmits the initial INVITE of the parked `call_ref`: it
@@ -123,7 +116,7 @@ pub(super) fn judge<'a>(
             return Judged::Merged;
         }
         if ctx.state.is_parked(call_ref) {
-            leave_unanswered(ctx, req).await;
+            let_go(ctx, event).await;
         }
         ctx.metrics.new_calls().refuse_copy();
         Judged::Left

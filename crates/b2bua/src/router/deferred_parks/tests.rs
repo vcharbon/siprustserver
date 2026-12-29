@@ -19,14 +19,14 @@ fn a_deferred_calls_invite_copies_are_its_own_until_its_arming_ran() {
     let call = scanned("deferred");
     parks.defer(call.clone());
 
-    assert!(parks.copies(&invite("w0", "w1", "deferred")), "a copy of its INVITE");
+    assert!(parks.copies(&invite("w0", "w1", "deferred"), None), "a copy of its INVITE");
     assert!(parks.invite_here(&call.call_ref, 1), "its INVITE's CSeq");
     let image = String::from_utf8_lossy(invite("w0", "w1", "deferred").image()).to_string();
     let other = image.replace("CSeq: 1 INVITE", "CSeq: 2 INVITE");
     let Ok(SipMessage::Request(other)) = CustomParser::new().parse(other.as_bytes()) else {
         panic!("the INVITE parses");
     };
-    assert!(!parks.copies(&other), "another CSeq is no copy");
+    assert!(!parks.copies(&other, None), "another CSeq is no copy");
     assert!(!parks.invite_here(&call.call_ref, 2));
     assert_eq!(parks.unarmed().count(), 1);
 
@@ -36,5 +36,5 @@ fn a_deferred_calls_invite_copies_are_its_own_until_its_arming_ran() {
     assert_eq!(parks.unarmed().count(), 1, "held back, it waits for the next");
 
     parks.armed(&call.call_ref);
-    assert!(!parks.copies(&invite("w0", "w1", "deferred")), "no longer deferred");
+    assert!(!parks.copies(&invite("w0", "w1", "deferred"), None), "no longer deferred");
 }
