@@ -79,7 +79,7 @@ fn hold_served(arm: &mut AdvertiseCapabilitiesFeature) -> usize {
 
 /// [`hold`] for the statements of a decision that applies no route, `root` and
 /// every set it holds: an advertisement added to the finals stays, for the final
-/// the decision authors ([`adds_an_advertisement`]).
+/// the decision authors (`adds_an_advertisement`).
 pub fn hold_stated(root: &mut StatedHeaders) -> Vec<BufferedObservabilityEffect> {
     hold_sets(root, adds_an_advertisement)
 }
