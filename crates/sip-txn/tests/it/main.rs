@@ -51,6 +51,7 @@ mod refusal_ack;
 mod reliable;
 mod relinquish;
 mod relinquish_unanswered;
+mod repeated_non_invite_final;
 mod request_back_to_sender;
 mod response_destination;
 mod response_leaves_as_its_image;
