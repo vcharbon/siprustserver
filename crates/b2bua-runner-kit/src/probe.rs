@@ -258,6 +258,23 @@ mod tests {
         assert!(get(server.addr(), "/healthz").await.contains("200 OK"));
     }
 
+    /// `/ready` at the default threshold: a loop 10 s on one turn reads ready,
+    /// past it not ready.
+    #[tokio::test(start_paused = true)]
+    async fn a_loop_past_ten_seconds_on_one_turn_reads_not_ready_at_the_default() {
+        let parked = || tokio::spawn(std::future::pending::<()>()).abort_handle();
+        let router = Arc::new(LoopPulse::new());
+        let loops =
+            WorkerLoops::new((Arc::new(LoopPulse::new()), parked()), (router.clone(), parked()));
+        let stall = crate::liveness_env::DEFAULT_LOOP_STALL;
+        let ready = ready_fn(|| ReadinessState::Ready, loops, stall);
+        router.turning();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert_eq!(ready(), ProbeState::Ready);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(ready(), ProbeState::NotReady);
+    }
+
     /// `/healthz` answers from the router's ticks: an idle router that ticks
     /// is live, one whose ticks stop past the threshold is not.
     #[tokio::test]

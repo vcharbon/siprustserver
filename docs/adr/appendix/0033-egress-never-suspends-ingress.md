@@ -86,17 +86,22 @@ process non-zero, as a loop task that ends does: after the limiter release
 flush and the CDR close, each on its own task and its own bound, the runtime
 then letting go of a thread the loop holds in one poll within 1 s. The exit
 threshold defaults to the larger of 15 s and the stall threshold plus 5 s,
-and boot refuses one not above the stall threshold and the decision wait,
-so a worker reads not ready before it exits. It sits under the
+and boot refuses one not above the stall threshold, so a worker reads not
+ready before it exits. It sits under the
 livenessProbe's 30 to 40 s, which stays the backstop for a runtime wedged
 whole, whose watch never polls. A stall during a drain exits the same way;
 a drain whose grace ends first returns by its own bound, which reads nothing
 of the router. No router turn waits on a call's lock, whose holder may hold
 it across its decision round trip (`B2BUA_CALL_CONTROL_TIMEOUT_MS`): a bulk
 reclaim defers a call whose lock a turn holds to that call's own queue
-(ADR-0010 X2). The stall threshold defaults to the larger of 10 s and that
-timeout plus 5 s, and boot refuses one not above it by 2 s. A bulk reclaim
-beats the router's pulse per call. Under the `cpu_starve` chaos the 0.5 CPU
+(ADR-0010 X2), so neither threshold depends on that timeout. The longest wait
+of a router turn is on the node's own clock: arming a reclaimed call that ends
+undecided while its backup owes a thaw catch-up (ADR-0045 item 12) waits
+that bound out twice, before the write and before the effects leave, then the
+sync cap, 4.1 s at the defaults, and boot refuses a stall threshold not above
+it. The stall threshold defaults to 10 s: a lower one would exit a CPU-starved
+worker that still serves its calls. A bulk reclaim beats the router's pulse
+per call. Under the `cpu_starve` chaos the 0.5 CPU
 quota is shared by every runnable thread: with N runtime threads busy, a
 turn reads stalled only when its own work needs more than 5/N CPU-seconds,
 and exits the worker only when it needs more than 7.5/N (one SIP event,

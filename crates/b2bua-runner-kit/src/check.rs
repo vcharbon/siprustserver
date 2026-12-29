@@ -10,8 +10,8 @@
 //! |---|---|
 //! | every worker tunable, its range and its order against the others (setup deadline under the INVITE bound, keepalive floor, reaper window, capacity ceilings, event-queue gate) | `B2buaConfig::validate` |
 //! | `B2BUA_UDP_INGRESS_BRAKE_PCT` in 1..=100 | [`validate_ingress_brake_pct`](crate::validate_ingress_brake_pct) |
-//! | `B2BUA_LOOP_STALL_MS` above `B2BUA_CALL_CONTROL_TIMEOUT_MS` + the lock-wait margin | `liveness_env` |
-//! | `B2BUA_LOOP_EXIT_MS` above `B2BUA_LOOP_STALL_MS` and `B2BUA_CALL_CONTROL_TIMEOUT_MS` + the lock-wait margin | `liveness_env` |
+//! | `B2BUA_LOOP_EXIT_MS` above `B2BUA_LOOP_STALL_MS` | `liveness_env` |
+//! | with replication: `B2BUA_LOOP_STALL_MS` > 2 × `B2BUA_THAW_CATCHUP_MS` + `B2BUA_REPL_SYNC_CAP_MS` | `liveness_env` |
 //! | `B2BUA_DRAIN_MIN_MS` ≤ `B2BUA_DRAIN_GRACE_MS` | `drain_env` |
 //! | `B2BUA_DRAIN_MIN_MS` ≥ `B2BUA_DRAIN_ACCEPT_MS`; `B2BUA_DRAIN_GRACE_MS` ≥ `B2BUA_DRAIN_ACCEPT_MS` + `B2BUA_CALL_CONTROL_TIMEOUT_MS` | here: no caught-up exit before the accept window ends, and a call accepted at its end has its decision inside the grace (ADR-0031 D2) |
 //! | `B2BUA_QUEUE` ≥ [`MIN_INGRESS_QUEUE`]; `B2BUA_CONCURRENCY`, `B2BUA_CALL_CAP` ≥ 1 | here |
@@ -94,6 +94,8 @@ impl ConfigCheck {
                 )
             }));
             self.start_and_sync_fit_the_budget(config, &repl.write_path);
+            let sync_cap = repl.write_path.sync_cap;
+            self.take(liveness_env::check_loop_stall(env.loop_stall, &repl.thaw, sync_cap));
             self.take(
                 repl.verdict.validate().map_err(|why| format!("B2BUA_DEAD_VERDICT_HOLD_MS: {why}")),
             );
@@ -111,9 +113,7 @@ impl ConfigCheck {
         self.take(config.validate());
         self.take(crate::runner_env::caps_env::check_caps(&config.caps));
         self.take(validate_ingress_brake_pct(env.udp_ingress_brake_pct));
-        let call_control = config.call_control_timeout();
-        self.take(liveness_env::check_loop_stall(env.loop_stall, call_control));
-        self.take(liveness_env::check_loop_exit(env.loop_exit, env.loop_stall, call_control));
+        self.take(liveness_env::check_loop_exit(env.loop_exit, env.loop_stall));
         self.require(env.drain.floor <= env.drain.grace, || {
             format!(
                 "B2BUA_DRAIN_MIN_MS={} > B2BUA_DRAIN_GRACE_MS={}: the floor of a caught-up exit \
@@ -122,7 +122,7 @@ impl ConfigCheck {
                 env.drain.grace.as_millis()
             )
         });
-        self.drain_window_fits(&env.drain, call_control);
+        self.drain_window_fits(&env.drain, config.call_control_timeout());
         self.require(env.queue_max >= MIN_INGRESS_QUEUE, || {
             format!(
                 "B2BUA_QUEUE={} < {MIN_INGRESS_QUEUE}: the inbound queue would drop one burst",
