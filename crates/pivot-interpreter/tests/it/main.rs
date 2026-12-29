@@ -5,6 +5,7 @@
 //! Select one (the workspace build `just test` made, no rebuild):
 //! `cargo nextest run --workspace -E 'package(=pivot-interpreter) & binary(it)' <module>::`.
 
+mod as_sent;
 mod bound_address;
 mod crossing_final;
 mod document_faults;

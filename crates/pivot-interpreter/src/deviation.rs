@@ -15,7 +15,7 @@
 //! exists to prevent.
 
 use pivot_schema::bundle::Failure;
-use pivot_schema::deviation::{CseqValue, Deviation};
+use pivot_schema::deviation::{CseqValue, Deviation, StatedLine, RAW_MESSAGE, STATED_LINES};
 
 /// What a deviation entry asks of an emission, and whether this interpreter can
 /// do it.
@@ -36,6 +36,8 @@ pub enum Effect {
     RawOrder { preserve: Vec<String> },
     /// The request carries this CSeq instead of the one the stack would number.
     CseqOverride { value: CseqValue },
+    /// The message goes out as the document states it ([`AsSent`]).
+    AsSent(AsSent),
     /// A kind the format DEFINES whose emission path this interpreter does not
     /// have. Compiles, lints, and refuses to run.
     NotEmittable { kind: String },
@@ -45,6 +47,16 @@ pub enum Effect {
     PreserveUnsupported { kind: String, token: String },
     /// A kind this interpreter does not model at all.
     Unknown { kind: String },
+}
+
+/// What a message stated as it is sent is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AsSent {
+    /// The stack's own message, these lines in place of its own and these
+    /// headers left out.
+    Lines { lines: Vec<StatedLine>, omit: Vec<String> },
+    /// The bytes of a resource, their accessors resolved.
+    Raw { reference: String },
 }
 
 /// The `preserve` tokens an emission path guarantees: the frozen block's stated
@@ -59,7 +71,8 @@ impl Effect {
             | Effect::MalformedHeader { .. }
             | Effect::Verbatim { .. }
             | Effect::RawOrder { .. }
-            | Effect::CseqOverride { .. } => None,
+            | Effect::CseqOverride { .. }
+            | Effect::AsSent(_) => None,
             Effect::NotEmittable { .. } => Some(
                 "this interpreter has no emission path for it, and emitting a compliant \
                       message instead would not reproduce the defect",
@@ -105,6 +118,14 @@ pub fn effect(deviation: &Deviation) -> Effect {
             None => Effect::NotEmittable { kind: deviation.kind.clone() },
             Some(value) => Effect::CseqOverride { value: value.clone() },
         },
+        STATED_LINES => Effect::AsSent(AsSent::Lines {
+            lines: deviation.lines.clone(),
+            omit: deviation.omit.clone(),
+        }),
+        RAW_MESSAGE => match &deviation.reference {
+            None => Effect::NotEmittable { kind: deviation.kind.clone() },
+            Some(reference) => Effect::AsSent(AsSent::Raw { reference: reference.clone() }),
+        },
         other => Effect::Unknown { kind: other.to_string() },
     }
 }
@@ -144,6 +165,8 @@ pub struct StepEffects {
     /// The CSeq this step emits instead of the stack's own, with the deviation
     /// that states it.
     pub cseq_override: Option<(String, CseqValue)>,
+    /// The deviation stating this message as it is sent, and what it states.
+    pub as_sent: Option<(Deviation, AsSent)>,
     /// Entries the run must refuse, each with the reason, in document order.
     pub refused: Vec<(Deviation, &'static str)>,
 }
@@ -167,6 +190,7 @@ impl StepEffects {
                 Effect::CseqOverride { value } => {
                     out.cseq_override = Some((deviation.id.clone(), value))
                 }
+                Effect::AsSent(stated) => out.as_sent = Some((deviation.clone(), stated)),
                 Effect::NotEmittable { .. }
                 | Effect::PreserveUnsupported { .. }
                 | Effect::Unknown { .. } => {

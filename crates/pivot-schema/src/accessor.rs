@@ -49,10 +49,14 @@ pub enum LegField {
     RouteSet,
     CseqLocal,
     CseqRemote,
+    /// The CSeq the leg's stack would give its next request.
+    CseqNext,
     Rseq,
     /// The `host:port` the leg's endpoint is bound at on this run, which the
     /// document's stated `observed` address is only a default for.
     LocalHostport,
+    /// The `host:port` of the system the leg's requests go to on this run.
+    RemoteHostport,
 }
 
 /// What an early-dialog accessor reads off ONE fork of a forking leg.
@@ -75,10 +79,24 @@ pub enum StepField {
     Status,
     /// Which branch of an `alt` node ran. Only an `alt` id answers it.
     Branch,
+    /// The branch of the message's top Via. Read by the as-sent deviation of
+    /// the step itself, the branch the stack gives that message.
+    ViaBranch,
+    /// The length in bytes of the body of the message being sent. Only the
+    /// as-sent deviation of the step itself reads it.
+    BodyLength,
+}
+
+impl StepField {
+    /// Whether an as-sent deviation reads this field off the very message its
+    /// own step sends.
+    pub fn read_while_sending(&self) -> bool {
+        matches!(self, StepField::ViaBranch | StepField::BodyLength)
+    }
 }
 
 impl LegField {
-    const NAMES: [(&'static str, LegField); 9] = [
+    const NAMES: [(&'static str, LegField); 11] = [
         ("call-id", LegField::CallId),
         ("local-tag", LegField::LocalTag),
         ("remote-tag", LegField::RemoteTag),
@@ -86,8 +104,10 @@ impl LegField {
         ("route-set", LegField::RouteSet),
         ("cseq.local", LegField::CseqLocal),
         ("cseq.remote", LegField::CseqRemote),
+        ("cseq.next", LegField::CseqNext),
         ("rseq", LegField::Rseq),
         ("local-hostport", LegField::LocalHostport),
+        ("remote-hostport", LegField::RemoteHostport),
     ];
 
     fn name(self) -> &'static str {
@@ -112,6 +132,8 @@ impl fmt::Display for StepField {
             StepField::Rseq => f.write_str("rseq"),
             StepField::Status => f.write_str("status"),
             StepField::Branch => f.write_str("branch"),
+            StepField::ViaBranch => f.write_str("via-branch"),
+            StepField::BodyLength => f.write_str("body-length"),
         }
     }
 }
@@ -180,12 +202,14 @@ impl Accessor {
                     "rseq" => StepField::Rseq,
                     "status" => StepField::Status,
                     "branch" => StepField::Branch,
+                    "via-branch" => StepField::ViaBranch,
+                    "body-length" => StepField::BodyLength,
                     other => match other.strip_prefix("header.") {
                         Some("") => return Err("accessor `header.` names no header".into()),
                         Some(name) => StepField::Header(name.to_string()),
                         None => {
                             return Err(format!(
-                                "step field {other:?} is none of header.<name>, cseq, rseq, status, branch"
+                                "step field {other:?} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length"
                             ));
                         }
                     },
@@ -296,7 +320,10 @@ mod tests {
             "${leg:B.route-set}",
             "${leg:B.cseq.local}",
             "${leg:B.cseq.remote}",
+            "${leg:B.cseq.next}",
             "${leg:B.rseq}",
+            "${leg:B.local-hostport}",
+            "${leg:B.remote-hostport}",
             "${early:f1.tag}",
             "${early:f2.rseq}",
             "${step:s7.header.To}",
@@ -304,6 +331,8 @@ mod tests {
             "${step:s7.rseq}",
             "${step:s7.status}",
             "${step:a1.branch}",
+            "${step:s7.via-branch}",
+            "${step:s7.body-length}",
             "${num:caller:private}",
             "${num:called-0-1:trunk-composed}",
         ] {

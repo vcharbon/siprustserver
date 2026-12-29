@@ -171,10 +171,11 @@ impl<'a, 'p> Runner<'a, 'p> {
     pub(super) fn dialog_verdict(
         &self,
         actor: &str,
+        inbound: &Inbound,
         message: &SipMessage,
     ) -> Option<(String, DialogVerdict)> {
         let SipMessage::Request(request) = message else { return None };
-        let leg = self.leg_by_call_id(actor, request.call_id().as_str())?;
+        let leg = self.leg_carrying(actor, inbound)?;
         let verdict = self.lane.agents.get(actor)?.dialog_verdict(request)?;
         Some((leg, verdict))
     }

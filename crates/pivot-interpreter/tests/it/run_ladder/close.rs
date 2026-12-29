@@ -154,6 +154,9 @@ async fn a_send_refused_mid_dialog_ends_the_script_and_the_close_ends_the_call()
         retransmits: None,
         races: None,
         value: None,
+        lines: Vec::new(),
+        omit: Vec::new(),
+        reference: None,
     });
     let (outcome, _dir) = replay_case(&scene, case, BTreeMap::new()).await;
 

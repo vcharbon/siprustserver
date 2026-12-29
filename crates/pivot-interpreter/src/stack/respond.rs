@@ -98,40 +98,45 @@ impl LegStack {
         };
         let response = generate_response(&request, status, reason, &opts)
             .map_err(|e| StackError::unbuilt(&self.leg, e))?;
-        let mut rseq = None;
-        if (101..200).contains(&status) && reliably(&response) {
-            rseq = Some(
-                rseq_of(&response).ok_or(StackError::NoRSeq { leg: self.leg.clone(), status })?,
-            );
+        if (101..200).contains(&status) && reliably(&response) && rseq_of(&response).is_none() {
+            return Err(StackError::NoRSeq { leg: self.leg.clone(), status });
+        }
+        self.learn_answer(&response);
+        Ok(response)
+    }
+
+    /// Learn what a response this leg sends settles: the reliable provisional
+    /// and the early dialog it opens (RFC 3261 §12.1.1), the server
+    /// transaction it ends, the early dialogs a non-2xx ends (§12.3), and the
+    /// dialog only a 2xx to a dialog-creating request opens. The fork that
+    /// answers an INVITE 2xx IS the dialog that confirmed: the leg takes its
+    /// tag and continues that fork's own sequence (§12.2.1.1).
+    pub(super) fn learn_answer(&mut self, response: &SipResponse) {
+        let status = response.status();
+        let tag = response.to().tag().map(str::to_string);
+        let to_tag = tag.unwrap_or_else(|| self.dialog.local_tag.clone());
+        let reliable = (101..200).contains(&status) && reliably(response);
+        let rseq = if reliable { rseq_of(response) } else { None };
+        if rseq.is_some() {
             self.last_rseq = rseq;
         }
-        // A provisional under a To-tag opens an early dialog on this side
-        // (RFC 3261 §12.1.1): the fork answers under that tag, on the dialog
-        // the INVITE established, in its own CSeq space.
-        let invite = request.cseq().method() == Method::Invite;
-        let key = (request.call_id().to_string(), request.cseq().seq());
+        let invite = response.cseq().method() == Method::Invite;
+        let key = (response.call_id().to_string(), response.cseq().seq());
         if (101..200).contains(&status) && invite {
             let fork =
                 StackDialog { local_tag: to_tag.clone(), local_cseq: 0, ..self.dialog.clone() };
             self.ring_early(&to_tag, key.clone(), fork, rseq);
         }
         if status >= 200 {
-            self.finalled.insert(request.cseq().seq());
+            self.finalled.insert(response.cseq().seq());
         }
-        // A non-2xx final to an INVITE creates no dialog and ends the early
-        // dialogs its provisionals opened (RFC 3261 §12.3).
         if status >= 300 && invite {
             self.end_early(&key);
         }
-        // Only a 2xx to a dialog-creating request opens the leg's dialog (RFC
-        // 3261 §12.1.1).
-        if (200..300).contains(&status) && creates_dialog(request.cseq().method()) {
+        if (200..300).contains(&status) && creates_dialog(response.cseq().method()) {
             self.has_dialog = true;
         }
         if (200..300).contains(&status) && invite {
-            // The fork that answers IS the dialog that confirmed, so the leg
-            // takes its tag and continues that fork's OWN sequence (RFC 3261
-            // §12.2.1.1) — never a number another fork burned.
             let fork = self.early_dialog(&to_tag).map(|e| e.dialog.local_cseq);
             self.dialog.local_tag = to_tag;
             if !self.confirmed {
@@ -141,7 +146,6 @@ impl LegStack {
                 self.dialog.local_cseq = self.dialog.local_cseq.max(fork.unwrap_or(0));
             }
         }
-        Ok(response)
     }
 
     /// Number the `RSeq` the document states into this fork's own sequence.

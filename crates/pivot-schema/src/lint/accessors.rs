@@ -50,7 +50,15 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
             .and_then(|id| index.place_of(id))
             .unwrap_or(Place::AFTER_EVERYTHING);
         for found in deviation_strings(deviation) {
-            scan(index, report, &format!("{path}.{}", found.field), place, found.text);
+            let sending = deviation.step.as_deref().filter(|_| found.field == "lines[].value");
+            let at = format!("{path}.{}", found.field);
+            for accessor in accessors(report, &at, found.text) {
+                let own = matches!(&accessor, Accessor::Step { step, field }
+                    if sending == Some(step.as_str()) && field.read_while_sending());
+                if !own {
+                    resolve(index, report, &at, place, &accessor);
+                }
+            }
         }
         if let Some(CseqValue::Relative(computed)) = &deviation.value {
             resolve(index, report, &format!("{path}.value.from"), place, &computed.from);
@@ -59,9 +67,17 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
 }
 
 fn scan(index: &Index<'_>, report: &mut Report, path: &str, place: Place, text: &str) {
+    for accessor in accessors(report, path, text) {
+        resolve(index, report, path, place, &accessor);
+    }
+}
+
+/// The accessors `text` holds, each malformed one reported.
+fn accessors(report: &mut Report, path: &str, text: &str) -> Vec<Accessor> {
+    let mut read = Vec::new();
     for found in Accessor::scan(text) {
         match found {
-            Ok(accessor) => resolve(index, report, path, place, &accessor),
+            Ok(accessor) => read.push(accessor),
             Err(error) => report.error(
                 "accessor/malformed",
                 path,
@@ -70,6 +86,7 @@ fn scan(index: &Index<'_>, report: &mut Report, path: &str, place: Place, text: 
             ),
         }
     }
+    read
 }
 
 fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, accessor: &Accessor) {
@@ -125,6 +142,15 @@ fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, acc
                     path,
                     format!("{accessor} asks which branch ran, but {step:?} is no `alt`"),
                     "only an `alt` node reports a branch; name one",
+                );
+                return;
+            }
+            if *field == StepField::BodyLength {
+                report.error(
+                    "accessor/body-length-elsewhere",
+                    path,
+                    format!("{accessor} is read away from the lines step {step:?} states"),
+                    "only a `stated-lines` or `raw-message` deviation of the step itself reads the length of the body it sends",
                 );
                 return;
             }

@@ -16,7 +16,12 @@ impl LegStack {
     /// as it is; a non-2xx final to an INVITE ends the early dialogs its
     /// provisionals opened (§12.3); once a 2xx confirmed the dialog, a
     /// response under another fork's tag changes nothing of it (§13.2.2.4).
+    /// A response under another Call-ID than the leg's answers a request the
+    /// leg stated outside its dialog, and teaches nothing.
     pub fn learn_response(&mut self, response: &SipResponse) {
+        if response.call_id().as_str() != self.dialog.call_id {
+            return;
+        }
         let status = response.status();
         let other_dialog =
             self.confirmed && response.to().tag() != Some(self.dialog.remote_tag.as_str());

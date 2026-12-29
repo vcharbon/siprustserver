@@ -30,6 +30,8 @@ pub struct LegState {
     pub rseq: Option<u32>,
     /// The `host:port` the leg's endpoint is bound at on this run.
     pub local_hostport: Option<String>,
+    /// The `host:port` this leg's requests go to on this run.
+    pub remote_hostport: Option<String>,
     /// The MSCML requests the leg has received, whose ids the responses it
     /// sends echo (RFC 5022 §10.2).
     pub mscml: MscmlRequests,
@@ -62,6 +64,8 @@ pub struct StepOutcome {
     pub cseq_method: Option<String>,
     pub rseq: Option<u32>,
     pub method: Option<String>,
+    /// The branch of the message's top Via.
+    pub via_branch: Option<String>,
     /// Headers in wire order, as the message carried them — the same projection
     /// [`Inbound`](crate::gate::Inbound) holds, so the two read identically.
     pub headers: HeaderProjection,

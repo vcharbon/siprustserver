@@ -15,6 +15,7 @@ fn state() -> RunState {
     state.record_step(
         "s7",
         StepOutcome {
+            via_branch: None,
             status: Some(183),
             cseq: Some(11),
             cseq_method: Some("INVITE".into()),

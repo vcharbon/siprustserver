@@ -134,6 +134,7 @@ pub(super) fn outcome_of(inbound: &Inbound) -> StepOutcome {
         cseq_method: Some(inbound.cseq_method.clone()),
         rseq: inbound.rseq,
         method: inbound.method.clone(),
+        via_branch: inbound.via_branch.clone(),
         headers: inbound.headers.clone(),
     }
 }

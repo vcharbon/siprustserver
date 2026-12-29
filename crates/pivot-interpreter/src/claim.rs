@@ -186,6 +186,7 @@ mod tests {
             cseq_method: "INVITE".into(),
             cseq: 1,
             call_id: "c".into(),
+            via_branch: None,
             rseq: None,
             headers: Default::default(),
             body: vec![],

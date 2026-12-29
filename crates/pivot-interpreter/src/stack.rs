@@ -17,6 +17,7 @@
 //! and which lets a rerun fold into the system's prior dialog state. The run's
 //! nonce rides both, with the leg id kept in front so a trace still reads.
 
+mod as_sent;
 mod error;
 mod forks;
 mod learn;
@@ -109,6 +110,8 @@ struct EarlyDialog {
 }
 
 /// One leg's dialog and transaction state.
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct LegStack {
     pub leg: String,
     /// The socket this leg's actor rides.

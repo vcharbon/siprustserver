@@ -89,11 +89,44 @@ impl std::error::Error for ResolveError {}
 pub struct Resolver<'a> {
     state: &'a RunState,
     bindings: &'a IdentityBindings,
+    sending: Option<Sending<'a>>,
+}
+
+/// The message an as-sent deviation is stating, as its own step reads it
+/// before it leaves.
+#[derive(Debug, Clone, Copy)]
+pub struct Sending<'a> {
+    pub step: &'a str,
+    /// The branch its leg's stack gives it.
+    pub via_branch: &'a str,
+    /// The length of its body; `None` while the body itself is resolved.
+    pub body_length: Option<usize>,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(state: &'a RunState, bindings: &'a IdentityBindings) -> Self {
-        Resolver { state, bindings }
+        Resolver { state, bindings, sending: None }
+    }
+
+    /// The resolver of the lines `sending` states.
+    pub fn while_sending(self, sending: Sending<'a>) -> Self {
+        Resolver { sending: Some(sending), ..self }
+    }
+
+    /// Substitute every `${…}` in `raw`, any bytes, and keep every other byte.
+    pub fn bytes(&self, raw: &[u8]) -> Result<Vec<u8>, ResolveError> {
+        let mut out = Vec::with_capacity(raw.len());
+        let mut rest = raw;
+        while let Some(start) = rest.windows(2).position(|pair| pair == b"${") {
+            out.extend_from_slice(&rest[..start]);
+            let close = rest[start..].iter().position(|&b| b == b'}');
+            let end = close.map_or(rest.len(), |at| start + at + 1);
+            let accessor = String::from_utf8_lossy(&rest[start..end]);
+            out.extend_from_slice(self.text(&accessor)?.as_bytes());
+            rest = &rest[end..];
+        }
+        out.extend_from_slice(rest);
+        Ok(out)
     }
 
     /// Substitute every `${…}` in `text`. A text with no accessor comes back
@@ -177,9 +210,13 @@ impl<'a> Resolver<'a> {
             LegField::CseqRemote => {
                 state.cseq_remote.map(|n| n.to_string()).ok_or_else(|| unset("remote CSeq"))
             }
+            LegField::CseqNext => Ok(state.cseq_local.unwrap_or(0).saturating_add(1).to_string()),
             LegField::Rseq => state.rseq.map(|n| n.to_string()).ok_or_else(|| unset("RSeq")),
             LegField::LocalHostport => {
                 state.local_hostport.clone().ok_or_else(|| unset("bound address"))
+            }
+            LegField::RemoteHostport => {
+                state.remote_hostport.clone().ok_or_else(|| unset("system's address"))
             }
         }
     }
@@ -229,6 +266,16 @@ impl<'a> Resolver<'a> {
                 }
             });
         }
+        if let Some(sending) = self.sending.filter(|sending| sending.step == step) {
+            let own = match field {
+                StepField::ViaBranch => Some(sending.via_branch.to_string()),
+                StepField::BodyLength => sending.body_length.map(|n| n.to_string()),
+                _ => None,
+            };
+            if let Some(own) = own {
+                return Ok(own);
+            }
+        }
         let outcome = self.state.step(step).ok_or_else(|| ResolveError::StepNotRun {
             accessor: name.to_string(),
             step: step.to_string(),
@@ -247,6 +294,8 @@ impl<'a> Resolver<'a> {
             StepField::Status => {
                 outcome.status.map(|n| n.to_string()).ok_or_else(|| unset("status"))
             }
+            StepField::ViaBranch => outcome.via_branch.clone().ok_or_else(|| unset("Via branch")),
+            StepField::BodyLength => Err(unset("body length to read: its own step reads it")),
             StepField::Branch => unreachable!("handled above"),
         }
     }
