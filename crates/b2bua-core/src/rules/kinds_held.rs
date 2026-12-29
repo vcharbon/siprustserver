@@ -1,6 +1,6 @@
-//! What a call's record holds of a decision's statements and advertisements
-//! by message kind. Where a decision's features are folded into the call,
-//! each list keeps, in order, its first [`KINDS_MAX`] entries that can apply
+//! What a call's record holds of a decision's statements and advertisements.
+//! Where a decision's features are folded into the call, each list by message
+//! kind keeps, in order, its first [`KINDS_MAX`] entries that can apply
 //! to a message: in the call's stated set and in every set it holds (a leg's
 //! own, the one a set reverts to), and in the advertisement arm. An entry that
 //! applies to no message ([`stated_headers::can_stamp`],
@@ -9,18 +9,25 @@
 //! with their count, once per fold and reason for the statements of every set
 //! together and once for the advertisements
 //! ([`BufferedObservabilityEffect::StatedTextSkipped`]); the decision stands.
+//! A statement of a header no built message takes (any but a
+//! [`Restatement::Free`] one) is left out of every scope it stands in,
+//! and one report per fold names those headers. An advertisement added to the
+//! finals stays, unreported: it yields to the one a final is minted with.
 //! A tree of sets past the header-updates gauge's walk is held as far as the
 //! walk reaches: the gauge reads it past every cap. An advertisement, a face's
 //! or a kind's, naming a method the stack refuses or an option tag it
 //! withholds is left out and reported the same way, before the bound
 //! ([`capabilities::unserved_in`]).
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use call::features::{
     AdvertiseCapabilitiesFeature, AdvertisedCapabilities, FeatureActivations, StatedHeaders,
 };
+use call::header_update::{HeaderUpdate, SipHeaderUpdates};
 use call::message_kind::KINDS_MAX;
+use sip_message::header::{HeaderName, Restatement};
 
 use crate::caps::STATED_SETS_MAX;
 use crate::effects::BufferedObservabilityEffect;
@@ -68,25 +75,70 @@ fn hold_served(arm: &mut AdvertiseCapabilitiesFeature) -> usize {
     left_out.saturating_add(listed.saturating_sub(arm.by_kind.len()))
 }
 
-/// [`hold`] for the statements by kind of `root` and of every set it holds.
+/// [`hold`] for the statements of `root` and of every set it holds.
 pub fn hold_stated(root: &mut StatedHeaders) -> Vec<BufferedObservabilityEffect> {
     let mut left = Left::default();
+    let mut unrestated = BTreeSet::new();
     let mut sets = vec![root];
     let _walked = bounds::bounded(STATED_SETS_MAX.saturating_add(1), || {
         let Some(set) = sets.pop() else {
             return ControlFlow::Break(());
         };
-        let StatedHeaders { by_kind, legs, reverts_to, .. } = set;
+        let StatedHeaders {
+            launched_invite,
+            originator_finals,
+            every_message,
+            by_kind,
+            legs,
+            reverts_to,
+        } = set;
         left.keep(by_kind, stated_headers::can_stamp);
+        let by_kind = by_kind.iter_mut().map(|kind| &mut kind.headers);
+        for stated in [launched_invite, every_message].into_iter().chain(by_kind) {
+            keep_restatable(stated, &mut unrestated, |_, _| false);
+        }
+        keep_restatable(originator_finals, &mut unrestated, yields_to_the_minted);
         sets.extend(legs.values_mut());
         sets.extend(reverts_to.as_deref_mut());
         ControlFlow::Continue(())
     });
-    left.reported(
+    let mut reports = left.reported(
         "stated header",
         "naming no message sent on its face that takes a statement, or stating no header free \
          to restate",
-    )
+    );
+    if !unrestated.is_empty() {
+        let names: Vec<String> = unrestated.into_iter().collect();
+        reports.push(BufferedObservabilityEffect::StatedTextSkipped {
+            detail: format!(
+                "stated header: {} restated on no message already built: left out of the call",
+                names.join(", ")
+            ),
+        });
+    }
+    reports
+}
+
+/// Leaves out of `stated` every statement of a header no built message takes
+/// but the ones `stays` keeps, adding the header's name to `unrestated`.
+fn keep_restatable(
+    stated: &mut SipHeaderUpdates,
+    unrestated: &mut BTreeSet<String>,
+    stays: impl Fn(&str, &HeaderUpdate) -> bool,
+) {
+    stated.retain(|name, update| {
+        let kept = stated_headers::restatable(name) || stays(name, update);
+        if !kept {
+            unrestated.insert(HeaderName::from(name.as_str()).as_wire_str().to_string());
+        }
+        kept
+    });
+}
+
+/// Whether `update` adds a capability advertisement, which stands aside for
+/// the one its final is minted with.
+fn yields_to_the_minted(name: &str, update: &HeaderUpdate) -> bool {
+    update.adds() && HeaderName::restatement_of(name) == Restatement::AtMint
 }
 
 /// The entries one fold left out of one kind of list.
