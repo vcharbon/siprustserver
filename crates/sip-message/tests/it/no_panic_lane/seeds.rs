@@ -79,6 +79,8 @@ const SDP_STREAMS: &str = "v=0\r\no=- 10 2 IN IP4 203.0.113.5\r\ns=session\r\nc=
 const SDP_HELD: &str = "v=0\r\no=carol 7 9 IN IP4 0.0.0.0\r\ns=-\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\na=inactive\r\n";
 /// BUNDLE, ICE and a DTLS setup role.
 const SDP_BUNDLE: &str = "v=0\r\no=- 4611731400430051336 2 IN IP6 2001:db8::1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP6 2001:db8::1\r\na=mid:0\r\na=ice-ufrag:abcd\r\na=ice-pwd:0123456789abcdef0123\r\na=setup:actpass\r\na=fingerprint:sha-256 AA:BB:CC\r\na=rtpmap:111 opus/48000/2\r\na=candidate:1 1 UDP 2122260223 2001:db8::1 54400 typ host\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP6 2001:db8::1\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\n";
+/// Formats of one name set apart by their parameters.
+const SDP_SAME_NAME: &str = "v=0\r\no=dave 5 5 IN IP4 203.0.113.9\r\ns=-\r\nc=IN IP4 203.0.113.9\r\nt=0 0\r\nm=audio 40000 RTP/AVP 96 97 98\r\na=rtpmap:96 AMR/8000\r\na=fmtp:96 mode-set=0,2,4,7; mode-change-period=2\r\na=rtpmap:97 AMR/8000\r\na=fmtp:97 mode-set=7\r\na=rtpmap:98 AMR-WB/16000\r\na=fmtp:98 mode-set=0,1,2\r\nm=video 40002 RTP/AVP 99 100\r\na=rtpmap:99 H264/90000\r\na=fmtp:99 profile-level-id=42e01f;packetization-mode=1\r\na=rtpmap:100 H264/90000\r\na=fmtp:100 profile-level-id=64001f;packetization-mode=0\r\n";
 
 /// The session descriptions the SDP probes mutate on their own.
 pub fn descriptions() -> Vec<Seed> {
@@ -86,6 +88,7 @@ pub fn descriptions() -> Vec<Seed> {
         ("offer", SDP_OFFER),
         ("answer", SDP_ANSWER),
         ("streams", SDP_STREAMS),
+        ("same-name", SDP_SAME_NAME),
         ("held", SDP_HELD),
         ("bundle", SDP_BUNDLE),
         ("lf-only", "v=0\no=x 1 1 IN IP4 192.0.2.1\ns=-\nc=IN IP4 192.0.2.1\nt=0 0\nm=audio 4000 RTP/AVP 0\na=rtpmap:0 PCMU/8000\n"),

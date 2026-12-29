@@ -587,3 +587,17 @@ fn a_static_format_pairs_with_the_first_own_format_naming_it() {
     assert!(static_first.contains("m=audio 5000 RTP/AVP 0\r\n"), "{static_first}");
     assert!(!static_first.contains("a=rtpmap"), "{static_first}");
 }
+
+/// A static number an `rtpmap` binds to H.264 matches by encoding as a dynamic
+/// one does: past the format of another packetization mode (RFC 6184 §8.2.2).
+#[test]
+fn a_rebound_static_format_passes_over_the_format_it_excludes() {
+    let offer = "v=0\r\no=b 1 1 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=video 5000 RTP/AVP 34\r\na=rtpmap:34 H264/90000\r\na=fmtp:34 packetization-mode=1\r\n";
+    let own = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 4000 RTP/AVP 96 97\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=0\r\na=rtpmap:97 H264/90000\r\na=fmtp:97 packetization-mode=1;max-fs=3600\r\n";
+    let answer =
+        text(answer_from_own(offer.as_bytes(), own.as_bytes(), FormatPreference::Offerer, None));
+    assert_eq!(
+        stream_of(&answer),
+        "m=video 4000 RTP/AVP 34\r\na=rtpmap:34 H264/90000\r\na=fmtp:34 packetization-mode=1;max-fs=3600\r\n"
+    );
+}
