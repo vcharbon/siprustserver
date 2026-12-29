@@ -27,8 +27,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::ops::RangeInclusive;
+use std::sync::{Arc, OnceLock};
 
 use layer_harness::Stamped;
 use sip_message::Method;
@@ -142,16 +142,17 @@ pub struct RfcAcceptance {
     /// Window-scoped acceptances, in the order their rows stand in the window
     /// table; outside every window the rule gates in full.
     windows: Vec<AcceptanceWindow>,
-    /// Whether a message may be lost with its connection
+    /// When a message may be lost with its connection, in ms
     /// ([`excuse_what_connections_lose`](Self::excuse_what_connections_lose)).
-    loses_with_connections: AtomicBool,
+    lost_with_connections: OnceLock<RangeInclusive<u64>>,
 }
 
 impl RfcAcceptance {
-    /// A message sent in this run and read by nobody was lost with the connection it was on,
-    /// as one a loss model drops is: what the audit explains by that loss, it does.
-    pub fn excuse_what_connections_lose(&self) {
-        self.loses_with_connections.store(true, Ordering::Relaxed);
+    /// A message sent in `sent_ms` and read by nobody was lost with the connection it was on,
+    /// as one a loss model drops is: what the audit explains by that loss, it does. The first
+    /// span given holds for the run.
+    pub fn excuse_what_connections_lose(&self, sent_ms: RangeInclusive<u64>) {
+        self.lost_with_connections.get_or_init(|| sent_ms);
     }
 
     /// `events`, with what this run excuses told as lost.
@@ -159,10 +160,9 @@ impl RfcAcceptance {
         &self,
         events: Vec<Stamped<SignalingNetworkEvent>>,
     ) -> Vec<Stamped<SignalingNetworkEvent>> {
-        if self.loses_with_connections.load(Ordering::Relaxed) {
-            audited::with_unread_sends_lost(events)
-        } else {
-            events
+        match self.lost_with_connections.get() {
+            Some(sent_ms) => audited::with_unread_sends_lost(events, sent_ms),
+            None => events,
         }
     }
 

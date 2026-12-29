@@ -10,7 +10,7 @@ use crate::incident::Incident;
 /// The silence asked for after a proxy crashed, or lost an address its peers told nobody of:
 /// past the longest a connection the network cut off passes for open, and a dial that nobody
 /// answers.
-const AFTER_A_CRASH: Duration = Duration::from_secs(30);
+pub(crate) const AFTER_A_CRASH: Duration = Duration::from_secs(30);
 
 /// How far from the instant a silence ends the cuts on both sides of it are.
 const BESIDE: Duration = Duration::from_millis(50);

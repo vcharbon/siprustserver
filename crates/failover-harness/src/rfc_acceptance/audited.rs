@@ -2,6 +2,7 @@
 //! which rule reads which.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use layer_harness::Stamped;
 use sip_net::types::{RecvDisposition, UdpPacket};
@@ -27,14 +28,17 @@ pub(super) fn across_workers(rule: &str) -> bool {
     ACROSS_WORKERS.contains(&rule)
 }
 
-/// `events`, each send to a recorded bind that nobody read told as an arrival its taker lost.
+/// `events`, each send of `sent_ms` to a recorded bind that nobody read told as an arrival its
+/// taker lost.
 pub(super) fn with_unread_sends_lost(
     events: Vec<Stamped<SignalingNetworkEvent>>,
+    sent_ms: &RangeInclusive<u64>,
 ) -> Vec<Stamped<SignalingNetworkEvent>> {
     let binds: HashSet<_> = events.iter().map(|s| s.event.bind_key().clone()).collect();
     let mut unread: HashMap<u64, SignalingNetworkEvent> = to_sip_entries(&events)
         .into_iter()
-        .filter(|e| !e.delivered && binds.contains(&e.to.to_string()))
+        .filter(|e| !e.delivered && sent_ms.contains(&e.sent_ms))
+        .filter(|e| binds.contains(&e.to.to_string()))
         .map(|e| {
             let lost = SignalingNetworkEvent::RecvItem {
                 bind_key: e.to.to_string(),

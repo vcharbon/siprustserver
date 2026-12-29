@@ -490,7 +490,10 @@ fn a_request_lost_with_its_connection_explains_the_gap_it_leaves() {
     };
     let acceptance = RfcAcceptance::default();
     assert!(gates(&acceptance, 4), "nothing is lost in this run");
-    acceptance.excuse_what_connections_lose();
+    acceptance.excuse_what_connections_lose(3..=3);
     assert!(!gates(&acceptance, 4), "the request between was lost");
     assert!(gates(&acceptance, 5), "nobody sent the fourth");
+    let later = RfcAcceptance::default();
+    later.excuse_what_connections_lose(4..=9);
+    assert!(gates(&later, 4), "no connection was lost yet");
 }

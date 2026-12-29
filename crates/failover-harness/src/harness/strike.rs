@@ -3,14 +3,20 @@
 //! waivers open from the strike on, and the run's measured tier decides, at
 //! its end, which of the rows that fired it accepts.
 
+use std::time::Duration;
+
 use b2bua::repl::{SyncLevel, WritePath};
 use scenario_harness::dialogs::{DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST};
 use scenario_harness::WaiverScope;
 
 use super::{FailoverHarness, HarnessHandle};
+use crate::sweep::AFTER_A_CRASH;
 use crate::turn_points::{BoundPass, Turn};
 use crate::windows::tier::{measure, Measured};
 use crate::windows::{self, Kind, Row, Strike, Tier};
+
+/// The longest a message is on its way to a party.
+const ON_ITS_WAY: Duration = Duration::from_millis(10);
 
 /// One strike of a run.
 pub(super) struct Struck {
@@ -152,10 +158,13 @@ impl FailoverHarness {
     /// connection it was on and that nobody sends again: a request, whose CSeq it then
     /// skips, or the 2xx to its INVITE, whose call the worker ends with a BYE as no ACK
     /// comes (RFC 3261 §13.3.1.4). The audit of a gap still asks the capture for the request
-    /// it lost.
+    /// it lost, sent while a connection the network cut off may pass for open.
     pub fn excuse_one_lost_message(&self) {
         let why = "a message on a connection was lost with it, and is sent once";
-        self.rfc_acceptance.excuse_what_connections_lose();
+        let now_ms = u64::try_from(self.clock.now_ms()).unwrap_or(0);
+        let span = |of: Duration| u64::try_from(of.as_millis()).unwrap_or(u64::MAX);
+        let (from, until) = (now_ms.saturating_sub(span(ON_ITS_WAY)), now_ms + span(AFTER_A_CRASH));
+        self.rfc_acceptance.excuse_what_connections_lose(from..=until);
         for party in self.harness.judged_parties() {
             for rule in [DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST] {
                 let lost = WaiverScope::rule(rule, why).on_party(&party);
