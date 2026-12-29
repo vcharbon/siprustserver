@@ -138,18 +138,23 @@ fn bye_answer_stated(route: &mut RouteDecision) {
 /// The 200 the stack answers the caller's BYE with carries the free header;
 /// the `Accept` it states is a capability advertisement, which a statement
 /// restates on no message once it is minted
-/// (`sip_message::header::Restatement::AtMint`), so that 200 carries none.
+/// (`sip_message::header::Restatement::AtMint`), so that 200 carries none and
+/// the statement is reported.
 #[tokio::test(start_paused = true)]
 async fn a_statement_for_the_finals_to_a_bye_rides_the_stacks_own_200() {
-    let s = scene("stated-by-kind-bye-answer", bye_answer_stated).await;
+    let mut s = scene("stated-by-kind-bye-answer", bye_answer_stated).await;
     let mut dialog = s.establish().await;
     s.hangup(&mut dialog).await;
+    let defects = s.b2bua.take_model_violations();
     let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
     let report = s.finish().await;
     let to_alice = sent(&report, b2bua, alice);
     let answer = nth(&to_alice, "SIP/2.0 200 ", "BYE", 0);
     assert_eq!(answer.lines("X-Bye-Answer"), ["ok"]);
     assert!(answer.lines("Accept").is_empty(), "{}", answer.what());
+    assert_eq!(defects.len(), 1, "one report for the call");
+    let reported = defects[0].lines().next().unwrap_or_default();
+    assert!(reported.contains("stated header: Accept "), "{reported}");
     for m in sent(&report, b2bua, bob) {
         assert!(m.lines("X-Bye-Answer").is_empty(), "toward the called party: {}", m.what());
     }

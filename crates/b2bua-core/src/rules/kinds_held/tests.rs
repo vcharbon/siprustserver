@@ -111,8 +111,8 @@ fn a_method_the_stack_never_sends_nor_answers_is_left_out_before_the_bound() {
 
 /// Statements of headers no stamp restates (a capability advertisement, a
 /// header the stack binds) are left out before the bound, so a free header
-/// stated after them stands; a statement naming one free header beside them is
-/// kept whole.
+/// stated after them stands; a statement naming one free header beside them
+/// keeps that one, the other named by a report of its own.
 #[test]
 fn a_statement_of_no_header_the_stamp_restates_is_left_out_before_the_bound() {
     let mut by_kind: Vec<KindStatement> = (0..KINDS_MAX)
@@ -124,10 +124,52 @@ fn a_statement_of_no_header_the_stamp_restates_is_left_out_before_the_bound() {
     by_kind.push(statement(bye(), None, "X-Free"));
     let mut set = StatedHeaders { by_kind, ..StatedHeaders::default() };
     let reports = details(&hold_stated(&mut set));
-    assert_eq!(set.by_kind, [mixed, statement(bye(), None, "X-Free")]);
-    assert_eq!(reports.len(), 1, "{reports:?}");
+    let kept = [statement(bye(), None, "X-Mixed"), statement(bye(), None, "X-Free")];
+    assert_eq!(set.by_kind, kept);
+    assert_eq!(reports.len(), 2, "{reports:?}");
     assert!(reports[0].starts_with(&format!("stated header: {KINDS_MAX} entries")), "{reports:?}");
     assert!(reports[0].contains("naming no message"), "{reports:?}");
+    assert!(reports[1].starts_with("stated header: Accept "), "{reports:?}");
+}
+
+/// A header no stamp restates, whichever scopes, legs and spellings state it,
+/// leaves every set and is named once; folding what is held again reports
+/// nothing.
+#[test]
+fn a_header_no_stamp_restates_leaves_every_scope_and_is_named_once() {
+    let stating = |names: &[&str]| -> call::header_update::SipHeaderUpdates {
+        names.iter().map(|n| (n.to_string(), HeaderUpdate::line("v"))).collect()
+    };
+    let leg = StatedHeaders {
+        every_message: stating(&["REQUIRE", "X-Leg"]),
+        launched_invite: stating(&["k"]),
+        ..StatedHeaders::default()
+    };
+    let mut set = StatedHeaders {
+        every_message: stating(&["Require", "X-Every"]),
+        launched_invite: stating(&["Supported", "X-Launched"]),
+        originator_finals: stating(&["Allow", "Reason"]),
+        legs: [("b-1".to_string(), leg)].into(),
+        ..StatedHeaders::default()
+    };
+    let reports = details(&hold_stated(&mut set));
+    assert_eq!(set.every_message, stating(&["X-Every"]));
+    assert_eq!(set.launched_invite, stating(&["X-Launched"]));
+    assert_eq!(set.originator_finals, stating(&["Reason"]));
+    assert_eq!(set.legs["b-1"].every_message, stating(&["X-Leg"]));
+    assert!(set.legs["b-1"].launched_invite.is_empty());
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with("stated header: Allow, Require, Supported "), "{reports:?}");
+    assert_eq!(details(&hold_stated(&mut set)), Vec::<String>::new());
+}
+
+/// An advertisement a decision adds to the finals yields to the one a final is
+/// minted with: it is no statement left out.
+#[test]
+fn an_advertisement_added_to_the_finals_is_not_reported() {
+    let adds = [("Allow".to_string(), HeaderUpdate::Add(vec!["INVITE".into()]))];
+    let mut set = StatedHeaders { originator_finals: adds.into(), ..StatedHeaders::default() };
+    assert_eq!(details(&hold_stated(&mut set)), Vec::<String>::new());
 }
 
 /// Advertisements for a request other than an INVITE leave the bound to the

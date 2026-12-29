@@ -120,6 +120,44 @@ async fn a_removed_capability_half_is_not_re_advertised() {
     let _report = s.finish().await;
 }
 
+/// An add yields to the line the launched INVITE carries: the originator's
+/// `Allow` stands and nothing is reported. Where the INVITE carries none, an
+/// added capability advertisement is not written, and that is reported.
+#[tokio::test(start_paused = true)]
+async fn an_added_advertisement_the_launched_invite_does_not_take_is_reported() {
+    let mut s = plan_scene("hdr-lines-cap-added").await;
+    let plan = serde_json::json!({
+        "action": "route",
+        "destination": {"host": "127.0.0.1", "port": BOB_PORT},
+        "update_headers": {"Allow": {"add": ["INVITE"]}, "Accept": {"add": ["text/plain"]}}
+    })
+    .to_string();
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("X-Api-Call", &plan)
+        .with_header("Allow", "INVITE, ACK, BYE")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let invite = uas.request().clone();
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+    let defects = s.b2bua.take_model_violations();
+    let _report = s.finish().await;
+
+    assert_eq!(lines(&invite, "Allow"), ["INVITE, ACK, BYE"]);
+    assert_eq!(lines(&invite, "Accept"), Vec::<String>::new());
+    assert_eq!(defects.len(), 1, "{defects:?}");
+    let reported = defects[0].lines().next().unwrap_or_default();
+    assert!(reported.contains("Accept") && !reported.contains("Allow"), "{reported}");
+}
+
 /// A reject the decision authors carries every stated line of a name: two
 /// `Reason` lines (RFC 3326 allows several) in the stated order.
 #[tokio::test(start_paused = true)]
