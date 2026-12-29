@@ -49,6 +49,7 @@ mod bystander_of_a_lost_worker;
 mod call_admitted_during_a_long_backup_absence;
 mod call_admitted_during_the_backups_bootstrap;
 mod call_admitted_while_its_backup_restarts;
+mod call_between_zones;
 mod call_ended_between_two_bootstrap_passes;
 mod call_over_connections;
 mod call_over_two_doors;

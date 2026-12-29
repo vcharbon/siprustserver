@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use sip_message::Transport;
 use sip_net::link::{self, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts};
 use sip_net::listeners::{self, Listener};
-use sip_net::stream::{open_files, Securing};
+use sip_net::stream::{open_files, Securing, TrustZoneOf};
 use sip_net::types::{BindUdpOpts, PreIngressAction, PreIngressHook};
 use sip_net::{
     BindError, BindStreamOpts, MessageLimit, PeerRates, SignalingNetwork, StreamLimits, Traffic,
@@ -41,6 +41,7 @@ pub struct OutsideFace {
     queue_max: usize,
     /// What secures its connections: those of TCP alone have none.
     securing: Option<Arc<dyn Securing>>,
+    zone_of: Option<TrustZoneOf>,
 }
 
 impl OutsideFace {
@@ -52,7 +53,15 @@ impl OutsideFace {
             limits: StreamLimits::default(),
             queue_max: DEFAULT_QUEUE_MAX,
             securing: None,
+            zone_of: None,
         }
+    }
+
+    /// Its peers, over TCP, told apart by the trust zone `zone_of` gives their address: what
+    /// one zone sends is of no call of another. The proxies of a deployment tell alike.
+    /// Over TLS a peer proves its name and no zone is read.
+    pub fn zoned_by(self, zone_of: TrustZoneOf) -> Self {
+        Self { zone_of: Some(zone_of), ..self }
     }
 
     /// TLS at `address`, secured by `securing`: a `sip_tls::Tls`, whose certificates and
@@ -320,7 +329,8 @@ impl OutsideFaces {
         let opts =
             BindStreamOpts::new(bind).with_limits(face.limits).counted_in(self.traffic.clone());
         let securing_on = face.securing.as_ref().map(|_| securing_thread()).transpose()?;
-        let opts = BindStreamOpts { securing: face.securing.clone(), securing_on, ..opts };
+        let (securing, zone_of) = (face.securing.clone(), face.zone_of.clone());
+        let opts = BindStreamOpts { securing, zone_of, securing_on, ..opts };
         let (interval, deadline) = (cfg.bind_retry_interval, cfg.bind_retry_deadline);
         let is_in_use = |e: &BindError| e.is_addr_in_use();
         let name = face.name();

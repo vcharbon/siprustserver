@@ -361,6 +361,9 @@ messages a second, and twice as many at once. Past the limit, a new call gets a 
 a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
 rate of `limits.refused`, so to refuse it costs little.
 
+`zoned_by` gives the trust zone of each IP address over TCP, on a worker that holds the connections
+itself. What one zone sends acts on no call of another zone. Give the same function to all the workers.
+
 Set a limit when you do not trust each peer to send a sensible rate. A worker that holds the
 connections itself has none by default: one peer can then use all the new calls that the worker
 accepts in a second, and on a worker of 2 threads it can use enough CPU for the worker to refuse the

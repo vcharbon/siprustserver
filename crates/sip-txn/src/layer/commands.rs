@@ -52,10 +52,12 @@ impl Owner {
                 }
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
-            Command::Reoffer { message, src, home, peer, reply } => {
+            Command::Reoffer { message, src, home, whose: (peer, zone), reply } => {
                 self.sender = peer.map(|peer| told_by(peer, (src, homes.get(home))));
+                self.zone = zone;
                 let disposition = self.do_reoffer(homes, *message, (src, home)).await;
                 self.sender = None;
+                self.zone = None;
                 let _ = reply.send(disposition);
             }
             Command::TakeBack2xx { resp, reply } => {

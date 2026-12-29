@@ -12,7 +12,7 @@ use sip_message::Transport;
 use sip_net::link::{
     LinkCounters, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
 };
-use sip_net::stream::{ByteStreams, TcpStreams};
+use sip_net::stream::{ByteStreams, TcpStreams, TrustZoneOf};
 use sip_net::{UaRole, UdpEndpoint};
 use sip_net_testkit::{Dial, Dialling};
 use sip_proxy::registry::WorkerRegistry;
@@ -107,12 +107,14 @@ impl Linked {
 impl FailoverHarness {
     /// [`new`](Self::new), the proxy holding connections over `transport` at each of
     /// `outsides`, and the `parties` having theirs over it; everybody else is on UDP.
-    /// Over TLS each peer is known by its IP address.
+    /// Over TLS each peer is known by its IP address, over TCP by the zone `zone_of` gives
+    /// it, where it is given.
     pub fn over_connections(
         name: &str,
         worker_ordinals: &[&str],
         (transport, outsides): (Transport, &[&str]),
         parties: &[&str],
+        zone_of: Option<TrustZoneOf>,
     ) -> Self {
         let (net, faults) = signalling::SignallingFaults::fabric();
         let over_streams: Vec<&str> = outsides.iter().chain(parties).copied().collect();
@@ -120,7 +122,13 @@ impl FailoverHarness {
             Transport::Tls => {
                 Harness::over_connections_of_known_peers_at(name, net.clone(), &over_streams)
             }
-            _ => Harness::over_connections_at(name, net.clone(), &over_streams),
+            _ => match zone_of {
+                Some(zone_of) => {
+                    let at = Some(&over_streams[..]);
+                    Harness::over_connections_of_zones(name, net.clone(), zone_of, at)
+                }
+                None => Harness::over_connections_at(name, net.clone(), &over_streams),
+            },
         };
         let mut fh = Self::over(name, worker_ordinals, harness, (net, faults));
         let outside = |at: &&str| Outside {

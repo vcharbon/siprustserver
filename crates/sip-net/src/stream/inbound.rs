@@ -213,9 +213,10 @@ impl Held {
             self.turns.push_back(lane);
         }
         self.depth = self.depth.saturating_sub(1);
-        let behind = waiting.behind.map_or(Duration::ZERO, |since| since.elapsed());
+        let behind_for = |since: Instant| u32::try_from(since.elapsed().as_millis());
+        let behind_ms = waiting.behind.map_or(0, |since| behind_for(since).unwrap_or(u32::MAX));
         let queued = QueuePlace { held: Some(Arc::new(waiting.place)), _aside: None };
-        Some(UdpPacket { behind, queued, ..waiting.packet })
+        Some(UdpPacket { behind_ms, queued, ..waiting.packet })
     }
 }
 

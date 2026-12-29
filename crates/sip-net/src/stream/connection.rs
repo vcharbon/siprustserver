@@ -17,6 +17,7 @@ use super::idle::Carried;
 use super::inbound::{Behind, Lane, Place};
 use super::secure::{Insecure, PeerIdentity, Secured, Unfit};
 use super::table::Connection;
+use super::zone::TrustZone;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
 use crate::traffic::{Direction, MessageKind, OpenedBy, Row};
@@ -34,17 +35,19 @@ pub(super) struct Held {
     stream: ByteStream,
     /// `None` where the listener authenticates nobody.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// Its trust zone where the listener secures nothing and tells them apart.
+    zone: Option<TrustZone>,
     unfit: Unfit,
 }
 
 impl Held {
-    pub fn plain(stream: ByteStream) -> Self {
-        Self { stream, peer: None, unfit: Box::pin(std::future::pending()) }
+    pub fn plain(stream: ByteStream, zone: Option<TrustZone>) -> Self {
+        Self { stream, peer: None, zone, unfit: Box::pin(std::future::pending()) }
     }
 
     pub fn secured(secured: Secured) -> Self {
         let Secured { stream, peer, unfit } = secured;
-        Self { stream, peer: Some(Arc::new(peer)), unfit }
+        Self { stream, peer: Some(Arc::new(peer)), zone: None, unfit }
     }
 }
 
@@ -57,7 +60,7 @@ pub(super) async fn serve(
     held: Held,
     opened_by: OpenedBy,
 ) -> CloseReason {
-    let Held { stream, peer, unfit } = held;
+    let Held { stream, peer, zone, unfit } = held;
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
@@ -70,7 +73,7 @@ pub(super) async fn serve(
         reason = write(connection, within, (writer, &carried)) => reason,
         () = overdue(connection, within) => CloseReason::NotReading,
         () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
-        reason = read(shared, connection, (peer.clone(), &carried), &mut reader) => reason,
+        reason = read(shared, connection, ((peer.clone(), zone), &carried), &mut reader) => reason,
     };
     if reason == CloseReason::Released {
         let _ = timeout(within, discard(&mut reader)).await;
@@ -158,6 +161,7 @@ struct Reading<'a> {
     turn: usize,
     behind: Option<Behind<'a>>,
     peer: Option<Arc<PeerIdentity>>,
+    zone: Option<TrustZone>,
 }
 
 impl Reading<'_> {
@@ -187,7 +191,7 @@ impl Reading<'_> {
 async fn read(
     shared: &Shared,
     connection: &Connection,
-    (peer, carried): (Option<Arc<PeerIdentity>>, &Carried),
+    ((peer, zone), carried): ((Option<Arc<PeerIdentity>>, Option<TrustZone>), &Carried),
     reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
     let mut reading = Reading {
@@ -196,6 +200,7 @@ async fn read(
         turn: 0,
         behind: None,
         peer,
+        zone,
     };
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
@@ -344,6 +349,7 @@ async fn deliver<'a>(
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
+            packet.zone.clone_from(&reading.zone);
             let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {
                 shared.inbound.refused(&packet);
                 bump(&counters.tail_dropped);

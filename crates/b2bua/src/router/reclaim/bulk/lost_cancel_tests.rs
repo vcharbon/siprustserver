@@ -22,6 +22,7 @@ async fn a_lost_cancel_of_a_deferred_call_ends_its_setup_unasked() {
         to_tag: Some("t".into()),
         at_ms: 0,
         peer: None,
+        zone: None,
     };
     let ctx = s.n.core.router_ctx().clone();
     lost_event::settle(&ctx, cancelled, &Default::default(), None).await;

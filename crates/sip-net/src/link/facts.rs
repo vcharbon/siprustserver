@@ -5,19 +5,20 @@
 //! ```text
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;from=203.0.113.9:40312;reached=198.51.100.1:5061;tls=1.3
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061;or=198.51.100.2:5061
+//! X-Siprust-Outside: tcp/198.51.100.1:5060;zone=core
 //! X-Siprust-Outside: tls/198.51.100.1:5061;unreached=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;leaving=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;held=40
 //! X-Siprust-Outside: tls/198.51.100.1:5061;handed=203.0.113.9:5061;for=carrier.example.com
 //! ```
 //!
-//! The first is towards the worker, the second towards the proxy, and the third on the
-//! proxy's own answer to a request of the worker that reached nobody. The next two are on an
-//! OPTIONS of the link itself and on its answer ([`OfTheLink`]). The last is on a message one
-//! proxy could not send, on its way to another by the worker ([`Handed`]). The certificate of
-//! `peer` adds `sha256`, `serial` and `issuer`, in hexadecimal digits, and an
-//! `authority` and a `name` for each of its own. A parameter of another name is not
-//! read.
+//! The first is towards the worker, the second towards the proxy. The third is towards the worker
+//! for a peer over TCP whose trust zone the host gives. The fourth is on the proxy's own answer to
+//! a request of the worker that reached nobody. The next two are on an OPTIONS of the link itself
+//! and on its answer ([`OfTheLink`]). The last is on a message one proxy could not send, on its way
+//! to another by the worker ([`Handed`]). The certificate of `peer` adds `sha256`, `serial` and
+//! `issuer`, in hexadecimal digits, and an `authority` and a `name` for each of its own. A
+//! parameter of another name is not read.
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
@@ -27,7 +28,7 @@ use std::time::Duration;
 use sip_message::outside::{self, NotCarried};
 use sip_message::{Bytes, Transport};
 
-use crate::stream::{Ends, PeerCertificate, PeerIdentity, PeerName, TlsVersion};
+use crate::stream::{Ends, PeerCertificate, PeerIdentity, PeerName, TlsVersion, TrustZone};
 use crate::types::{Handed, PeerAt};
 
 const PEER: &str = "peer";
@@ -46,6 +47,7 @@ const LEAVING: &str = "leaving";
 const HELD: &str = "held";
 const HANDED: &str = "handed";
 const FOR: &str = "for";
+const ZONE: &str = "zone";
 const YES: &str = "yes";
 
 /// One address peers reach the front proxy at over connections.
@@ -119,12 +121,22 @@ pub struct CameOn {
     pub outside: Outside,
     /// The peer that sent it: over TLS always, over TCP never.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// The trust zone of the peer that sent it: over TCP alone, where the proxy tells
+    /// zones apart. The proxy's own word has none.
+    pub zone: Option<TrustZone>,
     /// The proxy's own answer to a request that reached nobody, and so of no peer.
     pub unreached: bool,
     /// The proxy's word on the link itself, or its answer to the worker's, and so of no peer.
     pub of_the_link: Option<OfTheLink>,
     /// A message of the worker that this proxy could not send, for another to send: of no peer.
     pub handed: Option<Handed>,
+}
+
+impl CameOn {
+    /// Of no peer: `word`, if any, on the link itself.
+    pub fn of_the_link(outside: Outside, word: Option<OfTheLink>) -> Self {
+        Self { outside, peer: None, zone: None, unreached: false, of_the_link: word, handed: None }
+    }
 }
 
 /// Whom a message for the proxy is for; where it goes is what the message says.
@@ -224,11 +236,13 @@ impl Stated for CameOn {
     fn is_sound(&self) -> bool {
         let is_over_tls = self.outside.transport == Transport::Tls;
         if let Some(handed) = &self.handed {
-            let is_alone = !self.unreached && self.of_the_link.is_none() && self.peer.is_none();
+            let is_of_nobody = self.peer.is_none() && self.zone.is_none();
+            let is_alone = !self.unreached && self.of_the_link.is_none() && is_of_nobody;
             return is_alone && handed.is_whole(is_over_tls);
         }
         let of_the_proxy = self.unreached || self.of_the_link.is_some();
-        self.peer.is_some() == (is_over_tls && !of_the_proxy)
+        let is_zoned_right = self.zone.is_none() || !(is_over_tls || of_the_proxy);
+        is_zoned_right && self.peer.is_some() == (is_over_tls && !of_the_proxy)
     }
 
     fn params(&self) -> Params {
@@ -241,7 +255,12 @@ impl Stated for CameOn {
         if let Some(handed) = &self.handed {
             return handed.params();
         }
-        let Some(peer) = &self.peer else { return Params::default() };
+        let Some(peer) = &self.peer else {
+            return self
+                .zone
+                .iter()
+                .fold(Params::default(), |params, zone| params.with(ZONE, zone));
+        };
         let version = match peer.version {
             TlsVersion::V1_2 => "1.2",
             TlsVersion::V1_3 => "1.3",
@@ -264,8 +283,9 @@ impl Stated for CameOn {
     fn read(outside: Outside, params: &Params) -> Option<Self> {
         let (unreached, of_the_link) = (params.says(UNREACHED)?, OfTheLink::read(params).ok()?);
         let handed = Handed::read(params).ok()?;
+        let zone = params.one(ZONE).ok()?.map(TrustZone::new).transpose().ok()?;
         let Some(name) = params.one(PEER).ok()? else {
-            return Some(Self { outside, peer: None, unreached, of_the_link, handed });
+            return Some(Self { outside, peer: None, zone, unreached, of_the_link, handed });
         };
         let ends = Ends {
             local: params.need(REACHED)?.parse().ok()?,
@@ -288,7 +308,7 @@ impl Stated for CameOn {
         };
         let name = PeerName::new(name).ok()?;
         let peer = PeerIdentity { name, certificate, ends, version };
-        Some(Self { outside, peer: Some(Arc::new(peer)), unreached, of_the_link, handed })
+        Some(Self { outside, peer: Some(Arc::new(peer)), zone, unreached, of_the_link, handed })
     }
 }
 

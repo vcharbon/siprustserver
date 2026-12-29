@@ -127,6 +127,7 @@ mod restore_hygiene;
 mod retired_prack_turn_tests;
 mod route_payload;
 mod runaway;
+mod sender;
 #[cfg(feature = "media")]
 mod session_gone_gate;
 #[cfg(all(test, feature = "media"))]

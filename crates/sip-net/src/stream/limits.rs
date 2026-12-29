@@ -11,6 +11,7 @@ use super::dials::DialLimits;
 use super::door::DoorLimits;
 use super::rate::Rate;
 use super::secure::Securing;
+use super::zone::TrustZoneOf;
 use crate::traffic::Traffic;
 use crate::types::BindUdpOpts;
 
@@ -168,6 +169,10 @@ pub struct BindStreamOpts {
     pub limits: StreamLimits,
     /// How its connections are secured; `None` serves plain TCP.
     pub securing: Option<Arc<dyn Securing>>,
+    /// Which addresses the host trusts alike, asked of each connection, whichever side
+    /// opened it. Read where connections are plain: elsewhere a peer proves who it is.
+    /// `None` tells none apart.
+    pub zone_of: Option<TrustZoneOf>,
     /// The runtime connections are secured on, with its timers on, so that a
     /// flood of them leaves the listener's own its time. `None`: the listener's.
     pub securing_on: Option<Handle>,
@@ -182,6 +187,7 @@ impl BindStreamOpts {
             bind,
             limits: StreamLimits::default(),
             securing: None,
+            zone_of: None,
             securing_on: None,
             traffic: Arc::default(),
         }
@@ -190,6 +196,12 @@ impl BindStreamOpts {
     /// Every connection secured by `securing`.
     pub fn secured_by(mut self, securing: Arc<dyn Securing>) -> Self {
         self.securing = Some(securing);
+        self
+    }
+
+    /// Its plain connections told apart by the zones `zone_of` gives.
+    pub fn zoned_by(mut self, zone_of: TrustZoneOf) -> Self {
+        self.zone_of = Some(zone_of);
         self
     }
 

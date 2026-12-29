@@ -6,7 +6,7 @@
 use std::net::SocketAddr;
 
 use call::Call;
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::PeerAt;
 use sip_txn::{HomeId, NextHop};
 
@@ -51,15 +51,19 @@ pub(super) fn hop_of(
 ) -> Result<NextHop, CannotLeave> {
     let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
     let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
-    let Some((leg, peer)) = leg.and_then(|leg| Some((leg, leg.peer.as_ref()?))) else {
-        return address.map(NextHop::from).ok_or(CannotLeave::Unaddressable);
+    let named = leg.and_then(|leg| Some((leg, leg.peer.as_ref()?)));
+    let Some((leg, peer)) = named else {
+        let zone = leg.and_then(|leg| leg.zone.as_deref()).map(TrustZone::new).transpose();
+        let zone = zone.map_err(|_| CannotLeave::Unaddressable)?;
+        let hop = |address| NextHop { address, peer: None, zone };
+        return address.map(hop).ok_or(CannotLeave::Unaddressable);
     };
     let last_at = peer.last_at;
     let name = PeerName::new(&peer.name).map_err(|_| CannotLeave::Unaddressable)?;
     let first = || sip_net::ip_socket_addr(&leg.source.address, leg.source.port);
     let address = address.or(last_at).or_else(first).or_else(|| connected(&name));
     let address = address.ok_or(CannotLeave::NotConnected)?;
-    Ok(NextHop { address, peer: Some(PeerAt { name, last_at, or_on: Vec::new() }) })
+    Ok(NextHop { address, peer: Some(PeerAt { name, last_at, or_on: Vec::new() }), zone: None })
 }
 
 #[cfg(test)]

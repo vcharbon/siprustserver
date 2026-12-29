@@ -1,12 +1,12 @@
 //! A stream endpoint over the simulated connections: what a consumer reads and
 //! what it sends, whatever the network does to the bytes between.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use sip_clock::testkit::advance_settled;
-use sip_net::stream::{ByteStream, ByteStreams, CloseReason, DoorLimits, TurnedAway};
+use sip_net::stream::{ByteStream, ByteStreams, CloseReason, DoorLimits, TrustZone, TurnedAway};
 use sip_net::{
     BindStreamOpts, BindUdpOpts, PreIngressAction, SignalingNetwork, StreamCounters, StreamLimits,
     UdpEndpoint, UdpPacket,
@@ -332,6 +332,28 @@ async fn one_address_takes_its_share_alone() {
     let mut other = raw_peer(&net, 2).await;
     other.write_all(&message(1, 0)).await.expect("writes");
     received(&*bob).await;
+}
+
+/// The host's reading of an address fails for one of them: nobody connects from there, nor
+/// is anything sent there, and the others are served, each in its zone.
+#[tokio::test(start_paused = true)]
+async fn an_address_the_host_gives_no_zone_is_not_served() {
+    let net = network();
+    let zone_of = |address: IpAddr| {
+        assert_ne!(address, at(9).ip(), "no zone for that one");
+        TrustZone::new(&format!("zone-{address}")).expect("a name")
+    };
+    let opts = BindStreamOpts::new(BindUdpOpts::new(at(2), 512)).zoned_by(Arc::new(zone_of));
+    let bob = net.bind_stream(opts).await.expect("binds");
+    assert!(is_closed(&mut raw_peer(&net, 2).await).await);
+    assert_eq!(counts(&*bob).turned_away(TurnedAway::Unplaced), 1);
+    let (alice, nobody) = (bind(&net, 1).await, bind(&net, 9).await);
+    alice.send_to(&message(1, 0), at(2)).await.expect("sends");
+    let packet = received(&*bob).await;
+    assert_eq!(packet.zone.expect("a zone").as_str(), "zone-192.0.2.1");
+    bob.send_to(&message(2, 0), at(9)).await.expect("taken");
+    let heard = tokio::time::timeout(Duration::from_secs(30), nobody.recv()).await;
+    assert!(heard.is_err(), "nothing is sent where nobody is known");
 }
 
 #[tokio::test(start_paused = true)]

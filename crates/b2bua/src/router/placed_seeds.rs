@@ -5,7 +5,7 @@
 
 use b2bua_core::rules::crossed_cancel;
 use call::{Call, Leg};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::PeerAt;
 use sip_txn::{HomeId, HomedSeed, SeededBye, ServerTxnKey, TxnSeed};
 
@@ -37,8 +37,8 @@ pub(super) async fn seed_over(
     ctx.txn.seed_over(&call.call_ref, seeds, over).await.ok()
 }
 
-/// `txn` on the home its leg of `call` lives on under `config`, with that leg's peer.
-/// `None` when `config` serves no such home, when the peer's name is none, or when no
+/// `txn` on the home its leg of `call` lives on under `config`, with that leg's peer or
+/// zone. `None` when `config` serves no such home, when the name of either is none, or when no
 /// leg is its on a node of several homes.
 fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> {
     let Some(leg) = leg_of(call, &txn) else {
@@ -53,7 +53,8 @@ fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> 
             or_on: Vec::new(),
         }),
     };
-    Some(HomedSeed { txn, home, peer, bye: SeededBye::default() })
+    let zone = leg.zone.as_deref().map(TrustZone::new).transpose().ok()?;
+    Some(HomedSeed { txn, home, peer, zone, bye: SeededBye::default() })
 }
 
 /// What the BYE of a dialog a late 2xx to `txn` opens states, `txn` the INVITE that

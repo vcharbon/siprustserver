@@ -202,6 +202,7 @@ fn begin_termination_disarms_service_watchdogs_and_deactivates_machines() {
         to_tag: None,
         at_ms: 0,
         peer: None,
+        zone: None,
     };
     let config = B2buaConfig::default();
     let ctx = ctx_for(&call, &event, &config);

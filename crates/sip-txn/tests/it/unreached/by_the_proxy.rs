@@ -55,7 +55,7 @@ impl Linked {
 
     async fn asks(&self, request: sip_message::SipRequest, kind: TxnKind) {
         let peer = Some(PeerAt::from(PeerName::new("box20").unwrap()));
-        let hop = NextHop { address: addr(CALLEE), peer };
+        let hop = NextHop { address: addr(CALLEE), peer, zone: None };
         self.txn.send_request_on(request, hop, kind, HomeId::FIRST).await.expect("sent");
         elapse_ms(10).await;
     }

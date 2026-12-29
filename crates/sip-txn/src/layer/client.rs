@@ -203,7 +203,10 @@ impl Owner {
             destination: Some(dest),
             home,
         };
-        self.open_txn_with(head, |txn| txn.peer = hop.peer);
+        self.open_txn_with(head, |txn| {
+            txn.peer = hop.peer;
+            txn.zone = hop.zone;
+        });
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
         if txn_type == TxnKind::Invite {

@@ -17,7 +17,7 @@ use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
 use crate::stream::PeerName;
-use crate::stream::{PeerIdentity, PeerKey, QueuePlace};
+use crate::stream::{PeerIdentity, PeerKey, QueuePlace, TrustZone};
 
 /// One connection of a stream endpoint, by a number no other connection of that
 /// endpoint ever has.
@@ -74,6 +74,8 @@ pub enum Recipient {
 pub enum Origin<'a> {
     /// A peer nobody authenticated.
     Nobody,
+    /// Such a peer, of this trust zone.
+    InZone(&'a TrustZone),
     Peer(&'a Arc<PeerIdentity>),
     /// The proxy's own: the final of a request of the worker that no connection to its
     /// peer carried.
@@ -153,6 +155,9 @@ pub struct UdpPacket {
     /// The authenticated peer that sent it; `None` where the endpoint
     /// authenticates nobody.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// The trust zone of its sender where nobody authenticates it and the host tells
+    /// zones apart; a front proxy's own word has none.
+    pub zone: Option<TrustZone>,
     /// The authenticated peer a front proxy is asked to hand it to, and nobody else.
     /// Stated on the link of the two alone ([`crate::link`]).
     pub meant_for: Option<Box<PeerAt>>,
@@ -163,10 +168,10 @@ pub struct UdpPacket {
     pub unreached: bool,
     /// To a front proxy, a message another could not send, to leave from here as it is.
     pub handed: Option<Box<Handed>>,
-    /// How long before this message was taken its connection fell behind: the
+    /// How many milliseconds before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
-    pub behind: Duration,
+    pub behind_ms: u32,
     /// The place it keeps in its connection's queue, none over UDP and in a
     /// clone. Once dropped, the connection may send one more.
     pub queued: QueuePlace,
@@ -184,10 +189,11 @@ impl UdpPacket {
             place: None,
             connection: None,
             peer: None,
+            zone: None,
             meant_for: None,
             unreached: false,
             handed: None,
-            behind: Duration::ZERO,
+            behind_ms: 0,
             queued: QueuePlace::default(),
         }
     }

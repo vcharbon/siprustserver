@@ -23,6 +23,7 @@ use sip_clock::Clock;
 
 use crate::harness::WorkerGenerations;
 use sip_message::Transport;
+use sip_net::stream::TrustZoneOf;
 
 use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 
@@ -97,6 +98,8 @@ pub struct ClusterRecipe {
     pub replica: b2bua::ReplicaConfig,
     /// Whether the outside addresses of its proxies are of one realm.
     pub is_one_realm: bool,
+    /// The trust zone of each address its proxies hold a connection to over TCP.
+    pub zone_of: Option<TrustZoneOf>,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
     pub http: Vec<(SocketAddr, Arc<dyn HttpService>)>,
 }
@@ -123,6 +126,7 @@ impl ClusterRecipe {
             inbound_paces: HashMap::new(),
             replica: b2bua::ReplicaConfig::default(),
             is_one_realm: false,
+            zone_of: None,
             http: Vec::new(),
         }
     }
@@ -259,7 +263,13 @@ impl Cluster {
             | Behind::TwoProxiesWithConnections(transport, parties)
             | Behind::CrossedProxies(transport, parties) => {
                 let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
-                FailoverHarness::over_connections(name, &ordinals, at, parties)
+                FailoverHarness::over_connections(
+                    name,
+                    &ordinals,
+                    at,
+                    parties,
+                    recipe.zone_of.clone(),
+                )
             }
             _ => FailoverHarness::new(name, &ordinals),
         };

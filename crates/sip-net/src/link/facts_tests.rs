@@ -20,6 +20,7 @@ fn came_from(certificate: Option<PeerCertificate>) -> CameOn {
     CameOn {
         outside: outside(Transport::Tls),
         peer: Some(Arc::new(peer)),
+        zone: None,
         unreached: false,
         of_the_link: None,
         handed: None,
@@ -48,6 +49,7 @@ fn what_one_end_states_the_other_reads() {
         there_and_back(CameOn {
             outside: outside(Transport::Tcp),
             peer: None,
+            zone: None,
             unreached,
             of_the_link: None,
             handed: None,
@@ -56,6 +58,7 @@ fn what_one_end_states_the_other_reads() {
     there_and_back(CameOn {
         outside: outside(Transport::Tls),
         peer: None,
+        zone: None,
         unreached: true,
         of_the_link: None,
         handed: None,
@@ -97,6 +100,7 @@ fn what_is_said_of_the_link_itself_is_of_no_peer_over_tls_either() {
             there_and_back(CameOn {
                 outside,
                 peer: None,
+                zone: None,
                 unreached: false,
                 of_the_link,
                 handed: None,
@@ -115,6 +119,7 @@ fn a_message_handed_to_another_proxy_says_where_it_goes_and_over_tls_to_whom() {
         there_and_back(CameOn {
             outside,
             peer: None,
+            zone: None,
             unreached: false,
             of_the_link: None,
             handed: handed.clone(),
@@ -137,6 +142,7 @@ fn a_peer_is_named_over_tls_and_there_alone() {
         CameOn {
             outside: outside(Transport::Tls),
             peer: None,
+            zone: None,
             unreached: false,
             of_the_link: None,
             handed: None,
@@ -203,4 +209,37 @@ fn the_other_addresses_of_a_door_go_with_the_name_of_a_peer() {
     let goes = |handed| GoesTo { outside, peer: None, of_the_link: None, handed };
     there_and_back(goes(handed(Some(name))));
     assert_eq!(goes(handed(None)).stamp(MESSAGE.as_bytes()), Err(NotCarried::Unread));
+}
+
+#[test]
+fn a_zone_is_said_of_a_peer_over_tcp_and_of_nothing_else() {
+    let zoned = |transport| CameOn {
+        zone: TrustZone::new("core").ok(),
+        ..CameOn::of_the_link(outside(transport), None)
+    };
+    there_and_back(zoned(Transport::Tcp));
+    let handed = Handed { to: Some(at("203.0.113.9:5061")), peer: None, or_on: Vec::new() };
+    let unsound = [
+        zoned(Transport::Tls),
+        CameOn { zone: TrustZone::new("core").ok(), ..came_from(None) },
+        CameOn { unreached: true, ..zoned(Transport::Tcp) },
+        CameOn { of_the_link: Some(OfTheLink::Leaving), ..zoned(Transport::Tcp) },
+        CameOn { handed: Some(handed), ..zoned(Transport::Tcp) },
+    ];
+    for stated in unsound {
+        assert_eq!(stated.stamp(MESSAGE.as_bytes()), Err(NotCarried::Unread), "{stated:?}");
+    }
+}
+
+#[test]
+fn a_zone_said_twice_or_badly_is_refused() {
+    let take = |value: &str| {
+        let line = format!("X-Siprust-Outside: tcp/198.51.100.1:5060{value}\r\nX-Note");
+        CameOn::take(MESSAGE.replace("X-Note", &line).as_bytes()).map(|(came, _)| came.zone)
+    };
+    assert_eq!(take(";zone=core"), Ok(TrustZone::new("core").ok()));
+    assert_eq!(take(""), Ok(None));
+    for value in [";zone=core;zone=edge", ";zone=\"\"", ";zone=\"a b\"", ";zone"] {
+        assert_eq!(take(value), Err(NotCarried::Unread), "{value}");
+    }
 }

@@ -110,8 +110,8 @@ proxies apart by it, and one that moves would bring its answers to another proxy
 
 ## Limits
 
-- Over plain TCP no peer is told from another, as on a worker that holds the connections itself: a
-  CANCEL is known by what it names (§9.2).
+- Over plain TCP no peer is told from another but by its trust zone, where the host gives one
+  (ADR-0087 §5).
 - While a proxy misreads a live worker as dead, a call on a connection is not served as one over
   datagrams is. A refused BYE leaves the other party up until the worker next probes the call. A lost
   answer to that probe ends the call, as a lost ACK does once its 2xx is given up.

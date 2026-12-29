@@ -11,7 +11,7 @@ use std::sync::Arc;
 use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
-use sip_net::stream::{Ends, PeerIdentity, PeerName};
+use sip_net::stream::{Ends, PeerIdentity, PeerName, TrustZone};
 use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::addr::ProxyAddr;
@@ -30,6 +30,8 @@ const CONNECTION: &str = "cn";
 pub(in crate::core) struct OnConnection {
     connection: Option<ConnectionId>,
     peer: Option<Arc<PeerIdentity>>,
+    /// The trust zone of its sender, where nobody authenticates it.
+    zone: Option<TrustZone>,
     /// The authenticated peer a worker's message is for.
     meant_for: Option<Box<PeerAt>>,
 }
@@ -39,7 +41,35 @@ impl OnConnection {
         Self {
             connection: packet.connection,
             peer: packet.peer.clone(),
+            zone: packet.zone.clone(),
             meant_for: packet.meant_for.clone(),
+        }
+    }
+}
+
+/// Who a worker is told a message came from.
+#[derive(Debug, Clone)]
+pub(in crate::core) enum Sender {
+    /// Nobody authenticated, on a face whose zones are not told apart; this proxy's own
+    /// word over TCP too.
+    Unknown,
+    Peer(Arc<PeerIdentity>),
+    In(TrustZone),
+}
+
+impl Sender {
+    /// Who sent `msg`, which came as `on` says.
+    fn of(on: &OnConnection, msg: &SipMessage) -> Self {
+        let zone = || on.zone.clone().map(Self::In);
+        let peer = on.peer.as_ref().map(|peer| Self::Peer(as_told(peer, msg)));
+        peer.or_else(zone).unwrap_or(Self::Unknown)
+    }
+
+    fn origin(&self) -> Origin<'_> {
+        match self {
+            Self::Unknown => Origin::Nobody,
+            Self::Peer(peer) => Origin::Peer(peer),
+            Self::In(zone) => Origin::InZone(zone),
         }
     }
 }
@@ -49,9 +79,9 @@ impl OnConnection {
 pub(in crate::core) enum Whose {
     /// Whoever is at the address.
     Address,
-    /// For a worker, in the name of the peer that sent it, if any is authenticated, and
-    /// the other worker that holds the call, for when that one is lost.
-    From(Option<Arc<PeerIdentity>>, Option<SocketAddr>),
+    /// For a worker, in the name of who sent it, and the other worker that holds the call,
+    /// for when that one is lost.
+    From(Sender, Option<SocketAddr>),
     /// For a worker, this proxy's own word that its request reached nobody.
     Unreached,
     For(Recipient),
@@ -69,9 +99,8 @@ impl Whose {
     ) -> Result<(), SendError> {
         match self {
             Self::Address => endpoint.send_to(bytes, dst).await,
-            Self::From(peer, other) => {
-                let origin = peer.as_ref().map_or(Origin::Nobody, Origin::Peer);
-                endpoint.pass_on(bytes, dst, origin, *other).await
+            Self::From(sender, other) => {
+                endpoint.pass_on(bytes, dst, sender.origin(), *other).await
             }
             Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached, None).await,
             Self::For(recipient) => endpoint.send_on(bytes, dst, recipient).await,
@@ -98,7 +127,7 @@ impl ProxyCore {
             Face::Internal => {
                 let stated = stated.filter(|_| !opens_a_call(msg));
                 let other = stated.and_then(|stated| self.other_owner(msg, stated, target));
-                Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other)
+                Whose::From(Sender::of(on, msg), other)
             }
             Face::External => match &on.meant_for {
                 Some(peer) => Whose::For(Recipient::Peer((**peer).clone())),
@@ -158,7 +187,7 @@ impl ProxyCore {
         let Some(on) = arrival.on else { return (Whose::Address, None) };
         if egress == Face::Internal {
             let other = self.other_owner(msg, &via_cookie_params(ours), target);
-            return (Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other), None);
+            return (Whose::From(Sender::of(on, msg), other), None);
         }
         if arrival.face == Face::External {
             return (Whose::Address, None);
@@ -190,8 +219,9 @@ impl ProxyCore {
             }
             (Face::External, None) => (Whose::Address, None),
             (Face::Internal, _) => {
-                let in_its_place = |peer: &PeerAt| self.standing_for(peer);
-                (Whose::From(on.meant_for.as_deref().map(in_its_place), None), Some(arrival.src))
+                let in_its_place = |peer: &PeerAt| Sender::Peer(self.standing_for(peer));
+                let sender = on.meant_for.as_deref().map_or(Sender::Unknown, in_its_place);
+                (Whose::From(sender, None), Some(arrival.src))
             }
         }
     }

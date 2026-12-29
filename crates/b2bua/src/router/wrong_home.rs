@@ -1,20 +1,17 @@
-//! A message naming no leg of its call on the home it arrived on (ADR-0080
-//! §4), or none with the authenticated peer that sent it (ADR-0087): on a node
-//! of several homes, an in-dialog request whose leg lives on another home, or
-//! whose call mark names no leg of the call, acts on nothing of its call, and
-//! neither does such a response no client transaction of its arrival home owns,
-//! nor a new INVITE on the call's identity that no leg on its arrival home
-//! holds. Where peers are authenticated the same goes for what comes from
-//! another peer than the leg's, the report of its CANCEL included, and a leg
-//! that names no peer is nobody's. A leg lives on its home, and on those of its realm, and
-//! with its peer whatever its state.
-//! Each is judged at ingress, against the call here or the INVITE that waits to
-//! open it, before the router stamps its call, counts it toward a cap or
-//! attributes its transaction: a request answered 481 from the home it reached
-//! (RFC 3261 §12.2.2), the new INVITE 500 as an identity in use, an ACK and a
-//! response dropped, and counted. A new INVITE that
-//! queued before its identity's call was resident is judged again by its own
-//! turn, first.
+//! A message naming no leg of its call on the home it arrived on (ADR-0080 §4), or none with the
+//! authenticated peer that sent it (ADR-0087): on a node of several homes, an in-dialog request
+//! whose leg lives on another home, or whose call mark names no leg of the call, acts on nothing of
+//! its call, and neither does such a response no client transaction of its arrival home owns, nor a
+//! new INVITE on the call's identity that no leg on its arrival home holds. Where peers are
+//! authenticated the same goes for what comes from another peer than the leg's, the report of its
+//! CANCEL included, and a leg that names no peer is nobody's. Where they are not and the host tells
+//! trust zones apart, a zone stands for a peer, and a leg dialled is of any until it is heard. A
+//! leg lives on its home, and on those of its realm, and with its peer whatever its state. Each is
+//! judged at ingress, against the call here or the INVITE that waits to open it, before the router
+//! stamps its call, counts it toward a cap or attributes its transaction: a request answered 481
+//! from the home it reached (RFC 3261 §12.2.2), the new INVITE 500 as an identity in use, an ACK
+//! and a response dropped, and counted. A new INVITE that queued before its identity's call was
+//! resident is judged again by its own turn, first.
 
 use std::sync::Arc;
 
@@ -27,6 +24,7 @@ use super::initial_turn::refuse_identity_in_use;
 use super::reply_to::reply_to;
 use super::resolve::Resolution;
 use super::responses::build_481;
+use super::sender::Sender;
 use super::RouterCtx;
 use crate::config::B2buaConfig;
 use b2bua_sdk::event::CallEvent;
@@ -41,9 +39,13 @@ fn lives_on(config: &B2buaConfig, leg: &Leg, home: u8) -> bool {
     config.is_of_the_realm(leg.home.as_deref(), home)
 }
 
-/// Where a message comes from: the place of the home it arrived on, and the name
-/// of the authenticated peer that sent it, if any.
-pub(super) type Whence<'a> = (u8, Option<&'a str>);
+/// Where a message comes from: the place of the home it arrived on, and who sent it.
+pub(super) type Whence<'a> = (u8, Sender<'a>);
+
+/// Whether a leg of `call` holding the Call-ID `call_id` is with `sender`.
+pub(super) fn holds_with(call: &Call, call_id: &str, sender: Sender<'_>) -> bool {
+    legs(call).any(|leg| leg.call_id == call_id && sender.may_write_on(leg))
+}
 
 /// Whether a leg of `call` holding the Call-ID `call_id` lives on the home
 /// at place `home`.
@@ -84,20 +86,20 @@ fn names_no_leg(
     !legs(call).any(|leg| leg.call_id == call_id && is_of(leg))
 }
 
-/// Whether a message under the Call-ID `call_id` names no leg of `call` with the
-/// authenticated peer that sent it, on the home it arrived on, as
-/// [`is_off_home`] judges homes. Never where neither it nor a leg names a peer.
+/// Whether a message under the Call-ID `call_id` names no leg of `call` with who
+/// sent it, its authenticated peer or its trust zone, on the home it arrived on, as
+/// [`is_off_home`] judges homes. Never where neither it nor a leg names either.
 fn is_of_another_peer(
     config: &B2buaConfig,
     call: &Call,
     call_id: &str,
     marked: Option<&str>,
-    (home, peer): Whence<'_>,
+    (home, sender): Whence<'_>,
 ) -> bool {
-    if peer.is_none() && legs(call).all(|leg| leg.peer.is_none()) {
+    if sender.is_unknown() && legs(call).all(|leg| leg.with().is_none()) {
         return false;
     }
-    let is_of = |leg: &Leg| leg.peer_name() == peer && lives_on(config, leg, home);
+    let is_of = |leg: &Leg| sender.may_write_on(leg) && lives_on(config, leg, home);
     names_no_leg(call, call_id, marked, is_of)
 }
 
@@ -136,8 +138,8 @@ enum Here {
 /// What a message that comes from `whence` falls on under `call_ref`. What waits is
 /// read first: a call is resident before its INVITE waits no more, so it is one of
 /// both at any instant.
-fn here(ctx: &RouterCtx, call_ref: &str, (_, peer): Whence<'_>) -> Here {
-    let is_of_another = ctx.unborn.holds_of_another(call_ref, peer);
+fn here(ctx: &RouterCtx, call_ref: &str, (_, sender): Whence<'_>) -> Here {
+    let is_of_another = ctx.unborn.holds_of_another(call_ref, sender.name());
     match ctx.state.resident(call_ref) {
         Some(call) => Here::Call(call),
         None if is_of_another => Here::OfAnother,
@@ -181,11 +183,12 @@ pub(super) async fn refused(
     res: &Resolution,
     call_ref: &str,
 ) -> bool {
-    if let CallEvent::Cancelled { call_id, home, peer, .. } = event {
-        return refused_cancel(ctx, event, call_ref, call_id, (*home, peer.as_deref())).await;
+    let sender = Sender::of_event(event);
+    if let CallEvent::Cancelled { call_id, home, .. } = event {
+        return refused_cancel(ctx, event, call_ref, call_id, (*home, sender)).await;
     }
-    let CallEvent::Sip { message, src, home, peer, .. } = event else { return false };
-    let whence = (*home, peer.as_deref());
+    let CallEvent::Sip { message, src, home, .. } = event else { return false };
+    let whence = (*home, sender);
     if res.initial_invite {
         let SipMessage::Request(req) = message.as_ref() else { return false };
         if !falls_on_a_call_of_others(ctx, call_ref, req, whence) {
@@ -213,11 +216,10 @@ pub(super) async fn refused_in_turn(
     res: &Resolution,
     call: &Call,
 ) -> bool {
-    let (CallEvent::Sip { home, peer, .. } | CallEvent::Cancelled { home, peer, .. }) = event
-    else {
+    let (CallEvent::Sip { home, .. } | CallEvent::Cancelled { home, .. }) = event else {
         return false;
     };
-    let whence = (*home, peer.as_deref());
+    let whence = (*home, Sender::of_event(event));
     let judge = |call_id: &str, marked: Option<&str>| {
         is_of_another_peer(&ctx.config, call, call_id, marked, whence)
             .then_some(Stray::OfAnotherPeer)

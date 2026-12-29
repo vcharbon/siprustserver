@@ -80,7 +80,7 @@ pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) -> boo
 /// what the response names is no IP address. `None` where that leads nowhere.
 fn hop_of(stated: &(String, u16), peer: Option<&PeerAt>) -> Option<NextHop> {
     let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer?.last_at)?;
-    Some(NextHop { address, peer: peer.cloned() })
+    Some(NextHop { address, peer: peer.cloned(), zone: None })
 }
 
 /// Send what `event` is owed when it is a final to an INVITE that matched

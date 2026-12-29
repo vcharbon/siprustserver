@@ -77,6 +77,7 @@ impl UdpEndpoint for Tap {
         other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
         let whose = match origin {
+            Origin::InZone(zone) => format!("from the zone {zone}"),
             Origin::Nobody => "from nobody known".into(),
             Origin::Unreached => "nobody was reached".into(),
             Origin::Elsewhere(handed) => format!("elsewhere, {handed:?}"),
@@ -217,6 +218,7 @@ fn carrier(name: &str) -> Arc<PeerIdentity> {
 
 pub(in crate::core) fn on_connection(number: u64, peer: Option<&str>) -> OnConnection {
     OnConnection {
+        zone: None,
         connection: Some(ConnectionId::new(number)),
         peer: peer.map(carrier),
         meant_for: None,
@@ -227,7 +229,7 @@ pub(in crate::core) fn on_connection(number: u64, peer: Option<&str>) -> OnConne
 pub(in crate::core) fn of_worker(name: Option<&str>) -> OnConnection {
     let name = name.map(|name| PeerName::new(name).expect("a name"));
     let meant_for = name.map(|name| Box::new(PeerAt { name, last_at: None, or_on: Vec::new() }));
-    OnConnection { connection: Some(ConnectionId::new(900)), peer: None, meant_for }
+    OnConnection { connection: Some(ConnectionId::new(900)), peer: None, zone: None, meant_for }
 }
 
 /// A request of the caller, whose Via over `over` names a host it is not reached at.

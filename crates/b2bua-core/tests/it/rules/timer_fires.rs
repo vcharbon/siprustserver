@@ -100,6 +100,7 @@ fn executed(call: &call::Call, actions: &[RuleAction]) -> HandlerResult {
         to_tag: None,
         at_ms: 0,
         peer: None,
+        zone: None,
     };
     let config = B2buaConfig::default();
     let ctx = context(call, &event, "a", &config);
@@ -203,6 +204,7 @@ fn begin_termination_scrubs_per_leg_no_answer_entries() {
         to_tag: None,
         at_ms: 0,
         peer: None,
+        zone: None,
     };
     let config = B2buaConfig::default();
     let ctx = context(&call, &event, "a", &config);

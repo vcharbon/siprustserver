@@ -534,6 +534,7 @@ pub fn build_b_leg_on(
         sdp_facts: Default::default(),
         home: home.map(str::to_string),
         peer: None,
+        zone: None,
     };
 
     let effect = OutboundSipEffect {

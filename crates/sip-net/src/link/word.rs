@@ -44,7 +44,7 @@ pub(super) fn holds(
 ) -> Option<Bytes> {
     let of_the_link = Some(OfTheLink::Held { ago });
     let said = options(ends, &format!("held-{serial}"), nth)?;
-    CameOn { outside, peer: None, unreached: false, of_the_link, handed: None }.stamp(&said).ok()
+    CameOn::of_the_link(outside, of_the_link).stamp(&said).ok()
 }
 
 /// An OPTIONS from the first address to the second, the `cseq`th of `id`.
@@ -117,13 +117,7 @@ mod tests {
                 let (worker, proxy) = (at(worker), at(proxy));
                 let to_proxy =
                     |word| GoesTo { outside, peer: None, of_the_link: Some(word), handed: None };
-                let to_worker = |word| CameOn {
-                    outside,
-                    peer: None,
-                    unreached: false,
-                    of_the_link: Some(word),
-                    handed: None,
-                };
+                let to_worker = |word| CameOn::of_the_link(outside, Some(word));
 
                 let asked = asks_for_no_more(outside, (worker, proxy), 7).expect("asks");
                 let (stated, asked) = GoesTo::take(&asked).expect("arrives");

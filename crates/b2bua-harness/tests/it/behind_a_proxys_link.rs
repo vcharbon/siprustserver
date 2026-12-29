@@ -22,7 +22,7 @@ use sip_message::Transport;
 use sip_net::link::{
     LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
 };
-use sip_net::stream::{ByteStreams, Ends, PeerIdentity, PeerName};
+use sip_net::stream::{ByteStreams, Ends, PeerIdentity, PeerName, TrustZone};
 use sip_net::{Origin, PeerAt, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::sync::watch;
@@ -363,10 +363,28 @@ fn hers_acks(refused: &str) -> String {
 /// connections itself: a CANCEL is known by what it names (RFC 3261 §9.2).
 #[tokio::test(start_paused = true)]
 async fn over_tcp_a_setup_is_cancelled_by_whoever_names_it() {
-    let s = Scene::new("on-a-link-tcp").await;
-    let says = async |text: String| {
-        s.tcp.pass_on(text.as_bytes(), at(NODE), Origin::Nobody, None).await.expect("handed over");
+    cancelled_over_tcp("on-a-link-tcp", Origin::Nobody, None).await;
+}
+
+/// Unless the proxy tells trust zones apart: then by whoever is of the caller's.
+#[tokio::test(start_paused = true)]
+async fn over_tcp_a_setup_is_cancelled_from_the_callers_zone_alone() {
+    let [core, edge] = ["core", "edge"].map(|name| TrustZone::new(name).expect("a name"));
+    for other in [Origin::InZone(&edge), Origin::Nobody] {
+        cancelled_over_tcp("on-a-link-zones", Origin::InZone(&core), Some(other)).await;
+    }
+}
+
+/// Alice, whom the proxy says is `hers`, cancels her setup; before her `other` tries to.
+async fn cancelled_over_tcp(name: &str, hers: Origin<'_>, other: Option<Origin<'_>>) {
+    let s = Scene::new(name).await;
+    if other.is_some() {
+        s.mallory_breaks("single-final-per-server-txn", "b2bua/tls");
+    }
+    let hands_over = async |text: &str, origin: Origin<'_>| {
+        s.tcp.pass_on(text.as_bytes(), at(NODE), origin, None).await.expect("handed over");
     };
+    let says = async |text: String| hands_over(&text, hers).await;
     let plain = |text: String| text.replace(TLS, TCP).replace("transport=tls", "transport=tcp");
     says(plain(invite("up"))).await;
     let dialled = s.sends().await;
@@ -375,7 +393,14 @@ async fn over_tcp_a_setup_is_cancelled_by_whoever_names_it() {
     assert!(sent_on(&*s.tcp).await[0].text.starts_with("SIP/2.0 180 "));
     let cancel = plain(invite("up")).replace("INVITE", "CANCEL");
     let cancel = cancel.split("Record-Route").next().expect("a head").to_string();
-    says(format!("{cancel}Content-Length: 0\r\n\r\n")).await;
+    let cancel = format!("{cancel}Content-Length: 0\r\n\r\n");
+    if let Some(other) = other {
+        hands_over(&cancel, other).await;
+        let refused = sent_on(&*s.tcp).await;
+        assert!(refused.len() == 1 && refused[0].text.starts_with("SIP/2.0 481 "), "refused");
+        assert!(sent_on(&*s.tls).await.is_empty(), "the callee hears nothing of it");
+    }
+    says(cancel).await;
     let ended = s.sends_to(CALLEE, "CANCEL ").await;
     let refused = sent_on(&*s.tcp).await;
     let refused = refused.iter().find(|sent| sent.text.starts_with("SIP/2.0 487 "));

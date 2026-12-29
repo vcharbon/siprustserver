@@ -247,6 +247,10 @@ does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cf
   second for each peer, and twice as many at once: raise it for a peer that sends more. `unlimited`
   removes it.
   A new call past the limit gets a 503, a request in a dialog a 500 with a `Retry-After`.
+- `OutsideFace::zoned_by` sets a function that gives the trust zone of an IP address over TCP. What
+  one zone sends then acts on no call of another zone. Without it, all TCP peers are one zone. Give
+  the same function to the two proxies. The zone of a peer that you call is the zone of its first
+  answer. Two zones cannot use the same Call-ID and tag at the same time: the second INVITE gets a 500.
 - `counted_in` sets which peers the metrics show apart.
 
 Give each worker one home for each of these addresses (`outside_homes`, see

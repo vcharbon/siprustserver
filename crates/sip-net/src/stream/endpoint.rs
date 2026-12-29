@@ -26,6 +26,7 @@ use super::outbox::{Given, Refused};
 use super::secure::{Ends, Insecure, PeerKey, PeerKeys, PeerName, Securing};
 use super::securings::Securings;
 use super::table::{Connection, Table};
+use super::zone::{zone_at, TrustZone, TrustZoneOf, Unplaced};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
@@ -55,6 +56,7 @@ pub(super) struct Shared {
     signs: OnceLock<PeerTap>,
     pub clock: Clock,
     pub securing: Option<Arc<dyn Securing>>,
+    zone_of: Option<TrustZoneOf>,
     securing_on: Handle,
     /// The accepted connections being secured.
     securings: Securings,
@@ -191,7 +193,10 @@ impl Shared {
     async fn admit(&self, stream: ByteStream, ends: Ends, guest: Guest) {
         let peer = ends.peer;
         let Some(securing) = self.securing.clone() else {
-            return self.serve_accepted(Held::plain(stream), peer, guest).await;
+            return match self.zone_of(peer) {
+                Ok(zone) => self.serve_accepted(Held::plain(stream, zone), peer, guest).await,
+                Err(Unplaced) => self.turn_away(TurnedAway::Unplaced, peer, None),
+            };
         };
         let deadline = self.limits.secured_by();
         let is_known = securing.knows(peer.ip());
@@ -217,6 +222,12 @@ impl Shared {
             }
             Err(reason) => self.leave_unsecured(reason, peer),
         }
+    }
+
+    /// The zone of the peer at `peer` on a plain connection; `None` where the host tells
+    /// none apart.
+    pub fn zone_of(&self, peer: SocketAddr) -> Result<Option<TrustZone>, Unplaced> {
+        zone_at(self.zone_of.as_ref(), peer.ip())
     }
 
     /// Counts and tells why `peer` is not let in: nothing it sent is told.
@@ -481,7 +492,7 @@ impl StreamEndpoint {
         streams: Arc<dyn ByteStreams>,
         opts: BindStreamOpts,
     ) -> Result<Self, BindError> {
-        let BindStreamOpts { bind, limits, securing, securing_on, traffic } = opts;
+        let BindStreamOpts { bind, limits, securing, zone_of, securing_on, traffic } = opts;
         limits.validate().map_err(|message| BindError {
             reason: BindErrorReason::OsError,
             addr: bind.addr,
@@ -510,6 +521,7 @@ impl StreamEndpoint {
             signs: OnceLock::new(),
             clock: bind.clock,
             securing,
+            zone_of,
             securing_on: securing_on.unwrap_or_else(Handle::current),
             securings: Securings::new(&limits),
             securings_dialled: Arc::new(places(limits.max_securing_dialled)),

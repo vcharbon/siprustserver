@@ -25,7 +25,7 @@ only one configured where its INVITE goes, which may be an outbound proxy, settl
 is recorded or sent. The name is what the peer is known by: it may change its address, its connection
 and its certificate during the call. Beside it is where the peer last wrote on the leg from, which
 tells several boxes of one name apart (§3) and decides nothing else. Where peers are not
-authenticated a leg records none, and nothing below applies.
+authenticated a leg records none, and nothing below applies but §5.
 
 ### 2. Nobody else is a party
 
@@ -93,6 +93,13 @@ The new-call consult is told who the caller is (`NewCallOrigin::peer`): its name
 certificate states, the address it connects from, the one it reached, the version of TLS. None of it
 is read from the message. It is on the record of the call, bounded, so a node that asks again says
 the same; a list of names cut short is told as such, for a name missing there proves nothing.
+
+### 5. Over plain TCP a trust zone stands for the name
+
+The host may say which trust zone an address is of (`TrustZoneOf`). §2 then holds between zones
+(`Leg::zone`). But a dialled leg takes the zone of its first answer; an answer of no zone is a front
+proxy's own word, and is taken; the `callRef` and the index tell no zones apart, so an INVITE under
+the identity of another zone's call is refused, not a call of its own; and nothing is sent by a zone.
 
 ## Departures
 

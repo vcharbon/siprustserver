@@ -165,7 +165,7 @@ pub trait UdpEndpoint: Send + Sync {
     /// How long the oldest datagram of the inbound queue has waited, read
     /// now; zero when none waits, and for an endpoint that stamps no arrival
     /// (a test double). Over connections the messages of one that is behind are
-    /// left out: they tell it themselves ([`UdpPacket::behind`]).
+    /// left out: they tell it themselves ([`UdpPacket::behind_ms`]).
     fn queue_wait(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }

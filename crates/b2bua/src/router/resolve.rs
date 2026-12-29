@@ -423,15 +423,14 @@ fn stated_call_ref(req: &sip_message::SipRequest) -> Option<String> {
         .map(crate::stack_identity::decode_param)
 }
 
-/// Whether the router attributes the server transaction of `req` to the call
-/// it resolves `req` to: `req` states no `callRef` (an element rewrote its
-/// Request-URI, so the call is found by dialog identity), or an authenticated peer
-/// sent it, whose word on it is judged first (`is_of_a_peer`); and it opens a
-/// transaction the transaction layer attributes by the Request-URI when nobody is
-/// authenticated and it states one. An ACK opens none and a CANCEL's transaction is attributed to
-/// no call. An out-of-dialog INVITE's is not attributed here: one that opens
-/// a call is attributed to none, and one that copies a call's INVITE is
-/// relinquished or takes the attribution of the seed whose final it takes.
+/// Whether the router attributes the server transaction of `req` to the call it resolves `req` to:
+/// `req` states no `callRef` (an element rewrote its Request-URI, so the call is found by dialog
+/// identity), or an authenticated peer or one of a trust zone sent it, whose word on it is judged
+/// first (`is_of_a_peer`); and it opens a transaction the transaction layer attributes by the
+/// Request-URI when nobody is authenticated and it states one. An ACK opens none and a CANCEL's
+/// transaction is attributed to no call. An out-of-dialog INVITE's is not attributed here: one that
+/// opens a call is attributed to none, and one that copies a call's INVITE is relinquished or takes
+/// the attribution of the seed whose final it takes.
 pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest, is_of_a_peer: bool) -> bool {
     let method = req.method();
     let opens_call = method == Method::Invite && req.to().tag().is_none();

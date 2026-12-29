@@ -11,10 +11,11 @@ use sip_message::{Method, SipHeader, SipRequest};
 use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::PeerAt;
 use sip_retransmit::Ladder;
 
+use super::call_id_budget::Whom;
 use super::copies::{Copies, FinalCopies};
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
@@ -258,9 +259,23 @@ impl Transaction {
         self.peer.as_ref().map(|peer| &peer.name).or_else(opened_by)
     }
 
-    /// Whether another authenticated peer than `asker`'s opened it, or may have:
-    /// only the peer that sent an INVITE cancels it.
-    pub(super) fn is_of_another_peer(&self, asker: Option<&Back>) -> bool {
+    /// Whom its Call-ID is counted with, the same from its opening to its end: a client
+    /// transaction's zone is learned meanwhile, so it counts under none.
+    pub(super) fn counted_with(&self) -> Whom<'_> {
+        let zone = self.zone.as_ref().filter(|_| self.role() == TxnRole::Server);
+        Whom::of(self.with_peer(), zone)
+    }
+
+    /// Whether another authenticated peer than `asker`'s opened it, or may have, or
+    /// another trust zone than `zone`: only the peer that sent an INVITE cancels it.
+    pub(super) fn is_of_another_peer(
+        &self,
+        asker: Option<&Back>,
+        zone: Option<&TrustZone>,
+    ) -> bool {
+        if self.zone.as_ref() != zone {
+            return true;
+        }
         match (self.back.as_deref(), asker) {
             (Some(own), Some(asker)) => !own.is_of_the_peer_of(asker),
             (Some(one), None) | (None, Some(one)) => one.is_of_a_known_peer(),
@@ -270,8 +285,8 @@ impl Transaction {
 
     /// Where a server transaction's answers go.
     pub(super) fn toward(&self) -> Option<Toward> {
-        let back = self.back.clone();
-        self.destination.map(|address| Toward::Answer { address, back })
+        let (back, zone) = (self.back.clone(), self.zone.clone());
+        self.destination.map(|address| Toward::Answer { address, back, zone })
     }
 
     /// The one constructor every path that puts a transaction in the map uses
@@ -297,6 +312,7 @@ impl Transaction {
             destination: head.destination,
             peer: None,
             back: None,
+            zone: None,
             home: head.home,
             created_at: now,
             arrived_at: now,
@@ -462,6 +478,10 @@ pub(super) struct Transaction {
     /// The connection a request opened this server transaction on; `None` over
     /// UDP and on a seed.
     pub(super) back: Option<Arc<Back>>,
+    /// The trust zone it is with, where nobody authenticates peers and the host tells
+    /// zones apart: that of the request a server transaction is for, a client
+    /// transaction's as its request states it, else that of its first answer.
+    pub(super) zone: Option<TrustZone>,
     /// The home everything it sends leaves from: a server transaction's, the
     /// one its request arrived on; a client transaction's, the one its request
     /// was sent on (ADR-0079). It does not key the transaction.

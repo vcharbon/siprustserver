@@ -17,6 +17,7 @@ use sip_txn::TxnSeed;
 use super::off_wire;
 use super::process::process;
 use super::resolve::resolve;
+use super::sender::Sender;
 use super::test_support::{answered, caller_bye, heard, invite, node, node_on, src, Node};
 use super::unrestored::{judge, Judged};
 use super::wrong_home::{refused, refused_in_turn};
@@ -55,6 +56,7 @@ fn cancelled_by(peer: Option<&str>, call: &Call) -> CallEvent {
         to_tag: None,
         at_ms: 0,
         peer: peer.map(Arc::from),
+        zone: None,
     }
 }
 
@@ -103,12 +105,15 @@ async fn a_cancel_of_another_peer_is_refused_before_the_call_is_born() {
         let event = cancelled_by(peer, &call);
         let res = resolve(ctx, &event, None);
         assert_eq!(refused(ctx, (&event, false), &res, &call.call_ref).await, is_refused);
-        assert_eq!(super::admit::cancelled_here(ctx, &call.call_ref, 1, peer), !is_refused);
+        assert_eq!(
+            super::admit::cancelled_here(ctx, &call.call_ref, 1, Sender::of(peer, None)),
+            !is_refused
+        );
     }
     drop(held);
     hold(&n, &call);
     for (peer, is_its_own) in [(Some("box7"), true), (Some("box8"), false), (None, false)] {
-        let is_here = super::admit::cancelled_here(ctx, &call.call_ref, 1, peer);
+        let is_here = super::admit::cancelled_here(ctx, &call.call_ref, 1, Sender::of(peer, None));
         assert_eq!(is_here, is_its_own, "once born, {peer:?}");
     }
 }
@@ -147,7 +152,14 @@ async fn the_invite_of_a_call_is_copied_by_its_peer_alone() {
     for (peer, is_a_copy) in [(Some("box7"), true), (Some("box8"), false), (None, false)] {
         let event = sent_by(peer, copy.image());
         let mut turn = off_wire::scope(ctx);
-        let judged = judge(ctx, &call.call_ref, (&copy, (0, peer)), false, &event, &mut turn);
+        let judged = judge(
+            ctx,
+            &call.call_ref,
+            (&copy, (0, Sender::of(peer, None))),
+            false,
+            &event,
+            &mut turn,
+        );
         assert_eq!(matches!(judged.await, Judged::Left), is_a_copy, "{peer:?}");
     }
 }
@@ -162,6 +174,7 @@ async fn a_trip_ends_the_calls_of_the_peer_that_spent_the_budget_alone() {
     let trip = |peer: Option<&str>| sip_txn::CallIdBudgetTrip {
         call_id: call.a_leg.call_id.clone(),
         peer: peer.map(|name| sip_net::stream::PeerName::new(name).expect("a name")),
+        zone: None,
         home: sip_txn::HomeId::FIRST,
         caller_tags: vec![call.a_leg_invite.from_tag.clone()],
         call_refs: Vec::new(),
@@ -169,5 +182,27 @@ async fn a_trip_ends_the_calls_of_the_peer_that_spent_the_budget_alone() {
     for (peer, trips) in [(Some("box8"), 0), (None, 0), (Some("box7"), 1)] {
         super::message_budget::end_calls_holding(ctx, &trip(peer));
         assert_eq!(n.metrics.message_budget_trips(), trips, "{peer:?}");
+    }
+}
+
+/// So with a trust zone: what another spends under a Call-ID ends no call.
+#[tokio::test(start_paused = true)]
+async fn a_trip_ends_the_calls_of_the_zone_that_spent_the_budget_alone() {
+    let (n, mut call) = node_and_call().await;
+    call.a_leg.peer = None;
+    call.a_leg.zone = Some("core".into());
+    hold(&n, &call);
+    let ctx = n.core.router_ctx();
+    for (zone, trips) in [("edge", 0), ("core", 1)] {
+        let trip = sip_txn::CallIdBudgetTrip {
+            call_id: call.a_leg.call_id.clone(),
+            peer: None,
+            zone: sip_net::stream::TrustZone::new(zone).ok(),
+            home: sip_txn::HomeId::FIRST,
+            caller_tags: vec![call.a_leg_invite.from_tag.clone()],
+            call_refs: vec![call.call_ref.clone()],
+        };
+        super::message_budget::end_calls_holding(ctx, &trip);
+        assert_eq!(n.metrics.message_budget_trips(), trips, "{zone}");
     }
 }

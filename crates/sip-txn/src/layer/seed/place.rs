@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::header::Via;
+use sip_net::stream::TrustZone;
 use sip_net::PeerAt;
 
 use super::super::home::{HomeId, Homes};
@@ -18,13 +19,14 @@ pub(in crate::layer) struct Place<'a> {
     pub(super) homes: &'a Homes,
     pub(super) home: HomeId,
     pub(super) peer: Option<PeerAt>,
+    pub(super) zone: Option<TrustZone>,
     pub(super) bye: SeededBye,
 }
 
 impl Place<'_> {
     /// Where a client seed sends what it sends to `address`.
     pub(super) fn hop(&self, address: SocketAddr) -> NextHop {
-        NextHop { address, peer: self.peer.clone() }
+        NextHop { address, peer: self.peer.clone(), zone: self.zone.clone() }
     }
 
     /// The way back of a server seed whose request's top Via is `via`: to its peer by
@@ -33,9 +35,15 @@ impl Place<'_> {
         self.peer.clone().and_then(|peer| Back::to_peer(peer, via)).map(Arc::new)
     }
 
+    /// Makes `txn`, a server seed whose request's top Via is `via`, that of the seed's peer.
+    pub(super) fn is_with(&self, txn: &mut Transaction, via: &Via) {
+        txn.back = self.back(via);
+        txn.zone.clone_from(&self.zone);
+    }
+
     /// Where a server seed's answers go: to `address`, [`back`](Self::back) to its peer.
     pub(super) fn toward(&self, via: &Via, address: SocketAddr) -> Toward {
-        Toward::Answer { address, back: self.back(via) }
+        Toward::Answer { address, back: self.back(via), zone: self.zone.clone() }
     }
 
     /// Whether `occupant`, which holds a seed's identity, may take the seed's final: it
@@ -43,5 +51,6 @@ impl Place<'_> {
     pub(super) fn is_of(&self, occupant: &Transaction) -> bool {
         occupant.home == self.home
             && occupant.with_peer() == self.peer.as_ref().map(|peer| &peer.name)
+            && occupant.zone == self.zone
     }
 }

@@ -269,7 +269,7 @@ impl Shared {
         }
         bump(&self.end.tally.left);
         let of_the_link = Some(OfTheLink::Leaving);
-        let stated = CameOn { outside, peer: None, unreached: false, of_the_link, handed: None };
+        let stated = CameOn::of_the_link(outside, of_the_link);
         let answer = move || word::answers(&stated, &asked);
         line.outbox.say(About::Leaving, Box::new(answer));
         line.outbox.hold();
@@ -370,10 +370,10 @@ impl Way for Own {
             Whose::To(_) => (Origin::Nobody, None),
         };
         let end = &self.shared.end;
-        let of_nobody =
-            CameOn { outside, peer: None, unreached: false, of_the_link: None, handed: None };
+        let of_nobody = CameOn::of_the_link(outside, None);
         let facts = match origin {
             Origin::Peer(peer) => CameOn { peer: Some(peer.clone()), ..of_nobody },
+            Origin::InZone(zone) => CameOn { zone: Some(zone.clone()), ..of_nobody },
             Origin::Unreached => CameOn { unreached: true, ..of_nobody },
             Origin::Nobody => of_nobody,
             Origin::Elsewhere(handed) => {

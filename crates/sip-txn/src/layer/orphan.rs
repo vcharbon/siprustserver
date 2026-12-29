@@ -57,8 +57,8 @@ impl Owner {
     pub(super) async fn release_2xx(&mut self, homes: &Homes, branch: &str, resp: &SipResponse) {
         let Some(t) = self.clients.get_mut(branch) else { return };
         let home = t.home;
-        let peer = t.peer.clone();
-        let toward = |address| NextHop { address, peer: peer.clone() };
+        let (peer, zone) = (t.peer.clone(), t.zone.clone());
+        let toward = |address| NextHop { address, peer: peer.clone(), zone: zone.clone() };
         let known = t.dialog(resp.to().tag()).map(|d| (d.ack.clone(), d.byed));
         if let Some((Some((ack, dest)), _)) = known {
             let homed = (homes, home);

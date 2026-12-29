@@ -144,11 +144,22 @@ pub struct Leg {
     /// peers are not authenticated. A body without this slot decodes it as `None`.
     #[serde(default)]
     pub peer: Option<Box<LegPeer>>,
+    /// The trust zone the leg is with, where nobody authenticates peers and the host tells
+    /// zones apart: a message from another zone is not of the leg. The caller's from its
+    /// INVITE on; a dialled leg's from the first message of its callee, `None` before.
+    /// Nothing is sent by it. A body without this slot decodes it as `None`.
+    #[serde(default)]
+    pub zone: Option<Box<str>>,
 }
 
 impl Leg {
     /// The name of the authenticated peer the leg is with, if any.
     pub fn peer_name(&self) -> Option<&str> {
         self.peer.as_ref().map(|peer| peer.name.as_str())
+    }
+
+    /// The name of whom the leg is with, its authenticated peer or else its trust zone.
+    pub fn with(&self) -> Option<&str> {
+        self.peer_name().or(self.zone.as_deref())
     }
 }

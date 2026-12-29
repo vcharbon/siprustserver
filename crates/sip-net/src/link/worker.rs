@@ -255,7 +255,8 @@ impl Shared {
         let connection = Some(ConnectionId::of_peer(u64::from(line.serial), key));
         let packet = UdpPacket::unparsed(message, line.far, 0);
         let unreached = came.unreached;
-        let packet = UdpPacket { connection, peer: came.peer, unreached, ..packet };
+        let packet =
+            UdpPacket { connection, peer: came.peer, zone: came.zone, unreached, ..packet };
         if let Some(inlet) = self.end.inlet(came.outside).filter(|_| !unreached) {
             inlet.holder.was(line.far.ip(), self.before(self.end.limits.settled_within));
         }

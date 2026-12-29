@@ -116,7 +116,11 @@ impl Shared {
             _ => return Err(DialResult::Unanswered),
         };
         let Some(securing) = self.securing.clone() else {
-            return Ok((Held::plain(stream), dialled));
+            let Ok(zone) = self.zone_of(connection.peer) else {
+                tracing::warn!(peer = %connection.peer, "the host gave the address no zone");
+                return Err(DialResult::NotConnected);
+            };
+            return Ok((Held::plain(stream, zone), dialled));
         };
         let nobody = DialResult::Insecure(Insecure::Unnamed);
         let whom = connection.meant_for.clone().ok_or(nobody)?;

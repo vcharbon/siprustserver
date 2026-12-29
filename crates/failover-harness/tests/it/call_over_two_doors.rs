@@ -190,7 +190,7 @@ async fn a_cancel_at_the_second_address_is_of_no_invite() {
 }
 
 /// The CANCEL of the first INVITE of the run (RFC 3261 §9.1).
-fn cancel_of_the_first_invite(cluster: &Cluster) -> String {
+pub(crate) fn cancel_of_the_first_invite(cluster: &Cluster) -> String {
     let entries = cluster.fh.sip_entries();
     let invite = entries.iter().find(|entry| entry.raw.starts_with(b"INVITE ")).expect("one");
     let invite = String::from_utf8_lossy(&invite.raw).into_owned();

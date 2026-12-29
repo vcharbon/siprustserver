@@ -1,6 +1,7 @@
 //! Whom a leg this node dialled by address alone is with ([`name`]), and where a leg's
 //! peer was last heard ([`note_heard`]): where peers are authenticated a leg names its
-//! peer from its first request on (ADR-0087).
+//! peer from its first request on (ADR-0087). Where they are not, whom a leg this node
+//! dialled is with is learned from its first message.
 
 use b2bua_core::effects::{HandlerResult, OutboundBody};
 use b2bua_sdk::event::CallEvent;
@@ -45,16 +46,21 @@ pub(super) fn sender_of(event: &CallEvent) -> Option<PeerAt> {
 }
 
 /// Record where the peer of the leg `leg_id` of `call` wrote `event` from, a message of
-/// that leg: of the boxes that may prove its name, the one the leg is with now.
+/// that leg: of the boxes that may prove its name, the one the leg is with now. A leg
+/// heard for the first time is with the trust zone of that message from then on.
 pub(super) fn note_heard(call: &mut Call, event: &CallEvent, leg_id: &str) {
-    let CallEvent::Sip { wrote_from, peer: Some(sender), .. } = event else { return };
+    let CallEvent::Sip { wrote_from, peer, zone, .. } = event else { return };
     let leg = if call.a_leg.leg_id == leg_id {
         Some(&mut call.a_leg)
     } else {
         call.b_legs.iter_mut().find(|leg| leg.leg_id == leg_id)
     };
-    let peer = leg.and_then(|leg| leg.peer.as_mut());
-    if let Some(peer) = peer.filter(|peer| *peer.name == **sender) {
-        peer.last_at = Some(*wrote_from);
+    let Some(leg) = leg else { return };
+    if let (None, Some(zone)) = (&leg.peer, zone) {
+        leg.zone.get_or_insert_with(|| zone.as_ref().into());
+    }
+    let its = leg.peer.as_mut().filter(|its| Some(its.name.as_str()) == peer.as_deref());
+    if let Some(its) = its {
+        its.last_at = Some(*wrote_from);
     }
 }

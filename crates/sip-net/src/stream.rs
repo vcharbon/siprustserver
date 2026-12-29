@@ -31,6 +31,7 @@ mod secure;
 mod securings;
 mod table;
 mod tcp;
+mod zone;
 
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams, CountedStream};
 pub use counters::{CloseReason, StreamCounters};
@@ -50,3 +51,4 @@ pub use secure::{
 };
 pub(crate) use secure::{PeerKey, PeerKeys};
 pub use tcp::TcpStreams;
+pub use zone::{TrustZone, TrustZoneOf};

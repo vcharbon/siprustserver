@@ -27,7 +27,8 @@ impl Owner {
             Some(t) => match t.held_cancel.as_mut() {
                 Some(h) if h.wire == CancelWire::Held => {
                     h.wire = CancelWire::Sent;
-                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    let hop =
+                        NextHop { address: h.dest, peer: t.peer.clone(), zone: t.zone.clone() };
                     Some((h.buf.clone(), hop, t.lifetime.gave_up(), t.call_id.clone(), t.home))
                 }
                 _ => None,
@@ -79,7 +80,8 @@ impl Owner {
             Some(t) if t.state.is_active() => match t.held_cancel.as_mut() {
                 Some(h) if h.wire != CancelWire::Held => {
                     let rearm = h.ladder.as_mut().and_then(Ladder::advance);
-                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    let hop =
+                        NextHop { address: h.dest, peer: t.peer.clone(), zone: t.zone.clone() };
                     Some((h.buf.clone(), hop, rearm, t.call_id.clone(), t.home))
                 }
                 _ => None,

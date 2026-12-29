@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use tokio::time::Instant;
 
 use crate::event::CallIdBudgetTrip;
@@ -51,13 +51,30 @@ impl CallIdBudget {
     pub const ENTRIES: usize = 262_144;
 }
 
-/// What the entry of `call_id` with the authenticated `peer`, if any, is held under:
-/// what one peer sends under a Call-ID it learned spends nothing of another's, and
-/// mutes nobody else.
-pub(super) fn counted_as<'a>(call_id: &'a str, peer: Option<&PeerName>) -> Cow<'a, str> {
-    match peer {
-        Some(peer) => Cow::Owned(format!("{call_id}\n{peer}")),
-        None => Cow::Borrowed(call_id),
+/// Whom a message is with, as the entries of one Call-ID are told apart. A home has
+/// peers it authenticates or zones, never both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Whom<'a> {
+    Unknown,
+    Peer(&'a PeerName),
+    /// Whoever wrote a request from this trust zone, and what answers it. What this side
+    /// asks for is with nobody known: the zone it goes to is learned from its answer.
+    In(&'a TrustZone),
+}
+
+impl<'a> Whom<'a> {
+    pub(super) fn of(peer: Option<&'a PeerName>, zone: Option<&'a TrustZone>) -> Self {
+        peer.map(Self::Peer).or(zone.map(Self::In)).unwrap_or(Self::Unknown)
+    }
+}
+
+/// What the entry of `call_id` with `whom` is held under: what one peer, or one zone,
+/// sends under a Call-ID it learned spends nothing of another's, and mutes nobody else.
+pub(super) fn counted_as<'a>(call_id: &'a str, whom: Whom<'_>) -> Cow<'a, str> {
+    match whom {
+        Whom::Peer(peer) => Cow::Owned(format!("{call_id}\n{peer}")),
+        Whom::In(zone) => Cow::Owned(format!("{call_id}\n{zone}")),
+        Whom::Unknown => Cow::Borrowed(call_id),
     }
 }
 
@@ -246,6 +263,7 @@ fn count(
     Admission::Tripped(CallIdBudgetTrip {
         call_id: call_id.to_string(),
         peer: None,
+        zone: None,
         home,
         caller_tags: entry.caller_tags.clone(),
         call_refs: entry.call_refs.clone(),

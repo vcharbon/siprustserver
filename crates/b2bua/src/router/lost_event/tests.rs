@@ -111,6 +111,7 @@ pub(super) fn cancelled(cid: &str) -> CallEvent {
         at_ms: 0,
         home: Default::default(),
         peer: None,
+        zone: None,
     }
 }
 
