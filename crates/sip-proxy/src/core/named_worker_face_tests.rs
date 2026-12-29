@@ -17,6 +17,7 @@ use super::dual_face_tests::{
     dual_face_core_routing, header_lines, parse_msg, Fixture, EXT_PORT, EXT_VIP, INT_PORT, INT_VIP,
     W1,
 };
+use super::request::Arrival;
 use crate::addr::ProxyAddr;
 use crate::observability::metrics::Face;
 use crate::registry::static_reg::StaticWorkerRegistry;
@@ -91,7 +92,7 @@ Content-Length: 0\r\n\r\n"
 /// The proxy routes `request` from the unlisted sender; returns the one
 /// datagram it sent, by the face that sent it.
 async fn forwarded(fx: &Fixture, request: &SipMessage) -> (&'static str, SocketAddr, Vec<u8>) {
-    fx.core.route_request(request, sa(UNLISTED, 5060), Face::Internal).await;
+    fx.core.route_request(request, Arrival::at(sa(UNLISTED, 5060), Face::Internal)).await;
     sleep(SETTLE).await;
     let mut sent = fx.take_sent();
     assert_eq!(sent.len(), 1, "one datagram: {sent:?}");

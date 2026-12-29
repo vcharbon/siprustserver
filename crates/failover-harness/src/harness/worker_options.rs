@@ -215,33 +215,67 @@ impl ReplicatedB2buaSut {
             node: Some(self.incarnation_key()),
             generations: self.given.generations.clone(),
             rewrite_notes: self.given.rewrite_notes.clone(),
+            metrics: None,
         }
     }
 
-    /// The core of this worker's incarnation on `endpoint`, spawned from
+    /// The core of this worker's incarnation on its endpoints, spawned from
     /// `params` under `tune`, given the media relay the worker was given.
     #[cfg(feature = "media")]
     pub(super) fn spawn_given(
         &self,
-        endpoint: Box<dyn sip_net::UdpEndpoint>,
+        (endpoint, linked): b2bua_harness::Endpoints,
         params: B2buaSpawnParams,
         tune: impl FnOnce(&mut b2bua::B2buaConfig),
     ) -> B2buaCore {
         match self.anchor.clone() {
-            Some(given) => b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, given, tune),
-            None => b2bua_harness::spawn_b2bua_core(endpoint, params, tune),
+            Some(given) => {
+                assert!(linked.is_empty(), "no anchored worker is reached over links");
+                b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, given, tune)
+            }
+            None => b2bua_harness::spawn_homed_b2bua_core((endpoint, linked), params, tune),
         }
     }
 
-    /// The core of this worker's incarnation on `endpoint`, spawned from
+    /// The core of this worker's incarnation on its endpoints, spawned from
     /// `params` under `tune`.
     #[cfg(not(feature = "media"))]
     pub(super) fn spawn_given(
         &self,
-        endpoint: Box<dyn sip_net::UdpEndpoint>,
+        (endpoint, linked): b2bua_harness::Endpoints,
         params: B2buaSpawnParams,
         tune: impl FnOnce(&mut b2bua::B2buaConfig),
     ) -> B2buaCore {
-        b2bua_harness::spawn_b2bua_core(endpoint, params, tune)
+        b2bua_harness::spawn_homed_b2bua_core((endpoint, linked), params, tune)
+    }
+
+    /// Id-stream seed for the live incarnation: FNV-1a over `ordinal ‖ gen`. Two
+    /// workers mint distinct Call-ID / Via-branch / To-tag streams (they share one
+    /// masqueraded sent-by at the peer, where equal branches merge transactions),
+    /// a reboot does not replay its prior life's ids, and the seed is a pure
+    /// function of `(ordinal, gen)` so every run stays reproducible.
+    fn id_seed(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in self.ordinal.bytes().chain(self.gen.to_le_bytes()) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    /// (Re)bind the SIP endpoint and spawn a fresh `B2buaCore` over it with the
+    /// given replication setup. The in-dialog OPTIONS come at production's interval:
+    /// a quiescent call is flushed, its backup's lifetime refreshed, by them alone, and
+    /// the replicas' reboot budget outlasts one such gap. The scenario's tune runs last,
+    /// on every incarnation, so it overrides any default.
+    pub(super) async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
+        let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
+        let params = self.spawn_params(replication);
+        let endpoints = (self.given.paced(endpoint), self.linked_endpoints().await);
+        self.spawn_given(endpoints, params, |config| {
+            config.homes = self.linked.homes(self.sip_addr);
+            config.keepalive_interval_sec = 300;
+            (self.tune)(config);
+        })
     }
 }

@@ -330,6 +330,7 @@ fn a_position_after_a_dropped_arrival_indexes_the_audit_wire_entries() {
     let entries = crate::rfc_audit::audit_wire_entries(&evs);
     assert_eq!(finding.offending, Some(6), "{finding:?}");
     assert_eq!(entries[5].seq, 9, "the 603 the B2BUA sent after its 487");
+    assert_eq!(finding.at_ms, Some(entries[5].sent_ms), "dated as it left");
 }
 
 /// A party view holds its members' streams in event order, a datagram one

@@ -650,9 +650,10 @@ fn hop(dim: Dim, rng: &mut Rng) -> (PathHop, u64, String) {
 }
 
 /// Whether both parties of the call of `seed` bind telephone events, by what
-/// [`Dim::Codecs`] draws on them.
+/// [`Dim::Codecs`] draws on them and the call keeps.
 pub(crate) fn binds_events(seed: u64, config: &FuzzConfig) -> bool {
     dims::falls_on::<2>(Dim::Codecs, seed, config) == [true; 2]
+        && ["codecs(alice)", "codecs(bob)"].iter().all(|note| config.only.keeps(note))
 }
 
 #[cfg(test)]

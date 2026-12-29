@@ -224,6 +224,17 @@ impl StreamSplitter {
     }
 }
 
+/// The length of the head of `message`, its empty line included, where a
+/// [`StreamSplitter`] gives back exactly `message` and nothing else.
+pub(crate) fn head_of_whole(message: &[u8]) -> Option<usize> {
+    if matches!(message.first(), None | Some(&(CR | LF))) {
+        return None;
+    }
+    let Ok(HeadEnd::At(end)) = head_end(message, 0, 0) else { return None };
+    let (head, body) = message.split_at_checked(end)?;
+    (declared_length(head).ok()? == body.len()).then_some(end)
+}
+
 /// The end of the head `buf` starts with, the empty line included, searched
 /// from byte `searched` on.
 fn head_end(buf: &[u8], line: usize, searched: usize) -> Result<HeadEnd, StreamError> {

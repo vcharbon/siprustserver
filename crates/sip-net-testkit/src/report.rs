@@ -43,6 +43,12 @@ pub fn lane_addr(bind_key: &str) -> Option<SocketAddr> {
     bind_key.split('#').next()?.parse().ok()
 }
 
+/// The label of a bind key that carries one: binds of one label are the ends of links
+/// that may give what one cannot take to another.
+fn link_label(bind_key: &str) -> Option<&str> {
+    bind_key.split_once('#').map(|(_, label)| label)
+}
+
 /// Why a received message deserves a distinct rendering. `None` on an entry
 /// means the normal case: delivered and consumed by the scenario (or a pure
 /// send with no receive half).
@@ -238,7 +244,8 @@ pub fn lost_in_their_call(
 /// retransmission pairs with a distinct delivery), and the earliest matching
 /// delivery after the send wins. Each half finds its other half through an
 /// index built once, so the projection's work grows with the events, plus the
-/// sort of its entries.
+/// sort of its entries. A send on a link its destination never took is one to
+/// the end of another link of the same label where that one took it.
 ///
 /// **External peers** (a real SUT outside the recorded network — the kind
 /// cluster behind the LB VIP): the recording only sees this process's binds, so
@@ -380,6 +387,28 @@ fn paired_sip_entries(
         ));
     }
 
+    for (entry, recv_seq) in &mut out {
+        let label = entry.from_lane.as_deref().and_then(link_label);
+        if entry.delivered || entry.recv_note.is_some() || label.is_none() {
+            continue;
+        }
+        let given = recvs.iter_mut().find(|r| {
+            !r.paired
+                && r.seq >= entry.seq
+                && link_label(r.bind_key) == label
+                && r.src == entry.from
+                && *r.raw == *entry.raw
+        });
+        let Some(r) = given else { continue };
+        r.paired = true;
+        entry.to = r.receiver;
+        entry.to_lane = Some(r.bind_key.to_string());
+        entry.received_ms = Some(r.at_ms);
+        entry.delivered = true;
+        entry.recv_note = r.note();
+        *recv_seq = Some(r.seq);
+    }
+
     // Re-emissions (loadgen retransmit engine): each is an OUTBOUND frame the
     // engine put on the wire below the recording. Render as its own tagged entry
     // from the re-emitting bind. It may pair with a delivery on a recorded peer
@@ -424,7 +453,8 @@ fn paired_sip_entries(
     // fabric's pre-ingress synthetic reply — is not an
     // entry, so fully-recorded reports carry no duplicate.)
     for r in &recvs {
-        if r.paired || recorded_binds.contains(&r.src) {
+        let came_twice_on_a_link = link_label(r.bind_key).is_some();
+        if r.paired || (recorded_binds.contains(&r.src) && !came_twice_on_a_link) {
             continue;
         }
         out.push((
@@ -462,7 +492,7 @@ mod tests {
             event: SignalingNetworkEvent::BindAcquire {
                 bind_key: key.to_string(),
                 summary: crate::types::BindSummary {
-                    addr: key.parse().unwrap(),
+                    addr: lane_addr(key).unwrap(),
                     queue_max: 16,
                     reuse_port: false,
                     roles: Default::default(),
@@ -497,6 +527,33 @@ mod tests {
             seq,
             at_ms: seq,
         }
+    }
+
+    /// A link that is lost gives what its end never took to another of its label, and to
+    /// none of another; a message that comes twice on links shows twice.
+    #[test]
+    fn a_message_a_link_gave_to_another_end_went_there() {
+        const SENDER: &str = "127.0.0.1:5080#one";
+        const LOST: &str = "127.0.0.1:5091#one";
+        let entry = |taker: &str| {
+            let ok = "SIP/2.0 200 OK\r\n";
+            let evs = vec![
+                bind(SENDER, 0),
+                bind(LOST, 1),
+                bind(taker, 2),
+                send(SENDER, "127.0.0.1:5091", ok, 3),
+                arrive(taker, "127.0.0.1:5080", ok, 4),
+            ];
+            let shown = |evs: &[_]| -> Vec<_> {
+                to_sip_entries(evs).iter().map(|e| (e.to.port(), e.delivered)).collect()
+            };
+            let once = shown(&evs);
+            let again = arrive(LOST, "127.0.0.1:5080", ok, 5);
+            (once, shown(&[evs, vec![again]].concat()).len())
+        };
+        assert_eq!(entry("127.0.0.1:5092#one"), (vec![(5092, true)], 2));
+        assert_eq!(entry("127.0.0.1:5092#two"), (vec![(5091, false), (5092, true)], 2));
+        assert_eq!(entry("127.0.0.1:5092"), (vec![(5091, false)], 1));
     }
 
     /// Both halves of one wire message — the send stamp and its paired arrival

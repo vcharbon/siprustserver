@@ -115,6 +115,27 @@ impl FailoverHarness {
         self.mark(ordinal, None, "black-hole", &format!("{dst} answers no connect"));
     }
 
+    /// Whatever goes between the machine of `ordinal`, at `at`, and `peer` or the `proxy` is
+    /// lost from now on, and no connect to it is answered: it is about to die, so the run
+    /// is not tampered with. Names each ordinal's current incarnation. Marker.
+    pub fn fall_silent(
+        &mut self,
+        ordinal: &str,
+        peer: &str,
+        (at, proxy): (SocketAddr, SocketAddr),
+    ) {
+        let (dst, src) = (self.repl_listen(ordinal), self.repl_listen(peer));
+        for silent in [
+            Fault::Stall { src, dst },
+            Fault::Stall { src: dst, dst: src },
+            Fault::BlackHole { dst },
+        ] {
+            self.repl_sim.apply_fault(silent);
+        }
+        self.silence_link(at, proxy);
+        self.mark(ordinal, Some(peer), "crash", "its machine vanished");
+    }
+
     /// Fail every lookup of `ordinal`'s replication address, as a DNS outage
     /// does: each node's resolver finds no address for it, so a puller
     /// connects only to the address an earlier lookup found, while its

@@ -4,30 +4,33 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use callfuzz::failover::FAILOVER_ID;
 use callfuzz::out::parse_seed;
-use callfuzz::{wrapped_shapes, FuzzConfig, Gap, Policy};
-use e2e_model::{ShapeDescriptor, ShapeRegistry};
+use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Gap, Only, Policy};
+use e2e_model::ShapeRegistry;
 use loadgen::app::{Args, Product, RunLayout};
-use loadgen::Beside;
+use loadgen::{Beside, CallFaults, FaultsOf};
 use pivot_replay::spec::JudgedBy;
 use scenario_harness::actor::Branch;
+use sip_message::exchange::EXCHANGE_FAULTS_MAX;
 use sip_net::RealSignalingNetwork;
 
-use crate::cells::{Cells, Filter, CELL_ID};
+use crate::cells::{self, Cells, Filter, CELL_ID};
+use crate::failover::{self, Failovers};
 use crate::talking::Talking;
 
 /// The command's product.
 #[derive(Default)]
 pub struct Fuzzed {
-    /// The run's cells, which its shape places and its audio follows.
-    cells: OnceLock<Arc<Cells>>,
+    /// The run's draw and its cells, which its shape places and its audio and
+    /// its network follow; made with the registry.
+    run: OnceLock<(FuzzConfig, Arc<Cells>)>,
+    failovers: OnceLock<Arc<Failovers>>,
 }
 
 impl Fuzzed {
-    fn cells(&self, flags: &FuzzFlags) -> Result<Arc<Cells>, String> {
-        let filter = Filter::parse(&flags.fuzz_cells)?;
-        let cells = Cells::new(&filter, flags.config()?, !flags.fuzz_no_probe)?;
-        Ok(self.cells.get_or_init(|| Arc::new(cells)).clone())
+    fn run(&self) -> Result<&(FuzzConfig, Arc<Cells>), String> {
+        self.run.get().ok_or_else(|| "the run's shapes come first".into())
     }
 }
 
@@ -41,8 +44,9 @@ pub struct FuzzFlags {
     /// Replay one call: every call draws this seed.
     #[arg(long)]
     pub fuzz_call_seed: Option<String>,
-    /// The cells `fz_cell` draws among: `then=reinvite|hold,xfer=none,
-    /// end!=ack-withheld`, in the words of a draw.
+    /// The cells `fz_cell` draws among, in the words of a draw:
+    /// `then=reinvite|hold,talk=short,end!=ack-withheld`. No call it places is
+    /// transferred.
     #[arg(long, default_value = "")]
     pub fuzz_cells: String,
     /// The rate of one dimension of the draw, `<word>=<percent>`, repeatable;
@@ -50,6 +54,17 @@ pub struct FuzzFlags {
     /// its own.
     #[arg(long)]
     pub fuzz_rate: Vec<String>,
+    /// Keep only this of each call's draw, in the words the draw prints,
+    /// repeatable: a dimension (`jitter`), a party's part of one
+    /// (`contact(bob)`) or a piece (`decor(bob):cseq-tab`, `lost-message:bye`);
+    /// `none` alone keeps no dimension. What is kept is as it was drawn, but
+    /// the jitter once a `cancel`, `refer` or `move` is taken out, the digits
+    /// once a `source`, `leap`, `silence` or `marker` is, and the instant of a
+    /// `cancel` or a `stray-late` once the call loses no message any more. A
+    /// callee held, its train and the words of `fz_failover` stay whatever is
+    /// kept.
+    #[arg(long)]
+    pub fuzz_only: Vec<String>,
     /// The drawn names and values may hold every character their grammar
     /// slot allows.
     #[arg(long)]
@@ -57,13 +72,23 @@ pub struct FuzzFlags {
     /// Every held callee rings a drawn train of provisionals.
     #[arg(long)]
     pub fuzz_train: bool,
+    /// The refusals of its first destination the system tries the second one
+    /// after, for `fz_failover`; it relays any other to the caller, and tries
+    /// the second after a first one that answers nothing or rings too long.
+    #[arg(long, value_delimiter = ',', default_value = FAILOVER_ON)]
+    pub fuzz_failover_on: Vec<u16>,
+    /// The draw fair to a system under test you do not run: without what one
+    /// may fail while every RFC allows what it did (docs/testing/callfuzz.md).
+    /// A `--fuzz-rate` holds over it, and so does a `=` term of `--fuzz-cells`
+    /// on its dimension; a `!=` term leaves out more.
+    #[arg(long)]
+    pub fuzz_black_box: bool,
     /// The parties of a `fz_cell` call do not probe their dialog, for an
     /// element that answers an in-dialog request in the peer's place.
     #[arg(long)]
     pub fuzz_no_probe: bool,
-    /// The parties of a `fz_cell` call that transfers nothing talk, and what
-    /// each heard is written in this directory, which `callfuzz-out judge`
-    /// reads. Every call must be recorded (`--background-record-every 1`).
+    /// The parties of a `fz_cell` call talk, and what each heard is written in
+    /// this directory, which `callfuzz-out judge` reads. Every call must be recorded (`--background-record-every 1`).
     #[arg(long)]
     pub fuzz_audio: Option<PathBuf>,
     /// How far apart the changes of a call that carries audio come, of what a
@@ -94,17 +119,35 @@ fn seed(text: &str) -> Result<u64, String> {
     parse_seed(text).ok_or(format!("{text:?} is no seed"))
 }
 
+/// [`EXCHANGE_FAULTS_MAX`], as a flag states it.
+const FAULTS_MAX: &str = "2";
+const _: () = assert!(EXCHANGE_FAULTS_MAX == 2);
+
+/// [`callshapes::failover::FAILOVER_ON`], as a flag states it.
+const FAILOVER_ON: &str = "408,480,500,502,503,504";
+
 impl FuzzFlags {
-    /// The configuration the flags state, over the fuzzer's defaults; no
-    /// audio is drawn where none is said.
+    /// The cells the flags keep, fuzzed under `config`.
+    fn cells(&self, config: FuzzConfig) -> Result<Cells, String> {
+        Cells::new(&Filter::parse(&self.fuzz_cells)?, config)
+    }
+
+    /// The configuration the flags state, over the fuzzer's defaults or its
+    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said.
     pub fn config(&self) -> Result<FuzzConfig, String> {
+        let base = match self.fuzz_black_box {
+            true => FuzzConfig::black_box(),
+            false => FuzzConfig::default(),
+        };
         let mut config = FuzzConfig {
             run_seed: seed(&self.fuzz_seed)?,
+            only: Only::parse(&self.fuzz_only)?,
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
             train: self.fuzz_train,
             change_gap: self.change_gap_ms,
-            ..FuzzConfig::default()
+            probe: base.probe && !self.fuzz_no_probe,
+            ..base
         };
         for rate in &self.fuzz_rate {
             config.rates.state(rate)?;
@@ -142,17 +185,32 @@ impl Product for Fuzzed {
         "The load generator, its calls drawn by the seeded call fuzzer"
     }
 
-    fn configure(&self, flags: &FuzzFlags, _: &mut Args) -> Result<(), String> {
-        flags.config()?;
-        Filter::parse(&flags.fuzz_cells)?.cells().map(|_| ())
+    fn flag_defaults(&self) -> &'static [(&'static str, &'static str)] {
+        &[("exchange_faults_max", FAULTS_MAX)]
     }
 
-    fn registry(&self, flags: &FuzzFlags, _: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
+    /// The parties send again what the network lost, as RFC 3261 §17 has every
+    /// UA do, unless a mix entry says otherwise.
+    fn configure(&self, flags: &FuzzFlags, args: &mut Args) -> Result<(), String> {
+        args.auto_retransmit = true;
+        args.explicit.insert("auto_retransmit".into());
         let config = flags.config()?;
-        let cells = self.cells(flags)?;
+        Failovers::new(&flags.fuzz_failover_on, config)?;
+        flags.cells(config).map(|_| ())
+    }
+
+    /// The draw follows the network of `layout`.
+    fn registry(&self, flags: &FuzzFlags, layout: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
+        let (lossy, echoes) = (layout.lossy, layout.echoes);
+        let config = FuzzConfig { lossy, echoes, ..flags.config()? };
+        let cells = Arc::new(flags.cells(config)?);
+        let (config, cells) = self.run.get_or_init(|| (config, cells)).clone();
+        let failovers = Arc::new(Failovers::new(&flags.fuzz_failover_on, config)?);
+        let failovers = self.failovers.get_or_init(|| failovers).clone();
         let shipped = ShapeRegistry::with_defaults();
         let mut shapes = wrapped_shapes(&shipped, config, policy);
-        shapes.push(ShapeDescriptor::new(CELL_ID).load_shared(cells));
+        shapes.push(cells::shape().load_shared(cells));
+        shapes.push(failover::shape().load_shared(failovers));
         let mut registry = ShapeRegistry::empty();
         for shape in shapes {
             registry.register(shape);
@@ -163,8 +221,24 @@ impl Product for Fuzzed {
     fn beside(&self, flags: &FuzzFlags) -> Result<Option<Arc<dyn Beside>>, String> {
         let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
         let network = Arc::new(RealSignalingNetwork::new());
-        let talking = Talking::new(self.cells(flags)?, flags.fuzz_audio_by, network, dir)?;
+        let talking = Talking::new(self.run()?.1.clone(), flags.fuzz_audio_by, network, dir)?;
         Ok(Some(Arc::new(talking.holding_within(flags.hold_within_ms))))
+    }
+
+    /// Each call's faults follow from its own seed, its lost message among
+    /// them ([`lost_message`]).
+    fn faults(&self, _: &FuzzFlags) -> Result<Option<FaultsOf>, String> {
+        let (config, cells) = self.run()?.clone();
+        let failovers = self.failovers.get().ok_or("the run's shapes come first")?.clone();
+        Ok(Some(Arc::new(move |shape, token| {
+            let (seed, config) = match shape {
+                CELL_ID => (cells.coming(token), config),
+                FAILOVER_ID => (failovers.coming(token), callfuzz::failover::config(config)),
+                _ => (config.seed_of(token), config),
+            };
+            let lost = lost_message(seed, &config);
+            CallFaults { seed: seed ^ stable_hash("network"), lost }
+        })))
     }
 }
 

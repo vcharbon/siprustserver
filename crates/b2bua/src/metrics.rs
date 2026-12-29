@@ -272,6 +272,13 @@ impl B2buaMetrics {
     counter!(bump_creation, creations_total, creations);
     counter!(bump_removal, removals_total, removals);
 
+    /// Take one creation back: a call a worker restarted on these counters
+    /// takes over from its dead incarnation was counted there.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn uncount_creation(&self) {
+        self.inner.creations.fetch_sub(1, Ordering::Relaxed);
+    }
+
     /// One queue teardown of class `class`: bumps the removal and its class.
     pub fn bump_removal_of(&self, class: RemovalClass) {
         self.bump_removal();

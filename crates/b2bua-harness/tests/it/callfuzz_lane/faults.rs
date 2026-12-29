@@ -18,11 +18,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use b2bua_harness::B2BUA_PORT;
+use b2bua_harness::{ALICE_PORT, B2BUA_PORT, BOB_PORT};
 use callfuzz::{stable_hash, Rng};
 use sip_message::exchange::{ExchangeId, EXCHANGE_FAULTS_MAX};
 use sip_message::sniff::{identity, Identity};
-use sip_net_testkit::{holdable, Fate, SendFate};
+use sip_net_testkit::{holdable, Fate, NamedLoss, NamedLossWatch, SendFate};
+
+use super::shape::THIRD_PORT;
 
 /// The longest a held datagram waits past the transit, in ms.
 const LATE_MAX_MS: u64 = 2_000;
@@ -129,12 +131,27 @@ impl ExchangeFaults {
     }
 }
 
+/// The callee legs a message may be lost on by name, with the port of each
+/// leg's party; `None`: the caller's.
+const LEG_PORTS: [(Option<&str>, u16); 3] =
+    [(None, ALICE_PORT), (Some("bob"), BOB_PORT), (Some("bob2"), THIRD_PORT)];
+
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
-/// first copy of a [`losable`] message draws its loss, a later copy is never
-/// lost, and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies lost
-/// or held on its hop, either way. A datagram sent from port [`B2BUA_PORT`] is the
-/// system under test's.
-pub(super) fn fate_of(faults: Faults, seed: u64, tally: Arc<Tally>) -> SendFate {
+/// first copy of the message `named` is lost on its leg, [`losable`] or not;
+/// the first copy of any other losable message draws its loss; a later copy
+/// is never lost; and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies
+/// lost or held on its hop, either way. A datagram sent from port
+/// [`B2BUA_PORT`] is the system under test's.
+pub(super) fn fate_of(
+    faults: Faults,
+    named: Option<NamedLoss>,
+    seed: u64,
+    tally: Arc<Tally>,
+) -> SendFate {
+    let named = named.map(|lost| {
+        let port = LEG_PORTS.iter().find(|(leg, _)| *leg == lost.leg).map(|(_, port)| *port);
+        (port.expect("a leg of the lane"), NamedLossWatch::new(lost.message))
+    });
     let sent = Mutex::new(HashSet::new());
     let places = Mutex::new(HashMap::new());
     let capped = ExchangeFaults::default();
@@ -143,8 +160,10 @@ pub(super) fn fate_of(faults: Faults, seed: u64, tally: Arc<Tally>) -> SendFate 
         let mut rng = Rng::new(seed ^ stable_hash(&place)).fork("net");
         let first_copy = sent.lock().expect("sent copies").insert(copy_key(raw));
         let id = identity(raw);
-        let lose = first_copy && rng.chance(faults.drop) && losable(&id);
-        if lose && capped.admits(src, dst, &id) {
+        let on_leg = |port: u16| src.port() == port || dst.port() == port;
+        let named = named.as_ref().is_some_and(|(port, watch)| on_leg(*port) && watch.takes(&id));
+        let drawn = first_copy && rng.chance(faults.drop) && losable(&id);
+        if (named || drawn) && capped.admits(src, dst, &id) {
             tally.lost.fetch_add(1, Ordering::Relaxed);
             return Fate::Lose;
         }
@@ -174,7 +193,7 @@ mod tests {
     /// that loses every datagram it may, and its tally's note.
     fn fates_losing_all(sent: &[&[u8]]) -> (Vec<Fate>, String) {
         let tally = Arc::new(Tally::default());
-        let fate = fate_of(Faults { drop: 100, late: 0 }, 1, tally.clone());
+        let fate = fate_of(Faults { drop: 100, late: 0 }, None, 1, tally.clone());
         let (a, b) = ("192.0.2.1:5060".parse().unwrap(), "192.0.2.2:5060".parse().unwrap());
         (sent.iter().map(|raw| fate(a, b, raw)).collect(), tally.note())
     }
@@ -212,7 +231,7 @@ mod tests {
         const CANCEL_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 CANCEL\r\n\r\n";
         const BUSY: &[u8] = b"SIP/2.0 486 Busy Here\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\n\r\n";
         const ACK: &[u8] = b"ACK sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 ACK\r\n\r\n";
-        let fate = fate_of(Faults { drop: 0, late: 100 }, 1, Arc::new(Tally::default()));
+        let fate = fate_of(Faults { drop: 0, late: 100 }, None, 1, Arc::new(Tally::default()));
         let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
         let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
         let sent = [OK, PROGRESS, CANCEL_OK, BUSY, RINGING, ACK];
@@ -229,7 +248,7 @@ mod tests {
     #[test]
     fn an_exchange_meets_two_faults_at_most() {
         const DIALOG_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCall-ID: c1@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 1 INVITE\r\n\r\n";
-        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let fate = fate_of(Faults { drop: 100, late: 100 }, None, 1, Arc::new(Tally::default()));
         let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
         let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
         let fates: Vec<Fate> = (0..4).map(|_| fate(ua, b2bua, DIALOG_OK)).collect();
@@ -239,6 +258,33 @@ mod tests {
         ));
     }
 
+    /// An INVITE lost and its 100 held spend their exchange's count: the first
+    /// copy of the reliable provisional, named to be lost, is delivered.
+    #[test]
+    fn a_named_loss_past_the_cap_loses_nothing() {
+        let message = |start: &str| {
+            format!(
+                "{start}\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-5\r\n\
+                 Call-ID: c5@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\n\
+                 To: <sip:bob@192.0.2.2>\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\nRSeq: 1\r\n\r\n"
+            )
+            .into_bytes()
+        };
+        let invite = message("INVITE sip:bob@192.0.2.2 SIP/2.0");
+        let trying = message("SIP/2.0 100 Trying");
+        let progress = message("SIP/2.0 183 Session Progress");
+        let named = NamedLoss { message: sip_net_testkit::Named::Reliable18x, leg: Some("bob") };
+        let ua = SocketAddr::from(([192, 0, 2, 2], BOB_PORT));
+        let b2bua = SocketAddr::from(([192, 0, 2, 1], B2BUA_PORT));
+        let fates = |percent| {
+            let faults = Faults { drop: percent, late: percent };
+            let fate = fate_of(faults, Some(named), 1, Arc::new(Tally::default()));
+            [fate(b2bua, ua, &invite), fate(ua, b2bua, &trying), fate(ua, b2bua, &progress)]
+        };
+        assert!(matches!(fates(100), [Fate::Lose, Fate::Late(_), Fate::Deliver]));
+        assert!(matches!(fates(0), [Fate::Deliver, Fate::Deliver, Fate::Lose]));
+    }
+
     /// A UA's BYE and the SUT's 200 to it are one exchange on one hop: on a
     /// fabric that faults every datagram it may, two of their copies at most
     /// meet a fault.
@@ -246,7 +292,7 @@ mod tests {
     fn a_request_and_its_response_share_the_cap() {
         const BYE: &[u8] = b"BYE sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
         const BYE_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
-        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let fate = fate_of(Faults { drop: 100, late: 100 }, None, 1, Arc::new(Tally::default()));
         let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
         let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
         let fates = [
@@ -275,7 +321,7 @@ mod tests {
     /// two senders, each flow in its own order: `(requests' fates, finals'
     /// fates)`.
     fn fates_of_two_flows(seed: u64, interleaved: bool) -> (Vec<Fate>, Vec<Fate>) {
-        let fate = fate_of(Faults { drop: 30, late: 30 }, seed, Arc::new(Tally::default()));
+        let fate = fate_of(Faults { drop: 30, late: 30 }, None, seed, Arc::new(Tally::default()));
         let (a, b) = ("192.0.2.1:5060".parse().unwrap(), "192.0.2.2:5060".parse().unwrap());
         let (mut requests, mut finals) = (Vec::new(), Vec::new());
         if interleaved {

@@ -26,20 +26,20 @@ pub(super) struct Mismatch {
     pub(super) carried: String,
 }
 
-/// Whether every leg the B2BUA at `b2bua` originated toward `callee` and
+/// Whether every leg the B2BUA at `b2bua` originated toward `callees` and
 /// `transferee` carries the caller's identity as the lane's routing states it;
 /// `Err` names the first field a leg does not carry so.
 pub(super) fn kept(
     events: &[Stamped<SignalingNetworkEvent>],
     b2bua: SocketAddr,
-    callee: SocketAddr,
-    transferee: SocketAddr,
+    callees: &[SocketAddr],
+    transferee: Option<SocketAddr>,
 ) -> Result<(), Mismatch> {
     let invites = initial_invites(events);
     let Some(caller) = invites.iter().find(|(to, _)| *to == b2bua).map(|(_, m)| *m) else {
         return Ok(());
     };
-    for (_, leg) in invites.iter().filter(|(to, _)| *to == callee) {
+    for (_, leg) in invites.iter().filter(|(to, _)| callees.contains(to)) {
         same(user_of(sniff::request_uri(caller)), user_of(sniff::request_uri(leg)), "R-URI user")?;
         for name in ["From", "To"] {
             same(sniff::name_addr_uri(caller, name), sniff::name_addr_uri(leg, name), name)?;
@@ -49,7 +49,7 @@ pub(super) fn kept(
         }
     }
     let refer_to = refer_to(events, b2bua);
-    for (_, leg) in invites.iter().filter(|(to, _)| *to == transferee) {
+    for (_, leg) in invites.iter().filter(|(to, _)| Some(*to) == transferee) {
         if let Some(refer_to) = &refer_to {
             same(user_of(Some(refer_to.clone())), user_of(sniff::request_uri(leg)), "Refer-To")?;
         }

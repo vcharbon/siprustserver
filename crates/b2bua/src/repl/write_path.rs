@@ -36,7 +36,10 @@ impl std::str::FromStr for SyncLevel {
     }
 }
 
-/// The write path's settings.
+/// The write path's settings. A node with no replication runs on the default:
+/// its turns wait for no backup, and the two bounds alone apply. The ACK and
+/// the CANCEL's answers held there leave behind what the turns queued ahead
+/// send (RFC 3262 §4, RFC 3261 §12.3), unless one lasts past the bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WritePath {
     /// When a turn's effects leave.
@@ -79,15 +82,6 @@ impl Default for WritePath {
 }
 
 impl WritePath {
-    /// The write path of a node with no replication: no backup to wait for,
-    /// so the transaction layer holds no CANCEL's answers. It holds the ACK of
-    /// a failure for the turn that takes it all the same: the PRACK an earlier
-    /// turn of the call sends leaves ahead of that ACK (RFC 3262 §4, RFC 3261
-    /// §13.2.2.3), but for a turn that lasts past the bound.
-    pub fn unwired() -> Self {
-        Self { cancel_bound: Duration::ZERO, ..Self::default() }
-    }
-
     /// `Err` naming the setting out of range: a cap not above zero, not below
     /// T1 or not below the §17.2.1 bound, an ACK or CANCEL bound not above
     /// the cap or not below T1, or backlog marks out of order.

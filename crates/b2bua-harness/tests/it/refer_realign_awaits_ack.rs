@@ -586,6 +586,7 @@ async fn the_referrers_ack_arriving_while_c_realigns_is_relayed_to_the_transfere
 /// nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_referrers_ack_releases_the_a_realign_once() {
+    b2bua_harness::one_worker("it counts the ACKs of a 2xx, which a restart repeats");
     let name = "refer-realign-referrer-ack-repeat";
     let setup =
         Setup::bob_acks_held(FirstOffer::Transferee, &[FIRST_ACK_HELD_PAST_T1, REPEAT_HELD]);
@@ -670,6 +671,7 @@ async fn a_copy_of_an_earlier_2xx_completes_no_transfer() {
 /// final, releases nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_ack_releases_the_a_realign_once() {
+    b2bua_harness::one_worker("it counts the ACKs of a 2xx, which a restart repeats");
     let holds = &[FIRST_ACK_HELD_PAST_T1, REPEAT_HELD];
     let setup = Setup::alice_acks_held(FirstOffer::Transferee, holds);
     let mut t = a_realign_due("refer-realign-awaits-ack-repeat", 1, setup).await;

@@ -79,3 +79,40 @@ async fn every_field_accepting_tel_takes_one_that_reads_back_as_tel() {
     }
     h.finish().await;
 }
+
+/// Each field of a REFER is kept alone as it was drawn, the other as the call
+/// states it.
+#[tokio::test(start_paused = true)]
+async fn a_refer_keeps_the_fields_named_alone() {
+    let (h, alice, bob) = agents("callfuzz-tel-only").await;
+    let env = env(&alice, &bob, "t");
+    let stated = ("<sip:charlie@192.0.2.9>".to_string(), None);
+    let drawn = |seed, words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        let config = FuzzConfig { only: Only::parse(&words).unwrap(), ..direct() };
+        let refer = GoalStep::Refer {
+            refer_to: stated.0.clone(),
+            authorization: None,
+            referred_by: stated.1.clone(),
+        };
+        let mut call = basic(&env);
+        call.actors[1].goals.push(Goal::new(Barrier::None, refer));
+        perturb(&mut Rng::new(seed), &mut call, &config.with(Dim::Tel, 100), &mut Vec::new());
+        let mut goals = call.actors.into_iter().flat_map(|a| a.goals);
+        let refer = goals.find_map(|g| match g.step {
+            GoalStep::Refer { refer_to, referred_by, .. } => Some((refer_to, referred_by)),
+            _ => None,
+        });
+        refer.expect("the REFER goal")
+    };
+    let mut both = 0;
+    for seed in 0..48 {
+        let (to, by) = drawn(seed, &[]);
+        both += usize::from(to != stated.0 && by.is_some());
+        assert_eq!(drawn(seed, &["tel:refer-to"]), (to, None), "seed {seed}");
+        assert_eq!(drawn(seed, &["tel:referred-by"]), (stated.0.clone(), by), "seed {seed}");
+        assert_eq!(drawn(seed, &["tel:ruri"]), stated, "seed {seed}");
+    }
+    assert!(both > 5, "{both} of 48 draw both");
+    h.finish().await;
+}

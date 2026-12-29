@@ -241,6 +241,10 @@
           "description": "When the failure was seen: the response or message that failed, or the deadline that passed.",
           "type": "number"
         },
+        "wire_at_ms": {
+          "description": "For an RFC check finding: when the message at fault crossed the wire; null or absent when the check names no message.",
+          "type": ["number", "null"]
+        },
         "kind": {
           "description": "`dialog_request`: an in-dialog request (re-INVITE, UPDATE, INFO, OPTIONS, REFER, NOTIFY, PRACK, BYE) got a non-2xx final, or none by the end of its client transaction (its final or Timer F with loadgen's retransmission on, the call's end without it). `protocol`: an unexpected or malformed message, or an RFC check finding. `transport`: a send or receive error at the socket. `generator`: the generator itself failed (a panic); not a system-under-test impact.",
           "enum": ["dialog_request", "protocol", "transport", "generator"]

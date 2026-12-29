@@ -297,8 +297,9 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   transaction, within Timer H of the call's end, which repeats it until her
   ACK (RFC 3261 §17.2.1). A primary that takes back its own ended call sends
   again the rest of what it composed too: its finals to non-INVITE requests,
-  its own open requests, the BYE above all, and, with no INVITE ahead of it,
-  the CANCEL of an INVITE the record holds a provisional for (§9.1). While its
+  its own open requests, the BYE above all, and the CANCEL of its INVITE: at
+  once, no INVITE ahead of it, where the record holds a provisional (§9.1),
+  else held for one (ADR-0058 X1). While its
   outbox drains, the call stays resident and takes no turn, and neither the
   reaper nor the departure sweep acts on it; it is released once the outbox is
   empty. A takeover copy's terminal turn waits
@@ -353,10 +354,12 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   answers are held draws nothing; a node killed holding them
   leaves the caller's repeated CANCEL to the backup, which answers it on the
   transaction its takeover seeds and CANCELs the callee.
-- **A node with no replication holds the ACK alone**, for a fixed 200 ms at
-  most, and sends a CANCEL's answers at once. A PRACK that an earlier turn of
-  the call owes then leaves ahead of the ACK of the failure that ends its
-  dialog, unless that turn lasts past the bound.
+- **A node with no replication holds both too**, for a fixed 200 ms at most,
+  behind the call's own turns and the handler permit its turn waits for: with
+  neither to wait for they leave as they come. What an earlier turn sends on
+  an early dialog (a PRACK the call owes, a request it relays) then leaves
+  ahead of the ACK or the 487 that ends that dialog, unless that turn lasts
+  past the bound.
 
 A graceful drain is transparent: it exits once the backup has caught up and
 every outbox is empty. A call a peer is not shown to hold keeps the drain
@@ -780,9 +783,11 @@ the re-anchor deadband of each other.
 
 ### 10. The seam carries no HA value
 
-- A leg's ring state is `Silent` or `Rang`. A restore that finds no 18x on
-  record keeps the core's ring deadline running from the INVITE, inside the
-  core; services read the leg as not having rung.
+- A leg's ring state is `Silent` or `Rang`. A restore that finds no
+  provisional on record sends the leg's INVITE again, and the 18x it draws
+  starts the core's ring deadline. A leg whose INVITE is not sent again, its
+  dialog opened by a provisional other than an 18x, runs that deadline from
+  the INVITE, inside the core; services read it as not having rung.
 - A timer declares its scope (ADR-0042), and a scope "the call's setup", over
   while any leg holds a confirmed dialog and once the call is terminating,
   joins `Call`, `Attempt`, `Leg` and `Obligation`
@@ -878,8 +883,8 @@ the re-anchor deadband of each other.
     ruling adds.
 
   **The guarantee** is the rules R1-R6 of `docs/guide/ha.md` (user ruling).
-  R1's closed list of exceptions, each folded by the uncut comparison within
-  its bound, and those that need a lost primary only after one:
+  It holds R1's closed list of exceptions. The uncut comparison folds these,
+  each within its bound, and those that need a lost primary only after one:
   - a caller may take one 100 Trying more per change of the node serving her
     INVITE: a node that took her undecided call over, or back, sends one as
     it asks the routing decision again (ADR-0070), unable to tell whether
@@ -1071,9 +1076,10 @@ the re-anchor deadband of each other.
   - `W-off-possibly-confirmed-bye`, off only, the same incidents: a 2xx of a
     leg the copy never dialled has it refuse the caller (§4), hold her dialog
     possibly confirmed, since the dead primary may have answered her, and BYE
-    it at 64·T1, asking no decision again. The BYE's writer itself refused
-    the INVITE another node had served before it, 64·T1 before the BYE or
-    more: any other BYE of an early dialog keeps the finding;
+    it at 64·T1, asking no decision again; the primary that takes the call back
+    meanwhile sends that BYE. The copy refused the INVITE another node had
+    served before it, 64·T1 before the BYE or more: any other BYE of an early
+    dialog keeps the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,
@@ -1121,7 +1127,8 @@ the re-anchor deadband of each other.
 ### 12. A request the worker originates names its leg
 
 The worker's own Via carries a via-extension (§20.42): the leg, the request's
-Request-URI, on an in-dialog INVITE its Route past the first hop, and whether it
+Request-URI (in a dialog the remote target, the two apart on a strict route,
+§12.2.1.1), on an in-dialog INVITE its Route past the first hop, and whether it
 carried a session offer, signed by the worker with
 the cluster key over the decoded `cr`, `lg` and `ci` of the Via, its branch and
 the request's method, bounded in size and encoded as a token, so any owner
@@ -1134,7 +1141,12 @@ goes where the INVITE went (§17.1.1.2) on any proxy instance
 is left out and the rest still stated: the instance that forwarded the INVITE and
 relayed its final still places the ACK, any other sends it to the Request-URI and
 the hop repeats its final to Timer H
-(`an_ack_stating_no_hop_goes_to_its_request_uri_at_another_instance`). A
+(`an_ack_stating_no_hop_goes_to_its_request_uri_at_another_instance`). The Via
+does not state the front proxy's own rows, so the ACK of a refused re-INVITE whose
+dialog the worker no longer holds names the proxy by one plain Route on a callee's
+leg, by none on the caller's, and keeps the later hops. That departs from
+§17.1.1.3, which wants the INVITE's Route repeated; it is accepted, since the ACK
+reaches the hop the INVITE took. A
 response for a call no node holds draws nothing without an extension that
 verifies. An extension whose signature fails is ignored; a worker with no
 cluster key states none and trusts none, and a worker with replication on

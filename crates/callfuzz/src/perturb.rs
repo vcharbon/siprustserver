@@ -89,6 +89,7 @@ pub(crate) fn payload(
 ) {
     for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
         if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
+            let from = notes.len();
             hostile_headers(rng, plan, config, notes);
             crate::identity::draw(rng, plan, config, notes);
             if config.odd_heads && rng.chance(50) {
@@ -98,6 +99,7 @@ pub(crate) fn payload(
                 plan.presentation.head_quirks = quirks;
                 notes.push(format!("head:{}", plan.presentation.head_quirks.label()));
             }
+            config.only.strip_invite(plan, notes, from);
         }
     }
 }
@@ -137,7 +139,8 @@ pub(crate) fn decor(
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    let decoration = decoration(rng, config);
+    let mut decoration = decoration(rng, config);
+    config.only.strip_decoration(actor.role, &mut decoration);
     if !decoration.is_empty() {
         notes.push(format!("decor({}):{}", actor.role, decoration.label()));
     }
@@ -156,8 +159,9 @@ fn decoration(rng: &mut Rng, config: &FuzzConfig) -> Decoration {
     let mut headers: Vec<(String, String)> = Vec::new();
     for _ in 0..rng.below(4) {
         let (name, value, _) = payload::header(rng, config.all_chars);
-        let extension = name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("x-"));
-        if !extension || headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+        if !payload::is_extension(&name)
+            || headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name))
+        {
             continue;
         }
         if holds(&headers, header_bytes(&name, &value)) {
@@ -224,7 +228,7 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     }
     let Some(pos) = bye_at(actor) else { return };
     let (mut content_type, mut body, mut label) = payload::body(rng, config.illegal);
-    let mut headers = Vec::new();
+    let (mut headers, mut own) = (Vec::new(), Vec::new());
     if rng.chance(config.unprocessable_pct) {
         let (refused, l) = unprocessable(rng, content_type, body, &mut headers);
         (content_type, body, label) = (refused.0, refused.1, l);
@@ -232,21 +236,25 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     if rng.chance(25) {
         let lang = *rng.pick(&["fr", "en-GB, x-klingon", "zh-Hant-TW", "i-default"]);
         headers.push(("Content-Language".to_string(), lang.to_string()));
-        notes.push("info-lang".to_string());
+        own.push("info-lang".to_string());
     }
     if rng.chance(50) {
         let (name, value, l) = payload::header(rng, config.all_chars);
         headers.push((name, value));
-        notes.push(format!("info-hdr:{l}"));
+        own.push(format!("info-hdr:{l}"));
     }
     if rng.chance(config.unknown_require_pct) {
         let names: &[&str] =
             if config.proxied { &["Require", "Proxy-Require"] } else { &["Require"] };
         let name = *rng.pick(names);
         headers.push((name.to_string(), payload::UNKNOWN_EXTENSION.to_string()));
-        notes.push(format!("info-{}", name.to_ascii_lowercase()));
+        own.push(format!("info-{}", name.to_ascii_lowercase()));
     }
     let sender = actor.role;
+    own.push(format!("info({sender}):{label}"));
+    if !config.only.keeps(&format!("info({sender})")) {
+        return;
+    }
     let step = GoalStep::InDialog {
         method: InDialogMethod::Info,
         content_type: Some(content_type),
@@ -254,7 +262,7 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
         headers,
     };
     actor.goals.insert(pos, once_quiet(caller, sender, step));
-    notes.push(format!("info({sender}):{label}"));
+    notes.append(&mut own);
 }
 
 #[cfg(test)]

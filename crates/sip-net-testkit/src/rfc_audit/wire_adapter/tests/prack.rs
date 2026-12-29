@@ -163,8 +163,8 @@ fn a_reliable_provisional_the_uac_never_pracked_is_flagged() {
 }
 
 /// A PRACK the lane sends after its own ACK of its INVITE's 486 names an
-/// early dialog the 486 ended, unless the provisional it names came in the
-/// instant of that 486; one sent before that ACK may have crossed it.
+/// early dialog the 486 ended, however close to the 486 the provisional it
+/// names came; one sent before that ACK may have crossed it.
 #[test]
 fn a_prack_after_the_ack_of_the_failure_is_flagged() {
     let opening = |provisional_ms| {
@@ -184,19 +184,41 @@ fn a_prack_after_the_ack_of_the_failure_is_flagged() {
     crossing.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 104));
     assert!(live(RuleId::PrackAfterInviteFailure).check(&crossing).is_empty());
 
-    let ack_then_prack = |mut events: Vec<_>| {
-        events.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 103));
-        events.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 104));
-        events
-    };
-    let one_instant = ack_then_prack(opening(101));
-    assert!(live(RuleId::PrackAfterInviteFailure).check(&one_instant).is_empty());
+    for provisional_ms in [1, 101] {
+        let mut late = opening(provisional_ms);
+        late.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 103));
+        late.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 104));
+        let out = live(RuleId::PrackAfterInviteFailure).check_positioned(&late);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].1.contains("§13.2.2.3"), "{}", out[0].1);
+        assert_eq!(out[0].2, Some(5), "offending = the PRACK");
+    }
+}
 
-    let late = ack_then_prack(opening(1));
-    let out = live(RuleId::PrackAfterInviteFailure).check_positioned(&late);
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert!(out[0].1.contains("§13.2.2.3"), "{}", out[0].1);
-    assert_eq!(out[0].2, Some(5), "offending = the PRACK");
+/// At the taker's lane, a PRACK first held after the ACK of its INVITE's 486
+/// is a retransmission where the loss model dropped a copy of it before that
+/// ACK. One dropped after the ACK, or the PRACK of another transaction dropped
+/// before it, explains nothing.
+#[test]
+fn a_prack_whose_copy_was_lost_before_the_ack_of_the_failure_is_not_flagged() {
+    use crate::types::RecvDisposition::LossModel;
+    let invite = invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false);
+    let prack = |branch| prack_3262(branch, "1 1 INVITE", false);
+    let call = |lost_branch, lost_at| {
+        let mut evs = vec![
+            recv(SUT, invite.clone(), ALICE, 0),
+            sent(SUT, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 1),
+            sent(SUT, inv_resp_3262(486, "z9hG4bK-i", "", false), ALICE, 3),
+            recv(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), ALICE, 5),
+            arrival(SUT, prack(lost_branch), ALICE, lost_at, LossModel, None),
+            recv(SUT, prack("z9hG4bK-p"), ALICE, 7),
+        ];
+        evs.sort_by_key(|e| e.seq);
+        live(RuleId::PrackAfterInviteFailure).check(&evs)
+    };
+    assert!(call("z9hG4bK-p", 2).is_empty(), "{:?}", call("z9hG4bK-p", 2));
+    assert_eq!(call("z9hG4bK-p", 6).len(), 1, "a copy lost after the ACK");
+    assert_eq!(call("z9hG4bK-q", 2).len(), 1, "another transaction's PRACK lost");
 }
 
 /// The CANCEL of the INVITE `invite_3262` opens.

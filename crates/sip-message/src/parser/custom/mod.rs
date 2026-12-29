@@ -44,7 +44,7 @@ use body_type::{body_type_refusal, Carrier};
 use extract_fields::{extract_request_fields, extract_response_fields, ExtractMode, RequestEager};
 use header_index::HeaderIndex;
 use scanner::Scanner;
-use start_line::{parse_start_line, StartLine};
+use start_line::{parse_start_line, read_start_line, StartLine};
 
 use crate::types::SipHeader;
 
@@ -258,8 +258,7 @@ impl CustomParser {
         let image = text.as_str();
 
         let mut s = Scanner::new(image.as_bytes());
-        // A refused start line or a limit is never answered: no partial.
-        let start = parse_start_line(&mut s, image, limits)?;
+        let (start, other_version) = read_start_line(&mut s, image, limits)?;
         let headers::ParsedHeaders {
             headers: headers_vec,
             content_length,
@@ -289,7 +288,7 @@ impl CustomParser {
             },
             _ => error,
         };
-        if let Some(refusal) = not_utf8.or(refusal) {
+        if let Some(refusal) = other_version.or(not_utf8).or(refusal) {
             return Err(refuse(refusal));
         }
 

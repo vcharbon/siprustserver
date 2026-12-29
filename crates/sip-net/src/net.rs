@@ -16,11 +16,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::Transport;
 
-use crate::stream::{BindStreamOpts, PeerName, StreamCounters};
+use crate::stream::{BindStreamOpts, ByteStreams, PeerName, StreamCounters};
 use crate::traffic::Traffic;
 use crate::types::{
-    BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
-    UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, ConnectionId, Origin, Recipient, SendError,
+    SendErrorKind, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// A bound UDP endpoint. Owns its inbound queue (the `recv` side) and the
@@ -60,6 +60,22 @@ pub trait UdpEndpoint: Send + Sync {
         }
     }
 
+    /// Sends to `dst`, a worker, what `origin` sent this side or this side answers in
+    /// its place: on a link it says whose it is ([`crate::link`]), and goes to `other`,
+    /// the worker that holds the call too, where `dst` is lost before it has the message.
+    /// Elsewhere it is as [`send_to`](Self::send_to). An endpoint that wraps another
+    /// forwards it.
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        origin: Origin<'_>,
+        other: Option<SocketAddr>,
+    ) -> Result<(), SendError> {
+        let _ = (origin, other);
+        self.send_to(buf, dst).await
+    }
+
     /// The address [`send_on`](Self::send_on) sends to now, what a record of the
     /// send names: that of the open connection it takes, else `dst`. An endpoint
     /// that wraps another forwards it.
@@ -76,6 +92,15 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
+    /// The connection numbered `number` here, of the authenticated peer `peer` or of
+    /// nobody known, open or not: what [`send_on`](Self::send_on) takes to answer on
+    /// it, and that peer once it is gone. `None` where nothing is numbered. An endpoint
+    /// that wraps another forwards it.
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        let _ = (number, peer);
+        None
+    }
+
     /// Where a message for the authenticated peer `name` goes: the address of its
     /// most recent open connection, else the first one this side connects to it at.
     /// `None` where there is neither, or nobody is authenticated. An endpoint that
@@ -83,6 +108,15 @@ pub trait UdpEndpoint: Send + Sync {
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         let _ = name;
         None
+    }
+
+    /// Asks whoever sends here on a link ([`crate::link`]) to send no more, and resolves
+    /// once all they sent is queued and all this side sent is written. It goes on sending.
+    /// Every endpoint of the link does it for all of them, and a second call asks nothing
+    /// again. `false` at once where nobody sends on a link. An endpoint that wraps another
+    /// forwards it.
+    async fn leave(&self) -> bool {
+        false
     }
 
     /// Await the next inbound packet. `None` once the
@@ -220,14 +254,29 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     ) -> Result<(), SendError> {
         (**self).send_on(buf, dst, recipient).await
     }
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        origin: Origin<'_>,
+        other: Option<SocketAddr>,
+    ) -> Result<(), SendError> {
+        (**self).pass_on(buf, dst, origin, other).await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         (**self).reached_on(recipient, dst)
+    }
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        (**self).connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
         (**self).peer_at(dst)
     }
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         (**self).address_of(name)
+    }
+    async fn leave(&self) -> bool {
+        (**self).leave().await
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await
@@ -296,6 +345,19 @@ pub trait SignalingNetwork: Send + Sync {
             addr: opts.bind.addr,
             message: "this network carries no connections".to_string(),
         })
+    }
+
+    /// The connections it opens and accepts, for what is no SIP listener: the link of
+    /// a front proxy and a worker ([`crate::link`]). `None` where it carries none.
+    fn byte_streams(&self) -> Option<Arc<dyn ByteStreams>> {
+        None
+    }
+
+    /// `endpoint`, bound with `opts` on this network's connections by its caller, as
+    /// the network hands out its own: a decorator watches it as any other.
+    fn adopt(&self, endpoint: Box<dyn UdpEndpoint>, opts: &BindUdpOpts) -> Box<dyn UdpEndpoint> {
+        let _ = opts;
+        endpoint
     }
 
     /// Drain packets that could not be delivered (simulated fabric only;

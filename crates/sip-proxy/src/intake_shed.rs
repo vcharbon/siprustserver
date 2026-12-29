@@ -55,8 +55,8 @@ impl IntakeFace {
 ///   the core would have counted, on every face.
 ///
 /// In-dialog traffic, responses, other methods, emergency INVITEs and
-/// answerable refusals (the core answers them with its capped 400 or 415) are
-/// always queued. A worker's new INVITE is queued on a `Single` face (by its
+/// answerable refusals (the core answers them with its capped 400, 415 or
+/// 505) are always queued. A worker's new INVITE is queued on a `Single` face (by its
 /// worker sign) and a `WorkersOnly` face; an `External` face sheds it. A
 /// worker sign is what the core reads as worker-outbound; a worker's INVITE
 /// that re-enters on a verified cookie carries one too, is queued, and meets

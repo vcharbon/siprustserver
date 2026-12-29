@@ -3,13 +3,13 @@
 //! relayed to the callee, or answered by this stack where the callee's
 //! dialog is gone (RFC 3262 §3). The final to her INVITE then states a
 //! description she ignores (RFC 3261 §13.2.1); from a destination rerouted
-//! to behind that provisional it carries none (RFC 6337 §3.1.1).
+//! to behind that provisional it opens a dialog of its own (§12.1.2).
 //!
 //! ```text
 //!   INVITE(no offer) → bob1: 183(100rel, offer) → alice
 //!   bob1: 503 → reroute to bob2
 //!   alice: PRACK(answer) → 200 from the B2BUA
-//!   bob2: 200(INVITE, offer)                → alice: no description
+//!   bob2: 200(INVITE, offer)                → alice: his offer, another To-tag
 //! ```
 
 use std::sync::Arc;
@@ -18,7 +18,6 @@ use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallFailureResponse, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Harness, ServerTxn};
-use sip_message::header::HeaderName;
 
 fn body_of(txn: &ServerTxn) -> String {
     String::from_utf8_lossy(txn.request().body()).into_owned()
@@ -33,12 +32,10 @@ fn described(origin: &str, m: &str) -> String {
 /// then refuses the call 503 and the call reroutes to bob2. alice's PRACK
 /// answering the 183 reaches the B2BUA after that refusal: it answers her
 /// 200 itself, and she holds bob1's offer. bob2's 2xx offers his own
-/// session under the early dialog's tag; bob2 never described the session
-/// alice holds, and a second offer in a response to her INVITE is barred:
-/// the 2xx carries no description.
+/// session, barred as a second offer in that dialog: it opens one of its own,
+/// and her ACK answers it.
 #[tokio::test(start_paused = true)]
-async fn a_final_after_a_reroute_behind_an_offer_pracked_after_the_refusal_carries_no_description()
-{
+async fn a_final_after_a_reroute_behind_an_offer_pracked_after_the_refusal_opens_its_own_dialog() {
     let h = Harness::new("sdp-later-offerless-prack-answered-here");
     let alice = h.agent("alice", "127.0.0.1:7760").await;
     let bob1 = h.agent("bob1", "127.0.0.1:7761").await;
@@ -67,7 +64,7 @@ async fn a_final_after_a_reroute_behind_an_offer_pracked_after_the_refusal_carri
     bob1.receive("ACK").await;
 
     let answer = described("alice 1 1 IN IP4 192.0.2.10", "m=audio 10000 RTP/AVP 0\r\n");
-    let carried = Some(("application/sdp".to_string(), answer.into_bytes()));
+    let carried = Some(("application/sdp".to_string(), answer.clone().into_bytes()));
     let (mut prack, _) = call.try_prack_carrying(&shown, carried).await.expect("a reliable 183");
     prack.expect(200).await;
 
@@ -76,12 +73,12 @@ async fn a_final_after_a_reroute_behind_an_offer_pracked_after_the_refusal_carri
     let bob2_offer = described("carol 9 1 IN IP4 192.0.2.30", "m=audio 30000 RTP/AVP 0\r\n");
     uas2.respond(200, "OK").with_sdp(&bob2_offer).await;
     let ok = call.expect(200).await;
-    assert_eq!(ok.to().tag(), shown.to().tag(), "the 2xx confirms the early dialog");
-    assert_eq!(String::from_utf8_lossy(ok.body()), "", "bob2 never described her session");
-    assert_eq!(ok.raw(HeaderName::ContentType).next(), None, "no description: no Content-Type");
+    assert_ne!(ok.to().tag(), shown.to().tag(), "the 2xx opens a dialog of its own");
+    assert_eq!(ok.sdp(), Some(bob2_offer.as_bytes()), "bob2's offer as written");
 
-    let mut dialog = call.ack().await;
-    bob2.receive("ACK").await;
+    let mut dialog = call.ack_with(Some(&answer)).await;
+    dialog.set_local_cseq(call.invite_cseq());
+    assert_eq!(body_of(&bob2.receive("ACK").await), answer, "her answer reaches bob2");
     let mut bye = dialog.bye().await;
     bob2.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;

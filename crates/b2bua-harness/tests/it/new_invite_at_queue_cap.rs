@@ -17,6 +17,7 @@ const SHED_INVITES: u64 = 4;
 /// the cap with the new-call 503; bob is never reached.
 #[tokio::test(start_paused = true)]
 async fn a_new_invite_at_the_queue_cap_draws_the_capacity_503() {
+    b2bua_harness::one_worker("the queue it fills is the process's");
     let s = B2buaScene::with_b2bua("b2bua-new-invite-at-queue-cap", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.per_call_queue_cap = 1;

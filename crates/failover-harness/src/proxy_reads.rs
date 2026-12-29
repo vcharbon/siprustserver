@@ -1,7 +1,9 @@
 //! What each front proxy's registry read of the workers' addresses, over the
 //! run: the spans in which it did not hold an address as its worker's, `Alive`
-//! or `Slow`. In one, the proxy sends a response whose Via names that address
-//! to the call's other owner, or to that owner's other address (ADR-0055 §8).
+//! or `Slow`; for a proxy that reaches its workers on links, also those in which
+//! it had no link to it. In one, the proxy sends a response whose Via names that
+//! address to the call's other owner, or to that owner's other address
+//! (ADR-0055 §8).
 //!
 //! The registries are read at every belief the views ledger records, around
 //! every change a scenario drives through a [`ProxySut`](crate::ProxySut) and
@@ -12,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 
+use sip_net::link::ProxyLinks;
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::WorkerRegistry;
 use sip_proxy::ProxyAddr;
@@ -72,35 +75,45 @@ impl ProxyReads {
     }
 }
 
-/// The registries of the run's front proxies, with what each read so far.
+/// A front proxy, and what says which workers it holds.
+struct Watched {
+    reads: ProxyReads,
+    registry: SimulatedWorkerRegistry,
+    /// The links it reaches them on; `None` over datagrams.
+    links: Option<ProxyLinks>,
+}
+
+/// The run's front proxies, with what each read so far.
 #[derive(Default)]
 pub(crate) struct WatchedProxies {
-    proxies: Vec<(ProxyReads, SimulatedWorkerRegistry)>,
+    proxies: Vec<Watched>,
     /// The capture instant of the last reading.
     read_at: u64,
 }
 
 impl WatchedProxies {
-    /// Read `registry`, the one of the proxy on `lanes`, from now on.
+    /// Read `registry`, the one of the proxy on `lanes`, and its `links` from now on.
     pub(crate) fn watch(
         &mut self,
         lanes: impl IntoIterator<Item = String>,
         registry: SimulatedWorkerRegistry,
+        links: Option<ProxyLinks>,
     ) {
-        self.proxies.push((ProxyReads::on(lanes), registry));
+        self.proxies.push(Watched { reads: ProxyReads::on(lanes), registry, links });
     }
 
     /// Read every address of `workers` in every registry, at capture instant
     /// `now`.
     pub(crate) fn read(&mut self, workers: &WorkerAddrs, now: u64) {
         let before = std::mem::replace(&mut self.read_at, now);
-        for (reads, registry) in &mut self.proxies {
+        for Watched { reads, registry, links } in &mut self.proxies {
             for (ordinal, addrs) in workers {
                 for at in addrs {
                     let bound = ProxyAddr::new(at.ip().to_string(), at.port());
                     let held = registry
                         .lookup_by_address(&bound)
-                        .is_some_and(|w| w.id == *ordinal && w.serves_dialogs());
+                        .is_some_and(|w| w.id == *ordinal && w.serves_dialogs())
+                        && links.as_ref().is_none_or(|links| links.serves(*at));
                     reads.read(*at, held, before, now);
                 }
             }
@@ -109,7 +122,7 @@ impl WatchedProxies {
 
     /// What each proxy read so far.
     pub(crate) fn reads(&self) -> Vec<ProxyReads> {
-        self.proxies.iter().map(|(reads, _)| reads.clone()).collect()
+        self.proxies.iter().map(|watched| watched.reads.clone()).collect()
     }
 }
 

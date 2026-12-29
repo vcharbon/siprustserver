@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rfc_rules::RuleId;
 use sip_message::sniff::identity;
 use sip_net::{
     Recipient, RecvTap, SendError, SendTap, SocketBuffers, StreamCounters, UdpEndpoint,
@@ -16,9 +17,23 @@ use sip_net::{
 };
 use tokio::time::Instant;
 
+use super::waiver::WaiverScope;
+
 mod policy;
 
 pub use policy::{EchoPolicy, Verdict, ECHO_CAP, ECHO_PACES};
+
+/// The rules an echo peer's repeats of its own requests break.
+const BROKEN_RULES: [RuleId; 2] =
+    [RuleId::NoReInviteWhileInviteInProgress, RuleId::RequestCopyAfterFinal];
+
+/// The waivers the echo peer `party` declares, on itself alone: its echo of a
+/// request is a copy past that request's final, and its echo of a re-INVITE
+/// answered while its next one runs reads as a second re-INVITE in progress.
+pub fn waivers(party: &str) -> [WaiverScope; 2] {
+    let echoed = "an echo peer re-sends a request on every final to it (RFC 3261 §14.1, §17.1)";
+    BROKEN_RULES.map(|rule| WaiverScope::rule(rule.token(), echoed).on_party(party).conditional())
+}
 
 /// What an echo party's run came to: the echoes it sent, and the message
 /// whose echoes reached [`ECHO_CAP`], if one did.
@@ -37,13 +52,13 @@ struct Echoes {
 impl Echoes {
     /// Keep `raw`, sent to `dst`, when a reaction to it is echoed.
     fn on_outbound(&mut self, raw: &[u8], dst: SocketAddr) {
-        self.policy.on_outbound(&identity(raw), || (raw.into(), dst));
+        self.policy.on_outbound(&identity(raw), Instant::now(), || (raw.into(), dst));
     }
 
-    /// The echo the inbound `raw` draws; the first past [`ECHO_CAP`] is noted
-    /// as the overrun.
-    fn on_inbound(&mut self, raw: &[u8]) -> Option<(Arc<[u8]>, SocketAddr)> {
-        match self.policy.on_inbound(&identity(raw), Instant::now()) {
+    /// The echo the inbound `raw` draws after `pace`; the first past
+    /// [`ECHO_CAP`] is noted as the overrun.
+    fn on_inbound(&mut self, raw: &[u8], pace: Duration) -> Option<(Arc<[u8]>, SocketAddr)> {
+        match self.policy.on_inbound(&identity(raw), Instant::now(), pace) {
             Verdict::Echo(sent) => {
                 self.tally.echoes += 1;
                 Some(sent)
@@ -92,10 +107,10 @@ impl EchoEndpoint {
 
     fn react(&self, packet: &Option<UdpPacket>) {
         let Some(packet) = packet else { return };
-        let Some((raw, dst)) = self.echoes.lock().expect("echoes").on_inbound(&packet.raw) else {
-            return;
-        };
-        let (inner, pace, ended) = (self.inner.clone(), self.pace, self.ended.clone());
+        let pace = self.pace;
+        let echo = self.echoes.lock().expect("echoes").on_inbound(&packet.raw, pace);
+        let Some((raw, dst)) = echo else { return };
+        let (inner, ended) = (self.inner.clone(), self.ended.clone());
         tokio::spawn(async move {
             tokio::time::sleep(pace).await;
             if !ended.load(Ordering::Relaxed) {
@@ -170,8 +185,18 @@ impl UdpEndpoint for EchoEndpoint {
         self.echoes.lock().expect("echoes").on_outbound(buf, dst);
         self.inner.send_on(buf, dst, recipient).await
     }
+    async fn leave(&self) -> bool {
+        self.inner.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
+    }
+    fn connection_of(
+        &self,
+        number: u64,
+        peer: Option<&sip_net::stream::PeerName>,
+    ) -> Option<sip_net::ConnectionId> {
+        self.inner.connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.inner.peer_at(dst)

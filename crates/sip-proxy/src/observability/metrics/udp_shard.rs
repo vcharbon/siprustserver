@@ -1,6 +1,7 @@
 //! One recv shard's endpoint state, read off its sockets and summed over its
 //! faces.
 
+use sip_message::Transport;
 use sip_net::UdpEndpoint;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -23,13 +24,15 @@ pub struct UdpShardStats {
 
 impl UdpShardStats {
     /// The shard's stats over its internal face and, in dual-face mode, its
-    /// external face, where callers arrive.
+    /// external face, where callers arrive. A face of connections has none here
+    /// (`sip_net::listeners`, `sip_net::link::families`).
     pub fn of_faces(internal: &dyn UdpEndpoint, external: Option<&dyn UdpEndpoint>) -> Self {
-        let mut stats = Self::of_endpoint(internal);
-        if let Some(ext) = external {
-            stats += Self::of_endpoint(ext);
-        }
-        stats
+        let faces = std::iter::once(internal).chain(external);
+        let over_udp = faces.filter(|face| face.transport() == Transport::Udp);
+        over_udp.map(Self::of_endpoint).fold(Self::default(), |mut stats, of_a_face| {
+            stats += of_a_face;
+            stats
+        })
     }
 
     /// Render the stats as the `sip_proxy_udp_*` families.

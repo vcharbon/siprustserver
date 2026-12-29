@@ -25,8 +25,8 @@ enum Ending {
 #[derive(Debug, Default)]
 struct Waiting {
     messages: VecDeque<Bytes>,
-    /// Whether the writer holds a message not wholly written.
-    in_hand: bool,
+    /// The message the writer holds, not wholly written.
+    in_hand: Option<Bytes>,
     /// Whether a keepalive waits for its answer: one answers them all.
     pong: bool,
     /// The bytes of `messages`, of the answer and of what the writer holds.
@@ -59,7 +59,7 @@ impl Unheard {
 
 /// Why a message was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Refused {
+pub(crate) enum Refused {
     /// The bound is reached: an open connection is cut.
     Full,
     /// The connection is ending.
@@ -69,7 +69,7 @@ pub(super) enum Refused {
 }
 
 #[derive(Debug)]
-pub(super) struct Outbox {
+pub(crate) struct Outbox {
     waiting: Mutex<Waiting>,
     /// Woken for the writer, the one task that takes messages.
     changed: Notify,
@@ -120,7 +120,7 @@ impl Outbox {
     pub fn take_unheard(&self) -> Vec<Bytes> {
         let mut waiting = poison::outbox(&self.waiting);
         let Some(unheard) = waiting.unheard.take() else { return Vec::new() };
-        waiting.in_hand = false;
+        waiting.in_hand = None;
         waiting.bytes = 0;
         let rest = std::mem::take(&mut waiting.messages);
         unheard.messages.into_iter().chain(rest).collect()
@@ -189,7 +189,7 @@ impl Outbox {
     /// The messages not wholly written.
     pub fn unwritten(&self) -> usize {
         let waiting = poison::outbox(&self.waiting);
-        waiting.messages.len().saturating_add(usize::from(waiting.in_hand))
+        waiting.messages.len().saturating_add(usize::from(waiting.in_hand.is_some()))
     }
 
     /// Every message that waits, the oldest first; none waits after.
@@ -209,7 +209,7 @@ impl Outbox {
                     return Some(PONG);
                 }
                 if let Some(message) = waiting.messages.pop_front() {
-                    waiting.in_hand = true;
+                    waiting.in_hand = Some(message.clone());
                     if let Some(unheard) = waiting.unheard.as_mut() {
                         unheard.keep(&message, self.max_bytes);
                     }
@@ -227,7 +227,7 @@ impl Outbox {
     pub fn written(&self, len: usize) {
         let mut waiting = poison::outbox(&self.waiting);
         waiting.bytes = waiting.bytes.saturating_sub(len);
-        waiting.in_hand = false;
+        waiting.in_hand = None;
     }
 
     /// Waits until the connection begins to end.

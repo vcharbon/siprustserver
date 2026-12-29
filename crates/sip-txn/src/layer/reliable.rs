@@ -13,9 +13,9 @@ use sip_message::received::{
     observed_source, reopened_destination, stamp_received, stamped_destination, Received,
 };
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
-use sip_net::stream::{PeerIdentity, PeerName};
-use sip_net::types::{ConnectionId, Recipient, SendErrorKind};
-use sip_net::{SendError, UdpEndpoint};
+use sip_net::stream::PeerName;
+use sip_net::types::{Recipient, SendErrorKind};
+use sip_net::{PeerAt, SendError, UdpEndpoint};
 use sip_retransmit::{Ladder, Schedule};
 
 use super::home::{HomeId, Homes, Served};
@@ -55,24 +55,32 @@ impl Reliable {
 /// The way back to who sent a request on a connection.
 #[derive(Debug)]
 pub(super) struct Back {
-    connection: ConnectionId,
-    /// Where a connection is opened to it once that one is closed (§18.2.2).
+    to: Recipient,
+    /// Where a connection is opened to it once there is none (§18.2.2).
     listening: SocketAddr,
-    /// The authenticated peer on it, if any.
-    peer: Option<Arc<PeerIdentity>>,
+    /// Its authenticated peer, if any.
+    peer: Option<PeerName>,
 }
 
 impl Back {
+    /// The way back to `peer` for the request whose top Via is `via`, of which no
+    /// connection is known.
+    pub(super) fn to_peer(peer: PeerAt, via: &Via) -> Option<Self> {
+        let listening = reopened_destination(via).or(peer.last_at)?;
+        let name = Some(peer.name.clone());
+        Some(Self { to: Recipient::Peer(peer), listening, peer: name })
+    }
+
     pub(super) fn is_of_the_peer_of(&self, other: &Self) -> bool {
-        self.connection.is_of_the_peer_of(other.connection)
+        self.peer == other.peer
     }
 
     pub(super) fn peer(&self) -> Option<&PeerName> {
-        self.peer.as_ref().map(|peer| &peer.name)
+        self.peer.as_ref()
     }
 
     pub(super) fn is_of_a_known_peer(&self) -> bool {
-        self.connection.is_of_a_known_peer()
+        self.peer.is_some()
     }
 }
 
@@ -170,7 +178,8 @@ impl Owner {
             let (host, port) = observed_source(src);
             let stamped = via.clone().stamped_from(&host, port);
             let listening = reopened_destination(&stamped).unwrap_or(src);
-            Arc::new(Back { connection, listening, peer: self.sender.clone() })
+            let peer = self.sender.as_ref().map(|sender| sender.name.clone());
+            Arc::new(Back { to: Recipient::Connection(connection), listening, peer })
         });
         Toward::Answer { address, back }
     }
@@ -224,7 +233,7 @@ impl Owner {
         let endpoint = served.endpoint();
         match dest {
             Toward::Answer { back: Some(back), .. } => {
-                endpoint.send_on(buf, back.listening, &Recipient::Connection(back.connection)).await
+                endpoint.send_on(buf, back.listening, &back.to).await
             }
             Toward::Answer { back: None, .. } if served.is_secured() => {
                 let message = "no transaction says which peer the answer is for".to_string();

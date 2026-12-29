@@ -16,25 +16,29 @@ use std::net::SocketAddr;
 use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
-use sip_net::stream::PeerName;
 use sip_net::PeerAt;
 use sip_txn::{HomeId, NextHop, TransactionLayer};
 
+use super::dialled_peer::sender_of;
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
 /// with no call to hold it, from that home (ADR-0080), to `peer`, the
 /// authenticated one that sent it, and to no other. `ids` draws the branches.
-/// A 2xx to an INVITE this node sent goes back to the transaction layer.
+/// A response to a request this node sent is its transaction layer's, though the request
+/// keeps the Via of the lost node it was taken over from: a non-2xx one that matched a
+/// client transaction (`matched_client_txn`), a 2xx to an INVITE the layer takes back.
 pub(super) async fn answer(
     ctx: &RouterCtx,
-    resp: &SipResponse,
-    (src, home, peer): (SocketAddr, u8, Option<&str>),
+    (resp, matched_client_txn): (&SipResponse, bool),
+    (src, home, peer): (SocketAddr, u8, Option<PeerAt>),
     ids: &mut TurnIds,
 ) {
-    if ctx.config.home_stated_by(resp.top_via()).is_some() {
-        return hand_back(&ctx.txn, resp).await;
+    let taken_back = hand_back(&ctx.txn, resp).await;
+    let refused = matched_client_txn && resp.status() >= 300;
+    if taken_back || refused || ctx.config.home_stated_by(resp.top_via()).is_some() {
+        return;
     }
     let from = (src.ip().to_string(), src.port());
     let now_ms = ctx.clock.now_ms();
@@ -45,7 +49,7 @@ pub(super) async fn answer(
         return;
     };
     for eff in super::unheld_book::admitted(ctx, answer, now_ms) {
-        let Some(dest) = hop_of(&eff.destination, (src, peer)) else { continue };
+        let Some(dest) = hop_of(&eff.destination, peer.as_ref()) else { continue };
         let OutboundBody::Request(req) = &eff.body else { continue };
         ctx.metrics.record_request_out(req.method().as_str());
         let home = HomeId::new(home);
@@ -64,20 +68,19 @@ pub(super) async fn answer(
 /// Hand `resp`, a response `txn` handed up for a call no longer here, back to
 /// it when it is a 2xx to an INVITE: its ACK is the layer's once the call
 /// released the INVITE's transaction ([`TransactionLayer::take_back_2xx`]).
-/// Any other response is owed nothing.
-pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) {
-    if (200..300).contains(&resp.status()) && resp.cseq().method() == Method::Invite {
-        let _ = txn.take_back_2xx(resp.clone()).await;
-    }
+/// Any other response is owed nothing. Returns whether the layer took it.
+pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) -> bool {
+    (200..300).contains(&resp.status())
+        && resp.cseq().method() == Method::Invite
+        && txn.take_back_2xx(resp.clone()).await.unwrap_or(false)
 }
 
-/// Where a request owed to a response that came from `src` goes: to `stated`, the
-/// address the response names, and to `peer` alone where one sent it, back to `src`
-/// when what it names is no IP address. `None` where that leads nowhere.
-fn hop_of(stated: &(String, u16), (src, peer): (SocketAddr, Option<&str>)) -> Option<NextHop> {
-    let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer.map(|_| src))?;
-    let named = peer.map(PeerName::new).transpose().ok()?;
-    Some(NextHop { address, peer: named.map(|name| PeerAt { name, last_at: Some(src) }) })
+/// Where a request owed to a response goes: to `stated`, the address the response
+/// names, and to `peer` alone where one sent it, back to where that one wrote from when
+/// what the response names is no IP address. `None` where that leads nowhere.
+fn hop_of(stated: &(String, u16), peer: Option<&PeerAt>) -> Option<NextHop> {
+    let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer?.last_at)?;
+    Some(NextHop { address, peer: peer.cloned() })
 }
 
 /// Send what `event` is owed when it is a final to an INVITE that matched
@@ -93,16 +96,18 @@ pub(super) async fn answer_unheld_final(
     matched_client_txn: bool,
     ids: &mut TurnIds,
 ) {
-    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await;
+    answer(ctx, (resp, false), (*src, *home, sender_of(event)), ids).await;
 }
 
 #[cfg(test)]
 mod tests {
+    use sip_net::stream::PeerName;
+
     use super::*;
 
     #[test]
@@ -110,8 +115,10 @@ mod tests {
         let src: SocketAddr = "192.0.2.7:49152".parse().unwrap();
         let elsewhere = ("192.0.2.8".to_string(), 5061);
         let named = ("callee.example.com".to_string(), 5061);
-        let toward = |stated, peer| {
-            hop_of(stated, (src, peer))
+        let toward = |stated, named: Option<&str>| {
+            let peer = |name| PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(src) };
+            let peer = named.map(peer);
+            hop_of(stated, peer.as_ref())
                 .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))
         };
         let him = || Some("box7".to_string());
@@ -119,6 +126,5 @@ mod tests {
         assert_eq!(toward(&named, Some("box7")), Some(("192.0.2.7:49152".into(), him())));
         assert_eq!(toward(&elsewhere, None), Some(("192.0.2.8:5061".into(), None)));
         assert_eq!(toward(&named, None), None);
-        assert_eq!(toward(&elsewhere, Some("no name")), None);
     }
 }

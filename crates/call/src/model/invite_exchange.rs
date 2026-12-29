@@ -200,11 +200,23 @@ pub struct InviteExchange {
     /// ([`crate::Dialog::refused_invite`]) alone.
     #[serde(default)]
     pub due: bool,
+    /// Sent, on a relayed INVITE: when the turn that sent its first copy ran,
+    /// in ms on the turn clock ([`Self::past_timer_b`]).
+    #[serde(default)]
+    pub sent_at_ms: Option<i64>,
 }
 
 impl InviteExchange {
     /// Whether a 2xx was taken on the sent INVITE: its ACK is owed or left.
     pub fn taken(&self) -> bool {
         self.ack_branch.is_some() || self.awaited_ack_cseq.is_some()
+    }
+
+    /// Whether 64·T1 passed by `now_ms` since the relayed INVITE's first copy
+    /// left: no copy of it leaves any more (RFC 3261 §17.1.1.2). Its target may
+    /// have rung, which the record does not hold: his transaction then outlives
+    /// Timer B. An undated one reads past it.
+    pub fn past_timer_b(&self, now_ms: i64) -> bool {
+        self.sent_at_ms.is_none_or(|at| at.saturating_add(OutboundInvite::TIMER_B_MS) <= now_ms)
     }
 }

@@ -79,7 +79,7 @@ async fn a_spiral_through_the_front_proxy_cancelled_by_the_caller_while_ringing(
     })
     .await;
     let lb =
-        common::spawn_lb_proxy(&s.h, &format!("127.0.0.1:{LB_PORT}"), "b2bua", s.b2bua.addr).await;
+        common::spawn_lb_proxy(&s.h, &format!("127.0.0.1:{LB_PORT}"), "w0", s.b2bua.addr).await;
     let _proxy = spawn_stateful_proxy_toward(
         &s.h,
         "third-party",

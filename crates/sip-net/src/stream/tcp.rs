@@ -8,8 +8,9 @@ use async_trait::async_trait;
 use socket2::{Domain, Protocol, SockRef, Socket, TcpKeepalive, Type};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
-use super::bytes::{ByteListener, ByteStream, ByteStreams};
+use super::bytes::{ByteListener, ByteStream, ByteStreams, CountedStream};
 use super::secure::Ends;
+use crate::socket_stats::unacknowledged;
 
 /// The connections the kernel holds complete before they are accepted, capped
 /// by `net.core.somaxconn`.
@@ -33,7 +34,24 @@ impl Default for TcpStreams {
     }
 }
 
+impl CountedStream for TcpStream {
+    fn unacknowledged(&self) -> Option<usize> {
+        unacknowledged(self).ok().flatten()
+    }
+}
+
 impl TcpStreams {
+    /// From the IP address `from` and a port of the kernel's choice.
+    async fn open(&self, from: SocketAddr, to: SocketAddr) -> io::Result<TcpStream> {
+        let socket = if to.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+        if !from.ip().is_unspecified() {
+            socket.bind(SocketAddr::new(from.ip(), 0))?;
+        }
+        let stream = socket.connect(to).await?;
+        self.settle(&stream)?;
+        Ok(stream)
+    }
+
     fn settle(&self, stream: &TcpStream) -> io::Result<()> {
         stream.set_nodelay(true)?;
         let socket = SockRef::from(stream);
@@ -66,13 +84,15 @@ impl ByteStreams for TcpStreams {
 
     /// From the listener's IP address and a port of the kernel's choice.
     async fn connect(&self, from: SocketAddr, to: SocketAddr) -> io::Result<ByteStream> {
-        let socket = if to.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
-        if !from.ip().is_unspecified() {
-            socket.bind(SocketAddr::new(from.ip(), 0))?;
-        }
-        let stream = socket.connect(to).await?;
-        self.settle(&stream)?;
-        Ok(Box::new(stream))
+        Ok(Box::new(self.open(from, to).await?))
+    }
+
+    async fn connect_counted(
+        &self,
+        from: SocketAddr,
+        to: SocketAddr,
+    ) -> io::Result<Box<dyn CountedStream>> {
+        Ok(Box::new(self.open(from, to).await?))
     }
 }
 

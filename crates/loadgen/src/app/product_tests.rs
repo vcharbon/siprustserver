@@ -125,8 +125,12 @@ fn the_registry_follows_the_flags_and_the_resolved_layout() {
     let (flags, _) = parse_from(&Other, ["other-loadgen", "--set", "numbered"]).unwrap();
     let shared = layout("127.0.0.1:6000", "127.0.0.1:6000");
     let split = layout("127.0.0.1:6000", "127.0.0.1:6001");
-    let ids =
-        |cfg: &EndpointConfig| Other.registry(&flags, &RunLayout { endpoint: cfg }).unwrap().ids();
+    let ids = |cfg: &EndpointConfig| {
+        Other
+            .registry(&flags, &RunLayout { endpoint: cfg, lossy: false, echoes: false })
+            .unwrap()
+            .ids()
+    };
     assert_eq!(ids(&shared), ["other_numbered_shared"]);
     assert_eq!(ids(&split), ["other_numbered"]);
 }

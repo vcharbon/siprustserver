@@ -59,6 +59,7 @@ mod sdp_role;
 mod sdp_session;
 mod session_timer;
 mod stated_text;
+mod stated_versions;
 mod unbuilt;
 
 #[cfg(test)]
@@ -96,8 +97,9 @@ pub use originate::build_b_leg_on;
 pub(crate) use originate::{decided_sets, dialling_invite};
 pub use owed_answer::owe_ack_of_untaken_2xx;
 pub(crate) use owed_answer::{
-    ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
-    offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack, owes_bare_ack,
+    ack_answer_on_leg, answer_left_out, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack,
+    offer_of_2xx, offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack,
+    owes_bare_ack,
 };
 pub(crate) use refer_id::restate_refer_id;
 pub(crate) use repeat::{
@@ -118,14 +120,17 @@ pub use owned_origin::{
     state_leg_origin, ORIGIN_EXT,
 };
 pub use sdp_dialogs::{
-    adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
-    next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
+    adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, described_by_another,
+    holds_anothers_other, in_dialog_session, next_origin_in_dialog, next_origin_on,
+    sent_reinvite_origins,
 };
 pub(crate) use sdp_role::offers_in;
 pub use sdp_role::{Carried, Rides};
 pub use sdp_session::{
-    continue_on_leg, note_absorbed_offer, note_request, offer_crossed, opened, Author, Leaving,
+    continue_from_retired, continue_on_leg, note_request, offer_crossed, opened, Author, Leaving,
 };
+
+pub use stated_versions::note_stated;
 
 // Wire routing for what those emit.
 pub use egress::{apply_b_leg_egress, leg_egress_dest, outbound_proxy_route_set, route_past_front};
@@ -142,7 +147,7 @@ pub use provisional_withhold::withhold_from_relayed_provisional;
 pub use address::{redirect_contact, UnreadableAddress};
 pub use body::{
     body_making_no_offer, carries_sdp, describe_body, description_in, description_of, media_type,
-    mints_offer, sdp, without_description, without_description_in,
+    mints_offer, sdp, with_description, without_description, without_description_in,
 };
 pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};

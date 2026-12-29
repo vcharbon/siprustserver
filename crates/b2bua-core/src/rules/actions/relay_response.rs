@@ -32,7 +32,8 @@ pub(super) struct Relaying<'a> {
     /// The body relayed toward alice: dropped (bare-180 downgrade), its
     /// description left out (a provisional describing an older version of her
     /// session), replaced by a staged policy body (fake-prack cached SDP on the
-    /// 200 OK), or the response's own body verbatim.
+    /// 200 OK), the response's own beside the answer it leaves out
+    /// ([`relay::answer_left_out`]), or the response's own body verbatim.
     pub body: Vec<u8>,
     pub content_type: Option<MediaType>,
     /// The lines describing a body left without its description, stated on
@@ -73,6 +74,12 @@ impl<'a> Relaying<'a> {
             (body, content_type, SourceBody::Dropped)
         } else if let Some(call::PolicyUpdateBody::Bytes(b)) = call.policy_update_body.take() {
             (b, Some(relay::sdp()), SourceBody::Replaced)
+        } else if let Some((body, content_type, lines)) =
+            relay::answer_left_out(call, source_leg_id, resp)
+                .and_then(|answer| relay::with_description(resp, answer))
+        {
+            descriptors = lines;
+            (body, content_type, SourceBody::Dropped)
         } else {
             // A body stating no type (a 200 to OPTIONS under an exemption) has
             // none this stack can state for it, so it does not ride.
@@ -386,13 +393,15 @@ impl ActionExecutor<'_> {
 
     /// Bare-180 downgrade relay ([`b2bua_sdk::model::RuleAction::RelayFirstBare180`]).
     /// The bare 180 ESTABLISHES the a-leg dialog it shows the caller, so that
-    /// dialog's local tag is the owned a-facing To-tag: every later relayed 18x,
-    /// every non-2xx final and the transaction layer's own 487 answer under it
-    /// (RFC 3261 §8.2.6.2, §17.2.1), and so does the 2xx of a callee dialog it
-    /// mapped. A LATER 18x the `Relay18xMessages` policy relays again (ALL /
+    /// dialog's local tag is the owned a-facing To-tag: every later relayed 18x
+    /// and the 2xx of a callee dialog it mapped answer under it, and every
+    /// non-2xx final and the transaction layer's own 487 under the first tag
+    /// she was shown (RFC 3261 §8.2.6.2, §17.2.1), this one unless it rings
+    /// behind another destination's description ([`Self::masked_face_tag`]). A
+    /// LATER 18x the `Relay18xMessages` policy relays again (ALL /
     /// ONE_PER_VALUE) reads back the same tag, so the caller holds ONE early
     /// dialog regardless of which fork rings; the 2xx of a dialog it never
-    /// showed her opens a second (`answering-dialog-identity`). The a-facing
+    /// showed her opens a second ([`Self::a_face_tag`]). The a-facing
     /// dialog fronts this b-leg dialog; record it (+ the upstream status value
     /// for ONE_PER_VALUE dedupe), then relay the current 1xx as a bare 180. The
     /// relay path resolves the a-facing tag from the fronting dialog
@@ -411,7 +420,7 @@ impl ActionExecutor<'_> {
             return;
         }
         let stored = call::helpers::relay_first_18x_stored_a_tag(call).map(str::to_string);
-        let a_facing_tag = self.ensure_a_dialog_with(call, stored);
+        let a_facing_tag = self.masked_face_tag(call, stored, leg_id, b_tag);
         self.map_a_face(call, &a_facing_tag, leg_id, b_tag);
         call::helpers::set_relay_first_18x_relayed(call, &a_facing_tag);
         if let Some(resp) = ctx.response() {

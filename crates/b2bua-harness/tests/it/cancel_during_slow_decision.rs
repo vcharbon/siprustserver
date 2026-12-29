@@ -11,10 +11,10 @@
 //!
 //! The answer is yes, by two independent mechanisms working together:
 //!
-//!  1. The CANCEL's `200 OK` + the INVITE's `487 Request Terminated` are emitted
-//!     by the *transaction layer* the instant the CANCEL matches the in-progress
-//!     INVITE server txn (sip-txn `handle_cancel`) — it does NOT wait on the
-//!     router / decision. So the caller is released immediately.
+//!  1. The CANCEL's `200 OK` + the INVITE's `487 Request Terminated` are released
+//!     by the parked INVITE turn itself, which writes the CANCEL as it arrives
+//!     (`router::cancel_in_consult`) — they do NOT wait on the decision. So the
+//!     caller is released immediately.
 //!
 //!  2. The `Cancelled` event is dispatched to the SAME per-call FIFO as the
 //!     in-flight INVITE body and so queues strictly BEHIND it (`PerCallDispatcher`
@@ -43,8 +43,11 @@ use b2bua::decision::{
     CallReferRequest, CallReferResponse, NewCallRequest, NewCallResponse, ScriptedDecisionEngine,
 };
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
+use tokio::time::Instant;
 
+/// A message to the B2BUA and its answer back.
+const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 /// How long the decision backend (HTTP adapter) takes to answer `/call/new`.
@@ -116,11 +119,11 @@ async fn cancel_during_slow_decision_tears_down_cleanly() {
     );
 
     // ── alice hangs up mid-decision: CANCEL ───────────────────────────────────
-    // The txn layer answers immediately, independent of the parked decision:
-    // 200 OK to the CANCEL, 487 Request Terminated to the INVITE.
+    let cancelled = Instant::now();
     let mut cxl = call.cancel().await;
     cxl.expect(200).await; // 200 OK to the CANCEL itself
     call.expect(487).await; // 487 Request Terminated on the INVITE
+    assert_eq!(cancelled.elapsed(), ROUND_TRIP, "answered in the instant of her CANCEL's arrival");
 
     // ── The slow decision finally returns — recorded, not applied ────────────
     // The parked INVITE body resumes, reads the setup-CANCEL mark, and records

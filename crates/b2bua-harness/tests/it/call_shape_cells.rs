@@ -8,15 +8,16 @@
 //! The default lane runs the generator's fixed sample; the slow lane runs
 //! every compatible cell. Both are split into tests that run in parallel.
 
-use std::panic::AssertUnwindSafe;
+use std::fmt::Display;
+use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use b2bua::config::B2buaConfig;
 use b2bua_harness::{model_gate, B2buaScene, B2buaSut};
 use callshapes::generator::{self, Cell, Ending, Winner};
 use callshapes::shapes::default_binder;
 use callshapes::CancelAt;
-use futures::FutureExt;
-use scenario_harness::actor::{ActorScenario as _, ScenarioVerdict};
+use scenario_harness::actor::{ActorScenario, ScenarioVerdict};
 use scenario_harness::realcall::{run_actor_collecting, CallEnv};
 
 /// The port the transfer target, charlie, answers on.
@@ -57,8 +58,30 @@ type CellsOf = fn(&Cell) -> bool;
 /// every compatible cell passes.
 const PENDING_SUT_DEFECTS: &[(CellsOf, &str)] = &[];
 
-/// Drive one cell to its end and run every net over it. A failure names the
-/// model invariant a SUT turn broke, when one did, before what the call met.
+/// Drive `cell`'s call, `scenario`, to its end on `scene`. A failure names the
+/// model invariant a SUT turn broke since `since`, when one did, before what
+/// the call met.
+pub(crate) async fn plays(
+    scene: &B2buaScene,
+    env: &CallEnv<'_>,
+    scenario: &dyn ActorScenario,
+    cell: &dyn Display,
+    since: model_gate::Mark,
+) {
+    let waivers = scenario.build(env).map(|call| call.waivers()).unwrap_or_default();
+    waivers.into_iter().for_each(|w| scene.h.waive(w));
+    if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(scenario, env).await {
+        match model_gate::first_violation(since) {
+            Some(broken) => {
+                let broken = broken.lines().next().unwrap_or_default().to_string();
+                panic!("cell {cell}: red because {broken}; then failed at {at}: {cause:?}")
+            }
+            None => panic!("cell {cell}: failed at {at}: {cause:?}"),
+        }
+    }
+}
+
+/// Drive one cell to its end and run every net over it.
 async fn run_cell(cell: Cell) {
     let since = model_gate::Mark::now();
     let (scene, charlie) = refer_scene(&format!("cell {cell}")).await;
@@ -70,33 +93,38 @@ async fn run_cell(cell: Cell) {
         "X-Loadgen-Id",
         "cell-tok",
     );
-    let plan = generator::plan(&cell, default_binder());
-    let waivers = plan.build(&env).map(|call| call.waivers()).unwrap_or_default();
-    waivers.into_iter().for_each(|w| scene.h.waive(w));
-    if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
-        match model_gate::first_violation(since) {
-            Some(broken) => {
-                let broken = broken.lines().next().unwrap_or_default().to_string();
-                panic!("cell {cell}: red because {broken}; then failed at {at}: {cause:?}")
-            }
-            None => panic!("cell {cell}: failed at {at}: {cause:?}"),
-        }
-    }
+    plays(&scene, &env, &generator::plan(&cell, default_binder()), &cell, since).await;
     let report = scene.finish().await;
     assert!(report.passed(), "cell {cell}: the RFC audit failed");
 }
 
-/// Run every cell of `cells` and fail once, naming each failing cell with the
-/// first line of why.
-async fn run_cells(cells: Vec<Cell>) {
-    let (mut ran, mut skipped, mut failed) = (0, 0, Vec::new());
+/// Run every cell of `cells` but the pending ones, and fail once.
+fn run_cells(cells: Vec<Cell>) {
+    let pending = |cell: &Cell| PENDING_SUT_DEFECTS.iter().any(|(holds, _)| holds(cell));
+    let (skipped, played): (Vec<Cell>, Vec<Cell>) = cells.into_iter().partition(pending);
+    if !skipped.is_empty() {
+        println!("{} cells skipped pending a SUT decision", skipped.len());
+    }
+    run_each(played, run_cell);
+}
+
+/// `run` every cell of `cells` and fail once, naming each failing cell with
+/// the first line of why. Each runs on a paused runtime of its own, dropped
+/// with every task the call's nodes left on it: kept, they would wake at each
+/// step of the clock of every later cell.
+pub(crate) fn run_each<C: Copy + Display, F: Future<Output = ()>>(
+    cells: Vec<C>,
+    run: impl Fn(C) -> F,
+) {
+    let (of, mut failed) = (cells.len(), Vec::new());
     for cell in cells {
-        if PENDING_SUT_DEFECTS.iter().any(|(holds, _)| holds(&cell)) {
-            skipped += 1;
-            continue;
-        }
-        ran += 1;
-        if let Err(payload) = AssertUnwindSafe(run_cell(cell)).catch_unwind().await {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("a paused current-thread runtime");
+        let ran = catch_unwind(AssertUnwindSafe(|| runtime.block_on(run(cell))));
+        if let Err(payload) = ran {
             let why = payload
                 .downcast_ref::<String>()
                 .cloned()
@@ -106,12 +134,7 @@ async fn run_cells(cells: Vec<Cell>) {
             failed.push(if why.starts_with("cell ") { why } else { format!("cell {cell}: {why}") });
         }
     }
-    assert!(
-        failed.is_empty(),
-        "{} of {ran} cells failed ({skipped} skipped pending a SUT decision):\n{}",
-        failed.len(),
-        failed.join("\n")
-    );
+    assert!(failed.is_empty(), "{} of {of} cells failed:\n{}", failed.len(), failed.join("\n"));
 }
 
 /// The compatible cells ending with `ending` and won by `winner`.
@@ -144,9 +167,9 @@ macro_rules! sample_parts {
         sample_parts!(@part 0; $($name),+);
     };
     (@part $part:expr; $name:ident $(, $rest:ident)*) => {
-        #[tokio::test(start_paused = true)]
-        async fn $name() {
-            run_cells(sample_part($part, SAMPLE_PARTS)).await;
+        #[test]
+        fn $name() {
+            run_cells(sample_part($part, SAMPLE_PARTS));
         }
         sample_parts!(@part $part + 1; $($rest),*);
     };
@@ -176,10 +199,10 @@ sample_parts!(
 /// in parallel.
 macro_rules! slow_slice {
     ($name:ident, $ending:expr, $winner:expr) => {
-        #[tokio::test(start_paused = true)]
+        #[test]
         #[ignore = "slow lane: every generated call shape"]
-        async fn $name() {
-            run_cells(cells_of($ending, $winner)).await;
+        fn $name() {
+            run_cells(cells_of($ending, $winner));
         }
     };
 }
@@ -219,10 +242,10 @@ macro_rules! slow_parts {
 /// One part of a [`slow_parts`] slice.
 macro_rules! slow_part {
     ($name:ident, $p:expr) => {
-        #[tokio::test(start_paused = true)]
+        #[test]
         #[ignore = "slow lane: every generated call shape"]
-        async fn $name() {
-            run_cells(part($p)).await;
+        fn $name() {
+            run_cells(part($p));
         }
     };
 }

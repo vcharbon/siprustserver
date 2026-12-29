@@ -36,7 +36,7 @@ impl<'a> LocalAddress<'a> {
     /// The address of the home `home` names under `config`.
     pub fn of(config: &'a B2buaConfig, home: Option<&str>) -> Self {
         let (ip, port) = config.home_address(home);
-        Self { ip, port, transport: config.home_transport(home) }
+        Self { ip, port, transport: config.home_carrier(home) }
     }
 }
 
@@ -68,7 +68,9 @@ pub struct StackIdentityOpts<'a> {
 pub struct RequestFacts<'a> {
     /// The request's method, as its CSeq states it.
     pub method: &'a str,
-    /// The request's Request-URI.
+    /// The dialog's remote target on an in-dialog request, which is its
+    /// Request-URI unless the first route is strict (RFC 3261 §12.2.1.1); the
+    /// Request-URI on any other.
     pub uri: &'a str,
     /// The request's Route past its first hop, one header value; empty for none
     /// ([`crate::rules::relay::route_past_front`]).

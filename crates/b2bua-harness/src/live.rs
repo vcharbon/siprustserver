@@ -13,7 +13,7 @@ impl B2buaSut {
     /// kept once terminated: `sought` itself, or with its authenticated caller's mark.
     /// `sought` where it holds none.
     pub fn held_ref(&self, sought: &str) -> String {
-        let live = self._core.live_calls_probe()().unwrap_or_default();
+        let live = self.live.now().live_calls_probe()().unwrap_or_default();
         let ended = self.cdr.terminated_calls().unwrap_or_default();
         let mut held = live.into_iter().chain(ended).map(|call| call.call_ref);
         held.find(|held| is_of(held, sought)).unwrap_or_else(|| sought.to_string())
@@ -22,12 +22,12 @@ impl B2buaSut {
     /// The live copy of `call_ref` this worker serves, if any (introspection:
     /// what its rules read at the next event).
     pub fn live_call(&self, call_ref: &str) -> Option<call::Call> {
-        self._core.live_call(&self.held_ref(call_ref))
+        self.live.now().live_call(&self.held_ref(call_ref))
     }
 
     /// The store envelope of the live copy of `call_ref`, if any.
     pub fn live_topology(&self, call_ref: &str) -> Option<b2bua::store::CallTopology> {
-        self._core.live_topology(&self.held_ref(call_ref))
+        self.live.now().live_topology(&self.held_ref(call_ref))
     }
 }
 

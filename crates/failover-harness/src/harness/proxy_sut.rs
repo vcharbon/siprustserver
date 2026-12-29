@@ -41,6 +41,8 @@ pub struct ProxySut {
     /// The node the proxy serves: its tasks run under it, and every registry
     /// change the scenario drives is lined as it.
     pub(super) node: NodeScope,
+    /// What it holds connections with, where it does.
+    pub(super) connections: Option<super::connections::OutsideFaces>,
 }
 
 impl ProxySut {

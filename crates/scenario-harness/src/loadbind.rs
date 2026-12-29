@@ -394,7 +394,8 @@ impl AgentBinder {
         use crate::agent::waiver::{apply_waivers_findings, Attribution, WaiverState};
         let states: Vec<WaiverState> = waivers.iter().cloned().map(WaiverState::new).collect();
         let (verdicts, _) = surviving_verdicts(&self.judges(), &states);
-        let mut findings = as_findings(verdicts);
+        let clock = self.recorder.as_ref().map(Recorder::clock);
+        let mut findings = as_findings(verdicts, clock.as_ref());
         if let Some(rec) = &self.recording {
             let events = rec.channel().snapshot();
             findings.extend(apply_waivers_findings(&events, &states, &Attribution::SubLane));

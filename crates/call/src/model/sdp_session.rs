@@ -110,18 +110,30 @@ pub struct LegSdpFacts {
     /// `None` where the peer's last one could not be read.
     #[serde(default)]
     pub peer_described: Option<Box<PeerDescribed>>,
-    /// The `o=` value of the last offer this leg's peer made that the stack
-    /// answered itself — refused (a glare 491 or 500) or answered locally —
-    /// or of its last description a response carried where the far party
-    /// ignores any, so no other leg received it: a version the peer spent
-    /// that the far parties never saw.
+    /// The versions this leg's peer last stated to the stack, one entry per
+    /// session (each fork behind the leg states its own), the session stated
+    /// last at the end: noted on receipt, whether the description went on to
+    /// another leg or its message was answered or refused by the stack.
     #[serde(default)]
-    pub absorbed_origin: Option<String>,
+    pub stated_versions: Vec<StatedVersions>,
     /// This stack has restated a description on this leg at least once, in
-    /// any of its dialogs, other than mending its session author's own `o=`
-    /// break (RFC 3264 §8). Never cleared: a call with any such leg has had a
-    /// restatement.
+    /// any of its dialogs, other than its session author's own in place
+    /// ([`restated_in_place`](DialogSdpSession::restated_in_place)). Never
+    /// cleared: a call with any such leg has had a restatement.
     pub has_restated: bool,
+}
+
+/// The two highest versions a peer stated of one session, whatever order they
+/// came in: the one about to leave toward a far party, and the one stated
+/// before it, which that party never received where it holds a lower one (RFC
+/// 3264 §8). The same version stated again, a retransmission or a re-sent
+/// provisional, is no other version.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatedVersions {
+    /// The `o=` value of the highest, naming the session.
+    pub last: String,
+    /// The version below it, `None` where the peer stated one alone.
+    pub before: Option<u64>,
 }
 
 /// The streams of a description this stack sent on a dialog

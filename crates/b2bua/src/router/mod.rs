@@ -93,6 +93,7 @@ mod panicked_tests;
 mod panics_behind_the_thaw_tests;
 mod peer_metrics;
 mod pinned;
+mod placed_seeds;
 #[cfg(test)]
 mod possibly_confirmed_tests;
 pub(crate) use peer_metrics::outbound_proxy_target;

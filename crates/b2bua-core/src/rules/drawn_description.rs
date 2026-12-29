@@ -1,5 +1,5 @@
-//! The description an INVITE of this stack's own account drew from the party
-//! it was sent to, read as that party's 2xx ends the exchange: the 2xx's, or
+//! The description an INVITE whose 2xx goes to no other party drew from the
+//! party it was sent to, read as that 2xx ends the exchange: the 2xx's, or
 //! the one a reliable provisional stated first where the 2xx carries none
 //! (RFC 3262 §5, RFC 3261 §13.2.1).
 
@@ -11,6 +11,8 @@ use sip_message::SipHeader;
 pub(crate) struct Drawn<'a> {
     /// The leg whose peer wrote it.
     pub(crate) leg_id: &'a str,
+    /// It alone.
+    pub(crate) sdp: &'a [u8],
     /// The body carrying it, whole.
     pub(crate) body: &'a [u8],
     /// The lines heading that body; none where it is the description alone.
@@ -25,14 +27,14 @@ impl Drawn<'_> {
 }
 
 /// What `ctx`'s 2xx leaves this stack holding of its sender's session, the
-/// answer to an INVITE of this stack's own account that carried an offer, or
-/// the offer of a 2xx to one that carried none. `None` where neither the 2xx
+/// answer to an INVITE that carried an offer, or the offer of a 2xx to one
+/// that carried none. `None` where neither the 2xx
 /// nor a reliable provisional to that INVITE carried a description.
 pub(crate) fn drawn_description<'a>(ctx: &'a RuleContext) -> Option<Drawn<'a>> {
     let (resp, leg_id) = (ctx.response()?, ctx.source_leg_id);
-    if resp.sdp().is_some() {
-        return Some(Drawn { leg_id, body: resp.body(), headers: resp.headers() });
+    if let Some(sdp) = resp.sdp() {
+        return Some(Drawn { leg_id, sdp, body: resp.body(), headers: resp.headers() });
     }
-    let body = ctx.call.reliable_answer(leg_id, resp)?;
-    Some(Drawn { leg_id, body, headers: &[] })
+    let sdp = ctx.call.reliable_answer(leg_id, resp)?;
+    Some(Drawn { leg_id, sdp, body: sdp, headers: &[] })
 }

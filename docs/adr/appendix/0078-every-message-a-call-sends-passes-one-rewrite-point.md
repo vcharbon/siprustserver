@@ -32,7 +32,9 @@ A caller `a` (face `Originator`) and a callee `b-1` (face `Originated`). `from` 
 | a router answer with no record: a refused, unroutable or unborn initial INVITE (the admission ladder, a store fault with no call resident, a caller INVITE the stack cannot rebuild), a discharged identity's 503, an out-of-dialog OPTIONS, an unheld call's answer, a released call's late PRACK, an owed answer to a call not resident | | | | not handed: no call to read (`admit.rs`, `initial_turn.rs`, `discharged.rs`, `ingress.rs`, `unroutable.rs`, `unheld.rs`, `late_prack.rs`, `owed.rs`) |
 | 100 Trying | a | | | not handed |
 | a retained repeat (2xx, ACK, ladder) | | | | not handed: the rebound image leaves |
-| a CANCEL's 200, the 487 ending a cancelled INVITE, the ACK of a non-2xx | | | | not handed: the transaction layer's |
+| a CANCEL's 200, the 487 ending a cancelled INVITE | | | | not handed: the transaction layer's |
+| the ACK and the BYE of a late 2xx once the call is released | b-1 | | | not handed: the transaction layer's (ADR-0034). With a point set, the BYE built from a record's seed states the CANCEL's `Reason` and no stated header (`rules/crossed_cancel.rs`) |
+| the ACK of a non-2xx, the transaction layer's or a turn's | | | | not handed: the copies of one final draw one ACK (`OutboundTxnMode::HopAck`) |
 | to a media leg, to no leg | | | | not handed |
 
 The failure restated to the caller from the callee's final names the leg whose failure the
@@ -168,9 +170,11 @@ landing pass's verdict on every drawn case.
   relayed ACKs, re-INVITEs and INFOs and their answers, the probes, the BYE carrying a
   hang-up and its 200, a decided reject, the CANCEL of a call and of a re-INVITE, a PRACK the
   stack owes, a re-dialled attempt's INVITE, a CANCEL to a callee that hung up early, and the
-  transaction layer's answers unmarked. Not reached there: an ACK for a lost non-2xx, a
-  straggler ACK, a BYE on the stack's own account, a synthesized 503, a session refresh, a
-  NOTIFY and the unheld answers; each passes the same pass over its effect.
+  transaction layer's answers unmarked. Not reached there: a straggler ACK, a BYE on the
+  stack's own account, a synthesized 503, a session refresh, a NOTIFY and the unheld ACK and
+  BYE of a 2xx; each passes the same pass over its effect.
+- `crates/b2bua-core/src/rule_chain/unheld_final_landing_tests.rs`: the three ACKs of a non-2xx
+  a turn builds leave as built, the unheld ACK and BYE of a 2xx edited.
   The router's own answers (`side_paths.rs`, `router_answers.rs`: a generation not held, a
   tripped cap, a capped BYE, an INVITE on a resident call's identity, a store fault on a copy,
   an answer held to the datagram toward where its server transaction sends it, not toward the

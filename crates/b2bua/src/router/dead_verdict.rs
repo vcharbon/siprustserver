@@ -40,8 +40,8 @@
 //! A message a proxy routes here for a call of a worker this node does not
 //! hear is a verdict too, told by its routing ([`confirm_routed`]): it shares
 //! the one wait per worker, and acts as a notice does once confirmed. The
-//! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
-//! worker: once confirmed it is taken in again, and the worker read dead
+//! message waits with it, held off its call's queue, up to the `held_max` of
+//! [`VerdictBounds`](crate::repl::VerdictBounds) per worker: once confirmed it is taken in again, and the worker read dead
 //! serves it here; refuted, it gets what it was held with ([`Refuted`]): it is
 //! left to the worker ([`super::one_owner::leave`]), or dropped as another
 //! worker's initial INVITE copy ([`super::foreign_copy`]).
@@ -127,16 +127,22 @@ impl VerdictBook {
     }
 
     /// Mark a confirmation pending for `ordinal`, told as `told`, holding
-    /// `routed`, the message that told it, while fewer than [`HELD_MAX`] are;
+    /// `routed`, the message that told it and the most held, while fewer are;
     /// whether none was pending, and whether `routed` is held.
-    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<Routed>) -> (bool, bool) {
+    fn start_pending(
+        &self,
+        ordinal: &str,
+        told: Told,
+        routed: Option<(Routed, usize)>,
+    ) -> (bool, bool) {
         let mut pending = locked(&self.pending, DEAD_VERDICTS);
         let started = !pending.contains_key(ordinal);
         let entry = pending.entry(ordinal.to_string()).or_default();
         entry.noticed |= matches!(told, Told::Notice { .. });
+        entry.doubted |= !matches!(told, Told::Routed { heard: true });
         let held = match routed {
-            Some(event) if entry.held.len() < HELD_MAX => {
-                entry.held.push(event);
+            Some((routed, most)) if entry.held.len() < most => {
+                entry.held.push(routed);
                 true
             }
             _ => false,
@@ -144,9 +150,10 @@ impl VerdictBook {
         (started, held)
     }
 
-    /// Whether a confirmation is pending for `ordinal`.
-    fn is_pending(&self, ordinal: &str) -> bool {
-        locked(&self.pending, DEAD_VERDICTS).contains_key(ordinal)
+    /// Whether a confirmation is pending for `ordinal` that something other
+    /// than a message for a worker heard then told.
+    fn is_doubted(&self, ordinal: &str) -> bool {
+        locked(&self.pending, DEAD_VERDICTS).get(ordinal).is_some_and(|pending| pending.doubted)
     }
 
     /// The confirmation pending for `ordinal` ended: what it stood for.
@@ -203,15 +210,13 @@ impl VerdictBook {
     }
 }
 
-/// The most routed messages held per worker while its confirmation is
-/// pending; one past it is left to the worker at once.
-pub(super) const HELD_MAX: usize = 1_024;
-
 /// What one pending confirmation stands for.
 #[derive(Default)]
 struct Pending {
     /// A notice is among the verdicts it stands for.
     noticed: bool,
+    /// So is a verdict told by more than a message for a worker heard then.
+    doubted: bool,
     /// The routed messages that wait on it, in arrival order.
     held: Vec<Routed>,
 }
@@ -354,8 +359,9 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
 enum Told {
     /// A proxy's dead notice, of number `seq`.
     Notice { seq: u64 },
-    /// A message a proxy routed here for one of the worker's calls.
-    Routed,
+    /// A message a proxy routed here for one of the worker's calls, which this
+    /// node heard then, or not.
+    Routed { heard: bool },
 }
 
 impl Told {
@@ -363,7 +369,7 @@ impl Told {
     fn seq(self) -> Option<u64> {
         match self {
             Self::Notice { seq } => Some(seq),
-            Self::Routed => None,
+            Self::Routed { .. } => None,
         }
     }
 }
@@ -389,19 +395,28 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, told: Told, generation: Option<u64>,
 /// verdict is, for `routed`, a message a proxy routed here for one of its
 /// calls while this node does not hear it, held until the confirmation ends;
 /// the wait pending for it, if any, stands for this one. Whether `routed` is
-/// held: `false` past [`HELD_MAX`], or on a node that pulls no stream.
-pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: Routed) -> bool {
+/// held: `false` past the most held, or on a node that pulls no stream.
+/// `heard` is whether this node hears `ordinal` now.
+pub(super) fn confirm_routed(
+    ctx: &Arc<RouterCtx>,
+    (ordinal, heard): (&str, bool),
+    routed: Routed,
+) -> bool {
     let Some(streams) = &ctx.peer_streams else { return false };
-    let (started, held) = ctx.dead_verdicts.start_pending(ordinal, Told::Routed, Some(routed));
+    let told = Told::Routed { heard };
+    let routed = (routed, ctx.verdict_bounds.held_max);
+    let (started, held) = ctx.dead_verdicts.start_pending(ordinal, told, Some(routed));
     if started {
-        confirm(ctx, streams.clone(), ordinal.to_string(), Told::Routed);
+        confirm(ctx, streams.clone(), ordinal.to_string(), told);
     }
     held
 }
 
-/// Whether a confirmation of `ordinal`'s death is pending here.
+/// Whether a confirmation of `ordinal`'s death is pending here. One asked only
+/// for messages that came on connections while `ordinal` was heard is none: a
+/// datagram is relayed to it meanwhile.
 pub(super) fn confirming(ctx: &RouterCtx, ordinal: &str) -> bool {
-    ctx.dead_verdicts.is_pending(ordinal)
+    ctx.dead_verdicts.is_doubted(ordinal)
 }
 
 /// Act on the verdict on `ordinal` once the Backup flow from it confirms it,
@@ -417,12 +432,12 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
                     streams.heard_generation(&ordinal),
                     streams.confirms_dead(&ordinal, since).await,
                 ),
-                Told::Routed => (
+                Told::Routed { .. } => (
                     streams.written_generation(&ordinal),
                     streams.confirms_writer_dead(&ordinal, since).await,
                 ),
             };
-            let Pending { noticed, held } = task_ctx.dead_verdicts.end_pending(&ordinal);
+            let Pending { noticed, held, .. } = task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
                 for Routed { event, refuted } in held {

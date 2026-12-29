@@ -34,7 +34,7 @@ async fn a_kept_tel_request_uri_is_refused_416_by_the_front_proxy() {
     })
     .await;
     let lb =
-        common::spawn_lb_proxy(&s.h, &format!("127.0.0.1:{LB_PORT}"), "b2bua", s.b2bua.addr).await;
+        common::spawn_lb_proxy(&s.h, &format!("127.0.0.1:{LB_PORT}"), "w0", s.b2bua.addr).await;
 
     let mut call =
         s.alice.invite(&s.bob).ruri(DIALLED).with_sdp(OFFER_SDP).through(lb.addr()).send().await;

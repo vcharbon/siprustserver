@@ -36,7 +36,9 @@ instead of at its turn points (ADR-0089). A cell is **quiet** when, by its own
 record, no message of the call was on any hop for one sync cap before the
 incident; it is then held to the uncut run and to how late the incident may make
 a message. A consumer adds shapes with `quiet_sweep!` and a ratchet of its own,
-`quiet-sweep.ratchet` here; `sweep::quiet::replay` runs one cell by name.
+`quiet-sweep.ratchet` here; `sweep::quiet::replay` runs one cell by name. Each shape also
+runs uncut with its parties on TCP then TLS, and is held to its run over UDP; a shape
+stated on connections is also cut by a link reset and by a worker killed, restarted or silent.
 
 **Sweep ratchet**:
 `failover-sweep.ratchet`: the cells that fail today, each with the ADR section

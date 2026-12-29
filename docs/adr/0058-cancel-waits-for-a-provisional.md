@@ -53,21 +53,22 @@ wait. A CANCEL the record says was sent with no provisional on record is still
 held when the node that sent it dies: the record keeps the headers it stated
 (`OutboundInvite::cancel_headers`), and the seed carries it rebuilt, held on
 the `Trying` transaction until the callee's first provisional reaches the
-survivor. A `Trying` seed runs no Timer A ladder but re-sends its INVITE once,
-at the seed, as a client in `Trying` retransmits (§17.1.1.2): the callee's
+survivor. A `Trying` seed re-sends its INVITE at the seed, as a client in
+`Trying` retransmits (§17.1.1.2): the callee's
 server transaction answers that retransmission with its latest provisional
 (§17.2.1), which the survivor takes — a reliable one PRACKed — and which
 releases a CANCEL held on it (carried by the seed or sent later by the
-survivor). One resend only; the INVITE bound still ends a callee that answers
-nothing, and what is left of its Timer B an INVITE whose hop was reported dead
-(ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
-the give-up.
+survivor). A callee that answers nothing ends at what ADR-0044 §4 leaves of
+the first-response deadline and of Timer B; an INVITE whose hop was reported
+dead is re-sent once and ends at what is left of its Timer B (ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
+the give-up. A primary that takes back its own ended call seeds the same way.
 
-### X2 — The caller is answered at once
+### X2 — The caller is answered without waiting for the callee
 
-A caller's CANCEL of its own INVITE is answered by the server transaction in
-the turn it arrives (200 to the CANCEL, 487 to the INVITE); the b-leg CANCEL
-the call emits then follows X1.
+A caller's CANCEL of its own INVITE is answered by the server transaction (200
+to the CANCEL, 487 to the INVITE) once the call's turn that takes the CANCEL
+releases both, 200 ms after it arrived at the latest (ADR-0055 §3); the b-leg
+CANCEL the call emits then follows X1.
 
 ### X3 — `cancel-after-1xx` gates
 
@@ -104,11 +105,18 @@ replaces the parked datagram. Counter: `cancel_retransmits`.
   naming the dead node and its backup (ADR-0031 D4), so the front proxy fails
   it over to the survivor, whose rebuilt transaction takes it as a provisional
   (`a_cancel_held_at_the_kill_is_sent_by_the_survivor_on_the_callees_100`;
-  `ringing_call_taken_over_on_departure.rs`, the 100 cell). A 100 matching no
+  `unrung_callee_after_a_loss.rs`, the callee who never rings). A 100 matching no
   transaction materialises the call only while its copy holds that INVITE's
-  CANCEL past Timer B (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
-- A re-INVITE round the survivor of a takeover rebuilt with no provisional on
-  record is never CANCELed by it.
+  CANCEL, a re-INVITE's or a dialling INVITE's past Timer B
+  (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
+- A relayed re-INVITE whose sender was answered before the loss is rebuilt with
+  its CANCEL held until the target's next provisional, and his late final is
+  ACKed, never relayed. From 64·T1 past its first copy it is sent no more, and
+  held until 64·T1 past its bound: the record does not tell a target who rang,
+  under no Timer B, from a silent one. So a silent one's 2xx is ACKed there,
+  where with no loss it draws nothing for 64·T1 past Timer B. This stack's own,
+  ended at Timer B, is held 64·T1 past it and its 2xx is owed nothing
+  (`settled_reinvite_after_a_loss.rs`).
 
 ## Pinned by
 
@@ -119,6 +127,7 @@ replaces the parked datagram. Counter: `cancel_retransmits`.
 `failover-harness/tests/it/abandoned_callee_via_lb.rs`,
 `failover-harness/tests/it/inflight_resend.rs`,
 `failover-harness/tests/it/held_cancel_takeover.rs`,
+`failover-harness/tests/it/last_turn_of_an_ending_call.rs`,
 `b2bua/src/router/materialise/seeds/tests.rs`,
 `rfc-rules/src/rules/cancel/tests.rs`
 (`a_pre_1xx_cancel_is_violated_however_late`).

@@ -4,8 +4,8 @@
 //! never pod-direct, whatever a peer's Record-Route states; the route set rides
 //! intact, and the proxy reads it. A standalone worker sends along its route set.
 
-use sip_message::header::{HeaderValue, RouteEntry, Uri};
-use sip_message::{SipRequest, SipStr};
+use sip_message::header::{HeaderValue, ParamValue, RouteEntry, Uri};
+use sip_message::{SipRequest, SipStr, Transport};
 
 use crate::config::B2buaConfig;
 
@@ -58,7 +58,8 @@ pub fn apply_b_leg_egress(
     if leg_id == "a" {
         return (req, dest);
     }
-    let Some((route, (host, port))) = outbound_proxy_route(config) else {
+    let over = Transport::of_via(req.top_via()).unwrap_or(Transport::Udp);
+    let Some((route, (host, port))) = outbound_proxy_route(config, over) else {
         return (req, dest);
     };
     match req.thaw().prepend(route).freeze() {
@@ -86,7 +87,7 @@ pub fn apply_b_leg_egress(
 /// value: with a front proxy, the entries past its own that lead the set (the
 /// `;outbound` half and the half after it of its double Record-Route, or the plain
 /// route of [`outbound_proxy_route_set`]); with none, all of them. An owner that
-/// holds no record of the INVITE ACKs its final on it, the first hop being its own
+/// does not hold the dialog ACKs the INVITE's final on it, the first hop being its own
 /// to state.
 pub fn route_past_front(config: &B2buaConfig, route_set: &[String]) -> String {
     let own = match (config.front.outbound_proxy(), route_set.first().and_then(|r| route_uri(r))) {
@@ -97,12 +98,20 @@ pub fn route_past_front(config: &B2buaConfig, route_set: &[String]) -> String {
     route_set.get(own..).unwrap_or_default().join(", ")
 }
 
-/// The plain loose `Route` naming the configured front proxy, with the wire
-/// destination it resolves to. `None` when no outbound proxy is configured
+/// The plain loose `Route` naming the configured front proxy, reached over `over`,
+/// with the wire destination it resolves to. `None` when no outbound proxy is configured
 /// (local/dev, where the transport IS peer-direct).
-fn outbound_proxy_route(config: &B2buaConfig) -> Option<(RouteEntry, (String, u16))> {
+fn outbound_proxy_route(
+    config: &B2buaConfig,
+    over: Transport,
+) -> Option<(RouteEntry, (String, u16))> {
     let (host, port) = config.front.outbound_proxy().cloned()?;
-    let route = RouteEntry::from_uri(Uri::sip(host.clone()).with_port(port).with_flag("lr"));
+    let uri = Uri::sip(host.clone()).with_port(port);
+    let uri = match over.in_uri() {
+        Some(name) => uri.with_param("transport", ParamValue::text(name)),
+        None => uri,
+    };
+    let route = RouteEntry::from_uri(uri.with_flag("lr"));
     Some((route, (host, port)))
 }
 
@@ -110,9 +119,10 @@ fn outbound_proxy_route(config: &B2buaConfig) -> Option<(RouteEntry, (String, u1
 /// not read: the one loose `Route` at the configured front proxy — the same
 /// entry [`apply_b_leg_egress`] preloads for a pre-confirmation b-leg — so
 /// in-dialog requests keep traversing the proxy instead of going pod-direct.
-/// Empty when no outbound proxy is configured.
-pub fn outbound_proxy_route_set(config: &B2buaConfig) -> Vec<String> {
-    outbound_proxy_route(config).map(|(route, _)| route.to_wire()).into_iter().collect()
+/// `over` is what carries the messages of the leg's home. Empty when no outbound proxy is
+/// configured.
+pub fn outbound_proxy_route_set(config: &B2buaConfig, over: Transport) -> Vec<String> {
+    outbound_proxy_route(config, over).map(|(route, _)| route.to_wire()).into_iter().collect()
 }
 
 /// The wire destination of a request on a non-empty `route_set`: the front

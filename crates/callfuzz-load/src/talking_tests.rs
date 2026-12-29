@@ -80,7 +80,7 @@ async fn run(name: &str, fault: impl Fault, taken: &[u16]) -> Ran {
     };
     let mut config = callfuzz::FuzzConfig { run_seed: 1, ..Default::default() };
     callfuzz::dims::TABLE.iter().for_each(|row| config.rates.set(row.dim, 0));
-    let cells = Arc::new(Cells::new(&Filter::parse(PLAIN).unwrap(), config, true).unwrap());
+    let cells = Arc::new(Cells::new(&Filter::parse(PLAIN).unwrap(), config).unwrap());
     let media = faulty(fabric.clone(), Arc::new(fault));
     let talking = Talking::new(cells.clone(), JudgedBy::Packets, media, &dir).unwrap();
     let sink = Arc::new(OutcomeSink::in_memory(name, "loadgen", "main"));

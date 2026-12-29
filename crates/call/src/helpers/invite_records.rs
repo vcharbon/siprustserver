@@ -30,6 +30,14 @@ pub fn invite_image<'a>(leg: &'a Leg, record: &'a RequestRecord) -> Option<&'a S
         .or_else(|| leg.dialled_sent().filter(|_| leg.dialled_cseq() == Some(record.outbound_cseq)))
 }
 
+/// When the bound of the INVITE `record` names on `leg` ends
+/// ([`RequestRecord::deadline_ms`]): its own, or the leg's dialling INVITE's for
+/// that INVITE on a dialog it created.
+pub fn invite_deadline(leg: &Leg, record: &RequestRecord) -> Option<i64> {
+    let dialling = || leg.dialled_cseq() == Some(record.outbound_cseq);
+    record.deadline_ms.or_else(|| leg.invite.as_ref().filter(|_| dialling())?.deadline_ms)
+}
+
 /// The INVITE `d`, a dialog of `leg`, last sent, as it left.
 pub fn sent_invite_image<'a>(leg: &'a Leg, d: &'a Dialog) -> Option<&'a SentRequest> {
     invite_image(leg, d.sent_invite.as_ref()?)
@@ -60,16 +68,19 @@ pub fn invite_round_ended(d: &Dialog, cseq: i64) -> bool {
     d.untaken_invite == Some(cseq) || (last && invite_untaken(d) && !invite_awaits_final(d))
 }
 
-/// Mark the INVITE `leg_id`'s dialog `id` last sent, untaken, ended at its
-/// Timer B with no response (RFC 3261 §17.1.1.2,
+/// Mark the INVITE `leg_id`'s dialog `id` last sent, untaken, ended at `at_ms`,
+/// its Timer B, with no response (RFC 3261 §17.1.1.2,
 /// [`InviteExchange::ended_at_timer_b`]).
-pub fn end_invite_at_timer_b(call: &mut Call, leg_id: &str, id: &DialogId) {
+pub fn end_invite_at_timer_b(call: &mut Call, leg_id: &str, id: &DialogId, at_ms: i64) {
     update_dialog(call, leg_id, id, |d| {
         if invite_taken(d) {
             return;
         }
         if let Some(x) = sent_exchange_mut(d) {
             x.ended_at_timer_b = true;
+        }
+        if let Some(r) = d.sent_invite.as_mut() {
+            r.deadline_ms = Some(at_ms);
         }
     })
 }

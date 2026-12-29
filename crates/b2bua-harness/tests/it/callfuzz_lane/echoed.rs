@@ -54,7 +54,7 @@ async fn bob_reads_for(scene: &B2buaScene, span: Duration) {
 async fn call_bob_echoes_on(name: &str, echoes: bool) -> (B2buaScene, Dialog) {
     let net = Harness::with_transit_delay(name, TRANSIT_MS);
     net.echo_party("bob", ECHO_PACES[1]);
-    let (scene, _charlie) = super::scene_on(net, echoes).await;
+    let (scene, _charlie) = super::scene_on(&super::Family::Cell.draw(0), net, echoes).await;
     let mut dialog = scene.establish().await;
     for _ in 0..REOFFERS {
         let mut reinvite = dialog.reinvite(Some(OFFER_SDP)).await;
@@ -85,6 +85,7 @@ async fn an_echo_party_s_repeats_do_not_end_a_long_call() {
 /// default cap: the B2BUA ends the call with a BYE to each party.
 #[tokio::test(start_paused = true)]
 async fn the_default_message_cap_ends_a_call_drawn_without_an_echo_party() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let (scene, _dialog) = call_bob_echoes_on("callfuzz-default-message-cap", false).await;
     assert_eq!(scene.b2bua.metrics().message_cap_terminated_total(), 1);
     scene.h.end_echoes();

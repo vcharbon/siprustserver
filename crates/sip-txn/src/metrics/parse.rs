@@ -11,7 +11,7 @@ impl TransactionMetrics {
         self.inner.parse_errors.load(Ordering::Relaxed)
     }
 
-    /// Refused requests answered with a stateless 400 or 415 (counter).
+    /// Refused requests answered with a stateless 400, 415 or 505 (counter).
     pub fn parse_refusals_answered(&self) -> u64 {
         self.inner.parse_refusals_answered.load(Ordering::Relaxed)
     }

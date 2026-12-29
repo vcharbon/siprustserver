@@ -300,11 +300,7 @@ async fn cancelled_service_timer_does_not_fire_after_the_18x() {
     call.expect(200).await;
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "call survives past the disarmed deadline",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "call survives past the disarmed deadline");
 
     // Clean teardown; the CDR must NOT carry the watchdog marker.
     let mut bye = dialog.bye().await;

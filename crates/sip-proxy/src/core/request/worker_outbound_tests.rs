@@ -10,6 +10,7 @@ use sip_net::types::BindUdpOpts;
 use sip_net::SignalingNetwork;
 use sip_net_testkit::SimulatedSignalingNetwork;
 
+use super::Arrival;
 use crate::addr::ProxyAddr;
 use crate::core::{ExternalFaceParts, ProxyCoreBuilder};
 use crate::load_observer::{LoadObserverConfig, WorkerLoadObserver};
@@ -317,11 +318,11 @@ Content-Length: 0\r\n\r\n"
     let msg = CustomParser::new().parse(raw.as_bytes()).unwrap();
     let snat_src = "192.0.2.12:51000".parse().unwrap();
 
-    let internal = core.route_request(&msg, snat_src, Face::Internal).await;
+    let internal = core.route_request(&msg, Arrival::at(snat_src, Face::Internal)).await;
     assert_eq!(internal.decision, RoutingDecisionKind::WorkerOutbound);
     assert_eq!(internal.target, Some(ProxyAddr::new(UAC, 5060)));
 
-    let external = core.route_request(&msg, snat_src, Face::External).await;
+    let external = core.route_request(&msg, Arrival::at(snat_src, Face::External)).await;
     assert_eq!(external.decision, RoutingDecisionKind::DecodeForward);
     assert_eq!(external.target, Some(ProxyAddr::new(W1_POD, 5060)));
     assert_eq!(core.metrics().external_untrusted_total(UntrustedClaim::OutboundMarker), 1);

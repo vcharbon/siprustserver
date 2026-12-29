@@ -78,7 +78,9 @@ pub struct LegSpec {
     /// Longest match wins across ALL legs' prefixes (a transfer target
     /// `9001100100555000111` must beat a sibling `9001100100` — the same rule
     /// `callee_group` applies), and several prefixes may select one leg (a
-    /// callee reachable under more than one number form).
+    /// callee reachable under more than one number form). A leg with none binds
+    /// at the third address of the run instead, which alone selects it: a
+    /// destination the SUT reaches under whatever Request-URI it names.
     pub ruri_prefixes: &'static [&'static str],
 }
 

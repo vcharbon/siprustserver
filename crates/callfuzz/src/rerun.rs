@@ -1,0 +1,33 @@
+//! One call of a load generator's run placed again, from the run's directory:
+//! the run's own command with the call's seed ([`Recorded`]), judged as any
+//! run is ([`replay()`]), or again and again with less and less of its draw
+//! and of its shape ([`minimise()`]). Each run of it writes a directory of its own under
+//! the run's. The system under test is the caller's to have running, at the
+//! address the command names; nothing here starts, stops or reads one.
+
+mod command;
+mod minimise;
+mod place;
+mod reduce;
+mod replay;
+mod shape;
+mod shared;
+
+pub use command::{Recorded, GENERATOR};
+pub use minimise::minimise;
+pub use replay::{replay, Options};
+
+/// Why a call was not placed again, or placed for nothing: the run states no
+/// such call, or no command, or nobody answered; or a file did not read or
+/// write, or the generator did not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    Nothing(String),
+    Io(String),
+}
+
+/// Where a verb tells its lines, each as it is known.
+pub type Say<'a> = dyn FnMut(String) + 'a;
+
+#[cfg(test)]
+mod tests;

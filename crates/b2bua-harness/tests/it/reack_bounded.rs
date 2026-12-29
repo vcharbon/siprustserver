@@ -461,6 +461,7 @@ async fn a_fork_stragglers_2xx_repeated_on_every_ack_draws_bounded_re_acks() {
 /// the tenth draws none either, a thirteenth T1 after it draws one (§17.1.1.1).
 #[tokio::test(start_paused = true)]
 async fn a_2xx_resent_on_the_rfc_schedule_draws_a_re_ack_per_copy() {
+    b2bua_harness::one_worker("the copies of a 2xx are counted by the process");
     let h = Harness::with_transit_delay("b2bua-reack-own-schedule", TRANSIT_MS);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;

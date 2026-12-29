@@ -36,6 +36,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
 | A call whose parties talk | the canonical call's media variant, `callflow::Call::new(..).with_media()` ([below](#writing-a-new-b2bua-or-failover-test)): each scripted agent's media (`Agent::media`) is bound through the run's media view and judged at `finish` |
 | RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::media_player` (or `media_player_with_rtcp`), watched by the run's ledger of refused sends, a raw endpoint with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0081 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
+| An outside element, from the wire alone, with drawn calls | `callfuzz-loadgen`: [callfuzz.md](callfuzz.md) |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
 ## What is checked automatically vs. what you must assert
@@ -60,8 +61,12 @@ Automatic (you cannot opt out, only waive per-rule):
   the response is a dialling INVITE's, bound for the primary. The same response
   explains an `rport-echo` finding at its taker. At its Drop the
   worker binds, a dual-face proxy's faces and a proxy pair's instances are
-  judged by `response-destination`, `rport-echo` and
-  `update-491-without-a-body` alone: each is decided at one node. No other rule
+  judged by `response-destination`, `rport-echo` and `update-491-without-a-body`,
+  each decided at one node, and by `ack-preserves-invite-route` and
+  `rung-byte-identical`, which compare two messages of one transaction and read
+  the workers as one sender. Two of their findings are explained: a worker's answers to
+  two copies of a health probe differ in its health (ADR-0050 §2), and the ACK of a
+  refused INVITE this worker never sent and holds nothing of (ADR-0055 §12). No other rule
   judges them there, the other `gating_the_sut` ones included, for a takeover
   or a second face leaves each with part of a dialog. It adds one narrower scope for the **window table** of
   [ADR-0055](../adr/0055-services-are-ha-blind.md) §11, the only SUT-side

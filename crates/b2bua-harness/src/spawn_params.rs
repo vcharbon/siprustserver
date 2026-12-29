@@ -79,6 +79,39 @@ pub struct B2buaSpawnParams {
     /// ([`B2buaDeps::rewrite_notes`](b2bua::B2buaDeps::rewrite_notes)). `None`
     /// → dropped.
     pub rewrite_notes: Option<b2bua::RewriteNotes>,
+    /// The counters the worker counts in. `None` → its own.
+    pub metrics: Option<b2bua::metrics::B2buaMetrics>,
+}
+
+impl B2buaSpawnParams {
+    /// The same worker under `replication`.
+    pub(crate) fn again(&self, replication: ReplicationSetup) -> Self {
+        Self {
+            ordinal: self.ordinal.clone(),
+            identity: self.identity.clone(),
+            sip_addr: self.sip_addr,
+            decision: self.decision.clone(),
+            limiter: self.limiter.clone(),
+            services: self.services.clone(),
+            front: self.front.clone(),
+            replication: Some(replication),
+            clock: self.clock.clone(),
+            id_gen: self.id_gen.clone(),
+            cdr: self.cdr.clone(),
+            overload: self.overload.clone(),
+            adaptation_http: self.adaptation_http.clone(),
+            compose: self.compose.clone(),
+            store_faults: self.store_faults.clone(),
+            wire_faults: self.wire_faults.clone(),
+            turn_probe: self.turn_probe.clone(),
+            capacity: self.capacity.clone(),
+            deferred_ceilings: self.deferred_ceilings,
+            node: self.node.clone(),
+            generations: self.generations.clone(),
+            rewrite_notes: self.rewrite_notes.clone(),
+            metrics: self.metrics.clone(),
+        }
+    }
 }
 
 /// The key every harness worker and front proxy shares (ADR-0055 §12,

@@ -27,7 +27,7 @@ use sip_proxy::health::HealthProbeConfig;
 
 use crate::call_terminate_on_backup::OFFER;
 use crate::departure_support::CountedDecision;
-use crate::unwritten_invite_of_a_dead_primary::{assert_bare, finals_to, retransmit_until_a_final};
+use crate::unwritten_invite_of_a_dead_primary::{assert_bare, finals_of, retransmit_until_a_final};
 
 const FROM_TAG: &str = "reoffer-of-a-dead-primary";
 /// How long the routing decision takes.
@@ -64,7 +64,6 @@ async fn a_reoffer_whose_primary_dies_unwritten_draws_the_bare_503_from_the_back
     uas.respond(404, "Not Found").await;
     first.expect(404).await;
 
-    let earlier = finals_to(&cluster, &alice).len();
     let reoffer = alice.invite(&bob).with_sdp(OFFER).identity(&placement.call_id, FROM_TAG);
     let reoffer = reoffer.cseq(first.invite_cseq() + 1);
     let second = reoffer.through(cluster.proxy.addr()).send().await;
@@ -74,9 +73,9 @@ async fn a_reoffer_whose_primary_dies_unwritten_draws_the_bare_503_from_the_back
     let verdict = (HealthProbeConfig::default().verdict_within(), placement.primary.as_str());
     retransmit_until_a_final(&cluster, &second, &alice, Some(verdict)).await;
 
-    let finals = finals_to(&cluster, &alice);
+    let finals = finals_of(&cluster, &second, &alice);
     let (status, _) = finals
-        .get(earlier)
+        .first()
         .copied()
         .unwrap_or_else(|| panic!("[{name}] the caller heard no final to the re-offer"));
     assert_eq!(status, 503, "[{name}] the backup refuses the copy: {finals:?}");

@@ -35,6 +35,9 @@ pub enum RefusalAnswer {
     /// request requires a session description under a disposition the stack
     /// does not serve for one (RFC 3261 §8.2.3, RFC 5621 §8.4).
     UnsupportedDisposition,
+    /// `505 Version Not Supported`: the request line reads but for a SIP
+    /// version other than 2.0 (RFC 3261 §21.5.6).
+    UnsupportedVersion,
 }
 
 impl SipParseError {

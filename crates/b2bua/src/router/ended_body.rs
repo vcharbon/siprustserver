@@ -1,7 +1,8 @@
 //! What an ended body met with no live copy of its call here is owed
 //! (ADR-0020 X3, ADR-0055 §3, §5): the final it may still owe its caller
 //! ([`super::owed_final`]), what this node composed for it and may not have
-//! sent (`super::materialise::unsent_seeds`), the limiter release sent
+//! sent, with the callees' finals that come to it (`super::materialise::unsent_seeds`),
+//! the limiter release sent
 //! with no turn ([`super::owed_limiter_key`]) and, behind the same gates, its
 //! relay session's (`crate::anchor::release_owed`), and its discharge off the
 //! wire ([`super::off_wire`]), forced when the body was caught mid-teardown. No
@@ -16,6 +17,7 @@ use call::{Call, CallModelState};
 
 use super::materialise::unsent_seeds;
 use super::off_wire;
+use super::placed_seeds;
 use super::RouterCtx;
 use crate::store::{Enveloped, MaterialiseOrigin};
 
@@ -56,7 +58,7 @@ pub(super) enum Discharge {
 pub(super) struct Disposition {
     pub(super) owed_final: bool,
     /// The finals and the requests this node composed for the call and may not
-    /// have sent.
+    /// have sent, and the INVITEs the other owner cancelled, their finals due here.
     pub(super) unsent: bool,
     /// The release, sent with no turn, of what the body holds outside its
     /// record: its limiter key and its relay session.
@@ -122,11 +124,11 @@ pub(super) fn pay<'a>(
     Box::pin(async move {
         let owed = disposition(cause, &body.call);
         if owed.owed_final {
-            super::owed_final::deliver(ctx, call_ref, &body.call).await;
+            super::owed_final::deliver(ctx, &body.call).await;
         }
         if owed.unsent {
             let seeds = unsent_seeds(&body.call, &ctx.relay_owner.ordinal, now_ms);
-            let _ = ctx.txn.seed(call_ref, seeds).await;
+            let _ = placed_seeds::seed(ctx, &body.call, seeds).await;
         }
         let released = owed.turnless_release && super::owed_limiter_key::release(ctx, &body.call);
         if owed.turnless_release {

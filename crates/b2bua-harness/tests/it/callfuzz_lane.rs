@@ -9,7 +9,9 @@
 //! as a cell is ([`super::call_shape_cells`]): its accepted ending, the RFC
 //! audit, the SUT's per-turn model invariants, the leak and reap checks; and
 //! no in-dialog request of a party may be refused in its peer's place
-//! ([`unrelayed`]).
+//! ([`unrelayed`]). `CALLFUZZ_SHAPE=failover` draws instead calls the B2BUA
+//! moves to a second destination ([`shape`]), judged by
+//! [`callfuzz::switched`] too.
 //!
 //! The fuzzer is random and runs only when asked: with `CALLFUZZ_CALLS`
 //! unset the test returns at once. `CALLFUZZ_SEED` is the run seed (default
@@ -19,10 +21,10 @@
 //! `CALLFUZZ_<WORD>` states the percent rate of each dimension of
 //! [`callfuzz::dims::TABLE`] (`CALLFUZZ_ORIGIN_BREAK`, `CALLFUZZ_STRAY_LATE`
 //! …), its table default unless [`LANE_RATES`] states this lane's: a late copy
-//! on 4 % of calls, a re-attempt on 5 %; `CALLFUZZ_LOG_DRAWS=1` prints each
-//! call's draw and the finals its re-attempt drew ([`reattempt`]). The audit
-//! waives the waivers each party's declared deviations need, on this call
-//! alone.
+//! on 4 % of calls, a re-attempt on 5 %, a lost message on 10 %;
+//! `CALLFUZZ_LOG_DRAWS=1` prints each call's draw and the finals its
+//! re-attempt drew ([`reattempt`]). The audit waives the waivers each party's
+//! declared deviations need, on this call alone.
 //!
 //! A call is its seed's alone ([`fuzz_one`]): on one build, under the same
 //! rates, a replay sends the same datagrams at the same instants, and so does
@@ -41,10 +43,11 @@
 //! the call on a lossy network ([`faults`]),
 //! [`EXCHANGE_FAULTS_MAX`](sip_message::exchange::EXCHANGE_FAULTS_MAX) faulted
 //! copies per exchange at most; a call replays with its faults, which its
-//! draw counts. A call one of whose requests a later one overtook
-//! after a loss, refused 500 for it, may fail on that request's transaction
-//! or its direct consequence on the request's leg; the other nets judge it
-//! still ([`overtaken`]).
+//! draw counts. The message a call loses by name (`CALLFUZZ_LOST_MESSAGE`,
+//! [`callfuzz::lost_message`]) is one of them. A call one of whose requests a
+//! later one overtook after a loss, refused 500 for it, may fail on that
+//! request's transaction or its direct consequence on the request's leg; the
+//! other nets judge it still ([`overtaken`]).
 //!
 //! `CALLFUZZ_ECHO` (percent of calls, default 5) makes one drawn party of the
 //! cell an echo peer at a drawn pace ([`Harness::echo_party`]), with or
@@ -53,18 +56,22 @@
 //! That alone judges a loop there: the limits on one interval's messages and
 //! events, which the peer's repeats count toward, are out of their reach
 //! ([`scene_on`]).
-//! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
-//! a seed a clean run failed replays with it.
+//! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it,
+//! and loses no message unless `CALLFUZZ_LOST_MESSAGE` is stated; a seed a
+//! clean run failed replays with it.
 
 mod echoed;
 mod faults;
 mod findings;
 mod identity;
+mod lost;
 mod output;
 mod overtaken;
 mod reattempt;
 mod replayed;
+mod shape;
 mod strays;
+mod switches;
 mod unrelayed;
 
 use std::cell::{Cell, RefCell};
@@ -75,35 +82,28 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use b2bua_harness::{model_gate, B2buaScene, B2BUA_PORT};
-use callfuzz::out::{seed_text, Call, Finding, Keep, Output, Run, Section};
-use callfuzz::{Dim, FuzzConfig, FuzzWrap, Policy, Rng};
-use callshapes::generator;
-use callshapes::shapes::default_binder;
+use callfuzz::out::{seed_text, Call, Datagram, Finding, Keep, Output, Run, Section};
+use callfuzz::switched::{self, SWITCHED};
+use callfuzz::{Dim, FuzzConfig, Rng};
 use futures::FutureExt;
-use scenario_harness::actor::{
-    run_built_actor_call, ActorScenario, Branch, ScenarioVerdict, UNSENT,
-};
+use layer_harness::Stamped;
+use scenario_harness::actor::{run_built_actor_call, ActorScenario, ScenarioVerdict, UNSENT};
 use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::panic_site;
-use scenario_harness::realcall::{CallCtx, CallEnv};
+use scenario_harness::realcall::CallCtx;
 use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
+use sip_net_testkit::SignalingNetworkEvent;
+use tokio::time::Instant;
 
 use faults::{fate_of, Faults, Tally};
 use findings::{CallFailure, CHECKS};
-
-/// The parties an echo draw picks among: the transferee only on a cell that
-/// transfers.
-const ECHO_PARTIES: [&str; 3] = ["alice", "bob", "charlie"];
+use shape::{Drawn, Family};
 
 /// The echo peer call `seed` of `cell` draws on its own stream, `pct` times
 /// in a hundred: one of the cell's parties and a pace.
-fn echo_of(seed: u64, pct: u64, cell: &generator::Cell) -> Option<(&'static str, Duration)> {
-    let parties = match cell.transfer {
-        generator::Transferred::None => &ECHO_PARTIES[..2],
-        _ => &ECHO_PARTIES[..],
-    };
+fn echo_of(seed: u64, pct: u64, cell: &Drawn) -> Option<(&'static str, Duration)> {
     let mut rng = Rng::new(seed).fork("echo");
-    rng.chance(pct).then(|| (*rng.pick(parties), *rng.pick(&ECHO_PACES)))
+    rng.chance(pct).then(|| (*rng.pick(cell.echo_parties()), *rng.pick(&ECHO_PACES)))
 }
 
 /// The fault rate `name`, percent: `default` when unset, 0 on a clean run,
@@ -125,12 +125,6 @@ fn knob(name: &str) -> Option<u64> {
     Some(parsed.unwrap_or_else(|_| panic!("{name}={v:?} is not a number")))
 }
 
-/// The cell call `seed` draws among the compatible ones.
-fn cell_of(seed: u64) -> generator::Cell {
-    let cells = generator::compatible_cells();
-    cells[Rng::new(seed).fork("cell").below(cells.len() as u64) as usize]
-}
-
 /// How far a call's judging went: its nets, the reap check, the RFC audit of
 /// the finished call. Each stage runs the checks of [`CHECKS`] before it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -145,8 +139,8 @@ impl Stage {
     /// The checks a call that reached this stage ran.
     fn judged(self) -> &'static [(Section, &'static str)] {
         match self {
-            Stage::Nets => &CHECKS[..5],
-            Stage::Reaped => &CHECKS[..6],
+            Stage::Nets => &CHECKS[..6],
+            Stage::Reaped => &CHECKS[..7],
             Stage::Audit => &CHECKS[..],
         }
     }
@@ -161,12 +155,24 @@ struct Reached {
     parties: RefCell<Vec<(SocketAddr, String)>>,
 }
 
-/// The lane's scene on `net`. With an echo party (`echoes`) both limits on what
+impl Reached {
+    /// The wire `events` as the run's output takes it, none before the scene
+    /// stood.
+    fn datagrams(&self, events: &[Stamped<SignalingNetworkEvent>]) -> Vec<Datagram> {
+        let Some(sut) = self.sut.get() else { return Vec::new() };
+        let parties = self.parties.borrow();
+        let parties: Vec<(SocketAddr, &str)> =
+            parties.iter().map(|(a, n)| (*a, n.as_str())).collect();
+        output::datagrams(&sip_net_testkit::to_sip_entries(events), sut, &parties)
+    }
+}
+
+/// The scene of `cell` on `net`. With an echo party (`echoes`) both limits on what
 /// the B2BUA's call takes in one interval are its lifetime cap, and
 /// [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP), the bound on the echoes of
 /// one message, judges a loop; without one it is the default.
-async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
-    super::call_shape_cells::refer_scene_tuned(net, move |config| {
+async fn scene_on(cell: &Drawn, net: Harness, echoes: bool) -> (B2buaScene, Agent) {
+    cell.scene(net, move |config| {
         if echoes {
             config.max_messages_per_call = config.max_messages_per_call_lifetime;
             config.max_events_per_call = config.max_messages_per_call_lifetime;
@@ -182,50 +188,27 @@ async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
 /// The call's goals and endings read the datagrams the fabric loses
 /// ([`Harness::note_losses`]). A scenario that failed on an overtaken
 /// request's 500 or its direct consequence on that request's leg
-/// ([`overtaken::excuses`]) fails no further than the nets after it say. A
-/// plan whose parties may refuse a renegotiation says so
-/// ([`callshapes::ShapePlan::refusable`]). A call its nets pass is reaped,
+/// ([`overtaken::excuses`]) fails no further than the nets after it say, and
+/// what its plan waives past that point may match nothing. A call the B2BUA
+/// moved to a second destination is judged by [`switched`] too. A call its nets pass is reaped,
 /// then its RFC audit gates, as `B2buaScene::finish` runs them, each stage
 /// noted in `reached`.
-async fn run_call(
-    config: FuzzConfig,
-    token: &str,
-    cell: generator::Cell,
-    net: Harness,
-    reached: &Reached,
-) {
-    let plan = generator::probed_plan(&cell, default_binder());
-    let refuse = plan.refusable();
-    let wrap = FuzzWrap {
-        id: "fz_cell",
-        inner: Arc::new(plan),
-        policy: Policy {
-            cancel_endings: Some(Branch::CANCEL_RACES),
-            callee_reliable: true,
-            callee_roles: &["bob"],
-        },
-        config: FuzzConfig { refuse, ..config },
-    };
+async fn run_call(config: FuzzConfig, token: &str, cell: Drawn, net: Harness, reached: &Reached) {
+    let wrap = cell.wrap(config.seed_of(token), config);
     let since = model_gate::Mark::now();
-    let (scene, charlie) = scene_on(net, config.echoes).await;
+    let (scene, third) = scene_on(&cell, net, config.echoes).await;
     scene.h.quiet_failure_dump();
     assert_eq!(scene.b2bua.addr.port(), B2BUA_PORT, "the fault model reads this port as the SUT");
     reached.sut.set(Some(scene.b2bua.addr));
     *reached.parties.borrow_mut() =
-        [&scene.alice, &scene.bob, &charlie].map(|p| (p.addr(), p.name().to_string())).into();
-    let env = CallEnv::for_functional(
-        &scene.alice,
-        &scene.bob,
-        Some(&charlie),
-        scene.b2bua.addr,
-        "X-Loadgen-Id",
-        token,
-    );
+        [&scene.alice, &scene.bob, &third].map(|p| (p.addr(), p.name().to_string())).into();
+    let env = cell.env(&scene, &third, token);
+    let mut waivers = Vec::new();
     let verdict = match wrap.build(&env) {
         Ok(call) => {
-            call.waivers().into_iter().for_each(|w| scene.h.waive(w));
+            waivers = call.waivers();
             let ctx = CallCtx::new();
-            scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
+            scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &third]);
             let verdict = run_built_actor_call(call, &env, &ctx).await;
             for unsent in ctx.notes().iter().filter(|n| n.starts_with(UNSENT)) {
                 eprintln!("[callfuzz {token}] {unsent}");
@@ -239,9 +222,13 @@ async fn run_call(
         broken.iter().map(|b| findings::model(b.lines().next().unwrap_or_default())).collect();
     let events = scene.h.recording().channel().snapshot();
     let overtaken = overtaken::overtaken_requests(&events);
+    let cut_short = matches!(verdict, ScenarioVerdict::Failure { .. });
+    for waiver in waivers {
+        scene.h.waive(if cut_short { waiver.conditional() } else { waiver });
+    }
     if let ScenarioVerdict::Failure { at, cause } = verdict {
         let party = |role: &str| {
-            [&scene.alice, &scene.bob, &charlie]
+            [&scene.alice, &scene.bob, &third]
                 .into_iter()
                 .find(|p| p.name() == role)
                 .map(|p| p.addr())
@@ -257,10 +244,14 @@ async fn run_call(
             );
         }
     }
-    let (callee, transferee) = (scene.bob.addr(), charlie.addr());
-    if let Err(mismatch) = identity::kept(&events, scene.b2bua.addr, callee, transferee) {
-        failed.push(findings::identity(mismatch));
-    }
+    let callee = scene.bob.addr();
+    let kept = match cell {
+        Drawn::Cell(_) => identity::kept(&events, scene.b2bua.addr, &[callee], Some(third.addr())),
+        Drawn::Failover(..) => {
+            identity::kept(&events, scene.b2bua.addr, &[callee, third.addr()], None)
+        }
+    };
+    failed.extend(kept.err().map(findings::identity));
     let drawn =
         callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner).get(token).cloned();
     let refused = unrelayed::refused(
@@ -286,11 +277,16 @@ async fn run_call(
             failed.push(findings::echo(&party, message));
         }
     }
+    failed.extend(switched::breaches(&reached.datagrams(&events)));
     if !failed.is_empty() {
         std::panic::panic_any(CallFailure(failed));
     }
     reached.stage.set(Stage::Reaped);
+    let given_up = Instant::now() + cell.gives_up_after();
     scene.h.serve_parties_until(|| scene.b2bua.is_reaped()).await;
+    while !scene.b2bua.is_reaped() && Instant::now() < given_up {
+        scene.h.serve_parties_until(|| scene.b2bua.is_reaped()).await;
+    }
     scene.b2bua.assert_fully_reaped();
     reached.stage.set(Stage::Audit);
     let report = scene.h.finish().await;
@@ -321,11 +317,13 @@ fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>, b2bua: SocketAddr) -> S
 }
 
 /// One fuzzed call as the run's output takes it: the stage its judging
-/// reached, its findings (each naming the call) and its datagrams.
+/// reached, its findings (each naming the call), its datagrams and what it
+/// was drawn as.
 struct Judged {
     stage: Stage,
     findings: Vec<Finding>,
     call: Call,
+    draw: String,
 }
 
 /// The findings of a call whose run panicked with `payload` at `stage`: its
@@ -361,20 +359,21 @@ fn runtime_of(seed: u64) -> tokio::runtime::Runtime {
 
 /// Run the call of `seed` on a runtime of its own ([`runtime_of`]), driven on
 /// the calling thread, and judge it.
-fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
-    runtime_of(seed).block_on(Box::pin(fuzzed(config, faults, echo, seed)))
+fn fuzz_one(family: Family, config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
+    let config = family.config(config);
+    runtime_of(seed).block_on(Box::pin(fuzzed(family.draw(seed), config, faults, echo, seed)))
 }
 
-/// Run the call of `seed` and judge it. Its token names the seed, never its
-/// place in a run.
-async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
+/// Run the call of `seed`, which drew `cell`, and judge it. Its token names
+/// the seed, never its place in a run.
+async fn fuzzed(cell: Drawn, config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
     let token = format!("fz-{seed:016x}");
-    let cell = cell_of(seed);
     let label = cell.to_string();
     let name = format!("callfuzz {token}");
     let tally = Arc::new(Tally::default());
-    let net = if faults.any() {
-        let fate = fate_of(faults, seed, tally.clone());
+    let lost = callfuzz::lost_message(seed, &config);
+    let net = if faults.any() || lost.is_some() {
+        let fate = fate_of(faults, lost, seed, tally.clone());
         Harness::with_transit_delay_and_send_fate(name, SIMULATED_TRANSIT_DELAY_MS, fate)
     } else {
         Harness::new(name)
@@ -414,20 +413,15 @@ async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Jud
             ..f
         })
         .collect();
-    let entries = sip_net_testkit::to_sip_entries(&recording.channel().snapshot());
-    let parties = reached.parties.borrow();
-    let parties: Vec<(SocketAddr, &str)> = parties.iter().map(|(a, n)| (*a, n.as_str())).collect();
-    let datagrams = match reached.sut.get() {
-        Some(sut) => output::datagrams(&entries, sut, &parties),
-        None => Vec::new(),
-    };
+    let datagrams = reached.datagrams(&recording.channel().snapshot());
     let call = Call { seed: Some(seed), call_id, datagrams };
-    Judged { stage, findings, call }
+    Judged { stage, findings, call, draw }
 }
 
 /// The rates this lane draws apart from the table's defaults: a late copy and
-/// a re-attempt, which the B2BUA's own receive path meets unabsorbed.
-const LANE_RATES: [(Dim, u64); 2] = [(Dim::Copy, 4), (Dim::Reattempt, 5)];
+/// a re-attempt, which the B2BUA's own receive path meets unabsorbed, and the
+/// one lost message.
+const LANE_RATES: [(Dim, u64); 3] = [(Dim::Copy, 4), (Dim::Reattempt, 5), (Dim::LostMessage, 10)];
 
 /// How long the B2BUA remembers an ended call's identity: its resurrection
 /// tombstone.
@@ -450,6 +444,7 @@ fn lane_config(run_seed: u64) -> FuzzConfig {
 #[test]
 fn fuzzed_calls_through_the_b2bua() {
     let Some(calls) = knob("CALLFUZZ_CALLS") else { return };
+    let family = Family::asked();
     let mut config = FuzzConfig {
         call_seed: knob("CALLFUZZ_CALL_SEED"),
         all_chars: knob("CALLFUZZ_ALL_CHARS") == Some(1),
@@ -461,9 +456,12 @@ fn fuzzed_calls_through_the_b2bua() {
             config.rates.set(row.dim, pct);
         }
     }
+    let clean = knob("CALLFUZZ_CLEAN") == Some(1);
+    if clean && knob(&Dim::LostMessage.knob("CALLFUZZ_", "")).is_none() {
+        config.rates.set(Dim::LostMessage, 0);
+    }
     let calls = if config.call_seed.is_some() { 1 } else { calls };
     let from = knob("CALLFUZZ_FROM").unwrap_or(0);
-    let clean = knob("CALLFUZZ_CLEAN") == Some(1);
     let faults =
         Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
     let echo = fault("CALLFUZZ_ECHO", 5, clean);
@@ -492,10 +490,15 @@ fn fuzzed_calls_through_the_b2bua() {
     }
     let wall = std::time::Instant::now();
     for i in from..from + calls {
-        let judged = fuzz_one(config, faults, echo, config.seed_of(&format!("fz-{i}")));
+        let judged = fuzz_one(family, config, faults, echo, config.seed_of(&format!("fz-{i}")));
+        let moved = switched::moved(&judged.call.datagrams);
         for (section, check) in judged.stage.judged() {
+            if *check == SWITCHED && !moved {
+                continue;
+            }
             out.judged(*section, check, 1);
         }
+        out.drawn(judged.call.seed.unwrap_or_default(), &judged.draw);
         for f in judged.findings {
             out.finding(f).expect("every finding is of a check of CHECKS");
         }

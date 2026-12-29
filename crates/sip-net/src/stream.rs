@@ -24,6 +24,7 @@ mod idle;
 mod inbound;
 mod keeping;
 mod limits;
+pub mod open_files;
 mod outbox;
 mod rate;
 mod secure;
@@ -31,18 +32,19 @@ mod securings;
 mod table;
 mod tcp;
 
-pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams};
+pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams, CountedStream};
 pub use counters::{CloseReason, StreamCounters};
 pub use dials::DialLimits;
+pub(crate) use door::Site;
 pub use door::{site_of, DoorLimits, TurnedAway};
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};
 pub use rate::Rate;
 pub(crate) use rate::Rates;
-pub(crate) use secure::PeerKey;
 pub use secure::{
     BadPeerName, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,
     TlsVersion, Unfit,
 };
+pub(crate) use secure::{PeerKey, PeerKeys};
 pub use tcp::TcpStreams;

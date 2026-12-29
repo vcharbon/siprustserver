@@ -344,7 +344,7 @@ async fn an_undecided_call_whose_seeding_failed_is_not_settled() {
 async fn an_aborted_core_takes_nothing_more_over() {
     const UNDECIDED: usize = 300;
     let net = SimulatedSignalingNetwork::new(1);
-    let mut n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
     let _caller = net.bind_udp(BindUdpOpts::new(src(), 4096)).await.unwrap();
     for i in 0..UNDECIDED {
         put(&n.store, &born(&format!("aborted-{i}"))).await;

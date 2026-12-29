@@ -53,6 +53,7 @@ test-slow *filter:
     cargo nextest run --workspace --release -P slow --run-ignored only --no-tests=warn -E {{ quote("(not " + property_lane + ")" + if filter == "" { "" } else { " & (" + filter + ")" }) }}
     @{{ just_executable() }} --justfile {{ quote(justfile()) }} property-lanes {{ quote(filter) }}
     @{{ just_executable() }} --justfile {{ quote(justfile()) }} test-connections {{ quote(filter) }}
+    @{{ just_executable() }} --justfile {{ quote(justfile()) }} test-restarts {{ quote(filter) }}
 
 # The default lane of every crate that runs scenarios, its SIP carried over
 # connections instead of UDP, then over TLS. A run that needs datagrams keeps UDP by itself
@@ -61,6 +62,13 @@ test-slow *filter:
 test-connections *filter:
     scripts/test-connections.sh {{ quote(filter) }}
     SCENARIO_TRANSPORT=tls scripts/test-connections.sh {{ quote(filter) }}
+
+# The default lane of every crate that runs the B2BUA of `b2bua-harness`, its
+# worker backed up and restarted in place at each quiet instant of each call
+# (docs/testing/lanes-and-build.md). Part of `test-slow`, under the same
+# optional filterset.
+test-restarts *filter:
+    scripts/test-restarts.sh . "rdeps(=b2bua-harness)" {{ quote(filter) }}
 
 # The property lanes alone, in the test profile `test` builds, under the same
 # optional filterset: `just property-lanes 'package(=sip-message)'`. A

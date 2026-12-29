@@ -163,17 +163,19 @@ pub struct Dialog {
     pub refused_invite: Option<RefusedInvite>,
     /// An answer kept for a 2xx that carries none. Under the `fake-prack`
     /// strategy, what the 2xx gives the caller: the reliable 18x's answer, or
-    /// her offer answered from the latest early UPDATE offer. For an INVITE of
-    /// this stack's own account, the answer the peer gave its offer in a
-    /// reliable provisional (RFC 3262 §5), read back for that INVITE alone
+    /// her offer answered from the latest early UPDATE offer. Otherwise the
+    /// answer the peer gave an INVITE's offer in a reliable provisional (RFC
+    /// 3262 §5) shown to no one reliably, read back for that INVITE alone
     /// ([`reliable_answer`](crate::helpers::reliable::reliable_answer)).
     #[serde(with = "serde_bytes")]
     pub cached_sdp: Option<Vec<u8>>,
-    /// The session this early dialog carries where the stack has described
-    /// something inside it before its leg is confirmed: each early dialog of a
-    /// fork is its own offer/answer exchange (RFC 3261 §12.1.2, RFC 3264 §4),
-    /// and the one that confirms hands this state to its leg. `None` while the
-    /// dialog carries what the leg's opening INVITE stated. The leg's facts
+    /// The session this dialog carries apart from its leg's
+    /// ([`Leg::sdp_session`](super::leg::Leg::sdp_session)): each dialog of a
+    /// fork is its own offer/answer exchange (RFC 3261 §12.1.2, RFC 3264 §4).
+    /// `None`: the leg's state is this dialog's, the opening INVITE's while no
+    /// dialog confirmed, and the confirmed dialog's once it handed its own over.
+    /// Where that INVITE stated a session, each other dialog then takes a copy
+    /// of the opening state it carried. The leg's facts
     /// ([`LegSdpFacts`](super::sdp_session::LegSdpFacts)) stay the leg's.
     pub sdp_session: Option<DialogSdpSession>,
     /// The offer the dialog's responder made that this side still owes an

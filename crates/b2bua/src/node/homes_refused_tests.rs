@@ -1,6 +1,6 @@
 //! A worker of several homes is refused before anything is spawned: with
-//! replication wired, since a seed names no home (ADR-0080), with an endpoint
-//! bound elsewhere than its home, and on one endpoint.
+//! replication wired on a node alone, whose addresses no other worker has, with an
+//! endpoint bound elsewhere than its home, and on one endpoint.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -31,6 +31,7 @@ fn config() -> B2buaConfig {
         ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
         contact_host: None,
+        contact_port: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),
@@ -79,7 +80,7 @@ async fn replication(clock: &Clock) -> ReplicationSetup {
     }
 }
 
-/// Two homes with replication wired: refused, naming the two homes.
+/// Two homes of a node alone with replication wired: refused, naming the two homes.
 #[tokio::test(start_paused = true)]
 async fn several_homes_on_a_replicated_worker_are_refused() {
     let clock = Clock::test_at(0);
@@ -196,5 +197,20 @@ async fn an_endpoint_that_does_not_carry_its_homes_transport_is_refused() {
         let spawned = B2buaCore::spawn_homed(endpoints(&at).await, deps, Vec::new(), None);
         let refused = HomesRefused::Transport { place, stated: Transport::Tcp };
         assert_eq!(spawned.err(), Some(refused));
+    }
+}
+
+/// Behind the front proxy a home whose peers use TLS is served on the link, over TCP:
+/// one given an endpoint of its own over UDP is refused as any other.
+#[test]
+fn a_home_behind_the_front_proxy_is_served_on_an_endpoint_over_tcp() {
+    let mut config = config();
+    config.front = crate::config::Front::single_face("192.0.2.1", 5060);
+    config.homes[1].transport = Transport::Tls;
+    let carried = |by| super::check_carriers(&config, [Transport::Udp, by].into_iter());
+    assert_eq!(carried(Transport::Tcp), Ok(()));
+    for other in [Transport::Udp, Transport::Tls] {
+        let refused = HomesRefused::Transport { place: 1, stated: Transport::Tcp };
+        assert_eq!(carried(other), Err(refused));
     }
 }

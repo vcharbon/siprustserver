@@ -4,7 +4,9 @@
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
 use sip_message::multipart::MultipartError;
-use sip_message::{generators, DescriptionAt, SipHeader, SipRequest, SipResponse, SipStr};
+use sip_message::{
+    generators, DescriptionAt, MultipartPart, SipHeader, SipRequest, SipResponse, SipStr,
+};
 
 use b2bua_sdk::model::Body;
 
@@ -120,6 +122,33 @@ pub fn describe_body(headers: &mut Vec<SipHeader>, sent: &[u8], descriptors: &[S
     );
 }
 
+/// `resp`'s body with the session description `sdp` beside it, `resp` carrying
+/// none: the bytes, their media type, and the lines the relayed message states
+/// to describe them. `sdp` alone where `resp` has no body, else the two framed
+/// ([`sip_message::attach_parts`], RFC 5621 §3.1), `resp`'s own part described
+/// as its message described it. `None` where that part cannot be framed whole.
+pub fn with_description(
+    resp: &SipResponse,
+    sdp: &[u8],
+) -> Option<(Vec<u8>, Option<MediaType>, Vec<SipHeader>)> {
+    let own = resp.raw(HeaderName::ContentType).next().filter(|_| !resp.body().is_empty());
+    let part = own.map(|content_type| MultipartPart {
+        content_type: content_type.to_string(),
+        headers: generators::body_descriptors(resp.headers())
+            .into_iter()
+            .map(|line| (line.name.to_string(), line.value.to_string()))
+            .collect(),
+        payload: resp.body().to_vec(),
+    });
+    let typed = self::sdp().token().to_string();
+    let attached = sip_message::attach_parts(Some(&typed), &[], sdp, part.as_slice());
+    if !attached.refused.is_empty() {
+        return None;
+    }
+    let content_type = attached.content_type.as_deref().and_then(media_type);
+    Some((attached.body, content_type, entity_lines(attached.headers)))
+}
+
 /// `resp`'s body with its session description left out
 /// ([`sip_message::detach_description`]): the bytes, their media type, and the
 /// lines the relayed message states to describe them. A part line that is no
@@ -170,12 +199,15 @@ fn detached(
     let described: Vec<(String, String)> =
         descriptors.iter().map(|h| (h.name.to_string(), h.value.to_string())).collect();
     let rest = sip_message::detach_description(content_type, &described, body);
-    let lines = rest
-        .headers
-        .into_iter()
-        .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
-        .collect();
-    (rest.body, rest.content_type.as_deref().and_then(media_type), lines)
+    (rest.body, rest.content_type.as_deref().and_then(media_type), entity_lines(rest.headers))
+}
+
+/// The entity headers `stated`, `(name, value)` in emission order, as the
+/// lines of a message.
+fn entity_lines(stated: Vec<(String, String)>) -> Vec<SipHeader> {
+    let line =
+        |(name, value): (String, String)| SipHeader { name: name.into(), value: value.into() };
+    stated.into_iter().map(line).collect()
 }
 
 /// Whether the INVITE minted from `a_invite` under `body_override` makes an

@@ -5,11 +5,12 @@
 //! CANCEL it fires and the 487 that CANCEL draws complete inside the live
 //! transaction (RFC 3261 §9.1).
 //!
-//! A call restored on another node may lack the turn that took a leg's first
-//! 18x: an unanswered leg with no 18x on record runs its ring deadline from
-//! its INVITE ([`arm_unrung_after_restore`]) until an 18x it takes re-arms the
-//! deadline from that 18x. The leg's ring state stays as the record states
-//! it: a service reads such a leg as not having rung.
+//! A call restored on a node may lack the turn that took a leg's first 18x.
+//! The restore sends that leg's INVITE again, and the callee repeats his
+//! latest provisional (RFC 3261 §17.2.1): his 18x arms the deadline as it would
+//! have, and a leg that draws none, a later 1xx repeated in its place included,
+//! is the setup deadline's and the INVITE bound's to end. Where the INVITE is not sent again the deadline runs from it
+//! ([`arm_unrung_after_restore`]).
 
 use call::{Call, Leg, LegState, TimerKey, TimerType};
 
@@ -22,8 +23,7 @@ use crate::timer_arm::arm;
 /// `now_ms`, held under the transaction bound. Nothing for a leg that rang
 /// before, one no attempt dialled, one already answered or being cancelled,
 /// an 18x to any other INVITE, or an attempt whose ring deadline is off. A leg
-/// whose deadline runs from its INVITE since a restore takes its real 18x
-/// here.
+/// whose deadline runs from its INVITE since a restore is armed again here.
 pub fn arm_at_first_18x(
     config: &B2buaConfig,
     call: &mut Call,
@@ -54,19 +54,23 @@ pub fn arm_at_first_18x(
     arm(call, fx, TimerKey::leg(TimerType::NoAnswer, leg_id), held);
 }
 
-/// Run the ring deadline of every unrung leg of a restored call from its
-/// INVITE; the call's instants are already in this node's clock frame. A leg
-/// whose INVITE is still unanswered and uncancelled, with no 18x on record and
-/// no ring deadline armed, under an attempt whose ring deadline is on, is
-/// armed from its INVITE, held under the transaction bound: the turn that took
-/// its first 18x may not have reached this node. Its ring state stays
-/// [`call::Ring::Silent`]; its ledger entry rides `call.timers`, which the
-/// caller restores.
-pub fn arm_unrung_after_restore(config: &B2buaConfig, call: &mut Call) {
+/// Run from its INVITE the ring deadline of each unrung leg of a restored call
+/// whose INVITE the restore does not send again (`not_sent_again`): an 18x that
+/// died with the node that took it never comes again. The call's instants are
+/// already in this node's clock frame. Armed, held under the transaction
+/// bound, is a leg whose INVITE is unanswered and uncancelled, with no 18x on
+/// record and no ring deadline, under an attempt whose ring deadline is on. Its
+/// ring state stays [`call::Ring::Silent`], so a service reads it as not having
+/// rung; the ledger entry rides `call.timers`, which the caller restores.
+pub fn arm_unrung_after_restore(
+    config: &B2buaConfig,
+    call: &mut Call,
+    not_sent_again: impl Fn(&Leg) -> bool,
+) {
     let unrung: Vec<(String, i64)> = call
         .b_legs
         .iter()
-        .filter(|leg| !leg.ring.rang() && rings_unanswered(leg))
+        .filter(|leg| !leg.ring.rang() && rings_unanswered(leg) && not_sent_again(leg))
         .filter_map(|leg| {
             let invite = leg.outbound_invite()?;
             if invite.final_received.is_some() || invite.cancel_sent {

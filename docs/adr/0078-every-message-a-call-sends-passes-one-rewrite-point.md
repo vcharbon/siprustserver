@@ -53,8 +53,8 @@ a tripped turn's `500`, the answer owed to a request its queue discarded, and th
 `500` to an INVITE on its identity, the call resident. An answer with no record to read is not
 handed (the appendix lists both). Nor is a retained
 datagram's repeat (its bytes left once already), a message to no leg, to a leg the record does
-not hold or to a media leg, a `100 Trying`, or what the transaction layer builds on its own (a
-CANCEL's `200`, the `487` ending a cancelled INVITE, the ACK of a non-2xx final).
+not hold or to a media leg, a `100 Trying`, the ACK of a non-2xx final, whoever builds it, or
+what the transaction layer answers on its own (a CANCEL's `200`, the `487` ending its INVITE).
 
 ### 3. All or nothing, the stack the one judge
 

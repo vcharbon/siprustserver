@@ -383,8 +383,9 @@ cargo build --release -p loadgen -p callfuzz
 # 2. The verdict: ./run/{TRIAGE.md,verdict.json,findings.jsonl,messages.jsonl}.
 ./target/release/callfuzz-out judge ./run
 
-# 3. TRIAGE.md first: a row per failure mode, one call's ladder for each. Then
-#    any other failing call, by the call_id (or the seed) of its finding.
+# 3. TRIAGE.md first: a row per failure mode, each failed call counted under the first
+#    finding it shows, one call's ladder for each. Then any other failing call, by the
+#    call_id (or the seed) of its finding.
 jq -r '[.call_id, .clause, .rule] | @tsv' ./run/findings.jsonl
 ./target/release/callfuzz-out ladder ./run <call>
 ./target/release/callfuzz-out pcap ./run <call> call.pcapng
@@ -399,7 +400,8 @@ line's marks.
 `callfuzz-loadgen` (crate `callfuzz-load`) is such a program, for any element
 that routes a call to the generator's callee: this command with the shape
 `fz_cell`, the nth call of which depends on `--fuzz-seed` and n alone, and each
-shipped shape as `fz_<id>`; `CALLFUZZ_DRAWS=<file>` names where its draws go.
+shipped shape as `fz_<id>`; `CALLFUZZ_DRAWS=<file>` names where its draws go
+([docs/testing/callfuzz.md](../../docs/testing/callfuzz.md)).
 
 ---
 

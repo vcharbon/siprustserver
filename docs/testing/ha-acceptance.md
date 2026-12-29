@@ -47,7 +47,7 @@ Read a failure in this order:
    of an incident that loses no worker (a replication cut, proxies that
    disagree), is compared with the same shape run with no incident
    (`sweep::uncut`): each party's transcript and the CDR disposition, with
-   R1's nine exceptions folded, each bounded, and only after a lost primary
+   R1's exceptions folded, each bounded, and only after a lost primary
    for those that need one. The B2BUA's keepalive shift (exception 6) is read
    alike by the uncut comparison and the transparency oracle
    (`failover_harness::keepalive_shift`). A call whose caller heard no 100

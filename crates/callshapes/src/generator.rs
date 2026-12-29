@@ -21,6 +21,7 @@ use crate::plan::{
 use crate::timers::{PAST_KEEPALIVE, PAST_TIMER_F};
 
 mod sample;
+pub(crate) use sample::quadruples;
 pub use sample::sample;
 
 /// The refer key the reference decision engine authorizes a transfer under.

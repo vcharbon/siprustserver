@@ -20,6 +20,10 @@
 //!   time of an unannounced kill, seen from either side: the callee is
 //!   answered and released, the caller answered and hanging up at once or
 //!   keeping its 487, the call's one CDR saying so (`cancel_race`);
+//! - the ACK the survivor's copy holds, sent once more as it takes the call.
+//!   A primary that stops on purpose adds this alone, and the one request it
+//!   had just sent, once more: a limitation (ADR-0089 §4) that goes from here with
+//!   its cause;
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!
@@ -52,10 +56,14 @@ use crate::keepalive_shift::Shift;
 /// Guaranteed: the backup serves after a killed primary, and a rebooted one
 /// takes the call back; a killed backup changes none, nor do proxies that
 /// disagree on a live primary, whose backup relays to it what it is routed.
+/// A primary that stops on purpose changes it with no message on its way, so
+/// it counts for none.
 pub fn serving_changes(incident: Incident) -> usize {
     match incident {
-        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => 1,
-        Incident::PrimaryRebooted => 2,
+        Incident::PrimaryKilled
+        | Incident::PrimaryKilledUnannounced
+        | Incident::PrimaryVanished => 1,
+        Incident::PrimaryRebooted | Incident::PrimaryRestarted => 2,
         _ => 0,
     }
 }
@@ -64,8 +72,12 @@ pub fn serving_changes(incident: Incident) -> usize {
 /// as the keepalive reads it.
 pub fn keepalive_shift(incident: Incident) -> Shift {
     match incident {
-        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => Shift::TakenOver,
-        Incident::PrimaryRebooted => Shift::Reclaimed,
+        Incident::PrimaryKilled
+        | Incident::PrimaryKilledUnannounced
+        | Incident::PrimaryVanished
+        | Incident::PrimaryStopped
+        | Incident::PrimaryStoppedAtOnce => Shift::TakenOver,
+        Incident::PrimaryRebooted | Incident::PrimaryRestarted => Shift::Reclaimed,
         _ => Shift::Unmoved,
     }
 }
@@ -83,7 +95,7 @@ pub fn differences(
     let expected = transcripts(uncut);
     let allowed = Allowed::by(incident, end_lost);
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
-    if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
+    if found.is_empty() || !incident.is_unannounced() {
         return found;
     }
     let crossed = cancel_race::crossed(&expected, &uncut.cdrs);

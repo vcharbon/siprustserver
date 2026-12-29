@@ -158,7 +158,8 @@ It cannot name a response to an ACK or to a CANCEL: the transaction layer answer
 The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
 order of the list. The call engine never changes a header that it, the transaction or a
 negotiation owns. `100 Trying` and the messages that the transaction layer builds take no
-statement. A media leg takes none.
+statement. There is one exception: after the loss of a worker, the BYE that ends the dialog of
+a cancelled leg's late answer, when no rewrite point is set. A media leg takes none.
 
 **The limit on kinds.** A list by kind holds 16 entries at most, in each set. When the call
 engine takes the features of a decision into the call, it keeps the first 16 entries of each
@@ -345,15 +346,18 @@ name to many boxes (`peer`) makes them one peer: raise `limits.door.max_per_peer
 connect from an address you did not state, set `known_addresses` to a `RecentPeers`, or to a memory of your own. Group the peers of an authority
 that can name many: each name it proves takes one of these places for the life of the worker.
 
-`limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer
-the same rates, of new calls and of messages; write a `MessageLimit` of your own to give each
-customer its own. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
+`limited_by` holds each peer to a number of messages, over TCP and TLS. A peer over TLS is its
+name. A peer over TCP is its IP address (IPv6: its /64), so boxes behind one NAT share the rates.
+`PeerRates` gives every peer the same rates, of new calls and of messages; write a `MessageLimit`
+of your own to give each customer its own. The default `PeerRates` allows 100 new calls and 1,000
+messages a second, and twice as many at once. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
 a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
 rate of `limits.refused`, so to refuse it costs little.
 
-Set a limit when you do not trust each peer to send a sensible rate. With none, one peer can use
-all the new calls that the worker accepts in a second, and on a worker of 2 threads it can use
-enough CPU for the worker to refuse the calls of all. Two things stay with a limit. A peer can mark
+Set a limit when you do not trust each peer to send a sensible rate. A worker that holds the
+connections itself has none by default: one peer can then use all the new calls that the worker
+accepts in a second, and on a worker of 2 threads it can use enough CPU for the worker to refuse the
+calls of all. Two things stay with a limit. A peer can mark
 its calls as emergency calls: only a limit that closes the connection holds those. And boxes that
 share one name share its rates, its places and its connections: one that sends too much has the
 calls of the others refused, and a limit that closes can close theirs.
@@ -363,7 +367,8 @@ the address that each home shows: it cannot bind a private address and show a pu
 worker checks all the homes before it binds a socket, and refuses to start, with a line that
 gives the cause, when:
 
-- a home is set and the worker is behind the front proxy;
+- a further home is set and the worker is behind the front proxy, or an outside home is set and it
+  is not;
 - two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
 - a bound in `limits` is 0;
 - the homes on TCP and TLS may hold more connections than the process may open files;
@@ -380,6 +385,17 @@ sum of each counter over its homes. They add no label. The brake of each socket 
 on the depth of its own queue. A backlog whose wait trips the event-queue gate sheds new calls on
 every home. The shared refusal memo answers only the copies of an INVITE that was already
 refused.
+
+Behind a front proxy that holds TCP and TLS connections, set `first_home` and `outside_homes`, not
+`further_homes`: one `OutsideHome` for each TCP or TLS address of the proxy, with a name, that
+address and its transport. If the proxy advertises a host name there, set it as `contact_host`.
+Then call `bind_with` with `Connections::default().linked(Links::from(may_be_proxy))`. The worker
+listens on TCP at `B2BUA_ADVERTISE` for the links of the proxies. `may_be_proxy` tells which
+addresses are proxies: the worker believes what a link says about a peer, so accept the node
+addresses of the proxies and no others, and write the same rule in your network policy. Certificates
+and message limits are set on the proxy, not here. The worker refuses to start when it has
+outside homes and no links, links and no outside homes, or two outside homes at one address. See
+[proxy-integration.md](proxy-integration.md#peers-on-tcp-and-tls).
 
 To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
 `spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With

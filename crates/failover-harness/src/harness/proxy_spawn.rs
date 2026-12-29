@@ -25,6 +25,18 @@ impl FailoverHarness {
         self.spawn_proxy_inner(addr, workers, None).await
     }
 
+    /// [`spawn_proxy`](Self::spawn_proxy), the proxy holding connections at the outside
+    /// addresses of this harness too.
+    pub async fn spawn_proxy_with_connections(
+        &mut self,
+        addr: &str,
+        workers: &[(&str, SocketAddr)],
+    ) -> ProxySut {
+        let mut proxy = self.spawn_proxy(addr, workers).await;
+        self.hold_connections(&mut proxy).await;
+        proxy
+    }
+
     pub(super) async fn spawn_proxy_inner(
         &self,
         addr: &str,
@@ -57,7 +69,7 @@ impl FailoverHarness {
         // The registry is the `proxy` observer's source — the ledger samples it
         // for presence ⊕ health after every advance chunk.
         self.views.attach_proxy(registry.clone());
-        self.views.watch_proxy([sock.to_string()], registry.clone());
+        self.views.watch_proxy([sock.to_string()], registry.clone(), None);
         ProxySut {
             addr: sock,
             ext_addr: None,
@@ -68,6 +80,7 @@ impl FailoverHarness {
             probe_task,
             notices,
             node,
+            connections: None,
         }
     }
 
@@ -102,7 +115,12 @@ impl FailoverHarness {
         self.relay_lanes.push(int_sock.to_string());
         self.relay_lanes.push(ext_sock.to_string());
 
-        let external = b2bua_harness::ExternalProxyFace { endpoint: ext_ep, addr: ext_sock };
+        let external = b2bua_harness::ExternalProxyFace {
+            endpoint: ext_ep,
+            addr: ext_sock,
+            also_at: Vec::new(),
+            is_linked: None,
+        };
         let node = NodeScope::named(name);
         let parts = node.enter(|| {
             b2bua_harness::spawn_proxy_reading(
@@ -118,7 +136,7 @@ impl FailoverHarness {
         let b2bua_harness::ProxyCoreParts { addr: sock, registry, metrics, observer: _, task } =
             parts;
         let notices = self.spawn_dead_notifier(&node, sock, &registry).await;
-        self.views.watch_proxy([sock.to_string(), ext_sock.to_string()], registry.clone());
+        self.views.watch_proxy([sock.to_string(), ext_sock.to_string()], registry.clone(), None);
         ProxySut {
             addr: sock,
             ext_addr: Some(ext_sock),
@@ -129,6 +147,7 @@ impl FailoverHarness {
             probe_task: None,
             notices,
             node,
+            connections: None,
         }
     }
 }

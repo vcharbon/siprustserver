@@ -57,6 +57,7 @@ pub mod health;
 pub mod intake_shed;
 pub mod liveness;
 pub mod load_observer;
+pub mod message_limit;
 pub mod observability;
 pub mod parse_refusals;
 mod poison;
@@ -75,7 +76,7 @@ pub mod worker_signs;
 pub use addr::ProxyAddr;
 pub use core::{ExternalFaceParts, ProxyCore, ProxyCoreBuilder};
 pub use observability::ProxyMetrics;
-pub use strategies::{ForwardAllStrategy, LoadBalancerStrategy};
+pub use strategies::{ForwardAllStrategy, IsLinked, LoadBalancerStrategy};
 pub use strategy::{
     DecodeResult, RankPlacement, RouteParams, RoutingStrategy, SelectError, SelectOpts,
 };

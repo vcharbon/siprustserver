@@ -486,3 +486,39 @@ fn a_route_with_an_unreadable_port_is_not_built() {
     let route = route_from_obj(&portless).expect("a portless destination routes");
     assert_eq!(route.destination.port(), 5060, "absent port ⇒ RFC default");
 }
+
+/// The user dialled is asked of the first destination, then of the second one
+/// where the first times out or refuses with a status failed over on; any
+/// other refusal is relayed, as is what becomes of the second.
+#[tokio::test]
+async fn a_call_goes_to_the_second_destination_once_the_first_fails() {
+    let second = SecondDestination {
+        host: "192.0.2.2".into(),
+        port: 5090,
+        failover_on: vec![503],
+        no_answer_ms: Some(20_000),
+        second_no_answer_ms: None,
+        features: None,
+    };
+    let eng = ScriptedDecisionEngine::route_all_with_second("127.0.0.1", 5070, second, None);
+    let NewCallResponse::Route(first) = eng.new_call(req("bob")).await.unwrap() else {
+        panic!("expected a route")
+    };
+    assert_eq!(first.new_ruri.as_deref(), Some("sip:bob@127.0.0.1:5070"));
+    assert_eq!(first.no_answer_ms, Some(20_000));
+    let failed = |context: &Option<String>, status_code| {
+        let mut failure =
+            CallFailureRequest { callback_context: context.clone(), ..Default::default() };
+        failure.failure.status_code = status_code;
+        eng.call_failure(failure)
+    };
+    for status in [Some(503), None] {
+        let answer = failed(&first.callback_context, status).await.unwrap();
+        let CallTreatment::Route(route) = answer else { panic!("{status:?} fails over") };
+        assert_eq!(route.new_ruri.as_deref(), Some("sip:bob@192.0.2.2:5090"));
+        let last = failed(&route.callback_context, status).await.unwrap();
+        assert!(matches!(last, CallTreatment::Relay { .. }), "no third destination");
+    }
+    let kept = failed(&first.callback_context, Some(486)).await.unwrap();
+    assert!(matches!(kept, CallTreatment::Relay { .. }));
+}

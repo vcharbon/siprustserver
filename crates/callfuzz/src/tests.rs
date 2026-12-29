@@ -8,10 +8,11 @@ use std::sync::Arc;
 use callshapes::shapes::{basic_call, default_binder};
 use scenario_harness::actor::{
     run_built_actor_call, ActorCall, ActorScenario, Barrier, Branch, Disposition, Goal, GoalStep,
-    ScenarioVerdict,
+    LegPhase, ScenarioVerdict, StateInner,
 };
 use scenario_harness::realcall::{CallCtx, CallEnv, InvitePlan};
 use scenario_harness::{Agent, Harness};
+use sip_message::generators::InDialogMethod;
 
 use crate::payload::ILLEGAL_BODY;
 use crate::*;
@@ -558,6 +559,7 @@ async fn proxy_require_is_drawn_only_on_a_proxied_path() {
 }
 
 mod identity;
+mod only;
 mod tel;
 
 /// A caller withholding its ACK draws no CANCEL, no odd INFO and no ACK hold:
@@ -613,6 +615,27 @@ async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
         let drawn = |p: &str| notes.iter().any(|n| n.starts_with(p));
         assert!(!drawn("cancel") && !drawn("prack-hold"), "seed {seed}: {notes:?}");
     }
+    h.finish().await;
+}
+
+/// The answer overtakes the CANCEL drawn: what the caller had to ask on her
+/// early dialog after it is dropped, and she goes on to her BYE.
+#[tokio::test(start_paused = true)]
+async fn an_early_request_behind_a_cancel_the_answer_overtook_is_dropped() {
+    let (h, alice, bob) = agents("callfuzz-cancel-overtaken").await;
+    let ring_delay = std::time::Duration::from_millis(300);
+    let env = CallEnv { ring_delay, ..env(&alice, &bob, "t") };
+    let mut call = basic(&env);
+    let ringing = |s: &StateInner| {
+        s.leg("alice").heard_provisional() && !s.leg_at_least("alice", LegPhase::Confirmed)
+    };
+    let info = GoalStep::EarlyRequest { method: InDialogMethod::Info, fork: None };
+    let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
+    caller.goals.insert(1, Goal::new(Barrier::pred("ringing", ringing), info));
+    let config = FuzzConfig { lossy: true, ..direct() };
+    crate::held::cancel(&mut Rng::new(1), &mut call, &config, &mut Vec::new());
+    let verdict = run_built_actor_call(call, &env, &CallCtx::new()).await;
+    assert!(matches!(verdict, ScenarioVerdict::Success { .. }), "{verdict:?}");
     h.finish().await;
 }
 

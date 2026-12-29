@@ -58,6 +58,25 @@ impl HarnessHandle {
         res
     }
 
+    /// The network every bind of the run is made on.
+    pub(super) fn network(&self) -> std::sync::Arc<dyn sip_net::SignalingNetwork> {
+        let h = self.inner.lock().unwrap();
+        h.as_ref().expect("harness taken (already finished?)").signalling()
+    }
+
+    /// `endpoint`, a SUT's not bound here, recorded on the lane `addr#label`.
+    pub(super) fn adopt_sut(
+        &self,
+        name: &str,
+        endpoint: Box<dyn sip_net::UdpEndpoint>,
+        label: &str,
+        roles: std::collections::HashSet<sip_net::UaRole>,
+    ) -> Box<dyn sip_net::UdpEndpoint> {
+        let h = self.inner.lock().unwrap();
+        let h = h.as_ref().expect("harness taken (already finished?)");
+        h.adopt_sut(name, endpoint, label, roles)
+    }
+
     /// Bind a named UA on the shared fabric (alice/bob), under a brief lock.
     pub(super) async fn agent(&self, name: &str, addr: &str) -> Agent {
         let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");

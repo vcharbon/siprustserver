@@ -1,0 +1,158 @@
+//! A call of a run placed again by the load generator, and judged.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use super::command::{Again, Recorded};
+use super::Refused;
+use crate::draws::{read_draws, DRAWS};
+use crate::out::{by_call_id, judge, Finding, Message, RunFiles, RECORDS};
+
+/// What the generator says as it runs, under the directory it writes.
+const GENERATOR_LOG: &str = "loadgen.log";
+
+/// A call as the run placed it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Original {
+    pub shape: String,
+    pub draw: String,
+    /// It failed with nothing coming back to its caller.
+    pub silent: bool,
+}
+
+impl Original {
+    /// The call of `seed` in the run under `dir`, from its draws and its
+    /// records.
+    pub(super) fn load(dir: &Path, seed: u64) -> Result<Self, Refused> {
+        let draws = read_draws(&dir.join(DRAWS)).map_err(Refused::Io)?;
+        let drawn = draws.into_values().find(|d| d.seed == seed).ok_or_else(|| {
+            Refused::Nothing(format!("the run {} drew no call of that seed", dir.display()))
+        })?;
+        let path = dir.join(RECORDS);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| Refused::Io(format!("{}: {e}", path.display())))?;
+        let shape = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|record| record["call_id"].as_str() == Some(&drawn.call_id))
+            .and_then(|record| record["shape"].as_str().map(str::to_string));
+        let shape = shape.ok_or_else(|| {
+            Refused::Nothing(format!("{}: no record of call {}", path.display(), drawn.call_id))
+        })?;
+        let files = RunFiles::load(dir).ok();
+        let kept = files.iter().flat_map(|files| files.messages_of(&drawn.call_id));
+        let kept: Vec<&Message> = kept.collect();
+        let silent = !kept.is_empty() && !answered(kept);
+        Ok(Original { shape, draw: drawn.desc, silent })
+    }
+}
+
+/// The calls of one run of the generator, judged.
+#[derive(Debug, Clone)]
+pub(super) struct Placed {
+    pub dir: PathBuf,
+    pub calls: u64,
+    pub findings: Vec<Finding>,
+    /// What the first of them was drawn as.
+    pub draw: String,
+}
+
+impl Placed {
+    /// The distinct calls the findings `of` keeps name, by Call-ID: they are
+    /// all of one seed.
+    pub(super) fn failed(&self, of: impl Fn(&Finding) -> bool) -> usize {
+        let calls = self.findings.iter().filter(|f| of(f)).filter_map(|f| f.call_id.as_deref());
+        calls.collect::<BTreeSet<_>>().len()
+    }
+
+    /// The calls that show `sig` behind nothing but failures of `usual`, and
+    /// those that show it behind another.
+    pub(super) fn showing(&self, sig: &str, usual: &BTreeSet<String>) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for call in by_call_id(&self.findings).into_values() {
+            let mut ahead = call.findings.iter().take_while(|f| f.sig != sig);
+            let as_usual = ahead.all(|f| usual.contains(&f.sig));
+            if call.findings.iter().any(|f| f.sig == sig) {
+                *(if as_usual { &mut counts.0 } else { &mut counts.1 }) += 1;
+            }
+        }
+        counts
+    }
+
+    /// One finding of each signature, with the calls that show it, most first.
+    pub(super) fn by_signature(&self) -> Vec<(&Finding, usize)> {
+        let first: BTreeMap<&str, &Finding> =
+            self.findings.iter().rev().map(|f| (f.sig.as_str(), f)).collect();
+        let mut rows: Vec<_> =
+            first.into_iter().map(|(sig, f)| (f, self.failed(|f| f.sig == sig))).collect();
+        rows.sort_by_key(|(_, calls)| std::cmp::Reverse(*calls));
+        rows
+    }
+}
+
+/// Run `generator` for `call` under the command of `run`, everything it writes
+/// in the new directory `dir`, and judge it. Nothing coming back is a failure
+/// of the call where `original` met the same silence, else nobody answering.
+pub(super) fn place(
+    generator: &Path,
+    run: &Recorded,
+    original: &Original,
+    call: &Again<'_>,
+    dir: &Path,
+) -> Result<Placed, Refused> {
+    let args = run.again(call, dir).map_err(Refused::Nothing)?;
+    let at = |path: &Path, e: std::io::Error| Refused::Io(format!("{}: {e}", path.display()));
+    std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+    let log_path = dir.join(GENERATOR_LOG);
+    let log = File::create(&log_path).map_err(|e| at(&log_path, e))?;
+    let status = Command::new(generator)
+        .args(&args)
+        .env("CALLFUZZ_DRAWS", dir.join(DRAWS))
+        .stdin(Stdio::null())
+        .stderr(log.try_clone().map_err(|e| at(&log_path, e))?)
+        .stdout(log)
+        .status()
+        .map_err(|e| at(generator, e))?;
+    if !status.success() {
+        return Err(Refused::Io(format!(
+            "the load generator ended with {status}: read {}",
+            log_path.display()
+        )));
+    }
+    let verdict = judge(dir, None).map_err(Refused::Io)?;
+    let RunFiles { findings, messages, .. } = RunFiles::load(dir).map_err(Refused::Io)?;
+    let calls = verdict.run.asked;
+    let draws = read_draws(&dir.join(DRAWS)).map_err(Refused::Io)?;
+    let draw = draws.into_values().next().map(|d| d.desc).unwrap_or_default();
+    let placed = Placed { dir: dir.to_path_buf(), calls, findings, draw };
+    let passed = placed.failed(|_| true) < usize::try_from(calls).unwrap_or(usize::MAX);
+    if !original.silent && !passed && !answered(&messages) {
+        return Err(Refused::Nothing(format!(
+            "nobody answers at {}: start the system under test there (the calls: {})",
+            run.target,
+            dir.display()
+        )));
+    }
+    Ok(placed)
+}
+
+/// Whether anything came back where the first of `messages` was sent from:
+/// the caller's address, which its calls share.
+pub(super) fn answered<'a>(messages: impl IntoIterator<Item = &'a Message>) -> bool {
+    let mut messages = messages.into_iter();
+    messages.next().is_some_and(|first| messages.any(|m| m.dst == first.src))
+}
+
+/// `dir`, or `dir-2`, `dir-3` … where one is there.
+pub(super) fn free(dir: PathBuf) -> PathBuf {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let nth = |n: u32| dir.with_file_name(format!("{name}-{n}"));
+    match dir.exists() {
+        false => dir,
+        true => (2..).map(nth).find(|dir| !dir.exists()).unwrap_or(dir),
+    }
+}

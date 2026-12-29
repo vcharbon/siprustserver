@@ -30,7 +30,7 @@ mod losses;
 mod received;
 mod stray;
 
-use finals::{mark_setup_refused, pending_key, settle_pending, unanswered, Request};
+use finals::{mark_setup_refused, note_lost_2xx, pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
 use losses::{relayed, retain, Answer, SentRequest, StoreView};
 use received::note_request;
@@ -110,7 +110,7 @@ impl LegFacts {
     /// The leg's own in-dialog requests other than a BYE that never drew a
     /// final, as failures without a code, in the order they were sent.
     pub fn unanswered(&self) -> Vec<WireFailure> {
-        unanswered(&self.pending)
+        unanswered(&self.pending, &self.finals)
     }
 }
 
@@ -130,6 +130,10 @@ pub struct WireFacts {
     pub setup_ended_at_ms: Option<i64>,
     pub answered_at_ms: Option<i64>,
     pub final_code: Option<u16>,
+    /// A non-2xx final to the caller's INVITE reached her, or was lost on its
+    /// way, and she has not ACKed it yet: what she sends now left before she
+    /// took it.
+    pub(crate) refusal_unacked: bool,
     /// The final's cause key (`<protocol>;cause=<n>`), when the first value
     /// of its Reason header states one.
     pub final_cause: Option<String>,
@@ -186,7 +190,7 @@ impl WireFacts {
     /// The caller's in-dialog requests other than the BYE that never drew a
     /// final, as failures without a code, in the order they were sent.
     pub fn unanswered(&self) -> Vec<WireFailure> {
-        unanswered(&self.pending)
+        unanswered(&self.pending, &self.finals)
     }
 
     /// Whether an in-dialog request other than a BYE, the caller's or a
@@ -272,24 +276,37 @@ impl CallWire {
 
     /// The loss model dropped the copy `d` on its way to `side`: one more
     /// lost copy, and an in-dialog request the side was still sent, which a
-    /// 487 may answer as relayed toward it. The call's loss-fact store tells
-    /// each lost copy as it is lost.
+    /// 487 may answer as relayed toward it, a 2xx its re-INVITE was, or the
+    /// refusal of the caller's setup. The call's loss-fact store tells each
+    /// lost copy as it is lost.
     pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
-        let mut f = self.facts.lock().unwrap();
+        let mut facts = self.facts.lock().unwrap();
+        let f = &mut *facts;
         f.lost_copies += 1;
-        let id = d.id();
-        let (Dir::In, None, Some(method), Some(cseq)) = (dir, id.status, id.method, id.cseq) else {
-            return;
-        };
-        if !in_dialog(method, id) {
+        if dir != Dir::In {
             return;
         }
-        let finals = match side {
-            Side::Caller => Some(&mut f.finals),
-            Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
+        let (id, now) = (d.id(), self.clock.now_ms());
+        let refuses_setup = matches!(side, Side::Caller)
+            && f.setup_ended_at_ms.is_none()
+            && id.status.is_some_and(|code| code >= 300)
+            && f.answers_setup(id);
+        if refuses_setup {
+            f.setup_refused(now);
+        }
+        let (pending, finals) = match side {
+            Side::Caller => (&mut f.pending, &mut f.finals),
+            Side::Leg(role) => match f.legs.iter_mut().find(|l| l.role == role) {
+                Some(leg) => (&mut leg.pending, &mut leg.finals),
+                None => return,
+            },
         };
-        if let Some(finals) = finals {
-            finals.took(method, cseq, self.clock.now_ms());
+        match (id.status, id.method, id.cseq) {
+            (Some(_), ..) => note_lost_2xx(pending, id, now),
+            (None, Some(method), Some(cseq)) if in_dialog(method, id) => {
+                finals.took(method, cseq, now)
+            }
+            _ => {}
         }
     }
 
@@ -376,7 +393,14 @@ impl<'a> Crossed<'a> {
     fn awaiting(&self, method: &str, now: i64) -> Awaiting {
         let (method, placed) = (method.to_string(), self.at);
         let body = sip_message::sniff::body(self.raw).and_then(sip_message::body_digest);
-        Awaiting { method, sent_at: now, placed, setup_refused: false, body }
+        Awaiting {
+            method,
+            sent_at: now,
+            placed,
+            setup_refused: false,
+            body,
+            lost_2xx_ms: Vec::new(),
+        }
     }
 }
 
@@ -502,7 +526,7 @@ impl WireFacts {
             "INVITE" if initial && id.call_id == self.call_id.as_deref() => {
                 self.restart_setup(cseq)
             }
-            "ACK" => {}
+            "ACK" => self.refusal_unacked &= self.invite_cseq != Some(cseq),
             "CANCEL" => self.cancelled = true,
             _ => {
                 if method == "BYE" {
@@ -514,7 +538,9 @@ impl WireFacts {
                 let overtaker = crossed.overtaker(id, &self.pending, now);
                 self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
-                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
+                    let setup_refused = self.refusal_unacked;
+                    let sent = || Awaiting { setup_refused, ..crossed.awaiting(method, now) };
+                    self.pending.entry(key).or_insert_with(sent);
                 }
             }
         }
@@ -528,6 +554,7 @@ impl WireFacts {
         self.setup_ended_at_ms = None;
         self.answered_at_ms = None;
         self.final_code = None;
+        self.refusal_unacked = false;
         self.final_cause = None;
         self.final_retry_after_s = None;
         self.final_server = None;
@@ -557,14 +584,22 @@ impl WireFacts {
         if code < 300 {
             self.answered_at_ms = Some(now);
         } else {
-            mark_setup_refused(&mut self.pending);
-            self.finals.setup_refused(&mut self.failures, now);
+            self.setup_refused(now);
             self.final_cause =
                 cause_key(header_values(raw, "Reason").into_iter().map(SipStr::from));
             self.final_retry_after_s = retry_after_seconds(
                 header_values(raw, "Retry-After").into_iter().map(SipStr::from),
             );
         }
+    }
+
+    /// A non-2xx final to the caller's INVITE came at `now`, taken or lost on
+    /// its way: it ended the INVITE's early dialogs at the peer (RFC 3261
+    /// §12.3), and she has not ACKed it.
+    fn setup_refused(&mut self, now: i64) {
+        self.refusal_unacked = true;
+        mark_setup_refused(&mut self.pending);
+        self.finals.setup_refused(&mut self.failures, now);
     }
 
     fn in_dialog_final(&mut self, id: &Identity<'_>, answer: &Answer<'_>, now: i64) {

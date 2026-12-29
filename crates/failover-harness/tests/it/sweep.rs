@@ -43,3 +43,28 @@ failover_harness::quiet_sweep! {
     forked => Forked,
     media_leg => MediaServer,
 }
+
+failover_harness::stream_quiet_sweep! {
+    tcp_quiet_sweep over Tcp, ratchet: concat!(env!("CARGO_MANIFEST_DIR"), "/quiet-sweep.ratchet");
+    basic => Basic,
+    late_cancel => LateCancel,
+    late_reject => LateReject,
+    slow_refusal => SlowRefusal,
+    reinvite => Reinvite,
+    update => Update,
+    info => Info,
+    prack => Prack,
+    refer => Refer,
+    reinvite_x_bye => CrossingBye(Crossed::Reinvite),
+    update_x_bye => CrossingBye(Crossed::Update),
+    info_x_bye => CrossingBye(Crossed::Info),
+    refer_x_bye => CrossingBye(Crossed::Refer),
+    keepalive => Keepalive,
+    forked => Forked,
+    media_leg => MediaServer,
+}
+
+failover_harness::stream_quiet_sweep! {
+    tls_quiet_sweep over Tls, ratchet: concat!(env!("CARGO_MANIFEST_DIR"), "/quiet-sweep.ratchet");
+    basic => Basic,
+}

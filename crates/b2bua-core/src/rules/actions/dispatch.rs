@@ -137,9 +137,6 @@ impl ActionExecutor<'_> {
             RuleAction::ConfirmDialog { leg_id } => {
                 self.confirm(call, fx, ctx, leg_id);
             }
-            RuleAction::MapUnshownDialog { b_leg_id, b_tag } => {
-                self.map_unshown_dialog(call, b_leg_id, b_tag);
-            }
             RuleAction::DestroyLeg { leg_id, headers } => {
                 self.destroy_leg(call, fx, ctx, leg_id, headers);
             }

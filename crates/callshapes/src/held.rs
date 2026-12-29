@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use scenario_harness::actor::{
     phase, ActorSpec, Barrier, BodyExpect, Branch, CtxFeed, Disposition, Expect, Goal, GoalStep,
-    LegPhase, MediaState, Provisional,
+    LegPhase, MediaState, Provisional, StateInner,
 };
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Agent, ANSWER_SDP};
@@ -184,15 +184,60 @@ pub(crate) fn ring_after(at: CancelAt) -> Duration {
     }
 }
 
+/// The shortest a callee under a CANCEL rings, whatever the run states: a
+/// CANCEL sent while it rings reaches it five transits past the gate, and its
+/// answer leaves a transit later ([`compile_cancel`]).
+const RINGS_UNDER_A_CANCEL: Duration = TRANSIT.saturating_mul(6);
+
+/// The caller's BYE on her early dialog, half a hop behind her CANCEL: it
+/// crosses the 487, which leaves the SUT when the CANCEL arrives.
+///
+/// - An answer ahead of the BYE leaves no early dialog to end: none is sent.
+/// - The 487 ended the dialog the BYE names: 481 (RFC 3261 §12.3, §12.2.2). A
+///   CANCEL lost, or crossed by the answer, ended nothing before the BYE, and
+///   any final to it will do. Pending, this reception also keeps the goals the
+///   487 ends the call with.
+/// - The call lasts until her INVITE drew its final: her BYE's 200 ends the
+///   dialog, not the INVITE's client transaction (§17.1.1).
+fn bye_behind_the_cancel(b: &mut Build) {
+    let answered = |s: &StateInner| s.leg_ref("alice").is_some_and(|l| l.was_confirmed());
+    let not_cancelled = move |s: &StateInner| {
+        answered(s) || s.leg_ref("alice").is_some_and(|l| l.lost_request("CANCEL"))
+    };
+    let bye = GoalStep::EarlyRequest { method: InDialogMethod::Bye, fork: None };
+    let refused = GoalStep::ExpectResponse {
+        status: 481,
+        cseq_method: Some("BYE".to_string()),
+        body: BodyExpect::Any,
+        early: None,
+        ack_body: None,
+        matcher: None,
+    };
+    b.caller_goals.extend([
+        Goal::new(Barrier::None, bye).after(TRANSIT / 2).until(Barrier::pred("answered", answered)),
+        Goal::new(Barrier::None, refused).until(Barrier::pred("not_cancelled", not_cancelled)),
+    ]);
+    b.phases.push(phase("invite_final", move |s| {
+        answered(s) || s.leg_ref("alice").is_some_and(|l| l.first_final().is_some())
+    }));
+}
+
+/// The network lost a copy of a CANCEL of the call, on whichever leg.
+pub(crate) fn cancel_lost() -> Barrier {
+    Barrier::pred("cancel_lost", |s| s.request_lost("CANCEL"))
+}
+
 /// The caller's CANCEL at `at`, then her BYE should an answer cross it; the
 /// held callee answers on the same gate the CANCEL is timed from.
 ///
 /// From the gate G, the callee's 2xx leaves at G + ring and the SUT relays it
 /// at G + ring + T (T: [`TRANSIT`]); a CANCEL leaving the caller at G + d
 /// reaches the SUT at G + d + T and the callee at G + d + 2T. Every CANCEL
-/// also waits for a provisional at the caller (§9.1).
+/// also waits for a provisional at the caller (§9.1). A callee yet to answer
+/// when a CANCEL is lost rings on until its repeat arrives, T1 later: an
+/// answer timed there would tie with it.
 pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
-    let ring = env.ring_delay;
+    let ring = env.ring_delay.max(RINGS_UNDER_A_CANCEL);
     let trying = Barrier::pred("trying", |s| s.leg("alice").heard_provisional());
     let gate = heard_and(b.gate.clone());
     // The SUT's 100 Trying reaches the caller at 2T, the callee's relayed
@@ -213,36 +258,18 @@ pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
     };
     b.caller_goals.push(Goal::new(guard, GoalStep::Cancel { stated: Vec::new() }).after(dwell));
     if at == CancelAt::AfterProvisionalThenEarlyBye {
-        // The SUT's 487 leaves it when the CANCEL arrives, a hop after it
-        // left the caller; a BYE half a hop behind the CANCEL crosses it.
-        let bye = GoalStep::EarlyRequest { method: InDialogMethod::Bye, fork: None };
-        b.caller_goals.push(Goal::new(Barrier::None, bye).after(TRANSIT / 2));
-        // The 487 ended the early dialog the BYE names: 481 (RFC 3261 §12.3,
-        // §12.2.2). Pending, this reception also keeps the goals the 487 ends
-        // the call with.
-        b.caller_goals.push(Goal::new(
-            Barrier::None,
-            GoalStep::ExpectResponse {
-                status: 481,
-                cseq_method: Some("BYE".to_string()),
-                body: BodyExpect::Any,
-                early: None,
-                ack_body: None,
-                matcher: None,
-            },
-        ));
+        bye_behind_the_cancel(b);
     }
     // An answer that crossed the CANCEL confirmed the call: hang up (RFC 3261
     // §15). After a 487 the accepted ending drops this goal.
-    let answered_or_ended =
-        |s: &scenario_harness::actor::StateInner| s.leg_at_least("alice", LegPhase::Confirmed);
+    let answered_or_ended = |s: &StateInner| s.leg_at_least("alice", LegPhase::Confirmed);
     b.caller_goals
         .push(Goal::new(Barrier::pred("answered", answered_or_ended), GoalStep::ByeIfConfirmed));
     if let Some(winner) = b.held_answer.take() {
         let gate = b.gate.clone();
-        b.callee_mut(b.winner)
-            .goals
-            .push(Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(ring));
+        let answer = GoalStep::Answer { winner, loser_late_200: None };
+        let answer = Goal::new(gate, answer).after(ring).until(cancel_lost());
+        b.callee_mut(b.winner).goals.push(answer);
     }
     b.expect = expect;
 }

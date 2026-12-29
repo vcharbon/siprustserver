@@ -99,6 +99,7 @@ async fn ended_past(s: B2buaScene, cause: TerminationCause) {
 /// runs outside the rules, takes it past an events limit of 20.
 #[tokio::test(start_paused = true)]
 async fn the_limiter_refresh_takes_a_call_past_the_events_limit() {
+    b2bua_harness::one_worker("a call's windows of turns and messages are counted by the process");
     let (s, _limiter) = scene("window-refresh", 3, |c| {
         c.keepalive_interval_sec = NO_KEEPALIVE;
         c.max_messages_per_call = 20;
@@ -192,6 +193,7 @@ async fn a_cancel_is_a_message_of_the_window() {
 /// and together they hold each message once.
 #[tokio::test(start_paused = true)]
 async fn each_keepalive_opens_a_window_and_each_window_is_observed_once() {
+    b2bua_harness::one_worker("a call's windows of turns and messages are counted by the process");
     const ROUNDS: u64 = 4;
     let (s, _limiter) = scene("window-observed", 3, |c| {
         c.keepalive_interval_sec = 30;
@@ -240,6 +242,7 @@ async fn held_through_a_window(name: &str, lease_sec: i64) -> (u64, u64) {
 /// default events limit of 2000.
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_s_refresh_stays_under_the_default_events_limit_down_to_a_one_second_lease() {
+    b2bua_harness::one_worker("a call's windows of turns and messages are counted by the process");
     for (name, lease_sec, events) in [("window-lease-day", 86_400, 11), ("window-lease-1s", 1, 906)]
     {
         let taken = held_through_a_window(name, lease_sec).await;

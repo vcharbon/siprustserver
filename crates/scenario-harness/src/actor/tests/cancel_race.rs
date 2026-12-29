@@ -167,6 +167,50 @@ async fn a_cancel_racing_the_answer_timer_across_threads_stays_rfc_clean() {
     }
 }
 
+/// What a callee was to ask of the dialog goes with it: his re-INVITE is
+/// dropped though the CANCEL reaches him as its gate opens.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_callee_drops_what_he_was_to_ask_of_the_dialog() {
+    let h = Harness::with_transit_delay("actor-cancel-drops-goals", 1)
+        .describe("alice CANCELs at 2ms the call bob would answer at 20ms, then re-INVITE");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+
+    let mut call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(20), Duration::from_millis(2));
+    let resolved = Barrier::pred("resolved", |s| s.leg_at_least("bob", LegPhase::Confirmed));
+    call.actors[1].goals = vec![Goal::new(resolved, GoalStep::Reinvite)];
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the cancelled call ends clean, got {verdict:?}");
+    h.finish().await;
+}
+
+/// A callee told to answer on the CANCEL sends its 2xx where the CANCEL would
+/// have drawn the 487, as an answer that crossed it, and the call goes on to a
+/// BYE.
+#[tokio::test(start_paused = true)]
+async fn an_answer_on_the_cancel_takes_the_place_of_the_487() {
+    let h = Harness::with_transit_delay("actor-answer-on-cancel", 1).describe(
+        "alice CANCELs at 2ms, bob would answer at 20ms: told to answer on the CANCEL he \
+         200s the INVITE at once and she hangs up",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+
+    let mut call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(20), Duration::from_millis(2));
+    call.actors[1].answers.answer_on_cancel = true;
+    let answered = Barrier::pred("answered", |s| s.leg_at_least("alice", LegPhase::Confirmed));
+    call.actors[0].goals.push(Goal::new(answered, GoalStep::ByeIfConfirmed));
+    call.actors[1].waivers().into_iter().for_each(|scope| h.waive(scope));
+    let obs = ObservedState::new();
+    let ctx = crate::realcall::CallCtx::new();
+    let verdict = run_call_with(call, obs.clone(), &ctx, Duration::from_secs(5), None).await;
+    assert!(verdict.is_ok(), "the answered call hangs up, got {verdict:?}");
+    assert!(obs.with_snapshot(|s| s.leg("alice").was_confirmed()), "answered, not refused 487");
+    h.finish().await;
+}
+
 /// No-answer machinery: a `RingThenSilent` callee emits its 180 then holds the
 /// INVITE server txn with NO answer ever scheduled — the peer's CANCEL (in
 /// production, the SUT's no-answer timer firing) releases the held txn as a
@@ -518,5 +562,45 @@ async fn a_callee_without_ring_on_cancel_sends_no_provisional_after_the_cancel()
     let sent = lines_from(&h, bob.addr());
     let ok = sent.iter().position(|l| l.starts_with("SIP/2.0 200")).expect("bob 200s the CANCEL");
     assert_eq!(sent[ok + 1], "SIP/2.0 487 Request Terminated", "bob sent {sent:?}");
+    h.finish().await;
+}
+
+/// The statuses of `from`'s finals to its INVITE, each with its To-tag, in
+/// send order.
+fn invite_finals(h: &Harness, from: std::net::SocketAddr) -> Vec<(u16, String)> {
+    h.wire_entries()
+        .iter()
+        .filter(|e| e.from == from)
+        .filter_map(|e| {
+            let id = sip_message::sniff::identity(&e.raw);
+            let status = id.status.filter(|s| *s >= 200 && id.cseq_method == Some("INVITE"))?;
+            Some((status, id.to_tag.unwrap_or_default().to_string()))
+        })
+        .collect()
+}
+
+/// A forking callee owing a losing fork's late 200 takes the CANCEL between
+/// its winner's 200 and that 200's ACK: the INVITE is cancelled, so the losing
+/// fork sends no 2xx (RFC 3261 §9.2).
+#[tokio::test(start_paused = true)]
+async fn a_cancel_taken_after_the_winner_s_200_leaves_the_loser_without_its_own() {
+    let h = Harness::new("actor-cancel-before-late-loser");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let ring = Duration::from_millis(10);
+    let mut call = cancel_crossing_plan(&alice, &bob, ring, Duration::from_millis(9));
+    call.actors[1].disposition = Disposition::ForkingRing {
+        tags: &["f1", "f2"],
+        winner: ForkWinner::Tag("f2"),
+        ring,
+        reliable: false,
+        loser_late_200: Some("f1"),
+    };
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the 200-wins call must confirm and tear down OK, got {verdict:?}");
+    let sent = lines_from(&h, alice.addr());
+    let at = |method: &str| sent.iter().position(|l| l.starts_with(method));
+    assert!(at("CANCEL").is_some() && at("CANCEL") < at("ACK"), "alice sent {sent:?}");
+    assert_eq!(invite_finals(&h, bob.addr()), [(200, "f2".to_string())]);
     h.finish().await;
 }

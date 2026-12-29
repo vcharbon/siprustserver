@@ -131,7 +131,7 @@ fn bob(version: u64, port: u16) -> String {
 
 /// `sdp`, one of [`alice`]'s or [`bob`]'s, received at the relay's port
 /// `port` in its author's place.
-fn on_the_relay(sdp: &str, port: u16) -> String {
+pub(crate) fn on_the_relay(sdp: &str, port: u16) -> String {
     let lines = sdp.split_inclusive("\r\n").map(|line| match line.get(..2) {
         Some("c=") => "c=IN IP4 203.0.113.1\r\n".to_string(),
         Some("m=") => format!("m=audio {port} RTP/AVP 0\r\n"),

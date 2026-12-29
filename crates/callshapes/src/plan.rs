@@ -144,7 +144,7 @@ impl Forks {
 }
 
 /// Which party of the call drives a stage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Party {
     Caller,
     Callee,

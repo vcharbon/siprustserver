@@ -10,21 +10,25 @@ use serde_json::Value;
 use super::finding::Section;
 use super::log::hand_over;
 use super::read::lines;
-use super::record::{heard_findings, join_findings, record_findings, ACCOUNTING, OUTCOME};
+use super::record::{heard_findings, join_findings, named, record_findings, ACCOUNTING, OUTCOME};
 use super::verdict::{Run, Verdict};
 use super::writer::{Commands, Keep, Output};
 use crate::carried;
 use crate::draws::{read_draws, DRAWS};
+use crate::failover::FAILOVER_ID;
 use crate::heard::{Cost, Line, Outcome, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
+use crate::rerun::Recorded;
+use crate::switched::{breaches, moved, SWITCHED};
 
 /// The run's outcome records, the name loadgen gives them under its
 /// `--out-dir`.
 pub const RECORDS: &str = "call-outcomes.jsonl";
 /// The run's whole message log (loadgen's `--message-records`).
 pub const MESSAGE_LOG: &str = "message-log.jsonl";
-/// The run's own report, read for the target it called and its wall time.
-const LOAD_RESULT: &str = "load-result.json";
+/// The run's own report, read for the target it called, its wall time and its
+/// command.
+pub(crate) const LOAD_RESULT: &str = "load-result.json";
 
 /// The command that prints a call's ladder, from a checkout.
 const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir} {seed}";
@@ -33,8 +37,9 @@ const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir
 /// [`RECORDS`] by its ending and its failures, joined to its draw where
 /// [`DRAWS`] is there, the calls drawn and never recorded, and where
 /// [`AUDIO`] is there what the parties of each call heard, with the system's
-/// own [`carried::RECORDS`] where they are there; the messages
-/// of each failing call from [`MESSAGE_LOG`]. A drawn bound on a call's final
+/// own [`carried::RECORDS`] where they are there; from [`MESSAGE_LOG`], what a
+/// call the system moved to its second destination owed its parties
+/// ([`crate::switched`]) and the messages of each failing call. A drawn bound on a call's final
 /// is held to with no allowance for the copies the run lost or held. An error
 /// names the file, and the line, it could not read.
 /// A finding of a seeded call is replayed by `replay`, where a run states it:
@@ -46,7 +51,12 @@ pub fn judge(dir: &Path, replay: Option<&str>) -> Result<Verdict, String> {
         _ => None,
     };
     let joined = join(&records, draws.as_ref().unwrap_or(&BTreeMap::new()), FaultCosts::default());
-    let commands = Commands { ladder: Some(LADDER.into()), replay: replay.map(str::to_owned) };
+    let commands = Commands {
+        ladder: Some(LADDER.into()),
+        replay: replay
+            .map(str::to_owned)
+            .or_else(|| Recorded::load(dir).ok().and_then(|r| r.replay())),
+    };
     let mut out = Output::new(dir, run_of(dir, &joined)?, commands, Keep::Failing);
     out.judged(Section::BlackBox, OUTCOME, records.len() as u64);
     for line in &joined.failed {
@@ -55,15 +65,22 @@ pub fn judge(dir: &Path, replay: Option<&str>) -> Result<Verdict, String> {
     if let Some(draws) = &draws {
         out.judged(Section::BlackBox, ACCOUNTING, draws.len() as u64);
         join_findings(&joined).into_iter().try_for_each(|f| out.finding(f))?;
+        draws.values().for_each(|d| out.drawn(d.seed, &d.desc));
     }
+    let lines_of = by_call(&joined);
     if dir.join(AUDIO).exists() {
         let mut heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
         if dir.join(carried::RECORDS).exists() {
             recorded(&mut heard, &lines(&text(dir, carried::RECORDS)?, carried::RECORDS)?);
         }
-        audio(&mut out, &joined, &heard)?;
+        audio(&mut out, &lines_of, &heard)?;
     }
-    hand_over(&mut out, &dir.join(MESSAGE_LOG), &joined.seeds())?;
+    hand_over(&mut out, &dir.join(MESSAGE_LOG), &joined.seeds(), |out, call_id, sent| {
+        let line = lines_of.get(call_id).filter(|line| line["record"]["shape"] == FAILOVER_ID);
+        let Some(line) = line.filter(|_| moved(sent)) else { return Ok(()) };
+        out.judged(Section::BlackBox, SWITCHED, 1);
+        named(SWITCHED, line, &breaches(sent)).into_iter().try_for_each(|f| out.finding(f))
+    })?;
     out.write().map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -76,14 +93,22 @@ fn recorded(heard: &mut [Line], records: &[carried::Record]) {
     }
 }
 
+/// The joined line of each call the run recorded, by its Call-ID.
+fn by_call(joined: &Joined) -> BTreeMap<&str, &Value> {
+    let of_line = |line| -> Option<(&str, &Value)> {
+        let line: &Value = line;
+        Some((line["record"]["call_id"].as_str()?, line))
+    };
+    joined.lines.iter().filter_map(of_line).collect()
+}
+
 /// The findings of `heard`, each call's audio, the calls that talked long
 /// enough to fail those judged. A line of a call the run did not record is refused.
-fn audio(out: &mut Output, joined: &Joined, heard: &[Line]) -> Result<(), String> {
-    let recorded: BTreeMap<&str, &Value> = joined
-        .lines
-        .iter()
-        .filter_map(|line| Some((line["record"]["call_id"].as_str()?, line)))
-        .collect();
+fn audio(
+    out: &mut Output,
+    recorded: &BTreeMap<&str, &Value>,
+    heard: &[Line],
+) -> Result<(), String> {
     out.judged(
         Section::BlackBox,
         MEDIA,

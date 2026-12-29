@@ -205,14 +205,8 @@ impl Owner {
         self.open_txn_with(head, |txn| txn.peer = hop.peer);
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
-        if txn_type == TxnKind::Invite
-            && msg.to().tag().is_none()
-            && self.invite_first_response_timeout_ms <= max_ms
-        {
-            self.arm(
-                Timer::FirstResponse(branch.clone()),
-                ms(self.invite_first_response_timeout_ms),
-            );
+        if txn_type == TxnKind::Invite {
+            self.arm_first_response(&branch, &msg, max_ms, 0);
         }
 
         match txn_type {
@@ -359,6 +353,9 @@ impl Owner {
         resp: SipResponse,
         arrival: Arrival,
     ) {
+        if self.is_told_unreached {
+            return self.take_unreached(homes, resp).await;
+        }
         self.inbound_response(homes, resp, arrival, false).await;
     }
 
@@ -376,7 +373,7 @@ impl Owner {
     ) -> bool {
         let top_via = resp.top_via();
         let branch = top_via.branch().unwrap_or_default();
-        self.heard_from(branch, arrival.0);
+        self.heard_from(branch);
 
         // 100 Trying: absorb after nudging the matching client txn's state. An
         // INVITE client stops retransmitting on a provisional (§17.1.1.2); a
@@ -547,7 +544,8 @@ impl Owner {
     /// a response is dropped before it counts under its Call-ID: its request
     /// left from that transaction's home, the address its top Via names (RFC
     /// 3261 §18.1.1), so one arriving elsewhere does not match the sent-by it
-    /// would carry (§18.1.2).
+    /// would carry (§18.1.2). The front proxy's word that a request reached nobody
+    /// is taken on any home: the proxy asked may hold another address.
     pub(super) fn response_off_home(
         &self,
         homes: &Homes,
@@ -555,7 +553,7 @@ impl Owner {
         home: HomeId,
     ) -> bool {
         let SipMessage::Response(resp) = message else { return false };
-        if homes.count() < 2 {
+        if homes.count() < 2 || self.is_told_unreached {
             return false;
         }
         let branch = resp.top_via().branch().unwrap_or_default();

@@ -238,6 +238,75 @@ async fn a_stray_cancels_own_tag_wins_over_a_reinvite_on_its_branch() {
     assert_eq!(stack.txn.metrics().to_tag_coerced(), 0, "nothing was re-rendered");
 }
 
+/// Two forks ring; the INVITE's 200 confirms the second, and the PRACK the
+/// caller sent on the first is answered after it, so its transaction leaves
+/// after the INVITE's. The 481 of a stray CANCEL naming no To-tag then
+/// carries the confirmed tag (RFC 3261 §9.2), not the losing fork's.
+#[tokio::test(start_paused = true)]
+async fn a_losing_forks_request_never_takes_the_place_of_the_invites_tag() {
+    let config = TransactionConfig { strict_to_tag: false, ..common::config() };
+    let mut stack = Stack::build_with_config(TRANSIT, 64, config).await;
+    let (branch, call_id) = ("z9hG4bK-bind-k", "bind-k");
+    stack.inject(&inbound_request("INVITE", branch, call_id, None)).await;
+    elapse_ms(20).await;
+    send(&stack, tu_response(183, "INVITE", branch, call_id, Some("losing"))).await;
+    send(&stack, tu_response(183, "INVITE", branch, call_id, Some("winning"))).await;
+    let prack = "z9hG4bK-bind-k-prack";
+    stack.inject(&inbound_request("PRACK", prack, call_id, Some("losing"))).await;
+    elapse_ms(20).await;
+    send(&stack, tu_response(200, "INVITE", branch, call_id, Some("winning"))).await;
+    stack.inject(&inbound_request("ACK", branch, call_id, Some("winning"))).await;
+    elapse_ms(500).await;
+    send(&stack, tu_response(200, "PRACK", prack, call_id, Some("losing"))).await;
+    let _ = handed_up(&stack.drain_events(), "PRACK");
+    elapse_ms(sip_txn::timers::TIMER_L).await;
+    assert_eq!(stack.txn.metrics().active_transactions(), 0, "both transactions are over");
+    let _ = stack.drain_peer();
+
+    let stray = "z9hG4bK-bind-k-stray";
+    stack.inject(&inbound_request("CANCEL", stray, call_id, None)).await;
+    elapse_ms(20).await;
+    let _ = handed_up(&stack.drain_events(), "CANCEL");
+    send(&stack, tu_response(481, "CANCEL", stray, call_id, Some("winning"))).await;
+
+    let out = stack.drain_peer();
+    assert_eq!(to_tags(&out, 481), ["winning"], "the 481 carries the 200's tag: {out:?}");
+    assert_eq!(stack.txn.metrics().to_tag_coerced(), 0, "nothing was re-rendered");
+}
+
+/// The caller's first INVITE is refused and she tries again on the same Call-ID
+/// and From tag, answered 200. Timer I then removes the refused INVITE: a stray
+/// CANCEL's 481 still carries the 200's tag (RFC 3261 §9.2).
+#[tokio::test(start_paused = true)]
+async fn a_refused_invites_end_never_takes_the_place_of_the_next_ones_tag() {
+    let config = TransactionConfig { strict_to_tag: false, ..common::config() };
+    let mut stack = Stack::build_with_config(TRANSIT, 64, config).await;
+    let call_id = "bind-l";
+    for (branch, status, tag) in
+        [("z9hG4bK-bind-l-1", 401, "refused"), ("z9hG4bK-bind-l-2", 200, "answered")]
+    {
+        stack.inject(&inbound_request("INVITE", branch, call_id, None)).await;
+        elapse_ms(20).await;
+        send(&stack, tu_response(status, "INVITE", branch, call_id, Some(tag))).await;
+        stack.inject(&inbound_request("ACK", branch, call_id, Some(tag))).await;
+        elapse_ms(1000).await;
+    }
+    elapse_ms(sip_txn::timers::TIMER_I).await;
+    assert_eq!(stack.txn.metrics().active_transactions(), 1, "the refused INVITE is over");
+    let _ = stack.drain_events();
+    let _ = stack.drain_peer();
+
+    let stray = "z9hG4bK-bind-l-stray";
+    stack.inject(&inbound_request("CANCEL", stray, call_id, None)).await;
+    elapse_ms(20).await;
+    let _ = handed_up(&stack.drain_events(), "CANCEL");
+    send(&stack, tu_response(481, "CANCEL", stray, call_id, Some("answered"))).await;
+
+    let out = stack.drain_peer();
+    assert_eq!(to_tags(&out, 481), ["answered"], "the 481 carries the 200's tag: {out:?}");
+    assert_eq!(stack.txn.metrics().to_tag_coerced(), 0, "nothing was re-rendered");
+}
+
 #[tokio::test(start_paused = true)]
 async fn forks_open_freely_and_the_final_binds_the_cancel_answer() {
     let stack = Stack::build(TRANSIT, 64, 64).await;

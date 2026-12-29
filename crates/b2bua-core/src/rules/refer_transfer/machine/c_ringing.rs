@@ -25,10 +25,10 @@ fn from_c_to_its_invite(ctx: &RuleContext) -> bool {
 }
 
 /// transfer-c-1xx-absorb — C 1xx. The referrer's peer is answered, so C's
-/// provisional is shown to no one: C keeps what it is owed (`Early`, a PRACK
-/// on a reliable one, the CDR event, accounted once per distinct status). The
-/// referrer hears of no progress: its subscription carries the immediate
-/// NOTIFY and the final one alone (RFC 3515 §3.10).
+/// provisional is shown to no one: C keeps what it is owed (`Early`, the CDR
+/// event, accounted once per distinct status). The referrer hears of no
+/// progress: its subscription carries the immediate NOTIFY and the final one
+/// alone (RFC 3515 §3.10).
 pub(super) fn c_1xx_absorb() -> RuleDefinition {
     sm_rule! {
         id: "transfer-c-1xx-absorb",

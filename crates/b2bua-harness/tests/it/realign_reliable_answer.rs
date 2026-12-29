@@ -1,17 +1,13 @@
 //! The realign of the caller A onto a new peer C (RFC 3725 §4.1, flow I)
 //! where the answer to an offer comes in a reliable provisional, the 2xx
-//! after it carrying no description (RFC 3262 §5, RFC 3261 §13.2.1).
-//!
-//! ```text
-//!   the exchange                       who answers reliably   who is told it
-//!   C's offer, in the a-realign        A, in a 183            C, in the ACK of its 2xx
-//!   the route's offer, dialling C      C, in a 183            A, in the a-realign
-//! ```
+//! after it carrying no description (RFC 3262 §5, RFC 3261 §13.2.1): A answers
+//! C's offer, in the a-realign, in a reliable 183, and C is told it in the ACK
+//! of its 2xx.
 //!
 //! An answer belongs to the INVITE it answered: one A gave a re-INVITE she
-//! then refused is told to no one (RFC 3261 §14.1). A 2xx of C's to the
-//! route's offer with no answer in it or before it leaves nothing to offer A:
-//! the reroute fails.
+//! then refused is told to no one (RFC 3261 §14.1). C, offered no `100rel`,
+//! answers the route's offer in its 2xx: one with no answer leaves nothing to
+//! offer A, and the reroute fails.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,11 +40,6 @@ fn sdp(user: &str, version: u32, port: u16) -> String {
         "v=0\r\no={user} 1 {version} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
          m=audio {port} RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n"
     )
-}
-
-/// The description `txn`'s request carries, apart from its origin.
-fn stated(txn: &ServerTxn) -> String {
-    apart_from_origin(&String::from_utf8_lossy(txn.request().body()))
 }
 
 /// `route` lets the stack transfer the call and has it state `100rel` on its
@@ -261,22 +252,6 @@ async fn an_answer_to_a_refused_reinvite_is_told_to_no_one() {
 /// The route's offer to C.
 fn substitute() -> BodyUpdate {
     BodyUpdate::Replace(sdp("route", 5, 40000))
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_replacements_reliable_answer_is_offered_to_the_caller() {
-    let t = connected("realign-reliable-answer-substitute", substitute()).await;
-    let mut dialled = t.replacement_dialled().await;
-    let carols = sdp("carol", 7, 30000);
-    answers_reliably(&mut dialled, &t.carol, 1, &carols).await;
-    dialled.respond(200, "OK").await;
-    let ack = t.carol.receive("ACK").await;
-    assert!(ack.request().body().is_empty(), "C answered the route's offer: its ACK is bare");
-    let mut realign = t.alice.receive("INVITE").await;
-    assert_eq!(stated(&realign), apart_from_origin(&carols), "A is offered C's session");
-    realign.respond(200, "OK").with_sdp(&sdp("alice", 2, 10010)).await;
-    t.alice.receive("ACK").await;
-    t.goes_on_with_carol().await;
 }
 
 /// C answers the route's offer nowhere: A is not re-INVITEd, C is ACKed and

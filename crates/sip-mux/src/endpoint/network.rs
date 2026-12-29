@@ -62,6 +62,12 @@ impl MuxNetwork {
         self
     }
 
+    /// Lose the first copy of the message `loss` names, on its leg.
+    pub fn with_named_loss(mut self, loss: Option<sip_net_testkit::NamedLoss>) -> Self {
+        self.named_loss = loss;
+        self
+    }
+
     /// Measure the SIP round trips of every endpoint bound on this network
     /// into `sink`.
     pub fn with_rtt_sink(mut self, sink: RttSink) -> Self {
@@ -87,6 +93,13 @@ impl MuxNetwork {
     pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
         self.copy_tap = Some(tap);
         self
+    }
+
+    /// The parties bound so far that are echo peers
+    /// ([`NetFaults::echo_rate`](crate::NetFaults)), by lane label: their
+    /// repeats are their own deviation, never the SUT's.
+    pub fn echo_parties(&self) -> Vec<String> {
+        self.echo_parties.lock().unwrap().clone()
     }
 
     /// Whether an exchange of this call's endpoints still awaits the SUT: a
@@ -166,12 +179,14 @@ impl MuxCore {
             retransmit,
             drop_seed: AtomicU64::new(seed | 1),
             drop_nth,
+            named_loss: None,
             faults: Default::default(),
             rtt_sink: None,
             tally: None,
             wire_tap: None,
             copy_tap: None,
             engines: Mutex::new(Vec::new()),
+            echo_parties: Mutex::new(Vec::new()),
             others: None,
         }
     }

@@ -105,13 +105,17 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
 }
 
 /// A drawn run names each call's seed: a failing one's, and one's drawn,
-/// logged and never recorded, both with their messages.
+/// logged and never recorded, both with their messages and the command that
+/// places the call again, as a shell reads it, where the report states the
+/// run's.
 #[test]
 fn a_drawn_run_keeps_a_call_it_never_recorded() {
-    let dir = scratch("drawn");
+    let dir = scratch("a drawn run");
     put(&dir, RECORDS, &[record("c1", "status_486"), record("c2", "ok:rejected")]);
     put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2"), refused("c3")].concat());
     draws(&dir, &[(1, "c1"), (2, "c2"), (3, "c3")]);
+    let command = ["bin/callfuzz-loadgen", "--cps", "5"];
+    put(&dir, LOAD_RESULT, &[json!({"meta": {"target": SUT, "commandLine": command}})]);
 
     let verdict = judge(&dir, None).unwrap();
     assert_eq!((verdict.run.asked, verdict.run.placed, verdict.failed), (3, 2, 2));
@@ -123,6 +127,8 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
         .collect();
     let (first, third) = (seed_text(1), seed_text(3));
     assert_eq!(found, [("ending", first.as_str()), ("undrawn", third.as_str())]);
+    let replay = format!("bin/callfuzz-out replay '{}' {first}", dir.display());
+    assert_eq!(files.findings[0].replay.as_deref(), Some(replay.as_str()));
     for (seed, call_id) in [(&first, "c1"), (&third, "c3")] {
         let of_call = files.messages_of(seed);
         assert_eq!(of_call.len(), 3, "{call_id}");
@@ -259,4 +265,37 @@ fn a_run_without_its_message_log_is_refused() {
     put(&dir, RECORDS, &[record("c1", "status_486")]);
     let e = judge(&dir, None).unwrap_err();
     assert!(e.contains(MESSAGE_LOG), "{e}");
+}
+
+/// A call moved to its second destination is judged on its whole log, though
+/// its record passes: the first destination's leg went on ringing.
+#[test]
+fn a_call_that_left_its_first_destination_ringing_fails() {
+    let dir = scratch("moved");
+    let shaped = |call_id: &str, shape: &str| {
+        let mut record = record(call_id, "ok:rejected");
+        record["shape"] = json!(shape);
+        record
+    };
+    put(&dir, RECORDS, &[shaped("c1", FAILOVER_ID), shaped("c2", FAILOVER_ID)]);
+    let on_leg = |leg: &str, mut line: Value, first: (&str, &str)| {
+        line["leg"] = json!(leg);
+        line["raw"] = json!(line["raw"].as_str().unwrap().replace(first.0, first.1));
+        line
+    };
+    let legs = |call_id: &str, kept: (&str, &str)| {
+        let [invite, last, ack] = <[Value; 3]>::try_from(refused(call_id)).unwrap();
+        let first = [on_leg("bob", invite.clone(), ("", "")), on_leg("bob", last, kept)];
+        let second = on_leg("bob2", invite, ("branch=", "branch=z9hG4bK-2-"));
+        [&first[..], &[on_leg("bob", ack, ("", "")), second]].concat()
+    };
+    let rings = (BUSY, "SIP/2.0 180 Ringing");
+    put(&dir, MESSAGE_LOG, &[legs("c1", ("", "")), legs("c2", rings)].concat());
+    draws(&dir, &[(1, "c1"), (2, "c2")]);
+
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
+    let files = RunFiles::load(&dir).unwrap();
+    let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
+    assert_eq!((found.check.as_str(), found.clause.as_str()), (SWITCHED, "not_cancelled"));
+    assert_eq!((found.call_id.as_deref(), found.draw.as_deref()), (Some("c2"), Some("a draw")));
 }

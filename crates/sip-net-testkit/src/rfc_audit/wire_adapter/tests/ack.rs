@@ -163,6 +163,7 @@ fn a_finding_is_informative_only_with_both_ends_under_test() {
         offending: Some(1),
         charged: charged.map(str::to_string),
         counterpart: counterpart.map(str::to_string),
+        at_ms: None,
     };
     let unacked = "unacked-invite-non-2xx-final";
     let sut = |party: &str| party == SUT || party == BOB;

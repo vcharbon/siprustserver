@@ -184,6 +184,11 @@ impl LimiterWorker {
         self.0.releases.waiting()
     }
 
+    /// Refreshes due and not yet answered, the ones in flight included.
+    pub fn refreshes_due(&self) -> usize {
+        self.0.refreshes.due()
+    }
+
     /// The keys whose release is queued, oldest first.
     pub fn waiting_keys(&self) -> Vec<String> {
         self.0.releases.waiting_keys()
@@ -204,12 +209,6 @@ impl LimiterWorker {
     #[cfg(test)]
     pub(crate) fn hold_releases(&self) {
         self.0.releases.hold();
-    }
-
-    /// Calls whose refresh is marked due.
-    #[cfg(test)]
-    pub(crate) fn refreshes_due(&self) -> usize {
-        self.0.refreshes.due()
     }
 }
 

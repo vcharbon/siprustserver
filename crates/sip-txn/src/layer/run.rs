@@ -97,9 +97,11 @@ pub(super) async fn run(
                 let carried = OnStream { connection: p.connection, behind: p.behind, place };
                 owner.on_stream = owner.is_reliable(home).then_some(carried);
                 owner.sender = p.peer.take();
+                owner.is_told_unreached = p.unreached;
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = None;
                 owner.sender = None;
+                owner.is_told_unreached = false;
             }
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's

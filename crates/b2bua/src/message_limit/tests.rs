@@ -1,11 +1,13 @@
 //! What a peer past its limit draws, and what it cannot touch.
 
-use sip_message::{Bytes, SipParser, SipResponse, Transport};
+use sip_message::{Bytes, SipMessage, SipParser, SipResponse, Transport};
+use sip_net::limit::{LimitVerdict, PeerMessage};
 use sip_net::stream::{Ends, PeerIdentity, Rate, TlsVersion};
-use sip_net::PeerRates;
+use sip_net::{Arrival, PeerRates, QueueLoad};
 use sip_txn::IdGen;
 
 use super::*;
+use crate::admission::Class;
 use crate::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
 
 fn peer(name: &str) -> Arc<PeerIdentity> {
@@ -147,8 +149,8 @@ async fn an_emergency_call_passes_and_meets_the_brake_as_any() {
     assert_eq!(limited.braked.emergency_bypassed(), 1);
 }
 
-/// The limit is of peers: what no authenticated peer sent meets the brake alone. And
-/// what it passes is no less refused under load.
+/// The limit is of whoever connects: a datagram meets the brake alone. And what it passes
+/// is no less refused under load.
 #[tokio::test(start_paused = true)]
 async fn the_brake_judges_what_the_limit_passes_and_what_it_is_not_asked() {
     let (limited, a) = (Limited::by(rates(OFTEN, OFTEN)), peer("a"));
@@ -156,11 +158,21 @@ async fn the_brake_judges_what_the_limit_passes_and_what_it_is_not_asked() {
     assert_eq!(limited.braked.refused(Class::Normal), 1);
     let strict = Limited::by(rates(RARELY, RARELY));
     for n in 0..5 {
-        assert_eq!(strict.read(request("INVITE", n, ""), None, 0), PreIngressAction::Accept);
         let mut datagram = Arrival::new(request("INVITE", 10 + n, ""));
         let judged = (strict.hook)(&mut datagram, from(), QueueLoad::at_depth(0));
         assert_eq!(judged, PreIngressAction::Accept);
     }
+}
+
+/// Over TCP a peer is its address: refused as one with a name is, its ACK known here.
+#[tokio::test(start_paused = true)]
+async fn a_peer_nobody_authenticated_is_held_to_the_limit_too() {
+    let limited = Limited::by(rates(RARELY, OFTEN));
+    assert_eq!(limited.read(request("INVITE", 1, ""), None, 0), PreIngressAction::Accept);
+    let second = request("INVITE", 2, "");
+    assert_eq!(answer(limited.read(second.clone(), None, 0)).status(), 503);
+    assert!(limited.refusals.memo().refused(&parsed(&second), None));
+    assert_eq!(limited.read(request("BYE", 1, "in-dialog"), None, 0), PreIngressAction::Accept);
 }
 
 struct Says(LimitVerdict);

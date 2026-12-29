@@ -16,6 +16,7 @@ use sip_message::SipMessage;
 use sip_txn::timers::{T1, T2, TIMER_F, TIMER_H};
 use tokio::time::{sleep, sleep_until, Instant};
 
+use super::Arrival;
 use crate::core::dual_face_tests::{
     caller_invite, caller_src, dual_face_core_over, dual_face_core_routing, header_lines,
     parse_msg, Fixture, CALLEE, CALLER, INT_PORT, INT_VIP, W1,
@@ -161,7 +162,7 @@ fn top_via_branch(bytes: &[u8]) -> String {
 async fn peer_answers(fx: &Fixture, response: SipMessage) {
     let SipMessage::Response(response) = response else { panic!("a response") };
     let status = response.status();
-    fx.core.handle_response(response, peer(), Face::External).await;
+    fx.core.handle_response(response, Arrival::at(peer(), Face::External)).await;
     let sent = fx.take_sent();
     let [(face, dst, bytes)] = sent.as_slice() else { panic!("{status} relays once: {sent:?}") };
     assert_eq!((*face, *dst), ("int", worker()), "the {status} relays to the worker");
@@ -199,7 +200,9 @@ async fn acks_of_a_busy_peer(call_id: &str, prewarmed: bool, ring: Duration) -> 
         sleep(Duration::from_secs(1)).await;
     }
 
-    fx.core.route_request(&worker_request("INVITE", call_id), worker(), Face::Internal).await;
+    fx.core
+        .route_request(&worker_request("INVITE", call_id), Arrival::at(worker(), Face::Internal))
+        .await;
     sleep(SETTLE).await;
     let sent = fx.take_sent();
     let [(face, dst, invite)] = sent.as_slice() else { panic!("one INVITE: {sent:?}") };
@@ -216,7 +219,7 @@ async fn acks_of_a_busy_peer(call_id: &str, prewarmed: bool, ring: Duration) -> 
     loop {
         peer_answers(&fx, peer_response("486 Busy Here", &invite, call_id)).await;
         let ack = worker_request("ACK", call_id);
-        let outcome = fx.core.route_request(&ack, worker(), Face::Internal).await;
+        let outcome = fx.core.route_request(&ack, Arrival::at(worker(), Face::Internal)).await;
         assert_eq!(outcome.decision, RoutingDecisionKind::AckHop, "the ACK reads the INVITE's hop");
         sleep(SETTLE).await;
         for (face, dst, bytes) in fx.take_sent() {
@@ -276,7 +279,7 @@ async fn a_retransmitted_invite_after_the_names_refresh(
     sleep(refresh - Duration::from_millis(300)).await;
 
     let invite = worker_request_along(&path, "INVITE", call_id);
-    let outcome = fx.core.route_request(&invite, worker(), Face::Internal).await;
+    let outcome = fx.core.route_request(&invite, Arrival::at(worker(), Face::Internal)).await;
     assert_eq!(outcome.decision, decision);
     sleep(SETTLE).await;
     let sent = fx.take_sent();
@@ -286,7 +289,7 @@ async fn a_retransmitted_invite_after_the_names_refresh(
     name.move_to(MOVED_TO);
 
     sleep(Duration::from_millis(T1) - SETTLE).await;
-    let outcome = fx.core.route_request(&invite, worker(), Face::Internal).await;
+    let outcome = fx.core.route_request(&invite, Arrival::at(worker(), Face::Internal)).await;
     assert_eq!(outcome.decision, decision, "the copy takes the first copy's rung");
     sleep(SETTLE).await;
     let sent = fx.take_sent();
@@ -297,7 +300,7 @@ async fn a_retransmitted_invite_after_the_names_refresh(
     peer_answers(&fx, peer_response("180 Ringing", &first, call_id)).await;
     peer_answers(&fx, peer_response("486 Busy Here", &first, call_id)).await;
     let ack = worker_request_along(&path, "ACK", call_id);
-    fx.core.route_request(&ack, worker(), Face::Internal).await;
+    fx.core.route_request(&ack, Arrival::at(worker(), Face::Internal)).await;
     sleep(SETTLE).await;
     let sent = fx.take_sent();
     let [(face, dst, ack)] = sent.as_slice() else { panic!("one ACK: {sent:?}") };
@@ -334,7 +337,10 @@ async fn at_an_instance_without_the_invites_entry_the_ack_follows_a_fresh_lookup
     let call_id = "named-ack-elsewhere";
     let (holder, name) = proxy_to_the_name();
     let elsewhere = proxy_over(name.clone());
-    holder.core.route_request(&worker_request("INVITE", call_id), worker(), Face::Internal).await;
+    holder
+        .core
+        .route_request(&worker_request("INVITE", call_id), Arrival::at(worker(), Face::Internal))
+        .await;
     sleep(SETTLE).await;
     let sent = holder.take_sent();
     let [(_, dst, invite)] = sent.as_slice() else { panic!("one INVITE: {sent:?}") };
@@ -344,7 +350,7 @@ async fn at_an_instance_without_the_invites_entry_the_ack_follows_a_fresh_lookup
     peer_answers(&holder, peer_response("486 Busy Here", &invite, call_id)).await;
 
     let ack = worker_request("ACK", call_id);
-    let outcome = elsewhere.core.route_request(&ack, worker(), Face::Internal).await;
+    let outcome = elsewhere.core.route_request(&ack, Arrival::at(worker(), Face::Internal)).await;
     assert_eq!(outcome.decision, RoutingDecisionKind::WorkerOutbound, "no hop to read");
     sleep(SETTLE).await;
     let sent = elsewhere.take_sent();
@@ -394,7 +400,7 @@ fn answer_the_invite(invite: &[u8]) -> SipMessage {
 async fn peer_answers_the_caller(fx: &Fixture, response: SipMessage) -> Vec<u8> {
     let SipMessage::Response(response) = response else { panic!("a response") };
     let status = response.status();
-    fx.core.handle_response(response, peer(), Face::Internal).await;
+    fx.core.handle_response(response, Arrival::at(peer(), Face::Internal)).await;
     let sent = fx.take_sent();
     let [(face, dst, relayed)] = sent.as_slice() else { panic!("{status} relays once: {sent:?}") };
     assert_eq!((*face, *dst), ("ext", caller_src()), "the {status} relays to the caller");
@@ -440,7 +446,7 @@ async fn a_cancel_goes_where_a_named_invite_went_after_the_names_entry_expired()
     let call_id = "named-cancel";
     let (fx, name) = proxy_forwarding_all_to_the_name();
 
-    fx.core.route_request(&caller_invite(call_id), caller_src(), Face::External).await;
+    fx.core.route_request(&caller_invite(call_id), Arrival::at(caller_src(), Face::External)).await;
     sleep(SETTLE).await;
     let sent = fx.take_sent();
     let [(face, dst, invite)] = sent.as_slice() else { panic!("one INVITE: {sent:?}") };
@@ -454,7 +460,10 @@ async fn a_cancel_goes_where_a_named_invite_went_after_the_names_entry_expired()
 
     let outcome = fx
         .core
-        .route_request(&caller_request("CANCEL", call_id), caller_src(), Face::External)
+        .route_request(
+            &caller_request("CANCEL", call_id),
+            Arrival::at(caller_src(), Face::External),
+        )
         .await;
     assert_eq!(outcome.decision, RoutingDecisionKind::Cancel);
     sleep(SETTLE).await;
@@ -466,7 +475,9 @@ async fn a_cancel_goes_where_a_named_invite_went_after_the_names_entry_expired()
 
     peer_answers_the_caller(&fx, answer("200 OK", &cancel)).await;
     peer_answers_the_caller(&fx, answer("487 Request Terminated", &invite)).await;
-    fx.core.route_request(&caller_request("ACK", call_id), caller_src(), Face::External).await;
+    fx.core
+        .route_request(&caller_request("ACK", call_id), Arrival::at(caller_src(), Face::External))
+        .await;
     sleep(SETTLE).await;
     let sent = fx.take_sent();
     let [(face, dst, ack)] = sent.as_slice() else { panic!("one ACK: {sent:?}") };
@@ -500,7 +511,7 @@ Max-Forwards: 70\r\n",
 /// The caller's request `request` reaches the proxy, which the cookie on its
 /// Route places on the name: it leaves for `to`, alone. Returns the forward.
 async fn caller_sends_to(fx: &Fixture, request: &SipMessage, to: SocketAddr) -> Vec<u8> {
-    let outcome = fx.core.route_request(request, caller_src(), Face::External).await;
+    let outcome = fx.core.route_request(request, Arrival::at(caller_src(), Face::External)).await;
     assert_eq!(outcome.decision, RoutingDecisionKind::DecodeForward, "the cookie places it");
     sleep(SETTLE).await;
     let sent = fx.take_sent();
@@ -523,7 +534,7 @@ async fn a_retransmitted_request_under_a_cookie_naming_a_name_goes_where_its_fir
     let refresh = Duration::from_millis(ResolverConfig::default().refresh_after_ms());
     let resolved_at = Instant::now();
 
-    fx.core.route_request(&caller_invite(call_id), caller_src(), Face::External).await;
+    fx.core.route_request(&caller_invite(call_id), Arrival::at(caller_src(), Face::External)).await;
     sleep(SETTLE).await;
     let sent = fx.take_sent();
     let [(face, dst, invite)] = sent.as_slice() else { panic!("one INVITE: {sent:?}") };

@@ -12,9 +12,9 @@ use super::read::RunFiles;
 use super::verdict::{call_of, Run, Verdict};
 
 /// The commands a lane prints a call's ladder and replays it with, each a
-/// template: `{dir}` stands for the run's directory, `{seed}` for the call's
-/// seed. A call without one has its Call-ID, quoted for the shell, in the
-/// ladder's, and no replay.
+/// template: `{dir}` stands for the run's directory, quoted for the shell,
+/// `{seed}` for the call's seed. A call without one has its Call-ID, quoted
+/// too, in the ladder's, and no replay.
 #[derive(Debug, Clone, Default)]
 pub struct Commands {
     pub ladder: Option<String>,
@@ -61,7 +61,7 @@ impl Call {
 
 /// `text` as one word of a shell command, quoted where the shell would read
 /// it as anything else.
-fn shell_word(text: &str) -> String {
+pub(crate) fn shell_word(text: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
     match !text.is_empty() && text.chars().all(plain) {
         true => text.to_string(),
@@ -79,6 +79,8 @@ pub struct Output {
     checks: BTreeMap<String, (Section, u64)>,
     findings: Vec<Finding>,
     failing: BTreeSet<String>,
+    /// What each call was drawn as, by the name its findings give it.
+    draws: BTreeMap<String, String>,
     kept: Vec<Call>,
 }
 
@@ -94,6 +96,7 @@ impl Output {
             checks: BTreeMap::new(),
             findings: Vec::new(),
             failing: BTreeSet::new(),
+            draws: BTreeMap::new(),
             kept: Vec::new(),
         }
     }
@@ -123,7 +126,7 @@ impl Output {
         let seed =
             f.seed.as_deref().map(|s| parse_seed(s).map_or_else(|| s.to_string(), seed_text));
         let command = |template: &Option<String>, call: Option<&str>| {
-            let dir = self.dir.display().to_string();
+            let dir = shell_word(&self.dir.display().to_string());
             Some(template.as_ref()?.replace("{dir}", &dir).replace("{seed}", call?))
         };
         let call = seed.clone().or_else(|| f.call_id.as_deref().map(shell_word));
@@ -143,6 +146,13 @@ impl Output {
         Ok(())
     }
 
+    /// The call of `seed` was drawn as `draw`: stated of every call, passing
+    /// or not, it tells what the failing ones have in common
+    /// ([`super::Signature::words`]).
+    pub fn drawn(&mut self, seed: u64, draw: &str) {
+        self.draws.insert(seed_text(seed), draw.to_string());
+    }
+
     /// The datagrams of `call`, kept when a finding names the call or when
     /// [`Keep::All`] keeps every call.
     pub fn call(&mut self, call: Call) {
@@ -158,7 +168,7 @@ impl Output {
         for call in &self.kept {
             messages.extend(call.messages());
         }
-        let verdict = Verdict::of(self.run, &self.checks, &self.findings);
+        let verdict = Verdict::of(self.run, &self.checks, &self.findings, &self.draws);
         let files = RunFiles { verdict, findings: self.findings, messages };
         std::fs::create_dir_all(&self.dir)?;
         files.write(&self.dir)?;

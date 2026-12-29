@@ -7,9 +7,14 @@
 //! word ([`Rng::fork`]), so a rate changed on one leaves every other's draws
 //! as they were wherever the two do not meet on the call.
 
+use scenario_harness::actor::answers::Reply;
 use scenario_harness::actor::{ActorCall, ActorSpec};
 
 use crate::{FuzzConfig, Rng};
+
+mod drawn;
+
+pub use drawn::drawn_in;
 
 /// One dimension of the draw, in the order the draw takes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,10 +52,11 @@ pub enum Dim {
     EarlyTalk,
     Move,
     Refer,
+    LostMessage,
 }
 
 impl Dim {
-    pub const COUNT: usize = 33;
+    pub const COUNT: usize = 34;
 
     /// The knob that states the dimension's rate under `prefix`: the word
     /// upper-cased, `-` read as `_` (`CALLFUZZ_` and `bare-final` name
@@ -81,6 +87,9 @@ impl Needs {
     pub const NO_CANCEL: Needs = Needs(4);
     /// The call has a party beside its caller.
     pub const TWO_PARTIES: Needs = Needs(8);
+    /// Every party answers the PRACKs it takes: one left unanswered keeps its
+    /// sender awaiting a final past the caller's BYE.
+    pub const PRACKS_ANSWERED: Needs = Needs(16);
 
     pub const fn and(self, other: Needs) -> Needs {
         Needs(self.0 | other.0)
@@ -91,14 +100,18 @@ impl Needs {
     }
 }
 
-/// How a dimension draws: once on the call, or once on each party, or on
-/// what its parties say, which the lane that plays their audio draws and which
-/// changes no message, but for the re-offer of [`Dim::Move`] and the REFER of [`Dim::Refer`].
+/// How a dimension draws: once on the call, or once on each party, on its
+/// network, or on what its parties say, which the lane that plays their audio
+/// draws and which changes no message, but for the re-offer of [`Dim::Move`]
+/// and the REFER of [`Dim::Refer`].
 #[derive(Clone, Copy)]
 pub enum Draw {
     Call(fn(&mut Rng, &mut ActorCall, &FuzzConfig, &mut Vec<String>)),
     Party(fn(&mut Rng, &mut ActorSpec, &FuzzConfig, &mut Vec<String>)),
     Audio,
+    /// What the network does to the call's messages, drawn before the call is
+    /// built ([`crate::lost_message`]) by the lane that carries them.
+    Network,
 }
 
 /// One dimension: its word, default rate in percent, needs, claim and draw.
@@ -123,16 +136,18 @@ const fn claiming(dim: Dim, word: &'static str, pct: u64, needs: Needs, draw: Dr
 
 const LIVE: Needs = Needs::LIVE_DIALOG;
 const LIVE_CLEAN: Needs = Needs::LIVE_DIALOG.and(Needs::CLEAN_NET);
+const LIVE_UNCANCELLED: Needs = Needs::LIVE_DIALOG.and(Needs::NO_CANCEL);
+const LIVE_PRACKED: Needs = Needs::LIVE_DIALOG.and(Needs::PRACKS_ANSWERED);
 const NONE: Needs = Needs::NONE;
 
 /// Every dimension, in [`Dim`] order. The re-attempt goes first among the
 /// claims and before the dimensions that ride the call it may reshape.
 pub const TABLE: [Row; Dim::COUNT] = [
-    row(Dim::Cancel, "cancel", 25, LIVE, Draw::Call(crate::held::cancel)),
+    row(Dim::Cancel, "cancel", 25, LIVE_UNCANCELLED, Draw::Call(crate::held::cancel)),
     claiming(Dim::Reattempt, "reattempt", 0, LIVE_CLEAN, Draw::Call(crate::reattempt::draw)),
     row(Dim::Jitter, "jitter", 70, NONE, Draw::Call(crate::perturb::jitter)),
     row(Dim::Payload, "payload", 50, NONE, Draw::Call(crate::perturb::payload)),
-    row(Dim::Info, "info", 50, LIVE, Draw::Call(crate::perturb::infos)),
+    row(Dim::Info, "info", 50, LIVE_PRACKED, Draw::Call(crate::perturb::infos)),
     row(Dim::Decor, "decor", 50, NONE, Draw::Party(crate::perturb::decor)),
     row(Dim::Nat, "nat", 20, NONE, Draw::Party(crate::nat::draw)),
     row(Dim::Contact, "contact", 30, NONE, Draw::Party(crate::contact::draw)),
@@ -145,14 +160,14 @@ pub const TABLE: [Row; Dim::COUNT] = [
     row(Dim::AckHold, "ack-hold", 20, LIVE, Draw::Call(crate::holds::hold_ack)),
     row(Dim::Answers, "answers", 20, NONE, Draw::Call(crate::holds::hold_answers)),
     row(Dim::PrackHold, "prack-hold", 20, LIVE, Draw::Call(crate::holds::hold_prack)),
-    row(Dim::Stray, "stray", 10, LIVE.and(Needs::NO_CANCEL), Draw::Call(crate::stray::in_call)),
-    claiming(
-        Dim::StrayLate,
-        "stray-late",
+    row(
+        Dim::Stray,
+        "stray",
         10,
-        LIVE.and(Needs::NO_CANCEL),
-        Draw::Call(crate::stray::late),
+        LIVE_PRACKED.and(Needs::NO_CANCEL),
+        Draw::Call(crate::stray::in_call),
     ),
+    claiming(Dim::StrayLate, "stray-late", 10, LIVE_UNCANCELLED, Draw::Call(crate::stray::late)),
     claiming(
         Dim::Copy,
         "copy",
@@ -173,6 +188,7 @@ pub const TABLE: [Row; Dim::COUNT] = [
     row(Dim::EarlyTalk, "early-talk", 25, NONE, Draw::Audio),
     row(Dim::Move, "move", 15, NONE, Draw::Audio),
     row(Dim::Refer, "refer", 10, NONE, Draw::Audio),
+    row(Dim::LostMessage, "lost-message", 0, NONE, Draw::Network),
 ];
 
 /// Whether `dim`, whose draw takes nothing from its stream, falls on each of
@@ -254,6 +270,7 @@ impl CallFacts {
         meet(!config.lossy && !config.echoes, Needs::CLEAN_NET);
         meet(!crate::wrap::caller_cancels(call), Needs::NO_CANCEL);
         meet(call.actors.len() >= 2, Needs::TWO_PARTIES);
+        meet(call.actors.iter().all(|a| a.answers.prack != Reply::Never), Needs::PRACKS_ANSWERED);
         let end_claimed = call
             .actors
             .iter()
@@ -297,7 +314,7 @@ pub fn draw(
                     }
                 }
             }
-            Draw::Audio => {}
+            Draw::Audio | Draw::Network => {}
         }
     }
 }

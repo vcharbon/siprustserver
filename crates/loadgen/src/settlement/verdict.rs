@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 
 use scenario_harness::actor::ScenarioVerdict;
-use scenario_harness::{AgentBinder, CheckNote, WaiverScope};
+use scenario_harness::{echo, AgentBinder, CheckNote, WaiverScope};
 use sip_net_testkit::RfcFinding;
 
 use super::CallCase;
@@ -24,11 +24,17 @@ pub(super) struct Audit<'a> {
 }
 
 /// The waivers a call's audit applies: its attached case's lowered
-/// `allowViolations`, then the scopes its body declared, the run's
-/// unused-waiver tally folding each by its scope.
-pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
+/// `allowViolations`, the scopes its body declared, then those of the parties
+/// its network made echo peers, the run's unused-waiver tally folding each by
+/// its scope.
+pub(super) fn merged_waivers(
+    case: Option<&CallCase>,
+    plan: Vec<WaiverScope>,
+    echo_parties: &[String],
+) -> Vec<WaiverScope> {
     let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
     merged.extend(plan);
+    merged.extend(echo_parties.iter().flat_map(|party| echo::waivers(party)));
     merged
 }
 

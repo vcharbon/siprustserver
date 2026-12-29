@@ -201,6 +201,28 @@ impl Harness {
     }
 }
 
+impl Harness {
+    /// `endpoint`, a SUT's made outside this harness, recorded and judged on the lane
+    /// `addr#label` as one the harness binds is, `addr` being its address.
+    pub fn adopt_sut(
+        &self,
+        name: impl Into<String>,
+        endpoint: Box<dyn UdpEndpoint>,
+        label: &str,
+        roles: HashSet<sip_net::UaRole>,
+    ) -> Box<dyn UdpEndpoint> {
+        let addr = endpoint.local_addr();
+        self.recorder.register_lane_keyed(format!("{addr}#{label}"), addr, name, NetworkTag::Core);
+        let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles).with_lane_label(label);
+        self.network.adopt(endpoint, &opts)
+    }
+
+    /// The network this harness binds on, recorded and judged.
+    pub fn signalling(&self) -> Arc<dyn SignalingNetwork> {
+        self.network.clone()
+    }
+}
+
 fn parsed(addrs: &[&str]) -> Vec<std::net::SocketAddr> {
     let at = |addr: &&str| addr.parse().unwrap_or_else(|e| panic!("{addr}: {e}"));
     addrs.iter().map(at).collect()

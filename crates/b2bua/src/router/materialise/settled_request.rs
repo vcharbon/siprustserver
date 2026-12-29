@@ -12,7 +12,7 @@ use sip_message::{Method, SipMessage};
 use super::named_requests::answered_on;
 use super::seeds::{names_server_branch, repeat_seed};
 use crate::router::ingress::relinquish_arrival;
-use crate::router::RouterCtx;
+use crate::router::{placed_seeds, RouterCtx};
 
 /// Answer the request `event` carries when it is a copy of one `call` holds
 /// answered; whether it is one. It draws that request's final on the
@@ -36,7 +36,7 @@ pub(in crate::router) async fn answer_copy(
         return false;
     }
     if let Some(repeat) = repeat_seed(call, answered, now_ms) {
-        let _ = ctx.txn.seed(&call.call_ref, vec![repeat]).await;
+        let _ = placed_seeds::seed(ctx, call, vec![repeat]).await;
         return true;
     }
     if answered.response.is_some() {

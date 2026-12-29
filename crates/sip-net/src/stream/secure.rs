@@ -94,6 +94,14 @@ pub struct PeerIdentity {
     pub version: TlsVersion,
 }
 
+impl PeerIdentity {
+    /// The peer `name` of whom nothing else is told but `ends`: no certificate, and the
+    /// version of TLS this side prefers.
+    pub fn told(name: PeerName, ends: Ends) -> Self {
+        Self { name, certificate: None, ends, version: TlsVersion::V1_3 }
+    }
+}
+
 /// Resolves once a peer accepted before is accepted no more.
 pub type Unfit = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
@@ -255,7 +263,7 @@ pub(crate) struct PeerKey(u64);
 
 /// What draws a [`PeerKey`].
 #[derive(Debug, Default)]
-pub(super) struct PeerKeys(std::hash::RandomState);
+pub(crate) struct PeerKeys(std::hash::RandomState);
 
 impl PeerKeys {
     pub fn of(&self, name: &PeerName) -> PeerKey {

@@ -87,9 +87,29 @@ impl B2buaCore {
         self.ctx.txn.metrics()
     }
 
+    /// How many SIP transactions of this worker wait for a message, an INVITE
+    /// for its first response, any other request for its final; none once
+    /// its transaction layer stopped (test/observability).
+    pub async fn unanswered_requests(&self) -> usize {
+        self.ctx.txn.unanswered().await.unwrap_or(0)
+    }
+
     /// Active call count (test/observability).
     pub fn active_calls(&self) -> usize {
         self.ctx.state.active_count()
+    }
+
+    /// How many of the calls it holds have a queue open, which the creation
+    /// count counts: a call taken back has none until its first event.
+    pub fn counted_calls(&self) -> usize {
+        let held = self.ctx.state.live_call_refs();
+        held.iter().filter(|call_ref| self.ctx.dispatcher.has_queue(call_ref)).count()
+    }
+
+    /// Whether every open queue is that of a call it holds: false while a
+    /// call that ended closes its own.
+    pub fn queues_are_of_held_calls(&self) -> bool {
+        self.ctx.dispatcher.queue_count() == self.counted_calls()
     }
 
     /// [`active_calls`](Self::active_calls) and the new calls admitted and not

@@ -157,6 +157,8 @@ dependencies = [
  "http-net-testkit",
  "layer-harness",
  "observe",
+ "repl-net",
+ "repl-net-testkit",
  "scenario-harness",
  "sip-clock",
  "sip-ids",
@@ -166,6 +168,7 @@ dependencies = [
  "sip-proxy",
  "sip-txn",
  "tokio",
+ "topology",
 ]
 
 [[package]]
@@ -1145,6 +1148,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "repl-net-testkit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "repl-net",
+ "sip-clock",
+ "tokio",
+]
+
+[[package]]
 name = "rfc-rules"
 version = "0.1.0"
 dependencies = [
@@ -1543,6 +1556,7 @@ dependencies = [
  "libc",
  "lock-poison",
  "metric-catalogue",
+ "rustix",
  "sip-clock",
  "sip-message",
  "socket2",

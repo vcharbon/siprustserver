@@ -163,6 +163,19 @@ impl Owner {
         );
     }
 
+    /// Keep `tag` as [`remember_uas_tag`](Self::remember_uas_tag) does, for an
+    /// INVITE transaction that ends, unless another tag is remembered there
+    /// within Timer L: that of a later INVITE's final.
+    pub(super) fn keep_uas_tag(&mut self, dialog: (&str, &str), tag: &str, home: HomeId) {
+        let key = (dialog.0.to_string(), dialog.1.to_string(), home);
+        let later = |(held, since): &(String, tokio::time::Instant)| {
+            held != tag && since.elapsed() < ms(TIMER_L)
+        };
+        if !self.recent_uas_tags.get(&key).is_some_and(later) {
+            self.remember_uas_tag(dialog, tag, home);
+        }
+    }
+
     /// Drop every remembered tag past Timer L.
     pub(super) fn forget_expired_uas_tags(&mut self) {
         self.recent_uas_tags.retain(|_, (_, since)| since.elapsed() < ms(TIMER_L));

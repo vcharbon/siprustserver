@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use call::{Call, TerminationCause};
+use call::{Call, LegPeer, TerminationCause};
 use sip_message::{SipMessage, SipRequest};
 use sip_txn::HomeId;
 
@@ -62,7 +62,7 @@ pub(super) async fn arrived(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
-    let CallEvent::Sip { message, src, datagram, home, peer, caller } = event else {
+    let CallEvent::Sip { message, src, datagram, home, peer, caller, .. } = event else {
         return Turn::Consumed;
     };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
@@ -179,6 +179,8 @@ async fn initial_invite_turn(
         return Turn::Consumed;
     }
 
+    let wrote_from = caller.map_or(src, |caller| caller.from);
+    let peer = peer.map(|name| LegPeer { name: name.into(), last_at: Some(wrote_from) });
     let named = (call_ref.to_string(), peer);
     let mut call =
         build_initial_call_as(req, src, (&ctx.config, home), named, &mut turn.ids, now_ms);
@@ -254,6 +256,10 @@ async fn initial_invite_turn(
     // backlog toward that backup may leave the call with none, for life
     // (ADR-0055 §3).
     let topology = topology_from_cookie(req, &ctx.config.self_ordinal, call_ref);
+    let topology = match topology {
+        Some(placed) if !placed.bak.is_empty() => Some(placed),
+        unbacked => ctx.turn_probe.unplaced(&ctx.config.self_ordinal).or(unbacked),
+    };
     let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
     if super::commit::fenced(ctx, call_ref) {
         return Turn::Consumed;

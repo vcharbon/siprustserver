@@ -75,7 +75,7 @@ impl ActionExecutor<'_> {
             .iter()
             .any(|l| l.leg_id == leg_id && l.disposition() == LegDisposition::Cancelling);
         let remote_target = contact_uri(resp.contacts()).unwrap_or_default();
-        let route_set = self.dialog_route_set(uac_route_set(resp), &call.call_ref, leg_id);
+        let route_set = self.dialog_route_set(uac_route_set(resp), call, leg_id);
         if !winner.is_empty() {
             self.track_b_early_dialog(call, leg_id, resp, &winner);
         }
@@ -104,7 +104,8 @@ impl ActionExecutor<'_> {
     /// 2xx is the answer to her INVITE, the a-leg is confirmed and the
     /// caller-facing dialog fronting the winner (or the one the relay will
     /// show it under) is confirmed, the others retiring. The answer body
-    /// relayed toward her is kept as her dialog's cached SDP.
+    /// relayed toward her, the one the 2xx leaves out included
+    /// ([`relay::answer_left_out`]), is kept as her dialog's cached SDP.
     fn reidentify_caller_dialog(&mut self, call: &mut Call, resp: &SipResponse, retired: &Retired) {
         let Retired { leg_id, winner, crossed_cancel } = retired;
         // The answer to her INVITE: relayed — a live call (a terminating
@@ -118,10 +119,6 @@ impl ActionExecutor<'_> {
             && adopted
             && !crossed_cancel
             && call.a_leg.invite_final_sent().is_none();
-        // The caller-facing tag of the dialog this 2xx creates: the one its
-        // relayed provisional or `MapUnshownDialog` showed, or the one the
-        // relay of a live answer takes now (`a_face_tag`). A 2xx crossing the
-        // leg's CANCEL that no caller-facing dialog fronts gives her none.
         let preferred = match fronting_dialog(call, leg_id, winner) {
             Some(d) => Some(d.our_tag.clone()),
             None if answers_the_caller && !winner.is_empty() => {
@@ -140,7 +137,10 @@ impl ActionExecutor<'_> {
         // the description alone wherever the body framed it.
         let answer_body = match call.policy_update_body.clone() {
             Some(call::PolicyUpdateBody::Bytes(b)) => Some(b),
-            _ => resp.sdp().map(<[u8]>::to_vec),
+            _ => resp
+                .sdp()
+                .or_else(|| relay::answer_left_out(call, leg_id, resp))
+                .map(<[u8]>::to_vec),
         };
         if let (Some(body), Some(d)) = (answer_body, own_a_dialog_mut(call)) {
             d.cached_sdp = Some(body);

@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use sip_message::SipMessage;
 use tokio::time::Instant;
 
+use super::Arrival;
 use crate::core::dual_face_tests::{
     caller_invite, caller_src, dual_face_core, dual_face_core_over, parse_msg, worker_bleg_invite,
     CALLEE, INT_PORT, INT_VIP, W1,
@@ -46,7 +47,8 @@ async fn an_invite_that_cannot_leave_with_the_hops_lines_is_answered_513_on_its_
     let invite = filled(&caller_invite("too-large"));
     let mut answers = Vec::new();
     for copy in ["first", "retransmission"] {
-        let outcome = fx.core.route_request(&invite, caller_src(), Face::External).await;
+        let outcome =
+            fx.core.route_request(&invite, Arrival::at(caller_src(), Face::External)).await;
         assert_eq!(outcome.decision, RoutingDecisionKind::Reject, "{copy}");
         let sent = fx.take_sent();
         let [(face, dst, bytes)] = sent.as_slice() else { panic!("{copy}: one answer: {sent:?}") };
@@ -62,7 +64,7 @@ async fn an_invite_that_cannot_leave_with_the_hops_lines_is_answered_513_on_its_
     let cancel = String::from_utf8_lossy(caller_invite("too-large").image())
         .replacen("INVITE sip:", "CANCEL sip:", 1)
         .replacen("CSeq: 1 INVITE", "CSeq: 1 CANCEL", 1);
-    fx.core.route_request(&parse_msg(&cancel), caller_src(), Face::External).await;
+    fx.core.route_request(&parse_msg(&cancel), Arrival::at(caller_src(), Face::External)).await;
     let sent = fx.take_sent();
     let [(face, dst, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
     assert_eq!((*face, *dst), ("ext", caller_src()));
@@ -83,7 +85,7 @@ async fn the_ack_of_a_513_to_a_reinvite_goes_no_further() {
         )
         .replacen("CSeq: 1 INVITE", "CSeq: 2 INVITE", 1);
     let reinvite = filled(&parse_msg(&tagged));
-    fx.core.route_request(&reinvite, caller_src(), Face::External).await;
+    fx.core.route_request(&reinvite, Arrival::at(caller_src(), Face::External)).await;
     let sent = fx.take_sent();
     let [(_, _, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
     let text = String::from_utf8_lossy(bytes);
@@ -91,7 +93,7 @@ async fn the_ack_of_a_513_to_a_reinvite_goes_no_further() {
 
     let ack =
         tagged.replacen("INVITE sip:", "ACK sip:", 1).replacen("CSeq: 2 INVITE", "CSeq: 2 ACK", 1);
-    fx.core.route_request(&parse_msg(&ack), caller_src(), Face::External).await;
+    fx.core.route_request(&parse_msg(&ack), Arrival::at(caller_src(), Face::External)).await;
     let sent = fx.take_sent();
     assert!(sent.is_empty(), "the ACK of the 513 goes no further: {sent:?}");
 }
@@ -101,7 +103,7 @@ async fn a_workers_invite_that_cannot_leave_is_answered_513_on_the_internal_face
     let fx = dual_face_core();
     let worker: SocketAddr = format!("{W1}:5060").parse().expect("an address");
     let invite = filled(&worker_bleg_invite("too-large-int"));
-    fx.core.route_request(&invite, worker, Face::Internal).await;
+    fx.core.route_request(&invite, Arrival::at(worker, Face::Internal)).await;
     let sent = fx.take_sent();
     let [(face, dst, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
     assert_eq!((*face, *dst), ("int", worker));
@@ -135,12 +137,12 @@ async fn an_invite_to_a_name_is_answered_513_once_the_name_is_resolved() {
         1,
     );
     let invite = filled(&parse_msg(&named));
-    fx.core.route_request(&invite, worker, Face::Internal).await;
+    fx.core.route_request(&invite, Arrival::at(worker, Face::Internal)).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(fx.take_sent().is_empty(), "the resolved send is refused, unanswered");
     assert_eq!(fx.metrics().reject_count("message_too_large"), 0);
 
-    fx.core.route_request(&invite, worker, Face::Internal).await;
+    fx.core.route_request(&invite, Arrival::at(worker, Face::Internal)).await;
     let sent = fx.take_sent();
     let [(face, dst, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
     assert_eq!((*face, *dst), ("int", worker));
@@ -162,7 +164,7 @@ CSeq: 1 ACK\r\n\
 Route: <sip:{INT_VIP}:{INT_PORT};lr>\r\n\
 Content-Length: 0\r\n\r\n"
     ));
-    fx.core.route_request(&filled(&ack), worker, Face::Internal).await;
+    fx.core.route_request(&filled(&ack), Arrival::at(worker, Face::Internal)).await;
     let sent = fx.take_sent();
     assert!(sent.is_empty(), "nothing is sent: {sent:?}");
 }

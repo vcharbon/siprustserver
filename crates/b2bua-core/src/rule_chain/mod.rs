@@ -23,7 +23,8 @@ use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
 use crate::rules::actions::{
-    offer_answered, possibly_confirmed, refer_settled, target_refresh, Owed, Settle, Taken,
+    keep_unshown_answer, offer_answered, possibly_confirmed, refer_settled, target_refresh, Owed,
+    Settle, Taken,
 };
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::relay::{note_offer_settled, CountedCopy};
@@ -260,6 +261,7 @@ fn chain_turn(
     // opens an exchange on that leg, counted once as it is received, before
     // the rules read it.
     if let CallEvent::Sip { message, .. } = event {
+        crate::rules::relay::note_stated(&mut call, source_leg_id, message);
         if let SipMessage::Request(req) = message.as_ref() {
             let source = resolved.dialog.as_ref();
             crate::rules::relay::note_request(&mut call, source_leg_id, req, source);
@@ -296,6 +298,9 @@ fn chain_turn(
     } else {
         HandlerResult { call: call.clone(), effects: HandlerEffects::new() }
     };
+    if taken == Some(Taken::Recorded) {
+        keep_unshown_answer(&mut result.call, event, source_leg_id);
+    }
     // The final to the INVITE that dialled the leg is its outcome, recorded
     // after the rules matched the leg as the response found it: a rule that
     // acted on it already recorded it, the first final standing (§17.1.1.2).
@@ -316,6 +321,7 @@ fn chain_turn(
         fw.config,
         event,
         matched_client_txn || counted.is_some(),
+        call::helpers::find_leg(&result.call, source_leg_id),
         &mut result.effects,
         &mut exec.turn.ids,
         now_ms,

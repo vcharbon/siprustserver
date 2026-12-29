@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer_harness::ParanoidViolation;
-use sip_net::{max_udp_payload, BindStreamOpts, Recipient, StreamCounters};
+use sip_net::stream::ByteStreams;
+use sip_net::{max_udp_payload, BindStreamOpts, Origin, Recipient, StreamCounters, StreamLimits};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{
@@ -63,6 +64,15 @@ impl SignalingNetwork for ParanoidSignalingNetwork {
         let max_message = Some(opts.limits.max_message);
         let endpoint = self.inner.bind_stream(opts).await?;
         Ok(Box::new(ParanoidEndpoint { inner: endpoint, max_message }))
+    }
+
+    fn byte_streams(&self) -> Option<Arc<dyn ByteStreams>> {
+        self.inner.byte_streams()
+    }
+
+    fn adopt(&self, endpoint: Box<dyn UdpEndpoint>, opts: &BindUdpOpts) -> Box<dyn UdpEndpoint> {
+        let max_message = Some(StreamLimits::DEFAULT.max_message);
+        Box::new(ParanoidEndpoint { inner: self.inner.adopt(endpoint, opts), max_message })
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -145,8 +155,28 @@ impl UdpEndpoint for ParanoidEndpoint {
         self.check_send(buf, dst);
         self.inner.send_on(buf, dst, recipient).await
     }
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        origin: Origin<'_>,
+        other: Option<SocketAddr>,
+    ) -> Result<(), SendError> {
+        self.check_send(buf, dst);
+        self.inner.pass_on(buf, dst, origin, other).await
+    }
+    async fn leave(&self) -> bool {
+        self.inner.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
+    }
+    fn connection_of(
+        &self,
+        number: u64,
+        peer: Option<&sip_net::stream::PeerName>,
+    ) -> Option<sip_net::ConnectionId> {
+        self.inner.connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.inner.peer_at(dst)

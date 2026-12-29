@@ -19,6 +19,7 @@ use super::dual_face_tests::{
     dual_face_core, dual_face_core_over, dual_face_core_routing, header_lines, parse_msg, Fixture,
     EXT_PORT, EXT_VIP, INT_PORT, INT_VIP, W1,
 };
+use super::request::Arrival;
 use crate::addr::ProxyAddr;
 use crate::load_observer::{LoadObserverConfig, WorkerLoadObserver};
 use crate::observability::metrics::{Direction, Face};
@@ -156,7 +157,7 @@ fn top_via(bytes: &[u8]) -> String {
 async fn a_request_arriving_external_leaves_internal_whatever_its_source_address() {
     let f = dual_face_core();
     let src = sa(NEAR_CALLER, 5060);
-    f.core.route_request(&caller_invite(NEAR_CALLER), src, Face::External).await;
+    f.core.route_request(&caller_invite(NEAR_CALLER), Arrival::at(src, Face::External)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W1, 5060)));
     assert!(top_via(&bytes).contains(&int_advertise()));
@@ -170,7 +171,7 @@ async fn a_request_arriving_external_leaves_internal_whatever_its_target_address
     let f = core_over_two_workers();
     let route = format!("<sip:{EXT_VIP}:{EXT_PORT};target={W_ELSEWHERE}:5060;lr>");
     let msg = bye("192.168.60.10", &route, "sip:b2bua@example.com");
-    f.core.route_request(&msg, sa("192.168.60.10", 5060), Face::External).await;
+    f.core.route_request(&msg, Arrival::at(sa("192.168.60.10", 5060), Face::External)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W_ELSEWHERE, 5060)));
     assert!(top_via(&bytes).contains(&int_advertise()));
@@ -182,7 +183,9 @@ async fn a_request_arriving_external_leaves_internal_whatever_its_target_address
 async fn a_contact_naming_a_host_near_the_workers_leaves_external() {
     let f = core_over_two_workers();
     let uri = format!("sip:mallory@{NEAR_HOST}:9999");
-    f.core.route_request(&bye(W1, &worker_marker(), &uri), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&bye(W1, &worker_marker(), &uri), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(NEAR_HOST, 9999)));
     assert!(top_via(&bytes).contains(&ext_advertise()));
@@ -192,12 +195,16 @@ async fn a_contact_naming_a_host_near_the_workers_leaves_external() {
 async fn a_contact_naming_a_registry_worker_leaves_external() {
     let f = core_over_two_workers();
     let uri = format!("sip:mallory@{W_ELSEWHERE}:5060");
-    f.core.route_request(&bye(W1, &worker_marker(), &uri), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&bye(W1, &worker_marker(), &uri), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(W_ELSEWHERE, 5060)));
     assert!(top_via(&bytes).contains(&ext_advertise()));
     let uri = format!("sip:mallory@{W1}:5060");
-    f.core.route_request(&bye(W1, &worker_marker(), &uri), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&bye(W1, &worker_marker(), &uri), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     assert_eq!(one_sent(&f).0, "ext", "the sender's own address too");
 }
 
@@ -207,7 +214,7 @@ async fn a_loose_hop_leaves_external_whatever_its_target() {
     let route =
         format!("<sip:{INT_VIP}:{INT_PORT};target={W1}:5060;lr>, <sip:{NEAR_HOST}:5060;lr>");
     let msg = bye(UNLISTED, &route, "sip:bob@example.com");
-    f.core.route_request(&msg, sa(UNLISTED, 5060), Face::Internal).await;
+    f.core.route_request(&msg, Arrival::at(sa(UNLISTED, 5060), Face::Internal)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(NEAR_HOST, 5060)));
     assert!(top_via(&bytes).contains(&ext_advertise()));
@@ -231,7 +238,7 @@ Contact: <sip:b2bua@{EXT_VIP}:{EXT_PORT}>\r\n\
 Route: <sip:{INT_VIP}:{INT_PORT};lr>\r\n\
 Content-Length: 0\r\n\r\n"
     ));
-    f.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
+    f.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, _, bytes) = one_sent(&f);
     assert_eq!(face, "ext");
     let rrs = header_lines(&bytes, "Record-Route");
@@ -246,7 +253,7 @@ Content-Length: 0\r\n\r\n"
 #[tokio::test]
 async fn a_re_entry_with_no_record_route_between_the_passes_stays_internal() {
     let (f, strategy) = signed_core();
-    f.core.route_request(&re_entry_bye(&strategy), sa(W1, 5060), Face::Internal).await;
+    f.core.route_request(&re_entry_bye(&strategy), Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W_ELSEWHERE, 5060)));
     assert!(top_via(&bytes).contains(&int_advertise()));
@@ -263,7 +270,7 @@ CSeq: 2 BYE\r\n\
 Content-Length: 0\r\n\r\n"
     ));
     let SipMessage::Response(resp) = answer else { panic!("a response") };
-    f.core.handle_response(resp, sa(W_ELSEWHERE, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W_ELSEWHERE, 5060), Face::Internal)).await;
     let (face, dst, relayed) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W1, 5060)));
     assert!(
@@ -280,8 +287,8 @@ async fn the_other_instance_picks_the_same_egress_with_no_memo() {
     let (one, strategy) = signed_core();
     let (other, _) = signed_core();
     let msg = re_entry_bye(&strategy);
-    one.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
-    other.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
+    one.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
+    other.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (first, second) = (one_sent(&one), one_sent(&other));
     assert_eq!((first.0, first.1), ("int", sa(W_ELSEWHERE, 5060)));
     assert_eq!((second.0, second.1), (first.0, first.1));
@@ -300,7 +307,7 @@ Content-Length: 0\r\n\r\n"
     )) else {
         panic!("a response")
     };
-    other.core.handle_response(resp, sa(W_ELSEWHERE, 5060), Face::Internal).await;
+    other.core.handle_response(resp, Arrival::at(sa(W_ELSEWHERE, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&other);
     assert_eq!((face, dst), ("int", sa(W1, 5060)), "the marker holds at either instance");
 }
@@ -310,7 +317,7 @@ async fn a_request_arriving_internal_for_any_other_target_leaves_external() {
     let f = core_over_two_workers();
     let route = format!("<sip:{INT_VIP}:{INT_PORT};target={NEAR_HOST}:5060;lr>");
     let msg = bye(UNLISTED, &route, "sip:bob@example.com");
-    f.core.route_request(&msg, sa(UNLISTED, 5060), Face::Internal).await;
+    f.core.route_request(&msg, Arrival::at(sa(UNLISTED, 5060), Face::Internal)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(NEAR_HOST, 5060)));
     assert!(top_via(&bytes).contains(&ext_advertise()));
@@ -331,7 +338,9 @@ impl HostResolver for NearResolver {
 async fn a_name_target_and_its_resolved_address_are_one_face() {
     let f = dual_face_core_over(two_workers(), Some(Arc::new(NearResolver)));
     let uri = "sip:bob@callee.example:5060";
-    f.core.route_request(&bye(W1, &worker_marker(), uri), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&bye(W1, &worker_marker(), uri), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!(dst, sa(NEAR_HOST, 5060));
@@ -361,7 +370,9 @@ async fn a_prewarmed_name_is_warm_on_the_face_its_request_leaves() {
     assert_eq!(lookups.load(Ordering::SeqCst), 1, "the prewarm resolved it");
 
     let uri = "sip:bob@callee.example:5060";
-    f.core.route_request(&bye(W1, &worker_marker(), uri), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&bye(W1, &worker_marker(), uri), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(NEAR_HOST, 5060)));
@@ -389,7 +400,7 @@ async fn a_response_arriving_external_leaves_internal_whatever_the_workers_addre
         "Via: SIP/2.0/UDP {EXT_VIP}:{EXT_PORT};branch=z9hG4bKp\r\n\
 Via: SIP/2.0/UDP {W_ELSEWHERE}:5060;branch=z9hG4bKw\r\n"
     ));
-    f.core.handle_response(resp, sa("192.168.60.20", 5060), Face::External).await;
+    f.core.handle_response(resp, Arrival::at(sa("192.168.60.20", 5060), Face::External)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W_ELSEWHERE, 5060)));
 }
@@ -401,7 +412,7 @@ async fn a_response_the_owner_rule_sends_elsewhere_leaves_internal() {
         "Via: SIP/2.0/UDP {INT_VIP}:{INT_PORT};branch=z9hG4bKp;same-face\r\n\
 Via: SIP/2.0/UDP {W1}:5060;branch=z9hG4bKw\r\n"
     ));
-    f.core.handle_response(resp, sa(W1, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W_ELSEWHERE, 5060)));
 }
@@ -428,7 +439,7 @@ async fn an_unmarked_response_naming_a_departed_worker_follows_its_via_external(
         "Via: SIP/2.0/UDP {INT_VIP}:{INT_PORT};branch=z9hG4bKp\r\n\
 Via: SIP/2.0/UDP {W1}:5060;branch=z9hG4bKc;received=203.0.113.66;rport=40000\r\n"
     ));
-    f.core.handle_response(resp, sa(W_ELSEWHERE, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W_ELSEWHERE, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa("203.0.113.66", 40000)), "to her, not to w1's new address");
 }
@@ -446,7 +457,7 @@ async fn an_unmarked_response_naming_a_dead_worker_is_not_dropped() {
         "Via: SIP/2.0/UDP {INT_VIP}:{INT_PORT};branch=z9hG4bKp\r\n\
 Via: SIP/2.0/UDP {W1}:5060;branch=z9hG4bKc;received=203.0.113.66;rport=40000\r\n"
     ));
-    f.core.handle_response(resp, sa(W_ELSEWHERE, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W_ELSEWHERE, 5060), Face::Internal)).await;
     let sent = f.take_sent();
     assert_eq!(sent.len(), 1, "not dropped");
     assert_eq!((sent[0].0, sent[0].1), ("ext", sa("203.0.113.66", 40000)));
@@ -469,7 +480,7 @@ Contact: <sip:b2bua@{EXT_VIP}:{EXT_PORT}>\r\n\
 Route: <sip:{INT_VIP}:{INT_PORT};lr>\r\n\
 Content-Length: 0\r\n\r\n"
     ));
-    f.core.route_request(&dial, sa(W1, 5060), Face::Internal).await;
+    f.core.route_request(&dial, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, _, bytes) = one_sent(&f);
     assert_eq!(face, "ext");
     let via = header_lines(&bytes, "Via");
@@ -485,7 +496,7 @@ Content-Length: 0\r\n\r\n"
     )) else {
         panic!("a response")
     };
-    f.core.handle_response(resp, sa(NEAR_HOST, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(NEAR_HOST, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W1, 5060)));
 }
@@ -499,7 +510,7 @@ async fn a_marked_response_to_a_translated_worker_leaves_internal() {
         "Via: SIP/2.0/UDP {INT_VIP}:{INT_PORT};branch=z9hG4bKp;same-face\r\n\
 Via: SIP/2.0/UDP {W1}:5060;branch=z9hG4bKw;received={NODE};rport=40001\r\n"
     ));
-    f.core.handle_response(resp, sa(W_ELSEWHERE, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W_ELSEWHERE, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(NODE, 40001)));
 }
@@ -512,7 +523,7 @@ async fn a_response_to_a_caller_leaves_external_whatever_her_address() {
         "Via: SIP/2.0/UDP {INT_VIP}:{INT_PORT};branch=z9hG4bKp\r\n\
 Via: SIP/2.0/UDP {NEAR_CALLER}:5060;branch=z9hG4bKc\r\n"
     ));
-    f.core.handle_response(resp, sa(W1, 5060), Face::Internal).await;
+    f.core.handle_response(resp, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa(NEAR_CALLER, 5060)));
     assert_eq!(f.metrics().face_messages_total(Face::External, Direction::Outbound), 1);
@@ -536,7 +547,7 @@ Content-Length: 0\r\n\r\n"
 async fn an_own_final_leaves_the_external_face_it_was_asked_on() {
     let f = core_over_two_workers();
     let src = sa(NEAR_CALLER, 5060);
-    f.core.route_request(&out_of_hops(NEAR_CALLER), src, Face::External).await;
+    f.core.route_request(&out_of_hops(NEAR_CALLER), Arrival::at(src, Face::External)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert!(String::from_utf8_lossy(&bytes).starts_with("SIP/2.0 483"));
     assert_eq!((face, dst), ("ext", src));
@@ -546,7 +557,7 @@ async fn an_own_final_leaves_the_external_face_it_was_asked_on() {
 async fn an_own_final_leaves_the_internal_face_it_was_asked_on() {
     let f = core_over_two_workers();
     let src = sa(NODE, 40001);
-    f.core.route_request(&out_of_hops(W1), src, Face::Internal).await;
+    f.core.route_request(&out_of_hops(W1), Arrival::at(src, Face::Internal)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert!(String::from_utf8_lossy(&bytes).starts_with("SIP/2.0 483"));
     assert_eq!((face, dst), ("int", src));
@@ -559,12 +570,14 @@ async fn a_sender_no_registry_holds_gets_its_response_where_its_request_stayed()
     let f = core_over_two_workers();
     let route = format!("<sip:{INT_VIP}:{INT_PORT};target={W1}:5060;lr>");
     let msg = bye(UNLISTED, &route, "sip:bob@example.com");
-    f.core.route_request(&msg, sa(UNLISTED, 5060), Face::Internal).await;
+    f.core.route_request(&msg, Arrival::at(sa(UNLISTED, 5060), Face::Internal)).await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W1, 5060)));
     let vias: String =
         header_lines(&bytes, "Via").iter().map(|v| format!("Via: {v}\r\n")).collect();
-    f.core.handle_response(response_with_vias(&vias), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .handle_response(response_with_vias(&vias), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(UNLISTED, 5060)));
 }
@@ -599,7 +612,9 @@ Route: {route}\r\n\
 Content-Length: 0\r\n\r\n"
         ))
     };
-    f.core.route_request(&in_dialog("INVITE", "2"), sa(W1, 5060), Face::Internal).await;
+    f.core
+        .route_request(&in_dialog("INVITE", "2"), Arrival::at(sa(W1, 5060), Face::Internal))
+        .await;
     let (face, dst, bytes) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(W_ELSEWHERE, 5060)));
     let vias: String =
@@ -614,10 +629,10 @@ Content-Length: 0\r\n\r\n"
     )) else {
         panic!("a response")
     };
-    f.core.handle_response(refused, sa(NODE, 40001), Face::Internal).await;
+    f.core.handle_response(refused, Arrival::at(sa(NODE, 40001), Face::Internal)).await;
     assert_eq!(one_sent(&f).1, sa(W1, 5060), "the 488 relays to the sender");
 
-    f.core.route_request(&in_dialog("ACK", "2"), sa(W1, 5060), Face::Internal).await;
+    f.core.route_request(&in_dialog("ACK", "2"), Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("int", sa(NODE, 40001)));
 }
@@ -633,7 +648,7 @@ async fn a_callers_record_route_does_not_aim_a_worker_at_the_internal_plane() {
          <sip:{EXT_VIP}:{EXT_PORT};lr>, <sip:{INT_VIP}:{INT_PORT};lr>"
     );
     let msg = bye(W1, &route, "sip:mallory@203.0.113.66:5060");
-    f.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
+    f.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
     let (face, dst, _) = one_sent(&f);
     assert_eq!((face, dst), ("ext", sa("203.0.113.66", 5060)), "to her, on the external face");
 }
@@ -665,7 +680,7 @@ Content-Length: 0\r\n\r\n",
              <sip:{EXT_VIP}:{EXT_PORT}{last};lr>, <sip:{INT_VIP}:{INT_PORT};lr>"
         );
         let msg = bye(W1, &route, "sip:mallory@203.0.113.66:5060");
-        f.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
+        f.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
         let (face, dst, _) = one_sent(&f);
         assert_eq!((face, dst), ("ext", sa("203.0.113.66", 5060)), "last entry: {last:?}");
     }
@@ -691,11 +706,13 @@ Contact: <sip:alice@203.0.113.66:40000>\r\n\
 Content-Length: 0\r\n\r\n"
         ));
         let src = sa("203.0.113.66", 40000);
-        f.core.route_request(&invite, src, Face::External).await;
+        f.core.route_request(&invite, Arrival::at(src, Face::External)).await;
         let (_, _, bytes) = one_sent(&f);
         let vias: String =
             header_lines(&bytes, "Via").iter().map(|v| format!("Via: {v}\r\n")).collect();
-        f.core.handle_response(response_with_vias(&vias), sa(W1, 5060), Face::Internal).await;
+        f.core
+            .handle_response(response_with_vias(&vias), Arrival::at(sa(W1, 5060), Face::Internal))
+            .await;
         let (face, dst, _) = one_sent(&f);
         assert_eq!((face, dst), ("ext", src), "the face her INVITE reached, her Via {own_via:?}");
     }
@@ -761,7 +778,7 @@ CSeq: 2 {method}\r\n\
 Route: {route}\r\n\
 Content-Length: 0\r\n\r\n"
         ));
-        f.core.route_request(&msg, sa(W1, 5060), Face::Internal).await;
+        f.core.route_request(&msg, Arrival::at(sa(W1, 5060), Face::Internal)).await;
         let (face, dst, bytes) = one_sent(&f);
         assert_eq!((face, dst), ("int", sa(left, 5060)), "{method}");
         assert!(top_via(&bytes).contains(&int_advertise()), "{method}: {}", top_via(&bytes));

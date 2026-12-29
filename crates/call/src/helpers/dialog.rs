@@ -12,6 +12,7 @@ use super::invite_records::{
 use super::leg::find_leg;
 use super::lens::{update_dialog, update_leg};
 use super::peering::relay_peer_dialog;
+use super::services::own_reinvite_parked;
 
 // ── CSeq ────────────────────────────────────────────────────────────────────
 
@@ -154,7 +155,8 @@ pub fn refusal_unacknowledged(call: &Call, leg_id: &str, id: &DialogId) -> Optio
 /// target's, whose early dialog the relay would ride. An offer this side made
 /// in an UPDATE or a PRACK, still unanswered, holds a dialog as well (RFC 3264
 /// §4): on the sender's, relayed or its own ([`request_offer_unanswered`]); on
-/// the relay target's, its own ([`own_request_offer_unanswered`]).
+/// the relay target's, any but the sender's ([`other_offer_unanswered`]), or its
+/// own re-INVITE that waits to leave there ([`own_reinvite_parked`]).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
     named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
@@ -162,7 +164,8 @@ pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>)
         || relay_peer_dialog(call, source_leg_id, source).is_some_and(|(leg, d)| {
             invite_transaction_open(d)
                 || initial_invite_unanswered(call, leg)
-                || own_request_offer_unanswered(d)
+                || other_offer_unanswered(call, source_leg_id, source, d)
+                || own_reinvite_parked(call, &leg.leg_id)
         })
 }
 
@@ -239,6 +242,25 @@ pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&Dia
     })
 }
 
+/// The relayed UPDATE offers awaiting their final on `leg_id`'s dialog `id`,
+/// each with the leg that owes that final: an offer the dialog's peer sent on
+/// it, relayed to another leg, and one another leg sent, relayed onto it.
+/// Until then no other offer leaves on the dialog, in either direction (RFC
+/// 3264 §4, RFC 3311 §5.2). An UPDATE with no description offers nothing.
+pub fn relayed_update_offers<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    id: &DialogId,
+) -> Vec<(&'a Leg, &'a RequestRecord)> {
+    let Some((leg, dialog)) = named_dialog_of(call, leg_id, Some(id)) else { return Vec::new() };
+    let hers = std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|holder| {
+        let records = holder.dialogs.iter().flat_map(|d| &d.requests);
+        records.filter(|r| r.sent_on(leg, dialog)).map(move |r| (holder, r))
+    });
+    let onto = dialog.requests.iter().filter(|r| r.is_relay()).map(|r| (leg, r));
+    hers.chain(onto).filter(|(_, r)| r.method == "UPDATE" && r.offered).collect()
+}
+
 /// Whether a request this side sent within `source_leg_id`'s dialog `source`,
 /// relayed or its own, awaits its final: the dialog holds a request of the
 /// UAS's pending, which a 491 to its peer's request names (RFC 3261
@@ -258,10 +280,19 @@ pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
     unanswered_request_offers(dialog).next().is_some()
 }
 
-/// [`request_offer_unanswered`] for this stack's own requests only: what the
-/// glare guards read on the dialog a peer's request would be relayed onto.
-pub fn own_request_offer_unanswered(dialog: &Dialog) -> bool {
-    unanswered_request_offers(dialog).any(RequestRecord::is_own)
+/// [`request_offer_unanswered`] on `target`, the dialog a request that
+/// `source_leg_id`'s peer sends on its dialog `source` would be relayed onto,
+/// for any offer but that peer's: this stack's own, or one relayed there for
+/// another party. Where `source` names no dialog, this stack's own alone.
+pub fn other_offer_unanswered(
+    call: &Call,
+    source_leg_id: &str,
+    source: Option<&DialogId>,
+    target: &Dialog,
+) -> bool {
+    let sender = named_dialog_of(call, source_leg_id, source);
+    unanswered_request_offers(target)
+        .any(|r| r.is_own() || sender.is_some_and(|(leg, d)| !r.sent_on(leg, d)))
 }
 
 /// The UPDATEs and PRACKs this side sent on `dialog` that carried an offer

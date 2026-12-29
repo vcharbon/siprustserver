@@ -158,7 +158,7 @@ fn a_contact_with_escaped_headers_targets_requests_without_them() {
     for (label, built) in [
         ("ack-2xx", generate_ack_for_2xx_from_invite(&initial, &ok, "z9hG4bK-a", None)),
         ("ack-2xx-reinvite", generate_ack_for_2xx_from_invite(&reinvite, &ok, "z9hG4bK-a", None)),
-        ("bye-2xx", generate_bye_for_2xx_from_invite(&initial, &ok, 2, "z9hG4bK-b")),
+        ("bye-2xx", generate_bye_for_2xx_from_invite(&initial, &ok, 2, "z9hG4bK-b", &[])),
     ] {
         assert_eq!(request_uri(label, built), target, "{label}");
     }

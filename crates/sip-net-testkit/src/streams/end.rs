@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use sip_net::stream::CountedStream;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::Instant;
 
@@ -53,6 +54,12 @@ impl SimStream {
             return Some(io::ErrorKind::TimedOut.into());
         }
         self.reads.is_aborted().then(|| io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+impl CountedStream for SimStream {
+    fn unacknowledged(&self) -> Option<usize> {
+        Some(self.writes.unacknowledged())
     }
 }
 

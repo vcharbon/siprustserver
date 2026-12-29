@@ -140,7 +140,7 @@ async fn proxy_emits_no_100_and_relays_the_downstream_100_18x_and_final() {
     assert_eq!(relayed.method(), "ACK");
 
     let bye =
-        generate_bye_for_2xx_from_invite(&invite, &ok, 2, "z9hG4bK-alice-bye").expect("a BYE");
+        generate_bye_for_2xx_from_invite(&invite, &ok, 2, "z9hG4bK-alice-bye", &[]).expect("a BYE");
     alice.send_to(bye.image(), proxy.addr()).await.unwrap();
     let packet = next(&*bob, "the BYE relays downstream").await;
     let fwd_bye = request(&packet);

@@ -17,19 +17,19 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
 
 ## Decision
 
-1. **One module.** Every explanation that reads loss is a function of `rfc_rules::loss`, one
-   per question: a side's own request refused (500 behind a higher CSeq, 481 on an ended
-   dialog); an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
-   gap, a CSeq gone backwards, a request on an ended dialog, a re-INVITE over an accepted
-   INVITE, a final's To tag, a reliable provisional after the final); an owed ACK or PRACK
-   missing at the taker; a message taken behind a later one it was sent before; a relayed
-   refusal; a relay's two session plans disagreeing over the other leg's lost BYE or answer.
-   Whether a loss explains a finding is not observation policy. The adapter keeps its policy
-   (closed views, vantages, relay skips) and the condition that hands a finding to an
-   explanation: its emitter is no recorded bind, or the row is a taker's. A scenario's accepted
-   endings explain no finding: they read `LossNotes`, the actor's projection of its lane's
-   provider, where on load an unreliable provisional's copy delayed in the network, a hold,
-   reads as lost to its sender, who rings again.
+1. **One module.** Every explanation that reads loss is a function of `rfc_rules::loss`, one per
+   question: a side's own request refused (500 behind a higher CSeq, 481 on an ended dialog) or
+   unanswered, its 2xx lost as a BYE ended the dialog; an owed final lost, or answered 481; a
+   peer's message charged at its taker (a CSeq gap, a CSeq gone backwards, a request on an ended
+   dialog, a re-INVITE over an accepted INVITE, a final's To tag, a reliable provisional after
+   the final); an owed ACK or PRACK missing at the taker; a message taken behind a later one it
+   was sent before; a relayed refusal; a relay's two session plans disagreeing over the other
+   leg's lost BYE or answer. The adapter keeps its policy (closed views, vantages, relay skips)
+   and the condition that hands a finding to an explanation: its emitter is no recorded bind, or
+   the row is a taker's. A scenario's accepted endings explain no finding: they read
+   `LossNotes`, the actor's projection of its lane's provider, where on load an unreliable
+   provisional's copy delayed in the network, a hold, reads as lost to its sender, who rings
+   again.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
    (its ends, kind, Call-ID, CSeq, branch, tags, `RSeq`), the marks the explanations read

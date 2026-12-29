@@ -5,7 +5,7 @@
 use call::Call;
 use sip_message::Transport;
 
-use crate::config::{B2buaConfig, Front};
+use crate::config::B2buaConfig;
 
 /// The home `call`'s leg `leg_id` lives on, as its record names it; `None`,
 /// the first home, for a leg the call does not hold.
@@ -35,15 +35,18 @@ impl StatedHome<'_> {
     }
 
     /// [`home_place`](Self::home_place), refused for a named peer where the node
-    /// would dial another in its place: from a home that authenticates nobody, or
-    /// behind the front proxy, whom every leg is with.
+    /// would dial another in its place ([`B2buaConfig::knows_peers_at`]), and for none
+    /// where the node cannot tell whom it would dial
+    /// ([`B2buaConfig::needs_a_named_peer_at`]).
     fn place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
         let place = self.home_place(config, from)?;
-        let over = config.homes.get(usize::from(place)).map(|home| home.transport);
-        let is_known = over.unwrap_or(config.sip_transport) == Transport::Tls
-            && config.front == Front::Standalone;
         match self.peer {
-            Some(peer) if !is_known => Err(UnknownHome(format!("that knows the peer {peer}"))),
+            Some(peer) if !config.knows_peers_at(place) => {
+                Err(UnknownHome(format!("that knows the peer {peer}")))
+            }
+            None if config.needs_a_named_peer_at(place) => {
+                Err(UnknownHome("over TLS to a peer it does not name".into()))
+            }
             _ => Ok(place),
         }
     }

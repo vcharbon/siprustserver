@@ -9,6 +9,7 @@ use b2bua_sdk::event::CallEvent;
 use repl_net::frame::Partition;
 use tokio::time::Instant;
 
+use super::leave::leave;
 use super::B2buaCore;
 use crate::drain::{DrainBounds, GraceEnd};
 use crate::repl::PeerLink;
@@ -109,6 +110,13 @@ impl B2buaCore {
                     })
                 }
             }),
+            end_links: Arc::new({
+                let ctx = self.ctx.clone();
+                move |within| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move { leave(&ctx, within).await })
+                }
+            }),
             releases_waiting: Arc::new({
                 let ctx = self.ctx.clone();
                 move || limiter.unsent() + crate::anchor::unsent(&ctx)
@@ -129,7 +137,9 @@ impl B2buaCore {
     /// membership that read its flows under this incarnation to report
     /// applying their heads. The writes it made last, the endings its grace
     /// made included, are then read before its streams end, so its departure
-    /// leaves no stale copy to take over. Returns the peers still behind when
+    /// leaves no stale copy to take over. The streams end before this returns, and the links
+    /// of the front proxies with the process, after: the backup a proxy then hands a message
+    /// to finds this worker gone. Returns the peers still behind when
     /// it stopped waiting.
     pub async fn close_drained(&self, bounds: DrainBounds) -> Vec<String> {
         self.ctx.dispatcher.halt();
@@ -139,6 +149,7 @@ impl B2buaCore {
             let behind = self.peers_behind_head();
             let now = Instant::now();
             if behind.is_empty() || now >= until {
+                self.fence.end_replication().await;
                 return behind;
             }
             tokio::time::sleep(HEAD_READ_TICK.min(until - now)).await;

@@ -17,11 +17,14 @@ const ADVERTISED_PORTS: std::ops::Range<u16> = 29_000..30_000;
 pub(crate) fn draw(
     rng: &mut Rng,
     actor: &mut ActorSpec,
-    _config: &FuzzConfig,
+    config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
     let span = u64::from(ADVERTISED_PORTS.end - ADVERTISED_PORTS.start);
     let port = ADVERTISED_PORTS.start + rng.below(span) as u16;
-    actor.agent.advertise(SocketAddr::new(actor.agent.addr().ip(), port));
-    notes.push(format!("nat({}):{port}", actor.role));
+    let note = format!("nat({}):{port}", actor.role);
+    if config.only.keeps(&note) {
+        actor.agent.advertise(SocketAddr::new(actor.agent.addr().ip(), port));
+        notes.push(note);
+    }
 }

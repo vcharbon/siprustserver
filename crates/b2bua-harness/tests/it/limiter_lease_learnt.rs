@@ -173,6 +173,7 @@ impl Scene {
 /// at the worker's default.
 #[tokio::test(start_paused = true)]
 async fn a_queued_release_is_given_up_one_limiter_lease_after_it_was_queued() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 20;
     let s = Scene::new("lease-learnt-release-shorter", LEASE_SEC, |_| {}).await;
     let mut dialog = s.establish().await;
@@ -214,6 +215,7 @@ async fn a_queued_release_is_given_up_one_limiter_lease_after_it_was_queued() {
 /// and frees the call the limiter still counts.
 #[tokio::test(start_paused = true)]
 async fn a_queued_release_is_kept_as_long_as_the_limiters_longer_lease() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 200;
     let s = Scene::new("lease-learnt-release-longer", LEASE_SEC, |_| {}).await;
     let mut dialog = s.establish().await;
@@ -248,6 +250,7 @@ async fn a_queued_release_is_kept_as_long_as_the_limiters_longer_lease() {
 /// its first mark, and the call's next refresh marks it again.
 #[tokio::test(start_paused = true)]
 async fn a_refresh_due_is_given_up_one_limiter_lease_after_its_first_mark() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 20;
     let s = Scene::new("lease-learnt-refresh-shorter", LEASE_SEC, |_| {}).await;
     s.stall.send_replace(Stall::Refreshes);
@@ -283,6 +286,7 @@ async fn a_refresh_due_is_given_up_one_limiter_lease_after_its_first_mark() {
 /// that states it, and the calls still end drained.
 #[tokio::test(start_paused = true)]
 async fn a_limiter_lease_the_refresh_reaches_is_counted_once_per_change() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 4;
     let s = Scene::new("lease-learnt-too-short", LEASE_SEC, |_| {}).await;
     let too_short = "b2bua_limiter_lease_too_short_total";
@@ -334,6 +338,7 @@ async fn a_first_stated_lease_equal_to_the_assumed_one_is_checked() {
 /// the call's set never lapses, and counts the clamp.
 #[tokio::test(start_paused = true)]
 async fn a_short_lease_shortens_the_refresh_period_to_a_third_of_it() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 6;
     let s =
         Scene::new("lease-learnt-refresh-clamped", LEASE_SEC, |c| c.limiter_refresh_sec = 40).await;
@@ -365,6 +370,7 @@ async fn a_short_lease_shortens_the_refresh_period_to_a_third_of_it() {
 /// admit, and the refresh leaves then.
 #[tokio::test(start_paused = true)]
 async fn a_call_s_first_refresh_falls_due_one_learnt_period_after_its_admit() {
+    b2bua_harness::one_worker("the limiter's lease is learnt by the process");
     const LEASE_SEC: i64 = 6;
     const LEARNT_PERIOD_MS: i64 = 2_000;
     const CALL_ID: &str = "first-refresh@127.0.0.1";

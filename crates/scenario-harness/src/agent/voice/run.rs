@@ -226,6 +226,7 @@ impl Voices {
                 offending: None,
                 charged: None,
                 counterpart: None,
+                at_ms: None,
             })
             .collect()
     }
@@ -264,6 +265,7 @@ impl Voices {
                     offending: None,
                     charged: None,
                     counterpart: Some(media_lane(&h.speaker.agent)),
+                    at_ms: None,
                 };
                 Some((judged.level, finding))
             })

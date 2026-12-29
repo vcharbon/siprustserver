@@ -4,6 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua::repl::ReplicatingCallStore;
 use b2bua::B2buaCore;
@@ -14,6 +15,9 @@ use crate::views::{Belief, Incarnation};
 
 mod closing_cdr;
 pub(crate) use closing_cdr::NodeCdr;
+
+/// How long a process takes to end once its drained close ran.
+const ENDS_AFTER: Duration = Duration::from_millis(5);
 
 impl ReplicatedB2buaSut {
     /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
@@ -29,6 +33,15 @@ impl ReplicatedB2buaSut {
         self.retire_incarnation("crash");
     }
 
+    /// The machine vanishes: as [`crash`](Self::crash), but it closes nothing, so a peer
+    /// reads its streams silent. The caller stalled them.
+    pub fn vanish(&mut self) {
+        if let Some(core) = self.core.take() {
+            core.abort();
+        }
+        self.crash();
+    }
+
     /// EXIT a process drained under `bounds` as its shutdown does: its
     /// drained close runs ([`B2buaCore::close_drained`]), then its sockets
     /// close, each delivering what the process already sent, unlike
@@ -36,10 +49,29 @@ impl ReplicatedB2buaSut {
     /// frame. Its memory goes as on a crash; the node is inert until
     /// [`reboot`](Self::reboot).
     pub async fn exit(&mut self, bounds: b2bua::drain::DrainBounds) {
-        if let Some(mut core) = self.core.take() {
+        if let Some(core) = self.core.take() {
             core.close_drained(bounds).await;
             core.abort();
         }
+        self.exited();
+    }
+
+    /// Begin the [`exit`](Self::exit) of a drained process beside the test; once it ended,
+    /// [`exited`](Self::exited) is owed. A process outlives its drained close a while
+    /// (`ENDS_AFTER`).
+    pub fn begin_exit(&mut self, bounds: b2bua::drain::DrainBounds) -> tokio::task::JoinHandle<()> {
+        let core = self.core.take();
+        tokio::spawn(async move {
+            if let Some(core) = core {
+                core.close_drained(bounds).await;
+                tokio::time::sleep(ENDS_AFTER).await;
+                core.abort();
+            }
+        })
+    }
+
+    /// The process that [began its exit](Self::begin_exit) is gone.
+    pub fn exited(&mut self) {
         self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));
         self.retire_incarnation("exit");
     }
@@ -47,7 +79,7 @@ impl ReplicatedB2buaSut {
     /// End the live process, if any: its repl wires die with what they hold
     /// in transit, then its core's tasks are aborted.
     fn end_process(&mut self) {
-        if let Some(mut core) = self.core.take() {
+        if let Some(core) = self.core.take() {
             self.wiring.fabric.apply_fault(Fault::Crash { node: self.wiring.listen_addr });
             core.abort();
         }

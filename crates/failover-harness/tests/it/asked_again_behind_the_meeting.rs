@@ -87,7 +87,7 @@ impl Served {
         let bob = fh.agent("bob", "127.0.0.1:5070").await;
         let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, ring_deadline_decision(RING)).await;
         let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
-        let mut p = place_on(cluster, Callee::Ringing, RING, Some(OFFER)).await;
+        let mut p = place_on(cluster, Callee::Ringing, Some(OFFER)).await;
         depart(&mut p).await;
         Served { p, requests, _endpoint }
     }

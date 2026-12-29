@@ -127,7 +127,8 @@ pub use request_record::{
     DialogUsage, HostPort, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR,
 };
 pub use sdp_session::{
-    DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription, StreamLayout,
+    DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription, StatedVersions,
+    StreamLayout,
 };
 pub use services::{
     ExtMap, PendingResync, PromotePemState, RelayFirst18xState, ReleaseEventKind, ReroutePhase,

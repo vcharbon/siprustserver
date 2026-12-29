@@ -35,7 +35,7 @@ async fn an_idle_core_never_reads_stalled() {
 
 #[tokio::test(start_paused = true)]
 async fn a_crashed_cores_loops_read_ended_within_one_poll() {
-    let mut core = unwired_core("w0").await;
+    let core = unwired_core("w0").await;
     let loops = core.loops().clone();
     core.abort();
     let out = tokio::time::timeout(ENDED_POLL * 2, loops.wait_out(THRESHOLD)).await;

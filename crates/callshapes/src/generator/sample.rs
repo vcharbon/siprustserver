@@ -15,7 +15,7 @@ use super::{
 /// dimensions, and every transfer value with every other dimension's value.
 pub fn sample() -> Vec<Cell> {
     let legal = compatible_cells();
-    let mut cover = Cover::of(legal);
+    let mut cover = Cover::of(legal.iter().map(combos));
     let first = legal
         .iter()
         .position(|c| *c == CALLEE_EARLY_UPDATES_THEN_REINVITE)
@@ -30,9 +30,35 @@ pub fn sample() -> Vec<Cell> {
     picked.into_iter().map(|i| legal[i]).collect()
 }
 
+/// The cells of `legal`, picked greedily as [`sample`]'s are, that hold every
+/// four values together some cell of it holds; `coordinates` states a cell's
+/// `(dimension, value index)` pairs, in dimension order.
+pub(crate) fn quadruples<C: Copy, const N: usize>(
+    legal: &[C],
+    coordinates: impl Fn(&C) -> [(usize, usize); N],
+) -> Vec<C> {
+    let mut cover = Cover::of(legal.iter().map(|cell| quadruples_of(coordinates(cell))));
+    let mut picked = Vec::new();
+    while cover.uncovered > 0 {
+        let best = cover.best();
+        cover.pick(best);
+        picked.push(legal[best]);
+    }
+    picked
+}
+
+/// Every combination of four of `co`.
+fn quadruples_of<const N: usize>(co: [(usize, usize); N]) -> impl Iterator<Item = Combo> {
+    (0..N).flat_map(move |i| {
+        ((i + 1)..N).flat_map(move |j| {
+            ((j + 1)..N)
+                .flat_map(move |k| ((k + 1)..N).map(move |l| combo(&[co[i], co[j], co[k], co[l]])))
+        })
+    })
+}
+
 /// The `(dimension, value index)` coordinates the sample covers together:
-/// three of the call's dimensions, or the transfer and one other, a byte pair
-/// each.
+/// up to four, a byte pair each.
 type Combo = u64;
 
 /// The combination of `coordinates`, in dimension order.
@@ -59,14 +85,15 @@ struct Cover {
 }
 
 impl Cover {
-    /// The cover of `legal` with no cell picked: every combination uncovered.
-    fn of(legal: &[Cell]) -> Self {
+    /// The cover of the cells holding `combos` each, with no cell picked:
+    /// every combination uncovered.
+    fn of(combos: impl ExactSizeIterator<Item = impl Iterator<Item = Combo>>) -> Self {
         let mut index: HashMap<Combo, usize> = HashMap::new();
         let mut holders: Vec<Vec<usize>> = Vec::new();
-        let mut held = Vec::with_capacity(legal.len());
-        for (cell, c) in legal.iter().enumerate() {
+        let mut held = Vec::with_capacity(combos.len());
+        for (cell, of) in combos.enumerate() {
             let mut of_cell = Vec::new();
-            for combo in combos(c) {
+            for combo in of {
                 let id = *index.entry(combo).or_insert(holders.len());
                 if id == holders.len() {
                     holders.push(Vec::new());

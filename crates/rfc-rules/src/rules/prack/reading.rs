@@ -451,8 +451,7 @@ impl<'a> Reading<'a> {
     /// sent on the INVITE's branch once the final had reached it, as its
     /// index in the view and when it left. That ACK proves the final had
     /// reached the UAC: what it sends after cannot have crossed it on the
-    /// wire. It is the client transaction's (§17.1.1.3), so its transaction
-    /// user may read the final later ([`Reading::queued_at_the_final`]).
+    /// wire.
     pub(super) fn failure_acked(&self, invite: (&'a str, &'a str, u32)) -> Option<(usize, u64)> {
         if !self.failed_dialog_creating(invite) {
             return None;
@@ -477,26 +476,6 @@ impl<'a> Reading<'a> {
             self.cancelled_at.get(&invite).is_some_and(|c| (taken_us + 1..*final_us).contains(c))
         };
         taken_us < *final_us && final_us - taken_us < SAME_INSTANT_US && !acted()
-    }
-
-    /// Whether what calls for the PRACK `p` may still have waited for its
-    /// sender's transaction user when the final came
-    /// ([`Reading::queued_at_the_final`]): the provisional it names, or, at a
-    /// B2BUA that passed that provisional on, its caller's PRACK. `msgs` is
-    /// the view this reading is of.
-    pub(super) fn called_for_at_the_final(&self, p: &Prack<'a>, msgs: &'a [Msg]) -> bool {
-        let Some((rseq, cseq)) = p.rack else { return false };
-        let key = ObligationKey { uac: p.src_agent, call: p.call_id, cseq, dialog: p.dialog, rseq };
-        let Some(provisional) = self.owed.get(&key) else { return false };
-        let took_at = msgs.get(provisional.msg).map_or(p.src_agent, |m| m.dst.as_str());
-        let callers_prack = self
-            .shown_to_caller(&key, took_at, provisional.ts_us)
-            .flatten()
-            .and_then(|shown| self.pracked_to.get(&shown).copied());
-        [Some(provisional.ts_us), callers_prack]
-            .into_iter()
-            .flatten()
-            .any(|at| self.queued_at_the_final((key.uac, key.call, cseq), at))
     }
 
     /// When the transaction `p` rides, its Via `branch`, was first sighted at

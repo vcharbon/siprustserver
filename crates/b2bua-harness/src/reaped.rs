@@ -77,10 +77,10 @@ impl B2buaSut {
             self.active_calls()
         );
         assert_eq!(
-            self._core.unborn_calls(),
+            self.live.now().unborn_calls(),
             0,
             "admission leak: {} admitted new call(s) still counted unborn",
-            self._core.unborn_calls()
+            self.live.now().unborn_calls()
         );
         assert_eq!(
             self.lock_count(),
@@ -91,26 +91,26 @@ impl B2buaSut {
         // 4. (ADR-0020) the reaper's last-touched ledger mirrors the call map;
         //    a residue is a stamp leak.
         assert_eq!(
-            self._core.touched_count(),
+            self.live.now().touched_count(),
             0,
             "stamp leak: {} stranded last-touched ledger entr(ies)",
-            self._core.touched_count()
+            self.live.now().touched_count()
         );
         // 5. the setup-CANCEL marks (the decision-application drop guard) are
         //    cleared on every teardown path; a residue is a mark leak.
         assert_eq!(
-            self._core.setup_cancelled_count(),
+            self.live.now().setup_cancelled_count(),
             0,
             "mark leak: {} stranded setup-CANCEL mark(s)",
-            self._core.setup_cancelled_count()
+            self.live.now().setup_cancelled_count()
         );
         assert_eq!(
-            self._core.setup_cancel_watch_count(),
+            self.live.now().setup_cancel_watch_count(),
             0,
             "watch leak: {} setup-CANCEL watch(es) outlived their turn",
-            self._core.setup_cancel_watch_count()
+            self.live.now().setup_cancel_watch_count()
         );
-        let residue = self._core.state_residue();
+        let residue = self.live.now().state_residue();
         assert!(residue.is_empty(), "index leak: per-call indexes left non-empty: {residue:?}");
         let (queue, live) = (self.metrics.timer_queue_len(), self.metrics.timer_live());
         assert_eq!(

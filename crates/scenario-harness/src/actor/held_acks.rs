@@ -1,6 +1,6 @@
 //! The ACKs a leg holds back (a declared delayed automatic): parked until
-//! due, sent on the confirmed dialog when due or before the leg's teardown
-//! BYE, a refused send surfacing as the leg's transport failure.
+//! due, sent on the confirmed dialog when due or before a BYE of either party
+//! ends the dialog, a refused send surfacing as the leg's transport failure.
 
 use tokio::time::Instant;
 
@@ -38,8 +38,8 @@ pub(super) async fn fire_due_held_ack(st: &mut ActorState<'_>) -> Result<(), Ste
 }
 
 /// Flush every held ACK NOW, out of schedule: a leg about to originate its
-/// teardown BYE must not leave a 2xx un-ACKed behind it (RFC 3261 §15 — the
-/// renegotiation completes before the dialog ends).
+/// teardown BYE, or to answer its peer's, must not leave a 2xx un-ACKed behind
+/// it (RFC 3261 §15 — the renegotiation completes before the dialog ends).
 pub(super) async fn flush_held_acks(st: &mut ActorState<'_>) -> Result<(), StepError> {
     while let Some(held) = st.held_acks.pop() {
         send_held_ack(st, held).await?;

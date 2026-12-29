@@ -148,8 +148,10 @@ fn a_round_ends_rejected_replaced_or_at_timer_b_never_awaiting_or_taken() {
     open_sent_invite(&mut call, "b-1", &id, own(5));
     assert!(!invite_round_ended(&dialog(&call), 5), "awaiting its final");
 
-    end_invite_at_timer_b(&mut call, "b-1", &id);
+    end_invite_at_timer_b(&mut call, "b-1", &id, 32_000);
     assert!(invite_round_ended(&dialog(&call), 5), "ended at Timer B");
+    let ended_at = dialog(&call).sent_invite.expect("the round stays on record").deadline_ms;
+    assert_eq!(ended_at, Some(32_000), "at the instant its Timer B fired");
 
     open_sent_invite(&mut call, "b-1", &id, own(6));
     assert!(invite_round_ended(&dialog(&call), 5), "replaced untaken");

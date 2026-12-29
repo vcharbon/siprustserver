@@ -9,14 +9,23 @@ use sip_net::stream::{
 };
 
 /// Knows each peer by its IP address, `box` and its last byte, with nothing
-/// said on the connection.
+/// said on the connection. Those of the loopback, which share one, go by their port.
 #[derive(Debug, Clone, Copy)]
 pub struct PeersByAddress;
 
+impl PeersByAddress {
+    /// The name of the peer at `at`.
+    pub fn name_of(at: SocketAddr) -> String {
+        if at.ip().is_loopback() {
+            return format!("box{}", at.port());
+        }
+        let ip = at.ip().to_string();
+        format!("box{}", ip.rsplit('.').next().unwrap_or_default())
+    }
+}
+
 fn named(at: SocketAddr) -> Result<PeerName, Insecure> {
-    let ip = at.ip().to_string();
-    let last = ip.rsplit('.').next().unwrap_or_default();
-    PeerName::new(&format!("box{last}")).map_err(|_| Insecure::Unnamed)
+    PeerName::new(&PeersByAddress::name_of(at)).map_err(|_| Insecure::Unnamed)
 }
 
 #[async_trait]

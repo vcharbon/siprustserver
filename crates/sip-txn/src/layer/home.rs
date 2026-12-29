@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::Poll;
 
+use sip_message::Transport;
 use sip_net::{UdpEndpoint, UdpPacket};
 
 use super::stream_gate::Intake;
@@ -95,6 +96,10 @@ pub struct Home {
     /// warn-agent of the 400 answering a request refused there (RFC 3261
     /// §20.43). `None` names it by the address the 400 leaves from.
     pub advertised: Option<String>,
+    /// The transport its peers use, where the endpoint is the link of a front proxy that
+    /// holds their connections and names them: peers over TLS are authenticated there as
+    /// they are here. `None`: the endpoint's own.
+    pub peers_over: Option<Transport>,
 }
 
 /// One home as the owner holds it.
@@ -102,20 +107,28 @@ pub(super) struct Served {
     home: HomeId,
     endpoint: Arc<dyn UdpEndpoint>,
     advertised: Option<String>,
+    peers_over: Transport,
     /// Whether its messages come on connections.
     over_streams: bool,
+    /// Whether leaving them unread slows the peers that send them, and nobody else:
+    /// where the connections are its own, never on the link of a front proxy, which
+    /// carries the messages of every peer.
+    paused_when_full: bool,
 }
 
 impl Served {
-    fn new(home: HomeId, Home { endpoint, advertised }: Home) -> Self {
-        let over_streams = endpoint.stream_counters().is_some();
-        Self { home, endpoint: Arc::from(endpoint), advertised, over_streams }
+    fn new(home: HomeId, Home { endpoint, advertised, peers_over }: Home) -> Self {
+        let over_streams = endpoint.transport().is_reliable();
+        let paused_when_full = endpoint.stream_counters().is_some();
+        let peers_over = peers_over.unwrap_or_else(|| endpoint.transport());
+        let endpoint = Arc::from(endpoint);
+        Self { home, endpoint, advertised, peers_over, over_streams, paused_when_full }
     }
 
-    /// The next message of this home, one of a connection only while `intake`
-    /// has room for it. Cancellation-safe.
+    /// The next message of this home, one of a connection of its own only while
+    /// `intake` has room for it. Cancellation-safe.
     async fn next(&self, intake: Intake<'_>) -> Option<UdpPacket> {
-        if self.over_streams {
+        if self.paused_when_full {
             intake.has_room().await;
         }
         self.endpoint.recv().await
@@ -125,13 +138,14 @@ impl Served {
         self.over_streams
     }
 
-    pub(super) fn transport(&self) -> sip_message::Transport {
-        self.endpoint.transport()
+    /// The transport its peers use.
+    pub(super) fn transport(&self) -> Transport {
+        self.peers_over
     }
 
     /// Whether its peers are authenticated.
     pub(super) fn is_secured(&self) -> bool {
-        self.transport() == sip_message::Transport::Tls
+        self.transport() == Transport::Tls
     }
 
     /// The endpoint every datagram of this home leaves from.
@@ -205,7 +219,7 @@ impl Homes {
 
     /// The next datagram, with the home it arrived on; `None` once a home's
     /// endpoint is closed, or when there is no home. One home is read as
-    /// its endpoint alone. A message on a connection is taken only while
+    /// its endpoint alone. A message on a connection of its own is taken only while
     /// `intake` has room for it.
     pub(super) async fn recv(&mut self, intake: Intake<'_>) -> Option<(UdpPacket, HomeId)> {
         match self.served.as_slice() {

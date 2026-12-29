@@ -13,9 +13,10 @@ pub(super) fn rows() -> Vec<Row> {
             Some(200) => Ok(()),
             other => Err(format!("status {other:?}")),
         }),
-        // ADR-0054 decides the outcome over RFC 4475's SHOULD of a 505: a refused
-        // start line leaves no partial.
-        dropped_because("4475-3.1.2.16-version-unknown", "version", options().start_line("OPTIONS sip:bob@example.com SIP/7.0")),
+        answered_because("4475-3.1.2.16-version-unknown", "version", options().start_line("OPTIONS sip:bob@example.com SIP/7.0")),
+        dropped_because("3261-17-version-unknown-ack", "version", request("ACK").start_line("ACK sip:bob@example.com SIP/7.0")),
+        dropped_because("3261-7.2-version-unknown-response", "version", response(200, "OPTIONS").start_line("SIP/7.0 200 OK")),
+        dropped_because("3261-25.1-version-no-number", "version", options().start_line("OPTIONS sip:bob@example.com SIP/x.0")),
         // ADR-0001, status codes: §7.2 gives six values for the first digit.
         accept("3261-7.2-status-lowest", response(100, "OPTIONS").start_line("SIP/2.0 100 Trying")),
         accept("3261-7.2-status-highest", response(699, "OPTIONS").start_line("SIP/2.0 699 Reason")),

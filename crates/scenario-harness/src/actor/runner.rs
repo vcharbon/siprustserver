@@ -36,7 +36,7 @@ use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
 use super::originate::{originate_reinvite, retry_update};
-use super::react::{default_react, react_queued};
+use super::react::{default_react, react_before, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
 use super::session::DialogKey;
 use super::shared_endpoint::{EndpointHandle, Inbox};
@@ -153,7 +153,7 @@ pub struct ActorState<'c> {
     /// A pending UPDATE-collision RETRY (C4/S6): set when our UPDATE drew a 491,
     /// fires after the §14.1-style back-off to re-originate it (UPDATE has no
     /// ACK, so the 491 alone completes its transaction).
-    pub(super) update_retry: Option<Instant>,
+    pub(super) update_retry: Option<Box<(Instant, DialogKey)>>,
     /// The early dialog a held callee's last early UPDATE rode (`None`: the
     /// INVITE's own tag): where a refused one is re-sent.
     pub(super) early_update_fork: Option<&'static str>,
@@ -501,16 +501,14 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // (a wait inside the body would starve the reactor: the documented
             // inline-pull hazard). Every consumable appears via this actor's
             // own loop body, so the gate is re-evaluated on each iteration.
-            ready = st.goals.next_ready(&st.obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && goal_arm_enabled(st) => {
+            ready = st.goals.next_ready(&st.obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && (goal_arm_enabled(st) || st.goals.next_is_past(&st.obs)) => {
                 if let Some(step) = ready?.map(Box::new) {
                     if matches!(*step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. }) {
                         st.invite_goal = st.goals.pending();
                     }
-                    // A final already delivered is handled before the CANCEL (RFC 3261 §9.1).
-                    if matches!(*step, GoalStep::Cancel { .. }) {
-                        Box::pin(react_queued(st, &mut inbox, |st| st.dialogs.pending_invite.is_some())).await?;
+                    if Box::pin(react_before(st, &mut inbox, &step)).await? {
+                        Box::pin(drive_goal(st, *step)).await?;
                     }
-                    Box::pin(drive_goal(st, *step)).await?;
                 }
                 st.goals.advance();
                 // Requeue on advance: auto-react any parked request no
@@ -548,9 +546,10 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             }
             // The S6 UPDATE-collision retry deadline (C4/S6): re-originate the
             // UPDATE now the peer's colliding offer has cleared.
-            _ = armed(st.update_retry, sleep_until), if st.update_retry.is_some() && may_renegotiate(st) => {
-                st.update_retry = None;
-                Box::pin(retry_update(st)).await?;
+            _ = armed(st.update_retry.as_ref().map(|retry| retry.0), sleep_until), if st.update_retry.is_some() && may_renegotiate(st) => {
+                if let Some((_, rode)) = st.update_retry.take().map(|retry| *retry) {
+                    Box::pin(retry_update(st, rode)).await?;
+                }
             }
             // A held ACK-to-2xx (a declared delayed automatic) coming due: send
             // it and complete the bookkeeping the hold deferred — the eventual

@@ -29,8 +29,8 @@ use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
-    BindError, BindErrorReason, PeerAt, PreIngressHook, Recipient, RecvTap, SendError,
-    SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
+    BindError, BindErrorReason, ConnectionId, PeerAt, PreIngressHook, Recipient, RecvTap,
+    SendError, SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
 };
 
 /// The wait after a failed accept, so that a lasting failure (no descriptor
@@ -558,7 +558,7 @@ impl UdpEndpoint for StreamEndpoint {
             Err(Refused::Ending) => self.put(&message, self.shared.way_to(dst)),
             put => put,
         };
-        if matches!(put, Err(Refused::Full | Refused::Unserved)) {
+        if put.is_err() {
             self.shared.tell_unreached(message, dst);
         }
         put.map_err(refusal)
@@ -589,6 +589,11 @@ impl UdpEndpoint for StreamEndpoint {
 
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.shared.reached_on(recipient, canonical(dst))
+    }
+
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        let who = peer.map(|name| self.shared.peers.of(name));
+        Some(ConnectionId::of_peer(number, who))
     }
 
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {

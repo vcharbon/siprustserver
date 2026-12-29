@@ -13,7 +13,7 @@ use crate::{budget, chars, payload, FuzzConfig, Rng};
 
 /// The headers the stack writes on an initial INVITE, with their compact
 /// forms (RFC 3261 §7.3.3).
-const STACK_HEADERS: &[(&str, Option<&str>)] = &[
+pub(crate) const STACK_HEADERS: &[(&str, Option<&str>)] = &[
     ("From", Some("f")),
     ("To", Some("t")),
     ("Via", Some("v")),

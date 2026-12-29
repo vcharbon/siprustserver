@@ -323,6 +323,7 @@ async fn a_bare_callee_final_is_restated_without_the_tables_accept() {
 /// INVITE shed at the per-call queue cap carries it.
 #[tokio::test(start_paused = true)]
 async fn the_admission_ladders_503_carries_the_deployment_set() {
+    b2bua_harness::one_worker("the ceilings are filled by hand on the process");
     let s = b2bua_harness::B2buaScene::with_b2bua("advert-admission-503", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.per_call_queue_cap = 1;

@@ -103,6 +103,10 @@ impl Fed {
                      call-outcome record>, \"seed\": …}}",
                 )?;
                 self.name(record.get("call_id").and_then(Value::as_str), line["seed"].as_str());
+                let seed = line["seed"].as_str().and_then(parse_seed);
+                if let Some((seed, draw)) = seed.zip(line["draw"].as_str()) {
+                    self.out.drawn(seed, draw);
+                }
                 record_findings(&line).into_iter().try_for_each(|f| self.out.finding(f))?;
             }
             Line::Call { seed, call_id, datagrams } => {
@@ -114,7 +118,7 @@ impl Fed {
                 self.out.call(Call { seed, call_id, datagrams });
             }
             Line::Log { file } => {
-                hand_over(&mut self.out, &file, &self.seeds)?;
+                hand_over(&mut self.out, &file, &self.seeds, |_, _, _| Ok(()))?;
                 self.logged_at = Some(n);
             }
         }

@@ -8,11 +8,13 @@ use std::net::SocketAddr;
 use sip_message::received::response_destination;
 use sip_message::{serialize, Method, SipMessage, SipRequest, SipResponse};
 
-use crate::seed::{Reoffer, TxnSeed};
-use crate::timers::ms;
+use crate::seed::{HomedSeed, Reoffer, TxnSeed};
+use crate::timers::{ms, TIMER_B};
 use call::{TxnKind, TxnTimeoutKind};
+use sip_retransmit::{Class, Ladder, Schedule};
 
 use super::budget_gate::Direction;
+use super::client_give_up::left_past_a_repeat;
 use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
@@ -22,6 +24,9 @@ use super::txn::{CancelWire, HeldCancel, NewTransaction, Timer, TxnId, TxnRef, T
 use super::via_marks::{extract_via_custom_params, ViaMarks};
 
 mod non_invite;
+mod place;
+
+use place::Place;
 
 impl Owner {
     /// Put every seed in the map of its role, with the CANCEL a client INVITE
@@ -35,23 +40,30 @@ impl Owner {
     /// included, where the admit path attributes an initial INVITE to no call,
     /// and an occupant attributed to none that takes a seed's final — so the
     /// self-release count (ADR-0014) holds the copy until the seed clears.
-    /// Every seed's lifetime runs from the seed: an active seed's
-    /// backstop is an active INVITE's, measured from now unless the seed
-    /// states what is left of its first copy's, so a taken-over
-    /// INVITE lives at most one bound longer than it would have on the node
-    /// that sent or admitted it; an Accepted seed is held for Timer L from now.
-    /// A seed names no home: every seed opens on the first home and sends
-    /// from it, and an occupant taking a seed's final sends from its own.
+    /// A client seed gives up where its first copy would have, as far as the
+    /// seed states what is left, or once an INVITE's callee had the time to
+    /// repeat his 2xx ([`left_past_a_repeat`]); a server INVITE's backstop is an active
+    /// INVITE's from now, so it lives at most one bound longer than it would
+    /// have on the node that admitted it; an Accepted seed is held for Timer L
+    /// from now.
+    /// Each seed opens on its home, sends from it and is with its peer: an
+    /// occupant of another home or peer takes nothing of it, and the seed is
+    /// skipped, as one on a home not served is.
     pub(super) async fn do_seed(
         &mut self,
         homes: &Homes,
         call_ref: &str,
-        seeds: Vec<TxnSeed>,
+        seeds: Vec<HomedSeed>,
     ) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
         let mut seeded = 0usize;
-        for seed in seeds {
-            let went_in = match seed {
+        for HomedSeed { txn, home, peer, bye } in seeds {
+            if homes.get(home).is_none() {
+                self.metrics.txn_seed_skipped.fetch_add(1, Relaxed);
+                continue;
+            }
+            let on = &Place { homes, home, peer, bye };
+            let went_in = match txn {
                 TxnSeed::ClientInvite {
                     invite,
                     dest,
@@ -59,14 +71,16 @@ impl Owner {
                     cancel,
                     ack_ahead,
                     bound_ms,
+                    invite_left_ms,
                 } => {
                     let call_id = invite.call_id().as_str().to_string();
                     let cancelled = cancel.as_ref().filter(|_| provisional);
                     let cancelled =
                         cancelled.and_then(|cancel| cancel.top_via().branch().map(str::to_string));
                     let went_in = self.seed_client_invite(
-                        call_ref,
-                        (invite, dest, bound_ms),
+                        (call_ref, on),
+                        (invite, dest),
+                        (bound_ms, invite_left_ms),
                         provisional,
                         cancel,
                     );
@@ -74,36 +88,37 @@ impl Owner {
                         self.flush_cancel_on_provisional(homes, &branch).await;
                     }
                     if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
-                        self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
+                        self.send_buffer((homes, home), &call_id, &ack, on.hop(to)).await;
                     }
                     went_in
                 }
-                TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms } => {
-                    self.seed_client_given_up(call_ref, invite, dest, cancel, bound_ms)
+                TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms, takes_2xx } => {
+                    let sent = (invite, dest);
+                    self.seed_client_given_up((call_ref, on), sent, cancel, bound_ms, takes_2xx)
                 }
                 TxnSeed::ClientRejected { invite, dest, bound_ms } => {
-                    self.seed_client_rejected(call_ref, invite, dest, bound_ms)
+                    self.seed_client_rejected((call_ref, on), invite, dest, bound_ms)
                 }
                 TxnSeed::ServerInvite { request, to_tag, provisional, leg_id } => {
-                    self.seed_server_invite(homes, call_ref, request, to_tag, provisional, leg_id)
+                    self.seed_server_invite((call_ref, on), request, to_tag, provisional, leg_id)
                         .await
                 }
                 TxnSeed::ServerAccepted { response, leg_id } => {
-                    self.seed_accepted(homes, call_ref, response, leg_id).await
+                    self.seed_accepted((call_ref, on), response, leg_id).await
                 }
                 TxnSeed::ServerRejected { response, dest, leg_id, bound_ms, awaits_ack } => {
                     let seed = (response, dest, leg_id, bound_ms, awaits_ack);
-                    self.seed_rejected(homes, call_ref, seed).await
+                    self.seed_rejected((call_ref, on), seed).await
                 }
                 TxnSeed::ClientNonInvite { request, dest, bound_ms } => {
-                    self.seed_client_non_invite(homes, call_ref, request, dest, bound_ms).await
+                    self.seed_client_non_invite((call_ref, on), request, dest, bound_ms).await
                 }
                 TxnSeed::ServerNonInvite { request, leg_id } => {
-                    self.seed_server_non_invite(call_ref, request, leg_id)
+                    self.seed_server_non_invite((call_ref, on), request, leg_id)
                 }
                 TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id } => {
                     let seed = (response, dest, bound_ms, leg_id);
-                    self.seed_answered_non_invite(homes, call_ref, seed).await
+                    self.seed_answered_non_invite((call_ref, on), seed).await
                 }
             };
             if went_in {
@@ -125,8 +140,7 @@ impl Owner {
     /// its identity is occupied.
     async fn seed_server_invite(
         &mut self,
-        homes: &Homes,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         request: SipRequest,
         to_tag: Option<String>,
         provisional: Option<Box<SipResponse>>,
@@ -137,6 +151,7 @@ impl Owner {
             return false;
         }
         let destination = response_destination(request.top_via());
+        let back = on.back(request.top_via());
         let head = NewTransaction {
             id: TxnId::Server(key.clone()),
             kind: TxnKind::Invite,
@@ -150,9 +165,10 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Proceeding,
             destination,
-            home: HomeId::FIRST,
+            home: on.home,
         };
         self.open_txn_with(head, |txn| {
+            txn.back = back;
             txn.uas_to_tag = to_tag.filter(|t| !t.is_empty());
             txn.seeded = true;
         });
@@ -162,8 +178,8 @@ impl Owner {
             txn.last_response = Some(provisional.image().clone());
             txn.last_response_status = Some(provisional.status());
         }
-        if let Some(dest) = destination.map(Toward::answer) {
-            let homed = (homes, HomeId::FIRST);
+        if let Some(dest) = destination.map(|to| on.toward(provisional.top_via(), to)) {
+            let homed = (on.homes, on.home);
             self.send_buffer(homed, provisional.call_id().as_str(), provisional.image(), dest)
                 .await;
         }
@@ -180,8 +196,7 @@ impl Owner {
     /// holds a transaction that has sent its final.
     async fn seed_accepted(
         &mut self,
-        homes: &Homes,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         response: SipResponse,
         leg_id: Option<String>,
     ) -> bool {
@@ -189,11 +204,11 @@ impl Owner {
             return false;
         };
         if let Some(occupant) = self.server(key.id()) {
-            if !occupant.state.is_active() {
+            if !occupant.state.is_active() || !on.is_of(occupant) {
                 return false;
             }
             let dest = occupant.toward().filter(|_| !occupant.seeded);
-            let homed = (homes, occupant.home);
+            let homed = (on.homes, on.home);
             self.attribute_server(key.id(), call_ref);
             self.accept(key.id(), &response);
             match dest {
@@ -205,7 +220,7 @@ impl Owner {
             }
             return true;
         }
-        self.open_txn(NewTransaction {
+        let head = NewTransaction {
             id: TxnId::Server(key.clone()),
             kind: TxnKind::Invite,
             method: Method::Invite,
@@ -218,8 +233,9 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Accepted,
             destination: response_destination(response.top_via()),
-            home: HomeId::FIRST,
-        });
+            home: on.home,
+        };
+        self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
         self.hold_seeded_identity(TxnRef::Server(key.id()));
         self.accept(key.id(), &response);
         self.owe_seeded_2xx(key.id());
@@ -237,15 +253,16 @@ impl Owner {
     /// A server INVITE Completed on the non-2xx `response` (RFC 3261 §17.2.1),
     /// keyed by its top Via, the final sent toward that Via's response target
     /// (RFC 3261 §18.2.2; `dest` where it names none) on Timer G from now
-    /// until the ACK, handed up when the seed awaits it, or Timer H. An
+    /// until the ACK, handed up when the seed awaits it, or Timer H. Over
+    /// connections, where nothing is sent twice and no copy of the INVITE draws
+    /// it, it leaves now: the record may be ahead of the wire. An
     /// occupant that has sent no final takes `response` as its final and sends
     /// it to its own destination, now and on Timer G.
     /// `false` when the response names no branch or its identity holds a
     /// transaction that has sent its final.
     async fn seed_rejected(
         &mut self,
-        homes: &Homes,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         (response, dest, leg_id, bound_ms, awaits_ack): (
             SipResponse,
             SocketAddr,
@@ -257,16 +274,19 @@ impl Owner {
         let Some(key) = ServerTxnId::of_response(&response).map(ServerTxnId::to_key) else {
             return false;
         };
-        let occupant = match self.server(key.id()) {
-            Some(occupant) if !occupant.state.is_active() => return false,
+        let leaves_now = match self.server(key.id()) {
+            Some(occupant) if !occupant.state.is_active() || !on.is_of(occupant) => return false,
             Some(occupant) => {
-                let source = (occupant.toward().unwrap_or(Toward::answer(dest)), occupant.home);
+                let source = occupant.toward().unwrap_or(Toward::answer(dest));
                 self.attribute_server(key.id(), call_ref);
+                if let Some(txn) = self.server_mut(key.id()) {
+                    txn.destination = Some(source.address());
+                }
                 Some(source)
             }
             None => {
                 let dest = response_destination(response.top_via()).unwrap_or(dest);
-                self.open_txn(NewTransaction {
+                let head = NewTransaction {
                     id: TxnId::Server(key.clone()),
                     kind: TxnKind::Invite,
                     method: Method::Invite,
@@ -279,10 +299,11 @@ impl Owner {
                     incarnation_mark: None,
                     state: TxnState::Completed,
                     destination: Some(dest),
-                    home: HomeId::FIRST,
-                });
+                    home: on.home,
+                };
+                self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
-                None
+                self.is_reliable(on.home).then(|| on.toward(response.top_via(), dest))
             }
         };
         self.record_uas_tag(key.id(), &response);
@@ -292,9 +313,6 @@ impl Owner {
             txn.last_response_status = Some(response.status());
             txn.original_request = None;
         }
-        if let (Some((source, _)), Some(txn)) = (&occupant, self.server_mut(key.id())) {
-            txn.destination = Some(source.address());
-        }
         if awaits_ack {
             self.await_refusal_ack(&response);
         }
@@ -302,9 +320,9 @@ impl Owner {
         if let Some(left) = bound_ms {
             self.hold_for(TxnRef::Server(key.id()), Hold::TimerH, ms(left));
         }
-        if let Some((source, home)) = occupant {
+        if let Some(source) = leaves_now {
             let call_id = response.call_id().as_str();
-            self.send_buffer((homes, home), call_id, response.image(), source).await;
+            self.send_buffer((on.homes, on.home), call_id, response.image(), source).await;
         }
         true
     }
@@ -335,39 +353,61 @@ impl Owner {
 
     /// A client INVITE keyed by `invite`'s branch, attributed from its Via as
     /// `do_send_request` attributes the INVITEs it sends (falling back to
-    /// `call_ref` when the Via names no `cr`), with the INVITE bound armed and
-    /// no retransmit ladder: the node that sent it ran Timer A. It opens
+    /// `call_ref` when the Via names no `cr`), with its bound armed. It opens
     /// `Proceeding` when the record holds a provisional for it, else `Trying`,
     /// so a CANCEL on it waits for one (RFC 3261 §9.1). A `Trying` seed
-    /// re-sends its INVITE once, at the seed, as a client in `Trying`
+    /// re-sends its INVITE at the seed, as a client in `Trying`
     /// retransmits (§17.1.1.2): the callee's server transaction answers that
     /// copy with its latest provisional (§17.2.1), so the copy learns a
     /// provisional the record lost, PRACKs a reliable one, and releases a
-    /// CANCEL held on it. The bound runs from the seed, for `bound_ms`
-    /// where the seed states what is left of the first copy's Timer B.
+    /// CANCEL held on it. It gives up at `bound_ms`, what is left of the
+    /// first copy's Timer B, where the seed states it; else, once a provisional is
+    /// known, at what is left of its INVITE bound, `invite_left_ms`. A
+    /// `Trying` seed that states no `bound_ms` runs Timer A, whose first rung is
+    /// that copy, and what is left of Timer B and of the first-response
+    /// deadline (ADR-0044), a hop silent past them being a dead one. The three
+    /// leave a callee that answered the time to repeat his 2xx, ended or not
+    /// ([`left_past_a_repeat`]).
     /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
     fn seed_client_invite(
         &mut self,
-        call_ref: &str,
-        (invite, dest, bound_ms): (SipRequest, SocketAddr, Option<u64>),
+        (call_ref, on): (&str, &Place<'_>),
+        (invite, dest): (SipRequest, SocketAddr),
+        (bound_ms, invite_left_ms): (Option<u64>, Option<u64>),
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
         let full = self.invite_initial_timeout_ms;
-        let left = ms(bound_ms.map_or(full, |left| left.min(full)));
-        let bound = self.arm(Timer::ClientTimeout(branch.clone()), left);
+        let age = invite_left_ms.map_or(0, |left| full.saturating_sub(left));
+        let invite_left = left_past_a_repeat(full, age);
+        let unheard = !provisional && bound_ms.is_none();
+        let (left, kind) = if unheard {
+            let (timer_b, kind) = self.client_timeout(TxnKind::Invite, &invite);
+            (left_past_a_repeat(timer_b, age), kind)
+        } else {
+            (bound_ms.map_or(invite_left, |left| left.min(full)), TxnTimeoutKind::Transaction)
+        };
+        let ladder = unheard.then(|| self.invite_ladder(on.home, left)).flatten();
+        if unheard {
+            self.arm_first_response(&branch, &invite, left, age);
+        }
+        let bound = self.arm(Timer::ClientTimeout(branch.clone()), ms(left));
         let resend = (!provisional)
             .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
         let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
-        let head = client_invite_head(call_ref, &branch, invite, dest, state);
+        let head = client_invite_head((call_ref, on), &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
-            txn.timeout_kind = TxnTimeoutKind::Transaction;
+            txn.peer = on.peer.clone();
+            txn.timeout_kind = kind;
             txn.timeout_key = Some(bound);
+            txn.ladder = ladder;
             txn.seed_resend = resend;
             txn.dead_hop_reported = bound_ms.is_some();
+            txn.invite_left = Some(invite_left);
+            txn.take_seeded_bye(&on.bye);
         });
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
@@ -383,37 +423,57 @@ impl Owner {
     /// when the INVITE names no branch or a client transaction holds it.
     fn seed_client_rejected(
         &mut self,
-        call_ref: &str,
+        (call_ref, on): (&str, &Place<'_>),
         invite: SipRequest,
         dest: SocketAddr,
         bound_ms: u64,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
-        self.open_txn(client_invite_head(call_ref, &branch, invite, dest, TxnState::Completed));
+        let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Completed);
+        self.open_txn_with(head, |txn| {
+            txn.peer = on.peer.clone();
+            txn.take_seeded_bye(&on.bye);
+        });
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
         true
     }
 
-    /// A client INVITE Timer B ended on the node that sent it, keyed and
+    /// A client INVITE nothing answered by its Timer B, keyed and
     /// attributed as [`seed_client_invite`](Self::seed_client_invite) does,
-    /// held for `bound_ms` from now as that node's give-up holds it, `cancel`
-    /// awaiting a late provisional (RFC 3261 §9.1). `false` when the INVITE
-    /// names no branch or a client transaction holds it.
+    /// held for `bound_ms` from now as a give-up holds it, `cancel`
+    /// awaiting a late provisional (RFC 3261 §9.1). Where it `takes_2xx`, a late
+    /// one is handed up, as after a give-up in Proceeding
+    /// ([`Transaction::owes_2xx_nothing`](super::txn::Transaction::owes_2xx_nothing)).
+    /// `false` when the INVITE names no branch or a client transaction holds it.
     fn seed_client_given_up(
         &mut self,
-        call_ref: &str,
-        invite: SipRequest,
-        dest: SocketAddr,
+        (call_ref, on): (&str, &Place<'_>),
+        (invite, dest): (SipRequest, SocketAddr),
         cancel: Option<Box<SipRequest>>,
         bound_ms: u64,
+        takes_2xx: bool,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
-        self.open_txn(client_invite_head(call_ref, &branch, invite, dest, TxnState::Trying));
+        let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Trying);
+        self.open_txn_with(head, |txn| {
+            txn.peer = on.peer.clone();
+            txn.take_seeded_bye(&on.bye);
+            if takes_2xx {
+                txn.timeout_kind = TxnTimeoutKind::Transaction;
+            }
+        });
         self.hold_for(TxnRef::Client(&branch), Hold::GaveUp, ms(bound_ms));
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
         }
         true
+    }
+
+    /// Timer A of an INVITE seeded on `home`, bounded at `max_ms`; `None` where that
+    /// home's transport retransmits nothing.
+    fn invite_ladder(&self, home: HomeId, max_ms: u64) -> Option<Ladder> {
+        let schedule = Schedule::rfc(Class::InviteClient).with_give_up(ms(max_ms.min(TIMER_B)));
+        self.ladder_on(home, schedule).map(|(ladder, _)| ladder)
     }
 
     /// The branch of `invite`, `None` where it names none or a client
@@ -423,11 +483,11 @@ impl Owner {
         (!self.clients.contains_key(branch)).then(|| branch.to_string())
     }
 
-    /// Re-send, once, the INVITE of the seeded `Trying` transaction at
-    /// `branch`: the callee's server transaction answers it with its latest
-    /// provisional (RFC 3261 §17.2.1). No ladder: the one fire re-arms
-    /// nothing. A transaction past its bound, or whose INVITE was already
-    /// re-sent, re-sends nothing.
+    /// Re-send the INVITE of the seeded `Trying` transaction at `branch`: the
+    /// callee's server transaction answers it with its latest provisional (RFC
+    /// 3261 §17.2.1). Its ladder, if it has one, goes on from there. A
+    /// transaction past its bound, or whose INVITE was already re-sent,
+    /// re-sends nothing.
     pub(super) fn release_seed_resend(&mut self, branch: &str) {
         let Some(buf) = self
             .clients
@@ -497,7 +557,7 @@ impl Owner {
 /// The client transaction of the seeded `invite` on `branch`, attributed from
 /// its Via, to `call_ref` where that names no call.
 fn client_invite_head(
-    call_ref: &str,
+    (call_ref, on): (&str, &Place<'_>),
     branch: &str,
     invite: SipRequest,
     dest: SocketAddr,
@@ -518,6 +578,6 @@ fn client_invite_head(
         incarnation_mark,
         state,
         destination: Some(dest),
-        home: HomeId::FIRST,
+        home: on.home,
     }
 }

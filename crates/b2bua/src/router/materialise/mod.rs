@@ -23,7 +23,8 @@
 //!    a call that already ended, kept for its primary to meet or reclaim;
 //!    serving it would re-arm timers and run rules on a released copy) and
 //!    serves a `Terminating` one, which still owes the teardown's end; a
-//!    reclaim discharges a terminal body through the reclaim funnel instead of
+//!    reclaim discharges a body that is over for its primary
+//!    ([`over_for_its_primary`]) through the reclaim funnel instead of
 //!    re-serving a dead dialog, `Terminating` forced terminal (ADR-0020 X3);
 //! 4. `reanchor` — every instant of the copy moved into this node's clock
 //!    frame by the persisted skew offset (ADR-0055 §9), right after the read;
@@ -31,8 +32,9 @@
 //!    (`undecided::owe_unrecorded_admit`); then `forget_keepalive_probes`
 //!    (again at a parked call's arming) and `sanitize_restored_timers` bound
 //!    the keepalive, and
-//!    `ring_deadline::arm_unrung_after_restore` arms the ring deadline of an
-//!    unanswered leg with no ring on record from its INVITE;
+//!    `ring_deadline::arm_unrung_after_restore` arms, from its INVITE, the ring
+//!    deadline of an unanswered leg that opened a dialog with no ring on
+//!    record: step 8 does not send its INVITE again;
 //! 5. the residency insert through the store; a parking reclaim stops here,
 //!    the call parked unarmed until [`arm`] runs the rest;
 //! 6. `timers.restore`;
@@ -45,8 +47,8 @@
 //!    INVITEs whose 2xx it retains, the re-INVITE refusals whose ACK it
 //!    awaits, every non-INVITE request record's client and server halves
 //!    ([`seeds::seeds_for`]) and every answered non-INVITE
-//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs a
-//!    dead hop left past Timer B ([`given_up_dialled`]), are rebuilt in the
+//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs
+//!    Timer B ended ([`given_up_dialled`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
 //!    Timer D / E / G / L and the copies of their requests; the requests the
 //!    call awaits answers to are queued to be sent again ([`super::resend`]);
@@ -96,15 +98,19 @@ mod tests;
 
 use std::sync::Arc;
 
-use call::{Call, CallModelState};
+use call::helpers::TERMINATING_TIMEOUT_MS;
+use call::{Call, CallModelState, QueuedRequest, TimerEntry, TimerType};
 use sip_message::{Method, SipMessage};
 use sip_txn::{HomeId, Reoffer};
 
+use super::dialled_peer::sender_of;
+use super::placed_seeds;
 use super::reclaim::format_pb;
 use super::restore_hygiene::{
     forget_keepalive_probes, reanchor, sanitize_restored_timers, Smoothing,
 };
 use super::RouterCtx;
+use crate::rules::actions::possibly_confirmed;
 use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
 use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
@@ -236,9 +242,7 @@ pub(super) async fn materialise_after(
             ctx.state.note_takeover(call_ref, "refused_terminated");
             return Materialised::Refused(Reason::Terminated);
         }
-        Origin::Reclaim | Origin::Park
-            if matches!(call.state, CallModelState::Terminated | CallModelState::Terminating) =>
-        {
+        Origin::Reclaim | Origin::Park if over_for_its_primary(&call) => {
             let ended = Enveloped::new(call, topology);
             let cause = super::ended_body::Cause::Reclaim;
             super::ended_body::pay(ctx, call_ref, cause, ended, now_ms).await;
@@ -262,7 +266,7 @@ pub(super) async fn materialise_after(
         ctx.config.keepalive_interval_sec.saturating_mul(1000),
         None,
     );
-    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call);
+    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call, seeds::drew_provisional);
     // A copy acting on a call another node created mints its legs from a
     // space of its own; the creating node, reclaiming it, from the call's.
     call.leg_space = match origin {
@@ -337,12 +341,15 @@ async fn serve(
     // The answer deadlines of the requests sent again are the re-send's to
     // arm: one already past would read the answer as lost first.
     let resend = !call.awaited.is_empty() && call.state == call::CallModelState::Active;
-    let timers = call
+    let mut timers: Vec<_> = call
         .timers
         .iter()
         .filter(|t| !(resend && crate::off_turn::resend::awaited_deadline(call, t.timer_type())))
         .cloned()
         .collect();
+    if owes_a_bye(call) {
+        put_the_backstop_behind_the_bye(&mut timers, now_ms);
+    }
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
     for ack in owed_acks::owed_acks(call, origin, now_ms, trigger) {
         Box::pin(super::commit::emit(ctx, call_ref, call, &ack, now_ms)).await;
@@ -360,7 +367,7 @@ async fn serve(
         seeds = seeds::without_provisional(seeds);
     }
     let over = matches!(origin, Origin::Park).then(|| caller_invite_key(call)).flatten();
-    let seeded = ctx.txn.seed_over(call_ref, seeds, over).await.ok();
+    let seeded = placed_seeds::seed_over(ctx, call, seeds, over).await;
     for timeout in seeds::overdue_sent(call, now_ms) {
         let _ = ctx.reentry_tx.send(timeout);
     }
@@ -368,6 +375,15 @@ async fn serve(
         let _ = ctx.reentry_tx.send(super::resend::notice(call));
     }
     seeded
+}
+
+/// Leave the teardown's backstop in `timers` a whole term from `now_ms`: past
+/// due beside the deadline the owed BYE leaves at, it could end the call first.
+fn put_the_backstop_behind_the_bye(timers: &mut [TimerEntry], now_ms: i64) {
+    let whole = now_ms.saturating_add(TERMINATING_TIMEOUT_MS);
+    for t in timers.iter_mut().filter(|t| *t.timer_type() == TimerType::TerminatingTimeout) {
+        t.fire_at = t.fire_at.max(whole);
+    }
 }
 
 /// Arm the parked call `call_ref` (ADR-0055 §8): the keepalive probes it
@@ -460,7 +476,8 @@ pub(super) async fn reoffer_trigger(
     if !offer {
         return Offered::Turn(Box::new(call));
     }
-    let offered = ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home)).await;
+    let offered =
+        ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home), sender_of(event)).await;
     match offered.unwrap_or(Reoffer::Unmatched) {
         Reoffer::Matched | Reoffer::Muted => Offered::Absorbed,
         Reoffer::Unmatched => Offered::Turn(Box::new(call)),
@@ -512,6 +529,30 @@ pub(super) fn may_be_taken_over_for_an_invite(call: &Call) -> bool {
 pub(super) fn has_work_to_serve(call: &Call) -> bool {
     // No deadline has passed at the earliest instant.
     !seeds::seeds_for(call, i64::MIN).is_empty()
+}
+
+/// Whether nothing is left of `call` for the primary that takes it back to
+/// serve: it ended, or it is ending and owes no party a message still to
+/// compose, a BYE ([`owes_a_bye`]) or its caller's final (ADR-0022). What its
+/// last turn composed leaves without a live copy (`unsent_seeds`).
+pub(super) fn over_for_its_primary(call: &Call) -> bool {
+    match call.state {
+        CallModelState::Terminated => true,
+        CallModelState::Terminating => {
+            !owes_a_bye(call) && call.a_leg.invite_final_sent().is_some()
+        }
+        _ => false,
+    }
+}
+
+/// Whether a dialog of `call` waits for a BYE of this stack that no turn has
+/// composed: one queued behind the ACK of its 2xx (RFC 3261 §15) or behind this
+/// stack's own NOTIFY, or one a caller dialog held possibly confirmed is due.
+fn owes_a_bye(call: &Call) -> bool {
+    let mut dialogs =
+        std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|leg| leg.dialogs.iter());
+    possibly_confirmed::holds_any(call)
+        || dialogs.any(|d| d.queued.iter().any(|q| matches!(q.request, QueuedRequest::Bye { .. })))
 }
 
 /// The typed miss of the store read, named from the origin's side.

@@ -407,7 +407,7 @@ pub(in crate::router) async fn emit(
                 unserved();
             }
         }
-        (OutboundBody::Request(req), OutboundTxnMode::Raw) => {
+        (OutboundBody::Request(req), OutboundTxnMode::Raw | OutboundTxnMode::HopAck) => {
             // A CANCEL reuses its INVITE's branch, and the INVITE client txn
             // owns WHEN it may go on the wire (RFC 3261 §9.1: held until the
             // branch's first provisional, dropped at Timer B) — so it goes

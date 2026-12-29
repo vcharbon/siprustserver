@@ -80,7 +80,7 @@ pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
     invite_glare, invite_in_progress, invite_transaction_open, note_peer_refer,
-    own_request_offer_unanswered, peer_update_pending, refusal_unacknowledged,
+    other_offer_unanswered, peer_update_pending, refusal_unacknowledged, relayed_update_offers,
     request_offer_unanswered, sender_invite_unacknowledged, sender_invite_unanswered,
     sent_request_pending, InviteInProgress,
 };
@@ -89,10 +89,10 @@ pub use instants::shift_instants;
 pub use invite_records::{
     answered_2xx, answered_2xx_mut, close_rejected_invite_round, close_untaken_invite,
     confirm_refused_invite, end_invite_at_timer_b, expire_refused_invites, hold_answered_2xx,
-    invite_awaits_final, invite_image, invite_relay, invite_round_ended, invite_taken,
-    invite_untaken, leave_invite_relay, note_refused_invite, offer_owed_in_ack, open_sent_invite,
-    relayed_ack_owed, relayed_invite_pending, retain_ack_branch, retain_emitted_ack, sent_exchange,
-    sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
+    invite_awaits_final, invite_deadline, invite_image, invite_relay, invite_round_ended,
+    invite_taken, invite_untaken, leave_invite_relay, note_refused_invite, offer_owed_in_ack,
+    open_sent_invite, relayed_ack_owed, relayed_invite_pending, retain_ack_branch,
+    retain_emitted_ack, sent_exchange, sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
 };
 pub use leg::{
     add_b_leg, callee_dialog, callee_dialog_mut, caller_answered, caller_dialog, caller_dialog_mut,
@@ -135,16 +135,18 @@ pub use request_records::{
     next_held_deadline, record_with_branch, relay_cancel, remove_relay, take_overdue_held, Answers,
     RecordHolder,
 };
-pub use resolved::{response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED};
+pub use resolved::{
+    leg_of_own_dialog, response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED,
+};
 pub use sequence::{
     holds_records_of, keep_dialogs, raise_sequences, sent_past, settled_in, union_refers,
 };
 pub use services::{
-    promote_pem_promoted, promote_pem_state, promote_pem_window_open, record_relay_first_18x_value,
-    refer_processed_locally, relay_first_18x_first_relayed, relay_first_18x_messages,
-    relay_first_18x_stored_a_tag, relay_first_18x_strategy, relay_first_18x_value_relayed,
-    set_call_ext, set_leg_ext, set_promote_pem, set_relay_first_18x_relayed, set_reroute,
-    set_transfer, transfer_active, transfer_state,
+    own_reinvite_parked, promote_pem_promoted, promote_pem_state, promote_pem_window_open,
+    record_relay_first_18x_value, refer_processed_locally, relay_first_18x_first_relayed,
+    relay_first_18x_messages, relay_first_18x_stored_a_tag, relay_first_18x_strategy,
+    relay_first_18x_value_relayed, set_call_ext, set_leg_ext, set_promote_pem,
+    set_relay_first_18x_relayed, set_reroute, set_transfer, transfer_active, transfer_state,
 };
 pub use stored_images::stored_images;
 pub use termination::{record_termination, seal_termination_seq};

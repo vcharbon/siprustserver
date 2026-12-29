@@ -31,8 +31,8 @@ pub enum HomesRefused {
     },
     /// The transaction layer refused the homes, nothing spawned.
     Layer(sip_txn::SpawnError),
-    /// Several homes on a worker whose replication is wired: a seed names no
-    /// home (ADR-0080), so homes serve a standalone node.
+    /// Several homes on a replicated worker with no front proxy: a message one worker
+    /// hands to another names no home (ADR-0080).
     Replicated {
         /// The homes the configuration states.
         stated: usize,
@@ -47,12 +47,12 @@ pub enum HomesRefused {
         /// The endpoint's local address.
         bound: SocketAddr,
     },
-    /// A home states another transport than its endpoint carries: one over TLS
-    /// needs an endpoint that secures its connections.
+    /// The messages of a home are carried by another transport than its endpoint's: one
+    /// over TLS needs an endpoint that secures its connections.
     Transport {
         /// The home's place, the first zero.
         place: usize,
-        /// The transport the home states.
+        /// The transport that carries them ([`B2buaConfig::home_carrier`]).
         stated: Transport,
     },
 }
@@ -84,16 +84,24 @@ pub(super) fn check_bound(
     Ok(())
 }
 
-/// Each of `endpoints`, a worker's in their homes' order, carries the
-/// transport its home states under `config`.
+/// Each of `endpoints`, a worker's in their homes' order, is what carries the
+/// messages of its home under `config`.
 pub(super) fn check_transports<'a>(
     config: &B2buaConfig,
     endpoints: impl Iterator<Item = &'a dyn UdpEndpoint>,
 ) -> Result<(), HomesRefused> {
-    for (place, endpoint) in endpoints.enumerate() {
-        let stated = config.homes.get(place).map_or(config.sip_transport, |home| home.transport);
-        if stated != endpoint.transport() {
-            return Err(HomesRefused::Transport { place, stated });
+    check_carriers(config, endpoints.map(UdpEndpoint::transport))
+}
+
+/// [`check_transports`] of the transports of the endpoints.
+fn check_carriers(
+    config: &B2buaConfig,
+    carriers: impl Iterator<Item = Transport>,
+) -> Result<(), HomesRefused> {
+    for (place, carrier) in (0..=u8::MAX).zip(carriers) {
+        let stated = config.carrier_at(place);
+        if stated != carrier {
+            return Err(HomesRefused::Transport { place: usize::from(place), stated });
         }
     }
     Ok(())
@@ -114,8 +122,8 @@ impl std::fmt::Display for HomesRefused {
             Self::Layer(refused) => write!(f, "the transaction layer refused the homes: {refused}"),
             Self::Replicated { stated } => write!(
                 f,
-                "{stated} homes on a replicated worker: a seed names no home, so several homes \
-                 serve a standalone node only"
+                "{stated} homes on a replicated worker with no front proxy: a message one worker \
+                 hands to another names no home"
             ),
             Self::Bound { home, stated, bound } => {
                 write!(f, "home {home:?} states {stated} and its endpoint is bound to {bound}")

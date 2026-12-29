@@ -1,11 +1,11 @@
 //! Each dialog's session state (RFC 3264 §8 per dialog, RFC 3261 §12.1.2):
-//! an early dialog keeps its own until one confirms and hands it to its leg
-//! (the leg's facts, [`call::LegSdpFacts`], are the leg's whatever dialog a
-//! description crosses), and a description the stack composes inside a dialog
-//! continues the session the stack stated there, or opens the dialog's session
-//! where it stated none.
+//! an early dialog keeps its own until one confirms and hands it to its leg,
+//! the others still keeping theirs (the leg's facts, [`call::LegSdpFacts`], are
+//! the leg's whatever dialog a description crosses), and a description the
+//! stack composes inside a dialog continues the session the stack stated there,
+//! or opens the dialog's session where it stated none.
 
-use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState};
+use call::{Call, Dialog, DialogId, DialogSdpSession, Leg};
 use sip_message::Method;
 
 use super::owned_origin::next_owned_origin_on;
@@ -37,17 +37,17 @@ fn early_dialog<'a>(leg: &'a Leg, caller: bool, id: &DialogId) -> Option<&'a Dia
     }
 }
 
-/// The early dialog `id` names (`None`: the leg's one dialog) where it holds
-/// a session state of its own that applies: `leg` is unconfirmed and that
-/// dialog holds one. `None` where the leg's own state applies.
+/// The dialog `id` names (`None`: the leg's one dialog) where it holds a
+/// session state of its own: an early dialog, or one beside the confirmed one
+/// (a fork that lost). `None` where the leg's own state applies, the confirmed
+/// dialog's included.
 fn holding_own<'a>(leg: &Leg, caller: bool, id: Option<&'a DialogId>) -> Option<&'a DialogId> {
-    let id = id.filter(|_| leg.dialogs.confirmed().is_none())?;
+    let id = id?;
     early_dialog(leg, caller, id)?.sdp_session.is_some().then_some(id)
 }
 
 /// The session state `leg_id`'s dialog `id` carries (`None`: the leg's one
-/// dialog): that early dialog's own while the leg is unconfirmed and the
-/// dialog holds one, the leg's own otherwise.
+/// dialog): that dialog's own where it holds one, the leg's own otherwise.
 pub(super) fn dialog_session<'a>(
     call: &'a Call,
     leg_id: &str,
@@ -59,6 +59,21 @@ pub(super) fn dialog_session<'a>(
         Some(id) => early_dialog(leg, caller, id)?.sdp_session.as_ref(),
         None => Some(&leg.sdp_session),
     }
+}
+
+/// Whether the caller was sent, on her dialog `id`, a session description
+/// whose session is not `b_leg_id`'s peer's.
+pub fn described_by_another(call: &Call, id: &DialogId, b_leg_id: &str) -> bool {
+    dialog_session(call, &call.a_leg.leg_id, Some(id)).is_some_and(|session| {
+        session.sent_origin.is_some() && session.session_author.as_deref() != Some(b_leg_id)
+    })
+}
+
+/// [`described_by_another`], the last description sent there other than `sdp`.
+pub fn holds_anothers_other(call: &Call, id: &DialogId, b_leg_id: &str, sdp: &[u8]) -> bool {
+    let session = dialog_session(call, &call.a_leg.leg_id, Some(id));
+    let sent = session.and_then(|s| s.sent_description.as_deref());
+    described_by_another(call, id, b_leg_id) && sent.is_none_or(|sent| sent.bytes != sdp)
 }
 
 /// [`dialog_session`], to change.
@@ -75,15 +90,20 @@ pub(super) fn dialog_session_mut<'a>(
     }
 }
 
-/// Gives early dialog `id` of the unconfirmed leg `leg_id` a session state of
-/// its own as a description first crosses it: a copy of the leg's own, the
-/// opening state. Nothing where the leg is confirmed, has no such dialog, or
-/// the dialog holds one already.
+/// Gives dialog `id` of leg `leg_id` a session state of its own as a
+/// description first crosses it: a copy of the leg's own, the opening state
+/// while the leg is unconfirmed. Once it is confirmed, only a dialog whose
+/// opening INVITE offered nothing, or a fork first heard since, is without one
+/// ([`adopt_dialog`]): it starts from the confirmed dialog's state, and what
+/// crosses it moves nothing there. Nothing for the confirmed
+/// dialog, whose state is the leg's, for no such dialog, or for one that holds
+/// a state already.
 pub(super) fn start_early_session(call: &mut Call, leg_id: &str, id: &DialogId) {
     let caller = call.a_leg.leg_id == leg_id;
     let Some(leg) = leg_mut(call, leg_id) else { return };
-    let unstarted = leg.dialogs.confirmed().is_none()
-        && early_dialog(leg, caller, id).is_some_and(|d| d.sdp_session.is_none());
+    let confirmed = leg.dialogs.confirmed().map(Dialog::id);
+    let unstarted = early_dialog(leg, caller, id)
+        .is_some_and(|d| d.sdp_session.is_none() && confirmed != Some(d.id()));
     if !unstarted {
         return;
     }
@@ -109,8 +129,23 @@ pub fn adopt_answered_caller_dialog(leg: &mut Leg, our_tag: &str, caller_tag: &s
     adopt_dialog(leg, true, &id);
 }
 
+/// Hands `leg` the session state of its dialog `id`, the one that confirms.
+/// Every other dialog nothing crossed keeps as its own the description the
+/// opening INVITE carried, the leg's state being the confirmed dialog's from
+/// now on. One that INVITE offered nothing holds none, and what the stack
+/// composes there continues the leg's session ([`start_early_session`]): under
+/// an owned origin the forks of one dialled leg share its identity, so no
+/// version of it states two descriptions.
 fn adopt_dialog(leg: &mut Leg, caller: bool, id: &DialogId) {
-    if let Some(own) = early_dialog_mut(leg, caller, id).and_then(|d| d.sdp_session.take()) {
+    let Some(confirmed) = early_dialog_mut(leg, caller, id) else { return };
+    let (confirmed, own) = (confirmed.id(), confirmed.sdp_session.take());
+    if leg.has_stated_session() {
+        let opening = &leg.sdp_session;
+        for sibling in leg.dialogs.iter_mut().filter(|d| d.id() != confirmed) {
+            sibling.sdp_session.get_or_insert_with(|| opening.clone());
+        }
+    }
+    if let Some(own) = own {
         leg.sdp_session = own;
     }
 }
@@ -127,11 +162,15 @@ pub fn next_origin_in_dialog(leg: &Leg, remote_tag: &str) -> Option<String> {
 }
 
 /// [`next_origin_in_dialog`] for `dialog`, the dialog of `leg` a message
-/// names, on either side of the call: its own state while `leg` is
-/// unconfirmed and it carries one, the leg's otherwise.
+/// names, on either side of the call (`session_of`).
 pub fn next_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
-    let early = (leg.state() != LegState::Confirmed).then_some(dialog.sdp_session.as_ref());
-    next_version(early.flatten().unwrap_or(&leg.sdp_session))
+    next_version(session_of(leg, dialog))
+}
+
+/// The session state `dialog` of `leg` carries, `leg` confirmed or not: its
+/// own where it holds one, the leg's otherwise.
+pub(super) fn session_of<'a>(leg: &'a Leg, dialog: &'a Dialog) -> &'a DialogSdpSession {
+    dialog.sdp_session.as_ref().unwrap_or(&leg.sdp_session)
 }
 
 /// For each re-INVITE `call` sent and holds on a dialog of its legs, the

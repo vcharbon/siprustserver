@@ -344,6 +344,7 @@ mod tests {
             offending: None,
             charged: None,
             counterpart: None,
+            at_ms: None,
         };
         let rejected = || CallOutcome::Ok { branch: "rejected" };
         let dirty = rejected().audited(|| vec![finding.clone()]);

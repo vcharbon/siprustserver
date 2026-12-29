@@ -11,15 +11,14 @@ leg's home); `leg_via_on` and `allocate_leg_contact_on` in
 `held_on_trip_home` in `crates/b2bua/src/router/message_budget.rs`; the spawns of
 `crates/b2bua/src/node.rs` and their refusals (`node/homes_refused.rs`).
 
-Builds on ADR-0079 (a transaction layer serves several homes).
+Builds on ADR-0079 (one layer, several homes).
 
 ## Context
 
-A node facing two networks reaches each from a local address of its own (ADR-0079 §1). A call
+A node facing two networks reaches each from its own address there (ADR-0079 §1). A call
 across them has a leg on each: the caller's on the network it called from, the dialled one on
-the network its route reaches. RFC 3261 ties each message to an address: a request leaves from
-the address its top Via names (§18.1.1) and a dialog's peer reaches the Contact it was given
-(§12.1). Each leg therefore states, and sends from, one address of the node: its home.
+the network its route reaches. RFC 3261 ties a request to its top Via's address (§18.1.1) and a
+dialog to its Contact (§12.1). A leg states and sends from one address of the node, its home.
 
 ## Decision
 
@@ -56,14 +55,15 @@ Hiding it is the embedder's: a rewrite point, or a decision's new Request-URI, F
 
 A request leaves from the home its top Via names, else from its leg's home. A response leaves
 from the home its request arrived on: the B2BUA names the arrival home on every answer; the
-name is immaterial where a server transaction exists. An
-answer another node's request is owed (an ACK and a BYE of an unheld 2xx) leaves from the home
-the response arrived on and states its address; a response whose top Via names a home of this
-node answers this node's own request and is owed none of these. Once a call is
-released, a failed leg's late 2xx is ACKed and BYEd from the home it arrived on. Every home a
-spawned worker's configuration states is served (Limits): an emission whose leg names no home of
-the configuration, which no leg this node writes does, or that names no leg of its call on a
-node of several homes, cannot leave (`CannotLeave::UnservedHome`).
+name is immaterial where a server transaction exists. An answer another node's request is owed
+(an ACK and a BYE of an unheld 2xx) leaves from the home the response arrived on and states its
+address; a response whose top Via names a home of this node draws two such answers, from that
+home: the ACK of a held call's unmatched non-2xx to a re-INVITE, and the ACK and BYE of a 2xx on
+a leg the held call lacks (ADR-0055 §4). Once a call is released, a failed leg's late 2xx is ACKed
+and BYEd from its arrival home. Every home a spawned worker's configuration states is served
+(Limits): an emission whose leg names no home of the configuration, which no leg this node
+writes does, or that names no leg of its call on a node of several homes, cannot leave
+(`CannotLeave::UnservedHome`).
 
 ### 4. The wrong home
 
@@ -99,16 +99,16 @@ is not ended by the trip: its lifetime cap ends it.
 
 ## Limits
 
-- Homes serve a standalone node: `validate_homes` refuses a second home behind the front proxy,
-  whose Contact names the proxy. A spawn of one endpoint refuses several homes
-  (`HomesRefused::OneEndpoint`); a spawn of one endpoint per home refuses them with replication
-  wired (`HomesRefused::Replicated`) and an endpoint bound to another port, or another address
-  but a wildcard, than its home's (`HomesRefused::Bound`). No spawned worker of several homes
-  is replicated.
-- `Leg::home` rides the replicated call body; a seed names no home, so a call opened from a seed
-  opens on the first home. The paths replication alone reaches (a release committing a CANCEL,
-  a seeded or deferred re-offer, a non-2xx ACK an unheld chain builds on another node's Via) are
-  unreachable on every node a spawn accepts with several homes.
+- Behind the front proxy the first home takes the datagrams, and each further one stands for an
+  outside address the proxy holds connections at, which it states (`Home::contact_port`);
+  `validate_homes` refuses any other. A spawn of one endpoint refuses several homes
+  (`HomesRefused::OneEndpoint`); a spawn of one per home refuses them replicated with no front
+  proxy (`HomesRefused::Replicated`), and an endpoint bound elsewhere than its home
+  (`HomesRefused::Bound`).
+- `Leg::home` rides the replicated call body: a transaction rebuilt from it opens on its leg's
+  home, or not at all where that home is not served. A datagram one worker relays to another names
+  no home and is taken on the first: what came over a link is not relayed (ADR-0090 §4). The
+  runner kit serves outside homes there alone.
 - A party once dialled for a call, its leg failed or ended, still refreshes that call's stamps
   and spends its lifetime cap from its own home, as on a node of one home; the call's maximum
   duration still ends it.

@@ -64,11 +64,7 @@ async fn setup_stalled_call_is_reaped_by_global_duration() {
                             // Deliberately never send a final response — the call wedges `Active` with
                             // its b-leg in `Early` and only the creation-time backstop.
 
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "exactly one active call wedged in setup",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "exactly one active call wedged in setup",);
 
     // ── Safety net: at the GlobalDuration cap the wedged call must be reaped ───
     // GlobalDuration fires at the cap → `max-duration` rule begins termination,

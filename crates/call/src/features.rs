@@ -361,7 +361,9 @@ pub struct MediaSources {
 /// narrower resolved against its result ([`crate::header_update::HeaderUpdate`]).
 /// No scope reaches a media leg ([`crate::LegKind::Media`]) or what the
 /// transaction layer builds on its own: a `100 Trying`, a CANCEL's `200`, the
-/// `487` answering the cancelled INVITE, the ACK of a non-2xx final.
+/// `487` answering the cancelled INVITE, the ACK of a non-2xx final; the BYE of
+/// a late 2xx to a cancelled INVITE rebuilt from its record is the exception,
+/// where no rewrite point is set (ADR-0078).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatedHeaders {

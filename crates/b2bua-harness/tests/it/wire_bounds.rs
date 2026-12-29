@@ -35,7 +35,7 @@ impl Rig {
         let h = Harness::new(name);
         let alice = h.agent("alice", "127.0.0.1:5060").await;
         let bob = h.agent("bob", "127.0.0.1:5070").await;
-        let proxy = common::spawn_lb_proxy(&h, PROXY, "b2bua", B2BUA.parse().unwrap()).await;
+        let proxy = common::spawn_lb_proxy(&h, PROXY, "w0", B2BUA.parse().unwrap()).await;
         let b2bua = B2buaSut::route_all_to("127.0.0.1", 5070)
             .behind_proxy("127.0.0.1", 5080)
             .start(&h, "b2bua", B2BUA)

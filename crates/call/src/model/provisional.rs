@@ -127,6 +127,14 @@ pub struct Shown {
     pub ladder: Ladder,
 }
 
+impl Shown {
+    /// Whether it left toward that face carrying a description (RFC 3262 §5).
+    /// One numbered but not yet on the wire did not.
+    pub fn gave_description(&self) -> bool {
+        self.carried_sdp && self.ladder != Ladder::Unsent
+    }
+}
+
 /// One reliable provisional the call received, from the turn it arrived for
 /// the life of the call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

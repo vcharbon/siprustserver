@@ -35,10 +35,9 @@ impl ActionExecutor<'_> {
     /// arrived, previews the answer and settles none
     /// ([`crate::anchor::previewing`]). The description crosses the session
     /// seam in the dialog the answered request came in on, named by its
-    /// sender's tag. A relay in a dialog the answer retired leaves as
-    /// written but for the origin this stack owns there
-    /// ([`relay::own_on_dialog`]): its description belongs to no session
-    /// this stack keeps, and never moves the answered one's (RFC 3264 §8).
+    /// sender's tag. One from a dialog the answer retired continues its
+    /// originator's dialog alike and moves nothing else of the call
+    /// ([`relay::continue_from_retired`]).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -156,36 +155,21 @@ impl ActionExecutor<'_> {
             content_type: r.content_type.clone(),
             headers: transparent_headers,
         };
+        let author = relay::Author::Leg(source_leg_id);
+        let answered_on = holder.id();
+        let rides = relay::Rides::RelayedResponse { record: &pending, status, answered_on };
+        let policy = self.config.sdp_form.as_ref();
         let leaving = match &holder {
             RecordHolder::Retired(_) => match dialog.as_ref() {
-                Some(id) => {
-                    let description = relay::description_in(
-                        &leaving.body,
-                        leaving.content_type.as_ref(),
-                        &leaving.headers,
-                    );
-                    let body = relay::own_on_dialog(
-                        call,
-                        target_leg,
-                        id,
-                        leaving.body.clone(),
-                        description,
-                    );
-                    relay::Leaving { body, ..leaving }
-                }
+                Some(id) => relay::continue_from_retired(
+                    call, target_leg, id, author, rides, leaving, policy,
+                ),
                 None => leaving,
             },
-            RecordHolder::Dialog(answered_on) => {
+            RecordHolder::Dialog(_) => {
                 let cross = |call: &mut Call| {
-                    relay::continue_on_leg(
-                        call,
-                        target_leg,
-                        dialog.as_ref(),
-                        relay::Author::Leg(source_leg_id),
-                        relay::Rides::RelayedResponse { record: &pending, status, answered_on },
-                        leaving,
-                        self.config.sdp_form.as_ref(),
-                    )
+                    let dialog = dialog.as_ref();
+                    relay::continue_on_leg(call, target_leg, dialog, author, rides, leaving, policy)
                 };
                 if previews {
                     crate::anchor::previewing(call, cross)

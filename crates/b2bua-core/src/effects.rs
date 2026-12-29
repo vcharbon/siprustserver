@@ -24,6 +24,11 @@ pub enum OutboundTxnMode {
     /// `Response` — the one raw path for response bytes is a retained
     /// [`OutboundBody::Datagram`] (ADR-0032 X3).
     Raw,
+    /// The ACK of a non-2xx final to an INVITE no client transaction here
+    /// holds (RFC 3261 §17.1.1.3), sent as [`Self::Raw`] is. It is the ACK the
+    /// transaction layer sends for the other copies of that final, so it
+    /// leaves as built: no stated header, not handed to the rewrite point.
+    HopAck,
 }
 
 /// The outbound payload — a request, a response, or a retained datagram.
@@ -57,6 +62,14 @@ pub struct OutboundSipEffect {
     /// stack's own carries the lines of. `None` for a message sent on this
     /// stack's own account.
     pub from_leg: Option<String>,
+}
+
+impl OutboundSipEffect {
+    /// Whether this is the ACK of a non-2xx final, which leaves as built
+    /// ([`OutboundTxnMode::HopAck`]).
+    pub fn is_hop_ack(&self) -> bool {
+        matches!(self.mode, OutboundTxnMode::HopAck)
+    }
 }
 
 /// Critical state effects — run first, under an uninterruptible wrap; state is

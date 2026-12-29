@@ -387,6 +387,74 @@ fn the_hold_of_a_leg_the_record_lacks_takes_the_fronting_tag_beside_early_media(
     );
 }
 
+/// The same 2xx where the caller holds bob's own description, his reliable
+/// provisional's, under her primary tag: the owner that relayed carol's 2xx
+/// did so under the tag fronting her dialog, as one dialog carries one
+/// destination's description (RFC 3261 §13.2.1).
+#[test]
+fn the_hold_of_a_leg_the_record_lacks_takes_the_fronting_tag_behind_anothers_description() {
+    let driver = Driver::new().with_config(|c| c.cluster_key = Some(key()));
+    let mut call = driver.dial();
+    call.run([Step::AnswersReliably("b-1", 183)]);
+    let rerouted =
+        [Step::Answers("b-1", 486), Step::FailureAnswers { outcome: "failover", payload: carol() }];
+    call.lose(rerouted);
+    let turn = call.turned(Step::Answers("b-2", 200));
+    assert_eq!(turn.rule, Some("evidence-unknown-leg-2xx"));
+    let fronting = b2bua_core::caller_tags::fronting(call.call(), "b-2", &callee_tag("b-2"));
+    let turn = call.turns().last().expect("the 2xx's turn");
+    let to_her = turn.responses_to("a").into_iter().find(|r| r.status() >= 300);
+    let to_her = to_her.expect("the non-2xx she is owed");
+    assert_eq!(to_her.to().tag(), Some(fronting.as_str()), "under the fronting tag");
+}
+
+/// Behind a masking policy's bare 180, a rerouted destination answers without
+/// ringing: the tag its 2xx reached the caller under, and the tag a backup
+/// whose record lacks those turns answers and holds her under, are one.
+#[test]
+fn the_hold_behind_a_masked_ring_names_the_tag_the_owner_answered_under() {
+    use call::features::{
+        FeatureActivations, Relay18xMessages, RelayFirst18xStrategy, RelayFirst18xTo180Feature,
+    };
+    fn mask(features: &mut FeatureActivations) {
+        features.relay_first_18x_to_180 = Some(RelayFirst18xTo180Feature {
+            strategy: RelayFirst18xStrategy::DropSdp,
+            messages: Relay18xMessages::First,
+        });
+    }
+    fn tag_to_her(turn: &Turn) -> (u16, String) {
+        let r = turn.responses_to("a").into_iter().find(|r| r.status() >= 200).expect("a final");
+        (r.status(), r.to().tag().expect("a tag").to_string())
+    }
+    let mut payload = carol();
+    let mut features = b2bua_core::decision::default_platform_features();
+    mask(&mut features);
+    payload["features"] = serde_json::to_value(features).expect("features");
+    let rerouted = || {
+        [
+            Step::Answers("b-1", 486),
+            Step::FailureAnswers { outcome: "failover", payload: payload.clone() },
+        ]
+    };
+    let driver = Driver::new()
+        .with_config(|c| c.cluster_key = Some(key()))
+        .with_route(|r| mask(&mut r.features));
+
+    let mut owner = driver.dial();
+    owner.run([Step::Answers("b-1", 180)]);
+    owner.run(rerouted());
+    let relayed = tag_to_her(owner.turned(Step::Answers("b-2", 200)));
+
+    let mut backup = driver.dial();
+    backup.run([Step::Answers("b-1", 180)]);
+    backup.lose(rerouted());
+    let turn = backup.turned(Step::Answers("b-2", 200));
+    assert_eq!(turn.rule, Some("evidence-unknown-leg-2xx"));
+    let held = tag_to_her(turn);
+    assert_eq!(relayed.0, 200);
+    assert_eq!(held.1, relayed.1, "the backup names the dialog the owner's 200 opened");
+}
+
 /// The callee's 2xx to a re-INVITE another owner sent, on the early dialog
 /// the record holds: the re-INVITE proves the dialog confirmed and the
 /// dialled INVITE answered. The 2xx is ACKed, the dialog BYEd past its

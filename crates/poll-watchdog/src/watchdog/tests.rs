@@ -99,3 +99,16 @@ fn a_runtime_thread_registers_the_thread_that_serves_it() {
     let tid = tid.recv_timeout(Duration::from_secs(1)).expect("the task runs");
     assert_eq!(watchdog.registered_threads(), vec![tid], "the serving thread alone registered");
 }
+
+/// A task spawned on a started thread runs while the thread that spawned it is held: the
+/// runtimes share no thread.
+#[test]
+fn a_task_on_a_thread_of_its_own_runs_while_its_spawner_is_held() {
+    let runtime = unwatched_thread("test", 1 << 20).expect("the thread starts");
+    let (ran, done) = mpsc::channel();
+    runtime.spawn(async move {
+        let _ = ran.send(std::thread::current().name().map(str::to_owned));
+    });
+    let name = done.recv_timeout(Duration::from_millis(500));
+    assert_eq!(name, Ok(Some("test".to_owned())));
+}

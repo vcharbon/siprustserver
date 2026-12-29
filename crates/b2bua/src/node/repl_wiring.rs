@@ -24,6 +24,8 @@ pub(super) struct Wired {
     pub supervisor: Option<ReplicationSupervisor>,
     pub thaw: Option<ThawFence>,
     pub fail_back: Option<(UnboundedSender<ReplCommand>, UnboundedReceiver<ReplCommand>)>,
+    /// The changelog server, whose peers read this worker gone once it ends.
+    pub serving: Option<AbortHandle>,
 }
 
 /// The worker's shared handles [`wire`] reads and the task lists it adds to.
@@ -52,6 +54,7 @@ pub(super) fn wire(setup: Option<ReplicationSetup>, state: CallState, shared: Sh
             supervisor: None,
             thaw: None,
             fail_back: None,
+            serving: None,
         },
     }
 }
@@ -116,7 +119,8 @@ fn replicating(setup: ReplicationSetup, state: CallState, shared: Shared<'_>) ->
         Some(runtime) => runtime.spawn(serving),
         None => tokio::spawn(serving),
     };
-    vital.push(("repl_server", server.abort_handle()));
+    let served_by = server.abort_handle();
+    vital.push(("repl_server", served_by.clone()));
     tasks.push(server);
 
     let readiness = Readiness::new(Arc::new(supervisor.clone()))
@@ -129,6 +133,7 @@ fn replicating(setup: ReplicationSetup, state: CallState, shared: Shared<'_>) ->
         supervisor: Some(supervisor),
         thaw: Some(thaw),
         fail_back: Some((repl_tx, repl_rx)),
+        serving: Some(served_by),
     }
 }
 

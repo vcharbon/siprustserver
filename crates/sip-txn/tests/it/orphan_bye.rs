@@ -5,8 +5,9 @@ use crate::common;
 use call::TxnKind;
 use common::*;
 use sip_message::header::HeaderName;
-use sip_message::{CustomParser, SipMessage, SipParser, SipRequest};
+use sip_message::{CustomParser, SipHeader, SipMessage, SipParser, SipRequest};
 use sip_net::SignalingNetwork;
+use sip_txn::{HomedSeed, SeededBye, TxnSeed};
 
 fn reqs(msgs: &[SipMessage], method: &str) -> Vec<SipRequest> {
     msgs.iter()
@@ -143,6 +144,75 @@ async fn the_orphan_bye_cseq_is_above_an_early_prack() {
     elapse_ms(20).await;
     let bye = reqs(&stack.drain_peer(), "BYE").pop().expect("bye");
     assert!(bye.cseq().seq() > 2, "BYE CSeq {} not above the PRACK's 2", bye.cseq().seq());
+}
+
+/// An INVITE rebuilt from a record, open, given up or refused by one fork, has its seed's word for the
+/// requests sent on each dialog before: a late 2xx's BYE is numbered above them,
+/// or above the INVITE on a dialog none was sent on (§12.2.1.1), and states the
+/// seed's lines. A request sent on the dialog since raises its number.
+#[tokio::test(start_paused = true)]
+async fn a_seeded_invites_orphan_bye_is_the_one_its_seed_states() {
+    let (call_ref, call_id, branch) = ("self|call-P4", "callid-P4", "z9hG4bK-P4");
+    let invite = || invite_with_cr_lg(call_ref, call_id, branch, "b-1");
+    let dest = addr(PEER);
+    let open = TxnSeed::ClientInvite {
+        invite: invite(),
+        dest,
+        provisional: true,
+        cancel: None,
+        ack_ahead: None,
+        bound_ms: None,
+        invite_left_ms: None,
+    };
+    let given_up = TxnSeed::ClientGivenUp {
+        invite: invite(),
+        dest,
+        cancel: None,
+        bound_ms: 5_000,
+        takes_2xx: true,
+    };
+    let refused = TxnSeed::ClientRejected { invite: invite(), dest, bound_ms: 5_000 };
+    let line = |name: &str, value: &str| SipHeader { name: name.into(), value: value.into() };
+    let lines = [line("Reason", "SIP;cause=487"), line("X-Stated", "1")];
+    let bye = SeededBye {
+        spent: vec![("fork-a".into(), 4), ("fork-b".into(), 2)],
+        lines: Box::new(lines.clone()),
+    };
+    for txn in [open, given_up, refused] {
+        let stack = Stack::build(5, 64, 64).await;
+        let seed = HomedSeed { bye: bye.clone(), ..txn.into() };
+        assert_eq!(stack.txn.seed(call_ref, vec![seed]).await, Ok(1));
+        let info = in_dialog_info(call_ref, call_id, "fork-b", 3);
+        stack.txn.send_request(info, dest, TxnKind::NonInvite).await.unwrap();
+        stack.txn.cancel_txns_for_call(call_ref).await.unwrap();
+        elapse_ms(20).await;
+        stack.drain_peer();
+        for (tag, cseq) in [("fork-a", 5), ("fork-b", 4), ("fork-c", 2)] {
+            stack.inject(&ok_tagged("INVITE", 1, branch, call_id, tag)).await;
+            elapse_ms(20).await;
+            let sent = reqs(&stack.drain_peer(), "BYE").pop().expect("the dialog's BYE");
+            assert_eq!(sent.cseq().seq(), cseq, "{tag}");
+            for line in &lines {
+                let stated: Vec<_> = sent.raw(line.name.as_str().into()).collect();
+                assert_eq!(stated, [line.value.as_str()], "{tag}: {}", line.name);
+            }
+        }
+    }
+}
+
+/// This side's INFO numbered `cseq` on the dialog `tag` opened.
+fn in_dialog_info(call_ref: &str, call_id: &str, tag: &str, cseq: u32) -> SipRequest {
+    let cr = sip_message::param_codec::encode_param(call_ref);
+    parse_request(&format!(
+        "INFO sip:bob@192.0.2.20:5060 SIP/2.0\n\
+         Via: SIP/2.0/UDP 127.0.0.1:15071;branch=z9hG4bK-info-{tag};cr={cr};lg=b-1\n\
+         Max-Forwards: 70\n\
+         From: <sip:b2bua@127.0.0.1:15071>;tag=b2bua-b-1\n\
+         To: <sip:bob@192.0.2.20:5060>;tag={tag}\n\
+         Call-ID: {call_id}\n\
+         CSeq: {cseq} INFO\n\
+         Content-Length: 0\n\n"
+    ))
 }
 
 /// The peer's `method` request on the dialog `tag` opened, addressed to the

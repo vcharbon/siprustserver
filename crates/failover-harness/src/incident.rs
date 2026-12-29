@@ -46,10 +46,25 @@ pub enum Incident {
     /// replication stream still hears the primary. No worker is lost and
     /// nothing heals.
     ProxiesDisagree,
+    /// A [`PrimaryKilledUnannounced`](Self::PrimaryKilledUnannounced) whose process starts
+    /// again at once, empty, at the address it held. Nobody reads it dead.
+    PrimaryRestarted,
+    /// The primary's machine vanishes and nobody is told: what is sent to it is neither
+    /// answered nor refused. The probe and the endpoint follow as after a
+    /// [`PrimaryKilledUnannounced`](Self::PrimaryKilledUnannounced).
+    PrimaryVanished,
+    /// The connection between the proxy and the primary is reset, both alive.
+    LinkReset,
+    /// The primary stops on purpose (ADR-0031 case 1): it serves through its accept window,
+    /// drains, exits and leaves the slice.
+    PrimaryStopped,
+    /// A [`PrimaryStopped`](Self::PrimaryStopped) with no window to wait for: it exits as
+    /// soon as its backup holds its calls.
+    PrimaryStoppedAtOnce,
 }
 
 impl Incident {
-    /// Every incident, in lane order.
+    /// Every incident that a call over UDP alone meets, in lane order.
     pub const ALL: [Incident; 11] = [
         Incident::PrimaryKilled,
         Incident::PrimaryKilledUnannounced,
@@ -78,6 +93,11 @@ impl Incident {
             Incident::ReplicationCut => "replication-cut",
             Incident::ReplicationCutHealed => "replication-cut-healed",
             Incident::ProxiesDisagree => "proxies-disagree",
+            Incident::PrimaryRestarted => "primary-restarted",
+            Incident::PrimaryVanished => "primary-vanished",
+            Incident::LinkReset => "link-reset",
+            Incident::PrimaryStopped => "primary-stopped",
+            Incident::PrimaryStoppedAtOnce => "primary-stopped-at-once",
         }
     }
 
@@ -105,6 +125,23 @@ impl Incident {
             Incident::PrimaryKilled
                 | Incident::PrimaryKilledUnannounced
                 | Incident::PrimaryRebooted
+                | Incident::PrimaryRestarted
+                | Incident::PrimaryVanished
+        )
+    }
+
+    /// Whether the primary stops on purpose: a call its backup holds sees nothing of it (R5).
+    pub fn is_planned(self) -> bool {
+        matches!(self, Incident::PrimaryStopped | Incident::PrimaryStoppedAtOnce)
+    }
+
+    /// Whether the incident kills the primary and nobody is told.
+    pub fn is_unannounced(self) -> bool {
+        matches!(
+            self,
+            Incident::PrimaryKilledUnannounced
+                | Incident::PrimaryRestarted
+                | Incident::PrimaryVanished
         )
     }
 
@@ -127,14 +164,16 @@ impl Incident {
         matches!(self, Incident::ReplicationCut | Incident::ReplicationCutHealed)
     }
 
-    /// Whether the incident loses no worker and leaves the caller's proxy
-    /// reading every worker alive. Without HA its calls would go on
+    /// Whether the incident loses no worker, or one that stops on purpose, and leaves the
+    /// caller's proxy reading every other alive. Without HA its calls would go on
     /// untouched, so R2 holds the parties of every cell it strikes, in every
     /// tier, to what they see uncut; a call it strikes before its caller
     /// heard anything is served as an accepted one, never held to failing
     /// fast (R6).
     pub fn loses_no_worker(self) -> bool {
-        self.spares_the_call() || self == Incident::ProxiesDisagree
+        self.spares_the_call()
+            || self.is_planned()
+            || matches!(self, Incident::ProxiesDisagree | Incident::LinkReset)
     }
 
     /// Whether the incident splits the call's two owners, healed or not: its

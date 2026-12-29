@@ -592,12 +592,12 @@ async fn a_2xx_handed_back_is_acked_and_byed_once_its_call_released_it() {
     assert_eq!(responses(&stack.drain_events()), vec![(200, true), (200, false)], "both go up");
     stack.drain_peer();
 
-    stack.txn.take_back_2xx(parse_response(&late)).await.unwrap();
+    assert!(!stack.txn.take_back_2xx(parse_response(&late)).await.unwrap());
     elapse_ms(20).await;
     assert!(stack.drain_peer().is_empty(), "the call holds the INVITE: the TU owns the ACK");
 
     stack.txn.cancel_txns_for_call(call_ref).await.unwrap();
-    stack.txn.take_back_2xx(parse_response(&late)).await.unwrap();
+    assert!(stack.txn.take_back_2xx(parse_response(&late)).await.unwrap());
     elapse_ms(20).await;
     let out = stack.drain_peer();
     let ack = reqs(&out, "ACK").pop().expect("handed back after the release: ACKed");

@@ -19,14 +19,15 @@ use call::Call;
 use sip_txn::TxnSeed;
 
 use super::materialise::{rejected_dialled_seeds, rejected_seed};
+use super::placed_seeds;
 use super::RouterCtx;
 
 /// Hand the layer the finals `call` may still owe its caller, if any. A copy of
 /// her INVITE still unanswered here is answered with hers.
-pub(super) async fn deliver(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call) {
+pub(super) async fn deliver(ctx: &Arc<RouterCtx>, call: &Call) {
     let seeds = owed_finals(call, ctx.clock.now_ms());
     if !seeds.is_empty() {
-        let _ = ctx.txn.seed(call_ref, seeds).await;
+        let _ = placed_seeds::seed(ctx, call, seeds).await;
     }
 }
 

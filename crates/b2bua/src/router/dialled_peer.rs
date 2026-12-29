@@ -5,6 +5,8 @@
 use b2bua_core::effects::{HandlerResult, OutboundBody};
 use b2bua_sdk::event::CallEvent;
 use call::Call;
+use sip_net::stream::PeerName;
+use sip_net::PeerAt;
 use sip_txn::HomeId;
 
 use super::RouterCtx;
@@ -36,10 +38,16 @@ pub(super) fn name(ctx: &RouterCtx, result: &mut HandlerResult) {
     }
 }
 
+/// The authenticated peer that sent `event`, and where it wrote from, if any did.
+pub(super) fn sender_of(event: &CallEvent) -> Option<PeerAt> {
+    let CallEvent::Sip { peer: Some(name), wrote_from, .. } = event else { return None };
+    Some(PeerAt { name: PeerName::new(name).ok()?, last_at: Some(*wrote_from) })
+}
+
 /// Record where the peer of the leg `leg_id` of `call` wrote `event` from, a message of
 /// that leg: of the boxes that may prove its name, the one the leg is with now.
 pub(super) fn note_heard(call: &mut Call, event: &CallEvent, leg_id: &str) {
-    let CallEvent::Sip { src, peer: Some(sender), .. } = event else { return };
+    let CallEvent::Sip { wrote_from, peer: Some(sender), .. } = event else { return };
     let leg = if call.a_leg.leg_id == leg_id {
         Some(&mut call.a_leg)
     } else {
@@ -47,6 +55,6 @@ pub(super) fn note_heard(call: &mut Call, event: &CallEvent, leg_id: &str) {
     };
     let peer = leg.and_then(|leg| leg.peer.as_mut());
     if let Some(peer) = peer.filter(|peer| *peer.name == **sender) {
-        peer.last_at = Some(*src);
+        peer.last_at = Some(*wrote_from);
     }
 }

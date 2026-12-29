@@ -10,26 +10,35 @@
 //! uncut run as a turn-point cell is and, when it was quiet by its own record,
 //! to what its incident may delay (`late_by`); only then does it count as
 //! Guaranteed.
+//!
+//! A shape is cut again with its parties and its legs on connections
+//! ([`stream_quiet_sweep`]), its cells named `<shape>-over-<transport>/quiet/…`.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use b2bua::cdr::CdrRecord;
-use b2bua::repl::{SyncLevel, WritePath};
+use b2bua::repl::{PullerConfig, SyncLevel, WritePath};
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
+use sip_message::Transport;
+use sip_net::link::LinkLimits;
 use sip_net_testkit::RecordedSipEntry;
 use sip_retransmit::{Class, Schedule};
 
 use super::aftermath::{probe_reads_dead_after, READY_POLL, REBOOT_AFTER};
 use super::at::{At, SilentAt};
+use super::on_connections::OnConnections;
+use super::stopping;
 use super::uncut::{self, Late};
 use super::{in_cell, panic_text, run_cell, uncut_finding};
 use super::{Baseline, CellReport, Cut, Incident, Ran, Ratchet, ServiceDeadline, SweepShape};
 use crate::cluster::ClusterRecipe;
+use crate::harness::connections::UNACKNOWLEDGED;
 use crate::turn_points::{Turn, TurnAt, TurnPoint};
 use crate::windows::Tier;
+use crate::FailoverHarness;
 
 /// How long before the message that ends a silence the incident strikes: as it
 /// leaves; while the backup still reads the primary's last frame as life; and
@@ -39,6 +48,9 @@ const BEFORE_THE_NEXT: [Duration; 3] =
 
 /// The sync level the sweep runs at: a quiet call is promised nothing at `off`.
 const LEVEL: SyncLevel = SyncLevel::Applied;
+
+/// How long a message may wait for a primary that stops on purpose to be gone.
+const STOPPED_WITHIN: Duration = Duration::from_millis(500);
 
 /// How long the parties pause: past every [`BEFORE_THE_NEXT`] and the silence
 /// ahead of it.
@@ -87,8 +99,20 @@ pub(super) fn silent_for(entries: &[RecordedSipEntry], now_ms: u64) -> Duration 
     if entries.iter().any(|e| e.received_ms.is_none()) {
         return Duration::ZERO;
     }
-    let last = entries.iter().map(over).max().unwrap_or(0);
-    Duration::from_millis(now_ms.saturating_sub(last))
+    Duration::from_millis(now_ms.saturating_sub(over_ms(entries)))
+}
+
+/// Whether `node` read one of `entries` as it asked for no more, which was seen at
+/// `asked_ms`: one hop, and one look, after it did.
+pub(super) fn is_read_about(node: SocketAddr, entries: &[RecordedSipEntry], asked_ms: u64) -> bool {
+    let about = asked_ms.saturating_sub(2)..=asked_ms;
+    let is_read = |e: &RecordedSipEntry| e.received_ms.is_some_and(|at| about.contains(&at));
+    entries.iter().any(|e| e.to == node && is_read(e))
+}
+
+/// When the last of `entries` was over.
+pub(super) fn over_ms(entries: &[RecordedSipEntry]) -> u64 {
+    entries.iter().map(over).max().unwrap_or(0)
 }
 
 /// When `e` left the wire.
@@ -102,10 +126,10 @@ fn sync_cap_ms() -> u64 {
 
 /// A cut point, and who ends the silence it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Point {
-    at: At,
+pub(super) struct Point {
+    pub at: At,
     /// The primary ends it, by a turn of its own; else a party's message.
-    own: bool,
+    pub own: bool,
 }
 
 /// The cut points of `silences`, in a call of `turns`: each instant at least the
@@ -157,6 +181,7 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
     let repeats = Schedule::rfc(Class::NonInviteClient);
     let sent = match point.at {
         At::Silent(at) => at.before_the_next,
+        At::Exit(_) => Duration::ZERO,
         At::Turn(_) => Duration::ZERO,
     };
     if !point.own {
@@ -172,6 +197,42 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
         _ => Duration::ZERO,
     };
     unnoticed + taken_back + answers_after.saturating_sub(sent) + HOPS
+}
+
+/// [`late_by`] for a shape on connections, where nobody sends a message twice.
+///
+/// - A party's message waits until the proxy gives the primary up, then until the backup
+///   confirms its death: at once where its machine refuses, else the longest silence of
+///   the replication and one connect nobody answers.
+/// - What the primary owed by itself waits for the probe's verdict, as over UDP, then as
+///   long for the confirmation, and leaves with the takeover.
+fn late_on_connections_by(incident: Incident, point: Point, answers_after: Duration) -> Duration {
+    if incident.is_planned() {
+        return STOPPED_WITHIN;
+    }
+    let limits = LinkLimits::DEFAULT;
+    let reopened = limits.reopened_after + HOPS;
+    if !incident.kills_the_primary() {
+        return reopened;
+    }
+    let replication = PullerConfig::default();
+    let unanswered = match incident {
+        Incident::PrimaryVanished => Duration::from_millis(replication.connect_timeout_ms),
+        _ => Duration::ZERO,
+    };
+    if point.own {
+        let applied = matches!(point.at, At::Turn(TurnAt { point: TurnPoint::Applied, .. }));
+        let asked_again = if applied { Duration::ZERO } else { answers_after };
+        return probe_reads_dead_after() + unanswered + asked_again + HOPS;
+    }
+    let confirmed = match incident {
+        Incident::PrimaryVanished => {
+            let silence = Duration::from_millis(replication.idle_timeout_ms) + unanswered;
+            UNACKNOWLEDGED.max(silence)
+        }
+        _ => limits.connect_within,
+    };
+    confirmed + reopened
 }
 
 /// What `turns` turns of `shape` wait for its backup, one round trip of the
@@ -201,6 +262,10 @@ struct Paused<'a>(&'a dyn SweepShape);
 impl SweepShape for Paused<'_> {
     fn id(&self) -> &'static str {
         self.0.id()
+    }
+
+    fn connections(&self) -> Option<Transport> {
+        self.0.connections()
     }
 
     fn recipe(&self) -> ClusterRecipe {
@@ -246,13 +311,14 @@ impl SweepShape for Paused<'_> {
     }
 }
 
-/// `shape` paced for its silences, its uncut run, and where to cut it. Panics on
+/// `shape` paced for its silences, its uncut run, and where `incident` cuts it. Panics on
 /// a shape with no silence to cut.
-fn paced(shape: &dyn SweepShape) -> (Paused<'_>, Baseline, Vec<Point>) {
+fn paced(shape: &dyn SweepShape, incident: Incident) -> (Paused<'_>, Baseline, Vec<Point>) {
     let paused = Paused(shape);
     let uncut = super::baseline(&paused, LEVEL);
-    let points = cut_points(&uncut.silences, &uncut.turns);
+    let mut points = cut_points(&uncut.silences, &uncut.turns);
     assert!(!points.is_empty(), "{}: no silence to cut, so nothing is tested", shape.id());
+    stopping::cut_amid_messages(incident, &uncut, &mut points);
     (paused, uncut, points)
 }
 
@@ -267,16 +333,21 @@ fn run_point(
 ) -> Ran {
     let cut = Cut { at: point.at, incident };
     let name = format!("{}{}", prefix(shape, incident), cut.at.label());
-    let bound = late_by(incident, point, shape.service_answers_after());
+    let answers_after = shape.service_answers_after();
+    let bound = match shape.connections() {
+        Some(_) => late_on_connections_by(incident, point, answers_after),
+        None => late_by(incident, point, answers_after),
+    };
     let sink = Mutex::default();
     let outcome = in_cell(&name, || run_cell(shape, &name, Some(cut), LEVEL, report, None, &sink));
     let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     let late = uncut::lateness(&uncut.observed, &measured.observed);
     let extremes = (late.iter().map(|l| l.1).min(), late.iter().map(|l| l.1).max());
     eprintln!("[{name}] silent for {:?}, late by {extremes:?} ms", measured.silent_for);
-    let timed = if is_quiet(&measured) { &late[..] } else { &[] };
+    let timed = if incident.is_planned() || is_quiet(&measured) { &late[..] } else { &[] };
     let failure = match outcome {
         Err(payload) => Some(panic_text(payload.as_ref())),
+        Ok(_) if is_promised_nothing(shape, Some(incident), &measured) => None,
         Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
             .or_else(|| untimely(&name, timed, bound, spared(shape, uncut.turns.len()))),
     };
@@ -285,31 +356,50 @@ fn run_point(
 
 /// The prefix of the cells of one test.
 fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
-    format!("{}/quiet/{}/", shape.id(), incident.label())
+    let over = |over: Transport| format!("-over-{}", over.in_via().to_ascii_lowercase());
+    let over = shape.connections().map(over).unwrap_or_default();
+    format!("{}{over}/quiet/{}/", shape.id(), incident.label())
 }
 
 /// Cut `shape` by `incident` in every silence of its baseline and hold the
 /// failing cells and the count of the quiet Guaranteed ones to `ratchet`. Panics
 /// on a shape with no silence to cut.
 pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet) {
-    let (paused, uncut, points) = paced(shape);
+    let (paused, uncut, points) = paced(shape, incident);
     let ran: Vec<Ran> =
         points.into_iter().map(|p| run_point(&paused, &uncut, incident, p, false)).collect();
     let guaranteed = ran
         .iter()
-        .filter(|r| r.measured.tier == Some(Tier::Guaranteed) && is_quiet(&r.measured))
+        .filter(|r| r.measured.tier == Some(Tier::Guaranteed))
+        .filter(|r| incident.is_planned() || is_quiet(&r.measured))
         .count();
     let prefix = prefix(shape, incident);
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
+    stopping::assert_met(&prefix, incident, &ran);
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
+}
+
+/// [`quiet_sweep`] of `shape`, its parties and its legs over `transport`.
+pub fn stream_quiet_sweep(
+    shape: &dyn SweepShape,
+    transport: Transport,
+    incident: Incident,
+    ratchet: &Ratchet,
+) {
+    quiet_sweep(&OnConnections { shape, transport }, incident, ratchet);
+}
+
+/// [`replay`] of a cell of [`stream_quiet_sweep`].
+pub fn replay_over(shape: &dyn SweepShape, transport: Transport, incident: Incident, cut: &str) {
+    replay(&OnConnections { shape, transport }, incident, cut);
 }
 
 /// Run the one quiet cell of `shape` whose name ends in `cut`, as `q2-700ms`,
 /// its unified report kept under `target/seq-reports/`: the reproduction of a
 /// failing cell. Panics on any finding, and on a cut point the shape has not.
 pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
-    let (paused, uncut, points) = paced(shape);
+    let (paused, uncut, points) = paced(shape, incident);
     let labels: Vec<String> = points.iter().map(|p| p.at.label()).collect();
     let named = points.into_iter().find(|p| p.at.label() == cut);
     let point = named.unwrap_or_else(|| panic!("{}: {cut} is none of {labels:?}", shape.id()));
@@ -320,12 +410,44 @@ pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
 
 /// Whether the call was quiet when the incident struck `cell`.
 fn is_quiet(cell: &CellReport) -> bool {
-    cell.silent_for >= WritePath::default().sync_cap
+    is_quiet_for(cell.silent_for)
+}
+
+/// Whether a call silent for `silent_for` is quiet.
+pub(super) fn is_quiet_for(silent_for: Duration) -> bool {
+    silent_for >= WritePath::default().sync_cap
+}
+
+/// A call of `shape` over connections with a message on its way within `silent_for` of the
+/// strike may lose one request with its worker, which nobody sends again: its parties may
+/// each miss that one.
+pub(super) fn excuse_what_dies_unread(
+    shape: &dyn SweepShape,
+    silent_for: Duration,
+    fh: &FailoverHarness,
+) {
+    if shape.connections().is_some() && !is_quiet_for(silent_for) {
+        fh.excuse_one_lost_request();
+    }
+}
+
+/// Whether the parties of the call of `cell` are promised nothing: `shape` is on
+/// connections, where a message lost with the primary is sent by nobody again, and the
+/// call was not quiet when the incident struck (ADR-0089 §2). A primary that stops on
+/// purpose loses no message, so every call is promised the uncut run.
+pub(super) fn is_promised_nothing(
+    shape: &dyn SweepShape,
+    incident: Option<Incident>,
+    cell: &CellReport,
+) -> bool {
+    let is_planned = incident.is_some_and(Incident::is_planned);
+    shape.connections().is_some() && cell.tier.is_some() && !is_planned && !is_quiet(cell)
 }
 
 /// Expand shapes into the quiet sweep's tests, one per shape and incident,
 /// each holding its cells to the ratchet at `$ratchet` (a path):
-/// `quiet_sweep::<shape>::<incident>`.
+/// `quiet_sweep::<shape>::<incident>`; and one per shape and stream transport, uncut
+/// ([`uncut_over`](super::uncut_over)): `quiet_sweep::<shape>::over_tcp` and `over_tls`.
 #[macro_export]
 macro_rules! quiet_sweep {
     (ratchet: $ratchet:expr; $( $name:ident => $shape:expr ),+ $(,)?) => {
@@ -336,7 +458,8 @@ macro_rules! quiet_sweep {
                 mod $name {
                     #[allow(unused_imports)]
                     use super::*;
-                    use $crate::sweep::{quiet::quiet_sweep, Incident, Ratchet};
+                    use $crate::sweep::{quiet::quiet_sweep, uncut_over, Incident, Ratchet};
+                    use $crate::Transport;
 
                     fn run(incident: Incident) {
                         quiet_sweep(&$shape, incident, &Ratchet::load($ratchet));
@@ -360,6 +483,72 @@ macro_rules! quiet_sweep {
                     #[test]
                     fn backup_killed() {
                         run(Incident::BackupKilled);
+                    }
+
+                    #[test]
+                    fn over_tcp() {
+                        uncut_over(&$shape, Transport::Tcp);
+                    }
+
+                    #[test]
+                    fn over_tls() {
+                        uncut_over(&$shape, Transport::Tls);
+                    }
+                }
+            )+
+        }
+    };
+}
+
+/// Expand shapes into the quiet sweep's tests over a stream transport, one per shape and
+/// incident, each holding its cells to the ratchet at `$ratchet` (a path):
+/// `<transport>_quiet_sweep::<shape>::<incident>`.
+#[macro_export]
+macro_rules! stream_quiet_sweep {
+    ($module:ident over $transport:ident, ratchet: $ratchet:expr;
+     $( $name:ident => $shape:expr ),+ $(,)?) => {
+        mod $module {
+            #[allow(unused_imports)]
+            use super::*;
+            $(
+                mod $name {
+                    #[allow(unused_imports)]
+                    use super::*;
+                    use $crate::sweep::{quiet::stream_quiet_sweep, Incident, Ratchet};
+
+                    fn run(incident: Incident) {
+                        let over = $crate::Transport::$transport;
+                        stream_quiet_sweep(&$shape, over, incident, &Ratchet::load($ratchet));
+                    }
+
+                    #[test]
+                    fn primary_killed() {
+                        run(Incident::PrimaryKilledUnannounced);
+                    }
+
+                    #[test]
+                    fn primary_restarted() {
+                        run(Incident::PrimaryRestarted);
+                    }
+
+                    #[test]
+                    fn primary_vanished() {
+                        run(Incident::PrimaryVanished);
+                    }
+
+                    #[test]
+                    fn link_reset() {
+                        run(Incident::LinkReset);
+                    }
+
+                    #[test]
+                    fn primary_stopped() {
+                        run(Incident::PrimaryStopped);
+                    }
+
+                    #[test]
+                    fn primary_stopped_at_once() {
+                        run(Incident::PrimaryStoppedAtOnce);
                     }
                 }
             )+

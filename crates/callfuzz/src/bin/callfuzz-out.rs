@@ -1,12 +1,14 @@
 //! `callfuzz-out`: a run's directory judged into the four files of
 //! `callfuzz::out`, and read back: a call's ladder or capture, the signatures
-//! new against a baseline run, `TRIAGE.md` again.
+//! new against a baseline run, two runs compared, `TRIAGE.md` again; or one of
+//! its calls placed again, or reduced (`callfuzz::rerun`).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use callfuzz::out::{self, Message, RunFiles, Verdict};
+use callfuzz::rerun::{self, Options, Refused, Say};
 
 const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
@@ -25,12 +27,14 @@ USAGE
                                          media-records.jsonl  what the system under test
                                                               recorded of the media of each
                                                               call (callfuzz::carried), if any
-                                         load-result.json     the target's address, if there
+                                         load-result.json     the target's address and the
+                                                              run's command, if there
                                        and prints, for each kind of change in the calls' audio,
                                        its waits, then what was not measured, how late the
                                        generator itself ran, and whether every change was
                                        measured against the bound the run stated, if any.
-                                       <command> replays a finding, {seed} for its call's
+                                       <command> replays a finding in place of `replay` below,
+                                       {seed} for its call's
   callfuzz-out ladder <run> <call>     the text ladder of <call>
   callfuzz-out pcap <run> <call> [<file>]
                                        its pcapng, <run>/<call>.pcapng by default: a dropped
@@ -39,6 +43,32 @@ USAGE
                                        one tab-separated row per signature: sig findings calls
                                        check clause rule step; with --baseline, only those the
                                        run <base> lacks
+  callfuzz-out compare <a> <b>         two judged runs of the same calls (the same seeds, drawn
+                                       alike: the draws.jsonl of both): one tab-separated row
+                                       per signature with the calls of each, sig A B check
+                                       clause rule step, then the calls failed in one alone,
+                                       their signatures, the first shown first, and their draw
+  callfuzz-out replay <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
+                                       [--fuzz-only <word>]… [--fuzz-cells <filter>]
+                                       the call of <seed> again, n times (1) in one run of the
+                                       callfuzz-loadgen beside this command, under the run's own
+                                       command (its load-result.json holds it) and what is stated
+                                       here, judged under <run>/replay-<seed>: how many of the n
+                                       failed, and how many each way. drop-rate=0, dup-rate=0,
+                                       late-rate=0 and echo-rate=0 take that network fault away
+  callfuzz-out minimise <run> <seed> [--sig <signature>] [and what replay takes]
+                                       what the call needs to fail as it first did, or as <signature>,
+                                       one it showed: the fault rates of the run, the pieces of its
+                                       draw and the words of its shape taken away in halves, n calls
+                                       (3) a step, while the failure shows at least half as often as
+                                       in the call as drawn. A rate goes out by --fuzz-rate, a piece
+                                       by --fuzz-only, a word of the shape by --fuzz-cells; the words
+                                       of fz_failover stay. Then what is left once more, the line
+                                       needs: that names it, and the shortest commands that fail.
+                                       Where it shows only sometimes, state more --times
+                                       Both place calls at the address the run called: have the
+                                       system under test running there, and run them where the run
+                                       was started, its generator ended.
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
@@ -66,7 +96,9 @@ EXAMPLE, from a checkout, the server under test at 192.0.2.5:5060
 
 EXIT
   0 done, whatever the verdict; 1 no message of <call> was kept (it did not fail, or the
-  log lost it); 2 usage; 3 a file did not read or write, its path and line named";
+  log lost it), the runs to compare did not draw the same calls, or no call was placed
+  again: the run drew none of that seed, or nobody answers at its address; 2 usage;
+  3 a file did not read or write, its path and line named, or the generator did not run";
 
 /// Why a verb did not complete, and its exit code.
 struct Failure(u8, String);
@@ -99,6 +131,9 @@ fn run(args: &[&str]) -> Result<(), Failure> {
         ["signatures", dir, "--baseline", base] => {
             signatures(Path::new(dir), Some(Path::new(base)))
         }
+        ["compare", a, b] => compare(Path::new(a), Path::new(b)),
+        ["replay", dir, seed, rest @ ..] => again(rerun::replay, dir, seed, rest, usage),
+        ["minimise", dir, seed, rest @ ..] => again(rerun::minimise, dir, seed, rest, usage),
         ["triage", dir] => {
             let files = load(Path::new(dir))?;
             let path = Path::new(dir).join(out::TRIAGE);
@@ -193,6 +228,35 @@ fn signatures(dir: &Path, baseline: Option<&Path>) -> Result<(), Failure> {
     };
     print_lines(rows.into_iter().map(out::signature_row));
     Ok(())
+}
+
+fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
+    let side = |dir| out::Side::load(dir).map_err(unread);
+    print_lines(out::compare(&side(a)?, &side(b)?).map_err(|why| Failure(1, why))?);
+    Ok(())
+}
+
+/// A verb that places a call again.
+type Again = fn(&Path, &Path, u64, &Options, &mut Say<'_>) -> Result<(), Refused>;
+
+/// `verb` on the call `seed` of the run `dir`, placed by the generator beside
+/// this command.
+fn again(
+    verb: Again,
+    dir: &str,
+    seed: &str,
+    rest: &[&str],
+    usage: impl Fn(&str) -> Failure,
+) -> Result<(), Failure> {
+    let options = Options::parse(rest).map_err(|why| usage(&why))?;
+    let seed = out::parse_seed(seed).ok_or_else(|| usage(&format!("{seed:?} is no seed")))?;
+    let own = std::env::current_exe().map_err(|e| io(Path::new("callfuzz-out"), e))?;
+    let generator = own.with_file_name(rerun::GENERATOR);
+    let say = &mut |line: String| print_lines(vec![line]);
+    verb(&generator, Path::new(dir), seed, &options, say).map_err(|why| match why {
+        Refused::Nothing(why) => Failure(1, why),
+        Refused::Io(why) => Failure(3, why),
+    })
 }
 
 fn write(dir: &Path) -> Result<(), Failure> {

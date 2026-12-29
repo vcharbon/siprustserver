@@ -22,16 +22,35 @@ use http_net_testkit::SimulatedHttpNetwork;
 use sip_clock::Clock;
 
 use crate::harness::WorkerGenerations;
+use sip_message::Transport;
+
 use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 
 /// The proxy every party dials and every worker's legs egress through.
 pub const PROXY: &str = "127.0.0.1:5080";
+/// Where the proxy holds connections, in a cluster that has some.
+pub const OUTSIDE: &str = "127.0.0.1:5081";
+/// Where else it does: a peer has one connection to each.
+pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
+/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`].
+pub const OTHER_INSIDE: &str = "127.0.0.1:5083";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
 pub const LIMITER: &str = "10.0.0.1:8080";
 /// The limiter set every call the default decision routes holds.
 pub const TRUNK: &str = "trunk-A";
+
+/// What a cluster's workers stand behind.
+enum Behind<'a> {
+    OneProxy,
+    /// Two instances, the flow of each of these senders reaching the second.
+    TwoProxies(&'a [SocketAddr]),
+    /// One that holds connections too over this transport, these parties being on them.
+    ProxyWithConnections(Transport, &'a [&'a str]),
+    /// Two such instances, the first at [`OUTSIDE`] and the second at [`OTHER_OUTSIDE`].
+    TwoProxiesWithConnections(Transport, &'a [&'a str]),
+}
 
 fn addr(s: &str) -> SocketAddr {
     s.parse().expect("a socket address")
@@ -144,7 +163,7 @@ impl Cluster {
     /// [`start`](Self::start), every worker at the replication sync `level`
     /// rather than the one `B2BUA_REPL_SYNC` names.
     pub async fn start_at(name: &str, recipe: &ClusterRecipe, level: SyncLevel) -> Cluster {
-        Self::start_with(name, recipe, level, None).await
+        Self::start_with(name, recipe, level, Behind::OneProxy).await
     }
 
     /// [`start_at`](Self::start_at) behind two proxy instances serving
@@ -158,14 +177,51 @@ impl Cluster {
         level: SyncLevel,
         second: &[SocketAddr],
     ) -> Cluster {
-        Self::start_with(name, recipe, level, Some(second)).await
+        Self::start_with(name, recipe, level, Behind::TwoProxies(second)).await
+    }
+
+    /// [`start`](Self::start), the proxy holding connections over `transport` at
+    /// [`OUTSIDE`] and [`OTHER_OUTSIDE`] too, where each of `parties` has its own; everybody else is on UDP.
+    pub async fn start_over(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+    ) -> Cluster {
+        let level = crate::harness::sync_level_from_env();
+        Self::start_over_at(transport, name, recipe, parties, level).await
+    }
+
+    /// [`start_over`](Self::start_over), every worker at the replication sync `level`.
+    pub async fn start_over_at(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+        level: SyncLevel,
+    ) -> Cluster {
+        let behind = Behind::ProxyWithConnections(transport, parties);
+        Self::start_with(name, recipe, level, behind).await
+    }
+
+    /// [`start_over`](Self::start_over) behind two proxies, the first holding the connections
+    /// at [`OUTSIDE`], the second those at [`OTHER_OUTSIDE`]. Datagrams reach the first.
+    pub async fn start_over_two_proxies(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+    ) -> Cluster {
+        let level = crate::harness::sync_level_from_env();
+        let behind = Behind::TwoProxiesWithConnections(transport, parties);
+        Self::start_with(name, recipe, level, behind).await
     }
 
     async fn start_with(
         name: &str,
         recipe: &ClusterRecipe,
         level: SyncLevel,
-        second: Option<&[SocketAddr]>,
+        behind: Behind<'_>,
     ) -> Cluster {
         let http = SimulatedHttpNetwork::new();
         // The production lease: a set no owner refreshes any more is freed by
@@ -180,7 +236,15 @@ impl Cluster {
 
         let ordinals: Vec<&str> = WORKERS.iter().map(|(o, _)| *o).collect();
         let tune = recipe.tune.clone();
-        let mut fh = FailoverHarness::new(name, &ordinals)
+        let harness = match behind {
+            Behind::ProxyWithConnections(transport, parties)
+            | Behind::TwoProxiesWithConnections(transport, parties) => {
+                let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
+                FailoverHarness::over_connections(name, &ordinals, at, parties)
+            }
+            _ => FailoverHarness::new(name, &ordinals),
+        };
+        let mut fh = harness
             .with_worker_services(recipe.services)
             .with_worker_compose(recipe.compose.clone())
             .with_worker_tune(move |c| tune(c))
@@ -196,9 +260,18 @@ impl Cluster {
         }
         fh.watch_limiter(limiter.clone());
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
-        let (proxy, second_proxy) = match second {
-            None => (fh.spawn_proxy(PROXY, &pool).await, None),
-            Some(senders) => {
+        let (proxy, second_proxy) = match behind {
+            Behind::OneProxy => (fh.spawn_proxy(PROXY, &pool).await, None),
+            Behind::ProxyWithConnections(..) => {
+                (fh.spawn_proxy_with_connections(PROXY, &pool).await, None)
+            }
+            Behind::TwoProxiesWithConnections(..) => {
+                let inside_b = addr(OTHER_INSIDE);
+                let pair = fh.spawn_proxy_pair_with_connections(PROXY, inside_b, &pool).await;
+                let ProxyPair { a, b, .. } = pair;
+                (a, Some(b))
+            }
+            Behind::TwoProxies(senders) => {
                 let pair = fh.spawn_proxy_pair(PROXY, &pool).await;
                 for sender in senders {
                     pair.assign(*sender, Instance::B);
@@ -247,7 +320,7 @@ impl Cluster {
             .unwrap_or_else(|| panic!("no worker {ordinal}"))
     }
 
-    pub(crate) fn node_mut(&mut self, ordinal: &str) -> &mut ReplicatedB2buaSut {
+    pub fn node_mut(&mut self, ordinal: &str) -> &mut ReplicatedB2buaSut {
         self.workers
             .iter_mut()
             .find(|w| w.ordinal() == ordinal)

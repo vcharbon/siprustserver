@@ -14,6 +14,7 @@ use sip_message::generators::{
 };
 use sip_message::types::SipHeader;
 use sip_message::{SipRequest, SipResponse};
+use sip_txn::message_limit::answer_later_in_dialog;
 use sip_txn::{IdGen, InviteRefusals, StatelessTagger};
 use std::sync::OnceLock;
 
@@ -107,17 +108,9 @@ impl Refusals {
         if req.to().tag().is_none() {
             return self.answer(req);
         }
-        let retry_after = ("Retry-After".to_string().into(), RETRY_AFTER_S.to_string().into());
-        let opts = GenerateResponseOpts {
-            extra_headers: vec![SipHeader { name: retry_after.0, value: retry_after.1 }],
-            ..Default::default()
-        };
-        generate_response(req, 500, "Server Internal Error", &opts)
+        answer_later_in_dialog(req)
     }
 }
-
-/// How long a peer told to send less waits before it repeats a request of a dialog.
-const RETRY_AFTER_S: u32 = 5;
 
 #[cfg(test)]
 mod tests {

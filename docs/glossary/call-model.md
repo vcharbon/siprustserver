@@ -20,11 +20,11 @@ How long a dialled leg may ring unanswered: its attempt's statement, run
 from the first 180–189 the leg's INVITE draws, to the millisecond, and held
 inside that INVITE's transaction bound. A leg answered or failed before any
 18x never arms it; a later 18x, on any of its early dialogs, does not move it.
-A call restored on another node that shows no 18x on an unanswered leg runs
-the deadline from its INVITE inside the core, the leg's ring state staying
-`Ring::Silent`: the turn that took its first 18x may not have reached that
-node, and a service reads the leg as not having rung. An 18x it then takes
-re-arms the deadline from that 18x.
+The restore of a call sends again the INVITE of an unanswered leg with no
+provisional on record; the callee repeats his latest one (RFC 3261 §17.2.1),
+and an 18x arms the deadline then. A leg whose INVITE drew another provisional
+that opened a dialog is not sent it again: it runs the deadline from its INVITE
+inside the core, its ring state staying `Ring::Silent`, until it takes an 18x.
 _Avoid_: "no-answer timeout" for the time since the INVITE (that is the
 **setup** deadline's, or a service's own watchdog).
 

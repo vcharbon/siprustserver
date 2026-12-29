@@ -28,7 +28,7 @@ use async_trait::async_trait;
 use layer_harness::time::now_ms;
 use sip_clock::Clock;
 use sip_message::Bytes;
-use sip_net::stream::{StreamEndpoint, StreamWatch};
+use sip_net::stream::{ByteStreams, StreamEndpoint, StreamWatch};
 use sip_net::{Arrival, BindStreamOpts, StreamCounters};
 
 use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
@@ -305,6 +305,10 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
         let endpoint = StreamEndpoint::bind(streams, opts).await?;
         self.stream_binds.lock().unwrap().push(endpoint.watch());
         Ok(Box::new(endpoint))
+    }
+
+    fn byte_streams(&self) -> Option<Arc<dyn ByteStreams>> {
+        Some(Arc::new(self.streams.clone()))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

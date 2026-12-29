@@ -73,6 +73,19 @@ fn a_cancelled_b_leg_seeds_its_held_cancel_as_it_left() {
     assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, Some(Vec::new())));
 }
 
+/// The bound of its INVITE ended with no node serving it: its INVITE is sent
+/// again as before that end, rung on record or not.
+#[test]
+fn a_cancelled_b_leg_past_its_bound_seeds_its_cancel_held_for_a_provisional() {
+    for state in [LegState::Early, LegState::Trying] {
+        let mut leg = b_leg(state, Some(b_handle(B_BRANCH, 1)));
+        leg.invite.as_mut().expect("dialled").deadline_ms = Some(158_000);
+        let mut call = call_with(LegState::Trying, leg);
+        call::helpers::record_cancel_sent(&mut call, "b-1", None);
+        assert_eq!(client_cancel(&seeds_for(&call, 159_000)), (false, Some(Vec::new())));
+    }
+}
+
 /// A held CANCEL whose image does not read is rebuilt from the INVITE,
 /// stating nothing more, and counted: the INVITE's seed stands, and the
 /// record serves a copy of the call.

@@ -91,7 +91,7 @@ const FINALS: &[Row] = &[
     ("b2bua-core/src/rules/actions/respond.rs", "status", Builder),
     // The admission ladder's refusal.
     ("b2bua/src/admission/render.rs", "503", InternalError),
-    ("b2bua/src/admission/render.rs", "500", OtherRequest),
+    ("sip-txn/src/message_limit.rs", "500", OtherRequest),
     ("b2bua/src/anchor.rs", "503", InternalError),
     ("b2bua/src/anchor.rs", "488", Rfc3261),
     ("b2bua/src/router/generation_missing.rs", "503", InternalError),

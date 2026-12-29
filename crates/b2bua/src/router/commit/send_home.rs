@@ -1,7 +1,7 @@
 //! The home an outbound emission of a call leaves from (ADR-0080): a request
 //! from the home its top Via states, the address its responses come back to
-//! (RFC 3261 §18.1.1); any other emission, and a request whose top Via no home
-//! has, from the home its leg lives on.
+//! (RFC 3261 §18.1.1), its leg's where several state that one; any other emission,
+//! and a request whose top Via no home has, from the home its leg lives on.
 
 use std::net::SocketAddr;
 
@@ -22,12 +22,15 @@ pub(super) fn home_of(
     call: &Call,
     eff: &OutboundSipEffect,
 ) -> Option<HomeId> {
+    let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
     if let OutboundBody::Request(req) = &eff.body {
-        if let Some(place) = config.home_stated_by(req.top_via()) {
+        let own = leg.map(|leg| leg.home.as_deref());
+        let own = own.filter(|home| config.is_home_stated_by(*home, req.top_via()));
+        let place = own.and_then(|home| config.home_index(home));
+        if let Some(place) = place.or_else(|| config.home_stated_by(req.top_via())) {
             return Some(HomeId::new(place));
         }
     }
-    let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
     match leg {
         Some(leg) => config.home_index(leg.home.as_deref()).map(HomeId::new),
         None if config.home_count() == 1 => Some(HomeId::FIRST),

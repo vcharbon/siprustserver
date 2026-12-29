@@ -5,7 +5,8 @@
 //! datagram's repeat (its bytes left once already), no request sent again
 //! from its record as it left (`HandlerEffects::sent_as_left`: it passed the
 //! point when it left), no message sent to no leg, to a leg the record does
-//! not hold or to a media leg, and no `100 Trying`. Every image the call
+//! not hold or to a media leg, no `100 Trying`, and no ACK of a non-2xx final
+//! ([`crate::effects::OutboundTxnMode::HopAck`]). Every image the call
 //! retains of a message the point changes is rebound to the message as it
 //! leaves, so a repeat of it, and a request sent again from its record, carry
 //! what the point left. A point that panics on a message leaves it as built,
@@ -34,7 +35,8 @@ pub fn rewrite_outbound(mut result: HandlerResult, config: &B2buaConfig) -> Hand
     let HandlerResult { call, effects } = &mut result;
     let mut noted = Vec::new();
     let as_left = &effects.sent_as_left;
-    for effect in effects.outbound.iter_mut().filter(|e| !sent_as_left(e, as_left)) {
+    let handed = |e: &OutboundSipEffect| !e.is_hop_ack() && !sent_as_left(e, as_left);
+    for effect in effects.outbound.iter_mut().filter(|e| handed(e)) {
         let Some(rewritten) = rewrite_effect(point, call, config, effect) else { continue };
         noted.extend(rewritten.notes);
         if let Some((was, now)) = rewritten.rebind {

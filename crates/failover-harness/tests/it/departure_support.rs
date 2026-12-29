@@ -3,6 +3,8 @@
 //! consult, the kill the peers are told of, and the call a node placed read
 //! back from its backup.
 
+use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +17,9 @@ use b2bua::decision::{
 use b2bua::limiter::NoopLimiter;
 use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
 
+use scenario_harness::agent::{Agent, Inbound};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{Method, SipMessage, SipParser, SipRequest};
 use sip_proxy::strategies::rendezvous::{rendezvous_select, RendezvousCandidate};
 
 use crate::inflight_resend::{bring_up, KILL_SETTLE};
@@ -183,6 +188,141 @@ pub(crate) async fn kill_announced(
     survivor.simulate_peer_removed(pri_ord);
     fh.advance(KILL_SETTLE).await;
     hydrated_before
+}
+
+/// The primary dies and comes back empty after `away`, before the proxy or its
+/// peer reads it dead: its backup takes nothing over, and it takes its own calls
+/// back.
+pub(crate) async fn restart_in_place(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+    away: Duration,
+) {
+    fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
+    primary.crash();
+    fh.advance(away).await;
+    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
+}
+
+/// [`restart_in_place`] of a primary [`lost_past_an_answer`].
+pub(crate) async fn restart_in_place_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) {
+    lost_past_an_answer(fh, primary, pri_ord, callee, answer).await;
+    fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
+    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
+}
+
+/// [`kill_announced`] of a primary [`lost_past_an_answer`], its death told once
+/// the answer is lost.
+pub(crate) async fn kill_announced_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) -> u64 {
+    lost_past_an_answer(fh, primary, pri_ord, callee, answer).await;
+    kill_announced(fh, primary, survivor, pri_ord, proxy).await
+}
+
+/// The primary dies and `callee` sends `answer`, his 200: no node serves the
+/// call until his copies of that 200 are T2 apart (RFC 3261 §13.3.1.4).
+async fn lost_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    pri_ord: &str,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) {
+    fh.mark(pri_ord, None, "crash", "the serving node dies before its callee answers");
+    primary.crash();
+    fh.advance(Duration::from_millis(2_800)).await;
+    answer.await;
+    advance_repeating(fh, callee, Duration::from_millis(4_300)).await;
+}
+
+/// The crashed primary comes back empty and takes its own calls back.
+async fn back_in_place(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+) {
+    let address = primary.reboot().await;
+    proxy.set_address(pri_ord, address);
+    fh.note_worker_rebound(pri_ord, address);
+    survivor.simulate_peer_added(pri_ord);
+    while !primary.is_ready() {
+        advance_repeating(fh, callee, REPEAT_STEP).await;
+    }
+    proxy.set_health(pri_ord, WorkerHealth::Alive);
+}
+
+const REPEAT_STEP: Duration = Duration::from_millis(100);
+
+/// Run the clock for `span`, `party` repeating each final it holds no ACK of
+/// (RFC 3261 §13.3.1.4).
+pub(crate) async fn advance_repeating(fh: &FailoverHarness, party: &Agent, span: Duration) {
+    let until = fh.now_ms() + span.as_millis() as i64;
+    while fh.now_ms() < until {
+        fh.advance(REPEAT_STEP).await;
+        party.repeat_unacked_finals().await;
+    }
+}
+
+/// The longest a worker leaves a callee whose INVITE is over T2 old, from the
+/// copy it sends once it serves his call: his next 2xx is due within T2, and T1
+/// more (ADR-0044 §4).
+pub(crate) const LEFT_AT_LEAST: Duration = Duration::from_millis(4_500);
+
+/// When the first `method` request `chosen` picks left for `to`, in ms on the
+/// recording's clock.
+pub(crate) fn first_sent_at(
+    fh: &FailoverHarness,
+    to: SocketAddr,
+    method: &Method,
+    chosen: impl Fn(&SipRequest) -> bool,
+) -> Option<u64> {
+    let parser = CustomParser::new();
+    fh.sip_entries()
+        .into_iter()
+        .filter(|e| e.to == to)
+        .find(|e| {
+            matches!(parser.parse(&e.raw),
+                Ok(SipMessage::Request(r)) if r.method() == method && chosen(&r))
+        })
+        .map(|e| e.sent_ms)
+}
+
+/// `party` holds nothing but provisionals, copies of the INVITE and keepalive
+/// probes, which it answers.
+pub(crate) async fn only_probed(party: &Agent) {
+    while let Some(inbound) = party.take_queued_inbound().await {
+        match inbound {
+            Inbound::Response(r) => assert!(r.status() < 200, "a {} before the bound", r.status()),
+            Inbound::Request(mut probe) if *probe.request().method() == Method::Options => {
+                probe.respond(200, "OK").await;
+            }
+            Inbound::Request(copy) => {
+                assert_eq!(*copy.request().method(), Method::Invite, "before the bound");
+            }
+        }
+    }
 }
 
 pub(crate) struct Worker(&'static str);

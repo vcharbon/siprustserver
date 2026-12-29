@@ -150,6 +150,9 @@ pub struct RfcFinding {
     /// took the offending message, or was owed the one never emitted. `None`
     /// ⇒ the rule names none.
     pub counterpart: Option<String>,
+    /// When the message at fault crossed, on the recording's clock. `None` ⇒
+    /// the finding names no message.
+    pub at_ms: Option<u64>,
 }
 
 impl RfcFinding {
@@ -304,10 +307,25 @@ pub(crate) fn dispatched(events: &[Stamped<SignalingNetworkEvent>], judged: &Jud
                     offending: *offending,
                     charged: charged.clone(),
                     counterpart: counterpart.clone(),
+                    at_ms: None,
                 });
             }
         }
     }
+    date(&mut findings, events);
 
     RfcAudit { findings, population }
+}
+
+/// Dates each finding that names a message of `events` at the instant that
+/// message left.
+fn date(findings: &mut [RfcFinding], events: &[Stamped<SignalingNetworkEvent>]) {
+    if findings.iter().all(|f| f.offending.is_none()) {
+        return;
+    }
+    let entries = audit_wire_entries(events);
+    for f in findings {
+        let entry = f.offending.and_then(|i| entries.get(i.checked_sub(1)?));
+        f.at_ms = entry.map(|e| e.sent_ms);
+    }
 }

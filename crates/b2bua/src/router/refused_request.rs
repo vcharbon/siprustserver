@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use b2bua_core::message_ring::Ring;
 use b2bua_core::rule_chain::message_cap::count;
+use b2bua_core::rules::relay;
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState};
 use sip_message::{SipMessage, SipRequest, SipResponse};
@@ -30,7 +31,9 @@ pub(super) struct Refused<'a> {
 }
 
 /// Land `refused` on `call` and answer it behind what it lands: the ring
-/// records it and its answer as a turn of their own. The record is written to
+/// records it and its answer as a turn of their own, and the version of a
+/// description it carries counts as one its sender stated
+/// ([`relay::note_stated`]), no far party receiving it. The record is written to
 /// the change log only when the request was taken in order, a change its
 /// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
 /// and the next write carries it. A call past a limit of its window is then
@@ -48,6 +51,9 @@ pub(super) async fn land(
     let config = ctx.ending_config_of(&call);
     let Refused { event, leg_id, answer, in_order } = refused;
     let passed = count(&config, &mut call, event, &mut turn.notes);
+    if let CallEvent::Sip { message, .. } = event {
+        relay::note_stated(&mut call, leg_id, message);
+    }
     let ring = Ring::of(&config);
     let recorded = ring.is_some();
     if let (Some(ring), Some(req)) = (ring, request_of(event)) {

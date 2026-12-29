@@ -84,8 +84,14 @@ impl WorkerRegistry for ComposedWorkerRegistry {
     fn snapshot(&self) -> Vec<WorkerEntry> {
         self.set.snapshot()
     }
+    fn places(&self) -> tokio::sync::watch::Receiver<Arc<[std::net::SocketAddr]>> {
+        self.set.places()
+    }
     fn probed(&self) -> Vec<WorkerEntry> {
         self.set.probed()
+    }
+    fn leaving(&self) -> Vec<WorkerEntry> {
+        self.set.leaving()
     }
     fn routes_on_answers(&self) -> bool {
         self.set.routes_on_answers()
@@ -121,6 +127,30 @@ mod tests {
     use super::*;
     use crate::registry::WorkerHealth;
     use topology::{Peer, SimulatedMembership};
+
+    async fn told(places: &mut tokio::sync::watch::Receiver<Arc<[std::net::SocketAddr]>>) {
+        let told = tokio::time::timeout(Duration::from_secs(5), places.changed()).await;
+        told.expect("told in time").expect("the registry is up");
+    }
+
+    /// The places of the workers are told once each time one comes, moves or goes, and not
+    /// when its health is written.
+    #[tokio::test]
+    async fn the_places_of_the_workers_are_told_as_they_change() {
+        let sim = SimulatedMembership::new(vec![Peer::new("w0", "192.0.2.1")]);
+        let reg = ComposedWorkerRegistry::spawn(Arc::new(sim.clone()), 5060, Clock::test_at(0));
+        let mut places = reg.places();
+        let at = |last: u8| std::net::SocketAddr::from(([192, 0, 2, last], 5060));
+        assert_eq!(places.borrow_and_update()[..], [at(1)]);
+        reg.control().set_health("w0", WorkerHealth::Alive);
+        assert!(!places.has_changed().unwrap());
+        sim.add(Peer::new("w1", "192.0.2.2"));
+        told(&mut places).await;
+        assert_eq!(places.borrow_and_update()[..], [at(1), at(2)]);
+        sim.remove("w0");
+        told(&mut places).await;
+        assert_eq!(places.borrow_and_update()[..], [at(2)]);
+    }
 
     /// Membership and probe-written health compose: the boot reconcile runs
     /// before `spawn` returns, a health write leaves membership alone, a

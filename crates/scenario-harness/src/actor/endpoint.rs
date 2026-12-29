@@ -64,6 +64,11 @@ pub enum Disposition {
     /// path as a mid-ring CANCEL), so the leg settles cleanly under the reroute
     /// with no stuck obligation or leaked server txn.
     RingThenSilent,
+    /// Takes the initial INVITE and sends nothing back, not even a `100`: a
+    /// dead hop, whose leg is over from the start. Its requester may send it
+    /// no CANCEL (RFC 3261 §9.1); one that comes all the same draws the `487`
+    /// of [`RingThenSilent`](Self::RingThenSilent).
+    Mute,
     /// Rejects the initial INVITE with a final `code` (486/603/…).
     Reject(u16),
     /// Answers RELIABLY (RFC 3262): a `183` carrying `Require:100rel` + `RSeq` +
@@ -156,6 +161,8 @@ pub struct MediaState {
     /// A callee's 2xx states no description where its reliable provisional
     /// answered the INVITE's offer.
     bare_final: bool,
+    /// See [`Self::answering_where_stated`].
+    answers_where_stated: bool,
     /// The break of its own `o=` continuity the endpoint makes once.
     origin_break: Option<super::session::OriginBreak>,
     /// Where the endpoint takes its media, in place of what its text states.
@@ -242,6 +249,19 @@ impl MediaState {
     /// Whether the endpoint's 2xx omits an answer its reliable provisional gave.
     pub(super) fn bare_final(&self) -> bool {
         self.bare_final
+    }
+
+    /// Whether the INVITE's offer is answered in a reliable provisional only
+    /// where its goal states a description, the dialog's first one included:
+    /// the answer may ride any reliable response (RFC 3261 §13.2.1, RFC 3262
+    /// §5). An INVITE with no offer still draws the offer in the first.
+    pub fn answering_where_stated(self) -> Self {
+        Self { answers_where_stated: true, ..self }
+    }
+
+    /// See [`Self::answering_where_stated`].
+    pub(super) fn answers_where_stated(&self) -> bool {
+        self.answers_where_stated
     }
 
     /// The same endpoint breaking its own `o=` continuity once, by

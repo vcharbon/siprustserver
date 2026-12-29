@@ -6,14 +6,17 @@
 //! In flight, on the record's own terms:
 //! - a **client INVITE** this stack sent: a leg's dialling INVITE while it has
 //!   no final, its CANCEL sent or not, and, at a dead hop, until its Timer B
-//!   (RFC 3261 §17.1.1.2). Once the leg holds a final, the copy of
-//!   that INVITE an early dialog of another fork holds is never sent again: a
-//!   later 2xx of that fork reaches the core as a straggler (RFC 3261
-//!   §13.2.2.4), and a non-2xx ends the early dialogs (§13.2.2.3). And any
+//!   (RFC 3261 §17.1.1.2). Each carries what is left of the bound its first
+//!   copy started, 0 where it ended with no node serving the call. Once the
+//!   leg holds a final, the copy of that INVITE an early dialog of another
+//!   fork holds is never sent again: a later 2xx of that fork reaches the core
+//!   as a straggler (RFC 3261 §13.2.2.4), and a non-2xx ends the early dialogs
+//!   (§13.2.2.3). And any
 //!   other INVITE a dialog last sent while no 2xx was taken for it — a non-2xx
-//!   closes a re-INVITE's record — and, for a relay, while it was not
-//!   CANCELled toward its target: such a round awaits a final only the dead
-//!   node's Via can carry.
+//!   closes a re-INVITE's record: such a round awaits a final only the dead
+//!   node's Via can carry. A relay settled for its originator ahead of its
+//!   target's final is one until 64·T1 past its first copy, its CANCEL held on
+//!   it.
 //! - a **server INVITE** this stack admitted: the a-leg's dialog-creating
 //!   INVITE while it has no final, rebuilt whole so a CANCEL draws its 487
 //!   under the To-tag the caller's early dialog holds, carrying the latest
@@ -21,8 +24,8 @@
 //!   sends once at the seed — the record may be ahead of the wire — and every relayed
 //!   INVITE still pending on a dialog, rebuilt from its record and keyed by
 //!   the originator's top Via, so its retransmission is absorbed, a CANCEL
-//!   draws 200 + 487 and a release answers it. A relay already CANCELled has
-//!   had its 200 + 487 from the node that held it and is not in flight.
+//!   draws 200 + 487 and a release answers it. A relay already settled has no
+//!   server half: its originator had its final from the node that held it.
 //! - a **server INVITE** this stack answered non-2xx: the a-leg's
 //!   dialog-creating INVITE whose final the record keeps, Completed on it, the
 //!   final repeated on Timer G until her ACK — the record may be ahead of the
@@ -149,7 +152,7 @@ fn record_seeds(
     }
     if record.is_invite() {
         let mut seeds: Vec<TxnSeed> =
-            sent_invite_seed(leg, dialog, record, reads).into_iter().collect();
+            sent_invite_seed(leg, dialog, record, now_ms, reads).into_iter().collect();
         if call::helpers::relayed_invite_pending(dialog) {
             seeds.extend(relayed_server_seed(call, leg, record));
         }
@@ -174,7 +177,7 @@ fn record_seeds(
 /// it, held until a provisional (RFC 3261 §9.1). That record may be ahead of
 /// the wire, so the CANCEL may never have left, or behind it, so the INVITE may
 /// have its final: the seed opens as an INVITE that drew no provisional and
-/// sends it once, which the callee answers with its latest provisional,
+/// sends it again, which the callee answers with its latest provisional,
 /// releasing the CANCEL, or with its final, which ends the transaction with the
 /// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
 /// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead
@@ -221,10 +224,19 @@ fn dialog_creating_seed(
         None => None,
     };
     let mut seed = dialled_seed(leg, dialled, record, reads)?;
-    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
+    if let TxnSeed::ClientInvite { bound_ms, invite_left_ms, .. } = &mut seed {
         *bound_ms = left;
+        *invite_left_ms = invite_left(leg, record, now_ms);
     }
     Some(seed)
+}
+
+/// What is left at `now_ms` of the INVITE bound the first copy of `record`, an
+/// INVITE sent on `leg`, started: 0 once it ended, `None` where the record names
+/// no end.
+fn invite_left(leg: &Leg, record: &RequestRecord, now_ms: i64) -> Option<u64> {
+    let ends_at = call::helpers::invite_deadline(leg, record)?;
+    Some(u64::try_from(ends_at.saturating_sub(now_ms)).unwrap_or(0))
 }
 
 /// The client seed of the INVITE that dialled `leg`, `record` its request
@@ -278,33 +290,35 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
 /// The client seed of the INVITE `leg`'s `dialog` last sent, `record`: while
 /// the leg's dialling INVITE has no final; else, unless `record` is that
 /// INVITE ([`is_dialling_invite`]), while it awaits its final (no 2xx taken,
-/// not ended at Timer B) and, for a relay, its originator holds no final yet.
-/// A re-INVITE records no provisional, and carries the newest
-/// earlier ACK its record keeps (the older ones are record state the rules
-/// read), and the CANCEL its originator's CANCEL relayed
-/// (`cancel_relayed`, ADR-0065), as it left, held until a provisional as the
-/// dialling INVITE's is (RFC 3261 §9.1).
+/// not ended at Timer B), and, once its originator is answered
+/// (`cancelled`), until 64·T1 past its first copy ([`settled_past_timer_b`]):
+/// it is then held, sent no more
+/// ([`given_up_seeds`](super::given_up_dialled::given_up_seeds)). A re-INVITE
+/// records no provisional, and carries the
+/// newest earlier ACK its record keeps (the older ones are record state the
+/// rules read) and its CANCEL ([`reinvite_seed`]).
 fn sent_invite_seed(
     leg: &Leg,
     dialog: &Dialog,
     record: &RequestRecord,
+    now_ms: i64,
     reads: &ImageReads,
 ) -> Option<TxnSeed> {
     let sent = call::helpers::invite_image(leg, record)?;
     let initial_in_flight = leg.outbound_invite().is_some_and(|i| i.final_received.is_none());
     let round_open = !is_dialling_invite(leg, record)
         && call::helpers::invite_awaits_final(dialog)
-        && !record.cancelled;
+        && !settled_past_timer_b(record, now_ms);
     if !(initial_in_flight || round_open) {
         return None;
     }
-    let cancel = (round_open && record.cancel_relayed).then(|| match &record.cancel_image {
-        Some(image) => HeldCancel::Sent(image),
-        None => HeldCancel::Rebuilt,
-    });
-    let provisional = initial_in_flight && drew_provisional(leg) && cancel.is_none();
-    let mut seed = client_seed(sent, provisional, cancel, reads)?;
-    if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
+    let mut seed = if round_open {
+        reinvite_seed(sent, record, reads)?
+    } else {
+        client_seed(sent, drew_provisional(leg), None, reads)?
+    };
+    if let TxnSeed::ClientInvite { ack_ahead, invite_left_ms, .. } = &mut seed {
+        *invite_left_ms = invite_left(leg, record, now_ms);
         *ack_ahead = call::helpers::sent_exchange(dialog)
             .and_then(|x| x.earlier_acks.first())
             .and_then(|newest| {
@@ -313,6 +327,30 @@ fn sent_invite_seed(
             });
     }
     Some(seed)
+}
+
+/// Whether `record` is a relayed INVITE whose originator is answered, 64·T1
+/// past its first copy at `now_ms`: nothing on record ends it there, and no
+/// copy of it leaves any more (RFC 3261 §17.1.1.2).
+pub(super) fn settled_past_timer_b(record: &RequestRecord, now_ms: i64) -> bool {
+    record.cancelled && record.invite.as_ref().is_some_and(|x| x.past_timer_b(now_ms))
+}
+
+/// The client seed of the re-INVITE `sent`, `record` its request record, with
+/// the CANCEL its originator's CANCEL relayed (`cancel_relayed`, ADR-0065) or
+/// its settling owes the target (`cancelled`), as it left where the record
+/// keeps it, held until a provisional as the dialling INVITE's is (RFC 3261
+/// §9.1).
+pub(super) fn reinvite_seed(
+    sent: &SentRequest,
+    record: &RequestRecord,
+    reads: &ImageReads,
+) -> Option<TxnSeed> {
+    let cancel = (record.cancelled || record.cancel_relayed).then(|| match &record.cancel_image {
+        Some(image) => HeldCancel::Sent(image),
+        None => HeldCancel::Rebuilt,
+    });
+    client_seed(sent, false, cancel, reads)
 }
 
 /// Whether `record`, held by a dialog of `leg`, is the leg's dialling INVITE:
@@ -586,6 +624,7 @@ fn client_seed(
         cancel,
         ack_ahead: None,
         bound_ms: None,
+        invite_left_ms: None,
     })
 }
 

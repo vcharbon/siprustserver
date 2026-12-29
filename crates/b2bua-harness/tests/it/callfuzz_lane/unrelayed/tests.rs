@@ -158,6 +158,35 @@ fn a_refused_invite_ends_its_early_dialog() {
     assert!(judged(early(false), None).is_some());
 }
 
+/// The first destination's refusal takes its early dialog with it: a 481 to a
+/// request on it passes, the second destination's answer on another dialog
+/// come or not. On the dialog a 2xx confirmed, that refusal excuses nothing.
+#[test]
+fn a_destination_s_refusal_ends_its_early_dialog_alone() {
+    let refused = |answered_on: Option<&str>| {
+        let mut steps = vec![
+            request(A, B2BUA, ("a", ""), "1 INVITE"),
+            request(B2BUA, C, ("c", ""), "1 INVITE"),
+            answer(C, B2BUA, 180, ("c", "ct"), "1 INVITE"),
+            answer(B2BUA, A, 180, ("a", "at"), "1 INVITE"),
+            answer(C, B2BUA, 503, ("c", "ct"), "1 INVITE"),
+            request(B2BUA, D, ("d", ""), "1 INVITE"),
+        ];
+        steps.extend(answered_on.into_iter().flat_map(|tag| {
+            [
+                answer(D, B2BUA, 200, ("d", "dt"), "1 INVITE"),
+                answer(B2BUA, A, 200, ("a", tag), "1 INVITE"),
+            ]
+        }));
+        steps.push(request(A, B2BUA, ("a", "at"), "2 INFO"));
+        steps.push(answer(B2BUA, A, 481, ("a", "at"), "2 INFO"));
+        judged(steps, None)
+    };
+    assert_eq!(refused(None), None);
+    assert_eq!(refused(Some("other")), None);
+    assert!(refused(Some("at")).is_some());
+}
+
 /// What the net finds on the caller's re-INVITE refused `status` with the rows
 /// `rows`, `before` having crossed the answered call first.
 fn change_refused(status: u16, rows: &str, before: Vec<Step>) -> Option<Unrelayed> {

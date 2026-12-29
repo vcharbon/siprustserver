@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sip_message::generators::InDialogMethod;
 
+use super::testkit::{caller_spec, established_phase};
 use crate::actor::*;
 use crate::{Harness, ANSWER_SDP, OFFER_SDP};
 
@@ -293,6 +294,57 @@ async fn a_cancel_before_the_ring_drops_the_held_goals() {
     h.finish().await;
 }
 
+/// The PRACK that frees a held callee's final and the CANCEL behind it land in
+/// one instant: whichever final its goals hold, the callee takes the CANCEL
+/// first and 487s the INVITE (RFC 3261 §9.2). Repeated, because task order
+/// within one instant must not decide it.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_landing_with_the_prack_is_processed_before_the_final() {
+    let finals = [
+        GoalStep::Answer { winner: None, loser_late_200: None },
+        GoalStep::Reject { status: 486, retry_after: None },
+        GoalStep::Final(HeldFinal { winner: None, status: 200 }),
+    ];
+    for (i, final_step) in (0..64).flat_map(|i| finals.iter().map(move |f| (i, f.clone()))) {
+        let h = Harness::new(format!("actor-held-prack-then-cancel-{i}"));
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let bob = h.agent("bob", "127.0.0.1:5070").await;
+        let alice_task = {
+            let (alice, bob) = (alice.clone(), bob.clone());
+            tokio::spawn(async move {
+                let mut call = alice
+                    .invite(&bob)
+                    .with_sdp(OFFER_SDP)
+                    .with_header("Supported", "100rel")
+                    .send()
+                    .await;
+                let p183 = call.expect(183).await;
+                let mut prack = call.try_prack(&p183).await.expect("alice PRACKs the 183");
+                let mut cancel = call.cancel().await;
+                prack.expect(200).await;
+                cancel.expect(200).await;
+                call.try_expect(487).await.map(|_| ())
+            })
+        };
+        let label = format!("run {i}, {}", final_step.kind());
+        let call = plan(
+            vec![held_bob(
+                &bob,
+                vec![
+                    Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: true }),
+                    Goal::new(Barrier::None, final_step),
+                ],
+            )],
+            vec![],
+        );
+        let verdict = run_call(call, Duration::from_secs(5)).await;
+        let refused = alice_task.await.expect("alice's side");
+        assert!(refused.is_ok(), "{label}: the INVITE must draw 487, got {refused:?}");
+        assert!(verdict.is_ok(), "{label}: the cancelled call settles, got {verdict:?}");
+        h.finish().await;
+    }
+}
+
 /// A held callee rings two reliable forks, answers under f2 and then sends
 /// f1's late 200 (RFC 3261 §13.2.2.4): neither 200 leaves before f1's PRACK,
 /// whose 183 carried SDP (RFC 3262 §3). Alice ACKs both, BYEs the loser, and
@@ -429,5 +481,47 @@ async fn a_late_loser_s_200_waits_for_the_winner_s_ack() {
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the forked held call settles, got {verdict:?}");
     alice_task.await.expect("alice's side");
+    h.finish().await;
+}
+
+/// An act on the early dialog, timed past the answer, is dropped once the
+/// answer confirms the call: the caller goes on to her BYE.
+#[tokio::test(start_paused = true)]
+async fn an_early_act_the_answer_overtakes_is_dropped() {
+    let h = Harness::new("actor-early-act-overtaken").describe("bob answers before alice's INFO");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let confirmed = || Barrier::pred("confirmed", |s| s.leg("alice").was_confirmed());
+    let info = GoalStep::EarlyRequest { method: InDialogMethod::Info, fork: None };
+    let answer = GoalStep::Answer { winner: None, loser_late_200: None };
+    let call = plan(
+        vec![
+            caller_spec(
+                "alice",
+                &alice,
+                ("bob", bob.clone()),
+                vec![
+                    Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
+                    Goal::new(Barrier::None, info).after(Duration::from_secs(1)).until(confirmed()),
+                    Goal::new(confirmed(), GoalStep::Bye),
+                ],
+            ),
+            held_bob(
+                &bob,
+                vec![
+                    Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: false }),
+                    Goal::new(Barrier::None, answer).after(Duration::from_millis(300)),
+                ],
+            ),
+        ],
+        vec![
+            established_phase(),
+            phase("hung_up", |s| {
+                s.leg_received_method("bob", "BYE") && !s.leg_received_method("bob", "INFO")
+            }),
+        ],
+    );
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "she hangs up without the INFO, got {verdict:?}");
     h.finish().await;
 }

@@ -13,7 +13,8 @@
 //! and the shape's check of every CDR. A Guaranteed cell
 //! fires no row, and the evidence rule ends none of its calls. A call whose
 //! caller had heard nothing at the strike may fail, with no CDR, only as a
-//! new call fails fast ([`new_call`]).
+//! new call fails fast ([`new_call`]). The parties of a call promised nothing
+//! ([`quiet::is_promised_nothing`]) are not judged, every other check holds.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -34,10 +35,11 @@ use super::at::At;
 use super::end_known::{self, Survival};
 use super::parties::{self, Parties, ALICE};
 use super::quiet::{self, Silence};
+use super::stopping::MetByTheExit;
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
-use super::{new_call, service_deadline};
+use super::{new_call, service_deadline, taken};
 use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
@@ -76,6 +78,10 @@ pub struct CellReport {
     pub windows: Windows,
     /// The uncut run's silences.
     pub silences: Vec<Silence>,
+    /// When its last message was over, in ms from its placement.
+    pub over_ms: u64,
+    /// What the exit of a primary that stops on purpose met.
+    pub met_by_the_exit: MetByTheExit,
     /// How long no message of the call had been on any hop when the incident
     /// struck.
     pub silent_for: Duration,
@@ -123,6 +129,34 @@ impl CellReport {
             self.fired.push(row.id);
         }
     }
+}
+
+/// What the exit of the primary at `primary` met.
+fn met_by_the_exit(cluster: &Cluster, primary: SocketAddr, aftermath: &Aftermath) -> MetByTheExit {
+    let Some(asked_ms) = aftermath.asked_ms() else { return MetByTheExit::default() };
+    MetByTheExit {
+        asked: true,
+        crossed: quiet::is_read_about(primary, &cluster.fh.sip_entries(), asked_ms),
+        kept: cluster.proxy.link_counters().to_the_other > 0,
+        held_for: aftermath.held_for(),
+    }
+}
+
+/// Notes in `cell` what the uncut `call`, placed at `placed_ms`, gives to cut: its silences,
+/// its end and the window of each turn point.
+fn measure_uncut(
+    cell: &mut CellReport,
+    cluster: &Cluster,
+    call: (&str, &[Turn]),
+    primary: (&str, SocketAddr),
+    placed_ms: u64,
+) {
+    let ((call_ref, turns), points) = (call, cluster.fh.turn_points());
+    let entries = cluster.fh.sip_entries();
+    let turn_before = |place| points.turn_before(call_ref, place);
+    cell.over_ms = quiet::over_ms(&entries).saturating_sub(placed_ms);
+    cell.silences = quiet::silences(&entries, placed_ms, primary.1, turn_before);
+    cell.windows = window::measure(points, call_ref, turns, &entries, primary);
 }
 
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
@@ -191,6 +225,9 @@ pub async fn run_cell(
                 silent_for = quiet::silent_for(&entries, now_ms(&cluster));
                 unaccepted =
                     !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
+                if !cut.incident.is_planned() {
+                    quiet::excuse_what_dies_unread(shape, silent_for, &cluster.fh);
+                }
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -199,7 +236,7 @@ pub async fn run_cell(
                     ctx.accept_lost_provisionals();
                 }
                 struck = Some(strike);
-                aftermath = Aftermath::of(cut.incident);
+                aftermath = Aftermath::of(cut.incident, &mut cluster, &placement.primary);
             }
             () = tokio::time::sleep_until(aftermath.next_at()), if aftermath.pending() => {
                 aftermath.act(&mut cluster, &placement).await;
@@ -268,21 +305,19 @@ pub async fn run_cell(
     if report {
         cell.entries = cluster.fh.sip_entries();
     }
+    cell.met_by_the_exit = met_by_the_exit(&cluster, primary_addr, &aftermath);
     for pass in turn_points.all_bound_passes() {
         cell.passed_on(pass.node);
     }
     if cut.is_none() {
-        let entries = cluster.fh.sip_entries();
         let primary = (placement.primary.as_str(), primary_addr);
-        let turn_before = |place| turn_points.turn_before(&call_ref, place);
-        cell.silences = quiet::silences(&entries, placed_ms, primary_addr, turn_before);
-        cell.windows = window::measure(&turn_points, &call_ref, &turns, &entries, primary);
+        measure_uncut(&mut cell, &cluster, (&call_ref, &turns), primary, placed_ms);
     }
-    for fired in cluster.fh.fired_rows() {
-        cell.fire(fired.row);
-    }
-    let mut failures: Vec<String> =
-        unanswered(&parties.given_up(), fails_fast).into_iter().collect();
+    cluster.fh.fired_rows().into_iter().for_each(|fired| cell.fire(fired.row));
+    let promised_nothing = quiet::is_promised_nothing(shape, cut.map(|c| c.incident), &cell);
+    let left = || taken::left_unanswered(&cluster, struck_ms);
+    let given_up = || unanswered(&parties.given_up(), fails_fast);
+    let mut failures = Vec::from_iter(if promised_nothing { left() } else { given_up() });
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
@@ -298,7 +333,7 @@ pub async fn run_cell(
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
                     Some(row) => cell.fire(row),
-                    None if fails_fast => {}
+                    None if fails_fast || promised_nothing => {}
                     None if unaccepted => failures.push(format!(
                         "the parties failed: {}",
                         cell.new_call_departure.as_deref().unwrap_or_default()
@@ -356,6 +391,10 @@ async fn start_cluster(
     level: SyncLevel,
 ) -> Cluster {
     let recipe = shape.recipe();
+    if let Some(transport) = shape.connections() {
+        let parties = [ALICE, parties::BOB, parties::BOB2, parties::CHARLIE, parties::MEDIA];
+        return Cluster::start_over_at(transport, name, &recipe, &parties, level).await;
+    }
     match cut.map(|c| c.incident) {
         Some(Incident::UnbackedKilled) => Cluster::start_at(name, &unbacked(recipe), level).await,
         Some(Incident::ProxiesDisagree) => {
@@ -432,7 +471,7 @@ fn cut_facts(
 ) -> CutFacts {
     let (turn, point) = match cut.at {
         At::Turn(at) => (turns.get(at.turn - 1), Some(at.point)),
-        At::Silent(_) => (None, None),
+        At::Silent(_) | At::Exit(_) => (None, None),
     };
     let held_and_left = held_and_left(turn, point);
     let held = held_and_left || point == Some(TurnPoint::Applied);
@@ -576,6 +615,20 @@ fn strike(
             cluster.kill_unannounced(&placement.primary);
             Some(placement.primary.as_str())
         }
+        Incident::PrimaryRestarted => {
+            cluster.kill_unannounced(&placement.primary);
+            Some(placement.primary.as_str())
+        }
+        Incident::PrimaryVanished => {
+            cluster.vanish(placement);
+            Some(placement.primary.as_str())
+        }
+        Incident::LinkReset => {
+            cluster
+                .fh
+                .reset_link(cluster.node(&placement.primary).sip_addr(), cluster.proxy.addr());
+            None
+        }
         Incident::StalledKilled => {
             cluster.fh.stall(&placement.primary, &placement.backup);
             None
@@ -596,6 +649,7 @@ fn strike(
             cluster.misread(&placement.primary);
             None
         }
+        Incident::PrimaryStopped | Incident::PrimaryStoppedAtOnce => None,
     };
     if let Some(held) = held.filter(|held| victim != Some(held.node.as_str())) {
         held.release();

@@ -132,6 +132,9 @@ async fn the_fork_answer_states_what_the_callee_stated() {
 /// relayed lines included.
 #[tokio::test(start_paused = true)]
 async fn the_fork_ladder_repeats_the_answer() {
+    b2bua_harness::one_worker(
+        "it counts the rungs of a 2xx, and a restart starts them again from T1",
+    );
     let h = Harness::new("answer-new-dialog-relays-final-ladder");
     let alice = h.agent("alice", "127.0.0.1:5342").await;
     let bob = h.agent("bob", "127.0.0.1:5352").await;

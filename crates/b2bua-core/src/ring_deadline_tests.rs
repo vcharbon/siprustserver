@@ -79,11 +79,11 @@ fn a_leg_ringing_from_its_invite_since_a_restore_takes_its_real_18x() {
 }
 
 fn restore(call: &mut Call) {
-    arm_unrung_after_restore(&B2buaConfig::default(), call);
+    arm_unrung_after_restore(&B2buaConfig::default(), call, |_| true);
 }
 
-/// A restored leg with no 18x on record runs its ring deadline from its
-/// INVITE, and reads as not having rung.
+/// A restored leg with no 18x on record whose INVITE is not sent again runs its
+/// ring deadline from that INVITE, and reads as not having rung.
 #[test]
 fn a_restore_runs_an_unrung_legs_deadline_from_its_invite_and_leaves_it_silent() {
     let mut call = call(ringing(), LegState::Early);
@@ -92,6 +92,13 @@ fn a_restore_runs_an_unrung_legs_deadline_from_its_invite_and_leaves_it_silent()
     assert_eq!(call.b_legs[0].outbound_invite().map(|i| i.sent_at_ms), Some(6_000));
     assert_eq!(call.b_legs[0].ring, Ring::Silent, "no 18x is on record");
     assert_eq!(deadline(&call), Some(6_000 + RING_MS as i64));
+}
+
+#[test]
+fn a_restore_arms_nothing_of_a_leg_whose_invite_is_sent_again() {
+    let mut call = call(ringing(), LegState::Trying);
+    arm_unrung_after_restore(&B2buaConfig::default(), &mut call, |_| false);
+    assert_eq!(deadline(&call), None);
 }
 
 #[test]

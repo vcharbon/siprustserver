@@ -1,10 +1,18 @@
 //! The command funnel's dispatch: each [`Command`] a handle sent, run on the
 //! owner and answered on its reply channel.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use sip_net::stream::{Ends, PeerIdentity};
+use sip_net::PeerAt;
+
 use super::call_txns::CallTxns;
 use super::handle::Command;
-use super::home::Homes;
+use super::home::{Homes, Served};
 use super::owner::Owner;
+use super::txn::TxnState;
+use call::TxnKind;
 
 impl Owner {
     pub(super) async fn handle_command(&mut self, homes: &Homes, cmd: Command) {
@@ -24,6 +32,11 @@ impl Owner {
                 };
                 let _ = reply.send(sent);
             }
+            Command::EventsEntered { reply } => {
+                let all_in =
+                    self.deferred_events.is_empty() && self.deferred_unattributed.is_empty();
+                let _ = reply.send(all_in.then(|| self.event_ages.handled.mark()));
+            }
             Command::SendStatelessResponse { msg, dest, home, reply } => {
                 let sent = self.do_send_stateless_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);
@@ -39,13 +52,14 @@ impl Owner {
                 }
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
-            Command::Reoffer { message, src, home, reply } => {
+            Command::Reoffer { message, src, home, peer, reply } => {
+                self.sender = peer.map(|peer| told_by(peer, (src, homes.get(home))));
                 let disposition = self.do_reoffer(homes, *message, (src, home)).await;
+                self.sender = None;
                 let _ = reply.send(disposition);
             }
             Command::TakeBack2xx { resp, reply } => {
-                self.take_back_2xx(homes, &resp).await;
-                let _ = reply.send(());
+                let _ = reply.send(self.take_back_2xx(homes, &resp).await);
             }
             Command::CancelTxnsForCall { call_ref, origins, reply } => {
                 self.do_cancel_txns_for_call(&call_ref, origins);
@@ -79,6 +93,15 @@ impl Owner {
                 let on_books = self.txn_index.get(call_ref.as_str()).map_or(0, CallTxns::on_books);
                 let _ = reply.send(on_books + self.unattributed_serving(&call_ids));
             }
+            Command::Unanswered { reply } => {
+                let waits = |kind: &TxnKind, state: TxnState| match kind {
+                    TxnKind::Invite => state == TxnState::Trying,
+                    _ => state.is_active(),
+                };
+                let clients = self.clients.values().filter(|t| waits(&t.kind, t.state));
+                let servers = self.servers.values().filter(|t| waits(&t.kind, t.state));
+                let _ = reply.send(clients.count() + servers.count());
+            }
             Command::HoldsClient { branch, reply } => {
                 let _ = reply.send(self.clients.contains_key(&branch));
             }
@@ -99,4 +122,12 @@ impl Owner {
             }
         }
     }
+}
+
+/// The sender of a message handed back from `src` on the home `served`, as `peer`
+/// names it.
+fn told_by(peer: PeerAt, (src, served): (SocketAddr, Option<&Served>)) -> Arc<PeerIdentity> {
+    let local = served.map_or(src, |served| served.endpoint().local_addr());
+    let ends = Ends { local, peer: peer.last_at.unwrap_or(src) };
+    Arc::new(PeerIdentity::told(peer.name, ends))
 }

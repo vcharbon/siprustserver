@@ -84,7 +84,8 @@ pub(crate) struct CallEnd {
 /// call of the latter settles in place instead: every such exchange runs to
 /// its end, retransmitted until answered, so the audit that follows reads the
 /// final or the ACK a retransmission draws after the verdict.
-/// Any other call ends at once.
+/// Any other call ends at once. A call that did not fail has what is queued
+/// at its endpoints read before its audit ([`take_unread`]).
 pub(crate) async fn hold(
     end: CallEnd,
     permit: OwnedSemaphorePermit,
@@ -95,11 +96,15 @@ pub(crate) async fn hold(
 ) -> (Tail, Held) {
     let CallEnd { failed, open, recorded } = end;
     let quiesce = match (failed, open, recorded) {
-        (false, false, _) => return (Tail(None), Held::Permit { _permit: permit }),
+        (false, false, _) => {
+            Box::pin(take_unread(caller, callees)).await;
+            return (Tail(None), Held::Permit { _permit: permit });
+        }
         (false, true, true) => {
             let held = tails.read_owned().await;
             drop(permit);
             net.peer_settled().await;
+            Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Tails { _tails: held });
         }
         (true, ..) => quiesce,
@@ -107,6 +112,15 @@ pub(crate) async fn hold(
     };
     let tail = release(tails, net, caller, callees, quiesce).await;
     (tail, Held::Permit { _permit: permit })
+}
+
+/// Read what is queued at the call's endpoints, whose parties read them no
+/// longer: a non-2xx final to an INVITE a party gave up on is ACKed there
+/// (RFC 3261 §17.1.1.3).
+async fn take_unread(caller: &Agent, callees: &[(&str, Agent)]) {
+    for agent in callees.iter().map(|(_, agent)| agent).chain([caller]) {
+        agent.sight_queued().await;
+    }
 }
 
 /// Release a held call in the background, holding its endpoints until done

@@ -15,7 +15,7 @@ use sip_message::{Exemptions, SipParserLimits};
 
 use crate::{
     addresses_from_lookup, capacity_env, drain_env, limiter_env, liveness_env, split_csv, stated,
-    stated_list, FurtherHome, ReplicationSettings, WorkerAddresses,
+    stated_list, FurtherHome, OutsideHome, ReplicationSettings, WorkerAddresses,
 };
 
 pub(crate) mod caps_env;
@@ -265,6 +265,11 @@ pub struct RunnerEnv {
     /// address it states ([`FurtherHome`]). The host states them, no
     /// variable; [`from_env`](Self::from_env) leaves none, a node of one home.
     pub further_homes: Vec<FurtherHome>,
+    /// The homes of a worker behind the front proxy beyond the first, in order: one for
+    /// each address at which the proxy holds connections ([`OutsideHome`]), served with
+    /// [`Connections::linked`](crate::Connections::linked). The host states them, no
+    /// variable; [`from_env`](Self::from_env) leaves none, a proxy of datagrams alone.
+    pub outside_homes: Vec<OutsideHome>,
 }
 
 /// `key` as `lookup` reads it, parsed as `T`, `default` when unset; `Err`
@@ -502,6 +507,7 @@ impl RunnerEnv {
             replication: ReplicationSettings::from_lookup(lookup).map_err(invalid)?,
             first_home: None,
             further_homes: Vec::new(),
+            outside_homes: Vec::new(),
         })
     }
 }

@@ -44,6 +44,8 @@ pub(super) struct UpdateFaces<'a> {
     /// answered the request, delivered or not, and a copy arriving later is
     /// that request again, no new take.
     pub(super) answered_takes: BTreeSet<(Dialog<'a>, u32)>,
+    /// The highest CSeq of the requests this agent took, by dialog.
+    pub(super) highest_taken: BTreeMap<Dialog<'a>, u32>,
 }
 
 /// Where an early UPDATE offer stood against RFC 3311 §5.1 when it left.
@@ -81,6 +83,9 @@ pub(super) struct UpdateTake {
     pub(super) own_offer: Option<usize>,
     /// An offer the agent took on the dialog and had not answered.
     pub(super) taken_offer: Option<usize>,
+    /// The agent had taken a request of a higher CSeq on the dialog: this one
+    /// is out of order and draws 500 whatever is pending (RFC 3261 §12.2.2).
+    pub(super) out_of_order: bool,
 }
 
 /// What was pending at an UPDATE's arrival and still was when the UAS sent
@@ -116,6 +121,10 @@ impl<'a> Reading<'a> {
         dialog: Dialog<'a>,
         has_doc: bool,
     ) {
+        if !sent && msg.status().is_none() {
+            let highest = state.update.highest_taken.entry(dialog).or_default();
+            *highest = msg.cseq.max(*highest);
+        }
         match &msg.kind {
             Kind::Request { method } if method.eq_ignore_ascii_case("INVITE") => {
                 if dialog.is_none() {
@@ -255,6 +264,7 @@ impl<'a> Reading<'a> {
             prior_update,
             own_offer: offer.then(|| own_offer_open(state, dialog)).flatten(),
             taken_offer: offer.then(|| taken_offer_open(state, dialog)).flatten(),
+            out_of_order: state.update.highest_taken.get(&dialog).is_some_and(|&h| h > cseq),
         };
         state.update.open_takes.entry((dialog, cseq)).or_insert(self.update_takes.len());
         self.update_takes.push(take);

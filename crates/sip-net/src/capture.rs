@@ -23,7 +23,7 @@ use crate::net::UdpEndpoint;
 use crate::pcapng;
 use crate::stream::StreamCounters;
 use crate::types::{
-    Recipient, RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket,
+    Origin, Recipient, RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket,
 };
 
 /// An endpoint whose datagrams are appended to a capture file, every other
@@ -161,8 +161,29 @@ impl UdpEndpoint for CaptureEndpoint {
         self.record(self.inner.egress_local_addr(to), to, buf);
         self.inner.send_on(buf, dst, recipient).await
     }
+
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        origin: Origin<'_>,
+        other: Option<SocketAddr>,
+    ) -> Result<(), SendError> {
+        self.record(self.inner.egress_local_addr(dst), dst, buf);
+        self.inner.pass_on(buf, dst, origin, other).await
+    }
+    async fn leave(&self) -> bool {
+        self.inner.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
+    }
+    fn connection_of(
+        &self,
+        number: u64,
+        peer: Option<&crate::stream::PeerName>,
+    ) -> Option<crate::ConnectionId> {
+        self.inner.connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<crate::stream::PeerName> {
         self.inner.peer_at(dst)

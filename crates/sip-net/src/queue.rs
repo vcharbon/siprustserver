@@ -79,6 +79,8 @@ impl Inner {
 pub struct PacketQueue {
     inner: Mutex<Inner>,
     notify: Notify,
+    /// A full queue has room again, or is closed.
+    freed: Notify,
     cap: usize,
     /// Delivery-time recording tap. Installed once by
     /// the recording decorator on sampled endpoints; `None` forever on the
@@ -96,6 +98,7 @@ impl PacketQueue {
                 closed: false,
             }),
             notify: Notify::new(),
+            freed: Notify::new(),
             cap,
             tap: OnceLock::new(),
         }
@@ -155,33 +158,83 @@ impl PacketQueue {
         self.offer_in(pkt, *action == PreIngressAction::AcceptAhead)
     }
 
-    fn offer_in(&self, pkt: UdpPacket, ahead: bool) -> bool {
-        let tap = self.tap.get();
-        let disp = {
-            let mut g = self.lock();
-            let ahead = ahead && g.ahead.len() < AHEAD_MAX;
-            if g.closed {
-                RecvDisposition::InboxClosed
-            } else if !ahead && g.buf.len() >= self.cap {
-                RecvDisposition::InboxOverflow
-            } else {
-                if let Some(t) = tap {
-                    t(&pkt, RecvDisposition::Delivered);
-                }
-                if ahead {
-                    g.ahead.push_back(pkt);
-                } else {
-                    g.buf.push_back((Instant::now(), pkt));
-                }
-                drop(g);
-                self.notify.notify_one();
-                return true;
+    /// Queue `pkt`, once there is room for it: for a sender that waits meanwhile, as one
+    /// on a connection does. `false` once the queue is closed.
+    pub async fn offer_in_turn(&self, mut pkt: UdpPacket) -> bool {
+        loop {
+            let freed = self.freed.notified();
+            match self.enter(pkt, false) {
+                Ok(()) => return true,
+                Err((back, RecvDisposition::InboxOverflow)) => pkt = *back,
+                Err((back, refused)) => return self.refuse(&back, refused),
             }
-        };
-        if let Some(t) = tap {
-            t(&pkt, disp);
+            freed.await;
+        }
+    }
+
+    /// Queue `pkt` however many wait: for what this side holds already and gives back,
+    /// which the bound on what it holds bounds. `false` once the queue is closed.
+    pub fn give_back(&self, pkt: UdpPacket) -> bool {
+        match self.enter_within(pkt, false, usize::MAX) {
+            Ok(()) => true,
+            Err((back, refused)) => self.refuse(&back, refused),
+        }
+    }
+
+    fn offer_in(&self, pkt: UdpPacket, ahead: bool) -> bool {
+        match self.enter(pkt, ahead) {
+            Ok(()) => true,
+            Err((back, refused)) => self.refuse(&back, refused),
+        }
+    }
+
+    fn refuse(&self, pkt: &UdpPacket, refused: RecvDisposition) -> bool {
+        if let Some(tap) = self.tap.get() {
+            tap(pkt, refused);
         }
         false
+    }
+
+    /// Queue `pkt`, given back with the reason where it cannot be.
+    fn enter(&self, pkt: UdpPacket, ahead: bool) -> Result<(), (Box<UdpPacket>, RecvDisposition)> {
+        self.enter_within(pkt, ahead, self.cap)
+    }
+
+    fn enter_within(
+        &self,
+        pkt: UdpPacket,
+        ahead: bool,
+        cap: usize,
+    ) -> Result<(), (Box<UdpPacket>, RecvDisposition)> {
+        let mut g = self.lock();
+        let ahead = ahead && g.ahead.len() < AHEAD_MAX;
+        if g.closed {
+            return Err((Box::new(pkt), RecvDisposition::InboxClosed));
+        }
+        if !ahead && g.buf.len() >= cap {
+            return Err((Box::new(pkt), RecvDisposition::InboxOverflow));
+        }
+        if let Some(tap) = self.tap.get() {
+            tap(&pkt, RecvDisposition::Delivered);
+        }
+        if ahead {
+            g.ahead.push_back(pkt);
+        } else {
+            g.buf.push_back((Instant::now(), pkt));
+        }
+        drop(g);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    /// The next packet of `inner`, whoever waits for room told of it.
+    fn pop(&self, inner: &mut Inner) -> Option<UdpPacket> {
+        let was_full = inner.buf.len() >= self.cap;
+        let next = inner.pop();
+        if was_full && inner.buf.len() < self.cap {
+            self.freed.notify_waiters();
+        }
+        next
     }
 
     /// Await the next packet. Returns `None` once the queue is closed and
@@ -200,7 +253,7 @@ impl PacketQueue {
             {
                 let budget = std::future::poll_fn(tokio::task::coop::poll_proceed).await;
                 let mut g = self.lock();
-                if let Some(pkt) = g.pop() {
+                if let Some(pkt) = self.pop(&mut g) {
                     budget.made_progress();
                     return Some(pkt);
                 }
@@ -214,7 +267,7 @@ impl PacketQueue {
 
     /// Non-blocking dequeue: `None` when the queue is empty.
     pub fn poll(&self) -> Option<UdpPacket> {
-        self.lock().pop()
+        self.pop(&mut self.lock())
     }
 
     /// The queued packets, the lane's then the queue's, each oldest first,
@@ -257,6 +310,7 @@ impl PacketQueue {
     pub fn close(&self) {
         self.lock().closed = true;
         self.notify.notify_waiters();
+        self.freed.notify_waiters();
     }
 }
 

@@ -1,7 +1,8 @@
 //! The predicate of `W-off-possibly-confirmed-bye` (ADR-0055 §11): a copy
 //! refuses a caller on evidence of a leg it never dialled (§4), holds her
 //! dialog possibly confirmed, since the dead primary may have answered her,
-//! and BYEs it at 64·T1.
+//! and BYEs it at 64·T1. The primary that takes the call back meanwhile holds
+//! her in its place, and sends that BYE.
 
 use std::time::Duration;
 
@@ -9,32 +10,34 @@ use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
-use super::writer::{request_writer, response_writer};
+use super::writer::response_writer;
 
-/// Whether the entry at index `i` of `capture` is a BYE whose writer had
-/// refused, 64·T1 before it or more, the INVITE that opened its dialog, one
-/// the BYE's target sent and another node had served before that refusal.
+/// Whether the entry at index `i` of `capture` is a BYE of a dialog whose
+/// INVITE, sent by the BYE's target, a node had refused 64·T1 before it or
+/// more, another node than that one having served it before.
 pub(super) fn of_a_dialog_another_node_served(i: usize, capture: &CaptureIndex) -> bool {
     let (Some(entry), Some(bye)) = (capture.entry(i), capture.message(i)) else { return false };
     if bye.method() != Some(&Method::Bye) {
         return false;
     }
-    let node = request_writer(i, capture);
     let answers = |m: &Captured| {
         m.status().is_some()
             && m.cseq_method == Method::Invite
             && m.call_id == bye.call_id
             && m.from_tag == bye.to_tag
     };
-    let refusal = capture.before(i).find(|(j, _, m)| {
-        answers(m) && m.status() >= Some(300) && response_writer(*j, m, capture) == node
-    });
-    let Some((refused_at, first_hop, refusal)) = refusal else { return false };
-    let held_ms = entry.sent_ms.saturating_sub(first_hop.sent_ms);
-    Duration::from_millis(held_ms) >= SIXTY_FOUR_T1
-        && capture.before(refused_at).any(|(j, _, m)| {
-            answers(m) && m.cseq == refusal.cseq && response_writer(j, m, capture) != node
-        })
+    capture.before(i).filter(|(_, _, m)| answers(m) && m.status() >= Some(300)).any(
+        |(refused_at, first_hop, refusal)| {
+            let refuser = response_writer(refused_at, refusal, capture);
+            let held_ms = entry.sent_ms.saturating_sub(first_hop.sent_ms);
+            Duration::from_millis(held_ms) >= SIXTY_FOUR_T1
+                && capture.before(refused_at).any(|(j, _, m)| {
+                    answers(m)
+                        && m.cseq == refusal.cseq
+                        && response_writer(j, m, capture) != refuser
+                })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -64,6 +67,11 @@ mod tests {
     fn a_copys_bye_of_a_dialog_it_refused_after_the_dead_owner_served_it_is_declared() {
         assert_eq!(declared(&[(DEAD, 183), (COPY, 183), (COPY, 503)], COPY), [true, true]);
         assert_eq!(declared(&[(DEAD, 100), (COPY, 503)], COPY), [true, true]);
+    }
+
+    #[test]
+    fn the_bye_of_the_primary_that_took_the_hold_back_is_declared() {
+        assert_eq!(declared(&[(DEAD, 100), (COPY, 503)], DEAD), [true, true]);
     }
 
     #[test]

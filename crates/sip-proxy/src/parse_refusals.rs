@@ -1,7 +1,7 @@
 //! [`ParseRefusals`]: the proxy's answers to datagrams the parser refused, one
 //! instance shared by every recv shard. A request whose refusal carries a
-//! partial draws the stateless answer the refusal names, a 400 or a 415
-//! (RFC 3261 §8.2.3, §16.3), under a To-tag derived from the request, so
+//! partial draws the stateless answer the refusal names, a 400, a 415 or a
+//! 505 (RFC 3261 §8.2.3, §16.3, §21.5.6), under a To-tag derived from the request, so
 //! every copy draws the same tag (§8.2.6.2), never remembered; the
 //! process's one cap ([`sip_txn::parse_refusal`]) bounds those answers.
 

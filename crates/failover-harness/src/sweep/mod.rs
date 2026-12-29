@@ -35,11 +35,14 @@ pub mod catalogue;
 mod cell;
 mod end_known;
 mod new_call;
+mod on_connections;
 mod parties;
 pub mod quiet;
 mod ratchet;
 pub mod report;
 mod service_deadline;
+mod stopping;
+mod taken;
 pub mod uncut;
 pub mod window;
 mod witness;
@@ -51,10 +54,12 @@ use b2bua::cdr::CdrRecord;
 pub use b2bua::repl::SyncLevel;
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
+use sip_message::Transport;
 use sip_net_testkit::RecordedSipEntry;
 
 pub use at::{At, SilentAt};
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
+pub use on_connections::uncut_over;
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
 pub use service_deadline::{ArmedAt, Gives, ServiceDeadline};
@@ -75,6 +80,11 @@ pub trait SweepShape: Send + Sync {
     /// to [`BOB`] holding one limiter set.
     fn recipe(&self) -> ClusterRecipe {
         ClusterRecipe::routing_to(BOB.parse().expect("bob's address"))
+    }
+
+    /// What the parties reach the proxy over, and it them, where that is a connection.
+    fn connections(&self) -> Option<Transport> {
+        None
     }
 
     /// What the parties play.
@@ -153,6 +163,8 @@ pub struct Baseline {
     pub windows: window::Windows,
     /// Its silences.
     pub silences: Vec<quiet::Silence>,
+    /// When its last message was over, in ms from its placement.
+    pub over_ms: u64,
     /// What the parties observed and the CDRs the call left.
     pub observed: Observed,
 }
@@ -170,6 +182,7 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
         turns,
         windows: report.windows,
         silences: report.silences,
+        over_ms: report.over_ms,
         observed: report.observed,
     }
 }

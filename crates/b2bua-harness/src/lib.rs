@@ -36,8 +36,10 @@ mod homes;
 mod inbound_pace;
 pub mod limiter;
 mod live;
+mod live_core;
 pub mod model_gate;
 mod operator;
+mod pair;
 mod probe;
 mod proxy_core;
 mod reaped;
@@ -45,6 +47,7 @@ mod reaped;
 mod relay_builder;
 pub mod router_pace;
 mod routes;
+mod said_again;
 mod scene;
 mod settle;
 mod spawn_core;
@@ -58,14 +61,18 @@ pub use builder_seams::DEFAULT_ID_SEED;
 pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
+pub use live_core::LiveLimiter;
+pub use pair::one_worker;
 pub use probe::{probe_signature, signed_probe};
-pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
+pub use proxy_core::{
+    spawn_proxy_core, spawn_proxy_over, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts,
+};
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
-pub use spawn_core::spawn_b2bua_core;
 #[cfg(feature = "media")]
 pub use spawn_core::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
+pub use spawn_core::{spawn_b2bua_core, spawn_homed_b2bua_core, Endpoints};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
@@ -96,7 +103,9 @@ pub struct B2buaSut {
     /// Each home's name and address, the first first; none for a SUT of one
     /// unnamed home.
     homes: homes::BoundHomes,
-    _core: B2buaCore,
+    live: live_core::LiveCore,
+    /// What restarts the worker under a replay that does ([`pair`]).
+    _restarts: Option<pair::Restarts>,
 }
 
 /// Composable builder for a single-SUT [`B2buaSut`]. The decision engine is
@@ -232,28 +241,6 @@ impl B2buaSutBuilder {
         self
     }
 
-    /// Inject the worker-side [`OverloadSignal`](b2bua::overload::OverloadSignal)
-    /// the running core publishes on its `X-Overload` header. Defaults to the
-    /// core's own [`OverloadSignal::live`](b2bua::overload::OverloadSignal::live).
-    ///
-    /// A `start_paused` test builds one over the `simulated()` sampler, keeps the
-    /// returned control, then advances the clock so the spawned 100 ms sampler
-    /// task drives the injected ELU through the EWMA into the published header, a
-    /// path the live sampler (~0 ELU under a paused runtime) cannot reach.
-    pub fn overload(mut self, overload: b2bua::overload::OverloadSignal) -> Self {
-        self.overload = Some(overload);
-        self
-    }
-
-    /// Inject the memory admission gate (ADR-0037). Defaults to one over the
-    /// real process; a test builds one over `b2bua::capacity::simulated()` and
-    /// keeps the control to set the RSS the gate samples. Its ceilings come
-    /// from `config.capacity` (set them through [`tune`](Self::tune)).
-    pub fn capacity(mut self, gate: b2bua::capacity::CapacityGate) -> Self {
-        self.capacity = Some(gate);
-        self
-    }
-
     /// Install the ingress brake ([`b2bua::ingress_brake`]) on the bind of
     /// each of the SUT's homes, as the production runner does; its counters feed
     /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals. The
@@ -275,15 +262,6 @@ impl B2buaSutBuilder {
         self
     }
 
-    /// Set the transaction layer's deferred-backlog ceilings
-    /// ([`b2bua::admission::ceilings`]) to `normal` and `emergency` events: `0`
-    /// refuses every new INVITE that reaches the layer, as a stalled router
-    /// would. Default: the worker's own.
-    pub fn deferred_backlog_ceilings(mut self, normal: usize, emergency: usize) -> Self {
-        self.deferred_ceilings = Some(b2bua::admission::ceilings(normal, emergency));
-        self
-    }
-
     /// Inject the generic service-authorable async-HTTP capability
     /// ([`AdaptationHttpPort`](b2bua::AdaptationHttpPort)) a registered service's
     /// `RuleAction::ServiceHttpRequest` fires over. Defaults to `None` (a service
@@ -292,17 +270,6 @@ impl B2buaSutBuilder {
     /// shape [`limiter`](Self::limiter) uses for the `HttpCallLimiter`.
     pub fn adaptation_http(mut self, port: b2bua::AdaptationHttpPort) -> Self {
         self.adaptation_http = Some(port);
-        self
-    }
-
-    /// Exclude the upstream `refer_transfer` seed + machine from the composed
-    /// rule set (ADR-0016 opt-out seam). An in-dialog
-    /// REFER is then relayed transparently to the peer leg (`relay-refer`)
-    /// instead of being intercepted — the shape a downstream that owns REFER via
-    /// its own subscription-gated transfer machine uses. Default composition
-    /// keeps the seed (intercept wins).
-    pub fn without_core_refer_transfer(mut self) -> Self {
-        self.compose = self.compose.without_core_refer_transfer();
         self
     }
 
@@ -354,7 +321,7 @@ impl B2buaSutBuilder {
             relay,
             generations,
             rewrite_notes,
-            homes,
+            mut homes,
         } = self;
         #[cfg(feature = "media")]
         let anchor = anchor.map(|port| spawn_core::RelayGiven {
@@ -401,8 +368,25 @@ impl B2buaSutBuilder {
                 brake.as_ref().map(|(_, hook)| hook.clone()),
             )
             .await;
+        let replay = pair::Replay::asked(&[
+            (turn_probe.is_some(), "the test probes the turns"),
+            (inbound_pace.is_some(), "the test paces the inbound"),
+            (ingress_brake.is_some(), "the test brakes the ingress"),
+            (store_faults.is_some(), "the test faults the store"),
+            (cdr_behind.is_some(), "the test stands between the worker and its CDRs"),
+            (endpoint.transport() != sip_message::Transport::Udp, "its SIP runs over connections"),
+            (anchor.is_some(), "it drives a media relay"),
+            (!homes.is_single(), "the worker has several homes"),
+        ]);
+        let mut shared = None;
         let endpoint: Box<dyn UdpEndpoint> = match inbound_pace {
             Some(pace) => Box::new(PacedInbound::new(endpoint, pace)),
+            None if replay.is_some() => {
+                let pace = InboundPace::new();
+                let paced = PacedInbound::new(endpoint, pace.clone());
+                shared = Some((paced.clone(), pace));
+                Box::new(paced)
+            }
             None => endpoint,
         };
         let further = homes.bind(h, name, brake.as_ref().map(|(_, hook)| hook)).await;
@@ -444,8 +428,9 @@ impl B2buaSutBuilder {
             node: None,
             generations,
             rewrite_notes,
+            metrics: None,
         };
-        let core = spawn_core::spawn_core((endpoint, endpoints), params, anchor, |config| {
+        let tuned = |config: &mut B2buaConfig| {
             homes::configure(config, &homes);
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
@@ -459,22 +444,31 @@ impl B2buaSutBuilder {
             config.overload_panic_elu_threshold = 1.1;
             // The caller's tune runs LAST so it can override the defaults above.
             tune(config);
-        });
-        let metrics = core.metrics().clone();
+        };
+        let (core, restarts) = match (shared, replay) {
+            (Some(shared), Some(replay)) => {
+                pair::paired(replay, params, anchor, shared, tuned).await
+            }
+            _ => {
+                let core = spawn_core::spawn_core((endpoint, endpoints), params, anchor, tuned);
+                (live_core::LiveCore::new(core), None)
+            }
+        };
+        let metrics = core.now().metrics().clone();
         let brake = brake.map(|((config, counters, forced, slot), _)| {
             let hook = b2bua::ingress_brake::build_ingress_brake_hook(
                 config,
                 counters.clone(),
-                core.refusals().clone(),
-                core.parser(),
-                core.cluster_key(),
+                core.now().refusals().clone(),
+                core.now().parser(),
+                core.now().cluster_key(),
             );
             assert!(slot.set(hook).is_ok(), "the brake is installed once");
             (counters, forced)
         });
         h.add_failure_view(std::rc::Rc::new(failure_view::B2buaFailureView {
             name: name.to_string(),
-            calls: core.live_calls_probe(),
+            calls: core.calls_probe(),
             clock: clock.clone(),
             since: since.clone(),
         }));
@@ -489,7 +483,8 @@ impl B2buaSutBuilder {
             since,
             shell,
             homes,
-            _core: core,
+            live: core,
+            _restarts: restarts,
         }
     }
 }
@@ -553,8 +548,8 @@ impl B2buaSut {
 
     /// The transaction layer's own counters — what left under a bound,
     /// filled or fallback To-tag, the queue drops the call-level set omits.
-    pub fn txn_metrics(&self) -> &sip_txn::TransactionMetrics {
-        self._core.txn_metrics()
+    pub fn txn_metrics(&self) -> sip_txn::TransactionMetrics {
+        self.live.now().txn_metrics().clone()
     }
 
     pub fn metrics(&self) -> &B2buaMetrics {
@@ -564,22 +559,22 @@ impl B2buaSut {
     /// The worker, for an embedder's own reading of it, as its production
     /// node reads it (an exposition over the worker's relay counts), or a
     /// host's call on it (a stuck poll's discharge).
-    pub fn core(&self) -> &B2buaCore {
-        &self._core
+    pub fn core(&self) -> Arc<B2buaCore> {
+        self.live.now()
     }
 
     /// What the command queue of the media relay the worker was given
     /// counted (`B2buaCore::relay_counts`); `None` for a worker given none.
     #[cfg(feature = "media")]
     pub fn relay_counts(&self) -> Option<b2bua::anchor::RelayCounts> {
-        self._core.relay_counts()
+        self.live.now().relay_counts()
     }
 
     /// What the command queue of the media relay the worker was given holds
     /// now (`B2buaCore::relay_backlog`); `None` for a worker given none.
     #[cfg(feature = "media")]
     pub fn relay_backlog(&self) -> Option<b2bua::anchor::RelayBacklog> {
-        self._core.relay_backlog()
+        self.live.now().relay_backlog()
     }
 
     /// The clock the core stamps its records with.
@@ -605,7 +600,7 @@ impl B2buaSut {
     pub fn new_calls(&self) -> b2bua::new_calls::NewCallCounts {
         b2bua::new_calls::NewCallCounts::read(
             self.metrics.new_calls(),
-            self._core.txn_metrics(),
+            &self.txn_metrics(),
             self.ingress_brake(),
         )
     }
@@ -614,14 +609,15 @@ impl B2buaSut {
     /// ([`B2buaCore::drain`]): latch `Draining`, wait for the live calls,
     /// then flush the limiter release queue.
     pub async fn drain(&self, bounds: b2bua::drain::DrainBounds) -> b2bua::drain::DrainOutcome {
-        self._core.drain(bounds).await
+        self.live.now().drain(bounds).await
     }
 
     /// Kill the process: its tasks stop and its socket closes, as on a crash,
     /// and every call it held goes with its memory. A fresh [`B2buaSutBuilder::start`]
     /// on the same address stands for the restarted process.
     pub fn crash(&mut self) {
-        self._core.abort();
+        self._restarts = None;
+        self.live.now().abort();
     }
 
     /// The worker-side overload signal the running core publishes on its
@@ -632,19 +628,19 @@ impl B2buaSut {
     ///
     /// [`OverloadSignal::increment_non_emergency_admitted`]:
     ///     b2bua::overload::OverloadSignal::increment_non_emergency_admitted
-    pub fn overload(&self) -> &b2bua::overload::OverloadSignal {
-        self._core.overload()
+    pub fn overload(&self) -> b2bua::overload::OverloadSignal {
+        self.live.now().overload().clone()
     }
 
     /// The memory admission gate (ADR-0037) the running core decides with.
-    pub fn capacity(&self) -> &b2bua::capacity::CapacityGate {
-        self._core.capacity()
+    pub fn capacity(&self) -> b2bua::capacity::CapacityGate {
+        self.live.now().capacity().clone()
     }
 
     /// [`active_calls`](Self::active_calls) as an owned probe, for a reader
     /// that outlives a borrow of the SUT (a [`cdr_tap`](B2buaSutBuilder::cdr_tap)).
     pub fn active_calls_probe(&self) -> Arc<dyn Fn() -> usize + Send + Sync> {
-        self._core.active_calls_probe()
+        self.live.active_calls_probe()
     }
 
     /// Ground-truth live call-map size (`inner.calls.len()`). An orphan-reject
@@ -652,13 +648,13 @@ impl B2buaSut {
     /// lens for the orphan leak; use [`lock_count`](Self::lock_count) +
     /// `metrics().creations_total()/removals_total()` for that.
     pub fn active_calls(&self) -> usize {
-        self._core.active_calls()
+        self.live.now().active_calls()
     }
 
     /// Cancel `key` in the SUT's timer driver, the record untouched: a
     /// stand-in for a fire the per-call queue dropped.
     pub async fn cancel_driver_timer(&self, call_ref: &str, key: &call::TimerKey) {
-        self._core.cancel_driver_timer(&self.held_ref(call_ref), key).await;
+        self.live.now().cancel_driver_timer(&self.held_ref(call_ref), key).await;
     }
 
     /// Post `event` to the SUT's router as its timer driver or a callout
@@ -670,14 +666,14 @@ impl B2buaSut {
         {
             *call_ref = self.held_ref(call_ref);
         }
-        self._core.post_event(event);
+        self.live.now().post_event(event);
     }
 
     /// Live per-call serialization-lock count. Should return to 0 once traffic
     /// drains; a residue is the orphan-reject lock leak (one stranded lock per
     /// in-dialog request that 481'd without tearing its per-call state down).
     pub fn lock_count(&self) -> usize {
-        self._core.lock_count()
+        self.live.now().lock_count()
     }
 
     /// Every call created has been removed and every limiter release the
@@ -695,18 +691,19 @@ impl B2buaSut {
     /// unborn, whatever the limiter releases they owe.
     pub fn calls_reaped(&self) -> bool {
         self.metrics.removals_total() == self.metrics.creations_total()
-            && self._core.unborn_calls() == 0
+            && self.live.now().active_calls() == 0
+            && self.live.now().unborn_calls() == 0
     }
 
     /// Limiter releases the worker has queued and not yet had answered.
     pub fn limiter_releases_waiting(&self) -> usize {
-        self._core.limiter().waiting()
+        self.live.now().limiter().waiting()
     }
 
     /// The worker's handle on its call limiter, for a check that outlives a
     /// borrow of the SUT (its release queue's drain surface).
-    pub fn limiter_worker(&self) -> b2bua::limiter::LimiterWorker {
-        self._core.limiter().clone()
+    pub fn limiter_worker(&self) -> LiveLimiter {
+        self.live.limiter()
     }
 
     /// The holds the SUT was granted and released so far, its fail-opens, and
@@ -788,7 +785,7 @@ impl B2buaSut {
 
     /// The keys whose release waits in the worker's release queue, sorted.
     pub fn limiter_waiting_keys(&self) -> Vec<String> {
-        let mut keys = self._core.limiter().waiting_keys();
+        let mut keys = self.live.now().limiter().waiting_keys();
         keys.sort();
         keys
     }

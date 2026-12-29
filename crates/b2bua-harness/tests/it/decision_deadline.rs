@@ -139,6 +139,7 @@ async fn hung_decision_is_rejected_503_at_the_default_deadline() {
 /// call fills the map, the next NEW INVITE is refused.
 #[tokio::test(start_paused = true)]
 async fn initial_invite_at_the_per_call_cap_is_shed_503_not_dropped() {
+    b2bua_harness::one_worker("the queue it fills is the process's");
     let h = Harness::new("decision-deadline-cap");
     let alice = h.agent("alice", "127.0.0.1:5061").await;
     let bob = h.agent("bob", "127.0.0.1:5071").await;

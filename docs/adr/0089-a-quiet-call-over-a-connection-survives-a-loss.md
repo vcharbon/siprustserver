@@ -1,10 +1,11 @@
 # A quiet call over a connection survives a loss
 
-**Status:** accepted. Extends ADR-0055 (what a loss may change) and ADR-0085 (SIP over connections).
-The quiet sweep holds calls over UDP to it. The front proxy carries no connection yet; a leg over
-TCP or TLS reaches a B2BUA directly, with no HA.
+**Status:** accepted. Extends ADR-0055 (what a loss may change), ADR-0085 (SIP over connections) and
+ADR-0090 (the front proxy holds the connections). It holds for the loss of one
+worker, and for a reset of its link.
 
-**Owner:** `crates/failover-harness/src/sweep/{quiet,at}.rs`, `sweep/uncut/lateness.rs`.
+**Owner:** `crates/failover-harness/src/sweep/{quiet,at}.rs`, `sweep/uncut/lateness.rs`;
+`crates/sip-net/src/link/{outbox,line,proxy}.rs`, `crates/sip-proxy/src/core/connections.rs`.
 
 ## Context
 
@@ -51,12 +52,20 @@ Over UDP, the bounds a quiet call is held to are these.
 | Primary restarted | Not late | The same, plus the restart when the service is asked again |
 | Primary killed, the proxy not told | Its first repeat past the probe's verdict (3.6 s): 7.5 s at most | The same, plus the verdict |
 
+Over connections nobody repeats, so a message waits where it is until somebody has it (§5).
+
+| The loss | A party's next message | What the primary owed by itself |
+|---|---|---|
+| Link reset, both alive | The pause before the link is opened again: 0.1 s | The same |
+| Primary killed, or restarted at its address | The time to open a link and that pause: 0.6 s | The verdict, 3.6 s, plus the outside service's answer time when it is asked again |
+| Primary's machine gone, silent | The replication's silence and its connect, 2 s each, and that pause: 4.1 s | The verdict, that connect and the service's time: 5.6 s and more |
+
 A message may come early by one replication round trip per turn: a survivor with no backup waits for none.
 The B2BUA's own keepalive OPTIONS has no bound: it may shift, or wait for the
 call's next message (R1, exception 6), and the sweep does not judge when it comes.
 
 A new call whose backend had not answered, taken over past its start bound, is refused 503 (ADR-0070
-§4; R1, exception 11). The quiet sweep's ratchet lists those cells.
+§4; R1, exception 11). The quiet sweep's ratchet lists those cells, over UDP and over connections.
 
 ### 4. The quiet sweep is the rule's judge
 
@@ -68,6 +77,39 @@ primary's last frame as life, and one sent about when the probe reads it dead.
 A cell measures its silence from its own recorded messages; its plan is never believed. A cell that was not
 quiet counts for nothing, and a shape with no silence fails its test. The count of quiet Guaranteed
 cells is held exactly by `quiet-sweep.ratchet`, apart from the turn-point sweep's.
+
+A worker's planned exit loses no message, so every stream call is held to its uncut run, quiet or
+not, and is also cut so that the exit comes at each millisecond of each exchange. The backup may repeat the
+last ACK of a call and its last other request, the INVITE of a call being cancelled included,
+and shift a keepalive. This is a
+limitation, not the rule: the judge admits no more, and stops admitting it once the backup sends neither.
+
+A stream call that was not quiet is still held to R3 and R4, and to the protocol: a worker that
+outlives the loss answers each request it took. The one gap it
+may leave in a dialog's CSeqs is that of a request the capture shows lost on a link.
+
+### 5. What a lost link had taken is written again, or goes to the call's other owner
+
+- **The proxy keeps what it wrote** until the worker's kernel acknowledged it. A worker's end keeps
+  nothing written: the proxy forwards without a state, so a second copy would reach a party.
+- **A link that breaks is opened again at once**, both machines answering, and what was not
+  acknowledged is written again first. The worker's transactions absorb a copy.
+- **A worker that does not come back within `resumed_within`, refuses or stays silent is lost.** Each
+  message the proxy kept or is given for it goes, the same bytes, to the other worker the call's signed
+  cookie names. With no such worker, or no link to it, it is refused to its sender (ADR-0090 §4). An
+  initial INVITE goes to nobody else: the callee could ring twice.
+- **A live worker that stops reading is lost too**, once its queue and the kernel's buffers are full for
+  as long as a silent machine is given. It is past serving, and its calls are refused while it lives.
+- **The backup asks before it serves.** A message that comes on a link for another worker's call is
+  held while that worker's death is asked of the replication, however lately it was heard. Alive, the
+  worker keeps the call and the request is refused.
+- **A worker that exits asks each proxy for no more**, by an OPTIONS on the link (RFC 3261 §11). The proxy
+  answers 200, writes what it was given before and closes its half. The worker reads to that end,
+  serves it all, and only then checks again that its backups hold its calls. What the proxy is given
+  meanwhile waits for up to `left_within`, and goes to the other worker once this one is gone.
+- **A refusal taken over leaves at the takeover.** No copy of the INVITE comes to draw it.
+
+Workers exchange the call's context alone: no message goes from one to the other.
 
 ## Considered
 

@@ -70,7 +70,7 @@ impl ActionExecutor<'_> {
         // (UAC side). Without this a PRACK/UPDATE on the early dialog rides the
         // preloaded bootstrap Route only and under-reproduces the route set (the
         // §12.2.1.1 audit catches it behind a front proxy).
-        let route_set = self.dialog_route_set(uac_route_set(resp), &call.call_ref, source_leg_id);
+        let route_set = self.dialog_route_set(uac_route_set(resp), call, source_leg_id);
         // An early dialog opened behind this stack's CANCEL of the INVITE is
         // ending from the start (RFC 3261 §9.1).
         let state = if leg.cancel_sent() {
@@ -87,27 +87,15 @@ impl ActionExecutor<'_> {
         });
     }
 
-    /// Show a callee early dialog no provisional showed the caller under a
-    /// fresh a-facing To-tag ([`b2bua_sdk::model::RuleAction::MapUnshownDialog`]):
-    /// its 2xx then opens a caller dialog of its own (RFC 3261 §12.1.2) — the
-    /// relay reads the tag off the fronting dialog, `confirm` adopts it.
-    /// A dialog already fronted keeps the tag it was shown under; a tagless one
-    /// names no dialog (§12.1.2 requires the tag) and is left to the primary.
-    pub(super) fn map_unshown_dialog(&mut self, call: &mut Call, b_leg_id: &str, b_tag: &str) {
-        if b_tag.is_empty() || fronting_dialog(call, b_leg_id, b_tag).is_some() {
-            return;
-        }
-        let a_tag = crate::caller_tags::fronting(call, b_leg_id, b_tag);
-        self.map_a_face(call, &a_tag, b_leg_id, b_tag);
-    }
-
     /// The a-facing tag of the callee dialog `(b_leg_id, b_tag)`: the one of
     /// the caller-facing dialog fronting it, else one minted and fronting it
     /// now. While the caller's INVITE is in setup a transparent relay mirrors
     /// the callee's early dialogs (every one past the first gets its own tag,
     /// RFC 3262 §3/§4); a masking policy, a confirmed a-leg, or an `answering`
     /// response (a 2xx toward her) mints only for a second dialog of the same
-    /// leg and gives a fresh leg the primary.
+    /// leg and gives a fresh leg the primary, unless the primary carries
+    /// another author's session ([`primary_is_anothers`]) or, for an answer, a
+    /// masking policy's bare 180 rang there ([`rang_masked`]).
     pub(super) fn a_face_tag(
         &mut self,
         call: &mut Call,
@@ -130,19 +118,21 @@ impl ActionExecutor<'_> {
                 fronts.any(|f| f.leg_id == b_leg_id)
             }
         };
-        let a_face = if already_published || primary_shows_media(call, &primary) {
-            crate::caller_tags::fronting(call, b_leg_id, b_tag)
-        } else {
-            primary
-        };
+        let own = already_published
+            || primary_is_anothers(call, &primary, b_leg_id)
+            || (answering && rang_masked(call));
+        let a_face =
+            if own { crate::caller_tags::fronting(call, b_leg_id, b_tag) } else { primary };
         self.map_a_face(call, &a_face, b_leg_id, b_tag);
         a_face
     }
 
     /// The tag a 2xx of `b_leg_id`, a leg the record lacks, was relayed to the
     /// caller under, as [`Self::a_face_tag`] chose it for an answer from a
-    /// leg nothing fronts yet: the fronting tag beside a media leg's early
-    /// media, else the primary. Its early dialog is opened under it.
+    /// leg nothing fronts yet: the fronting tag where the primary carries
+    /// another author's session ([`primary_is_anothers`]) or a masking policy's
+    /// bare 180 rang there ([`rang_masked`]), else the primary. Its early
+    /// dialog is opened under it.
     pub(super) fn unknown_leg_face_tag(
         &mut self,
         call: &mut Call,
@@ -150,7 +140,7 @@ impl ActionExecutor<'_> {
         b_tag: &str,
     ) -> String {
         let primary = self.ensure_a_dialog(call);
-        if !primary_shows_media(call, &primary) {
+        if !primary_is_anothers(call, &primary, b_leg_id) && !rang_masked(call) {
             return primary;
         }
         let a_face = crate::caller_tags::fronting(call, b_leg_id, b_tag);
@@ -158,18 +148,46 @@ impl ActionExecutor<'_> {
         a_face
     }
 
+    /// The tag a masking policy shows the callee dialog `(b_leg_id, b_tag)`
+    /// under: the one its earlier bare 180 pinned (`pinned`), else the
+    /// primary, else, where the primary carries another author's session
+    /// ([`primary_is_anothers`]), one of its own.
+    pub(super) fn masked_face_tag(
+        &mut self,
+        call: &mut Call,
+        pinned: Option<String>,
+        b_leg_id: &str,
+        b_tag: &str,
+    ) -> String {
+        if let Some(pinned) = pinned {
+            if caller_dialog(call, &pinned).is_some() {
+                return pinned;
+            }
+            return self.ensure_a_dialog_with(call, Some(pinned));
+        }
+        let primary = self.ensure_a_dialog(call);
+        if primary_is_anothers(call, &primary, b_leg_id) {
+            crate::caller_tags::fronting(call, b_leg_id, b_tag)
+        } else {
+            primary
+        }
+    }
+
     /// The caller-facing tag an early-media provisional whose body `author`
     /// wrote is shown under. `stated` → the service states the caller's early
     /// identity: it seeds the a-dialog, re-stamps one a b-leg confirm minted
     /// before any caller-facing response carried it, and beside a tag the
     /// caller was already shown opens an early dialog of its own (RFC 3261
-    /// §12.1.2). Absent → [`Self::media_face_tag`]. Either way a media leg's
-    /// early media holds its dialog alone (RFC 3264 §8).
+    /// §12.1.2), as does `sdp`, the description it brings, beside a callee's
+    /// other one she was sent under that tag ([`stated_face`]). Absent →
+    /// [`Self::media_face_tag`]. Either way a media leg's early media holds its
+    /// dialog alone (RFC 3264 §8).
     pub(super) fn early_media_tag(
         &mut self,
         call: &mut Call,
         stated: Option<&str>,
         author: relay::Author<'_>,
+        sdp: Option<&[u8]>,
     ) -> String {
         let media = match author {
             relay::Author::Leg(leg) if leg != call.a_leg.leg_id => Some(leg),
@@ -181,6 +199,7 @@ impl ActionExecutor<'_> {
                 None => self.ensure_a_dialog(call),
             };
         };
+        let t = &stated_face(call, t, author, sdp);
         let primary = self.ensure_a_dialog_with(call, Some(t.to_string()));
         let held = caller_dialog(call, t).is_some();
         if !held && call::helpers::a_tag_shown(call, &primary) {
@@ -267,7 +286,7 @@ impl ActionExecutor<'_> {
         // Record-Route entries in forward order, one entry per recorded route (a
         // comma-combined header — the proxy's double-record-route halves — is
         // two), same as the b-leg path above.
-        let route_set = self.dialog_route_set(uas_route_set(&a_invite), &call.call_ref, &a_leg_id);
+        let route_set = self.dialog_route_set(uas_route_set(&a_invite), call, &a_leg_id);
         let invite_cseq = i64::from(a_invite.cseq().seq());
         let mut dialog = caller_facing_dialog(&tag, &call.a_leg_invite.from_tag, invite_cseq);
         dialog.remote_target = remote_target;
@@ -311,13 +330,15 @@ impl ActionExecutor<'_> {
     pub(super) fn dialog_route_set(
         &mut self,
         read: Result<Vec<String>, SipParseError>,
-        call_ref: &str,
+        call: &Call,
         leg_id: &str,
     ) -> Vec<String> {
         match read {
             Ok(set) => set,
             Err(err) => {
-                let fallback = relay::outbound_proxy_route_set(self.config);
+                let call_ref = &call.call_ref;
+                let over = self.config.home_carrier(relay::leg_home(call, leg_id));
+                let fallback = relay::outbound_proxy_route_set(self.config, over);
                 let route = fallback.first().map(String::as_str).unwrap_or("<none configured>");
                 tracing::warn!(
                     %call_ref,
@@ -333,10 +354,45 @@ impl ActionExecutor<'_> {
     }
 }
 
-/// Whether the caller's dialog `primary` carries a media leg's early media:
-/// a callee's dialog is then another session, under another tag (RFC 3264 §8).
-fn primary_shows_media(call: &Call, primary: &str) -> bool {
-    caller_dialog(call, primary).is_some_and(|d| d.shows_media.is_some())
+/// Whether the caller's dialog `primary` carries a session `b_leg_id`'s peer
+/// is not the author of: a media leg's early media, or a description a
+/// provisional already brought her there. She ignores a second description in
+/// that dialog (RFC 3261 §13.2.1), so `b_leg_id`'s session goes in a dialog of
+/// its own (§12.1.2, RFC 3264 §8).
+fn primary_is_anothers(call: &Call, primary: &str, b_leg_id: &str) -> bool {
+    caller_dialog(call, primary).is_some_and(|d| {
+        d.shows_media.is_some() || relay::described_by_another(call, &d.id(), b_leg_id)
+    })
+}
+
+/// Whether a masking policy's bare 180 rang the caller: it fronts the callee
+/// dialogs it was sent for alone, and the answer of any other opens a dialog
+/// of its own (RFC 3261 §12.1.2).
+fn rang_masked(call: &Call) -> bool {
+    call::helpers::relay_first_18x_strategy(call).is_some()
+        && call::helpers::relay_first_18x_first_relayed(call)
+}
+
+/// The tag a description `sdp` of the leg `author` names goes to the caller
+/// under, where the service states `stated`: that one, unless a callee's
+/// provisional brought her another description under it, which she keeps (RFC
+/// 3261 §13.2.1); then the leg's own ([`crate::caller_tags::of_leg`]). A dialog
+/// showing a media leg is the service's to state again.
+pub(super) fn stated_face(
+    call: &Call,
+    stated: &str,
+    author: relay::Author<'_>,
+    sdp: Option<&[u8]>,
+) -> String {
+    let held = caller_dialog(call, stated).filter(|d| d.shows_media.is_none()).map(Dialog::id);
+    match (author, held, sdp) {
+        (relay::Author::Leg(leg), Some(held), Some(sdp))
+            if relay::holds_anothers_other(call, &held, leg, sdp) =>
+        {
+            crate::caller_tags::of_leg(call, leg)
+        }
+        _ => stated.to_string(),
+    }
 }
 
 /// Record that the caller-facing dialog `tag` shows the early media of the

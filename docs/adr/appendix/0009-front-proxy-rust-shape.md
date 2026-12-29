@@ -129,7 +129,8 @@ abnormal load) every request of an admitted transaction still routes, and none m
 gate:
 
 - A worker's CANCEL and non-2xx ACK repeat their INVITE's Route and Request-URI
-  (§9.1, §17.1.1.3) and go where it went: the loose Route past the proxy's own, else the
+  (§9.1, §17.1.1.3), but for the proxy's own rows on an ACK built from the refusal alone
+  (ADR-0055 §12), and go where it went: the loose Route past the proxy's own, else the
   Request-URI.
 - A request carrying the dialog's cookie goes where the cookie places it, the CANCEL of
   a re-INVITE included.

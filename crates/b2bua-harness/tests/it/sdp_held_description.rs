@@ -16,7 +16,7 @@
 //! ```
 //!
 //! A test whose party breaks a rule on purpose waives that rule on that party
-//! alone; one waiver on the B2BUA pins an open defect.
+//! alone.
 
 use std::sync::Arc;
 
@@ -262,28 +262,16 @@ async fn a_final_after_an_early_offer_the_caller_answered_repeats_that_offer() {
 }
 
 /// bob1 answers alice's offer in a reliable 183 she PRACKs, then refuses the
-/// call 503, and the call reroutes to bob2, whose 2xx reaches alice under the
-/// early dialog's tag. bob2 never described the session alice holds: his 2xx
-/// is laid on her INVITE's offer, restated as the next version of that
-/// session. RFC 3261 §13.2.1 has alice ignore it, so she never learns bob2's
-/// session. That is an open defect of the B2BUA, charged by
-/// `second-answer-repeats-the-first` and waived on it here: telling her needs
-/// an UPDATE before the 2xx, a re-INVITE after the ACK, or a new tag.
+/// call 503, and the call reroutes to bob2. bob2 never described the session
+/// alice holds, and she ignores a second answer in its dialog (RFC 3261
+/// §13.2.1): his 2xx opens a dialog of its own, its description the answer
+/// to her INVITE's offer there, as he wrote it.
 #[tokio::test(start_paused = true)]
-async fn a_final_after_a_reroute_behind_a_reliable_answer_is_laid_on_the_invites_offer() {
+async fn a_final_after_a_reroute_behind_a_reliable_answer_answers_in_a_dialog_of_its_own() {
     const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
     const BOB1: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
     const BOB2: &str = "v=0\r\no=carol 9 1 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
-    const BOB2_AS_NEXT_VERSION: &str = "v=0\r\no=bob 7 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
     let h = Harness::new("sdp-held-final-after-a-reroute-behind-a-reliable-answer");
-    h.waive(
-        WaiverScope::rule(
-            "second-answer-repeats-the-first",
-            "open defect: after a reroute behind a reliable answer, the B2BUA never \
-             re-describes the new destination's session to the caller",
-        )
-        .on_party("b2bua"),
-    );
     let alice = h.agent("alice", "127.0.0.1:7716").await;
     let bob1 = h.agent("bob1", "127.0.0.1:7717").await;
     let bob2 = h.agent("bob2", "127.0.0.1:7718").await;
@@ -319,13 +307,10 @@ async fn a_final_after_a_reroute_behind_a_reliable_answer_is_laid_on_the_invites
     let mut uas2 = bob2.receive("INVITE").await;
     uas2.respond(200, "OK").with_sdp(BOB2).await;
     let ok = call.expect(200).await;
-    assert_eq!(ok.to().tag(), early.to().tag(), "the 2xx confirms the early dialog");
-    assert_eq!(
-        String::from_utf8_lossy(ok.body()),
-        BOB2_AS_NEXT_VERSION,
-        "bob2's answer laid on alice's offer, as the next version of the session she holds",
-    );
+    assert_ne!(ok.to().tag(), early.to().tag(), "the 2xx opens a dialog of its own");
+    assert_eq!(String::from_utf8_lossy(ok.body()), BOB2, "bob2's answer as written");
     let mut dialog = call.ack().await;
+    dialog.set_local_cseq(call.invite_cseq());
     bob2.receive("ACK").await;
     let mut bye = dialog.bye().await;
     bob2.receive("BYE").await.respond(200, "OK").await;

@@ -33,8 +33,9 @@
 //! - `endpoint` — the per-call [`SignalingNetwork`] view ([`MuxNetwork`]) and
 //!   each leg's endpoint. Every per-call endpoint deregisters its keys on
 //!   `Drop`; a reaper sweeps pending-UAS entries whose leg never arrived.
-//! - `loss` — per-call loss injection: the network layer's
-//!   [`sip_net_testkit::RandomLoss`] + the deterministic, test-owned [`TargetedDrop`].
+//! - `loss` — per-call loss injection: the random faults a call's seed draws,
+//!   one message lost by name ([`sip_net_testkit::NamedLoss`]) and the
+//!   deterministic, test-owned [`TargetedDrop`].
 //! - `retransmit` — opt-in per-call SIP transaction engine (Timer A/E/G)
 //!   recovering modeled loss.
 //! - `rtt` — per-endpoint SIP round-trip timing (request → 100 / 18x /

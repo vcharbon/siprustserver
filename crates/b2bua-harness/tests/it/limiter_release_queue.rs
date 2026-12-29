@@ -293,6 +293,7 @@ async fn the_limiter_back_drains_the_queue_in_one_batched_request() {
 /// limiter's lease already freed the call.
 #[tokio::test(start_paused = true)]
 async fn a_release_queued_past_the_lease_is_given_up() {
+    b2bua_harness::one_worker("the release queue is the process's");
     let s = Scene::new("release-queue-lease-expired", |_| {}).await;
     let mut dialog = s.establish().await;
     s.rig.expect_holds([1, 1, 1], "the call holds its three limiters").await;

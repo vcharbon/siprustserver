@@ -97,6 +97,16 @@ fn forwarder(
     (fwd, ep, metrics)
 }
 
+/// What `fwd` tells unsent from now on.
+fn unsent(fwd: &NamedForwarder) -> Arc<Mutex<Vec<String>>> {
+    let told = Arc::<Mutex<Vec<String>>>::default();
+    let tell = told.clone();
+    fwd.tell_unsent(move |bytes| {
+        tell.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
+    });
+    told
+}
+
 /// Lets the spawned resolve tasks run, the paused clock auto-advancing past
 /// any delay.
 async fn settle() {
@@ -128,10 +138,12 @@ async fn failed_lookup_is_negatively_cached_then_retried_after_ttl() {
     let resolver = Arc::new(FakeResolver::failing());
     let (fwd, ep, metrics) = forwarder(resolver.clone(), ResolverConfig::default());
     let target = ProxyAddr::new("gone.example", 5060);
+    let told = unsent(&fwd);
 
     fwd.send(b"pkt1", &target, None).await;
     settle().await;
     fwd.send(b"pkt2", &target, None).await;
+    assert_eq!(*told.lock().unwrap(), ["pkt1", "pkt2"]);
     assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
     assert_eq!(metrics.named_send_count("dropped_negative"), 1);
 
@@ -299,6 +311,7 @@ async fn a_lookup_past_its_bound_drops_the_packet_and_never_sends_it_late() {
     let resolver = Arc::new(FakeResolver::slow(dst(), Duration::from_secs(30)));
     let (fwd, ep, metrics) = forwarder(resolver.clone(), ResolverConfig::default());
     let target = ProxyAddr::new("stuck.example", 5060);
+    let told = unsent(&fwd);
 
     fwd.send(b"pkt1", &target, None).await;
     tokio::task::yield_now().await;
@@ -313,6 +326,7 @@ async fn a_lookup_past_its_bound_drops_the_packet_and_never_sends_it_late() {
     fwd.send(b"pkt3", &target, None).await;
     assert_eq!(metrics.named_send_count("dropped_in_flight"), 1);
     assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(*told.lock().unwrap(), ["pkt1", "pkt1-copy", "pkt2", "pkt3"]);
 
     tokio::time::advance(Duration::from_millis(23_000)).await;
     settle().await;

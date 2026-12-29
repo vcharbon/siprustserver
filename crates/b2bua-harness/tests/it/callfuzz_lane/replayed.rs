@@ -11,6 +11,7 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 
 use super::faults::Faults;
+use super::shape::Family;
 use super::{fuzz_one, lane_config, runtime_of};
 
 /// A call whose callee rings reliably on two forks.
@@ -22,7 +23,7 @@ const LOSSY: Faults = Faults { drop: 10, late: 10 };
 /// The datagrams of the call [`FORKED`] on [`LOSSY`] in a run of `run_seed`,
 /// every net passed.
 fn wire(run_seed: u64) -> Vec<Datagram> {
-    let judged = fuzz_one(lane_config(run_seed), LOSSY, 0, FORKED);
+    let judged = fuzz_one(Family::Cell, lane_config(run_seed), LOSSY, 0, FORKED);
     assert!(judged.findings.is_empty(), "{:?}", judged.findings);
     judged.call.datagrams
 }

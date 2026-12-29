@@ -11,10 +11,8 @@
 //!   backup holds it, the copy the departure hands the survivor re-sends the
 //!   INVITE it holds no provisional for, and the callee's transaction repeats
 //!   that 18x (RFC 3261 §17.2.1), which arms the ring on the survivor
-//!   (`a_first_18x_lost_with_the_primary_…`); when that repeat is lost too,
-//!   the copy runs the ring from the callee's INVITE while the leg reads as
-//!   not having rung, and an 18x it later takes runs the ring from that 18x
-//!   (`a_later_18x_on_the_survivor_…`).
+//!   (`a_first_18x_lost_with_the_primary_…`), or on Timer A's next copy when
+//!   the first is lost too (`a_lost_first_18x_whose_first_repeat_…`).
 //!
 //! Beyond the failover sweep: a ring deadline armed, moved and fired across takeovers, to its exact
 //! instant.
@@ -278,13 +276,13 @@ async fn a_first_18x_reaching_the_survivor_arms_the_ring_there() {
 /// the turn that took a 180 died unreplicated. The caller saw no 180, so the
 /// caller-facing dialog the lost turn would have opened is not in play here.
 /// `resend_lost` cuts bob off the signalling plane across the takeover, so the
-/// INVITE the copy re-sends never reaches him. Returns the call ref, the
-/// INVITE's send instant, alice's INVITE and bob's server transaction.
+/// first INVITE the copy re-sends never reaches him. Returns the call ref,
+/// alice's INVITE and bob's server transaction.
 async fn ring_lost_with_the_primary(
     c: &mut Cluster,
     primary_is_b1: &mut bool,
     resend_lost: bool,
-) -> (String, i64, scenario_harness::ClientInvite, scenario_harness::ServerTxn) {
+) -> (String, scenario_harness::ClientInvite, scenario_harness::ServerTxn) {
     let call = c.alice.invite(&c.bob).with_sdp(OFFER).through(c.proxy.addr()).send().await;
     let mut uas = c.bob.receive("INVITE").await;
     let (pri_ord, _) = worker_ordinals(uas.request());
@@ -302,7 +300,6 @@ async fn ring_lost_with_the_primary(
     )
     .expect("the replica decodes")
     .call;
-    let sent_at = replica.b_legs[0].outbound_invite().expect("dialled").sent_at_ms;
     assert_eq!(ring_deadline(&replica), None, "no ring deadline before the 180");
 
     // ── the primary dies; bob's 180 is forwarded to it and lost ─────────────
@@ -318,7 +315,7 @@ async fn ring_lost_with_the_primary(
     if resend_lost {
         c.fh.restore_signalling("bob", c.bob.addr());
     }
-    (call_ref, sent_at, call, uas)
+    (call_ref, call, uas)
 }
 
 /// Bob's 180 dies with the primary, whose departure hands the call to the
@@ -332,7 +329,7 @@ async fn ring_lost_with_the_primary(
 async fn a_first_18x_lost_with_the_primary_is_repeated_to_the_re_sent_invite() {
     let mut c = spawn_cluster("ring-deadline-lost-18x-repeated", LOST_RING_MS).await;
     let mut primary_is_b1 = true;
-    let (call_ref, _sent_at, mut call, mut uas) =
+    let (call_ref, mut call, mut uas) =
         ring_lost_with_the_primary(&mut c, &mut primary_is_b1, false).await;
     let Cluster { mut fh, alice, bob, proxy, mut w_b1, mut w_b2 } = c;
     let (primary, survivor) =
@@ -370,31 +367,30 @@ async fn a_first_18x_lost_with_the_primary_is_repeated_to_the_re_sent_invite() {
     fh.tear_down().await;
 }
 
-/// Same lost 180, and the INVITE the copy re-sends is lost too: the survivor
-/// presumes bob ringing since his INVITE, the leg reading as not having rung;
-/// bob's 183 then reaches it, and taking that 183 it runs his ring from it.
+/// Same lost 180, and the first INVITE the copy re-sends is lost too: the
+/// survivor runs no ring while it has heard none, and Timer A's next copy
+/// (RFC 3261 §17.1.1.2) draws bob's 180, which it runs his ring from.
 #[tokio::test(start_paused = true)]
-async fn a_later_18x_on_the_survivor_replaces_the_presumed_ring() {
-    let mut c = spawn_cluster("ring-deadline-lost-18x-takeover", LOST_RING_MS).await;
+async fn a_lost_first_18x_whose_first_repeat_is_lost_too_is_drawn_by_timer_a() {
+    let mut c = spawn_cluster("ring-deadline-lost-18x-timer-a", LOST_RING_MS).await;
     let mut primary_is_b1 = true;
-    let (call_ref, sent_at, mut call, mut uas) =
+    let (call_ref, mut call, mut uas) =
         ring_lost_with_the_primary(&mut c, &mut primary_is_b1, true).await;
     let Cluster { mut fh, alice, bob, proxy, mut w_b1, mut w_b2 } = c;
     let (primary, survivor) =
         if primary_is_b1 { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
     let taken = survivor.live_call(&call_ref).expect("the departure handed the call over");
     assert_eq!(taken.b_legs[0].ring, Ring::Silent, "no 18x of bob's is on record");
-    let presumed = sent_at + LOST_RING_MS;
-    assert_eq!(ring_deadline(&taken), Some(presumed), "the ring runs from the INVITE");
+    assert_eq!(ring_deadline(&taken), None, "no ring runs before an 18x");
 
-    fh.advance(Duration::from_millis(2_000)).await;
+    fh.advance(Duration::from_millis(1_000)).await;
     let rang = fh.now_ms();
-    uas.respond(183, "Session Progress").await;
-    call.expect(183).await;
+    assert!(bob.try_receive_tolerating("INVITE", &[]).await.is_none(), "the copy is absorbed");
+    call.expect(180).await;
     let taken = survivor.live_call(&call_ref).expect("the survivor serves the call");
-    assert_eq!(taken.b_legs[0].ring, Ring::Rang, "the 183 is on record");
+    assert_eq!(taken.b_legs[0].ring, Ring::Rang, "the repeated 180 is on record");
     let fire_at = rang + HOPS_IN_MS + LOST_RING_MS;
-    assert_eq!(ring_deadline(&taken), Some(fire_at), "the ring runs from the 183");
+    assert_eq!(ring_deadline(&taken), Some(fire_at), "the ring runs from the repeated 180");
 
     quiet_until(&fh, &bob, fire_at).await;
     let mut cancel = bob.receive_absorbing("CANCEL", &["INVITE"]).await;

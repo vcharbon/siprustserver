@@ -9,11 +9,17 @@
 use b2bua_harness::{invite_final_statuses, settle_until};
 use call::CdrEventType;
 use scenario_harness::callflow::OFFER_SDP;
+use scenario_harness::SIMULATED_TRANSIT_DELAY_MS;
 use std::time::Duration;
+use tokio::time::Instant;
 
 use crate::common::unrun::one_permit_one_deep_with;
 
 const LIFETIME_CAP: u64 = 10;
+/// A message to the B2BUA and its answer back.
+const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
+/// The longest the transaction layer holds the answers to a CANCEL for its turn.
+const HELD_BOUND: Duration = Duration::from_millis(200);
 
 /// bob rings; carol's call parks on its decision and holds the only handler
 /// permit; bob's provisionals carry alice's call past its lifetime cap while
@@ -21,6 +27,7 @@ const LIFETIME_CAP: u64 = 10;
 /// the permit, the call ends: bob is CANCELed, alice sees nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_caller_cancel_on_a_capped_ringing_call_ends_it_as_a_cancelled_setup() {
+    b2bua_harness::one_worker("a call's messages are counted by the process");
     let s = one_permit_one_deep_with("b2bua-cancel-on-a-capped-call", |c| {
         c.max_messages_per_call_lifetime = LIFETIME_CAP;
         c.reaper_sweep_interval_sec = 3600;
@@ -43,9 +50,11 @@ async fn a_caller_cancel_on_a_capped_ringing_call_ends_it_as_a_cancelled_setup()
     assert_eq!(metrics.message_cap_lifetime_crossed_total(), 1, "the cap is crossed");
     assert_eq!(s.b2bua.active_calls(), 2, "the capped call has not ended yet");
 
+    let cancelled = Instant::now();
     let mut cancel = call.cancel().await;
     cancel.expect(200).await;
     let terminated = call.expect(487).await;
+    assert_eq!(cancelled.elapsed(), ROUND_TRIP + HELD_BOUND, "answered at the bound");
     let call_id = terminated.call_id().as_str().to_string();
     s.h.advance(Duration::from_millis(300)).await;
 

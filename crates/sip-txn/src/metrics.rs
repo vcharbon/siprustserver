@@ -134,10 +134,10 @@ pub(crate) struct MetricsInner {
     /// (a response, an ACK, a request no response can echo, a limit): a
     /// malformed-traffic flood or a parser regression.
     pub parse_errors: AtomicU64,
-    /// Refused requests answered with a stateless 400 or 415.
+    /// Refused requests answered with a stateless 400, 415 or 505.
     pub parse_refusals_answered: AtomicU64,
-    /// Refused requests a 400 or 415 could answer, dropped because the cap on
-    /// those answers was spent.
+    /// Refused requests a 400, 415 or 505 could answer, dropped because the
+    /// cap on those answers was spent.
     pub parse_refusals_capped: AtomicU64,
     /// Inbound datagrams the parser panicked on and the layer dropped: each
     /// one is a parser defect.
@@ -275,6 +275,15 @@ impl TransactionMetrics {
         refusals: Option<InviteRefusals>,
     ) -> Self {
         Self { inner, events_tx, ages, inbound, refusals }
+    }
+
+    pub(crate) fn ages(&self) -> &EventAges {
+        &self.ages
+    }
+
+    /// The endpoints of the homes, while the owner holds them.
+    pub(crate) fn endpoints(&self) -> impl Iterator<Item = Arc<dyn UdpEndpoint>> + '_ {
+        self.inbound.iter().filter_map(Weak::upgrade)
     }
 
     /// Current number of active transactions (gauge).

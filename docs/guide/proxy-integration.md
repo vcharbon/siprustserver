@@ -227,13 +227,75 @@ internal VIP and `B2BUA_CONTACT_ADDRESS` set to the external VIP.
 
 [TUNING.md](../TUNING.md) has all the proxy settings, with their relations.
 
+## Peers on TCP and TLS
+
+The proxy can hold TCP and TLS connections, beside UDP (ADR-0090). The `sip-proxy-runner` binary
+does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cfg, faces)`, on
+`runtime::block_on`. The UDP faces still come from the variables above.
+
+`faces` is an `OutsideFaces`:
+
+- `OutsideFaces::linked(Links::from(ip))` sets how the proxy connects to its workers. The proxy keeps
+  one TCP connection to each worker, at the SIP address of the worker. `ip` is the address these
+  connections leave from: use the address of the node, never a VIP. With `0.0.0.0` the kernel
+  selects it.
+- `with(OutsideFace::over_tcp(address))` and `with(OutsideFace::over_tls(address, tls))` add an address.
+  `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or peers.
+  `advertised_as` sets the name of the certificate. `with_limits` and `queueing` set the bounds.
+- `limited_by` holds each peer to a number of messages, on all the addresses together. A peer over TLS
+  is its name, a peer over TCP its IP address. The default is 100 new calls and 1,000 messages a
+  second for each peer, and twice as many at once: raise it for a peer that sends more. `unlimited`
+  removes it.
+  A new call past the limit gets a 503, a request in a dialog a 500 with a `Retry-After`.
+- `counted_in` sets which peers the metrics show apart.
+
+Give each worker one home for each of these addresses (`outside_homes`, see
+[services.md](services.md)). The addresses must be the same on the two sides.
+
+The proxy refuses to start when an address is set twice, is a wildcard or has port 0, when a bound is
+0, when the link cannot carry the longest message of a peer, when the connections may need more files
+than the process may open, when the links cannot leave from their address, or when `PROXY_WORKERS`
+lists a worker by a name. If one address does not
+bind, the proxy does not start.
+
+The links are not encrypted, and a worker believes them. Keep them on the internal plane, and let only
+the proxy nodes reach the SIP port of a worker on TCP.
+
+| Bound of a link (`LinkLimits`) | Default | Role |
+|---|---|---|
+| `max_message` | 163 840 bytes | The longest message, with what the link adds. At least `max_message` of each address plus 98 304. |
+| `max_unwritten` | 8 MiB | The bytes that wait to be written. Past it, a request is refused at once. |
+| `max_queued` | 8192 | The messages that wait to be read, for each address. Past it, the side stops reading. |
+| `write_within` | 10 s | A link that does not write a message in this time is closed and opened again. Below 32 s, and at least twice `unacknowledged`. |
+| `connect_within`, `reopened_after` | 500 ms, 100 ms | The time to open a link, and the pause before the next try. |
+| `resumed_within` | 500 ms | A link that breaks is opened again at once. Past this time, its messages go to the other worker of each call. |
+| `unacknowledged` | 500 ms | The time without an acknowledgement after which the machine of the worker is lost. The kernel sees it up to twice as late. A worker that reads nothing for this time, its queue full, is lost too. |
+| `left_within` | 20 s | The time the proxy keeps messages for a worker that stops and asked for no more. Then the link is closed, and they go to the other worker of each call. Below 32 s, and longer than a worker can take from there: `B2BUA_DRAIN_GRACE_MS` − `B2BUA_DRAIN_MIN_MS` + 2 × `B2BUA_DRAIN_RELEASE_FLUSH_MS` + `B2BUA_DRAIN_CDR_FLUSH_MS` + `B2BUA_DRAIN_HEAD_READ_MS`, 17.4 s by default. Nothing checks this: raise it with them. |
+| `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
+| `max_lines` | 64 | The links a worker accepts. |
+
+A proxy on two nodes needs one address of this kind for each proxy: a connection does not move to
+the other proxy. The loss and the planned exit of a worker are covered ([ha.md](ha.md)). A proxy that
+stops can end calls of these peers.
+
 ## What to monitor
 
 | Metric | Read it as |
 |---|---|
 | `route_guard_withdrawn` | 1 while the node is out of the routes. |
 | `route_guard_withdrawals_total{cause}` | Each withdrawal and its cause. |
-| `sip_proxy_no_target_dropped_total` | Requests inside a dialog with no live owner. |
+| `sip_proxy_no_target_dropped_total` | Requests inside a dialog with no live owner, dropped for their next copy. |
+| `sip_proxy_rejects_total{reason="worker_link_lost"}` | Requests on a connection refused because the link to their worker closed before they were written on it. |
+| `sip_proxy_rejects_total{reason="worker_not_linked"}` | Requests on a connection refused because the link to their worker was closed or had no room. |
+| `sip_proxy_rejects_total{reason="peer_unreached"}` | Requests of a worker that no connection to their peer carried. |
+| `sip_net_link_open` | The links open now. On a proxy, below the number of workers: the others get no new call from a TCP or TLS peer. On a worker: the proxies that reach it. |
+| `sip_net_link_unopened_total` | Tries of the proxy to open a link that failed. It climbs while a worker is out. If it climbs with all the workers up, the address the links leave from is wrong. |
+| `sip_net_link_misread_total`, `sip_net_link_unserved_total`, `sip_net_link_turned_away_total` | Always 0. If not, the proxy and the worker do not have the same addresses, or a connection came from an address that is not a proxy. |
+| `sip_net_link_unsent_total` | Messages that no link took: none open, or full. |
+| `sip_net_link_resumed_total` | Links that broke and were opened again in time. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
+| `sip_net_link_left_total` | Links whose worker stopped on purpose and asked for no more: one for each worker of a rollout. |
+| `sip_net_link_to_the_other_total` | Messages given to the other worker of their call, because the first was out of reach. It climbs when a worker is lost, and stops when it is back. |
+| `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |
 | `sip_proxy_worker_health{worker,state}` | The state the proxy reads for each worker: `alive`, `slow`, `unknown` or `dead`. |
 | `sip_proxy_worker_slow_total{worker}` | Each turn of a worker to slow. |
@@ -256,7 +318,8 @@ The proxy serves `/metrics`, `/healthz`, `/readyz` and `/fitz` on port 9090.
 
 ## Limits
 
-- **UDP only.** The proxy, and a worker behind it, have no TCP and no TLS for SIP (ADR-0085). IP
+- **UDP, unless you write the binary.** The variables and the chart set no TCP and no TLS address
+  ([above](#peers-on-tcp-and-tls)). On UDP, IP
   fragments a message that is larger than the path MTU. Each SIP peer must be on a path that
   carries fragments, such as a carrier SBC on a controlled network. A proxy node keeps the
   fragments of an incomplete message for 2 s, in a pool of 64 MiB (`proxy.reassembly`). This

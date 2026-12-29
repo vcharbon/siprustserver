@@ -657,6 +657,7 @@ async fn a_fork_unheard_until_after_the_winner_answered_is_released_as_a_straggl
 /// release (ADR-0034), ACKs it and BYEs its dialog (RFC 3261 §13.2.2.4).
 #[tokio::test(start_paused = true)]
 async fn a_fork_answering_after_the_call_was_released_is_acked_and_byed() {
+    b2bua_harness::one_worker("a 2xx past the call's end is taken by the process that ended it");
     let h = Harness::new("b2bua-fork-straggler-after-release");
     let alice = h.agent("alice", ALICE).await;
     let bob = h.agent("bob", BOB).await;

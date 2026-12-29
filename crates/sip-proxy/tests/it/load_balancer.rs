@@ -536,3 +536,42 @@ fn resharding_keeps_in_dialog_on_cookie_primary() {
         other => panic!("expected stickiness to original primary, got {other:?}"),
     }
 }
+
+/// A worker whose link is closed takes no new call, an emergency one included, and the
+/// calls that exist stay on it: its cookie leads to it, and a request within a dialog that
+/// brings none is placed as before.
+#[test]
+fn a_worker_with_no_link_takes_no_new_call_and_keeps_its_own() {
+    let linked = Arc::new(std::sync::Mutex::new(vec![addr(A1), addr(A2)]));
+    let is_linked = {
+        let linked = linked.clone();
+        Arc::new(move |worker: &ProxyAddr| linked.lock().unwrap().contains(worker))
+    };
+    let s = strategy(two_worker_registry(Clock::test_at(0)), Clock::test_at(0));
+    let s = s.placing_on(is_linked);
+    let place = |msg: &SipMessage| s.select_for_new_dialog(msg, SelectOpts::default());
+    let calls: Vec<String> = (0..20).map(|n| format!("call-{n}@h")).collect();
+    let its_own: Vec<&String> = calls
+        .iter()
+        .filter(|call| place(&request("INVITE", call, None)).unwrap() == addr(A1))
+        .collect();
+    assert!(!its_own.is_empty() && its_own.len() < calls.len(), "both take calls");
+    let its_call = request("INVITE", its_own[0], None);
+    let cookie = s.encode_stickiness(&addr(A1), &its_call).unwrap();
+
+    linked.lock().unwrap().retain(|worker| *worker != addr(A1));
+    for call in &its_own {
+        assert_eq!(place(&request("INVITE", call, None)).unwrap(), addr(A2));
+        assert_eq!(place(&emergency_invite(call)).unwrap(), addr(A2));
+        assert_eq!(place(&request("BYE", call, Some("bobtag"))).unwrap(), addr(A1));
+    }
+    let bye = request("BYE", its_own[0], Some("bobtag"));
+    match s.decode_stickiness(&cookie, &bye) {
+        DecodeResult::Forward { target, .. } => assert_eq!(target, addr(A1)),
+        other => panic!("its call stays on it: {other:?}"),
+    }
+
+    linked.lock().unwrap().clear();
+    let refused = place(&its_call);
+    assert!(matches!(refused, Err(SelectError::NoTarget { .. })), "{refused:?}");
+}

@@ -59,7 +59,8 @@ its own obligations with no consumer:
   that ACK again and nothing else. A dialog no ACK left for gets an ACK built from the INVITE
   and the 2xx alone (`generate_ack_for_2xx_from_invite`). A 2xx to an initial INVITE created a
   dialog nothing holds: unless a BYE already ended it, the layer sends its BYE
-  (`generate_bye_for_2xx_from_invite`), which states no `Reason`. A transaction remembers 16 dialogs; a new one past
+  (`generate_bye_for_2xx_from_invite`), which states no `Reason`, save where a record's seed
+  gives its lines. A transaction remembers 16 dialogs; a new one past
   them is ACKed each time and not BYEd. Detail:
   [appendix, 2xx final](appendix/0034-orphaned-client-transactions-outlive-the-call.md#an-orphans-2xx-final).
 

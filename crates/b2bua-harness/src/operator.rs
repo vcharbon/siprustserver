@@ -10,11 +10,11 @@ impl B2buaSut {
     /// The SUT's readiness handle: its OPTIONS self-health and the state
     /// `/ready` reads.
     pub fn readiness(&self) -> Readiness {
-        self._core.readiness()
+        self.live.now().readiness()
     }
 
     /// Release every call the SUT serves, as `POST /admin/release-all` does.
     pub fn release_all(&self) -> ReleasedAll {
-        self._core.release_all()
+        self.live.now().release_all()
     }
 }

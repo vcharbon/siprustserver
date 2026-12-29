@@ -167,12 +167,21 @@ impl Cluster {
         addr
     }
 
+    /// The machine of the call's primary vanishes, its process and memory with it: what is
+    /// sent to it, a connect included, is never answered, and nobody is told.
+    pub fn vanish(&mut self, placement: &Placement) {
+        let (primary, proxy) = (placement.primary.as_str(), self.proxy.addr());
+        self.fh.fall_silent(primary, &placement.backup, (self.node(primary).sip_addr(), proxy));
+        self.node_mut(primary).vanish();
+    }
+
     /// Restart the killed `ordinal` empty, at a new incarnation and the address
     /// it held, as a container restarts inside its pod.
     pub async fn restart_in_place(&mut self, ordinal: &str) {
         self.fh.mark(ordinal, None, "reboot", "restart empty, higher gen, same address");
         let addr = self.node_mut(ordinal).restart_in_place().await;
         self.fh.note_worker_rebound(ordinal, addr);
+        self.fh.note_restarted_in_place(addr);
     }
 
     /// Split the two owners of the placed call: the replication between them

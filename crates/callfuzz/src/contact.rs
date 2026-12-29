@@ -30,12 +30,15 @@ const DISPLAYS: &[&str] = &["Fz", "Fz Party", "fz \"quoted\" party"];
 pub(crate) fn draw(
     rng: &mut Rng,
     actor: &mut ActorSpec,
-    _config: &FuzzConfig,
+    config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
     let form = form(rng);
-    notes.push(format!("contact({}):{}", actor.role, label(&form)));
-    actor.agent.contact_in(form);
+    let note = format!("contact({}):{}", actor.role, label(&form));
+    if config.only.keeps(&note) {
+        notes.push(note);
+        actor.agent.contact_in(form);
+    }
 }
 
 /// One drawn form: each part half the time, the user parameter three times in

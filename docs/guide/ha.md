@@ -90,7 +90,8 @@ list.
 
 1. One more 100 Trying per change of the worker that serves the call.
 2. A lost unreliable provisional: a 180 or 183 sent without RFC 3262 that the dead worker held.
-3. An answer on the sender's retransmission, when the answer died with the worker.
+3. An answer on the sender's retransmission, when the answer died with the worker. A reliable
+   provisional may leave one more time (RFC 3262 §3).
 4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
    for outside services (the decision backend, the limiter): they must accept a repeat
    (ADR-0039). The ACK of a 2xx may be sent again by a worker that takes the call over, within
@@ -101,7 +102,8 @@ list.
    takeover they go out only with the call's messages, until the lost worker takes the call
    back. The reclaim restores the schedule, its first probe possibly brought earlier.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
-   unannounced kill widens by its detection time.
+   unannounced kill widens by its detection time, and a restart in place by its duration. A callee
+   who answers in that window, as a deadline of the attempt expires, gets the CANCEL.
 8. A request crossing a BYE may be answered 481 by either side; when the BYE was lost with the
    primary, the request may also be carried out before the call ends, and the BYE's
    retransmission may then draw 481.
@@ -115,6 +117,11 @@ list.
 11. A new call whose decision backend had not answered when its primary was lost is refused 503 if
    it is taken over past its start bound (4 s by default): the backup does not ask the backend
    again (ADR-0070 §4). An unannounced kill alone takes up to 3.6 s of it to notice.
+12. A worker restarted in place knows nothing of a call whose record was deleted before the restart.
+   It sends no CANCEL to a callee who rings only then, and no ACK or BYE for a late 2xx. A late
+   copy of a refused INVITE starts a new call.
+13. A deadline on an unanswered INVITE may expire later, up to 4.5 s after the restarted worker or
+   the backup takes the call up: a callee whose 2xx was lost is heard only at its next copy.
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
@@ -122,11 +129,19 @@ default, when the backup is slow (ADR-0055 §3, ADR-0070).
 
 #### A call over TCP or TLS
 
-The front proxy carries UDP only: a leg over TCP or TLS has no HA yet. The rule it will be held to
-is weaker than R1, since nobody repeats a message over a connection
-([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)). A call that had no message
-for one sync cap (100 ms) before the loss sees no loss, only a delay. A busier one has no promise on how
-it goes on or ends, but R3 and R4 hold. One leg over TCP or TLS puts the whole call under this rule.
+The front proxy holds the connection, so it stays open when a worker is lost. The rule is weaker than
+R1, since nobody repeats a message over a connection
+([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)). One leg over TCP or TLS puts
+the whole call under it.
+
+- A call that had no message for one sync cap (100 ms) before the loss sees no loss, only a delay: 0.6 s
+  at most for the next message of a party when the worker's process is lost, about 4 s when its machine
+  goes silent.
+- A busier call has no promise on how it goes on or ends, but R3 and R4 hold.
+
+This holds when one worker is lost, or when its link to the proxy is reset. It does not hold when that
+link goes silent with the two ends alive: what the worker sent on it in the last second is lost. The loss
+of a proxy is not covered yet: it can end these calls. A planned exit is [R5](#r5-a-planned-exit-and-the-loss-of-a-backup).
 
 ### R2. When protection fails, a call is never worse off than without HA
 
@@ -171,6 +186,14 @@ the calls they shared.
 
 A planned exit (drain, rollout, scale-down) and the loss of a call's backup change nothing for a
 call that a backup holds.
+
+Over TCP or TLS this holds with no silence before the exit: the worker asks each proxy for no more, and
+the proxy keeps the next messages for the backup. They wait a few tenths of a second, and several
+seconds when the CDR broker is slow, 20 s at most. It does not hold for a worker whose endpoint is removed
+from the slice without the `terminating` state, as when a label of its pod changes: its links are cut at once.
+
+Temporary limitation, over TCP or TLS: the backup can send once more the ACK of the call and the
+last request of the worker, or the INVITE it was cancelling, and a keepalive can come early or late.
 
 ### R6. A new call fails fast
 
@@ -457,7 +480,7 @@ backups serve too.
 | `B2BUA_REPL` | off | Turns the replication on. |
 | `B2BUA_REPL_SYNC` | `applied` | The sync level: `applied` or `off`. |
 | `B2BUA_REPL_SYNC_CAP_MS` | 100 | The sync cap. It must stay below the two bounds of the next row. |
-| `B2BUA_REPL_ACK_BOUND_MS`, `B2BUA_REPL_CANCEL_BOUND_MS` | 200, 200 | The longest wait of the ACK of a failure response, and of the answers to a CANCEL. Each must stay below SIP timer T1 (500 ms). A worker without replication does not read them: it holds the ACK for 200 ms at most, and does not hold the answers to a CANCEL. |
+| `B2BUA_REPL_ACK_BOUND_MS`, `B2BUA_REPL_CANCEL_BOUND_MS` | 200, 200 | The longest wait of the ACK of a failure response, and of the answers to a CANCEL. Each must stay below SIP timer T1 (500 ms). A worker without replication does not read them: it holds the ACK and the answers for 200 ms at most. |
 | `B2BUA_REPL_BACKLOG_HIGH_ENTRIES`, `_HIGH_AGE_MS` | 10 000, 5 000 | The backlog above which a new call gets no backup. |
 | `B2BUA_REPL_BACKLOG_LOW_ENTRIES`, `_LOW_AGE_MS` | 1 000, 1 000 | The backlog below which a new call gets a backup again. |
 | `B2BUA_REBOOT_BUDGET_SEC` | 600 | The lifetime of a copy that no write refreshes. |
@@ -543,7 +566,7 @@ cells, which must not fall.
 | R2 | In the Degraded and Off tiers, every deviation must be a row of the window table, and each row names a cell that must trigger it. An incident that loses no worker (a replication cut, proxies that disagree) is compared with the uncut run in every tier. |
 | R3 | A teardown ends every failover run, each sweep cell and each hand-written test: once the calls are over, the limiter holds no set and none was freed by its lease where a surviving copy knew the call ended; past the copy lifetime no worker holds a call, copy, transaction or timer. |
 | R4 | `bystander_of_a_lost_worker.rs`: among three workers, a call whose owners both survive sees what it sees with no loss, an INFO in flight across the loss included. |
-| R5 | The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are compared with the uncut run in every tier. |
+| R5 | The `primary_stopped` cells of the TCP and TLS quiet sweeps compare each exit with the uncut run. The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are compared with the uncut run in every tier. |
 | R6 | A cell whose caller heard no response at a kill and was not served must get a bare 5xx, or a timeout no longer than the detection window. One the pool then served is compared with the uncut run. |
 
 A cell that departs from its rule is listed in the ratchet with its cause until its correction

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use sip_message::SipMessage;
 
+use super::Arrival;
 use crate::core::dual_face_tests::{
     caller_invite, caller_src, dual_face_core, dual_face_core_routing, parse_msg, Fixture,
     EXT_PORT, EXT_VIP,
@@ -70,7 +71,7 @@ async fn burst(
     status: &str,
 ) -> usize {
     for _ in 0..copies {
-        fx.core.route_request(msg, src, face).await;
+        fx.core.route_request(msg, Arrival::at(src, face)).await;
     }
     fx.take_sent().iter().filter(|(_, _, bytes)| bytes.starts_with(status.as_bytes())).count()
 }

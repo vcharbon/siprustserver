@@ -62,9 +62,15 @@ struct Request {
     /// The media server to offer the announcement.
     mrf_host: String,
     mrf_port: u16,
-    /// The real destination to dial once the clip finishes.
+    /// The home the media server is dialled from and the peer it is, as
+    /// [`RuleAction::CreateLeg`] names them.
+    mrf_home: Option<String>,
+    mrf_peer: Option<String>,
+    /// The real destination to dial once the clip finishes, and its own home and peer.
     dest_host: String,
     dest_port: u16,
+    dest_home: Option<String>,
+    dest_peer: Option<String>,
 }
 
 /// The attempt the destination dial opens, as `init` reads it from the route
@@ -189,8 +195,8 @@ fn on_mscml_done(ctx: &RuleContext) -> Option<RuleHandleResult> {
         // Dial the real destination as a normal adopted leg; core `confirm-dialog`
         // will answer the caller with its SDP and bridge on its 200.
         RuleAction::CreateLeg {
-            home: None,
-            peer: None,
+            home: request.dest_home,
+            peer: request.dest_peer,
             new_ruri: Some(format!("sip:{}:{}", request.dest_host, request.dest_port)),
             destination: (request.dest_host, request.dest_port),
             new_from: None,
@@ -334,8 +340,8 @@ define_service! {
         Some(
             seed.with_actions(vec![
                 RuleAction::CreateLeg {
-                    home: None,
-                    peer: None,
+                    home: data.mrf_home.clone(),
+                    peer: data.mrf_peer.clone(),
                     destination: (data.mrf_host.clone(), data.mrf_port),
                     new_ruri: Some(format!("sip:mrf@{}:{}", data.mrf_host, data.mrf_port)),
                     new_from: None,

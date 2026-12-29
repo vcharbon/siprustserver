@@ -1,8 +1,8 @@
 //! The audit waivers an endpoint's own deviations need, derived from what its
 //! spec declares: each stray it sends during the call or once its dialog
 //! ended, its INVITE re-attempted on its Call-ID, its answered INVITE copied
-//! late, its broken `o=` continuity and its establishing ACK withheld, no
-//! other. Each waiver names the endpoint's agent, the party the
+//! late, its broken `o=` continuity, its answer on a CANCEL and its
+//! establishing ACK withheld, no other. Each waiver names the endpoint's agent, the party the
 //! audit charges, never its role; a deviation the call may end before sending
 //! is waived conditionally.
 
@@ -38,6 +38,10 @@ impl ActorSpec {
         if self.media.origin_break().is_some() {
             let why = format!("{party} breaks its own o= continuity (RFC 3264 §8)");
             out.push(waiver(RuleId::SdpOriginContinuity, &why, &party).conditional());
+        }
+        if self.answers.answer_on_cancel {
+            let why = format!("{party}'s answer crosses the CANCEL (RFC 3261 §9.2)");
+            out.push(waiver(RuleId::No200AfterCancel, &why, &party).conditional());
         }
         if self.delayed.contains(&DelayedAutomatic::establishing_ack_withheld()) {
             let why = format!("{party} withholds its ACK: the far end's give-up is under test");

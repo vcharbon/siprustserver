@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use sip_message::{Method, SipRequest};
+use sip_message::{Method, SipHeader, SipRequest};
 use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
@@ -22,6 +22,7 @@ use super::lifetime::Lifetime;
 use super::next_hop::NextHop;
 use super::refusals::HeldInvite;
 use super::reliable::{Back, Toward};
+use crate::seed::SeededBye;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TxnRole {
@@ -214,12 +215,13 @@ impl HeldCancel {
 pub(super) const MAX_DIALOGS: usize = 16;
 
 /// A dialog of an INVITE client txn, by its To-tag (one per fork, RFC 3261
-/// §12.1.2): the highest CSeq this layer sent on it, so a BYE it sends there
-/// numbers above it (§12.2.1.1); whether a BYE ended it, this side's sent or
-/// the peer's answered 2xx (§15.1.2); and the ACK of its 2xx once one left,
-/// with where it went — the TU's, seen leaving through the layer, or the one
-/// the layer built for an orphan (§13.2.2.4). A dialog whose ACK left was held
-/// by the TU, or already released by the layer; one a BYE ended draws none.
+/// §12.1.2): the highest CSeq this side sent on it, through this layer or as the
+/// INVITE's seed states it, so a BYE this layer sends there numbers above it
+/// (§12.2.1.1); whether a BYE ended it, this side's sent or the peer's answered
+/// 2xx (§15.1.2); and the ACK of its 2xx once one left, with where it went — the
+/// TU's, seen leaving through the layer, or the one the layer built for an orphan
+/// (§13.2.2.4). A dialog whose ACK left was held by the TU, or already released
+/// by the layer; one a BYE ended draws none.
 pub(super) struct InviteDialog {
     pub(super) to_tag: Option<String>,
     pub(super) cseq: u32,
@@ -311,10 +313,12 @@ impl Transaction {
             ladder: None,
             timeout_kind: TxnTimeoutKind::Response,
             dead_hop_reported: false,
+            invite_left: None,
             past_trying: false,
             dialogs: Vec::new(),
             reliable_offers: Vec::new(),
             answer_origin: None,
+            bye_lines: Box::default(),
             lifetime,
             orphaned: false,
             held: None,
@@ -376,6 +380,17 @@ impl Transaction {
         self.dialogs.reserve_exact(1);
         self.dialogs.push(InviteDialog { to_tag, cseq: 0, byed: false, ack: None });
         self.dialogs.last_mut()
+    }
+
+    /// Take what this INVITE's seed states of the BYE its late 2xx may draw, a
+    /// dialog past [`MAX_DIALOGS`] left out.
+    pub(super) fn take_seeded_bye(&mut self, seeded: &SeededBye) {
+        for (to_tag, cseq) in &seeded.spent {
+            if let Some(dialog) = self.dialog(Some(to_tag)) {
+                dialog.cseq = *cseq;
+            }
+        }
+        self.bye_lines = seeded.lines.clone();
     }
 
     /// A server transaction's key, owned; `None` for a client one.
@@ -480,7 +495,7 @@ pub(super) struct Transaction {
     /// as [`last_response`](Self::last_response). On an Accepted INVITE client
     /// txn, the INVITE's image, which stands in for `original_request`.
     pub(super) retransmit_buf: Option<Bytes>,
-    /// On a client INVITE seeded `Trying` (ADR-0014): its INVITE, re-sent once
+    /// On a client INVITE seeded `Trying` (ADR-0014): its INVITE, re-sent
     /// at the seed (ADR-0058 X1), taken at that send.
     pub(super) seed_resend: Option<Bytes>,
     /// On a client INVITE that took a non-2xx final: its ACK and where it
@@ -505,6 +520,11 @@ pub(super) struct Transaction {
     /// INVITE's hop is dead (ADR-0044): no later timeout of the transaction is
     /// reported again.
     pub(super) dead_hop_reported: bool,
+    /// On a seeded INVITE client txn: what was left at
+    /// [`created_at`](Self::created_at) of the INVITE bound its first copy
+    /// started, in ms, its callee's time to repeat a 2xx at least
+    /// (`client_give_up::left_past_a_repeat`). `None` on one whose whole bound runs from there.
+    pub(super) invite_left: Option<u64>,
     /// On an INVITE client txn: a provisional above 100 answered it, so the
     /// TU holds a response and is never told the hop is alive.
     pub(super) past_trying: bool,
@@ -523,6 +543,9 @@ pub(super) struct Transaction {
     ///
     /// [`OrphanOrigin`]: super::OrphanOrigin
     pub(super) answer_origin: Option<String>,
+    /// On a seeded INVITE client txn: the lines its seed states on the BYE of a
+    /// dialog the orphan ends ([`SeededBye`](crate::SeededBye)).
+    pub(super) bye_lines: Box<[SipHeader]>,
     /// When this transaction leaves the map, written only by
     /// `layer::lifetime`. An INVITE client txn that gave up is held
     /// [`Hold::GaveUp`](super::lifetime::Hold::GaveUp) in Trying/Proceeding:

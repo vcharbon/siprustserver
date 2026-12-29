@@ -1,22 +1,36 @@
 //! The fuzzed cell shape: the nth call of a run is the nth draw among the
 //! cells its [`Filter`] keeps.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
-use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk};
+use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk, Transferred};
 use callshapes::plan::{Script, Stage};
 use callshapes::shapes::default_binder;
+use e2e_model::ShapeDescriptor;
 use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
 use crate::audio::{binds_events, carried_by, Admits, Drawn};
+use crate::placed::Placed;
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
+
+/// The party a cell's transfer goes to.
+const TARGET: &str = "charlie";
+
+/// The shape, without its load body: the callees it binds.
+pub fn shape() -> ShapeDescriptor {
+    ShapeDescriptor::new(CELL_ID)
+}
+
+/// Whether every callee of `cell` is one [`shape`] binds.
+fn is_bound(cell: &Cell) -> bool {
+    cell.transfer == Transferred::None || shape().callee_legs().iter().any(|l| l.role == TARGET)
+}
 
 /// The REFER a party's peer refuses 405, as it does each one it takes.
 const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.com>" };
@@ -28,7 +42,7 @@ const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.c
 pub struct Filter(Vec<(String, Vec<String>, bool)>);
 
 impl Filter {
-    /// Reads `then=reinvite|hold,xfer=none,end!=ack-withheld`: `=` keeps the
+    /// Reads `then=reinvite|hold,talk=short,end!=ack-withheld`: `=` keeps the
     /// values listed, `!=` leaves them out. A dimension or a value no cell
     /// spells is refused.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -50,6 +64,15 @@ impl Filter {
             terms.push((name.to_owned(), values, keeps));
         }
         Ok(Self(terms))
+    }
+
+    /// This filter on top of `base`: a `=` term takes the place of the terms
+    /// `base` has on its dimension, a `!=` term leaves its values out too.
+    pub fn over(mut self, base: Self) -> Self {
+        let kept = self.0.iter().filter(|(_, _, keeps)| *keeps);
+        let restated: Vec<String> = kept.map(|(name, ..)| name.clone()).collect();
+        self.0.extend(base.0.into_iter().filter(|(name, ..)| !restated.contains(name)));
+        self
     }
 
     fn keeps(&self, cell: &Cell) -> bool {
@@ -76,25 +99,25 @@ impl Filter {
 pub struct Cells {
     cells: Vec<Cell>,
     config: FuzzConfig,
-    probed: bool,
-    placed: Mutex<Placed>,
-}
-
-/// The calls placed so far.
-#[derive(Default)]
-struct Placed {
-    count: u64,
-    /// The place of each call asked for and not built yet, by its token.
-    waiting: HashMap<String, u64>,
+    placed: Placed,
 }
 
 impl Cells {
-    /// The cells of `filter`, fuzzed under `config`; the parties of an
-    /// answered call probe their dialog when `probed`
-    /// ([`generator::probed_plan`]), which an element answering an in-dialog
-    /// request in the peer's place fails.
-    pub fn new(filter: &Filter, config: FuzzConfig, probed: bool) -> Result<Self, String> {
-        Ok(Self { cells: filter.cells()?, config, probed, placed: Mutex::default() })
+    /// The cells whose callees the shape binds ([`shape`]) that `filter`, over
+    /// the one of `config` ([`FuzzConfig::cells`], [`Filter::over`]), keeps,
+    /// fuzzed under `config`; the parties of an answered call probe their
+    /// dialog where it says so ([`generator::probed_plan`]). A filter that
+    /// keeps no such cell is refused.
+    pub fn new(filter: &Filter, config: FuzzConfig) -> Result<Self, String> {
+        let mut cells = filter.clone().over(Filter::parse(config.cells)?).cells()?;
+        cells.retain(is_bound);
+        if cells.is_empty() {
+            return Err(format!(
+                "every cell the filter keeps transfers its call to {TARGET}, a party {CELL_ID} \
+                 does not bind"
+            ));
+        }
+        Ok(Self { cells, config, placed: Placed::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.
@@ -102,23 +125,9 @@ impl Cells {
         call_seed(self.config.run_seed, self.config.call_seed, &format!("cell-{nth}"))
     }
 
-    /// The seed of the call `token`, which takes the run's next place the
-    /// first time it is asked for and leaves it once `built`.
-    fn seed_for(&self, token: &str, built: bool) -> u64 {
-        let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
-        let nth = placed.waiting.remove(token).unwrap_or_else(|| {
-            placed.count += 1;
-            placed.count - 1
-        });
-        if !built {
-            placed.waiting.insert(token.to_owned(), nth);
-        }
-        self.seed_at(nth)
-    }
-
     /// The seed the call `token`, not built yet, will draw from.
     pub fn coming(&self, token: &str) -> u64 {
-        self.seed_for(token, false)
+        self.seed_at(self.placed.of(token, false))
     }
 
     /// What the parties of the call of `seed` say, where it carries audio.
@@ -157,9 +166,9 @@ impl ActorScenario for Cells {
     /// of the session of a call that carries audio come apart by the draw's gaps,
     /// one each.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        let seed = self.seed_for(&env.token, true);
+        let seed = self.seed_at(self.placed.of(&env.token, true));
         let cell = self.cell_of(seed);
-        let mut plan = match self.probed {
+        let mut plan = match self.config.probe {
             true => generator::probed_plan(&cell, default_binder()),
             false => generator::plan(&cell, default_binder()),
         };

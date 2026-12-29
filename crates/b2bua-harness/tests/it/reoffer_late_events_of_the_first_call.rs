@@ -200,6 +200,7 @@ async fn the_first_calls_ring_deadline_does_not_end_the_reoffer() {
 /// ACK again and the second call never sees it.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_487_of_the_first_call_inside_timer_d_is_absorbed() {
+    b2bua_harness::one_worker("it reads the transactions a process holds past the call");
     let s = scene("reoffer-late-487-inside-timer-d", None).await;
     let start = tokio::time::Instant::now();
     let rejected = first_call_cancelled(&s, start).await.rejected;

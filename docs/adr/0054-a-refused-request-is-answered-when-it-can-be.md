@@ -23,12 +23,12 @@ needs the fields a response echoes (§8.2.6.2): Via, From, To, Call-ID, CSeq.
 
 ### 1. The error carries what a response needs
 
-`SipParseError { reason, partial }`. `reason` names the first rule the message
-broke, as before; there is no error kind. `partial` is present exactly when a
+`SipParseError { reason, partial, answer }`. `reason` names the first rule the
+message broke, `answer` the response it draws. `partial` is present exactly when a
 response can answer the request correctly:
 
-- the request line parses, and the request is no ACK (§17: an ACK draws no
-  response);
+- the request line parses, or reads but for a version `SIP/<digits>.<digits>`
+  other than 2.0, and the request is no ACK (§17: an ACK draws no response);
 - every Via entry, the From, the To, the Call-ID and the CSeq pass the parse's
   full rules (all Vias are echoed, so all must read), and the CSeq names the
   request line's method (a response naming another matches no client
@@ -76,7 +76,11 @@ than `session`, `early-session` and `by-reference`. These are read as they
 come: one stated `handling=optional`, a part framed, at any level, in a body or
 part so stated or in a `multipart/alternative` one, a part whose disposition
 does not read, and one in any other message, a PRACK included (RFC 3262 §3).
-Everything else here and below holds for a 415 as for the 400.
+
+A request of another SIP version that leaves a partial is answered `505 Version
+Not Supported` (§21.5.6) in SIP/2.0, whatever other line is refused: the start
+line comes first.
+Everything else here and below holds for a 415 and a 505 as for the 400.
 
 The 400 is stateless: no server transaction, sent to its stamped top Via's
 response target, where every response to that request goes (§18.2.2, RFC 3581
@@ -98,8 +102,9 @@ a request at `Max-Forwards: 0` is answered 483 (§16.3) whatever it lacks.
 
 ### 4. What is never answered
 
-A response, an ACK, a request without a partial, a limit refusal, a header
-block holding a bare CR or LF: each is dropped.
+A response, an ACK, a request without a partial (one whose version is off its
+grammar included), a limit refusal, a header block holding a bare CR or LF:
+each is dropped.
 
 ### 5. One cap per ingress
 
@@ -120,11 +125,8 @@ counters: answered, dropped by the cap, dropped unanswered
 - **A server transaction for the 400.** It would hold state for traffic that
   is malformed by definition; a stateless answer to every copy costs one
   bucket token per copy and nothing else.
-- **Remembering the refusal to answer copies.** Each copy is re-parsed and
-  re-answered with the same bytes; a memo would only save the build.
 - **Escaping the reason in the warn-text.** Quoted-pairs and `%XX` keep every
-  byte but add a decoding rule a reader must know; replacing what is not plain
-  text keeps the reason readable and the header safe.
+  byte but add a decoding rule a reader must know.
 
 ## Consequences
 

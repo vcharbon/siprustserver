@@ -79,6 +79,37 @@ fn a_coded_body_is_answered_415_accepting_identity() {
     );
 }
 
+/// RFC 3261 §21.5.6: a request of another SIP version is answered `505` in
+/// SIP/2.0, its five echoed as for a 400, the Via of its own version included.
+#[test]
+fn another_sip_version_is_answered_505() {
+    let raw = "OPTIONS sip:bob@example.com SIP/7.0\r\n\
+               Via: SIP/7.0/UDP 192.0.2.10:5060;branch=z9hG4bK-version\r\n\
+               Max-Forwards: 70\r\n\
+               From: <sip:alice@example.com>;tag=a1\r\n\
+               To: <sip:bob@example.com>\r\n\
+               Call-ID: version-1@192.0.2.10\r\n\
+               CSeq: 1 OPTIONS\r\n\
+               Content-Length: 0\r\n\r\n";
+    let err = CustomParser::new().parse(raw.as_bytes()).expect_err("the version refuses it");
+    let partial = err.partial().expect("the five read: a partial");
+    let source = ("192.0.2.10".to_string(), 5060);
+    let answer = generate_invalid_request(partial, err.answer, &err.reason, AGENT, "t505", &source)
+        .expect("built");
+    let image = String::from_utf8(answer.image().to_vec()).expect("text");
+    assert_eq!(
+        image,
+        "SIP/2.0 505 Version Not Supported\r\n\
+         Via: SIP/7.0/UDP 192.0.2.10:5060;branch=z9hG4bK-version\r\n\
+         From: <sip:alice@example.com>;tag=a1\r\n\
+         To: <sip:bob@example.com>;tag=t505\r\n\
+         Call-ID: version-1@192.0.2.10\r\n\
+         CSeq: 1 OPTIONS\r\n\
+         Warning: 399 192.0.2.1:5060 \"Unsupported SIP version: ?SIP/7.0?\"\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+}
+
 /// RFC 3261 §8.2.3, RFC 5621 §8.4: a request requiring a session description
 /// under a disposition the stack does not serve for one is answered `415` by a
 /// user agent, stating the type it takes, the Warning naming the disposition.

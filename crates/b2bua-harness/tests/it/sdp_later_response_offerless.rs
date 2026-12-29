@@ -4,16 +4,17 @@
 //! any response to the INVITE). From the callee who made that offer, whatever
 //! it states, the caller receives the session she holds, the far side of the
 //! last completed offer/answer exchange on her dialog, byte for byte; where an
-//! offer left toward her after that session, or the response is another
-//! author's (a destination rerouted to behind the provisional), it carries no
-//! description (RFC 6337 §3.1.1). A relayed re-INVITE is answered alike.
+//! offer left toward her after that session, it carries no description (RFC
+//! 6337 §3.1.1). A relayed re-INVITE is answered alike. A destination rerouted
+//! to behind the provisional answers in a dialog of its own (RFC 3261 §12.1.2),
+//! its offer the first there.
 //!
 //! ```text
 //!   INVITE(no offer) → 183(100rel, offer v1) → PRACK(answer) → 200(PRACK)
 //!   bob: 200(INVITE) stating v1 or v2     → alice: v1, byte for byte
 //!   bob: UPDATE(offer v2) → alice: 488; bob: 200(INVITE) stating v1
 //!                                         → alice: no description
-//!   bob1: 503; bob2: 200(INVITE, offer)   → alice: no description
+//!   bob1: 503; bob2: 200(INVITE, offer)   → alice: his offer, another To-tag
 //! ```
 //!
 //! A test whose party breaks a rule on purpose waives that rule on that party
@@ -173,12 +174,11 @@ async fn a_final_after_a_refused_early_offer_carries_no_description() {
 
 /// bob1's reliable 183 offers his audio, alice's PRACK answers it, then bob1
 /// refuses the call 503 and the call reroutes to bob2, whose 2xx offers his
-/// own session and reaches alice under the early dialog's tag. bob2 never
-/// described the session alice holds, and a second offer in a response to
-/// her INVITE is barred (RFC 3261 §13.2.1): the 2xx carries no description
-/// (RFC 6337 §3.1.1).
+/// own session. A second offer in the early dialog is barred (RFC 3261
+/// §13.2.1): the 2xx opens a dialog of its own (§12.1.2), where his offer is
+/// the first, and alice's ACK answers it.
 #[tokio::test(start_paused = true)]
-async fn a_final_after_a_reroute_behind_a_reliable_offer_carries_no_description() {
+async fn a_final_after_a_reroute_behind_a_reliable_offer_offers_in_a_dialog_of_its_own() {
     let h = Harness::new("sdp-later-offerless-reroute");
     let alice_ua = h.agent("alice", "127.0.0.1:7720").await;
     let bob1 = h.agent("bob1", "127.0.0.1:7721").await;
@@ -204,10 +204,12 @@ async fn a_final_after_a_reroute_behind_a_reliable_offer_carries_no_description(
     let bob2_offer = described("carol 9 1 IN IP4 192.0.2.30", "m=audio 30000 RTP/AVP 0\r\n");
     uas2.respond(200, "OK").with_sdp(&bob2_offer).await;
     let ok = early.call.expect(200).await;
-    assert_eq!(ok.to().tag(), early.shown.to().tag(), "the 2xx confirms the early dialog");
-    assert_no_description(&ok, "bob2 never described the session alice holds");
-    let dialog = early.call.ack().await;
-    bob2.receive("ACK").await;
+    assert_ne!(ok.to().tag(), early.shown.to().tag(), "the 2xx opens a dialog of its own");
+    assert_eq!(ok.sdp(), Some(bob2_offer.as_bytes()), "bob2's offer as written");
+    let answer = alice(1, AUDIO);
+    let mut dialog = early.call.ack_with(Some(&answer)).await;
+    dialog.set_local_cseq(early.call.invite_cseq());
+    assert_eq!(body_of(&bob2.receive("ACK").await), answer, "her answer reaches bob2");
     hang_up(h, &b2bua, &bob2, dialog).await;
 }
 

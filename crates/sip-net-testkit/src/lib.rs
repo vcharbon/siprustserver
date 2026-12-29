@@ -16,7 +16,8 @@
 //!     events, never in the SIP projection or the audit.
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's
-//!     random-loss model; [`holdable`] — which datagrams a random fault
+//!     random-loss model; [`NamedLoss`] — one named message of a call lost
+//!     once; [`holdable`] — which datagrams a random fault
 //!     model may delay in the network; [`path`] — the network between one party
 //!     and the system: loss, delay, repeats, an address translator; [`Flood`] — an endpoint whose inbound queue an
 //!     overload holds non-empty.
@@ -34,6 +35,7 @@ mod hold;
 pub mod loss;
 pub mod media;
 mod media_view;
+mod named_loss;
 mod paranoid;
 pub mod path;
 mod peers_by_address;
@@ -60,6 +62,7 @@ pub use hold::holdable;
 pub use loss::RandomLoss;
 pub use media::{media_records, media_trace, MediaEvent, Settled, MEDIA_TAG};
 pub use media_view::MediaView;
+pub use named_loss::{Named, NamedLoss, NamedLossWatch};
 pub use peers_by_address::PeersByAddress;
 pub use report::{
     take_pairings, to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote,

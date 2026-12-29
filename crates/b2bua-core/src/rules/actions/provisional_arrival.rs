@@ -3,9 +3,10 @@
 //! retransmission and one out of `RSeq` order is not processed (§4) — both are
 //! dropped here, so no rule, CDR or PRACK sees them; any other answering an
 //! INVITE still open is recorded, owed its PRACK, with the early dialog it
-//! creates (RFC 3261 §12.1.2) and the offer it makes (RFC 3264 §4), or the
-//! answer it gives an offer of this stack's own account. A rule
-//! only decides whether it is shown. A sibling fork's reaching this stack
+//! creates (RFC 3261 §12.1.2) and the offer it makes (RFC 3264 §4). A rule
+//! only decides whether it is shown; the answer it gives, where the rules
+//! show it to no one reliably, is kept once they ran
+//! ([`keep_unshown_answer`]). A sibling fork's reaching this stack
 //! after a 2xx answered the INVITE is shown to no one: it is PRACKed here at
 //! once on its early dialog, which stays or becomes retired as that 2xx
 //! retired its siblings', and no rule reads it.
@@ -75,18 +76,13 @@ impl ActionExecutor<'_> {
             set_fork_state(call, &id, Dialog::is_retired, DialogState::Early);
         }
         let responder_sdp = resp.sdp().is_some();
-        let first = resp.sdp().filter(|_| !call::helpers::described_before(call, &id));
-        let offered = relay::invite_carried_offer(call, source_leg_id, id.invite_cseq.as_i64());
+        let first = first_description(call, &id, resp);
         call::helpers::record_provisional(call, id.clone(), responder_sdp);
         if dials_the_leg(call, &id) {
             self.track_b_early_dialog(call, source_leg_id, resp, &id.responder_tag);
         }
-        match first {
-            Some(offer) if !offered => owe_answer_in_prack(call, &id, offer),
-            Some(answer) if on_own_account(call, &id) => {
-                call::helpers::reliable::keep_reliable_answer(call, &id, answer);
-            }
-            _ => {}
+        if let Some(Described::Offer(offer)) = first {
+            owe_answer_in_prack(call, &id, offer);
         }
         let Some(sibling) = sibling else { return Some(Taken::Recorded) };
         let invite = Owed::Invite { leg: source_leg_id, cseq: id.invite_cseq.as_i64() };
@@ -96,6 +92,46 @@ impl ActionExecutor<'_> {
         }
         Some(Taken::PastTheAnswer)
     }
+}
+
+/// Keep the answer that `event`, a reliable provisional from `source_leg_id`
+/// the engine recorded and the rules read, gives the offer of its INVITE
+/// ([`call::helpers::reliable::keep_reliable_answer`]), where they left the
+/// party the offer came from without it: absorbed, or shown as an ordinary
+/// provisional, which answers nothing (RFC 3262 §3, §5).
+pub fn keep_unshown_answer(call: &mut Call, event: &CallEvent, source_leg_id: &str) {
+    let CallEvent::Sip { message, .. } = event else { return };
+    let SipMessage::Response(resp) = message.as_ref() else { return };
+    let Some(id) = recorded(call, source_leg_id, resp) else { return };
+    let (leg, tag) = (&id.leg, &id.responder_tag);
+    if call::helpers::reliable::answer_shown_reliably(call, leg, tag, id.invite_cseq) {
+        return;
+    }
+    if let Some(Described::Answer(answer)) = first_description(call, &id, resp) {
+        call::helpers::reliable::keep_reliable_answer(call, &id, answer);
+    }
+}
+
+/// What the first description of an early dialog is to the INVITE its
+/// provisional answers (RFC 3264 §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Described<'a> {
+    /// The offer, the INVITE having made none.
+    Offer(&'a [u8]),
+    /// The answer to the INVITE's offer.
+    Answer(&'a [u8]),
+}
+
+/// The description `resp`, the reliable provisional `id`, carries, where none
+/// before it on its early dialog carried one.
+fn first_description<'a>(
+    call: &Call,
+    id: &ProvisionalId,
+    resp: &'a SipResponse,
+) -> Option<Described<'a>> {
+    let sdp = resp.sdp().filter(|_| !call::helpers::described_before(call, id))?;
+    let offered = relay::invite_carried_offer(call, &id.leg, id.invite_cseq.as_i64());
+    Some(if offered { Described::Answer(sdp) } else { Described::Offer(sdp) })
 }
 
 /// The dialog a sibling fork's reliable provisional past the answer names on
@@ -209,19 +245,6 @@ fn dials_the_leg(call: &Call, id: &ProvisionalId) -> bool {
     call::helpers::find_leg(call, &id.leg)
         .and_then(|l| l.dialled_cseq())
         .is_some_and(|cseq| cseq == id.invite_cseq.as_i64())
-}
-
-/// Whether no party is shown the answer `id` gives the offer of its INVITE:
-/// the caller holds a final where that INVITE dialled the leg, or it is a
-/// re-INVITE of this stack's own, relayed for no one.
-fn on_own_account(call: &Call, id: &ProvisionalId) -> bool {
-    if dials_the_leg(call, id) {
-        return call.a_leg.invite_final_sent().is_some();
-    }
-    let relayed = call::helpers::find_leg(call, &id.leg)
-        .and_then(|leg| call::helpers::dialog_with_peer(leg, &id.responder_tag))
-        .and_then(call::helpers::invite_relay);
-    relayed.is_none_or(|r| r.outbound_cseq != id.invite_cseq.as_i64())
 }
 
 /// The responder's dialog of `id` owes the answer to `offer` in the PRACK of

@@ -229,20 +229,6 @@ define_service! {
                 ok(actions)
             },
         },
-        // ── answering-dialog-identity — which caller dialog the 200 OK lands in ─
-        //
-        // Composes with CORE `confirm-dialog`: the callee dialog the 2xx confirms
-        // decides the a-facing tag. Shown to the caller (a relayed 180 mapped
-        // it): nothing to add, the map already names that 180's tag. Never
-        // shown, while a bare 180 pinned another dialog: `MapUnshownDialog`
-        // mints a fresh tag first, so the 200 opens a second caller dialog (RFC
-        // 3261 §12.1.2) instead of re-tagging the one she rang on. (fake-prack)
-        // stage the winning dialog's cached SDP into the relayed 200. The engine
-        // is first-match-wins, so when this rule acts it must replay
-        // `confirm-dialog`'s action sequence itself (see `confirm_dialog_actions`);
-        // with nothing to add it declines (`None`) and `confirm-dialog` (CORE,
-        // ranked just below) handles the 2xx. No cursor move — the call bridges
-        // via the `global-call` machine; the masking property persists.
         // A 2xx on a leg being CANCELled is NOT matched (`source_leg_not_cancelling`):
         // it defers to CORE `cancel-200-crossing`, which reaps
         // the abandoned callee (ACK+BYE) instead of bridging it to a caller the
@@ -251,12 +237,12 @@ define_service! {
         // `re-ack-retransmitted-2xx` (RFC 3261 §13.2.2.4) and the answer path
         // never re-runs.
         sm_rule! {
-            id: "answering-dialog-identity",
+            id: "fake-prack-answer",
             machine: RELAY_FIRST_18X_MACHINE,
             active: [ Phase::Masking, Phase::Suppressing ],
             transitions: [],
             effects: [
-                Effect::Relay { label: "200 OK → A (shown dialog: the 180's To-tag; unshown: a fresh one; fake-prack: inject cached SDP)" },
+                Effect::Relay { label: "200 OK → A (fake-prack: inject cached SDP)" },
                 Effect::LifecycleCommand { label: "merge A↔B (bridge)" },
                 Effect::GuardTimer { timer: TimerType::NoAnswer, scope: call::TimerScopeKind::Leg, label: "cancel B no-answer" },
                 Effect::GuardTimer { timer: TimerType::SetupTimeout, scope: call::TimerScopeKind::Setup, label: "cancel the setup deadline" },
@@ -274,18 +260,6 @@ define_service! {
                 let b_tag = resp.to().tag().map(str::to_owned).unwrap_or_default();
                 let leg = ctx.source_leg_id.to_string();
                 let mut actions = Vec::new();
-
-                // `first_relayed` scopes the fresh tag to a dialog pinned by
-                // THIS machine's bare 180: an a-dialog another service pinned
-                // (an MRF early-media 183) is that service's to re-identify.
-                // A tagless 2xx names no dialog (§12.1.2) and takes the primary.
-                let shown = b_tag.is_empty() || ctx.call.fronting_dialog(&leg, &b_tag).is_some();
-                if !shown && ctx.call.relay_first_18x_first_relayed() {
-                    actions.push(RuleAction::MapUnshownDialog {
-                        b_leg_id: leg.clone(),
-                        b_tag: b_tag.to_string(),
-                    });
-                }
 
                 // fake-prack: a 2xx with no description gives alice the one
                 // this dialog's exchange left for her; a 2xx with its own is
@@ -498,7 +472,7 @@ pub fn project_cursor(call: &mut Call) {
     }
 }
 
-/// Replay `confirm-dialog`'s action sequence (the `answering-dialog-identity` rule
+/// Replay `confirm-dialog`'s action sequence (the `fake-prack-answer` rule
 /// composes with it: it wins the 2xx match, so it must emit confirm-dialog's
 /// effects itself). Kept in sync with the CORE `confirm-dialog` rule
 /// (`defaults::core_rules`). The §13.3.1.4 un-ACKed-2xx ladder is no rule's

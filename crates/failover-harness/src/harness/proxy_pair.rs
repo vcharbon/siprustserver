@@ -101,6 +101,22 @@ impl FailoverHarness {
         ProxyPair { a, b, flows }
     }
 
+    /// [`spawn_proxy_pair`](Self::spawn_proxy_pair), each instance holding connections at
+    /// one outside address of this harness: A at the first, its links leaving from `addr`,
+    /// B at the second, its links leaving from `inside_b`.
+    pub async fn spawn_proxy_pair_with_connections(
+        &mut self,
+        addr: &str,
+        inside_b: SocketAddr,
+        workers: &[(&str, SocketAddr)],
+    ) -> ProxyPair {
+        let mut pair = self.spawn_proxy_pair(addr, workers).await;
+        let inside_a = pair.addr();
+        self.hold_connections_at(&mut pair.a, inside_a, 0..1).await;
+        self.hold_connections_at(&mut pair.b, inside_b, 1..2).await;
+        pair
+    }
+
     /// Instance `which` of a pair at `addr`; A binds first, so it takes the
     /// shared address's first slot.
     async fn spawn_pair_instance(
@@ -129,7 +145,7 @@ impl FailoverHarness {
         let b2bua_harness::ProxyCoreParts { addr: sock, registry, metrics, observer: _, task } =
             parts;
         let notices = self.spawn_dead_notifier(&node, sock, &registry).await;
-        self.views.watch_proxy([lane], registry.clone());
+        self.views.watch_proxy([lane], registry.clone(), None);
         ProxySut {
             addr: sock,
             ext_addr: None,
@@ -140,6 +156,7 @@ impl FailoverHarness {
             probe_task: None,
             notices,
             node,
+            connections: None,
         }
     }
 }

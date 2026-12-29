@@ -58,41 +58,71 @@ pub fn text(rng: &mut Rng, all_chars: bool) -> (String, &'static str) {
     injection(rng)
 }
 
+/// The hostile headers a draw picks from: (name, label).
+pub(crate) const HEADERS: [(&str, &str); 17] = [
+    ("X-Fuzz-Emoji", "emoji"),
+    ("Subject", "subject-utf8"),
+    ("X-Fuzz-Rtl", "bidi"),
+    ("X-Fuzz-Zw", "zero-width"),
+    ("X-Fuzz-Long", "long-utf8"),
+    ("X-Fuzz-Combining", "combining"),
+    ("X-Fuzz-Astral", "astral"),
+    ("X-Fuzz-Quote", "separators"),
+    ("User-Agent", "ua-comment"),
+    ("X-Fuzz-NonChar", "nonchar"),
+    ("x-FUZZ-cAsE", "name-case"),
+    ("s", "compact-subject"),
+    ("X-Fuzz-Lws", "lws"),
+    ("X-Fuzz-Huge", "huge"),
+    ("X-Fuzz-Percent", "percent"),
+    ("X-Fuzz-Inject", "injection"),
+    ("X-Fuzz-Ascii-Edge", "ascii-edge"),
+];
+
+/// The label of an extension header whose name and value hold every character,
+/// and how its name begins.
+const ALL_CHARS: (&str, &str) = ("X-Fz-", "all-chars");
+
+/// Whether `name` is an extension header's.
+pub(crate) fn is_extension(name: &str) -> bool {
+    name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("x-"))
+}
+
+/// Whether [`header`] labels the header `name` `label`.
+pub(crate) fn is_labelled(name: &str, label: &str) -> bool {
+    let (begins, all_chars) = ALL_CHARS;
+    HEADERS.contains(&(name, label)) || (label == all_chars && name.starts_with(begins))
+}
+
 /// One hostile header: (name, value, label). With `all_chars`, one draw in
 /// two is an extension header whose name holds every `token` character and
 /// whose value every `TEXT-UTF8char`.
 pub fn header(rng: &mut Rng, all_chars: bool) -> (String, String, &'static str) {
     if all_chars && rng.chance(50) {
-        let name = format!("X-Fz-{}", crate::chars::token(rng));
-        return (name, crate::chars::text(rng), "all-chars");
+        let (begins, label) = ALL_CHARS;
+        return (format!("{begins}{}", crate::chars::token(rng)), crate::chars::text(rng), label);
     }
-    let pick = rng.below(17);
-    let (name, value, label): (&str, String, &str) = match pick {
-        0 => ("X-Fuzz-Emoji", "😀🎉 👨‍👩‍👧‍👦 🇫🇷 🏳️‍🌈".into(), "emoji"),
-        1 => ("Subject", "Zoë Ñandú — 東京 مرحبا שלום".into(), "subject-utf8"),
-        2 => ("X-Fuzz-Rtl", "\u{202E}gnp.exe\u{202C} \u{200F}rtl".into(), "bidi"),
-        3 => ("X-Fuzz-Zw", "a\u{200B}b\u{200D}c\u{FEFF}d\u{2060}".into(), "zero-width"),
-        4 => ("X-Fuzz-Long", "é".repeat(100 + rng.below(350) as usize), "long-utf8"),
-        5 => (
-            "X-Fuzz-Combining",
-            "Z\u{334}\u{321}\u{327}\u{31b}\u{31c}\u{31e}a\u{337}l\u{338}g\u{335}o\u{334}".into(),
-            "combining",
-        ),
-        6 => ("X-Fuzz-Astral", "𝕳𝖊𝖑𝖑𝖔 𐍈 🜁 \u{10FFFD}".into(), "astral"),
-        7 => (
-            "X-Fuzz-Quote",
-            "\"quoted ; , \\\" \" <sip:not@a.uri> ;p=\"x\" , comma".into(),
-            "separators",
-        ),
-        8 => ("User-Agent", "fuzz/1.0 (Zoë ☎ (nested (deep)) 😀)".into(), "ua-comment"),
-        9 => ("X-Fuzz-NonChar", "\u{FFFE}\u{FFFF}\u{FFFD}\u{1FFFE}".into(), "nonchar"),
-        10 => ("x-FUZZ-cAsE", "MiXeD".into(), "name-case"),
-        11 => ("s", "compact subject 😀".into(), "compact-subject"),
-        12 => ("X-Fuzz-Lws", "a    b\t\tc   ".into(), "lws"),
-        13 => ("X-Fuzz-Huge", "ü".repeat(600 + rng.below(1200) as usize), "huge"),
-        14 => ("X-Fuzz-Percent", "%00%0D%0A%FF%C3%28 %%%".into(), "percent"),
-        15 => ("X-Fuzz-Inject", injection(rng).0, "injection"),
-        _ => ("X-Fuzz-Ascii-Edge", "!#$%&'*+-.^_`|~ {}[]\\/?=@:".into(), "ascii-edge"),
+    let (name, label) = *rng.pick(&HEADERS);
+    let value: String = match label {
+        "emoji" => "😀🎉 👨‍👩‍👧‍👦 🇫🇷 🏳️‍🌈".into(),
+        "subject-utf8" => "Zoë Ñandú — 東京 مرحبا שלום".into(),
+        "bidi" => "\u{202E}gnp.exe\u{202C} \u{200F}rtl".into(),
+        "zero-width" => "a\u{200B}b\u{200D}c\u{FEFF}d\u{2060}".into(),
+        "long-utf8" => "é".repeat(100 + rng.below(350) as usize),
+        "combining" => {
+            "Z\u{334}\u{321}\u{327}\u{31b}\u{31c}\u{31e}a\u{337}l\u{338}g\u{335}o\u{334}".into()
+        }
+        "astral" => "𝕳𝖊𝖑𝖑𝖔 𐍈 🜁 \u{10FFFD}".into(),
+        "separators" => "\"quoted ; , \\\" \" <sip:not@a.uri> ;p=\"x\" , comma".into(),
+        "ua-comment" => "fuzz/1.0 (Zoë ☎ (nested (deep)) 😀)".into(),
+        "nonchar" => "\u{FFFE}\u{FFFF}\u{FFFD}\u{1FFFE}".into(),
+        "name-case" => "MiXeD".into(),
+        "compact-subject" => "compact subject 😀".into(),
+        "lws" => "a    b\t\tc   ".into(),
+        "huge" => "ü".repeat(600 + rng.below(1200) as usize),
+        "percent" => "%00%0D%0A%FF%C3%28 %%%".into(),
+        "injection" => injection(rng).0,
+        _ => "!#$%&'*+-.^_`|~ {}[]\\/?=@:".into(),
     };
     (name.to_string(), value, label)
 }

@@ -188,6 +188,7 @@ async fn fail_open_admits_when_limiter_is_cut() {
 
 #[tokio::test]
 async fn shared_counting_across_two_workers() {
+    b2bua_harness::one_worker("the test names two workers itself");
     let h = Harness::with_transit_delay("limiter-x-worker", 0);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let carol = h.agent("carol", "127.0.0.1:5061").await;

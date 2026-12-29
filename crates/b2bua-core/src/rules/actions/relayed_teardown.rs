@@ -20,11 +20,6 @@ pub(super) struct Relayed {
 }
 
 impl Relayed {
-    /// Nothing of a peer's: a request this stack mints on its own account.
-    pub(super) fn none() -> Self {
-        Self::headers(Vec::new())
-    }
-
     /// Headers alone, no body, on this stack's own account.
     pub(super) fn headers(headers: Vec<SipHeader>) -> Self {
         Self { headers, body: Vec::new(), content_type: None, from: None }

@@ -140,7 +140,7 @@ pub fn ack_lost_non_2xx(
     let (ack, dest) = apply_b_leg_egress(config, &leg.leg_id, &gen_dialog.route_set, ack, dest);
     Some(OutboundSipEffect {
         body: OutboundBody::Request(ack),
-        mode: OutboundTxnMode::Raw,
+        mode: OutboundTxnMode::HopAck,
         destination: dest,
         label: format!("ACK (non-2xx) → {}", leg.leg_id),
         leg_id: Some(leg.leg_id.clone()),

@@ -239,6 +239,18 @@ pub trait TurnProbe: Send + Sync {
     /// Called by `node` at each [`SharedStep`]: a probe that panics here
     /// panics that step.
     fn shared_step(&self, _node: &str, _step: SharedStep<'_>) {}
+
+    /// The backup, by ordinal, of a new call of `node` the proxy gave none;
+    /// `None` leaves it with none.
+    fn unplaced_backup(&self, _node: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether a node back from a restart leaves the keepalives of the calls
+    /// it takes back where they were due, not spread ahead of it.
+    fn keeps_probe_schedule(&self) -> bool {
+        false
+    }
 }
 
 /// The handle a worker carries: no probe by default.
@@ -338,6 +350,19 @@ impl TurnProbes {
         if let Some(probe) = &self.0 {
             probe.shared_step(node, step);
         }
+    }
+
+    /// Where a new call of `node` the proxy gave no backup is placed: nowhere
+    /// without a probe.
+    pub(crate) fn unplaced(&self, node: &str) -> Option<crate::store::CallTopology> {
+        let backup = self.0.as_ref()?.unplaced_backup(node)?;
+        Some(crate::store::CallTopology::new(node, backup, 1, 0))
+    }
+
+    /// Whether the restored keepalives stay where they were due; not without a
+    /// probe.
+    pub(crate) fn keeps_probe_schedule(&self) -> bool {
+        self.0.as_ref().is_some_and(|probe| probe.keeps_probe_schedule())
     }
 
     /// Report the sub-point `mark` builds and wait out the hold, if any. The

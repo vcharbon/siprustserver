@@ -33,6 +33,10 @@ use crate::limiter::release_queue::ReleaseFlush;
 /// big tick.
 const DRAIN_POLL: Duration = Duration::from_millis(100);
 
+/// How often the exit is looked at once the links ended: what a front proxy keeps for the
+/// backup waits for it.
+const LEFT_POLL: Duration = Duration::from_millis(2);
+
 /// An owned, clone-cheap probe the drain reads on each poll tick. Owned so the
 /// wait can outlive the caller's borrow of whatever it reads.
 pub type Probe<T> = Arc<dyn Fn() -> T + Send + Sync>;
@@ -61,6 +65,11 @@ pub type EndUnheld = Arc<dyn Fn() -> GraceEnd + Send + Sync>;
 /// The worker's limiter release flush, bounded by the duration it is given.
 pub type ReleaseFlusher =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ReleaseFlush> + Send>> + Send + Sync>;
+
+/// The end of a worker's links, bounded by the duration it is given; answers whether it had
+/// one.
+pub type LinksEnder =
+    Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 /// Why the drain returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +146,9 @@ pub struct DrainInputs {
     /// the media relay a worker given one holds, before an exit; answers
     /// what the limiter's flush did.
     pub flush_releases: ReleaseFlusher,
+    /// Asks the front proxies for no more on their links and serves what they had written,
+    /// within the duration it is given; at once on a worker with no link.
+    pub end_links: LinksEnder,
     /// Releases the worker's queues still have to send (none once they are
     /// stopped): an exit is taken only with none.
     pub releases_waiting: Probe<usize>,
@@ -165,6 +177,7 @@ impl DrainInputs {
             withdrawn: Arc::new(withdrawn),
             accept_window: Arc::new(|| AcceptWindow::Unopened),
             flush_releases: Arc::new(|_| Box::pin(async { ReleaseFlush::default() })),
+            end_links: Arc::new(|_| Box::pin(async { false })),
             releases_waiting: Arc::new(|| 0),
             outboxes_waiting: Arc::new(|| 0),
             end_unheld: Arc::new(GraceEnd::none),
@@ -198,6 +211,15 @@ impl DrainInputs {
         waiting: impl Fn() -> usize + Send + Sync + 'static,
     ) -> Self {
         self.releases_waiting = Arc::new(waiting);
+        self
+    }
+
+    /// These inputs with `end` ending the links (the default has none to end).
+    pub fn with_links_ended_by(
+        mut self,
+        end: impl Fn(Duration) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync + 'static,
+    ) -> Self {
+        self.end_links = Arc::new(end);
         self
     }
 
@@ -260,8 +282,11 @@ pub struct DrainBounds {
 /// Latch nothing here — the caller has already moved the node to `Draining` (so
 /// the proxy is steering new calls away). Once the node's accept window has
 /// closed, this waits for the first of: the live calls clearing, a withdrawn
-/// node's backups holding them past the floor, or the grace; then flushes the release queue within `release_flush`. An exit
-/// is taken only if it still holds once the flush is done (a clean exit's
+/// node's backups holding them past the floor, or the grace; then flushes the
+/// release queue within `release_flush`, and ends the links of the front proxies
+/// ([`DrainInputs::end_links`]) with what is left of the grace plus the flush bound: all the
+/// flush did not take, so nothing after one that begins at the grace and runs to its bound.
+/// An exit is taken only if it still holds once both are done (a clean exit's
 /// condition, and an empty release queue); otherwise the wait goes on, and the
 /// drain never returns later than the grace plus the flush bound, where what
 /// is still queued is given up. At the grace the calls no peer holds are
@@ -275,6 +300,7 @@ pub async fn drain_until_quiescent(inputs: DrainInputs, bounds: DrainBounds) -> 
     let deadline = start + bounds.grace;
     let floor_at = start + bounds.floor;
     let mut ceiling = deadline + bounds.release_flush;
+    let mut poll = DRAIN_POLL;
     let mut flushed = ReleaseFlush::default();
     let flush = async |flushed: &mut ReleaseFlush, within: Duration| {
         let flush = (inputs.flush_releases)(within).await;
@@ -308,6 +334,10 @@ pub async fn drain_until_quiescent(inputs: DrainInputs, bounds: DrainBounds) -> 
         if graced.is_some() || exit_at(&inputs, now, floor_at, deadline).0.is_some() {
             flush(&mut flushed, bounds.release_flush.min(ceiling.saturating_duration_since(now)))
                 .await;
+            let left = ceiling.saturating_duration_since(tokio::time::Instant::now());
+            if (inputs.end_links)(left).await {
+                poll = LEFT_POLL;
+            }
             // The node served its calls while it flushed: a clean exit must
             // still hold; past the deadline an exit always stands.
             let now = tokio::time::Instant::now();
@@ -321,7 +351,7 @@ pub async fn drain_until_quiescent(inputs: DrainInputs, bounds: DrainBounds) -> 
                         // A release queued after the flush emptied the queue,
                         // or an outbox entry not yet sent: flush again, one
                         // poll later at most.
-                        tokio::time::sleep(DRAIN_POLL.min(ceiling - now)).await;
+                        tokio::time::sleep(poll.min(ceiling - now)).await;
                         continue;
                     }
                     flush(&mut flushed, Duration::ZERO).await;
@@ -338,7 +368,7 @@ pub async fn drain_until_quiescent(inputs: DrainInputs, bounds: DrainBounds) -> 
         // that won't quiesce reaches its grace *at* the grace, and one whose
         // peers are already current exits *at* the floor, not a tick late.
         let now = tokio::time::Instant::now();
-        let mut wait = DRAIN_POLL.min(deadline.saturating_duration_since(now));
+        let mut wait = poll.min(deadline.saturating_duration_since(now));
         if floor_at > now {
             wait = wait.min(floor_at - now);
         }

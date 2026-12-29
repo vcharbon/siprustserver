@@ -644,12 +644,17 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
             Duration::from_millis(wire.max(node).max(1))
         };
         let dead = || dir_actor.is_dead() || view.node_fault().cut;
-        let held = || {
+        let stalled = || {
             let node = view.node_fault();
             dir_actor.stalled.load(Ordering::SeqCst)
                 || node.stalled
                 || (node.served_stalled && shared_actor.is_listener(view.wire.0))
-                || view.partitioned()
+        };
+        let held = || stalled() || view.partitioned();
+        let let_through = async || {
+            while stalled() && !dead() {
+                dir_actor.wake.notified().await;
+            }
         };
 
         loop {
@@ -673,6 +678,7 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
                     Err(mpsc::error::TryRecvError::Empty) => break,
                     Err(mpsc::error::TryRecvError::Disconnected) => {
                         if pending.is_empty() {
+                            let_through().await;
                             drop(inbound_tx); // sender gone, nothing left → close
                             return;
                         }
@@ -694,7 +700,7 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
                             shared_actor.in_flight.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
-                        None => { drop(inbound_tx); return; }
+                        None => { let_through().await; drop(inbound_tx); return; }
                     }
                 }
             }
@@ -717,7 +723,6 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
             }
 
             if dead() {
-                // Account for everything still pending as no-longer-in-flight.
                 shared_actor.in_flight.fetch_sub(pending.len() as i64, Ordering::Relaxed);
                 drop(inbound_tx);
                 return;
@@ -742,7 +747,6 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
                             // Buffer full → drop the subscriber (cut).
                             dir_actor.cut.store(true, Ordering::SeqCst);
                             shared_actor.in_flight.fetch_sub(1, Ordering::Relaxed);
-                            // Remaining pending no longer in flight.
                             shared_actor
                                 .in_flight
                                 .fetch_sub(pending.len() as i64, Ordering::Relaxed);

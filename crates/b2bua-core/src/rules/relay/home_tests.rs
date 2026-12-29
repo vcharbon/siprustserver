@@ -22,6 +22,7 @@ fn two_homes() -> B2buaConfig {
                 ip: "192.0.2.10".parse().expect("an address"),
                 port: 5060,
                 contact_host: None,
+                contact_port: None,
             },
             Home {
                 transport: Transport::Udp,
@@ -29,6 +30,7 @@ fn two_homes() -> B2buaConfig {
                 ip: "198.51.100.10".parse().expect("an address"),
                 port: 5080,
                 contact_host: None,
+                contact_port: None,
             },
         ],
         ..B2buaConfig::default()
@@ -56,6 +58,7 @@ fn homes_by_transport() -> B2buaConfig {
         port,
         transport,
         contact_host: None,
+        contact_port: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
@@ -111,6 +114,51 @@ fn a_leg_for_a_named_peer_is_dialled_where_peers_are_known_or_not_at_all() {
     let front = crate::config::Front::single_face("192.0.2.20", 5060);
     let proxied = B2buaConfig { front, ..one };
     assert!(dialled_home(&proxied, &call, to_peer).is_err(), "every leg is with the proxy");
+}
+
+/// A worker behind the front proxy, whose second home stands for an outside address over
+/// TLS and whose third for one over TCP.
+fn behind_the_proxy() -> B2buaConfig {
+    let mut config = homes_by_transport();
+    config.front = crate::config::Front::single_face("192.0.2.1", 5060);
+    let outside = |name: &str, transport, port| Home {
+        contact_host: Some("sip1.example.com".parse().expect("a host")),
+        contact_port: Some(port),
+        name: name.into(),
+        transport,
+        ..config.homes[0].clone()
+    };
+    let further = [outside("tls", Transport::Tls, 5061), outside("tcp", Transport::Tcp, 5060)];
+    config.homes.truncate(1);
+    config.homes.extend(further);
+    config.validate_homes().expect("homes behind the proxy");
+    config
+}
+
+/// The proxy names the peer of each message it hands over its link, so a leg there is
+/// with that peer. The leg's Contact is for the peer, its Via for the link.
+#[test]
+fn a_leg_behind_the_proxy_is_dialled_to_a_named_peer_on_a_home_over_tls_alone() {
+    let config = behind_the_proxy();
+    let call = arrived_on(&config, 1);
+    let contact = &call.a_leg.contact;
+    assert!(contact.contains("@sip1.example.com:5061;transport=tls"), "{contact}");
+    let via = crate::stack_identity::LocalAddress::of(&config, Some("tls"));
+    assert_eq!((via.ip, via.port, via.transport), ("192.0.2.10", 5060, Transport::Tcp));
+
+    let to_peer = StatedHome { peer: Some("carrier"), ..StatedHome::default() };
+    assert_eq!(dialled_home(&config, &call, to_peer), Ok(Some("tls".into())));
+    assert!(dialled_home(&config, &call, over("tls")).is_err(), "whom it is with is not told");
+    assert_eq!(dialled_home(&config, &call, over("tcp")), Ok(Some("tcp".into())));
+    for elsewhere in ["udp", "tcp"] {
+        let over = StatedHome { transport: Some(elsewhere), ..to_peer };
+        assert!(dialled_home(&config, &call, over).is_err(), "over {elsewhere}");
+    }
+    let mut first = config.clone();
+    first.sip_transport = Transport::Tls;
+    first.homes[0].transport = Transport::Tls;
+    let on_first = StatedHome { name: Some("udp"), ..to_peer };
+    assert!(dialled_home(&first, &call, on_first).is_err(), "its connections are the proxy's");
 }
 
 #[test]

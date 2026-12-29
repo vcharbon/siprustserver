@@ -9,7 +9,7 @@ use crate::generated::{
 use sip_message::generators::{
     GenerateInDialogRequestOpts, GenerateResponseOpts, InDialogMethod, StackDialog,
 };
-use sip_message::header::{self, HeaderName, Uri, Via};
+use sip_message::header::{self, HeaderName, HeaderValue, Uri, Via};
 use sip_message::{SipRequest, SipStr};
 
 fn dialog(route_set: Vec<String>) -> StackDialog {
@@ -27,12 +27,17 @@ fn dialog(route_set: Vec<String>) -> StackDialog {
 
 /// The re-INVITE `d` sends, and the 488 its peer answers it with.
 fn round(d: &StackDialog) -> (SipRequest, sip_message::SipResponse) {
+    round_on(d, Via::udp("10.0.0.1", 5060).with_branch("z9hG4bKround8"))
+}
+
+/// [`round`], the re-INVITE's top Via `via` as its peer reads it.
+fn round_on(d: &StackDialog, via: Via) -> (SipRequest, sip_message::SipResponse) {
     let contact = Uri::parse(&SipStr::owned("sip:b2bua@10.0.0.1:5060")).expect("a URI");
     let invite = generate_in_dialog_request(
         InDialogMethod::Invite,
         d,
         &GenerateInDialogRequestOpts {
-            via: Some(Via::udp("10.0.0.1", 5060).with_branch("z9hG4bKround8")),
+            via: Some(via),
             contact: Some(header::Contact::from_uri(contact)),
             ..Default::default()
         },
@@ -91,4 +96,15 @@ fn the_ack_built_from_the_dialog_follows_the_invites_strict_route_set() {
         "<sip:strict1.example.com>".to_string(),
         "<sip:proxy2.example.com;lr>".to_string(),
     ]));
+}
+
+/// The Via is the INVITE's as it left (RFC 3261 §17.1.1.3), without what the
+/// next hop stamped on it (§18.2.1, RFC 3581 §4).
+#[test]
+fn the_ack_built_from_the_dialog_states_the_via_the_invite_left_with() {
+    let left = Via::udp("10.0.0.1", 5060).with_branch("z9hG4bKround8").requesting_rport();
+    let read = left.clone().stamped_from("198.51.100.4", 40_000);
+    let (_, refused) = round_on(&dialog(vec![]), read);
+    let ack = generate_ack_for_non_2xx_in_dialog(&dialog(vec![]), &refused);
+    assert_eq!(lines(&ack, HeaderName::Via), [left.to_wire()]);
 }

@@ -129,12 +129,13 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let awaits = wire.as_ref().is_some_and(CallWire::awaits);
     let releases = failed && wire.as_ref().is_some_and(CallWire::answered);
     let end = hold::CallEnd { failed, open: net.awaits_peer(), recorded: binder.is_recording() };
+    let echo_parties = net.echo_parties();
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
     let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
 
     let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
-    let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
+    let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers, &echo_parties);
     let (outcome, accepted, beside) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
     let accepted_ok = matches!(outcome, CallOutcome::Ok { .. });

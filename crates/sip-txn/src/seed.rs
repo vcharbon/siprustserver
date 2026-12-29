@@ -4,24 +4,69 @@
 
 use std::net::SocketAddr;
 
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{SipHeader, SipRequest, SipResponse};
+use sip_net::PeerAt;
+
+use crate::layer::via_marks::extract_via_custom_params;
+use crate::HomeId;
+
+/// A transaction to rebuild, where it lives and whom it is with, as the record of its
+/// leg states them.
+#[derive(Debug, Clone)]
+pub struct HomedSeed {
+    pub txn: TxnSeed,
+    /// The home it sends from, and takes messages on alone.
+    pub home: HomeId,
+    /// The authenticated peer it is with, and nobody else; `None` where peers are not
+    /// authenticated. On a home whose peers are, a transaction that names none is
+    /// nobody's.
+    pub peer: Option<PeerAt>,
+    /// On a client INVITE that dialled its leg: the BYE its late 2xx may draw.
+    pub bye: SeededBye,
+}
+
+/// What the BYE of a dialog that a 2xx to a seeded INVITE opens states, once the
+/// INVITE's call is released (RFC 3261 §15.1.1): what the node that sent the INVITE
+/// would have stated. Empty, the BYE is numbered from the INVITE and states no line
+/// past the dialog's own.
+#[derive(Debug, Clone, Default)]
+pub struct SeededBye {
+    /// By To-tag, the highest CSeq this side spent on each early dialog it sent a
+    /// request on (§12.2.1.1).
+    pub spent: Vec<(String, u32)>,
+    /// The header lines, `Reason` (RFC 3326 §2) among them.
+    pub lines: Box<[SipHeader]>,
+}
+
+impl From<TxnSeed> for HomedSeed {
+    /// On the first home, with no authenticated peer, its BYE stated nothing.
+    fn from(txn: TxnSeed) -> Self {
+        Self { txn, home: HomeId::FIRST, peer: None, bye: SeededBye::default() }
+    }
+}
 
 /// One transaction to rebuild, typed on the record's terms
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
-/// held it: an INVITE seed runs no retransmit ladder; a client one the record
-/// holds no provisional for re-sends its INVITE once, unless it gave up.
+/// held it. A client INVITE the record holds no provisional for is re-sent at the
+/// seed, unless it gave up; no other INVITE seed is.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
     /// keyed by the INVITE's top-Via branch and attributed from its Via `cr` /
-    /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
+    /// `lg` params. `bound_ms` is what is left
     /// of the Timer B the first copy started, for an INVITE nothing answered
     /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
-    /// dead already (ADR-0044); with none the INVITE bound is armed from the seed.
+    /// dead already (ADR-0044).
+    /// `invite_left_ms` is what is left, where `bound_ms` is none, of the INVITE
+    /// bound the first copy started, 0 once it ended, its end reported; `None`
+    /// where the record names no end, the whole bound then runs from the seed.
+    /// The first-response deadline and Timer B run from that first copy too. Each
+    /// of the three, ended or not, leaves a callee that answered 2xx the time to
+    /// repeat it (§13.3.1.4).
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
-    /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
+    /// §9.1), and the INVITE is re-sent at the seed so the callee resends
     /// its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
     /// its first provisional (§9.1), so sent at the seed, with no INVITE, on
@@ -37,18 +82,23 @@ pub enum TxnSeed {
         cancel: Option<Box<SipRequest>>,
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
         bound_ms: Option<u64>,
+        invite_left_ms: Option<u64>,
     },
-    /// A client INVITE this side sent toward `dest` that nothing answered and
-    /// Timer B ended (RFC 3261 §17.1.1.2): keyed and attributed as
+    /// A client INVITE this side sent toward `dest`, 64·T1 ago or more, and sends
+    /// no more: Timer B ended it (RFC 3261 §17.1.1.2), or may have. Keyed and attributed as
     /// `ClientInvite` is, held for `bound_ms` from the seed, what is left of
     /// the give-up's hold. Nothing is sent for it and its end is not reported.
-    /// A late provisional releases `cancel` (§9.1); a late final is taken as on
-    /// the node that gave up.
+    /// A late provisional releases `cancel` (§9.1); a late non-2xx is ACKed.
+    /// `takes_2xx` says a late 2xx to a re-INVITE is handed up, for the consumer
+    /// to ACK (§13.2.2.4): the record does not rule out that its target rang,
+    /// and one who rang is under no Timer B. Else it is owed nothing (RFC 6026
+    /// §7.2). One to a dialling INVITE is always handed up.
     ClientGivenUp {
         invite: SipRequest,
         dest: SocketAddr,
         cancel: Option<Box<SipRequest>>,
         bound_ms: u64,
+        takes_2xx: bool,
     },
     /// A client INVITE this side sent toward `dest` that took a non-2xx
     /// final, its ACK not known to have left: `invite` as it left, keyed by
@@ -145,6 +195,56 @@ pub enum TxnSeed {
         bound_ms: u64,
         leg_id: Option<String>,
     },
+}
+
+impl TxnSeed {
+    /// The request or the response it is rebuilt from, and whether this side sent that
+    /// request.
+    fn stated(&self) -> (Stated<'_>, bool) {
+        match self {
+            Self::ClientInvite { invite, .. }
+            | Self::ClientGivenUp { invite, .. }
+            | Self::ClientRejected { invite, .. } => (Stated::Request(invite), true),
+            Self::ClientNonInvite { request, .. } => (Stated::Request(request), true),
+            Self::ServerInvite { request, .. } | Self::ServerNonInvite { request, .. } => {
+                (Stated::Request(request), false)
+            }
+            Self::ServerAccepted { response, .. }
+            | Self::ServerRejected { response, .. }
+            | Self::ServerNonInviteAnswered { response, .. } => (Stated::Response(response), false),
+        }
+    }
+
+    /// The leg it names: a client transaction's in the `lg` of its Via.
+    pub fn leg_id(&self) -> Option<String> {
+        match self {
+            Self::ServerInvite { leg_id, .. }
+            | Self::ServerAccepted { leg_id, .. }
+            | Self::ServerRejected { leg_id, .. }
+            | Self::ServerNonInvite { leg_id, .. }
+            | Self::ServerNonInviteAnswered { leg_id, .. } => leg_id.clone(),
+            Self::ClientInvite { invite, .. }
+            | Self::ClientGivenUp { invite, .. }
+            | Self::ClientRejected { invite, .. } => extract_via_custom_params(invite).leg_id,
+            Self::ClientNonInvite { request, .. } => extract_via_custom_params(request).leg_id,
+        }
+    }
+
+    /// The Call-ID of its request and this side's tag in its dialog, where it has one.
+    pub fn dialog(&self) -> (&str, Option<&str>) {
+        let (stated, is_client) = self.stated();
+        let (call_id, from, to) = match stated {
+            Stated::Request(req) => (req.call_id(), req.from(), req.to()),
+            Stated::Response(resp) => (resp.call_id(), resp.from(), resp.to()),
+        };
+        (call_id.as_str(), if is_client { from.tag() } else { to.tag() })
+    }
+}
+
+/// What a seed is rebuilt from.
+enum Stated<'a> {
+    Request(&'a SipRequest),
+    Response(&'a SipResponse),
 }
 
 /// What [`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer) made

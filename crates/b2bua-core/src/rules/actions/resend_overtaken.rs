@@ -113,7 +113,6 @@ impl ActionExecutor<'_> {
         let dialog = relay::to_gen_dialog(leg, on);
         let target = generators::in_dialog_request_uri(&dialog.remote_target, &dialog.route_set);
         let retargeted = target.text() != image.request_uri().text();
-        let uri = target.to_string();
         let invite = record.is_invite();
         let route = if invite {
             relay::route_past_front(self.config, &dialog.route_set)
@@ -121,7 +120,12 @@ impl ActionExecutor<'_> {
             String::new()
         };
         let offer = invite && !image.body().is_empty();
-        let facts = relay::RequestFacts { method: &record.method, uri: &uri, route: &route, offer };
+        let facts = relay::RequestFacts {
+            method: &record.method,
+            uri: &dialog.remote_target,
+            route: &route,
+            offer,
+        };
         let branch = self.turn.ids.new_branch();
         let homed = (self.config, relay::leg_home(call, leg_id));
         let via = relay::leg_via_on(homed, self.marks(call), leg_id, Some(facts), branch);

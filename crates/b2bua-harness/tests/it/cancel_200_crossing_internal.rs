@@ -206,7 +206,7 @@ async fn no_answer_reject_cancel_crossed_by_200_reaps_the_abandoned_callee() {
 
 /// **Composition regression:** the same no-answer CANCEL /
 /// crossing-200 flow with the `relayFirst18xTo180` **drop-sdp** machine armed.
-/// The SERVICE_LAYER 2xx rule (`answering-dialog-identity`, active in
+/// The SERVICE_LAYER 2xx rule (`fake-prack-answer`, active in
 /// `Masking`/`Suppressing`) defers on a `Cancelling` source leg, so CORE
 /// `cancel-200-crossing` reaps the crossing 200 (ACK + BYE) instead of merging
 /// it into the a-leg the teardown is rejecting. The mask survives the reap: the

@@ -1,6 +1,6 @@
 //! `shift_instants` moves every absolute instant of the record, and nothing
 //! else. The net is the field names: an integer whose key reads as an instant
-//! (`*_at`, `*_at_ms`, `timestamp`) moves by the offset, every other integer
+//! (`*_at`, `*_at_ms`, `deadline_ms`, `timestamp`) moves by the offset, every other integer
 //! stays, so an instant field added to the model is caught here unshifted.
 
 use call::helpers::shift_instants;
@@ -10,10 +10,10 @@ use serde_json::Value;
 use crate::common::representative_call;
 
 /// The representative call with every instant-bearing slice the fixture leaves
-/// empty filled in: a transfer, a termination, an own NOTIFY, when the ACK of
-/// the 2xx to the INVITE a dialog sent left and the last re-ACKed copy of that
-/// 2xx, the same of an earlier ACK it keeps, and a message ring entry on each
-/// leg.
+/// empty filled in: a transfer, a termination, an own NOTIFY, when the INVITE a
+/// dialog sent left, when the ACK of its 2xx did and the last re-ACKed copy of
+/// that 2xx, the same of an earlier ACK it keeps, the end of each INVITE it sent or
+/// keeps to send, and a message ring entry on each leg.
 fn every_instant_present() -> Call {
     let mut call = representative_call();
     call.transfer = Some(TransferState {
@@ -41,8 +41,17 @@ fn every_instant_present() -> Call {
             notify: Some(NotifyInFlight { cseq: 9000, sent_at_ms: 1_779_440_065_000 }),
             ..Subscription::new("refer", None)
         }];
+        let ends = Some(1_779_440_068_000);
+        if let Some(invite) = &mut dialog.sent_invite {
+            invite.deadline_ms = ends;
+        }
+        dialog.retry_waits = Some(Box::new(RequestRecord {
+            deadline_ms: ends,
+            ..RequestRecord::relayed("INVITE", 9001, 0)
+        }));
         dialog.refused_invite = Some(RefusedInvite { cseq: 7, timer_h_at_ms: 1_779_440_067_000 });
         if let Some(x) = call::helpers::sent_exchange_mut(dialog) {
+            x.sent_at_ms = Some(1_779_440_063_000);
             x.re_acked_copy = Some(ReAckedCopy { copy: 11, at_ms: 1_779_440_066_000 });
             x.earlier_acks = vec![EarlierAck {
                 ack: RetainedEmission::on_trigger(
@@ -55,6 +64,9 @@ fn every_instant_present() -> Call {
                 copies_received: 4,
                 re_acked_copy: Some(ReAckedCopy { copy: 4, at_ms: 1_779_440_064_000 }),
             }];
+        }
+        if let Some(invite) = &mut leg.invite {
+            invite.deadline_ms = ends;
         }
         leg.messages.entries.push(MessageEntry {
             seq: 1,
@@ -75,7 +87,9 @@ fn every_instant_present() -> Call {
 
 /// Whether `key` names an absolute instant.
 fn names_an_instant(key: &str) -> bool {
-    key.ends_with("_at") || key.ends_with("_at_ms") || key == "at_ms" || key == "timestamp"
+    key.ends_with("_at")
+        || key.ends_with("_at_ms")
+        || ["at_ms", "deadline_ms", "timestamp"].contains(&key)
 }
 
 /// Every integer leaf of `value` outside the opaque `ext` slots, as
@@ -138,6 +152,10 @@ fn every_instant_moves_by_the_offset_and_nothing_else_moves() {
         "messages",
         "earlier_acks",
         "refused_invite",
+        "sent_invite.deadline_ms",
+        "sent_invite.invite.sent_at_ms",
+        "retry_waits.deadline_ms",
+        ".invite.deadline_ms",
     ] {
         assert!(
             instants.iter().any(|p| p.contains(kind)),

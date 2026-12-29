@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::finding::{Finding, Section};
+use super::order::by_call;
+use super::words::{telling, Word};
 
 /// What a lane states of its run; a field it does not state reads empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -52,6 +54,14 @@ pub struct Signature {
     pub findings: u64,
     /// The distinct calls among them.
     pub calls: u64,
+    /// The calls that showed it first, by [`Finding::at_ms`], each counted
+    /// under one signature alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<u64>,
+    /// The words of the draw over-represented among those calls, where the
+    /// lane states what its passing calls drew.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
 }
 
 /// The `verdict.json` object.
@@ -75,8 +85,14 @@ pub struct Verdict {
 
 impl Verdict {
     /// The verdict of `run` over `findings` (their `sig` set), each check
-    /// declared in its section with what it judged.
-    pub fn of(run: Run, checks: &BTreeMap<String, (Section, u64)>, findings: &[Finding]) -> Self {
+    /// declared in its section with what it judged, each call's draw by the
+    /// name its findings give it (`draws`).
+    pub fn of(
+        run: Run,
+        checks: &BTreeMap<String, (Section, u64)>,
+        findings: &[Finding],
+        draws: &BTreeMap<String, String>,
+    ) -> Self {
         let mut black_box = BTreeMap::new();
         let mut sut_internal: Option<BTreeMap<String, Counts>> = None;
         for (name, (section, judged)) in checks {
@@ -101,7 +117,7 @@ impl Verdict {
             verdict: verdict.to_string(),
             black_box,
             sut_internal,
-            signatures: signatures(findings),
+            signatures: signatures(findings, draws),
         }
     }
 
@@ -120,7 +136,22 @@ pub(super) fn call_of(f: &Finding) -> Option<&str> {
 }
 
 /// The failure modes of `findings`, most findings first, then by signature.
-fn signatures(findings: &[Finding]) -> Vec<Signature> {
+fn signatures(findings: &[Finding], draws: &BTreeMap<String, String>) -> Vec<Signature> {
+    let calls = by_call(findings);
+    let mut first: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (call, ordered) in &calls {
+        ordered.findings.iter().take(1).for_each(|f| first.entry(&f.sig).or_default().push(call));
+    }
+    let passing: Vec<&str> = draws
+        .iter()
+        .filter(|(call, _)| !calls.contains_key(call.as_str()))
+        .map(|(_, draw)| draw.as_str())
+        .collect();
+    let words = |calls: &[&str]| {
+        let drawn: Vec<&str> =
+            calls.iter().filter_map(|call| draws.get(*call)).map(String::as_str).collect();
+        telling(&drawn, &passing)
+    };
     let mut by_sig: BTreeMap<&str, (Signature, BTreeSet<&str>)> = BTreeMap::new();
     for f in findings {
         let (row, calls) = by_sig.entry(f.sig.as_str()).or_insert_with(|| {
@@ -132,6 +163,8 @@ fn signatures(findings: &[Finding]) -> Vec<Signature> {
                 step: super::finding::signature_step(f),
                 findings: 0,
                 calls: 0,
+                first: None,
+                words: Vec::new(),
             };
             (row, BTreeSet::new())
         });
@@ -140,7 +173,11 @@ fn signatures(findings: &[Finding]) -> Vec<Signature> {
     }
     let mut rows: Vec<Signature> = by_sig
         .into_values()
-        .map(|(row, calls)| Signature { calls: calls.len() as u64, ..row })
+        .map(|(row, calls)| {
+            let first = first.get(row.sig.as_str()).map_or(&[][..], Vec::as_slice);
+            let (count, words) = (first.len() as u64, words(first));
+            Signature { calls: calls.len() as u64, first: Some(count), words, ..row }
+        })
         .collect();
     rows.sort_by(|a, b| b.findings.cmp(&a.findings).then_with(|| a.sig.cmp(&b.sig)));
     rows
@@ -182,15 +219,15 @@ mod tests {
             ("echo", Section::BlackBox, 10),
             ("reaped", Section::SutInternal, 9),
         ]);
-        let v = Verdict::of(Run::default(), &checks, &findings);
+        let v = Verdict::of(Run::default(), &checks, &findings, &BTreeMap::new());
         assert_eq!(v.verdict, "FINDINGS");
         assert_eq!(v.failed, 2);
         assert_eq!(v.counts("scenario"), Some(Counts { judged: 10, failed: 4 }));
         assert_eq!(v.black_box["echo"], Counts { judged: 10, failed: 0 });
         assert_eq!(v.sut_internal.as_ref().unwrap()["reaped"], Counts { judged: 9, failed: 1 });
-        let rows: Vec<(&str, u64, u64)> =
-            v.signatures.iter().map(|s| (s.sig.as_str(), s.findings, s.calls)).collect();
-        assert_eq!(rows, [("b", 3, 2), ("a", 1, 1), ("c", 1, 0)]);
+        let rows: Vec<(&str, u64, u64, Option<u64>)> =
+            v.signatures.iter().map(|s| (s.sig.as_str(), s.findings, s.calls, s.first)).collect();
+        assert_eq!(rows, [("b", 3, 2, Some(2)), ("a", 1, 1, Some(0)), ("c", 1, 0, Some(0))]);
         assert_eq!(v.signatures[0].step.as_deref(), Some("alice:ring"));
     }
 
@@ -199,11 +236,11 @@ mod tests {
     #[test]
     fn the_verdict_word_and_an_absent_internal_section() {
         let checks = checks(&[("scenario", Section::BlackBox, 3)]);
-        let pass = Verdict::of(Run::default(), &checks, &[]);
+        let pass = Verdict::of(Run::default(), &checks, &[], &BTreeMap::new());
         assert_eq!(pass.verdict, "PASS");
         let json = serde_json::to_value(&pass).unwrap();
         assert!(json.get("sut_internal").is_none(), "{json}");
         let error = Run { error: Some("no records".into()), ..Run::default() };
-        assert_eq!(Verdict::of(error, &checks, &[]).verdict, "ERROR");
+        assert_eq!(Verdict::of(error, &checks, &[], &BTreeMap::new()).verdict, "ERROR");
     }
 }

@@ -7,13 +7,13 @@
 //! [`record_route`](super::record_route), self-generated finals in
 //! [`reply`](super::reply).
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::emergency::is_emergency_request;
 use sip_message::header::{ProxyRequire, Unsupported, Via};
 use sip_message::option_tags::RESOURCE_PRIORITY;
-use sip_message::{hops, Method, SipMessage};
+use sip_message::outside::X_SIPRUST_OUTSIDE;
+use sip_message::{hops, HeaderName, Method, SipMessage, SipRequest};
 
 use crate::addr::ProxyAddr;
 use crate::branch::stateless_branch;
@@ -28,6 +28,7 @@ use crate::strategy::SelectOpts;
 use sip_message::received::observed_source;
 
 use super::super::ProxyCore;
+use super::classify::Classified;
 use super::reply::extra_header;
 use super::target::{repeat_hop, Chosen};
 use super::{received_branch, Arrival, RouteOutcome};
@@ -37,6 +38,16 @@ use super::{received_branch, Arrival, RouteOutcome};
 /// admits a call on its `Resource-Priority` (RFC 4412).
 fn unsupported_by_proxy(tag: &str) -> bool {
     !tag.eq_ignore_ascii_case(RESOURCE_PRIORITY)
+}
+
+/// What the memo knows of a request's transaction.
+struct Known<'a> {
+    /// Where the INVITE went, for the ACK to its non-2xx final.
+    ack_hop: Option<CancelEntry>,
+    /// The INVITE a CANCEL cancels.
+    cancelled_invite: Option<&'a CancelEntry>,
+    /// The first copy of this very request.
+    repeated: Option<&'a CancelEntry>,
 }
 
 impl ProxyCore {
@@ -62,7 +73,7 @@ impl ProxyCore {
     /// Drops a request whose own edit the draft refuses, counted as a reject:
     /// half an edit on the wire is a request with no path back for its
     /// response.
-    fn drop_unforwardable(&self) -> RouteOutcome {
+    pub(in crate::core) fn drop_unforwardable(&self) -> RouteOutcome {
         self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
         self.metrics.record_reject("drop_unforwardable");
         RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
@@ -92,17 +103,16 @@ impl ProxyCore {
     pub(in crate::core) async fn route_request(
         &self,
         msg: &SipMessage,
-        src: SocketAddr,
-        face: Face,
+        arrival: Arrival<'_>,
     ) -> RouteOutcome {
-        let arrival = Arrival { src, face };
+        let Arrival { src, face, .. } = arrival;
         let SipMessage::Request(req) = msg else {
             self.metrics.record_reject("non_request");
             return RouteOutcome { decision: RoutingDecisionKind::Reject, target: None };
         };
         let Some(received_branch) = received_branch(req) else {
             tracing::error!("DEFECT: a request past ingress has no RFC 3261 branch");
-            return self.drop_unforwardable();
+            return self.unforwardable(req, arrival).await;
         };
         let method = req.method().clone();
         let call_id = req.call_id();
@@ -199,8 +209,9 @@ impl ProxyCore {
             None
         };
 
-        let Some((mut draft, c)) = self.classify(msg, req, src, face, req.thaw()) else {
-            return self.drop_unforwardable();
+        let thawed = req.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE));
+        let Some((mut draft, c)) = self.classify(msg, req, src, face, thawed) else {
+            return self.unforwardable(req, arrival).await;
         };
 
         if method != Method::Ack && method != Method::Cancel {
@@ -225,49 +236,12 @@ impl ProxyCore {
             }
         }
 
-        // ADR-0009 §X7
-        let looks_at_invite = if c.worker_outbound {
-            ack_hop.is_some()
-        } else {
-            ack_hop.is_none() && c.loose_route_next_hop.is_none()
+        let known = Known {
+            ack_hop,
+            cancelled_invite: cancelled_invite.as_ref(),
+            repeated: rtx_hit.as_ref(),
         };
-        let placed_ack =
-            if method == Method::Ack && looks_at_invite { self.invite_hop(msg, req) } else { None };
-        let chosen: Result<Chosen, RouteOutcome> = if method == Method::Cancel {
-            let target = self.cancel_target(msg, req, arrival, &c, cancelled_invite.as_ref()).await;
-            target.map(|t| (t, RoutingDecisionKind::Cancel, None))
-        } else if let Some(found) = ack_hop.filter(|_| !c.worker_outbound) {
-            Ok((found.target, RoutingDecisionKind::AckHop, None))
-        } else if let Some(found) = placed_ack {
-            found.map(|t| (t, RoutingDecisionKind::AckHop, None))
-        } else if let Some(next) = c.loose_route_next_hop.clone() {
-            match next {
-                Some(next) => {
-                    Ok((repeat_hop(next, rtx_hit.as_ref()), RoutingDecisionKind::LooseRoute, None))
-                }
-                None => Err(self.reply_unsupported_scheme(req, arrival).await),
-            }
-        } else if c.worker_outbound {
-            let target = self.request_uri_target(req, arrival, &c).await;
-            let target = target.map(|t| repeat_hop(t, rtx_hit.as_ref()));
-            target.map(|t| (t, RoutingDecisionKind::WorkerOutbound, None))
-        } else if let Some(cookie) = &c.cookie {
-            self.cookie_target(msg, req, arrival, cookie, rtx_hit.as_ref()).await
-        } else if let Some(found) = &rtx_hit {
-            let went = found.target.clone();
-            match self.follow_live_hop(went, found.minted.as_ref(), msg) {
-                Some(target) => Ok((target, RoutingDecisionKind::SelectNew, None)),
-                None => Err(self.drop_without_target(NoTargetDrop::Initial)),
-            }
-        } else if method == Method::Ack {
-            let target = self.admitted_target(msg, None, NoTargetDrop::Initial);
-            target.map(|t| (t, RoutingDecisionKind::AckHop, None))
-        } else {
-            let admit_as_new = self.admits_as_new(msg, face, None);
-            let opts = SelectOpts { admit_as_new, ..SelectOpts::default() };
-            let target = self.select_target(msg, req, arrival, opts).await;
-            target.map(|t| (t, RoutingDecisionKind::SelectNew, None))
-        };
+        let chosen = self.choose_target(msg, req, arrival, &c, known).await;
         let (target, decision, stickiness) = match chosen {
             Ok(chosen) => chosen,
             Err(refused) => return refused,
@@ -284,7 +258,7 @@ impl ProxyCore {
         let (src_host, src_port) = observed_source(src);
         draft = match draft.update_top::<Via>(|via| via.stamped_from(&src_host, src_port)) {
             Ok(d) => d,
-            Err(_) => return self.drop_unforwardable(),
+            Err(_) => return self.unforwardable(req, arrival).await,
         };
         draft = draft.set(mf_next);
 
@@ -308,64 +282,136 @@ impl ProxyCore {
         };
 
         let our_branch = stateless_branch(req, received_branch);
-        let egress_adv = self.advertised_of(egress);
-        let pushed = Via::udp(egress_adv.host.as_str(), egress_adv.port)
-            .with_branch(our_branch.as_str())
-            .requesting_rport();
-        let pushed = if self.egress.marks_the_hop(face, egress) {
-            via_marking_same_face(pushed)
-        } else {
-            pushed
-        };
+        let pushed = self.pushed_via(&our_branch, arrival, egress);
         draft = draft.push_front(via_with_cookie(pushed, via_cookie.as_ref()));
 
-        // ADR-0050 §4
-        let went = rtx_hit.as_ref().map_or_else(|| target.clone(), |found| found.target.clone());
-        let went_settled = rtx_hit.as_ref().is_some_and(|found| found.settled);
-        let mut memo_keys = Vec::with_capacity(2);
-        if method != Method::Cancel {
-            self.cancel_lru.remember(
-                &rtx_key,
-                CancelEntry {
-                    target: went.clone(),
-                    branch: our_branch.clone(),
-                    stickiness: None,
-                    minted: minted_cookie.clone(),
-                    via_cookie: via_cookie.clone(),
-                    settled: went_settled,
-                },
-                Lifetime::Retransmission,
-            );
-            memo_keys.push(rtx_key);
-        }
+        let first = rtx_hit.as_ref();
+        let entry = CancelEntry {
+            target: first.map_or_else(|| target.clone(), |found| found.target.clone()),
+            branch: our_branch,
+            stickiness: None,
+            minted: minted_cookie,
+            via_cookie,
+            settled: first.is_some_and(|found| found.settled),
+        };
+        let memo_keys = self.remember_hop(msg, req, &c, rtx_key, entry);
 
-        if method == Method::Invite {
-            let key = invite_txn_key(req.top_via(), call_id.as_str(), from.tag(), cseq.seq());
-            let carried = c.cookie.as_ref().and_then(|p| self.strategy.verified_cookie(p, msg));
-            let stickiness =
-                if c.worker_outbound { None } else { carried.or(minted_cookie.clone()) };
-            let entry = CancelEntry {
-                target: went,
-                branch: our_branch,
-                stickiness,
-                minted: None,
-                via_cookie: via_cookie.clone(),
-                settled: went_settled,
-            };
-            self.cancel_lru.remember(&key, entry, Lifetime::InviteTransaction);
-            self.cancel_lru.publish(&self.metrics);
-            memo_keys.push(key);
-        }
-
-        let Ok(bytes) = draft.freeze_bytes() else { return self.drop_unforwardable() };
+        let Ok(bytes) = draft.freeze_bytes() else { return self.unforwardable(req, arrival).await };
         let on_sent = self.settle_on_send(&target, memo_keys);
-        let refused = self.send_to(&bytes, &target, egress, on_sent).await;
+        let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
+        let stated = c.cookie.as_ref().or(invite_cookie);
+        let whose = self.whose_request(msg, arrival, (egress, &target), stated);
+        let refused = self.send_to(&bytes, &target, egress, on_sent, &whose).await;
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;
+        }
+        if refused.is_some() && egress == Face::Internal && arrival.on.is_some() {
+            return self.refuse_undelivered(req, arrival, "worker_not_linked").await;
         }
         self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
         self.trace_forward(call_id.as_str(), decision, &target, egress, stickiness, &bytes);
 
         RouteOutcome { decision, target: Some(target) }
+    }
+    /// Where `req` goes, by what classified it as `c` and what the hops of its transaction
+    /// were, and the cookie of the target it was given; or how it was answered.
+    async fn choose_target(
+        &self,
+        msg: &SipMessage,
+        req: &SipRequest,
+        arrival: Arrival<'_>,
+        c: &Classified,
+        Known { ack_hop, cancelled_invite, repeated }: Known<'_>,
+    ) -> Result<Chosen, RouteOutcome> {
+        let method = req.method().clone();
+        // ADR-0009 §X7
+        let looks_at_invite = if c.worker_outbound {
+            ack_hop.is_some()
+        } else {
+            ack_hop.is_none() && c.loose_route_next_hop.is_none()
+        };
+        let placed_ack =
+            if method == Method::Ack && looks_at_invite { self.invite_hop(msg, req) } else { None };
+        if method == Method::Cancel {
+            let target = self.cancel_target(msg, req, arrival, c, cancelled_invite).await;
+            target.map(|t| (t, RoutingDecisionKind::Cancel, None))
+        } else if let Some(found) = ack_hop.filter(|_| !c.worker_outbound) {
+            Ok((found.target, RoutingDecisionKind::AckHop, None))
+        } else if let Some(found) = placed_ack {
+            found.map(|t| (t, RoutingDecisionKind::AckHop, None))
+        } else if let Some(next) = c.loose_route_next_hop.clone() {
+            match next {
+                Some(next) => {
+                    Ok((repeat_hop(next, repeated), RoutingDecisionKind::LooseRoute, None))
+                }
+                None => Err(self.reply_unsupported_scheme(req, arrival).await),
+            }
+        } else if c.worker_outbound {
+            let target = self.request_uri_target(req, arrival, c).await;
+            let target = target.map(|t| repeat_hop(t, repeated));
+            target.map(|t| (t, RoutingDecisionKind::WorkerOutbound, None))
+        } else if let Some(cookie) = &c.cookie {
+            self.cookie_target(msg, req, arrival, cookie, repeated).await
+        } else if let Some(found) = repeated {
+            let went = found.target.clone();
+            match self.follow_live_hop(went, found.minted.as_ref(), msg) {
+                Some(target) => Ok((target, RoutingDecisionKind::SelectNew, None)),
+                None => Err(self.without_target(req, arrival, NoTargetDrop::Initial).await),
+            }
+        } else if method == Method::Ack {
+            let target = self.admitted_target((msg, req), arrival, None, NoTargetDrop::Initial);
+            let target = target.await;
+            target.map(|t| (t, RoutingDecisionKind::AckHop, None))
+        } else {
+            let admit_as_new = self.admits_as_new(msg, arrival.face, None);
+            let opts = SelectOpts { admit_as_new, ..SelectOpts::default() };
+            let target = self.select_target(msg, req, arrival, opts).await;
+            target.map(|t| (t, RoutingDecisionKind::SelectNew, None))
+        }
+    }
+
+    /// The Via this proxy pushes on the request that came as `arrival` says and leaves on
+    /// `egress`, its branch `branch`.
+    fn pushed_via(&self, branch: &str, arrival: Arrival<'_>, egress: Face) -> Via {
+        let advertised = self.advertised_of(egress);
+        let over = self.endpoint_of(egress).transport();
+        let pushed = Via::over(over, advertised.host.as_str(), advertised.port)
+            .with_branch(branch)
+            .requesting_rport();
+        let pushed = self.via_naming_connection(pushed, arrival);
+        if self.egress.marks_the_hop(arrival.face, egress) {
+            via_marking_same_face(pushed)
+        } else {
+            pushed
+        }
+    }
+
+    /// Remembers `entry`, where `req` went, for its copies (ADR-0050 §4) under `rtx_key`
+    /// and, for an INVITE, for its CANCEL and ACK; under which keys.
+    fn remember_hop(
+        &self,
+        msg: &SipMessage,
+        req: &SipRequest,
+        c: &Classified,
+        rtx_key: String,
+        entry: CancelEntry,
+    ) -> Vec<String> {
+        let mut keys = Vec::with_capacity(2);
+        if *req.method() != Method::Cancel {
+            self.cancel_lru.remember(&rtx_key, entry.clone(), Lifetime::Retransmission);
+            keys.push(rtx_key);
+        }
+        if *req.method() == Method::Invite {
+            let (from, cseq) = (req.from(), req.cseq());
+            let key = invite_txn_key(req.top_via(), req.call_id().as_str(), from.tag(), cseq.seq());
+            let carried = c.cookie.as_ref().and_then(|p| self.strategy.verified_cookie(p, msg));
+            let minted = entry.minted.clone();
+            let stickiness = if c.worker_outbound { None } else { carried.or(minted) };
+            let entry = CancelEntry { stickiness, minted: None, ..entry };
+            self.cancel_lru.remember(&key, entry, Lifetime::InviteTransaction);
+            self.cancel_lru.publish(&self.metrics);
+            keys.push(key);
+        }
+        keys
     }
 }

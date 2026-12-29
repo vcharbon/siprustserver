@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use call::TxnKind;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
@@ -78,6 +79,9 @@ pub(super) struct Owner {
     /// The authenticated peer that sent the message of this turn; `None` where
     /// peers are not authenticated, and out of such a turn.
     pub(super) sender: Option<Arc<PeerIdentity>>,
+    /// The front proxy says in what this turn reads that a request of this node reached
+    /// nobody.
+    pub(super) is_told_unreached: bool,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -224,6 +228,7 @@ impl Owner {
             reliable,
             on_stream: None,
             sender: None,
+            is_told_unreached: false,
             event_ages,
             keepalive_tx,
             unattributed_tx,
@@ -393,8 +398,9 @@ impl Owner {
     }
 
     /// Delete the transaction `id` names, its timers with it, leaving its
-    /// copy records (ADR-0063 §1) and, for a server transaction, the To-tag
-    /// it bound (Timer L). Whether it was there.
+    /// copy records (ADR-0063 §1) and, for a server INVITE transaction, the
+    /// To-tag it bound (Timer L), where no later final's is remembered. No
+    /// other request's is. Whether it was there.
     pub(super) fn delete_txn(&mut self, id: TxnRef<'_>) -> bool {
         self.remove_txn(id, Trace::Records)
     }
@@ -419,9 +425,9 @@ impl Owner {
                     self.retire_copies(&mut t);
                 }
                 self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.with_peer()));
-                if t.role() == TxnRole::Server {
+                if t.role() == TxnRole::Server && t.kind == TxnKind::Invite {
                     if let Some(tag) = t.bound_to_tag() {
-                        self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
+                        self.keep_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
                     }
                 }
                 if let Some(held) = t.unsent_cancel.take() {

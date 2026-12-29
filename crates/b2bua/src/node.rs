@@ -10,7 +10,7 @@ use sip_message::SipParser;
 use sip_net::UdpEndpoint;
 use sip_txn::{Home, TransactionConfig, TransactionEvents, TransactionLayer};
 
-use crate::config::B2buaConfig;
+use crate::config::{B2buaConfig, Front};
 
 use crate::admission::Refusals;
 use crate::capacity::CapacityGate;
@@ -36,6 +36,7 @@ pub mod holdings;
 mod homes_refused;
 pub use homes_refused::HomesRefused;
 mod introspection;
+mod leave;
 #[cfg(test)]
 mod loops_tests;
 mod readiness;
@@ -218,7 +219,8 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         let stated = deps.config.home_count();
-        if stated > 1 && deps.replication.is_some() {
+        let is_alone = deps.config.front == Front::Standalone;
+        if stated > 1 && is_alone && deps.replication.is_some() {
             return Err(HomesRefused::Replicated { stated });
         }
         let mut endpoints = endpoints.into_iter();
@@ -234,11 +236,10 @@ impl B2buaCore {
             homes_refused::check_bound(&deps.config, endpoints().map(|e| e.local_addr()))?;
         }
         let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
-            let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
+            let others = (1..=u8::MAX).zip(others).map(|(place, endpoint)| Home {
                 endpoint,
-                advertised: u8::try_from(place + 1)
-                    .ok()
-                    .map(|index| txn_config::advertised_on(config, index)),
+                advertised: Some(txn_config::advertised_on(config, place)),
+                peers_over: Some(config.home_transport(config.home_name(place))),
             });
             let homes = std::iter::once(first).chain(others).collect();
             TransactionLayer::spawn_homed(homes, parser, txn_config).map_err(HomesRefused::Layer)
@@ -336,7 +337,8 @@ impl B2buaCore {
             )),
             _ => endpoint,
         };
-        let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
+        let advertised = Some(txn_config::advertised(&config));
+        let home = Home { endpoint, advertised, peers_over: None };
         let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
@@ -368,7 +370,7 @@ impl B2buaCore {
             tasks: &mut tasks,
             vital: &mut vital,
         };
-        let repl_wiring::Wired { state, readiness, supervisor, thaw, fail_back } =
+        let repl_wiring::Wired { state, readiness, supervisor, thaw, fail_back, serving } =
             repl_wiring::wire(replication, state, shared);
         readiness.gate_options_on_queue(config.event_queue_gate, txn.metrics().clone(), switch);
         // One `Option` holds both halves of the fail-back channel: the router's
@@ -513,6 +515,7 @@ impl B2buaCore {
             tasks: tasks.iter().map(|t| t.abort_handle()).collect(),
             ctx: Arc::downgrade(&ctx),
             supervisor: supervisor.clone(),
+            serving,
         });
         tasks.push(spawn_keeping_node(fence.clone().on_superseded()));
 

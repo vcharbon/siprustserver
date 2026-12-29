@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use sip_clock::Clock;
+use tokio::time::Instant;
+
 use super::waiver::WaiverState;
 use crate::dialogs::{covers_at, DialogJudge, DialogVerdict, RecordedVerdict};
 
@@ -15,6 +18,8 @@ pub(crate) struct GatedVerdict {
     pub party: String,
     pub verdict: DialogVerdict,
     pub sender: SocketAddr,
+    /// When the UA judged it.
+    pub at: Instant,
 }
 
 /// The verdicts of `judges` no waiver covers, marking each covering waiver
@@ -67,7 +72,10 @@ pub(crate) fn classify(
                 w.used.set(true);
                 first.get_or_insert(i);
             }
-            out.push((GatedVerdict { party: judge.party().to_string(), verdict, sender }, first));
+            out.push((
+                GatedVerdict { party: judge.party().to_string(), verdict, sender, at },
+                first,
+            ));
         }
     }
     out
@@ -98,8 +106,16 @@ pub(crate) fn render_dialog_panic(name: &str, verdicts: &[GatedVerdict]) -> Stri
 
 /// The verdicts as gating audit findings, for a run that collects instead of
 /// panicking: each reported on its UA and charged to the sender of the
-/// message it judges, by the bare source address the UA read it from.
-pub(crate) fn as_findings(verdicts: Vec<GatedVerdict>) -> Vec<sip_net_testkit::RfcFinding> {
+/// message it judges, by the bare source address the UA read it from, and dated
+/// on `clock`, the recording's.
+pub(crate) fn as_findings(
+    verdicts: Vec<GatedVerdict>,
+    clock: Option<&Clock>,
+) -> Vec<sip_net_testkit::RfcFinding> {
+    let instant = |at: Instant| {
+        let ago = i64::try_from(at.elapsed().as_millis()).ok()?;
+        u64::try_from(clock?.now_ms() - ago).ok()
+    };
     verdicts
         .into_iter()
         .map(|g| sip_net_testkit::RfcFinding {
@@ -110,6 +126,7 @@ pub(crate) fn as_findings(verdicts: Vec<GatedVerdict>) -> Vec<sip_net_testkit::R
             offending: None,
             charged: Some(g.sender.to_string()),
             counterpart: None,
+            at_ms: instant(g.at),
         })
         .collect()
 }

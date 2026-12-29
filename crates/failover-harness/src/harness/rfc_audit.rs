@@ -32,10 +32,11 @@ impl FailoverHarness {
     /// transactions (e.g. `response-echoes-request-via` §8.1.3/§17.1.3 response matching).
     pub fn assert_full_rfc_clean(&self, cell: &str) {
         let events = self.harness.recording().channel().snapshot();
+        let restarts = self.views.restarts();
         let findings = self.rfc_acceptance.full_suite_gating(
             &events,
             self.is_sut(),
-            self.serving_changes(),
+            self.serving_changes(&restarts),
             &self.views.owner_facts(),
         );
         assert!(
@@ -85,18 +86,21 @@ impl FailoverHarness {
     /// Classify the cross-message audit of the run — see
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
+        let restarts = self.views.restarts();
         self.rfc_acceptance.partition(
             &self.audited_events(),
             self.is_sut(),
-            self.serving_changes(),
+            self.serving_changes(&restarts),
             &self.views.owner_facts(),
         )
     }
 
     /// What this run did so far that may explain a caller's extra 100: a
-    /// decision asked again, a routed message relayed.
-    fn serving_changes(&self) -> ServingChanges {
-        ServingChanges { reasked: self.turn_points.reasked(), relayed: self.views.relayed() }
+    /// decision asked again, a routed message relayed, the processes of `restarts`
+    /// started again.
+    fn serving_changes<'a>(&self, restarts: &'a [(SocketAddr, u64)]) -> ServingChanges<'a> {
+        let (reasked, relayed) = (self.turn_points.reasked(), self.views.relayed());
+        ServingChanges { reasked, relayed, restarts }
     }
 
     /// Every address the run bound as a system under test: each lane bound as
@@ -151,9 +155,11 @@ impl FailoverHarness {
     /// reads a gap no party made. A relay lane, a face of a dual-face proxy or
     /// one of a proxy pair, carries part of a dialog too. So these binds are
     /// judged only by the rules decided on one message or one transaction at
-    /// one node: `response-destination`, `rport-echo` and
-    /// `update-491-without-a-body`. Every other rule, the rest of the advisory
-    /// rules that gate the system under test included
+    /// one node (`response-destination`, `rport-echo`, `update-491-without-a-body`),
+    /// and by those that compare two messages of one transaction, the workers one
+    /// sender (`ack-preserves-invite-route`, `rung-byte-identical`): a worker that
+    /// takes a call over continues its transactions. Every other rule, the rest of
+    /// the advisory rules that gate the system under test included
     /// (`no-new-offer-while-offer-pending`, `answer-direction-matches-offer`,
     /// `zero-port-propagation`, `retry-after-491-backs-off`,
     /// `uas-2xx-retransmitted-until-ack`), judges the callers, the callees and
@@ -165,8 +171,11 @@ impl FailoverHarness {
             .chain(self.views.all_sip_addrs().iter())
             .map(|a| a.to_string())
             .chain(self.relay_lanes.iter().cloned())
+            .chain(self.link_lanes(self.all_worker_sip_addrs.iter().copied()))
+            .chain(self.link_lanes(self.views.all_sip_addrs().into_iter()))
             .collect();
-        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out)
+        let workers: Vec<_> = self.all_worker_sip_addrs.iter().map(|a| a.to_string()).collect();
+        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out, &workers)
     }
 }
 

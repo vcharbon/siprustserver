@@ -121,11 +121,7 @@ async fn stale_no_answer_fire_on_a_confirmed_call_is_absorbed() {
         .await;
 
     let mut dialog = establish(&alice, &bob, b2bua.addr).await;
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "one confirmed call up",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "one confirmed call up");
 
     // Cross ONLY the probe's inject deadline (30 s; the route-time NoAnswer at
     // 15 s was cancelled by the answer): the stale entry is re-armed for +5 s.
@@ -135,11 +131,7 @@ async fn stale_no_answer_fire_on_a_confirmed_call_is_absorbed() {
     // on the answered INVITE, no teardown.
     h.advance(Duration::from_secs(stalerestore::STALE_FIRE_SEC as u64 + 1)).await;
 
-    assert_eq!(
-        b2bua.metrics().creations_total() - b2bua.metrics().removals_total(),
-        1,
-        "confirmed call survives the stale NoAnswer fire",
-    );
+    assert_eq!(b2bua.active_calls(), 1, "confirmed call survives the stale NoAnswer fire");
 
     // The surviving dialog terminates normally: BYE end-to-end.
     hangup(&mut dialog, &bob).await;

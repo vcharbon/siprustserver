@@ -27,9 +27,10 @@ use call::TimerKey;
 /// for A's answer (RFC 3725 §4.1, flow I), and A's watchdog runs at most
 /// [`HELD_ACK_BOUND_MS`]; otherwise C is ACKed bare now. A 2xx withholding
 /// the offer is [`c_realign_200_without_offer`]'s. While an INVITE is in
-/// progress on A's dialog ([`pending_reinvite::her_dialog_is_held`]), the
-/// a-realign re-INVITE waits in the transfer state and leaves as that INVITE
-/// ends ([`a_realign_on_ack`], [`a_realign_on_final`], or
+/// progress on A's dialog or an UPDATE offer unanswered there
+/// ([`pending_reinvite::her_dialog_is_held`]), the a-realign re-INVITE waits
+/// in the transfer state and leaves as the last of them ends
+/// ([`a_realign_on_ack`], [`a_realign_on_final`], or
 /// [`pending_reinvite::a_realign_freed_by_own_invite`]), under A's watchdog.
 ///
 /// [`RuleContext::answers_last_sent_invite`]: b2bua_sdk::model::RuleContext::answers_last_sent_invite
@@ -41,7 +42,7 @@ pub(super) fn c_realign_200() -> RuleDefinition {
         transitions: [ Phase::CRealigning => Phase::ARealigning ],
         effects: [
             Effect::Originate { method: Method::Ack, label: "ACK → C (c-realign answered; held for A's answer when C offers)" },
-            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's offer; parked while an INVITE is in progress on A's dialog)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's offer; parked while an INVITE or an UPDATE offer holds A's dialog)" },
             Effect::GuardTimer { timer: call::TimerType::ReferReinviteAnswer, scope: call::TimerScopeKind::Leg, label: "cancel C / arm A re-INVITE watchdog" },
         ],
         matcher: Match::response()
@@ -148,10 +149,11 @@ pub(super) fn a_realign_on_ack() -> RuleDefinition {
     }
 }
 
-/// transfer-a-realign-on-final — A's final that ends B's re-INVITE toward her
-/// ([`pending_reinvite::final_freeing_her_dialog`]): her refusal, relayed to
-/// him, or her final to one CANCELled when he hung up, which goes to no one.
-/// The parked a-realign re-INVITE leaves in that turn.
+/// transfer-a-realign-on-final — the final that leaves A's dialog free
+/// ([`pending_reinvite::final_freeing_her_dialog`]): hers to B's re-INVITE, a
+/// refusal relayed to him, or any final to one CANCELled when he hung up, which
+/// goes to no one; or the final to an UPDATE offer between them, relayed to its
+/// sender. The parked a-realign re-INVITE leaves in that turn.
 pub(super) fn a_realign_on_final() -> RuleDefinition {
     sm_rule! {
         id: "transfer-a-realign-on-final",
@@ -159,11 +161,11 @@ pub(super) fn a_realign_on_final() -> RuleDefinition {
         active: [ Phase::ARealigning ],
         transitions: [],
         effects: [
-            Effect::Relay { label: "refusal → B (A's to his re-INVITE; none once he hung up)" },
+            Effect::Relay { label: "final → its request's sender (A's refusal of B's re-INVITE, none once he hung up; the final to an UPDATE offer)" },
             Effect::Originate { method: Method::Ack, label: "ACK → A (her 2xx to his CANCELled re-INVITE)" },
             Effect::Originate { method: Method::Invite, label: "re-INVITE → A (the parked a-realign, C's offer)" },
         ],
-        matcher: Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+        matcher: Match::response().methods(&["INVITE", "UPDATE"]).filter(|ctx| {
             state(ctx).is_some_and(|s| s.pending_a_realign.is_some())
                 && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
         }),

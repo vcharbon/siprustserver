@@ -49,6 +49,7 @@ pub mod catalogue;
 pub mod event;
 pub mod invite_class;
 pub mod layer;
+pub mod message_limit;
 pub mod metrics;
 pub mod parse_refusal;
 mod poison;
@@ -75,7 +76,7 @@ pub use attribution::names_no_call;
 // The liveness probe the keepalive lane takes, and its signature.
 pub use signed_probe::{is_probe, is_signed_probe, probe_signature_value};
 // The seeds a materialised call hands the layer, and a re-offer's disposition.
-pub use seed::{Reoffer, TxnSeed};
+pub use seed::{HomedSeed, Reoffer, SeededBye, TxnSeed};
 // Upward events + the client-transaction handles `send_request` returns.
 pub use event::{
     CallIdBudgetTrip, ClientTransactionHandle, EventQueueClass, SentFor, TransactionEvent,

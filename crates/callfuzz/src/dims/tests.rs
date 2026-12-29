@@ -3,6 +3,7 @@
 //! its own stream.
 
 use callshapes::shapes::{basic_call, default_binder};
+use scenario_harness::actor::answers::Reply;
 use scenario_harness::actor::{ActorCall, ActorScenario, Barrier, Goal, GoalStep};
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::Harness;
@@ -50,15 +51,21 @@ const NOT_WITHHELD: [Dim; 8] = [
 /// or more off a hold its faults would move.
 const NOT_FAULTED: [Dim; 2] = [Dim::Reattempt, Dim::Copy];
 
-/// The dimensions a call its caller CANCELs never draws.
-const NOT_CANCELLING: [Dim; 2] = [Dim::Stray, Dim::StrayLate];
+/// The dimensions a call its caller CANCELs never draws, a second CANCEL
+/// ahead of the caller's own among them.
+const NOT_CANCELLING: [Dim; 3] = [Dim::Cancel, Dim::Stray, Dim::StrayLate];
+
+/// The dimensions a call whose callee answers no PRACK never draws: each waits
+/// for the finals its sender is owed.
+const NOT_UNPRACKED: [Dim; 2] = [Dim::Info, Dim::Stray];
 
 /// The dimensions a call with its caller alone never draws.
 const NOT_ALONE: [Dim; 1] = [Dim::Copy];
 
 /// At 100 %, every dimension draws on the basic call, and never where it is
 /// stated not to: on a party withholding its ACK, on a lossy or echoing
-/// network, on a call its caller CANCELs, on a call with its caller alone.
+/// network, on a call its caller CANCELs, on one whose callee answers no
+/// PRACK, on a call with its caller alone.
 #[tokio::test(start_paused = true)]
 async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
     let h = Harness::new("callfuzz-dims-needs");
@@ -76,15 +83,25 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
         call.actors[0].goals.push(Goal::new(Barrier::None, GoalStep::Cancel { stated: vec![] }));
         call
     };
+    let unpracked = || {
+        let mut call = basic();
+        call.actors[1].answers.prack = Reply::Never;
+        call
+    };
     let alone = || {
         let mut call = basic();
         call.actors.truncate(1);
         call
     };
-    for row in TABLE.iter().filter(|row| !matches!(row.draw, Draw::Audio)) {
+    for row in TABLE.iter().filter(|row| matches!(row.draw, Draw::Call(_) | Draw::Party(_))) {
         let config = only(row.dim);
         let faulted = [FuzzConfig { lossy: true, ..config }, FuzzConfig { echoes: true, ..config }];
-        let drawn_on_basic = (0..32).any(|seed| !drawn(row.dim, basic(), &config, seed).is_empty());
+        let notes: Vec<Vec<String>> =
+            (0..32).map(|seed| drawn(row.dim, basic(), &config, seed)).collect();
+        let drawn_on_basic = notes.iter().any(|notes| !notes.is_empty());
+        for note in notes.iter().flatten() {
+            assert_eq!(drawn_in(note), [row.dim], "{note} names its dimension alone");
+        }
         assert!(drawn_on_basic, "{} draws on the basic call", row.word);
         for seed in 0..32 {
             let mut missed: Vec<(&str, Vec<String>)> = Vec::new();
@@ -95,6 +112,9 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
             }
             if NOT_CANCELLING.contains(&row.dim) {
                 missed.push(("cancelling", drawn(row.dim, cancelling(), &config, seed)));
+            }
+            if NOT_UNPRACKED.contains(&row.dim) {
+                missed.push(("unpracked", drawn(row.dim, unpracked(), &config, seed)));
             }
             if NOT_ALONE.contains(&row.dim) {
                 missed.push(("alone", drawn(row.dim, alone(), &config, seed)));
@@ -108,6 +128,14 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
         }
     }
     h.finish().await;
+}
+
+/// A change of the audio is named by its party and its word.
+#[test]
+fn a_change_of_the_audio_names_its_dimension() {
+    let draw =
+        "by=caller | audio alice:leap(ts wraps)@4864ms bob:early-talk(200ms) | Wrap jitter<9ms";
+    assert_eq!(drawn_in(draw), [Dim::Jitter, Dim::Leap, Dim::EarlyTalk]);
 }
 
 /// With every act after the end drawn often, no call holds two.

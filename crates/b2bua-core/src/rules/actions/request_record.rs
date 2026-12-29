@@ -157,7 +157,7 @@ impl ActionExecutor<'_> {
                 if !record.is_invite() {
                     close_record(call, leg_id, &holder, record.outbound_cseq);
                 } else if timeout_kind.is_dead_hop() {
-                    end_invite_at_timer_b(call, leg_id, holder.id());
+                    end_invite_at_timer_b(call, leg_id, holder.id(), self.now_ms);
                 } else {
                     return;
                 }

@@ -32,6 +32,7 @@ async fn bob_hears_nothing_more(h: &Harness, bob: &Agent) {
 /// dialog.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_repeated_after_release_draws_the_calls_own_ack_and_no_bye() {
+    b2bua_harness::one_worker("a 2xx past the call's end is taken by the process that ended it");
     let h = Harness::new("b2bua-2xx-after-release-acked-dialog");
     let alice = h.agent("alice", "127.0.0.1:6101").await;
     let bob = h.agent("bob", "127.0.0.1:6102").await;
@@ -73,6 +74,7 @@ async fn a_2xx_repeated_after_release_draws_the_calls_own_ack_and_no_bye() {
 /// one ACK and no second BYE: the call already ended that dialog.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_repeated_after_a_bye_that_beat_its_ack_draws_an_ack_and_no_bye() {
+    b2bua_harness::one_worker("a 2xx past the call's end is taken by the process that ended it");
     let h = Harness::new("b2bua-2xx-after-release-byed-unacked");
     let alice = h.agent("alice", "127.0.0.1:6131").await;
     let bob = h.agent("bob", "127.0.0.1:6132").await;
@@ -112,6 +114,7 @@ async fn a_2xx_repeated_after_a_bye_that_beat_its_ack_draws_an_ack_and_no_bye() 
 /// is ACKed and its dialog, which nothing holds, BYEd (RFC 6026 §7.2).
 #[tokio::test(start_paused = true)]
 async fn a_forked_2xx_after_release_is_acked_and_its_dialog_byed() {
+    b2bua_harness::one_worker("a 2xx past the call's end is taken by the process that ended it");
     let h = Harness::new("b2bua-2xx-after-release-fork");
     let alice = h.agent("alice", "127.0.0.1:6111").await;
     let bob = h.agent("bob", "127.0.0.1:6112").await;

@@ -79,8 +79,8 @@ impl Owner {
     /// `resp`, a 2xx its consumer hands back, its call released since: closed
     /// as one arriving now ([`Owner::release_2xx`]) on the orphaned Accepted
     /// INVITE client txn it answers, nothing without one. Its sender was
-    /// checked as it arrived.
-    pub(super) async fn take_back_2xx(&mut self, homes: &Homes, resp: &SipResponse) {
+    /// checked as it arrived. Returns whether it answers one.
+    pub(super) async fn take_back_2xx(&mut self, homes: &Homes, resp: &SipResponse) -> bool {
         let branch = resp.top_via().branch().unwrap_or_default();
         let answers_an_orphan = self.clients.get(branch).is_some_and(|t| {
             t.orphaned && t.state == TxnState::Accepted && t.method == *resp.cseq().method()
@@ -88,6 +88,7 @@ impl Owner {
         if answers_an_orphan && self.final_copy_owed(branch, resp.to().tag(), resp.status()) {
             self.release_2xx(homes, branch, resp).await;
         }
+        answers_an_orphan
     }
 
     /// The ACK of `resp` built from `invite`, the INVITE of the client txn at
@@ -112,10 +113,11 @@ impl Owner {
 
     /// End with a BYE (§15.1.1) the dialog `resp`, a 2xx to `invite`, the
     /// orphaned initial INVITE at `branch`, created: numbered above every
-    /// request this layer sent on that dialog, sent from that INVITE's home
+    /// request this side sent on that dialog, stating the lines the INVITE's
+    /// seed gave ([`SeededBye`](crate::SeededBye)), sent from that INVITE's home
     /// where [`first_hop_of`](Self::first_hop_of) says, on an orphaned
-    /// non-INVITE transaction of its own. A 2xx
-    /// to a re-INVITE belongs to a dialog its call ended.
+    /// non-INVITE transaction of its own. A 2xx to a re-INVITE belongs to a
+    /// dialog its call ended.
     async fn bye_unheld_dialog(
         &mut self,
         homes: &Homes,
@@ -129,7 +131,8 @@ impl Owner {
             let sent =
                 t.dialogs.iter().find(|d| d.to_tag.as_deref() == to_tag).map_or(0, |d| d.cseq);
             let cseq = orig.cseq().seq().max(sent) + 1;
-            let bye = generate_bye_for_2xx_from_invite(orig, resp, cseq, &self.id_gen.new_branch())
+            let on = self.id_gen.new_branch();
+            let bye = generate_bye_for_2xx_from_invite(orig, resp, cseq, &on, &t.bye_lines)
                 .inspect_err(|e| unbuilt(branch, "BYE", e))
                 .ok()?;
             let dest = self.first_hop_of(&bye).or_else(|| unaddressed(branch, "BYE"))?;

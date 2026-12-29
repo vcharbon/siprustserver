@@ -35,10 +35,9 @@ keep and replicate.
   not lengthen it. What holds the a-realign back, an INVITE in progress on A's dialog (ADR-0064)
   or her refusal for now (ADR-0075), spends the same 30 s.
 - A rollback while C's ACK is held ACKs C with every stream rejected, then BYEs it.
-- An offerless dialling INVITE states no `100rel`, so C's offer comes in its 2xx, never in a
-  provisional whose PRACK would owe the answer (RFC 3262 §5).
-- An answer given in a reliable provisional stands where the 2xx after it carries none (RFC 3262
-  §5): A's to the a-realign goes in C's ACK, C's to a substitute offer goes in the a-realign. It is
-  read for the INVITE it answered alone, never for a retry of it.
+- An INVITE dialling C states no `100rel`, with an offer or without: A holds her final, so no
+  provisional of C's is shown to her. C's offer, or its answer, comes in its 2xx (RFC 3262 §3).
+- A's answer to the a-realign given in a reliable provisional goes in C's ACK where her 2xx
+  carries none (RFC 3262 §5). It is read for the INVITE it answered alone, never for a retry of it.
 - A 2xx of the reroute's C that leaves no description, its offer or its answer (RFC 3261 §13.2.1),
   fails the reroute: C is ACKed and BYEd, A is not re-INVITEd.

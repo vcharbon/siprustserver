@@ -66,6 +66,8 @@ pub struct MuxNetwork {
     /// Optional deterministic targeted drop, applied per endpoint (each bound
     /// endpoint tracks its own matching-request arrivals).
     pub(super) drop_nth: Option<TargetedDrop>,
+    /// The one message lost by name, on the leg it names.
+    pub(super) named_loss: Option<sip_net_testkit::NamedLoss>,
     /// Duplication and late delivery on top of the loss.
     pub(super) faults: super::NetFaults,
     /// Where each bound endpoint's measured SIP round trips go; `None` = not
@@ -79,6 +81,8 @@ pub struct MuxNetwork {
     pub(super) copy_tap: Option<Arc<dyn CopyTap>>,
     /// The retransmit engine of every endpoint bound on this network.
     pub(super) engines: Mutex<Vec<Arc<CallTxns>>>,
+    /// The parties whose bind drew an echo peer ([`NetFaults::echo_rate`](super::NetFaults)).
+    pub(super) echo_parties: Mutex<Vec<String>>,
     /// Where a bind at an address the mux defines no endpoint at is made;
     /// `None`: such a bind is refused.
     pub(super) others: Option<Arc<dyn SignalingNetwork>>,
@@ -147,11 +151,13 @@ impl SignalingNetwork for MuxNetwork {
             None => true,
             Some(leg) => uas.as_ref().map(|(l, _)| l.as_str()) == Some(leg),
         });
+        let leg = uas.as_ref().map(|(label, _)| label.as_str());
         let seed = self.next_drop_seed();
         let drop = Arc::new(
-            DropModel::new(self.drop_rate, seed, drop_nth).with_faults(self.faults, !seed),
+            DropModel::new(self.drop_rate, seed, drop_nth)
+                .with_faults(self.faults, !seed)
+                .losing(self.named_loss.filter(|lost| lost.leg == leg).map(|lost| lost.message)),
         );
-        let leg = uas.as_ref().map(|(label, _)| label.as_str());
         let lane = Lane::new(opts.addr, opts.lane_label.as_deref(), leg);
         let taps = Taps::new(
             self.rtt_sink.clone(),
@@ -161,12 +167,17 @@ impl SignalingNetwork for MuxNetwork {
             lane,
         );
         let txns = self.retransmit.then(|| {
+            let echo_pace = drop.echo_pace();
+            if let Some(party) = opts.lane_label.as_deref().or(leg).filter(|_| echo_pace.is_some())
+            {
+                self.echo_parties.lock().unwrap().push(party.to_string());
+            }
             Arc::new(CallTxns::new(
                 mux.endpoint.clone(),
                 drop.clone(),
                 mux.stats.clone(),
                 taps.clone(),
-                drop.echo_pace(),
+                echo_pace,
             ))
         });
         if let Some(txns) = &txns {
@@ -509,7 +520,7 @@ impl UdpEndpoint for MuxEndpoint {
                 let _ = endpoint.as_ref().send_to(&bytes, dst).await;
             });
         };
-        if let Some(after) = self.drop.copy_after() {
+        if let Some(after) = self.drop.copy_after(d.id()) {
             self.mux.stats.note_copy(d.id());
             later(after);
         }

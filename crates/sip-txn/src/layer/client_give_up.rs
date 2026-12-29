@@ -7,7 +7,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_message::SipRequest;
 
 use crate::event::TransactionEvent;
-use crate::timers::{ms, TIMER_B, TIMER_F};
+use crate::timers::{ms, T1, T2, TIMER_B, TIMER_F};
 
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -22,6 +22,22 @@ impl Owner {
             // Critical: the give-up fires once, so nothing re-fires — a dropped
             // Timeout would strand the leg until the 1 h GlobalDuration.
             self.emit_critical(event);
+        }
+    }
+
+    /// Arm the first-response deadline of `invite`, on `branch`, whose first
+    /// copy left `age_ms` ago and which is given up on `max_ms` from now: an
+    /// initial INVITE's alone, and none past its give-up.
+    pub(super) fn arm_first_response(
+        &mut self,
+        branch: &str,
+        invite: &SipRequest,
+        max_ms: u64,
+        age_ms: u64,
+    ) {
+        let deadline_ms = left_past_a_repeat(self.invite_first_response_timeout_ms, age_ms);
+        if invite.to().tag().is_none() && deadline_ms <= max_ms {
+            self.arm(Timer::FirstResponse(branch.to_string()), ms(deadline_ms));
         }
     }
 
@@ -136,13 +152,14 @@ impl Owner {
     /// in Proceeding, so a renegotiation whose peer rings or goes silent after
     /// its provisional ends on it, not on Timer B.
     ///
-    /// The bound is measured from the ORIGINAL SEND, so its configured ordering
-    /// against the app's setup/no-answer deadline holds however late the
-    /// provisional arrives. No-op for a non-INVITE, a txn already re-armed —
+    /// The bound is measured from the ORIGINAL SEND, on another node where the
+    /// transaction is a seed (`Transaction::invite_left`: its callee's time to
+    /// repeat a 2xx at least), so its configured ordering against the app's
+    /// setup/no-answer deadline holds however late the provisional arrives. No-op for a non-INVITE, a txn already re-armed —
     /// a second provisional never extends the bound — a txn that gave up, and
     /// one whose hop was already reported dead: it keeps Timer B.
     pub(super) fn rearm_invite_bound(&mut self, branch: &str) {
-        let bound = self.invite_initial_timeout_ms;
+        let full = self.invite_initial_timeout_ms;
         let remaining = match self.clients.get(branch) {
             Some(t)
                 if t.kind == TxnKind::Invite
@@ -151,7 +168,7 @@ impl Owner {
                     && !t.dead_hop_reported =>
             {
                 let elapsed = u64::try_from(t.created_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-                bound.saturating_sub(elapsed).max(1)
+                t.invite_left.unwrap_or(full).saturating_sub(elapsed).max(1)
             }
             _ => return,
         };
@@ -193,4 +210,20 @@ impl Owner {
             txn.timeout_key = Some(key);
         }
     }
+}
+
+/// What is left of a deadline of `full_ms` that waits for an answer to an INVITE
+/// seeded now, `age_ms` past its first copy: at least [`next_2xx_within`] and T1
+/// more, the deadline passed included, and never past `full_ms`. His 2xx may
+/// have been lost with the node that sent the INVITE: he absorbs a copy of the
+/// INVITE (RFC 6026 §7.1) and is heard at his next 2xx.
+pub(super) fn left_past_a_repeat(full_ms: u64, age_ms: u64) -> u64 {
+    full_ms.saturating_sub(age_ms).max(next_2xx_within(age_ms) + T1).min(full_ms)
+}
+
+/// The longest a callee whose INVITE left `age_ms` ago waits before he repeats
+/// his 2xx: his ladder doubles from T1 up to T2 (RFC 3261 §13.3.1.4) and is no
+/// older than the INVITE.
+fn next_2xx_within(age_ms: u64) -> u64 {
+    age_ms.min(T2)
 }

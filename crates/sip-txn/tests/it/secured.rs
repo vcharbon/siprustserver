@@ -20,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod aside;
 mod by_peer;
 mod late;
+mod seeds;
 
 const PEER_BOX: &str = "192.0.2.7:49152";
 
@@ -155,8 +156,8 @@ async fn an_ack_or_a_cancel_of_another_peer_reaches_no_transaction() {
     assert_eq!((heard(&mut caller).await.as_str(), layer.taken()), ("", 1));
 }
 
-/// An INVITE rebuilt from a record states no peer: a peer that cancels it may be
-/// any.
+/// An INVITE rebuilt from a record that names no peer is with nobody known: a peer that
+/// cancels it may be any.
 #[tokio::test(start_paused = true)]
 async fn an_invite_whose_peer_is_not_known_is_cancelled_by_none() {
     let mut layer = Layer::new(config()).await;

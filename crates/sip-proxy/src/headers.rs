@@ -8,6 +8,7 @@
 use sip_message::char_class::{is_paramchar, is_run_of};
 use sip_message::header::{ParamValue, RecordRouteEntry, Uri, Via};
 use sip_message::sip_str::SipStr;
+use sip_message::Transport;
 
 use crate::addr::ProxyAddr;
 use crate::strategy::{RouteParams, StatedOwners};
@@ -30,6 +31,17 @@ pub fn record_route_flagged<'a>(
     flag: &str,
 ) -> RecordRouteEntry {
     entry(advertised, params, Some(flag))
+}
+
+/// `entry` stating that this proxy is reached there over `transport` (RFC 3261 §19.1.1).
+pub fn reached_over(transport: Transport, entry: RecordRouteEntry) -> RecordRouteEntry {
+    match transport.in_uri() {
+        Some(name) => {
+            let uri = entry.uri().clone().with_param("transport", ParamValue::text(name));
+            RecordRouteEntry::from_uri(uri)
+        }
+        None => entry,
+    }
 }
 
 /// An empty param value rides as a flag (`pvalue = 1*paramchar`, RFC 3261

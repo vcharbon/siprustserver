@@ -12,7 +12,9 @@
 //! A leg with a set of its own takes it in place of the call's. `100 Trying`
 //! and every message the transaction layer builds on its own (a CANCEL's
 //! `200`, the `487` answering the cancelled INVITE, the release-time answer to
-//! a pending INVITE, the ACK of a non-2xx final) take none.
+//! a pending INVITE) take none, save the BYE whose lines a seed hands that layer
+//! (`on_bye_lines`), nor does the ACK of a non-2xx final, whether that layer or
+//! a turn builds it ([`crate::effects::OutboundTxnMode::HopAck`]).
 //!
 //! A `Reason` states the cause of a rejection someone decided (RFC 3326), so on
 //! a final this stack authors for the initial INVITE a stated one never replaces
@@ -34,7 +36,7 @@ use call::{Call, LegKind};
 use sip_message::draft::StartKind;
 use sip_message::header::{HeaderName, Minted, Restatement};
 use sip_message::write_check::{self, WriteRefusal};
-use sip_message::{FirstIngressBound, Method, SipRequest, SipResponse};
+use sip_message::{FirstIngressBound, Method, SipHeader, SipRequest, SipResponse};
 
 use crate::config::B2buaConfig;
 use crate::effects::{
@@ -91,8 +93,8 @@ fn image(effect: &OutboundSipEffect) -> Option<Vec<u8>> {
 
 /// Stamp `effect` with what `call`'s stated headers state for it, handing
 /// back the statements skipped; a new request's lines meet `first_ingress`
-/// too. A retained datagram is left as it is: its bytes were stamped before
-/// they were retained.
+/// too. A retained datagram is left as it is, its bytes stamped before they
+/// were retained, and so is the ACK of a non-2xx final (the module doc).
 #[must_use]
 pub fn stamp(
     call: &Call,
@@ -100,7 +102,7 @@ pub fn stamp(
     first_ingress: &FirstIngressBound,
 ) -> Vec<WriteRefusal> {
     let mut skipped = Vec::new();
-    let Some(leg_id) = effect.leg_id.as_deref() else {
+    let Some(leg_id) = effect.leg_id.as_deref().filter(|_| !effect.is_hop_ack()) else {
         return skipped;
     };
     match &mut effect.body {
@@ -140,6 +142,21 @@ pub fn stamp_answer(call: &Call, req: &SipRequest, answer: &mut SipResponse) -> 
         Some(leg_id) => stamp_response(call, leg_id, answer),
         None => Vec::new(),
     }
+}
+
+/// `lines`, the ones past the dialog's own of a BYE to be sent on `leg_id`, with
+/// what `call`'s stated headers state for that BYE; a statement the wire cannot
+/// carry is skipped, and not handed back.
+pub(crate) fn on_bye_lines(call: &Call, leg_id: &str, lines: Vec<SipHeader>) -> Vec<SipHeader> {
+    let Some((stated, kind)) = reaching(call, leg_id) else { return lines };
+    let mut sets = vec![&stated.every_message];
+    sets.extend(of_kind(stated, kind, SentMessage::request(Method::Bye.as_str(), false)));
+    let carried_of = |name: HeaderName| {
+        let named = lines.iter().filter(|line| name.matches(line.name.as_str()));
+        carried(named.map(|line| line.value.as_str()))
+    };
+    let stamped = restated(&sets, restatable, carried_of, || lines.clone(), None, &mut Vec::new());
+    stamped.unwrap_or(lines)
 }
 
 /// The leg of `call` that `req` arrived on: the one holding its Call-ID.
@@ -409,7 +426,7 @@ fn restated<D: Draft>(
 }
 
 /// The two draft operations a restatement needs, over a request or a response
-/// draft.
+/// draft, or the lines a message is yet to be built with.
 trait Draft: Sized {
     fn remove_all(self, name: &HeaderName) -> Self;
     /// Append a line [`restated`] has already checked the wire carries whole.
@@ -422,6 +439,17 @@ impl<S: StartKind> Draft for sip_message::draft::Draft<S> {
     }
     fn push_line(self, name: HeaderName, line: String) -> Self {
         self.push_raw(name, line)
+    }
+}
+
+impl Draft for Vec<SipHeader> {
+    fn remove_all(mut self, name: &HeaderName) -> Self {
+        self.retain(|line| !name.matches(line.name.as_str()));
+        self
+    }
+    fn push_line(mut self, name: HeaderName, line: String) -> Self {
+        self.push(SipHeader { name: name.as_wire_str().into(), value: line.into() });
+        self
     }
 }
 

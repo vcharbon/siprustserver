@@ -44,6 +44,16 @@ Content-Length: {}\r\n\r\n{body}",
     CallEvent::sip(SipMessage::Response(resp), "10.0.0.2:5070".parse().unwrap())
 }
 
+/// Bob's first reliable provisional to the b-leg INVITE.
+fn bobs_provisional() -> call::ProvisionalId {
+    call::ProvisionalId {
+        leg: "b-1".into(),
+        responder_tag: "bobtag".into(),
+        invite_cseq: call::CSeq(1),
+        rseq: call::RSeq(1),
+    }
+}
+
 /// A call whose pending b-leg was dialled with `invite`.
 fn dialled_with(invite: &SipRequest) -> call::Call {
     let mut call = test_call();
@@ -87,6 +97,22 @@ fn a_confirmed_2xx_caches_its_description_alone() {
     let result = on_b(&call, &event, &[RuleAction::ConfirmDialog { leg_id: "b-1".into() }]);
     let cached = call::helpers::own_dialog(&result.call.a_leg).and_then(|d| d.cached_sdp.clone());
     assert_eq!(cached.as_deref(), Some(SDP.as_bytes()), "the description alone");
+}
+
+/// Bob answered in a reliable provisional the caller was not shown reliably,
+/// and his 200 leaves the answer out: her dialog keeps the answer her 200
+/// carries.
+#[test]
+fn a_confirmed_2xx_leaving_the_answer_out_caches_the_reliable_one() {
+    let track = RuleAction::TrackEarlyDialog { leg_id: "b-1".into(), b_tag: "bobtag".into() };
+    let mut call = on_b(&dialled_with(&invite()), &b_leg_ringing_event(true), &[track]).call;
+    let id = bobs_provisional();
+    call::helpers::record_provisional(&mut call, id.clone(), true);
+    call::helpers::reliable::keep_reliable_answer(&mut call, &id, SDP.as_bytes());
+    let event = bobs_200("text/plain", "a note");
+    let result = on_b(&call, &event, &[RuleAction::ConfirmDialog { leg_id: "b-1".into() }]);
+    let cached = call::helpers::own_dialog(&result.call.a_leg).and_then(|d| d.cached_sdp.clone());
+    assert_eq!(cached.as_deref(), Some(SDP.as_bytes()), "the answer her 200 carries");
 }
 
 #[test]
@@ -200,13 +226,7 @@ fn a_2xx_answering_the_invites_offer_draws_a_bare_ack() {
 fn an_absorbed_reliable_offer_leaves_the_2xx_no_offer() {
     let delayed = invite().thaw().without_body().freeze().expect("a delayed offer");
     let mut call = dialled_with(&delayed);
-    let id = call::ProvisionalId {
-        leg: "b-1".into(),
-        responder_tag: "bobtag".into(),
-        invite_cseq: call::CSeq(1),
-        rseq: call::RSeq(1),
-    };
-    call::helpers::record_provisional(&mut call, id, true);
+    call::helpers::record_provisional(&mut call, bobs_provisional(), true);
     let event = bobs_200("application/sdp", SDP);
     let confirm = RuleAction::ConfirmDialog { leg_id: "b-1".into() };
     let result = on_b(&call, &event, &[confirm, answering(Some(ANSWER))]);

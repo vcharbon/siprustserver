@@ -179,6 +179,7 @@ fn stated(
         offending: None,
         charged: Some(charged),
         counterpart: Some(counterpart),
+        at_ms: None,
     };
     Judged { finding, shape }
 }

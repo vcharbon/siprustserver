@@ -6,7 +6,7 @@ use crate::self_gate::ShedReason;
 
 /// Every locally decided reject: the routing path's own, the load
 /// balancer's selection failures, the self gate's.
-const REJECT_REASONS: [&str; 21] = [
+const REJECT_REASONS: [&str; 24] = [
     "copy_past_schedule",
     "drop_unforwardable",
     "no_target_dropped",
@@ -16,6 +16,9 @@ const REJECT_REASONS: [&str; 21] = [
     "too_many_hops",
     "loop_detected",
     "message_too_large",
+    "worker_link_lost",
+    "worker_not_linked",
+    "peer_unreached",
     "ack_proxy_require_unsupported",
     "proxy_require_unsupported",
     "ack_proxy_require_unreadable",

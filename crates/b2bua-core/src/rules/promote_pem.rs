@@ -5,10 +5,10 @@
 //! (`sdp()`) and stating `P-Early-Media` (RFC 5009, whatever its value) into a
 //! synthetic 200 OK toward Alice; opens a promotion window during which
 //! Alice's in-dialog requests are gated; on Bob's real 200 it confirms silently
-//! and, if the 200 holds a description that steers media otherwise than the
-//! promoted one (`sdp_media_equivalent`), resyncs Alice with a
-//! B2BUA-originated re-INVITE. A 200 holding none changes nothing: the 183
-//! carried the answer (RFC 3262 §5). The per-call state lives on the typed
+//! and, if the answering dialog's description, the 200's or the one its
+//! reliable provisional gave (RFC 3262 §5, `drawn_description`), steers media
+//! otherwise than the promoted one (`sdp_media_equivalent`), resyncs Alice with
+//! a B2BUA-originated re-INVITE. A dialog holding none changes nothing. The per-call state lives on the typed
 //! `Call.promote_pem` slice.
 
 use call::features::{FeatureActivations, RelayFirst18xStrategy};
@@ -18,10 +18,10 @@ use call::{
 };
 use sip_message::draft::Entry;
 use sip_message::header::HeaderName;
-use sip_message::sdp_media_equivalent;
-use sip_message::{SipHeader, SipResponse};
+use sip_message::{generators, sdp_media_equivalent, SipHeader, SipResponse};
 
 use super::capabilities::{self, Face, SentMessage};
+use super::drawn_description::{drawn_description, Drawn};
 use super::pending_reinvite;
 use b2bua_sdk::model::{
     Body, LegEnd, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition,
@@ -82,6 +82,54 @@ fn a_ack_awaited(ctx: &RuleContext) -> bool {
     call::helpers::carrying_dialog(ctx.call.a_leg()).and_then(call::helpers::answered_2xx).is_some()
 }
 
+/// Whether the resync waits in the promotion's state (ADR-0064 §3), `ctx`'s
+/// message taken: for that ACK ([`a_ack_awaited`]), or for the final to an
+/// UPDATE offer unanswered on her dialog ([`pending_reinvite::update_offer_open`]).
+fn resync_waits(ctx: &RuleContext) -> bool {
+    a_ack_awaited(ctx) || pending_reinvite::update_offer_open(ctx)
+}
+
+/// Whether a resync waits and nothing holds it once `ctx`'s message is taken.
+fn frees_the_resync(ctx: &RuleContext) -> bool {
+    let waiting = ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some());
+    waiting && !resync_waits(ctx)
+}
+
+/// `ctx`'s message relayed to its peer, as the core relays it, then the resync
+/// that waited for it.
+fn release_resync(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let state = ctx.call.promote_pem_state()?.clone();
+    let pending = state.pending_resync.clone()?;
+    let lines = pending_reinvite::lines(&pending);
+    let mut actions = vec![RuleAction::RelayToPeer { transform: MessageTransform::default() }];
+    actions.extend(resync(ctx, &pending.leg_id, &pending.body, &lines, state));
+    ok(actions)
+}
+
+/// promote-resync-on-a-ack — Alice's ACK of the promoted 200 releases the
+/// resync ([`frees_the_resync`]); any other ACK of hers is `relay-ack`'s.
+fn resync_on_a_ack() -> RuleDefinition {
+    rule(
+        "promote-resync-on-a-ack",
+        &["relay-ack"],
+        Match::request().method("ACK").direction(Direction::FromA).filter(frees_the_resync),
+        release_resync,
+    )
+}
+
+/// promote-resync-on-update-final — the final to the UPDATE offer open on
+/// Alice's dialog releases the resync ([`frees_the_resync`]).
+fn resync_on_update_final() -> RuleDefinition {
+    rule(
+        "promote-resync-on-update-final",
+        &["relay-non-invite-200", "relay-non-invite-failure"],
+        Match::response()
+            .method("UPDATE")
+            .filter(|ctx| ctx.answers_update_offer("a") && frees_the_resync(ctx)),
+        release_resync,
+    )
+}
+
 /// Whether `resp` answers the resync re-INVITE that first left under
 /// `first`, or a send of it again after a refusal for now (ADR-0075): the
 /// INVITE this stack last sent on Alice's dialog, numbered from `first` on,
@@ -94,6 +142,25 @@ fn answers_resync(ctx: &RuleContext, resp: &SipResponse, first: i64) -> bool {
     let closed =
         resp.status() >= 300 && ctx.dialog().is_some_and(|d| d.untaken_invite == Some(cseq));
     cseq >= first && (ctx.answers_last_sent_invite() || closed)
+}
+
+/// The description the resync offers Alice once `ctx`'s 200 confirmed B: his
+/// dialog's, where it steers media otherwise than `promoted`, the one she was
+/// answered with. `None`, she stays as she is, where it does not or his dialog
+/// holds none.
+fn moved_session<'a>(ctx: &'a RuleContext, promoted: &[u8]) -> Option<Drawn<'a>> {
+    drawn_description(ctx).filter(|drawn| !sdp_media_equivalent(promoted, drawn.sdp))
+}
+
+/// The lines of `resp`, B's 200, that a resync offering his description reads:
+/// those stating his advertisement, and those describing the body where the
+/// 200 is what carried that description.
+fn resync_lines(resp: &SipResponse) -> Vec<SipHeader> {
+    if resp.sdp().is_some() {
+        generators::body_and_advertisement_lines(resp.headers())
+    } else {
+        generators::advertisement_lines(resp.headers())
+    }
 }
 
 /// The resync re-INVITE toward Alice offering `body`, B's final description
@@ -306,42 +373,25 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                     reason: None,
                 });
 
-                // No description, or one steering media as the promoted one
-                // → silent bridge, window closes. Otherwise → resync re-INVITE
-                // on the a-leg offering b's body.
-                if resp.sdp().is_none_or(|final_sdp| sdp_media_equivalent(&promoted_sdp, final_sdp))
-                {
+                let Some(offered) = moved_session(ctx, &promoted_sdp) else {
                     actions.push(RuleAction::SetPromotePem { state: None });
                     return ok(actions);
-                }
-                if a_ack_awaited(ctx) {
-                    let pending = pending_reinvite::park(&b, resp.body(), resp.headers());
+                };
+                let lines = resync_lines(resp);
+                if resync_waits(ctx) {
+                    let pending = pending_reinvite::park(&b, offered.body, &lines);
                     let pending_resync = Some(Box::new(pending));
                     actions.push(RuleAction::SetPromotePem {
                         state: Some(PromotePemState { pending_resync, ..state }),
                     });
                     return ok(actions);
                 }
-                actions.extend(resync(ctx, &b, resp.body(), resp.headers(), state));
+                actions.extend(resync(ctx, &b, offered.body, &lines, state));
                 ok(actions)
             },
         ),
-        rule(
-            "promote-resync-on-a-ack",
-            &["relay-ack"],
-            Match::request().method("ACK").direction(Direction::FromA).filter(|ctx| {
-                ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
-            }),
-            |ctx| {
-                let state = ctx.call.promote_pem_state()?.clone();
-                let pending = state.pending_resync.clone()?;
-                let lines = pending_reinvite::lines(&pending);
-                let relay_ack = RuleAction::RelayToPeer { transform: MessageTransform::default() };
-                let mut actions = vec![relay_ack];
-                actions.extend(resync(ctx, &pending.leg_id, &pending.body, &lines, state));
-                ok(actions)
-            },
-        ),
+        resync_on_a_ack(),
+        resync_on_update_final(),
         // ── Rule 4: resync-reinvite-response (from-a INVITE response) ────────
         rule(
             "promote-resync-reinvite-response",

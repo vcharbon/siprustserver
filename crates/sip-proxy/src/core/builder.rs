@@ -14,9 +14,11 @@ use crate::liveness::ShardPulse;
 use crate::observability::ProxyMetrics;
 use crate::parse_refusals::ParseRefusals;
 use crate::refusals::Refusals;
+use crate::registry::linked::LinkedRegistry;
 use crate::registry::WorkerRegistry;
 use crate::resolver::{HostResolver, ResolverConfig, SystemResolver};
 use crate::self_gate::{AlwaysAdmitGate, IntakeAgeRecorder, ProxySelfGate};
+use crate::strategies::IsLinked;
 use crate::strategy::RoutingStrategy;
 use crate::trace::ProxyTraces;
 
@@ -48,6 +50,7 @@ pub struct ProxyCoreBuilder {
     first_view: Option<Arc<FirstView>>,
     parser: CustomParser,
     supervision: Option<Arc<WorkerCapabilities>>,
+    also_at: Vec<ProxyAddr>,
 }
 
 impl ProxyCoreBuilder {
@@ -83,6 +86,7 @@ impl ProxyCoreBuilder {
             first_view: None,
             parser,
             supervision: None,
+            also_at: Vec::new(),
         }
     }
 
@@ -114,6 +118,13 @@ impl ProxyCoreBuilder {
     /// (`crate::face`). Absent → single-face.
     pub fn external_face(mut self, parts: ExternalFaceParts) -> Self {
         self.external = Some(parts);
+        self
+    }
+    /// This core reaches the workers on links, `is_linked` telling which are open: a worker
+    /// that stops on purpose keeps its dialogs for as long as its own is.
+    pub fn linked_by(mut self, is_linked: IsLinked) -> Self {
+        let inner = self.registry;
+        self.registry = Arc::new(LinkedRegistry { inner, is_linked });
         self
     }
     /// The answers to refused requests. Pass ONE to every recv shard so a copy
@@ -195,12 +206,20 @@ impl ProxyCoreBuilder {
         self.supervision = Some(capabilities);
         self
     }
+    /// The addresses peers reach this proxy at through another core: a Route that names one
+    /// is this proxy's own (RFC 3261 §16.4), whichever its request came by.
+    pub fn also_at(mut self, addresses: Vec<ProxyAddr>) -> Self {
+        self.also_at = addresses;
+        self
+    }
     pub fn build(self, endpoint: Box<dyn UdpEndpoint>) -> ProxyCore {
         let clock = self.clock.unwrap_or_else(Clock::system);
         let traces = self.traces.unwrap_or_else(|| Arc::new(ProxyTraces::from_env(clock.now_ms())));
         let refusals = self.refusals.unwrap_or_else(|| Arc::new(Refusals::new(&self.id_gen)));
         let parse_refusals =
             self.parse_refusals.unwrap_or_else(|| Arc::new(ParseRefusals::new(&self.id_gen)));
+        let carries = |face: &ExternalFaceParts| face.endpoint.transport().is_reliable();
+        let run = if self.external.as_ref().is_some_and(carries) { self.id_gen.draw() } else { 0 };
         ProxyCore::new(ProxyCoreParts {
             endpoint,
             advertised: self.advertised,
@@ -224,6 +243,8 @@ impl ProxyCoreBuilder {
             first_view: self.first_view.unwrap_or_else(FirstView::given),
             parser: self.parser,
             supervision: self.supervision,
+            run,
+            also_at: self.also_at,
         })
     }
 }

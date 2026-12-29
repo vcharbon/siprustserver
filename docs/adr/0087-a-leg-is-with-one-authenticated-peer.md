@@ -83,7 +83,9 @@ instead of the one configured where the INVITE goes. It is then dialled over TLS
 another home, on a connection that peer holds, else at the stated host where the peer is configured
 there. A host that is a name is not resolved: a customer that listens nowhere is reached as long as
 it is connected. The route is refused where the node would dial another in the peer's place: from a
-home that authenticates nobody, or behind the front proxy. A peer that is not connected fails the
+home that authenticates nobody, or from the first home behind the front proxy, whose connections
+are all with the proxy. On a further one the proxy names the peer of each message it hands over,
+and where it wrote from. A peer that is not connected fails the
 attempt at once, and the next route is asked; `b2bua_outbound_unsent_total{reason="not_connected"}`
 counts those whose stated host is no address, the transport the others.
 
@@ -107,8 +109,6 @@ A scenario that shows one of these states so (`Harness::of_unnamed_peers`), and 
 - A box that lost its connection and comes back from another address is told from the others of its
   name once it writes on the leg; until then the newest is taken for it.
 - The key of a caller's mark is the node's own: another node draws another `callRef`.
-- A transaction rebuilt from a call's record states no peer: it takes no answer and no CANCEL of an
-  authenticated one. Calls over authenticated homes are not carried to another node yet.
 
 ## Alternatives considered
 

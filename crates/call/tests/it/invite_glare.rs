@@ -3,7 +3,10 @@
 //! sent on the dialog with no 2xx taken (491), and the sender's
 //! dialog-creating INVITE still without a final when the newcomer names one
 //! of its early dialogs (500). A relayed INVITE or UPDATE of the sender's is
-//! found by the dialog it was sent on, whatever dialog its relay is on.
+//! found by the dialog it was sent on, whatever dialog its relay is on. An
+//! UPDATE offer relayed either way holds the dialog against this side's own
+//! (RFC 3264 §4); one of this side's own that waits to leave there, and an offer
+//! relayed there for one party, hold it against another's.
 
 use crate::common::representative_call;
 use call::helpers::*;
@@ -105,4 +108,90 @@ fn a_cancelled_relay_awaits_no_final_of_its_senders() {
     let relay = RequestRecord { cancelled: true, ..callers_relay(&call, "INVITE") };
     call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").sent_invite = Some(relay);
     assert!(!sender_invite_unanswered(&call, "a", Some(&a_id())));
+}
+
+/// The legs owing the final of an UPDATE offer open on the caller's dialog.
+fn owing(call: &Call) -> Vec<&str> {
+    relayed_update_offers(call, "a", &a_id()).iter().map(|(leg, _)| leg.leg_id.as_str()).collect()
+}
+
+/// An UPDATE offer is open on the caller's dialog whichever side sent it, and
+/// the leg it was relayed to owes the final.
+#[test]
+fn an_update_offer_relayed_either_way_is_open_on_the_callers_dialog() {
+    let mut call = quiet_call();
+    assert!(owing(&call).is_empty(), "a quiet dialog has none");
+    let callee_leg = call.b_legs[0].leg_id.clone();
+    let hers = RequestRecord { offered: true, ..callers_relay(&call, "UPDATE") };
+    call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").requests.push(hers);
+    assert_eq!(owing(&call), [callee_leg.as_str()], "hers, at the callee");
+
+    call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").requests.clear();
+    let his = RequestRecord { offered: true, ..RequestRecord::relayed("UPDATE", 5, 2) };
+    call.a_leg.dialogs.confirmed_mut().expect("her dialog").requests.push(his);
+    assert_eq!(owing(&call), ["a"], "the callee's, at her");
+}
+
+/// An UPDATE carrying no description offers nothing, and another request holds
+/// no offer of an UPDATE's.
+#[test]
+fn a_request_that_is_no_update_offer_opens_none() {
+    let mut call = quiet_call();
+    let bare = callers_relay(&call, "UPDATE");
+    let info = RequestRecord { offered: true, ..callers_relay(&call, "INFO") };
+    let callee = call.b_legs[0].dialogs.confirmed_mut().expect("a dialog");
+    callee.requests.extend([bare, info]);
+    assert!(owing(&call).is_empty());
+}
+
+/// A re-INVITE of this side's own waits for the caller's dialog: her peer's
+/// INVITE, which would be relayed there, meets glare, and hers does not.
+#[test]
+fn an_own_reinvite_that_waits_is_glare_for_the_other_party_alone() {
+    let mut quiet = quiet_call();
+    *quiet.a_leg.invite_final_sent_mut() = Some(200);
+    let callee = quiet.b_legs[0].leg_id.clone();
+    let callee_id = quiet.b_legs[0].dialogs.confirmed().expect("a dialog").id();
+    merge_leg(&mut quiet, "a", callee.clone());
+    let glare = |call: &Call| {
+        (invite_glare(call, &callee, Some(&callee_id)), invite_glare(call, "a", Some(&a_id())))
+    };
+    assert_eq!(glare(&quiet), (false, false), "nothing waits");
+
+    let mut resync = quiet.clone();
+    let pending_resync = Some(Box::default());
+    resync.promote_pem = Some(PromotePemState { pending_resync, ..PromotePemState::default() });
+    assert_eq!(glare(&resync), (true, false), "the promotion's resync");
+
+    let mut realign = quiet.clone();
+    realign.reroute.as_mut().expect("a reroute").pending_a_realign = Some(Box::default());
+    assert_eq!(glare(&realign), (true, false), "the release reroute's a-realign");
+}
+
+/// An offer relayed onto the caller's dialog, in an UPDATE or a PRACK, is glare
+/// there for an INVITE of any party but the one that made it.
+#[test]
+fn an_offer_relayed_for_one_party_is_glare_for_another() {
+    let mut call = quiet_call();
+    *call.a_leg.invite_final_sent_mut() = Some(200);
+    let callee = call.b_legs[0].clone();
+    let callee_id = callee.dialogs.confirmed().expect("a dialog").id();
+    merge_leg(&mut call, "a", callee.leg_id.clone());
+    let glare = |method: &str, offered: bool, call_id: &str, sender: &DialogId| {
+        let mut call = call.clone();
+        call.a_leg.dialogs.confirmed_mut().expect("her dialog").requests.push(RequestRecord {
+            offered,
+            source_call_id: call_id.into(),
+            source_dialog: Some(Box::new(sender.clone())),
+            ..RequestRecord::relayed(method, 5, 2)
+        });
+        invite_glare(&call, &callee.leg_id, Some(&callee_id))
+    };
+    let fork = DialogId { peer_tag: "another-fork".into(), ..callee_id.clone() };
+    for method in ["UPDATE", "PRACK"] {
+        assert!(glare(method, true, &callee.call_id, &fork), "another fork's {method} offer");
+        assert!(glare(method, true, "another-leg", &callee_id), "another leg's {method} offer");
+        assert!(!glare(method, true, &callee.call_id, &callee_id), "the callee's own {method}");
+        assert!(!glare(method, false, &callee.call_id, &fork), "a {method} offering nothing");
+    }
 }

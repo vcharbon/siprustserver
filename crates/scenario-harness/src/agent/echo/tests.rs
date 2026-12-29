@@ -28,7 +28,8 @@ fn ack() -> Vec<u8> {
 fn an_answerer_acknowledging_every_copy_reaches_the_cap() {
     let mut echoes = Echoes::default();
     echoes.on_outbound(&final_486(), PEER.parse().unwrap());
-    let drawn = (0..ECHO_CAP + 5).filter(|_| echoes.on_inbound(&ack()).is_some()).count();
+    let drawn =
+        (0..ECHO_CAP + 5).filter(|_| echoes.on_inbound(&ack(), Duration::ZERO).is_some()).count();
     assert_eq!(drawn, ECHO_CAP as usize, "echoes up to the cap");
     assert_eq!(echoes.tally.echoes, ECHO_CAP);
     assert_eq!(echoes.tally.overrun.as_deref(), Some("SIP/2.0 486 Busy Here"));
@@ -67,10 +68,13 @@ fn a_request_a_481_answered_is_never_echoed() {
         let mut echoes = Echoes::default();
         echoes.on_outbound(&in_dialog_request(cseq), PEER.parse().unwrap());
         let no_such = final_to("481 Call/Transaction Does Not Exist", cseq);
-        assert!((0..ECHO_CAP + 1).all(|_| echoes.on_inbound(&no_such).is_none()), "{cseq}");
+        assert!(
+            (0..ECHO_CAP + 1).all(|_| echoes.on_inbound(&no_such, Duration::ZERO).is_none()),
+            "{cseq}"
+        );
         assert_eq!((echoes.tally.echoes, echoes.tally.overrun.as_deref()), (0, None), "{cseq}");
         let other = final_to("500 Server Internal Error", cseq);
-        assert!(echoes.on_inbound(&other).is_some(), "{cseq}: another final");
+        assert!(echoes.on_inbound(&other, Duration::ZERO).is_some(), "{cseq}: another final");
     }
 }
 
@@ -86,6 +90,23 @@ fn invite_or_its_final(start: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// A final is echoed on each ACK up to 64·T1 past its first send, a copy the
+/// peer itself sends since included, and never after: an answerer answering
+/// each echo of a long call does not reach the cap (RFC 3261 §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_final_is_echoed_no_later_than_64_t1_past_its_first_send() {
+    let (mut echoes, pace) = (Echoes::default(), Duration::from_secs(1));
+    echoes.on_outbound(&final_486(), PEER.parse().unwrap());
+    let mut drawn = 0;
+    for _ in 0..2 * ECHO_CAP {
+        tokio::time::advance(pace).await;
+        echoes.on_outbound(&final_486(), PEER.parse().unwrap());
+        drawn += u32::from(echoes.on_inbound(&ack(), pace).is_some());
+    }
+    assert_eq!(drawn, 31, "the last leaves at 32 s");
+    assert_eq!((echoes.tally.echoes, echoes.tally.overrun), (31, None));
+}
+
 /// An INVITE a non-2xx final answered is echoed on each such final within
 /// the window past the first, never after: its answerer keeps no
 /// transaction to absorb a later copy (RFC 3261 §17.2.1, Timer I).
@@ -97,11 +118,11 @@ async fn a_refused_invite_is_echoed_only_within_its_window() {
         PEER.parse().unwrap(),
     );
     let busy = invite_or_its_final("SIP/2.0 486 Busy Here");
-    assert!(echoes.on_inbound(&busy).is_some(), "the first refusal");
+    assert!(echoes.on_inbound(&busy, Duration::ZERO).is_some(), "the first refusal");
     tokio::time::advance(REFUSED_INVITE_WINDOW).await;
-    assert!(echoes.on_inbound(&busy).is_some(), "a copy at the window's end");
+    assert!(echoes.on_inbound(&busy, Duration::ZERO).is_some(), "a copy at the window's end");
     tokio::time::advance(Duration::from_millis(1)).await;
-    assert!(echoes.on_inbound(&busy).is_none(), "a copy past the window");
+    assert!(echoes.on_inbound(&busy, Duration::ZERO).is_none(), "a copy past the window");
     assert_eq!(echoes.tally.echoes, 2);
 }
 
@@ -109,6 +130,6 @@ async fn a_refused_invite_is_echoed_only_within_its_window() {
 #[test]
 fn an_ack_of_no_final_sent_draws_no_echo() {
     let mut echoes = Echoes::default();
-    assert!(echoes.on_inbound(&ack()).is_none());
+    assert!(echoes.on_inbound(&ack(), Duration::ZERO).is_none());
     assert_eq!((echoes.tally.echoes, echoes.tally.overrun), (0, None));
 }

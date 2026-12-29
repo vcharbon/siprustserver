@@ -1,5 +1,6 @@
 //! A side's own request refused: the refusal its peer owed a copy that loss
-//! put behind a higher CSeq, or onto a dialog the peer had ended.
+//! put behind a higher CSeq, or onto a dialog the peer had ended; or left
+//! unanswered, its 2xx lost as the dialog ended.
 
 use super::facts::{Ident, LossFacts};
 use super::Explanation;
@@ -29,6 +30,24 @@ pub fn refused_out_of_order(
         facts.first_taken_or(overtaker, *first_sent).is_some_and(|taken| taken < request_taken)
     };
     Explanation::told(overtakers.iter().any(taken_first))
+}
+
+/// The intervals between the copies of a 2xx to an INVITE, ms: T1 after the
+/// first, doubling up to T2 (RFC 3261 §13.3.1.4, §17 Table 4).
+const T1_MS: i64 = 500;
+const T2_MS: i64 = 4_000;
+
+/// **RFC 3261 §13.3.1.4: a 2xx to an INVITE goes again until its ACK.** A
+/// re-INVITE drew no final its sender took; `lost_ms` are the instants, in
+/// order, the loss model dropped the copies of its 2xx on their way to that
+/// sender, `ended_ms` the one a BYE of its dialog crossed the sender, in ms on
+/// one clock, since the loss facts state places and no time. Explained where
+/// the BYE came before the copy after the last lost one was due: the dialog's
+/// end, no silence of the peer, left the re-INVITE without its final.
+pub fn unanswered_as_the_dialog_ended(lost_ms: &[i64], ended_ms: i64) -> Explanation {
+    let Some(last) = lost_ms.last() else { return Explanation::NotExplained };
+    let interval = (1..lost_ms.len()).fold(T1_MS, |interval, _| (2 * interval).min(T2_MS));
+    Explanation::told(ended_ms < last + interval)
 }
 
 /// **RFC 3261 §12.2.2, §15.1.1: a request on a dialog its peer ended is

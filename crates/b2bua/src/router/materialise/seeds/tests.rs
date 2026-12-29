@@ -14,6 +14,8 @@ use crate::router::materialise::rejected_dialled_seeds;
 
 mod dead_hop;
 mod held_cancel;
+mod invite_left;
+mod settled_reinvite;
 mod stored_image;
 mod unsent;
 
@@ -399,7 +401,7 @@ fn a_self_originated_reinvite_in_flight_seeds_its_client_invite() {
 
     let mut ended = call_with(LegState::Confirmed, leg);
     let id = ended.b_legs[0].dialogs.confirmed().expect("the confirmed dialog").id();
-    call::helpers::end_invite_at_timer_b(&mut ended, "b-1", &id);
+    call::helpers::end_invite_at_timer_b(&mut ended, "b-1", &id, 0);
     assert!(seeds_for(&ended, 0).is_empty(), "Timer B ended the client transaction");
 }
 
@@ -523,17 +525,6 @@ fn closing_a_round_touches_only_a_confirmed_leg() {
     call::helpers::close_rejected_invite_round(&mut call, "b-1", B_BRANCH);
     let fork = call.b_legs[0].dialogs.by_tags("svc", "btag").expect("the fork that rang");
     assert!(fork.sent_invite.is_some());
-}
-
-/// A relayed re-INVITE already CANCELled has had its finals from the node
-/// that held it: neither half is in flight.
-#[test]
-fn a_cancelled_relayed_reinvite_seeds_nothing() {
-    let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
-    let mut cancelled = relayed_reinvite(2, true);
-    cancelled.sent = Some(b_handle(REINVITE_BRANCH, 2));
-    confirmed(&mut leg).sent_invite = Some(cancelled);
-    assert!(seeds_for(&call_with(LegState::Confirmed, leg), 0).is_empty());
 }
 
 /// A b-leg whose handle does not read seeds only what does.

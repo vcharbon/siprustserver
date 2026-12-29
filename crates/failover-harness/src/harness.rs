@@ -38,7 +38,7 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::ReplicatingCallStore;
 use b2bua::rules::ServiceDef;
 use b2bua::store::{CallStore, PartitionRole, PutOpts};
-use b2bua::{config::Front, B2buaCore, ReplicationSetup};
+use b2bua::{config::Front, B2buaCore};
 use call::{MsgpackCodec, TimerKey, TimerType};
 use ha_harness::{Marker, ReplReport};
 use repl_net::transport::ReplicationNetwork;
@@ -53,6 +53,7 @@ use crate::views::ViewLedger;
 
 mod acceptance;
 mod clocks;
+pub(crate) mod connections;
 mod exits;
 mod flows;
 mod handle;
@@ -130,6 +131,8 @@ pub struct ReplicatedB2buaSut {
     membership: Arc<SimulatedMembership>,
     /// Handle to the harness so reboot can re-`bind_sut` on the same addr.
     harness: Arc<HarnessHandle>,
+    /// How this node is reached for the connections the proxy holds.
+    linked: connections::Linked,
     /// Decision engine (shared across reboots). Default routes every call to
     /// `dest`; a limiter scenario supplies one carrying `call_limiter` entries.
     decision: Arc<dyn CallDecisionEngine>,
@@ -389,38 +392,6 @@ impl ReplicatedB2buaSut {
             None => false,
         }
     }
-
-    /// Id-stream seed for the live incarnation: FNV-1a over `ordinal ‖ gen`. Two
-    /// workers mint distinct Call-ID / Via-branch / To-tag streams (they share one
-    /// masqueraded sent-by at the peer, where equal branches merge transactions),
-    /// a reboot does not replay its prior life's ids, and the seed is a pure
-    /// function of `(ordinal, gen)` so every run stays reproducible.
-    fn id_seed(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in self.ordinal.bytes().chain(self.gen.to_le_bytes()) {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        h
-    }
-
-    /// (Re)bind the SIP endpoint and spawn a fresh `B2buaCore` over it with the
-    /// given replication setup.
-    async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
-        let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
-        let params = self.spawn_params(replication);
-        self.spawn_given(self.given.paced(endpoint), params, |config| {
-            // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
-            // A long quiescent call is flushed (its backup TTL refreshed) only by its
-            // in-dialog OPTIONS, so the dead-peer/limiter-refresh/backup-TTL cadence
-            // matches production only at the real 300 s interval, free under a paused
-            // clock; the replicas' 600 s reboot budget outlasts one such gap.
-            config.keepalive_interval_sec = 300;
-            // The scenario tune runs LAST so it can override any parity
-            // default above — on this spawn and on every reboot re-spawn.
-            (self.tune)(config);
-        })
-    }
 }
 
 // ===========================================================================
@@ -465,6 +436,8 @@ pub struct FailoverHarness {
     /// judged at the Drop only by the rules decided at one node: each carries
     /// part of a dialog.
     relay_lanes: Vec<String>,
+    /// The outside addresses the proxy holds connections at; none by default.
+    outsides: Vec<sip_net::link::Outside>,
     /// The SIP fabric under the recording, kept to share an address.
     sip_net: sip_net_testkit::SimulatedSignalingNetwork,
     /// Injected timeline markers (crash/reboot/failover/partition/…).
@@ -588,11 +561,25 @@ impl FailoverHarness {
     /// repl listen addr is assigned by declaration order and is stable across
     /// reboots).
     pub fn new(name: &str, worker_ordinals: &[&str]) -> Self {
+        let (sip_net, sip_faults) = signalling::SignallingFaults::fabric();
+        let harness = Harness::with_simulated_network(name, sip_net.clone());
+        Self::over(name, worker_ordinals, harness, (sip_net, sip_faults))
+    }
+
+    /// The harness over `harness`, a session on the fabric of `sip_net`.
+    fn over(
+        name: &str,
+        worker_ordinals: &[&str],
+        harness: Harness,
+        (sip_net, sip_faults): (
+            sip_net_testkit::SimulatedSignalingNetwork,
+            signalling::SignallingFaults,
+        ),
+    ) -> Self {
         // Every call's rule trace reaches a failing cell's dump.
         b2bua_harness::failure_view::trace_every_call();
         let clock = Clock::test_at(0);
-        let (sip_net, sip_faults) = signalling::SignallingFaults::fabric();
-        let harness = Harness::with_simulated_network(name, sip_net.clone()).describe(
+        let harness = harness.describe(
             "S10b goal-2 simulated failover: alice → proxy → 2 replicating b2buas \
              over the SIM SIP + SIM repl fabrics under one fake clock.",
         );
@@ -641,6 +628,7 @@ impl FailoverHarness {
             repl_addrs,
             all_worker_sip_addrs: Vec::new(),
             relay_lanes: Vec::new(),
+            outsides: Vec::new(),
             sip_net,
             markers: Vec::new(),
             event_seq,
@@ -903,6 +891,7 @@ impl FailoverHarness {
             // Placeholder; replaced by the real handle setup() builds, just below.
             membership: Arc::new(SimulatedMembership::new(vec![])),
             harness: self.harness.clone(),
+            linked: connections::Linked::at(&self.outsides),
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),

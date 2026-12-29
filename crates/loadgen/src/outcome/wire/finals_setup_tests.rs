@@ -4,7 +4,7 @@
 
 use sip_clock::Clock;
 
-use crate::mux::{Dir, Side};
+use crate::mux::{Datagram, Dir, Side};
 use crate::outcome::wire::tests::{feed, msg};
 use crate::outcome::wire::{CallWire, WireFacts, WireFailure};
 
@@ -101,6 +101,59 @@ async fn a_481_after_the_setup_s_non_2xx_final_is_no_failure() {
         let f = a_481_after_the_486(LEG, sealed_after);
         let failures = &f.legs[0].failures;
         assert!(failures.is_empty(), "leg, sealed {sealed_after:?}: {failures:?}");
+    }
+}
+
+/// The caller's INFO that leaves her after the 487 to her cancelled INVITE
+/// reached her socket and before her ACK of it crossed that 487: its 481 is
+/// no failure (RFC 3261 §12.2.2). One she sends after that ACK names a dialog
+/// she knows is over: a failure.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_request_that_crosses_the_setup_s_487_ends_with_her_ack_of_it() {
+    let ack = || (Side::Caller, Dir::Out, msg("ACK sip:b@h SIP/2.0", "c40", "1 ACK", "t1", ""));
+    let info = || (Side::Caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c40", "2 INFO", "t1", ""));
+    for (crossed, sent) in [(true, [info(), ack()]), (false, [ack(), info()])] {
+        let mut events = vec![
+            (Side::Caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c40", "1 INVITE", "", "")),
+            (Side::Caller, Dir::In, msg("SIP/2.0 183 Progress", "c40", "1 INVITE", "t1", "")),
+            the_cancel(Side::Caller),
+            the_setup_final(Side::Caller, "SIP/2.0 487 Request Terminated"),
+        ];
+        events.extend(sent);
+        let no_dialog = msg("SIP/2.0 481 No Dialog", "c40", "2 INFO", "t1", "");
+        events.push((Side::Caller, Dir::In, no_dialog));
+        let f = play(&events, None);
+        assert_eq!((f.failures.is_empty(), !f.saw_481), (crossed, crossed), "{:?}", f.failures);
+    }
+}
+
+/// The 487 to the caller's cancelled INVITE ended her early dialog at the
+/// peer though the loss model dropped it on its way: the 481 to the BYE she
+/// sends on is no failure (RFC 3261 §12.3, §12.2.2). A provisional so dropped
+/// ended nothing: a failure.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_481_past_a_lost_487_to_the_setup_is_no_failure() {
+    for (lost, ended) in [("SIP/2.0 487 Request Terminated", true), ("SIP/2.0 180 Ringing", false)]
+    {
+        let wire = CallWire::new(Clock::test_at(0));
+        let sent =
+            |line: &str, cseq: &str| (Side::Caller, Dir::Out, msg(line, "c40", cseq, "t1", ""));
+        feed(
+            &wire,
+            &[
+                (Side::Caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c40", "1 INVITE", "", "")),
+                (Side::Caller, Dir::In, msg("SIP/2.0 183 Progress", "c40", "1 INVITE", "t1", "")),
+                the_cancel(Side::Caller),
+            ],
+        );
+        let (_, dir, raw) = the_setup_final(Side::Caller, lost);
+        wire.lost(Side::Caller, dir, &Datagram::sniff(&raw));
+        let refused = msg("SIP/2.0 481 No Dialog", "c40", "2 BYE", "t1", "");
+        let f =
+            feed(&wire, &[sent("BYE sip:b@h SIP/2.0", "2 BYE"), (Side::Caller, Dir::In, refused)]);
+        assert_eq!((f.failures.is_empty(), !f.saw_481), (ended, ended), "{lost}: {:?}", f.failures);
     }
 }
 

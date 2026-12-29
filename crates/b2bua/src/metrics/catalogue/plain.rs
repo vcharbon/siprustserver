@@ -249,7 +249,7 @@ plain_counters! {
     ) => dead_verdicts_unconfirmed, bump_dead_verdict_unconfirmed, dead_verdicts_unconfirmed_total;
     ROUTED_DROPPED = (
         "b2bua_routed_dropped_total",
-        "messages a front proxy routed here for a call another worker holds and no copy here serves, left to that worker and dropped, not relayed: no cluster key, no SIP address known for it, or an envelope past the largest datagram (ADR-0047 D1)",
+        "messages a front proxy routed here for a call another worker holds and no copy here serves, left to that worker and dropped, not relayed: no cluster key, no SIP address known for it, an envelope past the largest datagram, or a message that came on a connection, whose request is refused (ADR-0047 D1)",
     ) => routed_dropped, bump_routed_dropped, routed_dropped_total;
     ROUTED_RELAYED = (
         "b2bua_routed_relayed_total",

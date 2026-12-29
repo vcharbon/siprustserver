@@ -19,8 +19,10 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::realcall::ScenarioId;
 use scenario_harness::WaiverScope;
 use sip_clock::Clock;
+use sip_net_testkit::NamedLoss;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
 use crate::beside::{self, Beside, Starting};
@@ -57,7 +59,8 @@ pub struct MuxTransport {
     /// to [`uac_addr`](Self::uac_addr) in the shared-socket layout, where the
     /// SUT returns each new leg to the ip:port that originated the call.
     pub uas_addr: SocketAddr,
-    /// The transfer-target (REFER) endpoint address.
+    /// The transfer-target (REFER) endpoint address, also that of a callee leg
+    /// told apart by its address ([`e2e_model::LegSpec::ruri_prefixes`]).
     pub refer_addr: SocketAddr,
     /// How the correlation token travels through the SUT.
     pub correlation: Correlation,
@@ -107,18 +110,29 @@ pub(crate) struct Run {
     /// Where a one-call run is handed its call's final outcome, as its record
     /// write settles it; `None` on a run.
     pub(crate) settled: Option<SettledSlot>,
-    /// The seed of a call's network faults, from its correlation token;
-    /// `None`: the call's id-seed window.
-    pub(crate) fault_seed: Option<FaultSeed>,
+    /// The faults of a call's network; `None`: drawn from the call's id-seed
+    /// window, no message lost by name.
+    pub(crate) faults_of: Option<FaultsOf>,
     /// Told every copy of every call beside the call's own loss store.
     pub(crate) copy_tap: Option<Arc<dyn CopyTap>>,
     /// What the run's product runs beside each call.
     pub(crate) beside: Option<Arc<dyn Beside>>,
 }
 
-/// A call's network-fault seed from its correlation token: what makes a call
-/// replay with the faults it met in a run.
-pub type FaultSeed = Arc<dyn Fn(&str) -> u64 + Send + Sync>;
+/// The faults of one call's simulated network, beside the rates its tuning
+/// states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallFaults {
+    /// What its random faults (loss, duplication, late delivery, echo) are
+    /// drawn from.
+    pub seed: u64,
+    /// The one message lost by name.
+    pub lost: Option<NamedLoss>,
+}
+
+/// A call's network faults from its shape's id and its correlation token:
+/// what makes a call replay with the faults it met in a run.
+pub type FaultsOf = Arc<dyn Fn(ScenarioId, &str) -> CallFaults + Send + Sync>;
 
 /// Offers calls at the live CPS target, one task per call picked from the
 /// weighted mix, shedding a call when `max_in_flight` calls are running.
@@ -169,7 +183,7 @@ impl Driver {
                 tails: Arc::default(),
                 loss_views: None,
                 settled: None,
-                fault_seed: None,
+                faults_of: None,
                 copy_tap: None,
                 beside: None,
             },
@@ -190,11 +204,10 @@ impl Driver {
         self
     }
 
-    /// Seed each call's network faults (loss, duplication, late delivery,
-    /// echo) with `seed` of its correlation token rather than the call's
+    /// Take each call's network faults from `faults_of` rather than the call's
     /// place in the run, so the call replays alone with the faults it met.
-    pub fn with_fault_seed(mut self, seed: FaultSeed) -> Self {
-        self.run.fault_seed = Some(seed);
+    pub fn with_call_faults(mut self, faults_of: FaultsOf) -> Self {
+        self.run.faults_of = Some(faults_of);
         self
     }
 
@@ -307,7 +320,7 @@ pub(crate) async fn run_one(
     tuning: CallTuning,
     permit: OwnedSemaphorePermit,
 ) -> CallOutcome {
-    let Run { reporter, transport, call, seed, overload_reject, outcomes, fault_seed, .. } = &*run;
+    let Run { reporter, transport, call, seed, overload_reject, outcomes, faults_of, .. } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
         CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
@@ -319,7 +332,7 @@ pub(crate) async fn run_one(
     let record = reporter.should_record(id);
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
-    let losses = LossStore::new(tuning.loses_copies(), wire.clone());
+    let losses = LossStore::new(tuning.loses_copies() || faults_of.is_some(), wire.clone());
     let copies = copy_taps(&losses, &run);
     let ctx = CallCtx::new().with_loss_notes(losses.notes());
     let rtts = CallRtts::new(reporter.clone(), id);
@@ -337,16 +350,21 @@ pub(crate) async fn run_one(
                 return record_unrun(reporter, outcomes, id, CallOutcome::Rejected(reason))
             }
         };
+        let faults = match faults_of {
+            Some(faults_of) => faults_of(id, &token),
+            None => CallFaults { seed: next_seed(seed_base), lost: None },
+        };
         let mux_net = transport
             .core
             .network_tuned(
                 call_routing(transport, legs, &token),
                 tuning.drop_rate,
                 tuning.retransmit,
-                fault_seed.as_ref().map_or_else(|| next_seed(seed_base), |f| f(&token)),
+                faults.seed,
                 tuning.drop_nth,
             )
             .with_faults(tuning.faults)
+            .with_named_loss(faults.lost)
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
             .with_copy_tap(copies.clone());

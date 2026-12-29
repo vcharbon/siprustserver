@@ -46,6 +46,16 @@ pub fn spawn_b2bua_core(
     spawn_core((endpoint, Vec::new()), params, None, tune)
 }
 
+/// [`spawn_b2bua_core`] on `endpoints`, one for each home the configuration states once
+/// `tune` ran.
+pub fn spawn_homed_b2bua_core(
+    endpoints: Endpoints,
+    params: B2buaSpawnParams,
+    tune: impl FnOnce(&mut B2buaConfig),
+) -> B2buaCore {
+    spawn_core(endpoints, params, None, tune)
+}
+
 /// [`spawn_b2bua_core`], the worker given the media relay `relay`
 /// (`B2buaCore::spawn_anchored`): the seam the `failover-harness` gives every
 /// worker of a cluster one relay through.
@@ -61,7 +71,7 @@ pub fn spawn_anchored_b2bua_core(
 
 /// A worker's endpoints: its first home's, then its other homes' in the order
 /// its configuration states them.
-pub(crate) type Endpoints = (Box<dyn UdpEndpoint>, Vec<Box<dyn UdpEndpoint>>);
+pub type Endpoints = (Box<dyn UdpEndpoint>, Vec<Box<dyn UdpEndpoint>>);
 
 /// Where a worker's relay notices come from: given the notice address the
 /// worker states to the relay, the inbox it reads them from. It is asked at
@@ -149,6 +159,7 @@ pub(crate) fn spawn_core(
         node,
         generations,
         rewrite_notes,
+        metrics,
     } = params;
     let node: Arc<str> = Arc::from(node.as_deref().unwrap_or(&ordinal));
     let mut config = B2buaConfig {
@@ -179,7 +190,7 @@ pub(crate) fn spawn_core(
         refusals: Some(refusals),
         deferred_ceilings,
         replication,
-        metrics: B2buaMetrics::new().counting_in(traffic),
+        metrics: metrics.unwrap_or_else(|| B2buaMetrics::new().counting_in(traffic)),
         adaptation_http,
         compose,
         capacity,

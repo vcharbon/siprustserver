@@ -2,6 +2,7 @@
 
 **Status:** accepted (2026-10-11). Replaces the first-response amendment of
 ADR-0032. Amended (2026-10-29): default 5 s, the alive report, the 480.
+Amended (2026-12-27): a takeover or a restart starts no deadline again (§4).
 Amended by ADR-0085 §3: a hop no connection opens to is reported at once, `"unreachable"`,
 and let stand is a 503.
 
@@ -49,7 +50,14 @@ silence".
    later timeout of the transaction is reported. A provisional after the
    report leaves Timer B armed: the long INVITE bound is not swapped in. A
    node that takes the call over reads the same end from the record
-   (`OutboundInvite::timer_b_at_ms`).
+   (`OutboundInvite::timer_b_at_ms`). One that finds no word of the hop there
+   sends the INVITE again, which a live hop answers (RFC 3261 §17.2.1): Timer A
+   starts at that copy, while the deadline, Timer B and the INVITE bound run
+   from the first copy, whose bound's end the record holds
+   (`RequestRecord::deadline_ms`). A hop that sent its 2xx absorbs the copy
+   (RFC 6026 §7.1) and is heard at the next rung of that 2xx: each of the three
+   leaves it the INVITE's age, T2 at most, plus T1, also where it ended with no
+   node serving the call.
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.
@@ -72,4 +80,5 @@ silence".
 (`b_leg_that_draws_nothing_fails_at_the_first_response_bound_as_response`),
 `b2bua-harness/tests/it/timed_out_invite_cancel.rs`
 (`a_silent_hop_let_stand_answers_the_caller_480`),
-`sip-txn/tests/it/hop_alive.rs`.
+`sip-txn/tests/it/hop_alive.rs`, `sip-txn/tests/it/seed_timer_b.rs`,
+`failover-harness/tests/it/hop_dialled_by_a_lost_worker.rs`.

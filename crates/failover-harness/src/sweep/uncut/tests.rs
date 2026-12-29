@@ -166,6 +166,56 @@ fn a_call_that_kept_its_serving_worker_sees_nothing_of_its_loss() {
     }
 }
 
+/// The backup of a primary that stops on purpose repeats the ACK and one other request
+/// its copy holds, once each and before the call's BYE unless it is that BYE: nothing else is
+/// excused, no worker being lost.
+#[test]
+fn a_planned_stop_repeats_the_ack_and_one_request_and_adds_nothing_else() {
+    let ack = || req("ACK", 1, "x", "b");
+    let with = |at: usize, seen: Seen| {
+        let mut bob = callee("x", 1);
+        bob.insert(at, seen);
+        with_bob(bob)
+    };
+    for stopped in [Incident::PrimaryStopped, Incident::PrimaryStoppedAtOnce] {
+        assert_eq!(differs(&with(2, ack()), stopped), Vec::<String>::new());
+        assert_eq!(differs(&with(3, ack()), stopped).len(), 1, "after the BYE");
+        assert_eq!(differs(&with(1, req("INVITE", 1, "x", "")), stopped), Vec::<String>::new());
+        assert_eq!(differs(&with(3, req("BYE", 2, "x", "b")), stopped), Vec::<String>::new());
+        let mut twice = callee("x", 1);
+        twice.insert(2, ack());
+        twice.insert(1, req("INVITE", 1, "x", ""));
+        assert_eq!(differs(&with_bob(twice.clone()), stopped), Vec::<String>::new());
+        twice.push(req("BYE", 2, "x", "b"));
+        assert_eq!(differs(&with_bob(twice), stopped).len(), 1, "two requests repeated");
+        let to_bob = |method: &str, cseq| req(method, cseq, "x", "b");
+        let mut talked = callee("x", 1);
+        talked.splice(2.., [to_bob("INFO", 2), to_bob("INVITE", 3), to_bob("ACK", 3)]);
+        talked.push(to_bob("BYE", 4));
+        let repeating = |request: Seen| {
+            let mut again = talked.clone();
+            again.insert(5, request);
+            differences(&with_bob(talked.clone()), &with_bob(again), stopped, false)
+        };
+        assert_eq!(repeating(to_bob("INVITE", 3)), Vec::<String>::new());
+        assert_eq!(repeating(to_bob("ACK", 3)), Vec::<String>::new());
+        assert_eq!(repeating(to_bob("INFO", 2)).len(), 1, "a request before the last");
+        assert_eq!(repeating(ack()).len(), 1, "an ACK before the last");
+        let invite = || req("INVITE", 1, "x", "");
+        let cancelled = vec![invite(), req("CANCEL", 1, "x", ""), req("ACK", 1, "x", "b")];
+        let mut again = cancelled.clone();
+        again.insert(2, invite());
+        let found = differences(&with_bob(cancelled), &with_bob(again), stopped, false);
+        assert_eq!(found, Vec::<String>::new(), "an INVITE cancelled and not answered yet");
+        let mut trying = uncut();
+        trying.parties.get_mut("alice").unwrap().insert(1, resp(100, 7, "INVITE"));
+        assert_eq!(differs(&trying, stopped).len(), 1, "a second 100");
+        let mut no_180 = uncut();
+        no_180.parties.get_mut("alice").unwrap().remove(1);
+        assert_eq!(differs(&no_180, stopped).len(), 1, "a lost 180");
+    }
+}
+
 /// The answers of two transactions in either order compare equal; a
 /// transaction's own answers keep their order.
 #[test]

@@ -61,8 +61,7 @@ fn each_caller_facing_early_dialog_carries_its_own_session() {
 }
 
 /// One early dialog is one session: a second author's opening description in
-/// it (a second media leg, a rerouted callee shown under the same tag) is
-/// restated as the next version of the session the dialog carries.
+/// it (a second media leg shown under the same tag) is restated as the next version of the session the dialog carries.
 #[test]
 fn another_authors_opening_description_continues_the_early_dialogs_session() {
     let mut c = early_caller();
@@ -93,10 +92,10 @@ fn the_callees_unchanged_provisional_after_a_mended_break_keeps_the_held_version
     assert_eq!(again, mended, "the held version");
 }
 
-/// The stack answers `offer` from `b-1`'s peer itself (a glare 491): its
-/// version reaches no other leg.
-fn refused_from_b1(c: &mut Call, offer: &str) {
-    super::super::note_absorbed_offer(c, "b-1", offer.as_bytes());
+/// The stack receives `description` from `b-1`'s peer; it leaves on another leg
+/// only where the test then sends it there.
+fn received_from_b1(c: &mut Call, description: &str) {
+    super::super::super::stated_versions::note_version(c, "b-1", description.as_bytes());
 }
 
 /// What the caller receives continues what she last received, whatever
@@ -112,7 +111,7 @@ fn a_version_the_caller_never_received_is_not_skipped_over() {
     {
         let mut c = early_caller();
         to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &ringing);
-        refused_from_b1(&mut c, &refused);
+        received_from_b1(&mut c, &refused);
         let after = sdp("bob 1 3 IN IP4 192.0.2.2", port);
         let out = to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &after);
         assert_eq!(o_line(&out), expected, "port {port}");
@@ -129,7 +128,7 @@ fn a_skipped_version_on_a_confirmed_dialog_is_restated_above_the_held_one() {
     send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opening);
     let held = sdp("bob 1 2 IN IP4 192.0.2.2", 20002);
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &held), held);
-    refused_from_b1(&mut c, &sdp("bob 1 3 IN IP4 192.0.2.2", 20006));
+    received_from_b1(&mut c, &sdp("bob 1 3 IN IP4 192.0.2.2", 20006));
     let after = sdp("bob 1 4 IN IP4 192.0.2.2", 20004);
     let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
     assert_eq!(o_line(&out), "o=bob 1 3 IN IP4 192.0.2.2");
@@ -143,7 +142,7 @@ fn the_authors_unchanged_answer_after_a_restated_skip_keeps_the_held_version() {
     let mut c = call();
     let opening = sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
     send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opening);
-    refused_from_b1(&mut c, &sdp("bob 1 2 IN IP4 192.0.2.2", 20004));
+    received_from_b1(&mut c, &sdp("bob 1 2 IN IP4 192.0.2.2", 20004));
     let after = sdp("bob 1 3 IN IP4 192.0.2.2", 20002);
     let restated = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
     assert_eq!(restated, sdp("bob 1 2 IN IP4 192.0.2.2", 20002));
@@ -153,9 +152,9 @@ fn the_authors_unchanged_answer_after_a_restated_skip_keeps_the_held_version() {
     assert_eq!(unchanged, restated, "the held version");
 }
 
-/// A version the author skipped on its own account — no offer of its was
-/// answered here — is the author's: its description leaves byte for byte, and
-/// the leg records no restatement.
+/// A version the author never stated is its own skip: its description leaves
+/// byte for byte, whatever it stated before the held one, and the leg records
+/// no restatement.
 #[test]
 fn an_authors_own_skip_leaves_as_written() {
     let mut c = call();
@@ -167,6 +166,8 @@ fn an_authors_own_skip_leaves_as_written() {
         &sdp("bob 1 1 IN IP4 192.0.2.2", 20000),
     );
     let skipped = sdp("bob 1 4 IN IP4 192.0.2.2", 20004);
+    received_from_b1(&mut c, &sdp("bob 1 1 IN IP4 192.0.2.2", 20000));
+    received_from_b1(&mut c, &skipped);
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &skipped), skipped);
     assert!(!c.a_leg.sdp_session.restated && !c.a_leg.sdp_facts.has_restated);
 }

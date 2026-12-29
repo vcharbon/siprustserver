@@ -87,6 +87,7 @@ async fn a_reinvite_the_full_per_call_queue_drops_is_answered_500_with_retry_aft
 /// B2BUA's transaction layer.
 #[tokio::test(start_paused = true)]
 async fn a_late_reinvite_dropped_at_the_call_cap_is_answered_500_with_retry_after() {
+    b2bua_harness::one_worker("the queue it fills is the process's");
     let s = B2buaScene::with_b2bua("b2bua-reinvite-dropped-at-cap", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.per_call_queue_cap = 1)
     })

@@ -66,6 +66,12 @@ tracing = { workspace = true }
 flamegraph = ["probe-http/flamegraph"]
 
 [dev-dependencies]
+# A proxy and the worker behind it on real sockets, a peer of it over TLS.
+b2bua-runner-kit = { path = "../b2bua-runner-kit" }
+b2bua = { path = "../b2bua", features = ["testkit"] }
+sip-tls = { path = "../sip-tls" }
+sip-tls-testkit = { path = "../sip-tls-testkit" }
+async-trait = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 sip-net-testkit = { path = "../sip-net-testkit" }
 # The restart delay a restarted sweep waits out.

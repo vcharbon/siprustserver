@@ -25,7 +25,9 @@ use crate::{ServerTxn, StepError};
 /// always when the INVITE requires it (RFC 3262 §3); a reliable one waits for
 /// the PRACK of its dialog's previous reliable provisional and carries the
 /// next `RSeq` of that dialog. The first reliable provisional of a dialog
-/// carries the session description whatever `sdp` says (RFC 3261 §13.2.1);
+/// carries the session description whatever `sdp` says (RFC 3261 §13.2.1),
+/// but for a party that answers where stated
+/// ([`MediaState::answering_where_stated`](super::MediaState::answering_where_stated));
 /// any other carries it when `sdp`, always the same one. To an INVITE with no
 /// offer only that first reliable one carries it, as the offer
 /// (the `offers` module). The PRACK that
@@ -157,7 +159,8 @@ pub(super) async fn send_provisional(
     });
     let offered = txn.request().sdp().is_some();
     let key = p.fork.unwrap_or_default();
-    let wanted = p.sdp || (reliable && next.is_none());
+    let owed = reliable && next.is_none() && !(offered && st.media.answers_where_stated());
+    let wanted = p.sdp || owed;
     let body = st.offers.provisional_carries(offered, key, reliable, wanted);
     let sdp = if body { st.held_answer(p.fork) } else { None };
     let Some(txn) = st.held.as_deref_mut() else { return Ok(()) };

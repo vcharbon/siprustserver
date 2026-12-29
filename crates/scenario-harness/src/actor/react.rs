@@ -1,7 +1,7 @@
 //! The reactive answer policy — dispatch whatever arrives, whenever it
 //! arrives: the inbound-request answer table (re-INVITE→200+SDP, NOTIFY→200,
-//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
-//! party sent a BYE on→481) and the CANCEL automatic.
+//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a
+//! dialog the party sent a BYE on→481) and the CANCEL automatic.
 //! Response folding does NOT live here — see [`super::response`]; the initial-
 //! INVITE disposition entry lives in [`super::answer`].
 
@@ -15,6 +15,7 @@ use super::answer::{
 use super::clean_end::Ending;
 use super::endpoint::{Disposition, SUBFLOW_REALIGN};
 use super::facts::{in_dialog_arrival, record_request, refused_arrival};
+use super::goals::GoalStep;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::offer_rounds::Round;
 use super::response::react_response;
@@ -36,11 +37,15 @@ use crate::{Inbound, ServerTxn, StepError};
 /// late CANCEL "has no effect on the call", §9.2). `record_stray: false` on the
 /// accepted-delta path: the acceptance's own `AcceptedDelta` entry is the
 /// record (a blessed substitution must not double-book as divergence).
+/// A losing fork's late `200` still owed is never sent once the caller
+/// cancelled, and the goals of a held or an answering callee, which act on the
+/// dialog the CANCEL prevented, are dropped.
 pub(super) async fn cancel_pending_initial(
     st: &mut ActorState<'_>,
     now: Instant,
     record_stray: bool,
 ) -> Result<(), StepError> {
+    st.late_loser = None;
     let mut consumed: Option<&'static str> = None;
     let held = st
         .pending_answer
@@ -71,6 +76,10 @@ pub(super) async fn cancel_pending_initial(
         });
     if let Some(mut inv) = held {
         ring_on_cancel(st, &mut inv).await?;
+        if st.holds.answers.answer_on_cancel && st.unpracked.is_empty() {
+            st.goals.abandon();
+            return super::answer::answer_initial_invite(st, inv, None).await;
+        }
         super::refusal::refusal(&mut inv, 487, &[], None).try_send().await?;
         arm_reject_final(st, &inv, 487);
         if let Some(action) = consumed {
@@ -88,8 +97,7 @@ pub(super) async fn cancel_pending_initial(
         }
         st.obs.record(Observation::LegTerminated { leg: st.role }, now);
         st.scope.mark_terminated();
-        // A held INVITE's goals act on the dialog the CANCEL just prevented.
-        if matches!(st.disposition, Disposition::Held) {
+        if matches!(st.disposition, Disposition::Held | Disposition::RingThenAnswer { .. }) {
             st.goals.abandon();
         }
     }
@@ -370,6 +378,7 @@ pub(super) async fn react_in_dialog_request(
                 st.obs.record(arrival, now);
                 return Ok(());
             }
+            super::held_acks::flush_held_acks(st).await?;
             super::answers::answer_bye(st, uas).await?;
             st.obs.record(arrival, now);
             // An in-dialog ack this leg still awaits (a re-INVITE it answered, a
@@ -531,6 +540,29 @@ pub(super) async fn react_queued(
         default_react(st, m).await?;
     }
     Ok(())
+}
+
+/// React to what landed with `step` where it decides the step, and say whether
+/// the step still has its INVITE to act on: a final already delivered goes
+/// before our CANCEL (RFC 3261 §9.1), and a CANCEL before the final to the
+/// INVITE our callee holds, which draws 487 in its place (§9.2).
+pub(super) async fn react_before(
+    st: &mut ActorState<'_>,
+    inbox: &mut Inbox,
+    step: &GoalStep,
+) -> Result<bool, StepError> {
+    match step {
+        GoalStep::Cancel { .. } => {
+            react_queued(st, inbox, |st| st.dialogs.pending_invite.is_some()).await?;
+            Ok(true)
+        }
+        GoalStep::Answer { .. } | GoalStep::Reject { .. } | GoalStep::Final(_) => {
+            tokio::task::yield_now().await;
+            react_queued(st, inbox, |st| st.held.is_some()).await?;
+            Ok(st.held.is_some())
+        }
+        _ => Ok(true),
+    }
 }
 
 /// Whether the offer `uas` brings glares with one of ours still awaiting its

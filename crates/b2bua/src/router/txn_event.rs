@@ -87,9 +87,10 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             let arrival = Arrival { matched_client_txn, sent_for, opened_at, silent: None };
             let home = home.index();
             let caller = caller_of(&message, peer.as_deref());
+            let wrote_from = peer.as_ref().map_or(src, |peer| peer.ends.peer);
             let peer = name_of(peer);
             return Work::Event(
-                CallEvent::Sip { message, src, datagram, home, peer, caller },
+                CallEvent::Sip { message, src, datagram, home, peer, wrote_from, caller },
                 arrival,
             );
         }

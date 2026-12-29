@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_net::PeerAt;
 use tokio::sync::oneshot;
 
 use crate::event::ClientTransactionHandle;
-use crate::seed::{Reoffer, TxnSeed};
+use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 
+use super::super::handled::Mark;
 use super::super::held_cancel::CancelledInvite;
 use super::super::home::HomeId;
 use super::super::key::ServerTxnKey;
@@ -58,7 +60,7 @@ pub(in crate::layer) enum Command {
     /// is unanswered; replies with how many went in.
     Seed {
         call_ref: String,
-        seeds: Vec<TxnSeed>,
+        seeds: Vec<HomedSeed>,
         over: Option<ServerTxnKey>,
         reply: oneshot::Sender<usize>,
     },
@@ -68,12 +70,14 @@ pub(in crate::layer) enum Command {
         message: Box<SipMessage>,
         src: SocketAddr,
         home: HomeId,
+        peer: Option<PeerAt>,
         reply: oneshot::Sender<Reoffer>,
     },
-    /// Take back a 2xx this layer handed up, its call released since.
+    /// Take back a 2xx this layer handed up, its call released since. The reply
+    /// says whether it answers an INVITE client transaction no call holds.
     TakeBack2xx {
         resp: Box<SipResponse>,
-        reply: oneshot::Sender<()>,
+        reply: oneshot::Sender<bool>,
     },
     CancelTxnsForCall {
         call_ref: String,
@@ -102,6 +106,11 @@ pub(in crate::layer) enum Command {
     RelinquishUnansweredServer {
         key: ServerTxnKey,
         reply: oneshot::Sender<bool>,
+    },
+    /// Reply, every packet taken before being read, with how many events entered each
+    /// output so far; `None` while some wait for room in one.
+    EventsEntered {
+        reply: oneshot::Sender<Option<Mark>>,
     },
     /// Attribute the server transaction `key`, opened attributed to no call,
     /// to `call_ref`. Nothing replies: the commands sent after it are taken
@@ -137,6 +146,10 @@ pub(in crate::layer) enum Command {
     RelinquishClient {
         branch: String,
         reply: oneshot::Sender<bool>,
+    },
+    /// See [`TransactionLayer::unanswered`](super::TransactionLayer::unanswered).
+    Unanswered {
+        reply: oneshot::Sender<usize>,
     },
     /// Whether a client transaction on `branch` is resident.
     HoldsClient {

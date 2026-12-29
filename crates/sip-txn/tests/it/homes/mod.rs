@@ -19,6 +19,7 @@ mod held;
 mod late;
 mod rare;
 mod retired;
+mod seeds;
 mod server;
 mod spawn;
 mod unserved;
@@ -99,8 +100,16 @@ impl Node {
         let (peer, _) = harness.bind_peer("peer", PEER).await;
         let (other, _) = harness.bind_peer("other", OTHER).await;
         let homes = vec![
-            Home { endpoint: first, advertised: Some("first.example.com".to_string()) },
-            Home { endpoint: second, advertised: Some("second.example.com".to_string()) },
+            Home {
+                endpoint: first,
+                advertised: Some("first.example.com".to_string()),
+                peers_over: None,
+            },
+            Home {
+                endpoint: second,
+                advertised: Some("second.example.com".to_string()),
+                peers_over: None,
+            },
         ];
         let parser = Arc::new(CustomParser::new());
         let (txn, events) =
@@ -143,9 +152,14 @@ impl Node {
     /// The one request handed up since the last call, which arrived on the
     /// second home.
     pub fn request_on_second(&mut self) -> SipRequest {
+        self.request_on(ON_SECOND)
+    }
+
+    /// The one request handed up since the last call, which arrived on `on`.
+    pub fn request_on(&mut self, on: HomeId) -> SipRequest {
         match self.handed_up().as_slice() {
             [(home, SipMessage::Request(req))] => {
-                assert_eq!(*home, ON_SECOND, "handed up with the home it arrived on");
+                assert_eq!(*home, on, "handed up with the home it arrived on");
                 req.clone()
             }
             other => panic!("one request handed up: {other:?}"),

@@ -54,6 +54,9 @@ const ACK_TIMEOUT_SEC: i64 = 6;
 
 #[tokio::test(start_paused = true)]
 async fn unacked_2xx_is_retransmitted_then_byes_both_legs() {
+    b2bua_harness::one_worker(
+        "it counts the rungs of a 2xx, and a restart starts them again from T1",
+    );
     let h = Harness::new("b2bua-unacked-2xx-reap");
     // ONE knowingly-unmet §13.2.2.4 obligation, and it is alice's: her silence IS
     // the reap under test. The b-leg keeps its own — the give-up composes bob's
@@ -180,6 +183,9 @@ fn a_leg_invite_2xx_sent_ms(report: &RunReport, sut: SocketAddr, caller: SocketA
 /// distinct — the ladder's is protocol, the give-up's is policy.
 #[tokio::test(start_paused = true)]
 async fn a_deadline_past_timer_l_does_not_extend_the_2xx_ladder() {
+    b2bua_harness::one_worker(
+        "it counts the rungs of a 2xx, and a restart starts them again from T1",
+    );
     let h = Harness::new("b2bua-unacked-2xx-ceases-at-timer-l");
     h.allow_violation(
         "no-ack-to-dialog-creating-2xx",

@@ -157,7 +157,6 @@ impl RuleAction {
             // output.
             RuleAction::ConfirmDialog { .. }
             | RuleAction::HoldRequest
-            | RuleAction::MapUnshownDialog { .. }
             | RuleAction::AddCdrEvent { .. }
             | RuleAction::ReportStatedTextSkipped { .. }
             | RuleAction::DeactivateRule { .. }

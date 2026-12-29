@@ -6,16 +6,19 @@
 //! makes to an INVITE that carried none answered with every stream rejected
 //! (RFC 3264 §4, §6); a non-2xx final to an INVITE is ACKed hop by hop
 //! (§17.1.1.3) where the INVITE went (§17.1.1.2), on the Request-URI and the
-//! route the extension states. A BYE into a dialog already ended draws a 481 and
-//! does no harm. Anything else is owed nothing.
+//! route the extension states, or, where the node holds the dialog a re-INVITE
+//! was sent on, on that dialog's route set. A BYE into a dialog already ended
+//! draws a 481 and does no harm. Anything else is owed nothing.
 //!
 //! The answer is drawn per copy of the final and keyed by it ([`UnheldKey`]):
 //! the shell's book sends what a copy is owed (ADR-0063 §2), the ACK on the
 //! final's ladder ([`crate::copy_schedule`]), the BYE once.
 
+use call::{Dialog, Leg};
 use sip_ids::TurnIds;
 use sip_message::generators::{
-    generate_ack_for_unheld_2xx, generate_ack_for_unheld_non_2xx, generate_bye_for_unheld_2xx,
+    generate_ack_for_non_2xx_in_dialog, generate_ack_for_unheld_2xx,
+    generate_ack_for_unheld_non_2xx, generate_bye_for_unheld_2xx, StackDialog,
 };
 use sip_message::header::Uri;
 use sip_message::{Method, SipRequest, SipResponse, SipStr};
@@ -23,7 +26,7 @@ use sip_retransmit::Class;
 
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance};
-use crate::rules::relay::{apply_b_leg_egress, target_dest};
+use crate::rules::relay::{apply_b_leg_egress, target_dest, to_gen_dialog};
 use crate::stack_identity::{call_via_of, read_via_extension, LocalAddress};
 
 /// The final an unheld answer answers: its dialog's Call-ID and To-tag and
@@ -33,6 +36,16 @@ pub struct UnheldKey {
     pub call_id: String,
     pub to_tag: String,
     pub cseq: u32,
+}
+
+impl UnheldKey {
+    fn of(resp: &SipResponse) -> Self {
+        Self {
+            call_id: resp.call_id().as_str().to_string(),
+            to_tag: resp.to().tag().unwrap_or_default().to_string(),
+            cseq: resp.cseq().seq(),
+        }
+    }
 }
 
 /// What one copy of an INVITE final no call here holds draws, before the
@@ -47,6 +60,17 @@ pub struct UnheldAnswer {
 }
 
 impl UnheldAnswer {
+    /// The answer to the non-2xx final `resp`: `ack`, naming `leg`, sent to
+    /// `dest`.
+    fn to_non_2xx(resp: &SipResponse, ack: SipRequest, dest: (String, u16), leg: &str) -> Self {
+        Self {
+            key: UnheldKey::of(resp),
+            class: crate::copy_schedule::class_of(resp.status()),
+            ack: effect(ack, dest, OutboundTxnMode::HopAck, "ACK (non-2xx, unheld)", leg),
+            bye: None,
+        }
+    }
+
     /// Every message the answer holds, the ACK first.
     pub fn into_effects(self) -> Vec<OutboundSipEffect> {
         std::iter::once(self.ack).chain(self.bye).collect()
@@ -88,25 +112,37 @@ pub fn answer_unheld_response_on(
         return None;
     }
     let ext = read_via_extension(resp.top_via(), "INVITE", config.cluster_key.as_ref())?;
-    let key = UnheldKey {
-        call_id: resp.call_id().as_str().to_string(),
-        to_tag: resp.to().tag().unwrap_or_default().to_string(),
-        cseq: resp.cseq().seq(),
-    };
-    let class = crate::copy_schedule::class_of(resp.status());
     if resp.status() < 300 {
         let local = LocalAddress::of(config, home);
         let answer = (!ext.offer).then(|| rejecting_answer(local.ip, resp, now_ms)).flatten();
         let (ack, bye) = answer_2xx((config, local), resp, &ext.leg, answer, ids)?;
-        return Some(UnheldAnswer { key, class, ack, bye: Some(bye) });
+        let class = crate::copy_schedule::class_of(resp.status());
+        return Some(UnheldAnswer { key: UnheldKey::of(resp), class, ack, bye: Some(bye) });
     }
     let uri = Uri::parse(&SipStr::owned(&ext.request_uri)).ok()?;
     let ack = generate_ack_for_unheld_non_2xx(resp, uri, &ext.route).ok()?;
     // The front proxy's first hop, whichever leg; with none, the request's own.
     let first_hop = if config.front.outbound_proxy().is_some() { src } else { next_hop(&ack) };
     let (ack, dest) = apply_b_leg_egress(config, &ext.leg, &[], ack, first_hop);
-    let ack = effect(ack, dest, OutboundTxnMode::Raw, "ACK (non-2xx, unheld)", &ext.leg);
-    Some(UnheldAnswer { key, class, ack, bye: None })
+    Some(UnheldAnswer::to_non_2xx(resp, ack, dest, &ext.leg))
+}
+
+/// What this node owes `resp`, a non-2xx final to a re-INVITE sent on `leg`'s
+/// `dialog`, whichever node sent it: its ACK (RFC 3261 §17.1.1.3), on the
+/// remote target the via-extension states and the dialog's route set, to the next
+/// hop these give the INVITE (§12.2.1.1). `None` when the extension does not
+/// verify.
+pub(crate) fn ack_on_dialog(
+    config: &B2buaConfig,
+    (leg, dialog): (&Leg, &Dialog),
+    resp: &SipResponse,
+) -> Option<UnheldAnswer> {
+    let ext = read_via_extension(resp.top_via(), "INVITE", config.cluster_key.as_ref())?;
+    let sent_on = StackDialog { remote_target: ext.request_uri, ..to_gen_dialog(leg, dialog) };
+    let ack = generate_ack_for_non_2xx_in_dialog(&sent_on, resp).ok()?;
+    let dest = target_dest(&sent_on.remote_target);
+    let (ack, dest) = apply_b_leg_egress(config, &leg.leg_id, &sent_on.route_set, ack, dest);
+    Some(UnheldAnswer::to_non_2xx(resp, ack, dest, &leg.leg_id))
 }
 
 /// Where `req` goes with no front proxy: its first Route, else its Request-URI

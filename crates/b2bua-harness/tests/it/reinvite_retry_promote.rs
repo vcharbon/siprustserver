@@ -30,6 +30,10 @@ const FINAL_DIFF: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 1
 /// B's offer in his own re-INVITE in the wait, his session one version up.
 const BOB_SECOND: &str = "v=0\r\no=bob 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
+/// The INVITE bound, in ms, as read from a send on the wire: the record is
+/// written in the turn that sends.
+const WHOLE_BOUND_MS: std::ops::RangeInclusive<i64> = 157_950..=158_000;
+
 /// The parties once B's 200 confirmed the promoted call and A holds the
 /// resync re-INVITE offering B's final description.
 struct Resyncing {
@@ -78,6 +82,20 @@ impl Resyncing {
     /// The wait before the stack's last re-INVITE to A.
     fn waited(&self) -> u64 {
         waited_ms(&self.h, self.b2bua.addr, self.alice.addr())
+    }
+
+    /// From the last re-INVITE's send to A, to the end her dialog's record
+    /// states for it, in ms.
+    fn recorded_bound(&self) -> i64 {
+        let call_ref =
+            call::derive_call_ref("w0", self.alice_dialog.call_id(), self.alice_dialog.local_tag());
+        let live = self.b2bua.live_call(&call_ref).expect("the call is live");
+        let dialog = live.a_leg.dialogs.confirmed().expect("her dialog");
+        let ends_at = dialog.sent_invite.as_ref().and_then(|r| r.deadline_ms);
+        let alice = self.alice.addr();
+        let wire = self.h.wire_entries();
+        let sent = wire.iter().rfind(|e| e.to == alice && e.raw.starts_with(b"INVITE "));
+        ends_at.expect("an end on record") - sent.expect("a re-INVITE to A").sent_ms as i64
     }
 
     /// The call's CDR holds an event of `event_type` whose reason starts
@@ -218,11 +236,25 @@ async fn the_callers_500_without_retry_after_ends_the_call() {
     resync_fails(t).await;
 }
 
+/// The record of the stack's own re-INVITE ends at the INVITE bound from its
+/// send, the retry's from the retry's own.
+#[tokio::test(start_paused = true)]
+async fn each_send_of_the_resync_records_the_end_of_its_own_bound() {
+    let mut t = resyncing("reinvite-retry-promote-bound").await;
+    let first = t.recorded_bound();
+    assert!(WHOLE_BOUND_MS.contains(&first), "the resync's bound: {first} ms");
+    retry_after(&mut t.resync, &t.alice, 1).await;
+    let retry = retry_of(&t.resync, &t.alice).await;
+    let again = t.recorded_bound();
+    assert!(WHOLE_BOUND_MS.contains(&again), "the retry's bound: {again} ms");
+    resynced(t, retry).await;
+}
+
 /// A copy of A's 491 to the resync reaches the stack once the transaction it
 /// answered is gone (RFC 3261 §17.1.1.2, Timer D), while the retry, one CSeq
-/// up, rings: it refuses a send the retry replaced and is no answer. No
-/// retry leaves, the call is not ended, and A's 2xx to the retry closes the
-/// window.
+/// up, rings: it refuses a send the retry replaced and is no answer. It draws
+/// its ACK alone (§17.1.1.3): no retry leaves, the call is not ended, and A's
+/// 2xx to the retry closes the window.
 #[tokio::test(start_paused = true)]
 async fn a_late_copy_of_the_491_to_the_replaced_send_is_no_answer() {
     let mut t = resyncing("reinvite-retry-promote-late-491").await;
@@ -239,6 +271,8 @@ async fn a_late_copy_of_the_491_to_the_replaced_send_is_no_answer() {
     t.h.advance(Duration::from_secs(33)).await;
     t.alice.try_send_datagram(&refusal.raw, b2bua).await.expect("the copy leaves");
     t.h.advance(Duration::from_millis(100)).await;
+    let ack = t.alice.receive("ACK").await;
+    assert_eq!(ack.request().cseq().seq(), t.resync.request().cseq().seq(), "the copy's ACK");
     assert_eq!(t.alice.drain_tu().await, 0, "no retry and no BYE reach A");
     assert_eq!(t.bob.drain_tu().await, 0, "no BYE reaches B");
     resynced(t, retry).await;

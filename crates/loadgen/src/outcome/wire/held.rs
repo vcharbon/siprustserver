@@ -41,6 +41,7 @@ impl HeldBytes for WireFacts {
             excused: _,
             lost_copies: _,
             held_copies: _,
+            refusal_unacked: _,
         } = self;
         call_id.held_bytes()
             + names_held(setup_tags)

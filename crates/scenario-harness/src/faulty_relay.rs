@@ -161,8 +161,18 @@ impl UdpEndpoint for FaultyEndpoint {
             None => Ok(()),
         }
     }
+    async fn leave(&self) -> bool {
+        self.inner.leave().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
+    }
+    fn connection_of(
+        &self,
+        number: u64,
+        peer: Option<&sip_net::stream::PeerName>,
+    ) -> Option<sip_net::ConnectionId> {
+        self.inner.connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.inner.peer_at(dst)

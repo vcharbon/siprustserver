@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::dims::{Dim, Rates};
 use crate::gap::Gap;
+use crate::Only;
 
 /// What a fuzz run draws and how far it may push a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub struct FuzzConfig {
     /// How far apart the changes of a call's audio, and of the session its
     /// parties signal while they talk, come: it moves instants, no message.
     pub change_gap: Gap,
+    /// The pieces of the draw a call keeps.
+    pub only: Only,
     /// Percent of odd INFOs requiring an extension no party implements: of
     /// their UAS (`Require`), or, on a path through a proxy, of the proxy
     /// (`Proxy-Require`), which a UAS ignores.
@@ -54,6 +57,9 @@ pub struct FuzzConfig {
     /// The callee roles that may send a stray; the caller sends one too when
     /// its call may answer.
     pub callees: &'static [&'static str],
+    /// The legs a call may lose a message on by name ([`crate::lost_message`]):
+    /// `None` the caller's, else a callee's role.
+    pub lost_legs: &'static [Option<&'static str>],
     /// The fields of an initial INVITE a payload call may draw into
     /// ([`crate::identity`]).
     pub targets: Targets,
@@ -84,6 +90,12 @@ pub struct FuzzConfig {
     /// a late re-attempt goes twice this past the call's end, a new call to it
     /// (`crate::reattempt`).
     pub identity_memory: Duration,
+    /// The cells a run of generated cells leaves out, as its filter spells
+    /// them (`end!=ack-withheld`); empty leaves none out.
+    pub cells: &'static str,
+    /// The parties of an answered generated cell probe their dialog with an
+    /// `OPTIONS`, whose answer names the party that took it.
+    pub probe: bool,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -134,13 +146,15 @@ impl Targets {
 
 impl Default for FuzzConfig {
     /// Run seed 1, a Call-ID unique to each call, each dimension at its table
-    /// default ([`crate::dims::TABLE`]), its changes at [`Gap::DEFAULT`], a 6000-byte header budget, legal
+    /// default ([`crate::dims::TABLE`]) and kept whole, its changes at
+    /// [`Gap::DEFAULT`], a 6000-byte header budget, legal
     /// messages only, no trains unless asked (30 at most), every target,
     /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
     /// all-chars values, hand-framed multipart bodies, odd header blocks,
     /// every party free to send an odd INFO, strays from the callees `bob` and
-    /// `bob2`, a network that loses nothing, and a system that remembers an
-    /// ended call for 300 s.
+    /// `bob2`, a message lost by name on the caller's leg or `bob`'s, a
+    /// network that loses nothing, a system that remembers an ended call for
+    /// 300 s, and every cell, its dialog probed.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
@@ -148,6 +162,7 @@ impl Default for FuzzConfig {
             replayed_call_id: false,
             rates: Rates::DEFAULT,
             change_gap: Gap::DEFAULT,
+            only: Only::default(),
             unknown_require_pct: 25,
             unprocessable_pct: 20,
             proxied: false,
@@ -160,6 +175,7 @@ impl Default for FuzzConfig {
             log_draws: false,
             quiet: &[],
             callees: &["bob", "bob2"],
+            lost_legs: &[None, Some("bob")],
             targets: Targets::ALL,
             addr_headers: &["P-Asserted-Identity"],
             text_headers: &[],
@@ -169,19 +185,41 @@ impl Default for FuzzConfig {
             lossy: false,
             echoes: false,
             identity_memory: Duration::from_secs(300),
+            cells: "",
+            probe: true,
         }
     }
 }
 
 impl FuzzConfig {
+    /// The default draw without what a system the caller does not run may
+    /// fail while every RFC allows what it did: a callee whose silence only a
+    /// keepalive or a give-up of the system's own ends (no RFC asks for either);
+    /// copies timed off transaction holds, which a compliant system may free
+    /// at another instant; a Via naming a port nobody listens on, which only
+    /// RFC 3581 answers right; a party breaking its own `o=` line, which a
+    /// system relaying descriptions passes on (RFC 3264 §8); and the probes,
+    /// which an element answering in the peer's place fails (RFC 3261 §11.2).
+    pub fn black_box() -> Self {
+        let base = FuzzConfig {
+            cells: "end!=keepalive-unanswered|prack-unanswered",
+            probe: false,
+            ..FuzzConfig::default()
+        };
+        [Dim::Copy, Dim::Nat, Dim::OriginBreak].into_iter().fold(base, |c, dim| c.with(dim, 0))
+    }
+
     /// The seed the call of `token` draws from.
     pub fn seed_of(&self, token: &str) -> u64 {
         crate::call_seed(self.run_seed, self.call_seed, token)
     }
 
-    /// The rate of `dim`, in percent.
+    /// The rate of `dim`, in percent: 0 where the call keeps nothing of it.
     pub fn pct(&self, dim: Dim) -> u64 {
-        self.rates.get(dim)
+        match self.only.draws(dim) {
+            true => self.rates.get(dim),
+            false => 0,
+        }
     }
 
     /// This config with `dim` at `pct` percent.

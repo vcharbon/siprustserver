@@ -21,7 +21,7 @@ use clap::{CommandFactory, FromArgMatches};
 use e2e_model::EndpointConfig;
 
 use super::{run, Args};
-use crate::{Beside, ShapeRegistry};
+use crate::{Beside, FaultsOf, ShapeRegistry};
 
 /// A load product: the shapes a load binary drives and the flags that select
 /// them.
@@ -65,12 +65,23 @@ pub trait Product {
     fn beside(&self, _flags: &Self::Flags) -> Result<Option<Arc<dyn Beside>>, String> {
         Ok(None)
     }
+
+    /// The network faults of each call the product draws, asked once its
+    /// [`registry`](Self::registry) is built; `None`: each call's are drawn
+    /// from its place in the run. `Err` fails the run.
+    fn faults(&self, _flags: &Self::Flags) -> Result<Option<FaultsOf>, String> {
+        Ok(None)
+    }
 }
 
-/// The resolved endpoint layout a product builds its registry for.
+/// The resolved endpoint layout and network a product builds its registry for.
 pub struct RunLayout<'a> {
     /// The run's environment-axis document (authored or flag-synthesized).
     pub endpoint: &'a EndpointConfig,
+    /// The network loses or holds copies of some shape's calls.
+    pub lossy: bool,
+    /// Some parties are echo peers.
+    pub echoes: bool,
 }
 
 impl RunLayout<'_> {

@@ -242,7 +242,7 @@ fn update_491(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) -> bool
     } else {
         let dwell =
             if st.originates { Duration::from_millis(2500) } else { Duration::from_millis(1000) };
-        st.update_retry = Some(st.dwell(Dwell::Retry, dwell));
+        st.update_retry = Some(Box::new((st.dwell(Dwell::Retry, dwell), rode(resp))));
     }
     true
 }
@@ -379,7 +379,8 @@ pub(super) async fn react_response(
             // ACK: schedule it on the reactor's own arm — the goal cursor keeps
             // running, so the actor's traffic DURING the hold (the deviation's
             // point) is not serialized behind it.
-            if st.rounds.is_open(&rode(&resp), Round::Reinvite, cseq) {
+            let ended = st.obs.with_snapshot(|s| s.leg_hung_up(st.role));
+            if !ended && st.rounds.is_open(&rode(&resp), Round::Reinvite, cseq) {
                 if let Some(delay) =
                     st.reinvite_ordinals.get(&cseq).copied().and_then(|o| st.ack_hold_for(o))
                 {
