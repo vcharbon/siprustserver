@@ -56,5 +56,21 @@
       Content-Length: 0
     ]]>
   </send>
-  <recv request="ACK" crlf="true"/>
+  <recv request="ACK" crlf="true" next="done"/>
+  <!-- Absorbs a copy of the caller's INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
+  <label id="_unexp.main"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=";tag=" search_in="hdr" header="To:" check_it_inverse="true" assign_to="in_dialog"/>
+    </action>
+  </recv>
+  <nop>
+    <action>
+      <jump variable="_unexp.retaddr"/>
+      <pauserestore variable="_unexp.pausedaddr"/>
+      <assign assign_to="_unexp.retaddr" value="0"/>
+    </action>
+  </nop>
+  <label id="done"/>
+  <Reference variables="in_dialog"/>
 </scenario>

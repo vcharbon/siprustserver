@@ -29,6 +29,11 @@ from hakit.paths import BASE_CONTENT, REPO_ROOT
 from hakit.scenario_lint import key_defaults
 from hakit.sipp_driver import UAC_BEHAVIOURS
 
+# SIPp answers a copy of the INVITE itself until the callee sends a second
+# message, then aborts the call on it. A callee that sends two before its next
+# recv ends on an `_unexp.main` handler: it absorbs an INVITE whose To has no
+# tag (a copy, or a new INVITE on the Call-ID: nothing tells them apart) and
+# resumes. Any other unexpected message, a re-INVITE included, aborts the call.
 PEERS = Path(__file__).parent / "sipp_peers"
 SCENARIOS = BASE_CONTENT / "scenarios"
 UAC = SCENARIOS / "uac-basic-hold.xml"
