@@ -214,8 +214,8 @@ impl UdpEndpoint for EchoEndpoint {
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.inner.address_of(name)
     }
-    fn is_open_to(&self, name: &sip_net::stream::PeerName) -> bool {
-        self.inner.is_open_to(name)
+    fn is_open_to(&self, name: &sip_net::stream::PeerName, at: sip_net::types::OpenAt) -> bool {
+        self.inner.is_open_to(name, at)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

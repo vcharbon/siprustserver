@@ -28,7 +28,8 @@ struct Dialling<'a> {
     shared: &'a Shared,
     connection: Arc<Connection>,
     is_open: bool,
-    /// Whether no place tried so far answered.
+    /// Whether no place tried so far answered, or this side gave up first: another machine
+    /// may reach the peer.
     is_unanswered: bool,
 }
 
@@ -44,7 +45,8 @@ impl Shared {
     /// Opens `connection`, at its address or else at the first of `others` that
     /// takes it, and serves it. What waits on it waits until then, or goes on a
     /// connection its peer has open as the address fails. A place with others after
-    /// it has half of the time left, so that one that never answers hides none.
+    /// it has half of the time left, so that one that never answers hides none. Cut
+    /// before it opened, what waits is another machine's to send: nothing of it was written.
     pub async fn dial(&self, connection: Arc<Connection>, others: Vec<SocketAddr>, to: DialledTo) {
         let mut dialling =
             Dialling { shared: self, connection, is_open: false, is_unanswered: true };
@@ -54,7 +56,15 @@ impl Shared {
             let left = deadline.saturating_duration_since(Instant::now());
             let kept_for_others = if others.len() == 0 { Duration::ZERO } else { left / 2 };
             let by = deadline.checked_sub(kept_for_others).unwrap_or(deadline);
-            let opened = self.opened(&dialling.connection, (by, to)).await;
+            let outbox = dialling.connection.outbox.clone();
+            let opened = tokio::select! {
+                biased;
+                _ = outbox.until_cut() => {
+                    dialling.is_unanswered = true;
+                    return;
+                }
+                opened = self.opened(&dialling.connection, (by, to)) => opened,
+            };
             let result = opened.as_ref().map_or_else(|failed| *failed, |_| DialResult::Opened);
             self.traffic.of(dialling.connection.meant_for.as_ref()).dialled(result);
             if let Ok(held) = opened {
@@ -69,6 +79,10 @@ impl Shared {
             let Some(next) = next else { return };
             dialling.connection = self.table.moved(&dialling.connection, next);
         };
+        if !dialling.connection.outbox.open() {
+            dialling.is_unanswered = true;
+            return;
+        }
         dialling.is_open = true;
         let connection = dialling.connection.clone();
         bump(&self.tally.dialled);

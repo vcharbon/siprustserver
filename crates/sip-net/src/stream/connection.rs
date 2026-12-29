@@ -53,31 +53,41 @@ impl Held {
 
 /// Serves `connection` over `held` until it ends, and says why. Asked to end,
 /// it has [`write_within`](super::StreamLimits::write_within) for all that
-/// waits, and as long again for its peer to close.
+/// waits, and as long again for its peer to close: what that one writes until it reads
+/// the end is read and handed up.
 pub(super) async fn serve(
     shared: &Shared,
     connection: &Connection,
     held: Held,
     opened_by: OpenedBy,
 ) -> CloseReason {
-    let Held { stream, peer, zone, unfit } = held;
+    let Held { stream, peer, zone, mut unfit } = held;
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
     shared.tell_sign(connection, Sign::Opened);
     let carried = Carried::new(matches!(opened_by, OpenedBy::ThisSide));
-    let reason = tokio::select! {
-        biased;
-        () = unfit => CloseReason::PeerUnfit,
-        reason = connection.outbox.until_cut() => reason,
-        reason = write(connection, within, (writer, &carried)) => reason,
-        () = overdue(connection, within) => CloseReason::NotReading,
-        () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
-        reason = read(shared, connection, ((peer.clone(), zone), &carried), &mut reader) => reason,
+    let reason = {
+        let whose = ((peer.clone(), zone), &carried);
+        let mut read = std::pin::pin!(read(shared, connection, whose, &mut reader));
+        let reason = tokio::select! {
+            biased;
+            () = &mut unfit => CloseReason::PeerUnfit,
+            reason = connection.outbox.until_cut() => reason,
+            reason = write(connection, within, (writer, &carried)) => reason,
+            () = overdue(connection, within) => CloseReason::NotReading,
+            () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
+            reason = &mut read => reason,
+        };
+        if reason == CloseReason::Released {
+            tokio::select! {
+                biased;
+                () = unfit => {}
+                _ = timeout(within, read) => {}
+            }
+        }
+        reason
     };
-    if reason == CloseReason::Released {
-        let _ = timeout(within, discard(&mut reader)).await;
-    }
     told_by_peer(connection, reason, &mut reader).await
 }
 
@@ -118,13 +128,6 @@ fn failed(error: &std::io::Error, mid_message: bool) -> CloseReason {
 async fn overdue(connection: &Connection, within: Duration) {
     connection.outbox.until_ending().await;
     tokio::time::sleep(within).await;
-}
-
-/// Reads to the end of the stream: a socket closed on bytes unread is reset,
-/// and its peer loses what it had not read yet.
-async fn discard(reader: &mut (impl AsyncRead + Unpin)) {
-    let mut buf = vec![0_u8; READ_BYTES];
-    while reader.read(&mut buf).await.is_ok_and(|n| n > 0) {}
 }
 
 /// Writes `message` to its last byte: a secured stream keeps some until it is
@@ -188,6 +191,9 @@ impl Reading<'_> {
     }
 }
 
+/// Reads messages to the end of the stream, on past the end of what this side writes: a
+/// socket closed on bytes unread is reset, and its peer loses what it had not read yet. What
+/// comes then tells nothing of where the network leads the address now.
 async fn read(
     shared: &Shared,
     connection: &Connection,
@@ -224,7 +230,9 @@ async fn read(
         if !std::mem::replace(&mut heard, true) {
             connection.outbox.heard();
         }
-        shared.tell_sign(connection, Sign::Heard);
+        if !connection.outbox.is_ending() {
+            shared.tell_sign(connection, Sign::Heard);
+        }
         carried.bytes();
         reading.splitter.push(bytes);
         let messages = match hand_up(shared, connection, &mut reading).await {
@@ -314,7 +322,7 @@ async fn deliver<'a>(
     reading: &mut Reading<'a>,
     message: Bytes,
 ) -> Result<(), CloseReason> {
-    if shared.table.is_released() {
+    if shared.inbound.is_closed() {
         return Ok(());
     }
     let counters = &shared.datagrams;

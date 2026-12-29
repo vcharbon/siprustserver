@@ -71,7 +71,8 @@ newest: a peer may have several boxes under one name, and only one of them knows
 ACK and the CANCEL of a request follow its own answers. With none, it is told unreached and ends at
 once, as a connection refused does: the caller's BYE is answered, the probe of a call ends
 it (ADR-0085). The CANCEL and the ACK of an INVITE, and the BYE of a late 2xx, go to the peer that
-INVITE went to, whatever they state.
+INVITE went to, whatever they state. An answer, and each copy of one, leaves by the address its request came
+in at, though the leg is on another of its realm (`Leg::came_elsewhere`).
 
 An address of several configured peers names none of them. A leg dialled there by address alone has
 no peer, and its INVITE goes nowhere.

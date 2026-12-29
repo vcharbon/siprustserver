@@ -169,8 +169,10 @@ async fn a_worker_is_told_that_its_request_reached_nobody() {
         let sent = pop.proxy.takes(request(method, method, to_tag), from, of_worker(CARRIER)).await;
         assert_eq!((sent.0, sent.1.as_str()), (Face::External, "peer carrier.example.com"));
         let missed = Missed { message: sent.3.image().clone(), elsewhere: None };
+        let counted = pop.proxy.core.metrics().messages_total();
         pop.proxy.core.treat_missed(missed).await;
         let told = pop.proxy.left();
+        assert_eq!(pop.proxy.core.metrics().messages_total(), counted + 1, "{method}");
         if method == "ACK" {
             assert_eq!(told.len(), 0, "an ACK is not answered");
             continue;

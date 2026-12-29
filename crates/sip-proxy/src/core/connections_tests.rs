@@ -9,7 +9,7 @@ use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipParser, Transport};
 use sip_net::stream::{PeerCertificate, PeerName, TlsVersion};
-use sip_net::UdpEndpointCounters;
+use sip_net::{Handed, UdpEndpointCounters};
 
 use super::*;
 use crate::addr::ProxyAddr;
@@ -21,6 +21,8 @@ use crate::strategies::forward_all::ForwardAllStrategy;
 pub(in crate::core) const OUTSIDE: &str = "198.51.100.1:5061";
 pub(in crate::core) const INSIDE: &str = "192.0.2.1:5080";
 pub(in crate::core) const WORKER: &str = "192.0.2.8:5060";
+/// Another outside address of the proxy, of one realm with [`OUTSIDE`].
+const SECOND: &str = "198.51.100.2:5061";
 /// Where the caller's connection comes from, which nobody listens at.
 pub(in crate::core) const CALLER: &str = "203.0.113.10:49152";
 
@@ -39,6 +41,10 @@ struct Tap {
     closed: Arc<Mutex<Option<Face>>>,
     /// What its core reads, in order; nothing more comes.
     arriving: Arc<Mutex<Vec<UdpPacket>>>,
+    /// Where the boxes connected here are, whatever name they prove.
+    boxes: Vec<SocketAddr>,
+    /// The connections that ended.
+    ended: Arc<Mutex<Vec<u64>>>,
 }
 
 impl Tap {
@@ -93,6 +99,17 @@ impl UdpEndpoint for Tap {
     fn connection_of(&self, number: u64, _: Option<&PeerName>) -> Option<ConnectionId> {
         Some(ConnectionId::new(number))
     }
+    fn is_open_to(&self, _: &PeerName, at: OpenAt) -> bool {
+        match at {
+            OpenAt::On(connection) => !self.ended.lock().unwrap().contains(&connection.number()),
+            OpenAt::Exactly(address) => self.boxes.contains(&address),
+            OpenAt::From(ip) => self.boxes.iter().any(|at| at.ip() == ip),
+            OpenAt::Anywhere => !self.boxes.is_empty(),
+        }
+    }
+    fn address_of(&self, _: &PeerName) -> Option<SocketAddr> {
+        self.boxes.last().copied()
+    }
     fn transport(&self) -> Transport {
         self.transport
     }
@@ -130,6 +147,8 @@ pub(in crate::core) struct Proxy {
     pub closed: Arc<Mutex<Option<Face>>>,
     /// What its inside face reads, once the core runs.
     pub arriving_inside: Arc<Mutex<Vec<UdpPacket>>>,
+    /// The connections that ended.
+    ended: Arc<Mutex<Vec<u64>>>,
 }
 
 /// A proxy whose outside face is over `transport`; `run` tells one start from another.
@@ -147,11 +166,21 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
     let sent = Arc::<Mutex<Vec<Sent>>>::default();
     let closed = Arc::<Mutex<Option<Face>>>::default();
     let arriving_inside = Arc::<Mutex<Vec<UdpPacket>>>::default();
+    let ended = Arc::<Mutex<Vec<u64>>>::default();
     let tap = |face, addr| {
-        let (sent, closed) = (sent.clone(), closed.clone());
+        let (sent, closed, ended) = (sent.clone(), closed.clone(), ended.clone());
         let arriving =
             if face == Face::Internal { arriving_inside.clone() } else { Arc::default() };
-        Box::new(Tap { face, addr: at(addr), transport, sent, closed, arriving })
+        Box::new(Tap {
+            face,
+            addr: at(addr),
+            transport,
+            sent,
+            closed,
+            arriving,
+            boxes: vec![],
+            ended,
+        })
     };
     let mut core = core
         .clock(Clock::test_at(0))
@@ -161,10 +190,30 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
         })
         .build(tap(Face::Internal, INSIDE));
     core.run = run;
-    Proxy { core, sent, closed, arriving_inside }
+    Proxy { core, sent, closed, arriving_inside, ended }
 }
 
 impl Proxy {
+    /// This proxy with the boxes at `own` connected to [`OUTSIDE`], those at `beside` to
+    /// [`SECOND`], and what leaves by that one.
+    fn with_boxes(mut self, own: &[&str], beside: &[&str]) -> (Self, Arc<Mutex<Vec<Sent>>>) {
+        let sent = Arc::<Mutex<Vec<Sent>>>::default();
+        let tap = |addr, boxes: &[&str], sent| Tap {
+            face: Face::External,
+            addr: at(addr),
+            transport: Transport::Tls,
+            sent,
+            closed: Arc::default(),
+            arriving: Arc::default(),
+            boxes: boxes.iter().map(|addr| at(addr)).collect(),
+            ended: self.ended.clone(),
+        };
+        let outside = self.core.external.as_mut().expect("an outside face");
+        outside.endpoint = Arc::new(tap(OUTSIDE, own, self.sent.clone()));
+        self.core.beside = vec![(at(SECOND), Arc::new(tap(SECOND, beside, sent.clone())))];
+        (self, sent)
+    }
+
     /// What leaves once the core took `msg`, a datagram where it came on no connection.
     pub async fn sends(
         &self,
@@ -383,6 +432,92 @@ async fn the_origin_a_peer_writes_itself_goes_no_further() {
         let from = (CALLER, Face::External);
         let relayed = proxy.takes(SipMessage::Response(to_a_worker), from, on()).await;
         assert!(!format!("{:?}", relayed.3).contains("victim"), "{name}: {relayed:?}");
+    }
+}
+
+const BOX_A: &str = "203.0.113.21:5061";
+const BOX_B: &str = "203.0.113.22:5061";
+
+/// The peer of one name whose boxes may be at either address, last heard at `last_at`.
+fn either_box(last_at: Option<&str>) -> PeerAt {
+    let name = PeerName::new("carrier.example.com").expect("a name");
+    PeerAt { name, last_at: last_at.map(at), or_on: vec![at(SECOND)] }
+}
+
+/// Two boxes prove one name, each connected to another address of the realm: the one that
+/// has the call is written to, wherever it is connected.
+#[tokio::test]
+async fn a_message_leaves_by_the_address_its_own_box_is_connected_to() {
+    let same_ip = "203.0.113.22:49152";
+    let nowhere = "203.0.113.99:5061";
+    for (own, beside) in [(BOX_A, BOX_B), (BOX_B, BOX_A)] {
+        let (proxy, _) = proxy(Transport::Tls, 7).with_boxes(&[own], &[beside]);
+        let by = |to: Option<&str>, last_at| {
+            let (listener, to) = proxy.core.listener_for(&either_box(last_at), to.map(at));
+            (listener.local_addr(), to)
+        };
+        let has = |the_box: &str| if own == the_box { at(OUTSIDE) } else { at(SECOND) };
+        for (to, last_at, the_box) in [
+            (Some(BOX_A), None, BOX_A),
+            (Some(BOX_B), None, BOX_B),
+            (Some(BOX_B), Some(BOX_A), BOX_B),
+            (Some(same_ip), None, BOX_B),
+            (Some(same_ip), Some(BOX_B), BOX_B),
+            (Some(nowhere), Some(BOX_B), BOX_B),
+            (Some(nowhere), Some(BOX_A), BOX_A),
+        ] {
+            assert_eq!(by(to, last_at), (has(the_box), to.map(at)), "{to:?} {last_at:?}");
+        }
+        for the_box in [BOX_A, BOX_B] {
+            assert_eq!(by(None, Some(the_box)), (has(the_box), Some(at(the_box))));
+        }
+        assert_eq!(by(Some(nowhere), None).0, at(OUTSIDE), "any will do: the one it is for");
+        let mut elsewhere = either_box(Some(beside));
+        elsewhere.or_on.clear();
+        let alone = proxy.core.listener_for(&elsewhere, Some(at(beside))).0.local_addr();
+        assert_eq!(alone, at(OUTSIDE), "the addresses are not of one realm");
+    }
+    let (proxy, _) = proxy(Transport::Tls, 7).with_boxes(&[], &[BOX_B]);
+    let (listener, to) = proxy.core.listener_for(&either_box(None), None);
+    assert_eq!((listener.local_addr(), to), (at(SECOND), Some(at(BOX_B))));
+}
+
+/// What another proxy hands over is written to the box it was for.
+#[tokio::test]
+async fn a_message_handed_over_reaches_its_own_box() {
+    let (proxy, by_the_second) = proxy(Transport::Tls, 7).with_boxes(&[BOX_A], &[BOX_B]);
+    let bye = callers("BYE", "TLS", ";tag=b", 70);
+    let PeerAt { name, or_on, .. } = either_box(None);
+    let handed = Handed { to: Some(at(BOX_B)), peer: Some(name), or_on };
+    proxy.core.write_handed(bye.image().clone(), handed).await;
+    assert_eq!(proxy.left().len(), 0);
+    let sent = std::mem::take(&mut *by_the_second.lock().unwrap());
+    assert_eq!(sent.iter().map(|sent| sent.2).collect::<Vec<_>>(), [at(BOX_B)]);
+}
+
+/// The caller's connection ended before its answer: the answer goes to the box that asked,
+/// at the address of the realm that one is connected to now.
+#[tokio::test]
+async fn an_answer_whose_connection_ended_leaves_by_the_address_its_peer_is_connected_to() {
+    let (proxy, by_the_second) = proxy(Transport::Tls, 7).with_boxes(&[], &[BOX_B]);
+    for has_ended in [false, true] {
+        let on = on_connection(41, Some("carrier.example.com"));
+        let invite = callers("INVITE", "TLS", "", 70);
+        let (_, _, _, forwarded) = proxy.takes(invite, (CALLER, Face::External), on).await;
+        if has_ended {
+            proxy.ended.lock().unwrap().push(41);
+        }
+        let mut on = of_worker(Some("carrier.example.com"));
+        on.meant_for = Some(Box::new(either_box(Some(BOX_B))));
+        let left = proxy.sends(answer(&forwarded), (WORKER, Face::Internal), Some(on)).await;
+        let whose = |sent: &[Sent]| sent.iter().map(|sent| sent.1.clone()).collect::<Vec<_>>();
+        let by_the_second = std::mem::take(&mut *by_the_second.lock().unwrap());
+        let expected = if has_ended {
+            (vec![], vec!["peer carrier.example.com".to_string()])
+        } else {
+            (vec!["connection 41".to_string()], vec![])
+        };
+        assert_eq!((whose(&left), whose(&by_the_second)), expected);
     }
 }
 

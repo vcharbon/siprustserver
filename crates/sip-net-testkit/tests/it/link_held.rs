@@ -297,6 +297,7 @@ async fn a_worker_with_one_proxy_alone_is_told_that_nobody_was_reached() {
         proxy.tcp.pass_on(&message, at(WORKER), origin, None).await.expect("sends");
         advance_settled(SOON).await;
     }
+    assert_eq!(worker.links.counters().unsent, 3, "told or not, each is counted");
     let expected = format!("{start}{rest}");
     assert_eq!(*told.lock().unwrap(), [(expected.into_bytes().into(), false)]);
 }

@@ -347,19 +347,13 @@ impl ProxyCore {
     ) -> Option<sip_net::SendErrorKind> {
         self.metrics.record_face_egress(face);
         let endpoint = self.endpoint_of(face);
-        let where_it_is = || match whose {
-            Whose::For(Recipient::Peer(peer)) => endpoint.address_of(&peer.name),
-            _ => None,
-        };
-        let beside = match whose {
+        let to = target.to_socket_addr();
+        let (endpoint, to) = match whose {
             Whose::For(Recipient::Peer(peer)) if face == Face::External => {
-                self.open_beside(&peer.name, &peer.or_on)
+                self.listener_for(peer, to)
             }
-            _ => None,
+            _ => (endpoint, to),
         };
-        let there = beside.map(|(_, there)| there);
-        let to = there.or_else(|| target.to_socket_addr()).or_else(where_it_is);
-        let endpoint = beside.map_or(endpoint, |(listener, _)| listener);
         let Some(dst) = to else {
             let named = self.named_of(face);
             return match whose {

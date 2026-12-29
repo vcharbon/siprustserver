@@ -30,8 +30,8 @@ use super::zone::{zone_at, TrustZone, TrustZoneOf, Unplaced};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
-    BindError, BindErrorReason, Closed, ConnectionId, PeerTap, PreIngressHook, Recipient, RecvTap,
-    SendError, SendErrorKind, Sign, UdpEndpointCounters, UdpPacket, UnreachedTap, Unsent,
+    BindError, BindErrorReason, Closed, ConnectionId, OpenAt, PeerTap, PreIngressHook, Recipient,
+    RecvTap, SendError, SendErrorKind, Sign, UdpEndpointCounters, UdpPacket, UnreachedTap, Unsent,
 };
 
 /// How a response begins.
@@ -129,7 +129,7 @@ impl Shared {
     /// [`forget`](Self::forget) a connection that never opened, each message
     /// that waited on it told to the unreached tap: `is_unanswered` where nobody answered.
     pub fn give_up(&self, connection: &Connection, is_unanswered: bool) {
-        connection.outbox.finish();
+        connection.outbox.give_up(is_unanswered);
         for given in connection.outbox.take_waiting() {
             self.lose(given, connection, is_unanswered);
         }
@@ -266,10 +266,11 @@ impl Shared {
     }
 
     /// The connection to `whom` at `dst`, or a new one, which goes on to the other
-    /// places of `whom` should `dst` not answer.
+    /// places of `whom` should `dst` not answer. None is opened once the endpoint is
+    /// released: another machine may reach it.
     fn way_at(&self, dst: SocketAddr, whom: Option<(PeerKey, PeerName)>) -> Way {
         let found = self.table.newest_or_new(dst, whom);
-        let (connection, is_new) = found.ok_or(Refused::Ending)?;
+        let (connection, is_new) = found.ok_or(Refused::Unserved)?;
         let others = || {
             let places = connection.meant_for.iter().flat_map(|name| self.places(name));
             places.filter(|place| *place != dst).collect()
@@ -659,9 +660,20 @@ impl UdpEndpoint for StreamEndpoint {
         open.or_else(|| self.shared.places(name).into_iter().next())
     }
 
-    fn is_open_to(&self, name: &PeerName) -> bool {
-        let who = self.shared.peers.of(name);
-        self.shared.securing.is_some() && self.shared.table.open_of(who, |_| true).is_some()
+    fn is_open_to(&self, name: &PeerName, at: OpenAt) -> bool {
+        if self.shared.securing.is_none() {
+            return false;
+        }
+        let (who, table) = (self.shared.peers.of(name), &self.shared.table);
+        let from = |is_there: &dyn Fn(SocketAddr) -> bool| table.open_of(who, is_there).is_some();
+        match at {
+            OpenAt::On(connection) => {
+                connection.peer() == Some(who) && table.get(connection).is_some()
+            }
+            OpenAt::Exactly(address) => from(&|peer| peer == canonical(address)),
+            OpenAt::From(ip) => from(&|peer| peer.ip() == ip.to_canonical()),
+            OpenAt::Anywhere => from(&|_| true),
+        }
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
@@ -734,7 +746,10 @@ impl UdpEndpoint for StreamEndpoint {
     fn close_connections(&self, which: Closed) {
         match which {
             Closed::OpenNow => self.shared.table.finish_open(),
-            Closed::ForGood => self.end_all(),
+            Closed::ForGood => {
+                self.end_all();
+                self.shared.table.cut_unopened();
+            }
         }
         if let Some(tap) = self.shared.signs.get() {
             tap(self.shared.local, Sign::Left);

@@ -6,7 +6,7 @@
 //!     the simulated fabric's routing table and into recorded summaries.
 
 use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -119,6 +119,18 @@ pub struct PeerAt {
     /// The other outside addresses of a front proxy it may be connected to, the door of
     /// its call being theirs too: one it is open at is taken before one is opened to it.
     pub or_on: Vec<SocketAddr>,
+}
+
+/// Which connections of a peer are meant, its name one several boxes may prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAt {
+    /// This one.
+    On(ConnectionId),
+    /// Those from this address and port.
+    Exactly(SocketAddr),
+    /// Those from this address, whatever the port.
+    From(IpAddr),
+    Anywhere,
 }
 
 impl From<PeerName> for PeerAt {
@@ -336,7 +348,8 @@ pub enum Sign {
 pub enum Closed {
     /// Those open now. Others open after.
     OpenNow,
-    /// Every one, and none opens or is accepted any more.
+    /// Every one, and none opens or is accepted any more. What waits on one being opened is
+    /// told unanswered.
     ForGood,
 }
 

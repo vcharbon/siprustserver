@@ -53,6 +53,8 @@ struct Waiting {
     unheard: Option<Unheard>,
     ending: Option<Ending>,
     is_gone: bool,
+    /// It never opened, no place having answered.
+    is_unanswered: bool,
 }
 
 #[derive(Debug, Default)]
@@ -108,8 +110,22 @@ impl Outbox {
         }
     }
 
-    pub fn open(&self) {
-        poison::outbox(&self.waiting).opened = true;
+    /// Opens it, unless it was [cut](Self::cut_unopened) before: `false` then.
+    pub fn open(&self) -> bool {
+        let mut waiting = poison::outbox(&self.waiting);
+        waiting.opened |= !matches!(waiting.ending, Some(Ending::Cut(_)));
+        waiting.opened
+    }
+
+    /// Ends one that is not open yet, at once: what waits stays to be [taken](Self::take_waiting).
+    pub fn cut_unopened(&self) {
+        let mut waiting = poison::outbox(&self.waiting);
+        if waiting.opened {
+            return;
+        }
+        waiting.ending = Some(Ending::Cut(CloseReason::Released));
+        drop(waiting);
+        self.cut.notify_one();
     }
 
     pub fn is_open(&self) -> bool {
@@ -194,6 +210,17 @@ impl Outbox {
         poison::outbox(&self.waiting).ending.get_or_insert(Ending::Drained);
         self.changed.notify_one();
         self.ended.notify_one();
+    }
+
+    /// [`finish`](Self::finish) one that never opened, `is_unanswered` where nobody answered.
+    pub fn give_up(&self, is_unanswered: bool) {
+        poison::outbox(&self.waiting).is_unanswered = is_unanswered;
+        self.finish();
+    }
+
+    /// Whether it never opened, nobody having answered.
+    pub fn is_unanswered(&self) -> bool {
+        poison::outbox(&self.waiting).is_unanswered
     }
 
     pub fn is_ending(&self) -> bool {

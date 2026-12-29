@@ -12,7 +12,7 @@ use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
 use sip_net::stream::{Ends, PeerIdentity, PeerName, TrustZone};
-use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
+use sip_net::{ConnectionId, OpenAt, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::addr::ProxyAddr;
 use crate::headers::via_cookie_params;
@@ -136,21 +136,34 @@ impl ProxyCore {
         }
     }
 
-    /// The listener of another core of this proxy, at one of the addresses `or_on`, that has
-    /// a connection open to `name`, and where that peer is. `None` where the listener of the
-    /// outside face has one itself, or none of them has. The addresses of one realm prove
-    /// names alike: a name proven at one is believed at the others.
-    pub(in crate::core) fn open_beside(
+    /// The listener a message to `peer` at `to`, unknown where a name leads there, leaves by,
+    /// and the address it goes to: that of the outside face, or of another core of this
+    /// proxy at one of the addresses `peer` may be connected to. Several boxes may prove its
+    /// name, and one alone knows the call: a listener the box at `to` is connected to comes
+    /// first, then one the box last heard is, and only then one any of them is. The addresses
+    /// of one realm prove names alike: a name proven at one is believed at the others.
+    pub(in crate::core) fn listener_for(
         &self,
-        name: &PeerName,
-        or_on: &[SocketAddr],
-    ) -> Option<(&Arc<dyn UdpEndpoint>, SocketAddr)> {
-        if or_on.is_empty() || self.endpoint_of(Face::External).is_open_to(name) {
-            return None;
-        }
-        let may_be_there = self.beside.iter().filter(|(at, _)| or_on.contains(at));
-        let mut open = may_be_there.filter(|(_, listener)| listener.is_open_to(name));
-        open.find_map(|(_, listener)| Some((listener, listener.address_of(name)?)))
+        peer: &PeerAt,
+        to: Option<SocketAddr>,
+    ) -> (&Arc<dyn UdpEndpoint>, Option<SocketAddr>) {
+        let own = self.endpoint_of(Face::External);
+        let beside = self.beside.iter().filter(|(at, _)| peer.or_on.contains(at));
+        let listeners: Vec<_> = std::iter::once(own).chain(beside.map(|(_, it)| it)).collect();
+        let last = peer.last_at.filter(|last| to.is_none_or(|to| to.ip() == last.ip()));
+        let sought = [
+            to.map(OpenAt::Exactly),
+            last.map(OpenAt::Exactly),
+            to.map(|to| OpenAt::From(to.ip())),
+            peer.last_at.map(OpenAt::Exactly),
+            peer.last_at.map(|last| OpenAt::From(last.ip())),
+            Some(OpenAt::Anywhere),
+        ];
+        let open = |at| listeners.iter().find(|it| it.is_open_to(&peer.name, at)).copied();
+        let listener = sought.into_iter().flatten().find_map(open).unwrap_or(own);
+        let is_there = |last: &SocketAddr| listener.is_open_to(&peer.name, OpenAt::Exactly(*last));
+        let to = to.or_else(|| peer.last_at.filter(is_there));
+        (listener, to.or_else(|| listener.address_of(&peer.name)))
     }
 
     /// Where the worker is that holds the call of `msg` beside the one at `target`, by
@@ -197,7 +210,11 @@ impl ProxyCore {
             let name = peer.map(|peer| &peer.name);
             self.endpoint_of(egress).connection_of(number, name)
         });
-        let whose = match (connection, peer) {
+        let is_open = |connection| {
+            let own = self.endpoint_of(egress);
+            peer.is_none_or(|peer| own.is_open_to(&peer.name, OpenAt::On(connection)))
+        };
+        let whose = match (connection.filter(|it| is_open(*it)), peer) {
             (Some(connection), peer) => Whose::Back(connection, peer.map(|peer| peer.name.clone())),
             (None, Some(peer)) => Whose::For(Recipient::Peer(peer.clone())),
             (None, None) => Whose::Address,

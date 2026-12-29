@@ -118,10 +118,10 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
-    /// Whether a connection of the authenticated peer `name` is open here. An endpoint that
-    /// wraps another forwards it.
-    fn is_open_to(&self, name: &PeerName) -> bool {
-        let _ = name;
+    /// Whether a connection of the authenticated peer `name` is open here, as `at` says. An
+    /// endpoint that wraps another forwards it.
+    fn is_open_to(&self, name: &PeerName, at: crate::types::OpenAt) -> bool {
+        let _ = (name, at);
         false
     }
 
@@ -304,8 +304,8 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         (**self).address_of(name)
     }
-    fn is_open_to(&self, name: &PeerName) -> bool {
-        (**self).is_open_to(name)
+    fn is_open_to(&self, name: &PeerName, at: crate::types::OpenAt) -> bool {
+        (**self).is_open_to(name, at)
     }
     async fn leave(&self) -> bool {
         (**self).leave().await

@@ -19,7 +19,7 @@ use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
 use sip_message::received::response_destination;
 use sip_message::{Bytes, Method, SipMessage, SipParser, SipRequest};
-use sip_net::{framing_of, parse_datagram, Handed, Origin, Recipient, Unsent};
+use sip_net::{framing_of, parse_datagram, Handed, Origin, PeerAt, Recipient, Unsent};
 use tokio::sync::mpsc;
 
 use crate::addr::ProxyAddr;
@@ -73,7 +73,8 @@ impl ProxyCore {
     }
 
     /// Have another proxy send the message of a worker that `missed` tells of, once, or
-    /// answer that worker that its request reached nobody.
+    /// answer that worker that its request reached nobody; an ACK and an answer are
+    /// counted and gone.
     pub(in crate::core) async fn treat_missed(&self, missed: Missed) {
         let Missed { message, elsewhere } = missed;
         let parsed =
@@ -91,8 +92,9 @@ impl ProxyCore {
                 return;
             }
         }
-        if let Some(req) = asked.filter(|req| *req.method() != Method::Ack) {
-            self.tell_unreached(&req).await;
+        match asked.filter(|req| *req.method() != Method::Ack) {
+            Some(req) => self.tell_unreached(&req).await,
+            None => self.metrics.record_message(Direction::Outbound, MessageResult::Dropped),
         }
     }
 
@@ -119,12 +121,13 @@ impl ProxyCore {
     /// Write `message`, which another proxy could not send, where `handed` says, as it is: its
     /// Via names the outside address the two share, so the answer comes to whoever has it.
     pub(in crate::core) async fn write_handed(&self, message: Bytes, handed: Handed) {
-        let endpoint = self.endpoint_of(Face::External);
-        let name = handed.peer.as_ref();
-        let beside = name.and_then(|name| self.open_beside(name, &handed.or_on));
-        let endpoint = beside.map_or(endpoint, |(listener, _)| listener);
-        let there = beside.map(|(_, there)| there).or(handed.to);
-        let Some(to) = there.or_else(|| endpoint.address_of(name?)) else {
+        let peer = handed.peer.clone();
+        let peer = peer.map(|name| PeerAt { name, last_at: None, or_on: handed.or_on.clone() });
+        let (endpoint, to) = match &peer {
+            Some(peer) => self.listener_for(peer, handed.to),
+            None => (self.endpoint_of(Face::External), handed.to),
+        };
+        let Some(to) = to else {
             return self.miss(Missed { message, elsewhere: None });
         };
         let whose = Whose::For(Recipient::Handed(handed));

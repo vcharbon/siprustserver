@@ -366,6 +366,11 @@ impl Inbound {
         QueueLoad { depth: held.depth, wait: held.wait() }
     }
 
+    /// Whether it takes nothing more, its endpoint being dropped.
+    pub fn is_closed(&self) -> bool {
+        self.lock().closed
+    }
+
     /// Drops what waits and takes nothing more.
     pub fn close(&self) {
         let mut held = self.lock();

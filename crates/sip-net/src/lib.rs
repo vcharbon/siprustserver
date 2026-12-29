@@ -56,7 +56,8 @@ pub use stream::{BindStreamOpts, StreamCounters, StreamLimits};
 pub use traffic::Traffic;
 pub use types::{
     all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, Closed, ConnectionId,
-    Handed, Origin, PeerAt, PeerTap, PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind,
-    Recipient, RecvDisposition, RecvTap, SendError, SendErrorKind, SendNote, SendTap, Sign,
-    SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket, UndeliveredPacket, UnreachedTap, Unsent,
+    Handed, OpenAt, Origin, PeerAt, PeerTap, PreIngressAction, PreIngressHook, QueueLoad,
+    ReEmitKind, Recipient, RecvDisposition, RecvTap, SendError, SendErrorKind, SendNote, SendTap,
+    Sign, SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket, UndeliveredPacket, UnreachedTap,
+    Unsent,
 };

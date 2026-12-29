@@ -306,6 +306,28 @@ async fn a_kept_peer_is_connected_with_nothing_to_send_and_again_after_each_end(
     assert_eq!((node.counts().open, node.counts().dialled), (1, 2));
 }
 
+/// Nobody answers a node its own address is not led to, at any place of its peer: it is
+/// connected soon after it is.
+#[tokio::test(start_paused = true)]
+async fn a_kept_peer_that_nobody_answers_at_is_tried_often() {
+    let limits = StreamLimits::DEFAULT;
+    for places in [&[5][..], &[5, 6]] {
+        let of_trunk: Vec<_> = places.iter().map(|place| ("trunk", *place)).collect();
+        let node = Node::new(&of_trunk, &["trunk"]).await;
+        places.iter().for_each(|place| node.dials(*place, Dial::Unanswered));
+        let there = node.serve(5, "trunk", Duration::ZERO).await;
+        elapse(3_600_000).await;
+        let each = limits.connect_within * u32::try_from(places.len()).expect("two at most");
+        let tries = node.counts().dial_failures / places.len() as u64;
+        let least = 3_600 / (limits.redialled_within + each).as_secs();
+        assert!((least..=2 * least).contains(&tries), "{tries} times in an hour, {places:?}");
+        node.dials(5, Dial::Answered);
+        tokio::time::sleep(limits.redialled_within + each).await;
+        elapse(100).await;
+        assert_eq!(there.lock().unwrap().len(), 1, "{places:?}");
+    }
+}
+
 /// The attempts at a peer that is out grow rare, and those of two nodes part.
 #[tokio::test(start_paused = true)]
 async fn a_kept_peer_that_is_out_is_tried_ever_less_and_at_no_fixed_time() {
