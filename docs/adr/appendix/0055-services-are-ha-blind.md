@@ -883,8 +883,8 @@ the re-anchor deadband of each other.
     ruling adds.
 
   **The guarantee** is the rules R1-R6 of `docs/guide/ha.md` (user ruling).
-  R1's closed list of exceptions, each folded by the uncut comparison within
-  its bound, and those that need a lost primary only after one:
+  It holds R1's closed list of exceptions. The uncut comparison folds these,
+  each within its bound, and those that need a lost primary only after one:
   - a caller may take one 100 Trying more per change of the node serving her
     INVITE: a node that took her undecided call over, or back, sends one as
     it asks the routing decision again (ADR-0070), unable to tell whether
@@ -1141,7 +1141,12 @@ goes where the INVITE went (§17.1.1.2) on any proxy instance
 is left out and the rest still stated: the instance that forwarded the INVITE and
 relayed its final still places the ACK, any other sends it to the Request-URI and
 the hop repeats its final to Timer H
-(`an_ack_stating_no_hop_goes_to_its_request_uri_at_another_instance`). A
+(`an_ack_stating_no_hop_goes_to_its_request_uri_at_another_instance`). The Via
+does not state the front proxy's own rows, so the ACK of a refused re-INVITE whose
+dialog the worker no longer holds names the proxy by one plain Route on a callee's
+leg, by none on the caller's, and keeps the later hops. That departs from
+§17.1.1.3, which wants the INVITE's Route repeated; it is accepted, since the ACK
+reaches the hop the INVITE took. A
 response for a call no node holds draws nothing without an extension that
 verifies. An extension whose signature fails is ignored; a worker with no
 cluster key states none and trusts none, and a worker with replication on

@@ -129,7 +129,7 @@ and `B2buaConfig` carry no HA field.
 
 The worker's own Via carries a signed via-extension, so an owner holding no request record of
 a dialled INVITE can CANCEL it, ACK its final and BYE its 2xx from the response. An ACK built from
-a refusal alone lacks the front proxy's own Route rows (against RFC 3261 §17.1.1.3): accepted.
+a refusal alone may not repeat the front proxy's own Route rows (RFC 3261 §17.1.1.3): accepted.
 A worker with replication on refuses to start without the signing key.
 
 ### 13. Harness verbs
