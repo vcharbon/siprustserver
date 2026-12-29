@@ -1,6 +1,7 @@
 //! The accept bounds' clauses (ADR-0045 item 5) are refused together in one
 //! message naming every variable involved; a start bound and a sync cap that
-//! do not fit the setup budget together are refused (ADR-0070).
+//! do not fit the setup budget together are refused (ADR-0070); the loop
+//! thresholds stand whatever the call-control timeout (ADR-0033 §4).
 
 use std::time::Duration;
 
@@ -8,6 +9,30 @@ use b2bua::repl::{PullerConfig, ServeConfig, WritePath};
 use b2bua::B2buaConfig;
 
 use super::ConfigCheck;
+use crate::RunnerEnv;
+
+/// No turn of a worker loop waits on a decision (ADR-0033 §4).
+#[test]
+fn a_call_control_timeout_past_the_loop_thresholds_moves_neither_and_is_accepted() {
+    let env = RunnerEnv::from_lookup(|key| {
+        let stated = match key {
+            "B2BUA_ADVERTISE" => "192.0.2.10:5070",
+            "B2BUA_MODE" => "standalone",
+            "B2BUA_CALL_CONTROL_TIMEOUT_MS" => "20000",
+            "B2BUA_DRAIN_GRACE_MS" => "30000",
+            _ => return None,
+        };
+        Some(stated.to_string())
+    })
+    .expect("the environment reads");
+    let thresholds = (env.loop_stall.as_millis(), env.loop_exit.as_millis());
+    assert_eq!(thresholds, (10_000, 15_000));
+
+    let config = B2buaConfig { call_control_timeout_ms: 20_000, ..B2buaConfig::default() };
+    let mut check = ConfigCheck::new();
+    check.of_worker(&env, &config);
+    assert_eq!(check.into_result(), Ok(()));
+}
 
 #[test]
 fn a_start_bound_and_sync_cap_past_the_setup_budget_are_refused() {
