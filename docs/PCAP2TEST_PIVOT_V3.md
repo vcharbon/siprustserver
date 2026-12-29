@@ -504,7 +504,8 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
   per lane instead of freezing one capture's number;
 - a deviation that states a message (§11) reads that message's own `${step:<id>.via-branch}`, the
   branch the leg's stack gives it, and `${step:<id>.body-length}`; anywhere after it, `via-branch`
-  is the branch a step really sent or took.
+  is the branch a step really sent or took. Its own leg's Call-ID and tag resolve there before the
+  leg has sent anything.
 
 ### 8.2 Tier data is NORMATIVE DATA, not prose
 

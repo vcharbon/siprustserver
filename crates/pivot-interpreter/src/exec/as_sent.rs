@@ -68,7 +68,8 @@ impl Emission {
 
 impl<'a, 'p> Runner<'a, 'p> {
     /// The message `step` sends, its leg's books already holding it: the
-    /// stack's own, or the one a deviation of the step states.
+    /// stack's own, or the one a deviation of the step states. A deviation
+    /// that makes none leaves the books as they were.
     pub(super) fn emission(
         &mut self,
         step: &CompiledStep,
@@ -79,32 +80,44 @@ impl<'a, 'p> Runner<'a, 'p> {
             let message = self.compose(step, effects, answering)?;
             return Ok(Emission { wire: sip_message::serialize(&message), message: Some(message) });
         };
+        self.sync_leg_state(&step.leg);
         let before = self.stacks.get(&step.leg).cloned();
-        let wire = match stated {
+        let made = match stated {
             AsSent::Lines { lines, omit } => {
-                let composed = sip_message::serialize(&self.compose(step, effects, answering)?);
-                self.restated(step, deviation, &composed, lines, omit)?
+                self.compose(step, effects, answering).and_then(|message| {
+                    let composed = sip_message::serialize(&message);
+                    self.restated(step, deviation, &composed, lines, omit)
+                })
             }
-            AsSent::Raw { reference } => self.raw(step, deviation, reference)?,
+            AsSent::Raw { reference } => self.raw(step, deviation, reference),
         };
-        let message = self.instance.recording().reader().parse(&wire).ok();
-        if let Some(message) = &message {
-            keeps_discriminator(step, deviation, &Inbound::of(message))?;
-        }
+        let made = made.and_then(|wire| {
+            let message = self.instance.recording().reader().parse(&wire).ok();
+            if let Some(message) = &message {
+                keeps_discriminator(step, deviation, &Inbound::of(message))?;
+            }
+            Ok(Emission { wire, message })
+        });
         if let (Some(stack), Some(before)) = (self.stacks.get_mut(&step.leg), before) {
             stack.unlearn(before);
-            if let Some(message) = &message {
+            if let Ok(Emission { message: Some(message), .. }) = &made {
                 stack.learn_sent(message);
             }
         }
-        let call_ids = self.stated.call_ids.entry(step.leg.clone()).or_default();
-        call_ids.extend(sniff::call_id(&wire));
-        if let Some(SipMessage::Request(request)) = &message {
+        let emission = made?;
+        self.note_stated(&step.leg, &emission);
+        Ok(emission)
+    }
+
+    /// Keep what `emission`, a deviation's, put under `leg`'s name.
+    fn note_stated(&mut self, leg: &str, emission: &Emission) {
+        let call_ids = self.stated.call_ids.entry(leg.to_string()).or_default();
+        call_ids.extend(sniff::call_id(&emission.wire));
+        if let Some(SipMessage::Request(request)) = &emission.message {
             if *request.method() == Method::Invite {
-                self.stated.invites.insert((step.leg.clone(), request.cseq().seq()));
+                self.stated.invites.insert((leg.to_string(), request.cseq().seq()));
             }
         }
-        Ok(Emission { wire, message })
     }
 
     /// `composed` carrying the stated `lines` in place of its own, and without

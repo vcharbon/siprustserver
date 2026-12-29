@@ -148,9 +148,9 @@ fn assert_ok(outcome: &Outcome) {
 const RAW_INVITE: &[u8] = b"INVITE sip:callee@${leg:A.remote-hostport} SIP/2.0\r\n\
     Via: SIP/2.0/UDP ${leg:A.local-hostport};branch=${step:s1.via-branch}\r\n\
     Max-Forwards: 70\r\n\
-    From: <sip:caller@pivot.invalid>;tag=stated-tag\r\n\
+    From: <sip:caller@pivot.invalid>;tag=${leg:A.local-tag}\r\n\
     To: <sip:callee@pivot.invalid>\r\n\
-    Call-ID: stated-call-id@pivot.invalid\r\n\
+    Call-ID: ${leg:A.call-id}\r\n\
     CSeq: 41 INVITE\r\n\
     Contact: <sip:caller@${leg:A.local-hostport}>\r\n\
     X-Next: ${leg:A.cseq.next}\r\n\
@@ -159,7 +159,7 @@ const RAW_INVITE: &[u8] = b"INVITE sip:callee@${leg:A.remote-hostport} SIP/2.0\r
     from ${leg:A.local-hostport}";
 
 /// The call a raw INVITE opens goes on as one the stack opened: its ACK and its
-/// BYE carry the stated Call-ID and tag, and number from the stated CSeq.
+/// BYE carry the run's Call-ID and tag it stated, and number from the stated CSeq.
 #[tokio::test(start_paused = true)]
 async fn a_raw_invite_opens_the_call_the_stack_acknowledges_and_ends() {
     let bench = Bench::new("raw-invite").await;
@@ -200,10 +200,11 @@ async fn a_raw_invite_opens_the_call_the_stack_acknowledges_and_ends() {
     assert!(branch.starts_with("z9hG4bK"), "{branch}");
     assert_ne!(sniff::via_branch(sent(&outcome, "A", "s4").wire()), Some(branch));
     let ack = sent(&outcome, "A", "s3");
-    assert_eq!(sniff::call_id(ack.wire()).as_deref(), Some("stated-call-id@pivot.invalid"));
+    assert_eq!(sniff::call_id(ack.wire()).as_deref(), Some(invite.call_id().as_str()));
     assert_eq!(sniff::cseq_number(ack.wire()), Some(41));
     assert_eq!(bye.cseq().seq(), 42);
-    assert_eq!(bye.from().tag(), Some("stated-tag"));
+    assert_eq!(bye.from().tag(), invite.from().tag());
+    assert!(invite.from().tag().is_some() && invite.call_id().as_str().starts_with("A-"));
     bench.h.finish().await;
 }
 
@@ -431,8 +432,9 @@ async fn a_raw_ack_names_the_transaction_of_the_invite_before_it() {
     bench.h.finish().await;
 }
 
-/// An INVITE stated raw that nothing answers passes only where the document
-/// states the silence, and that statement covers no INVITE the stack composed.
+/// A stated INVITE that nothing answers passes only where the document states
+/// the silence, one its leg cannot read included, and that statement covers no
+/// INVITE the stack composed.
 #[tokio::test(start_paused = true)]
 async fn a_stated_silence_covers_the_invites_a_deviation_stated_alone() {
     let raw_one = || step("s1", "A", "send", ("trigger", 0), json!({ "method": "INVITE" }));
@@ -463,6 +465,59 @@ async fn a_stated_silence_covers_the_invites_a_deviation_stated_alone() {
         bench.h.finish().await;
     }
     assert_eq!(failed, ["", "A", "B"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unread_invite_that_draws_nothing_keeps_a_stated_silence() {
+    let bench = unread_bench("unread-silent").await;
+    let flow = vec![step("s1", "A", "send", ("trigger", 0), to_callee("INVITE", &bench.sys))];
+    let extra =
+        json!({ "deviations": [unread_invite()], "postconditions": { "silent_ms": 40000 } });
+    assert_ok(&bench.run(&["A"], flow, extra).await);
+    bench.h.finish().await;
+}
+
+/// A request the system sends on the dialog a raw INVITE opened is taken by the
+/// step that expects it, and answered by the leg's stack.
+#[tokio::test(start_paused = true)]
+async fn the_system_ends_the_call_a_raw_invite_opened() {
+    let bench = Bench::new("system-bye").await;
+    bench.resource("invite.sip", RAW_INVITE);
+    let system = async {
+        let mut uas = bench.sys.receive("INVITE").await;
+        uas.respond(200, "OK").await;
+        bench.sys.receive("ACK").await;
+        uas.dialog().bye().await.expect(200).await;
+    };
+    let in_dialog = |mut step: Value| {
+        step["in_dialog"] = json!(true);
+        step
+    };
+    let mut ack = in_dialog(step("s3", "A", "send", ("step:s2", 0), json!({ "method": "ACK" })));
+    ack["confirms_dialog"] = json!(true);
+    let flow = vec![
+        step("s1", "A", "send", ("trigger", 0), json!({ "method": "INVITE" })),
+        step(
+            "s2",
+            "A",
+            "expect",
+            ("step:s1", 0),
+            json!({ "status": 200, "cseq-method": "INVITE" }),
+        ),
+        ack,
+        in_dialog(step("s4", "A", "expect", ("step:s3", 0), json!({ "method": "BYE" }))),
+        in_dialog(step(
+            "s5",
+            "A",
+            "send",
+            ("step:s4", 0),
+            json!({ "status": 200, "cseq-method": "BYE" }),
+        )),
+    ];
+    let run = bench.run(&["A"], flow, json!({ "deviations": [raw("s1", "invite.sip")] }));
+    let (outcome, ()) = tokio::join!(run, system);
+    assert_ok(&outcome);
+    bench.h.finish().await;
 }
 
 /// Alice's INVITE without a From, on a branch of its own.

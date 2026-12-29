@@ -6,7 +6,7 @@ use pivot_schema::lint::lint_str;
 use pivot_schema::PivotV3;
 use serde_json::{json, Value};
 
-use super::lint::{assert_clean, assert_fires};
+use super::lint::{assert_clean, assert_fires, captured_base};
 
 /// The base document with the as-sent deviation `fields` on `s1`.
 fn deviating(document: &mut Value, fields: Value) {
@@ -151,4 +151,16 @@ fn a_silence_of_no_time_is_no_silence() {
     let mut document = own_document();
     document["postconditions"]["silent_ms"] = json!(0);
     assert!(PivotV3::from_json(&document.to_string()).is_err());
+}
+
+#[test]
+fn a_captured_document_states_neither_a_message_as_sent_nor_a_silence() {
+    assert_fires("subset/as-sent", |d| {
+        captured_base(d);
+        deviating(d, json!({ "kind": "stated-lines", "omit": ["Max-Forwards"] }));
+    });
+    assert_fires("subset/silent", |d| {
+        captured_base(d);
+        d["postconditions"]["silent_ms"] = json!(1000);
+    });
 }
