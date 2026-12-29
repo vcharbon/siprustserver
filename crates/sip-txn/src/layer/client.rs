@@ -7,7 +7,8 @@
 //! Timer A/E retransmission, inbound-response matching (including the
 //! non-2xx auto-ACK + Timer D hold); the give-up on Timer B/F or the INVITE
 //! bound is `layer::client_give_up`'s, the RFC 6026 Accepted
-//! hold after a 2xx is `layer::accepted`'s, the orphaning of a released
+//! hold after a 2xx is `layer::accepted`'s, a non-INVITE holds its final for
+//! Timer K here (§17.1.2.2), the orphaning of a released
 //! call's transactions `layer::orphan`'s (ADR-0034). The
 //! server (UAS) side does NOT live here — see `layer::server`; a client INVITE
 //! rebuilt from a record is `layer::seed`'s.
@@ -328,6 +329,23 @@ impl Owner {
         self.hold(TxnRef::Client(branch), Hold::TimerD);
     }
 
+    /// Move the client non-INVITE txn at `branch` to Completed on its final
+    /// (RFC 3261 §17.1.2.2): Timers E and F stop, the image they re-sent goes,
+    /// Timer K holds it from this final to absorb whatever else answers the
+    /// request, and it leaves its call's books ([`Owner::settle`]). Handing the
+    /// final up is the caller's: an orphan's has no consumer.
+    fn complete_non_invite(&mut self, branch: &str) {
+        let Some(txn) = self.clients.get_mut(branch) else { return };
+        txn.state = TxnState::Completed;
+        txn.retransmit_buf = None;
+        txn.ladder = None;
+        let (retransmit, timeout) = (txn.retransmit_key.take(), txn.timeout_key.take());
+        self.cancel_timer(retransmit);
+        self.cancel_timer(timeout);
+        self.hold(TxnRef::Client(branch), Hold::TimerK);
+        self.settle(branch);
+    }
+
     /// Absorb a 2xx to `method` on the client txn at `branch` when that txn
     /// owes it nothing ([`Transaction::owes_2xx_nothing`](super::txn::Transaction::owes_2xx_nothing)):
     /// no ACK, no state change, nothing handed up, counted. Whether it did.
@@ -471,7 +489,8 @@ impl Owner {
                     }
                     self.note_reliable_offer(branch, &resp);
                 }
-                let absorbed_in_completed = resp.status() < 200 && state == TxnState::Completed;
+                let absorbed_in_completed = state == TxnState::Completed
+                    && (resp.status() < 200 || kind == TxnKind::NonInvite);
                 if absorbed_in_completed {
                     return true;
                 }
@@ -513,9 +532,7 @@ impl Owner {
                     self.emit_critical(event);
                     return true;
                 } else {
-                    // Any non-INVITE final: terminate the client txn; an
-                    // orphan's final has no consumer.
-                    self.delete_txn(TxnRef::Client(branch));
+                    self.complete_non_invite(branch);
                     if orphaned {
                         return true;
                     }

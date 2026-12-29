@@ -362,7 +362,7 @@ impl Owner {
         let Some(cr) = call_ref else { return };
         let Some(txns) = self.txn_index.get_mut(cr) else { return };
         match id {
-            TxnRef::Client(branch) => txns.client.remove(branch) | txns.accepted.remove(branch),
+            TxnRef::Client(branch) => txns.client.remove(branch) | txns.settled.remove(branch),
             TxnRef::Server(id) => txns.server.remove(&id as &dyn ServerTxnIdentity),
         };
         if txns.holds_none() {
@@ -382,17 +382,18 @@ impl Owner {
         self.quiesce_if_last(cr);
     }
 
-    /// Take the client txn at `branch`, Accepted after a 2xx, off its call's
-    /// books while the call keeps it: `has_txns_for` / `ActiveTxnCount` no
-    /// longer see it, as [`detach_from_call`](Self::detach_from_call), but
+    /// Take the client txn at `branch`, an INVITE Accepted after a 2xx or a
+    /// non-INVITE Completed on its final, off its call's books while the call
+    /// keeps it: `has_txns_for` / `ActiveTxnCount` no longer see it, as
+    /// [`detach_from_call`](Self::detach_from_call), but
     /// `cancel_txns_for_call` and `relinquish_call` still reach it.
-    pub(super) fn settle_accepted(&mut self, branch: &str) {
+    pub(super) fn settle(&mut self, branch: &str) {
         let Some(cr) = self.clients.get(branch).and_then(|t| t.call_ref.clone()) else {
             return;
         };
         let Some(txns) = self.txn_index.get_mut(&cr) else { return };
         if txns.client.remove(branch) {
-            txns.accepted.insert(branch.to_string());
+            txns.settled.insert(branch.to_string());
             self.quiesce_if_last(cr);
         }
     }
@@ -496,7 +497,7 @@ impl Owner {
     }
 
     /// Any transaction (any role/state) still on `call_ref`'s books? O(1) via
-    /// the lockstep `txn_index`; an Accepted client txn is not on them.
+    /// the lockstep `txn_index`; a settled client txn is not on them.
     pub(super) fn has_txns_for(&self, call_ref: &str) -> bool {
         self.txn_index.get(call_ref).is_some_and(|t| t.on_books() > 0)
     }

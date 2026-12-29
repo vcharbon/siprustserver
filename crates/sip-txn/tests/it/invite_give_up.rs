@@ -11,6 +11,7 @@ use std::sync::Arc;
 use call::{TxnKind, TxnTimeoutKind};
 use common::*;
 use sip_message::SipMessage;
+use sip_txn::timers::TIMER_K;
 use sip_txn::{IdGen, TransactionConfig, TransactionEvent};
 
 const BOUND_MS: u64 = 40_000;
@@ -288,7 +289,7 @@ async fn an_orphans_late_2xx_replaces_the_give_up_hold_with_timer_m() {
     assert_eq!(count_requests(&out, "ACK"), 1, "the 2xx is ACKed");
     let bye = request_branch(&out, "BYE").expect("the unheld dialog is ended");
     stack.inject(&response_bytes(200, "OK", "BYE", &bye, "callid-gave-up-2xx", true)).await;
-    elapse_ms(20).await;
+    elapse_ms(TIMER_K + 20).await;
     assert_eq!(stack.txn.metrics().timer_queue_len(), 1, "Timer M is the one timer holding it");
 }
 

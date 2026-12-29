@@ -568,7 +568,8 @@ impl TransactionLayer {
     }
 
     /// Whether this layer holds a client transaction on `branch`: the final to
-    /// the request sent on it arrives here (RFC 3261 §17.1.3).
+    /// the request sent on it arrives here, or did inside its hold (RFC 3261
+    /// §17.1.3).
     pub async fn holds_client(&self, branch: &str) -> Result<bool, TransactionLayerClosed> {
         self.roundtrip(|reply| Command::HoldsClient { branch: branch.to_string(), reply }).await
     }

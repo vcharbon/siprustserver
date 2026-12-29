@@ -17,7 +17,7 @@ use sip_message::generators::{
     generate_cancel, generate_response, GenerateResponseOpts, InviteClientTransactionHandle,
 };
 use sip_message::{SipMessage, SipRequest};
-use sip_txn::timers::{TIMER_H, TIMER_J};
+use sip_txn::timers::{TIMER_H, TIMER_J, TIMER_K};
 use sip_txn::TransactionEvent;
 
 const TRANSIT: u64 = 5;
@@ -263,7 +263,7 @@ async fn a_request_with_another_method_is_not_absorbed() {
 
 /// A response on a client branch whose CSeq names another method is not that
 /// client transaction's (RFC 3261 §17.1.3): it is handed up unmatched, and the
-/// transaction completes on its own method's final.
+/// transaction completes on its own method's final, and leaves at Timer K.
 #[tokio::test(start_paused = true)]
 async fn a_response_with_another_cseq_method_is_not_matched() {
     let mut stack = Stack::build(TRANSIT, 64, 64).await;
@@ -283,5 +283,6 @@ async fn a_response_with_another_cseq_method_is_not_matched() {
     stack.inject(&response_bytes(200, "OK", "BYE", branch, "handle-shape-test", true)).await;
     elapse_ms(10).await;
     assert_eq!(responses(&stack.drain_events(), 200), vec![true], "the BYE's 200 matches");
+    elapse_ms(TIMER_K).await;
     assert_eq!(stack.txn.metrics().active_transactions(), 0, "and ends the transaction");
 }

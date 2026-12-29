@@ -209,7 +209,9 @@ impl Owner {
     /// timers and closes its own obligations — the ACK a final still draws
     /// (RFC 3261 §17.1.1.3, §13.2.2.4), the Timer D / Timer M re-ACK hold,
     /// Timer E to its final or Timer F — and is purged by its own timer.
-    /// Server transactions keep their §17.2 holds. Each INVITE client txn
+    /// A non-INVITE Completed on its final has none left: it leaves the call
+    /// unorphaned and waits out Timer K. Server transactions keep their §17.2
+    /// holds. Each INVITE client txn
     /// `origins` names keeps the origin its owed answer states.
     pub(super) fn do_cancel_txns_for_call(&mut self, call_ref: &str, origins: Vec<OrphanOrigin>) {
         // O(k-branches) over just this call's live branches (the lockstep index),
@@ -222,6 +224,10 @@ impl Owner {
             // A held CANCEL stays parked on the orphan: only the branch's
             // first provisional sends it (§9.1).
             let Some(t) = self.clients.get_mut(branch.as_str()) else { continue };
+            if t.owes_nothing() {
+                self.detach_from_call(TxnRef::Client(&branch));
+                continue;
+            }
             t.orphaned = true;
             if let Some(given) = origins.iter().find(|o| o.branch == branch) {
                 t.answer_origin = Some(given.origin.clone());

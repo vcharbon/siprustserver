@@ -135,7 +135,8 @@ pub(in crate::layer) enum Command {
     /// would strand the ACK relay. A txn that lives on past its obligation (an
     /// INVITE server txn whose ACK it saw, in Confirmed for Timer I or
     /// Accepted for Timer L; an INVITE client txn Accepted for Timer M once
-    /// its 2xx is handed up) is no longer counted.
+    /// its 2xx is handed up; a non-INVITE client txn Completed for Timer K once
+    /// its final is) is no longer counted.
     ActiveTxnCount {
         call_ref: String,
         call_ids: Vec<String>,

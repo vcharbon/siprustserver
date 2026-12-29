@@ -10,7 +10,7 @@ use sip_clock::{deadline, delay_queue};
 use tokio::time::Instant;
 
 use crate::timers::{
-    ms, TIMER_B, TIMER_D, TIMER_H, TIMER_I, TIMER_J, TIMER_L, TIMER_M, TXN_MAX_AGE,
+    ms, TIMER_B, TIMER_D, TIMER_H, TIMER_I, TIMER_J, TIMER_K, TIMER_L, TIMER_M, TXN_MAX_AGE,
     TXN_SWEEP_INTERVAL,
 };
 use call::TxnKind;
@@ -41,6 +41,8 @@ pub(super) enum Hold {
     TimerI,
     /// Client INVITE Accepted after a 2xx (RFC 6026 §7.2).
     TimerM,
+    /// Client non-INVITE after its final (RFC 3261 §17.1.2.2).
+    TimerK,
     /// Client INVITE that gave up: 64·T1 for the final its CANCEL provokes
     /// (§9.1), from the CANCEL's first send, else from the give-up.
     GaveUp,
@@ -55,6 +57,7 @@ impl Hold {
             Hold::TimerJ => TIMER_J,
             Hold::TimerI => TIMER_I,
             Hold::TimerM => TIMER_M,
+            Hold::TimerK => TIMER_K,
             Hold::GaveUp => TIMER_B,
         })
     }

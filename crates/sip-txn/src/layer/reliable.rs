@@ -1,9 +1,11 @@
 //! What a home whose messages come on connections changes for a transaction
 //! (RFC 3261 §17, §18.2.2): no message is sent twice hop by hop (Timers A, E
 //! and G), and an answer goes on the connection its request came in on, never on
-//! another found by an address, which may be another peer's by then. Every hold keeps its length, Timers D, I and J included:
-//! each also keeps a second final off the wire and an ACK its consumer has yet
-//! to release.
+//! another found by an address, which may be another peer's by then. Every hold
+//! keeps its length, Timers D, I, J and K included: D, I and J each also keep a
+//! second final off the wire and an ACK its consumer has yet to release, and K
+//! absorbs the second final of a request that the node taking its call over sent
+//! again.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
