@@ -28,15 +28,12 @@ use crate::parse_guard::parse_datagram;
 use crate::poison;
 use crate::stream::{
     canonical, ByteListener, ByteStreams, CloseReason, CountedStream, Ends, PeerKey, PeerKeys,
-    PeerName,
+    PeerName, ANSWER,
 };
 use crate::types::{ConnectionId, Handed, PeerAt, Recipient, SendError, SendErrorKind, UdpPacket};
 
 /// The wait after a failed accept, so that a lasting failure does not spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(10);
-
-/// How an answer begins.
-const ANSWER: &[u8] = b"SIP/2.0 ";
 
 /// Whether an address may be a front proxy's.
 pub type MayBeProxy = Arc<dyn Fn(IpAddr) -> bool + Send + Sync>;

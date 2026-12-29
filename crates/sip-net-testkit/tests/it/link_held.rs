@@ -9,11 +9,12 @@ use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::LinkLimits;
 use sip_net::stream::{ByteStreams, StreamEndpoint};
+use sip_net::SignalingNetwork as _;
 use sip_net::{
     BindStreamOpts, BindUdpOpts, Handed, Origin, PeerTap, Recipient, SendErrorKind, Sign,
     UdpEndpoint,
 };
-use sip_net_testkit::SimulatedStreams;
+use sip_net_testkit::{Dial, SimulatedSignalingNetwork, SimulatedStreams};
 use tokio::io::AsyncReadExt;
 
 use crate::link::{
@@ -274,4 +275,36 @@ async fn a_worker_with_one_proxy_alone_is_told_that_nobody_was_reached() {
     }
     let expected = format!("{start}{rest}");
     assert_eq!(*told.lock().unwrap(), [(expected.into_bytes().into(), false)]);
+}
+
+/// The link that took a message for another proxy breaks before the worker has it: the
+/// message comes back as what it is, not as one of a peer.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_another_proxy_comes_back_as_one_when_its_link_breaks() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let _worker = worker_at(&streams, WORKER, LinkLimits::DEFAULT).await;
+    let proxy = proxy_to(&streams, PROXY, &[WORKER], LinkLimits::DEFAULT);
+    advance_settled(SOON).await;
+    let handed = elsewhere();
+    let origin = Origin::Elsewhere(&handed);
+    proxy.tcp.pass_on(&asks(3), at(WORKER), origin, None).await.expect("sends");
+    streams.set_dial(at(WORKER), Dial::Refused);
+    assert_eq!(streams.reset(at(PROXY), at(WORKER)), 1);
+    let back = received(&*proxy.tcp).await;
+    assert_eq!((back.unreached, back.handed.as_deref()), (true, Some(&handed)));
+    assert_eq!(back.raw, asks(3));
+}
+
+/// Where no link is, nothing is taken for another proxy, nor from one: its sender would
+/// believe it sent, and could be asked again for ever.
+#[tokio::test(start_paused = true)]
+async fn a_socket_takes_nothing_for_another_proxy_nor_from_one() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let socket = net.bind_udp(BindUdpOpts::new(at(9), 10)).await.expect("binds");
+    let handed = elsewhere();
+    let given = socket.pass_on(&asks(3), at(WORKER), Origin::Elsewhere(&handed), None).await;
+    let taken = socket.send_on(&asks(3), at(PEER), &Recipient::Handed(handed.clone())).await;
+    for refused in [given, taken] {
+        assert_eq!(refused.expect_err("not sent").kind, SendErrorKind::NotConnected);
+    }
 }

@@ -41,30 +41,34 @@ pub trait UdpEndpoint: Send + Sync {
     /// message goes on one of the same authenticated peer at `dst` or at its IP
     /// address, else on one opened to `dst` where that peer is expected there,
     /// else on any other of that peer, else on one opened where this side connects
-    /// to it: a message meant for one peer reaches no other. Where nobody is authenticated, a connection that is gone, and any
-    /// over UDP, is as [`send_to`](Self::send_to), and a peer is refused
-    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). An endpoint
-    /// that wraps another forwards it.
+    /// to it: a message meant for one peer reaches no other. Where nobody is
+    /// authenticated, a connection that is gone, and any over UDP, is as
+    /// [`send_to`](Self::send_to), and a peer is refused
+    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). So is what another
+    /// proxy could not send, by an endpoint that would not know to ask nobody else. An
+    /// endpoint that wraps another forwards it.
     async fn send_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
-        match recipient {
-            Recipient::Connection(_) | Recipient::Handed(_) => self.send_to(buf, dst).await,
-            Recipient::Peer(peer) => Err(SendError {
-                message: format!("no peer is authenticated here, {} neither", peer.name),
-                kind: SendErrorKind::NotConnected,
-            }),
-        }
+        let message = match recipient {
+            Recipient::Connection(_) => return self.send_to(buf, dst).await,
+            Recipient::Peer(peer) => {
+                format!("no peer is authenticated here, {} neither", peer.name)
+            }
+            Recipient::Handed(_) => "nothing another could not send leaves from here".to_string(),
+        };
+        Err(SendError { message, kind: SendErrorKind::NotConnected })
     }
 
     /// Sends to `dst`, a worker, what `origin` sent this side or this side answers in
     /// its place: on a link it says whose it is ([`crate::link`]), and goes to `other`,
     /// the worker that holds the call too, where `dst` is lost before it has the message.
-    /// Elsewhere it is as [`send_to`](Self::send_to). An endpoint that wraps another
-    /// forwards it.
+    /// Elsewhere it is as [`send_to`](Self::send_to), but a message for another proxy is
+    /// refused ([`NotConnected`](crate::types::SendErrorKind::NotConnected)): no link takes
+    /// it there. An endpoint that wraps another forwards it.
     async fn pass_on(
         &self,
         buf: &[u8],
@@ -72,7 +76,11 @@ pub trait UdpEndpoint: Send + Sync {
         origin: Origin<'_>,
         other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
-        let _ = (origin, other);
+        let _ = other;
+        if matches!(origin, Origin::Elsewhere(_)) {
+            let message = "no link leads to another proxy".to_string();
+            return Err(SendError { message, kind: SendErrorKind::NotConnected });
+        }
         self.send_to(buf, dst).await
     }
 

@@ -60,6 +60,7 @@ impl Around {
 
 #[cfg(test)]
 mod tests {
+    use sip_net::link::LinkLimits;
     use sip_net::stream::{StreamLimits, TcpStreams};
 
     use super::*;
@@ -70,6 +71,12 @@ mod tests {
     fn the_silence_after_a_crash_outlasts_a_dead_connection_and_a_dial() {
         let dial = StreamLimits::default().connect_within;
         assert!(TcpStreams::default().dead_within() + dial < AFTER_A_CRASH);
+    }
+
+    /// It has not heard a peer there for long enough to ask another proxy, too.
+    #[test]
+    fn the_silence_after_a_crash_outlasts_the_time_a_proxy_holds_its_address() {
+        assert!(LinkLimits::default().held_within < AFTER_A_CRASH);
     }
 
     #[test]

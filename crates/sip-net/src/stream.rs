@@ -38,6 +38,7 @@ pub(crate) use dialling::is_silence;
 pub use dials::DialLimits;
 pub(crate) use door::Site;
 pub use door::{site_of, DoorLimits, TurnedAway};
+pub(crate) use endpoint::ANSWER;
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};

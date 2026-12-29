@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use sip_net::stream::{ByteStreams, CloseReason, DialLimits};
 use sip_net::{
-    BindStreamOpts, BindUdpOpts, Recipient, SignalingNetwork, StreamCounters, StreamLimits,
+    BindStreamOpts, BindUdpOpts, Handed, Recipient, SignalingNetwork, StreamCounters, StreamLimits,
     UdpEndpoint,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -84,6 +84,24 @@ async fn answers_open_few_connections_and_leave_room_for_requests() {
     let _ = bound.listener.send_on(ANSWER, at(1, 20_000), &stranger).await;
     sleep(Duration::from_secs(1)).await;
     assert_eq!(bound.counts().open, 1, "their places came back");
+}
+
+/// So do those another proxy could not send, over plain TCP.
+#[tokio::test(start_paused = true)]
+async fn answers_of_another_proxy_open_as_few_connections() {
+    let dials = DialLimits { max: 40, max_per_address: 40, max_to_answer: 5 };
+    for (message, opened) in [(ANSWER, 5), (MESSAGE, 20)] {
+        let bound = Bound::new(dials).await;
+        let mut listening = Vec::new();
+        for port in 20_000..20_020 {
+            let to = at(1, port);
+            listening.push(bound.net.streams().listen(to).await.expect("listens"));
+            let handed = Recipient::Handed(Handed { to: Some(to), peer: None });
+            let _ = bound.listener.send_on(message, to, &handed).await;
+        }
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(bound.counts().dialled, opened);
+    }
 }
 
 /// Places come back where nobody answers too.

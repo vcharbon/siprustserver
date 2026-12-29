@@ -33,6 +33,9 @@ use crate::types::{
     SendError, SendErrorKind, Sign, UdpEndpointCounters, UdpPacket, UnreachedTap, Unsent,
 };
 
+/// How a response begins.
+pub(crate) const ANSWER: &[u8] = b"SIP/2.0 ";
+
 /// The wait after a failed accept, so that a lasting failure (no descriptor
 /// left) does not spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(10);
@@ -281,11 +284,15 @@ impl Shared {
 
     /// The connection a message for `recipient` goes on, any it named being
     /// closed.
-    fn way_of(&self, recipient: &Recipient, dst: SocketAddr) -> Way {
+    fn way_of(&self, recipient: &Recipient, dst: SocketAddr, is_answer: bool) -> Way {
         match self.key_of(recipient) {
             Some(who) => self.way_with(who, recipient, dst),
             None if matches!(recipient, Recipient::Handed(_)) && self.securing.is_none() => {
-                self.way_to(dst)
+                let mut found = self.way_to(dst)?;
+                if is_answer {
+                    found.to = DialledTo::Answer;
+                }
+                Ok(found)
             }
             None if matches!(recipient, Recipient::Connection(_)) => {
                 let mut found = self.way_to(dst)?;
@@ -601,7 +608,7 @@ impl UdpEndpoint for StreamEndpoint {
         let mut put = self.put(&given, open.ok_or(Refused::Ending));
         for _ in 0..2 {
             if put == Err(Refused::Ending) {
-                put = self.put(&given, shared.way_of(recipient, dst));
+                put = self.put(&given, shared.way_of(recipient, dst, buf.starts_with(ANSWER)));
             }
         }
         let is_told = !matches!(recipient, Recipient::Connection(_));

@@ -231,7 +231,8 @@ impl Shared {
                 Box::new(PeerAt { name: peer.name.clone(), last_at: Some(peer.ends.peer) })
             });
             let packet = UdpPacket::unparsed(message, line.far, self.end.now_ms());
-            inlet.give_back(UdpPacket { meant_for: sender, unreached: true, ..packet });
+            let handed = came.handed.map(Box::new);
+            inlet.give_back(UdpPacket { meant_for: sender, unreached: true, handed, ..packet });
         });
         self.end.tally.to_the_other.fetch_add(moved, Relaxed);
     }
