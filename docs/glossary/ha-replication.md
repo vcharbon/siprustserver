@@ -79,9 +79,10 @@ router refused, the server transactions another copy answered.
 It reports no turn mark.
 
 **Silent stream**:
-A replication stream that has delivered nothing for the idle bound (15 s; a
-served stream carries a `Noop` at least every 5 s). The puller leaves it and
-pulls again from its watermark through the backoff (ADR-0045).
+A replication stream that has delivered nothing for the idle bound
+(`B2BUA_REPL_IDLE_TIMEOUT_MS`, 2 s by default; a served stream carries a `Noop`
+at least every `B2BUA_REPL_NOOP_INTERVAL_MS`, 500 ms by default). The puller
+leaves it and pulls again from its watermark through the backoff (ADR-0045).
 _Avoid_: "dead peer" (the peer may be alive behind a partition).
 
 **Settled membership**:

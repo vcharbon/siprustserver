@@ -76,7 +76,7 @@ Definitions: [ha-replication.md](docs/glossary/ha-replication.md).
 - **Replication sync level** (`B2BUA_REPL_SYNC`): `off` or `applied`, when a turn's outbox entries leave relative to their write. ADR-0055.
 - **Turn commit**: the one tail of a call's turn: persist, queue sends on the outbox, end the call. ADR-0055.
 - **Rider**: what the router sends behind a call's latest write outside a turn's commit.
-- **Silent stream**: a replication stream silent for the 15 s idle bound. ADR-0045.
+- **Silent stream**: a replication stream silent for the idle bound. ADR-0045.
 - **Settled membership**: the membership view readiness reads. ADR-0045.
 - **Failure domain** (informally **zone**): the blast radius a primary and its backup would be split across. ADR-0015.
 - **Distinct-zone backup**: a call's backup in another failure domain. ADR-0015.
