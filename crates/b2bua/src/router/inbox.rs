@@ -39,7 +39,7 @@ use super::{txn_event, ReplCommand, RouterCtx, Work};
 const GATE_REREAD: Duration = Duration::from_millis(100);
 
 /// The longest a loop waits for work before it ticks.
-pub(crate) const ROUTER_TICK: Duration = Duration::from_millis(250);
+pub const ROUTER_TICK: Duration = Duration::from_millis(250);
 
 /// What the loop takes next.
 pub(super) enum Taken {

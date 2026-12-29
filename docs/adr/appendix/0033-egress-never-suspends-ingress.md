@@ -98,10 +98,12 @@ reclaim defers a call whose lock a turn holds to that call's own queue
 of a router turn is on the node's own clock: arming a reclaimed call that ends
 undecided while its backup owes a thaw catch-up (ADR-0045 item 12) waits at
 most that bound twice, before the write and before the effects leave, and the
-sync cap, 4.1 s at the defaults; boot refuses a stall threshold not above
-that. The stall threshold defaults to 10 s: a lower one would exit a CPU-starved
-worker that still serves its calls. A bulk reclaim beats the router's pulse
-per call. Under the `cpu_starve` chaos the 0.5 CPU
+sync cap: 4.1 s at the defaults, of the time the node ran. Boot refuses a stall
+threshold not above that wait by 500 ms, for late wakes and the turn's own
+work, and, with or without replication, one not above four ticks of an idle
+router, 1 s. The stall threshold defaults to 10 s: a lower one would read a
+CPU-starved worker that still serves its calls not ready; a lower exit
+threshold would end it. A bulk reclaim beats the router's pulse per call. Under the `cpu_starve` chaos the 0.5 CPU
 quota is shared by every runnable thread: with N runtime threads busy, a
 turn reads stalled only when its own work needs more than 5/N CPU-seconds,
 and exits the worker only when it needs more than 7.5/N (one SIP event,

@@ -7,10 +7,12 @@
 //!
 //! A stalled loop turns `/ready` and `/healthz` to 503. No turn waits on a
 //! call's lock or on a decision (ADR-0033 §4), so neither threshold depends on
-//! the call-control timeout. With replication, the router turn that arms a
-//! reclaimed call and ends it undecided may wait out the thaw catch-up twice,
-//! before its write and before its effects leave, and the sync cap: a stall
-//! threshold not above that wait refuses boot.
+//! the call-control timeout. A stall threshold a healthy worker may pass
+//! refuses boot. An idle router stamps its pulse once per [`ROUTER_TICK`], so
+//! the threshold sits above [`IDLE_TICKS`] of them. With replication, the
+//! router turn that arms a reclaimed call and ends it undecided may wait out
+//! the thaw catch-up twice, before its write and before its effects leave, and
+//! the sync cap, so the threshold sits above that wait and [`TURN_MARGIN`].
 //!
 //! A loop that stays stalled ends the process, its limiter release flush and
 //! CDR close bounded as for a loop task that ended (`shutdown`). The exit
@@ -18,9 +20,10 @@
 //! before it goes; one that does not refuses boot. Past the livenessProbe's own
 //! bound (three misses 10 s apart) the probe ends the stall first.
 //!
-//! CPU starvation sets the defaults: a starved worker's turns run long, and a
-//! lower threshold would exit a worker that still serves its calls. The `cpu_starve` chaos
-//! primitive caps the container's cgroup at 0.5 CPU per 100 ms period, a quota
+//! CPU starvation sets the defaults, a starved worker's turns running long: a
+//! lower stall threshold would read a worker that still serves its calls not
+//! ready, a lower exit threshold would end it. The `cpu_starve` chaos primitive
+//! caps the container's cgroup at 0.5 CPU per 100 ms period, a quota
 //! every runnable thread shares, so with N runtime threads busy one turn's
 //! thread gets about 0.5/N of a CPU. At 10 s a turn reads stalled only when its
 //! own work needs more than 5/N CPU-seconds, 625 ms with 8 busy threads; at the
@@ -33,6 +36,7 @@
 use std::time::Duration;
 
 use b2bua::repl::ThawBounds;
+use b2bua::router::ROUTER_TICK;
 
 use crate::stated;
 
@@ -44,6 +48,14 @@ pub const DEFAULT_LOOP_EXIT: Duration = Duration::from_millis(15_000);
 
 /// The margin the default exit threshold leaves above the stall threshold.
 const DEFAULT_EXIT_ABOVE_STALL: Duration = Duration::from_millis(5_000);
+
+/// The router ticks a stall threshold sits above: an idle router's pulse is up
+/// to one tick old, and the rest is how late a busy node may run the next.
+const IDLE_TICKS: u32 = 4;
+
+/// What a stall threshold leaves above the longest wait of a router turn: the
+/// waits' late wakes, up to a heartbeat of 100 ms each, and the turn's own work.
+const TURN_MARGIN: Duration = Duration::from_millis(500);
 
 /// The stall threshold `lookup` states, else the default. An unparsable or
 /// zero value is an `Err` naming it.
@@ -92,23 +104,41 @@ pub(crate) fn check_loop_exit(loop_exit: Duration, loop_stall: Duration) -> Resu
     ))
 }
 
+/// `Err` when `loop_stall` is not above [`IDLE_TICKS`] router ticks: an idle
+/// worker would read stalled.
+pub(crate) fn check_idle_stall(loop_stall: Duration) -> Result<(), String> {
+    let floor = ROUTER_TICK * IDLE_TICKS;
+    if loop_stall > floor {
+        return Ok(());
+    }
+    Err(format!(
+        "B2BUA_LOOP_STALL_MS={} must exceed {}, {IDLE_TICKS} router ticks of {} ms: an idle \
+         worker would read stalled",
+        loop_stall.as_millis(),
+        floor.as_millis(),
+        ROUTER_TICK.as_millis()
+    ))
+}
+
 /// `Err` when `loop_stall` is not above the longest wait of a router turn on a
-/// replicating worker: twice the catch-up of `thaw`, then `sync_cap`.
-pub(crate) fn check_loop_stall(
+/// replicating worker, twice the catch-up of `thaw` then `sync_cap`, and
+/// [`TURN_MARGIN`].
+pub(crate) fn check_turn_stall(
     loop_stall: Duration,
     thaw: &ThawBounds,
     sync_cap: Duration,
 ) -> Result<(), String> {
-    if loop_stall > thaw.catch_up * 2 + sync_cap {
+    if loop_stall > thaw.catch_up * 2 + sync_cap + TURN_MARGIN {
         return Ok(());
     }
     Err(format!(
         "B2BUA_LOOP_STALL_MS={} must exceed 2 × B2BUA_THAW_CATCHUP_MS={} + \
-         B2BUA_REPL_SYNC_CAP_MS={}: a router turn ending a reclaimed call whose backup does \
+         B2BUA_REPL_SYNC_CAP_MS={} + {} ms: a router turn ending a reclaimed call whose backup does \
          not catch up would read stalled",
         loop_stall.as_millis(),
         thaw.catch_up.as_millis(),
-        sync_cap.as_millis()
+        sync_cap.as_millis(),
+        TURN_MARGIN.as_millis()
     ))
 }
 
@@ -137,13 +167,13 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_threshold_within_two_catch_ups_and_the_sync_cap_refuses_boot() {
+    fn a_stall_threshold_within_two_catch_ups_the_sync_cap_and_the_margin_refuses_boot() {
         let thaw = ThawBounds { catch_up: Duration::from_millis(3_000), ..ThawBounds::default() };
-        let (sync_cap, wait) = (Duration::from_millis(150), Duration::from_millis(6_150));
-        assert_eq!(check_loop_stall(wait + MS, &thaw, sync_cap), Ok(()));
-        let refused = check_loop_stall(wait, &thaw, sync_cap).unwrap_err();
+        let (sync_cap, floor) = (Duration::from_millis(150), Duration::from_millis(6_650));
+        assert_eq!(check_turn_stall(floor + MS, &thaw, sync_cap), Ok(()));
+        let refused = check_turn_stall(floor, &thaw, sync_cap).unwrap_err();
         for stated in
-            ["B2BUA_LOOP_STALL_MS=6150", "B2BUA_THAW_CATCHUP_MS=3000", "B2BUA_REPL_SYNC_CAP_MS=150"]
+            ["B2BUA_LOOP_STALL_MS=6650", "B2BUA_THAW_CATCHUP_MS=3000", "B2BUA_REPL_SYNC_CAP_MS=150"]
         {
             assert!(refused.contains(stated), "{stated} missing from: {refused}");
         }

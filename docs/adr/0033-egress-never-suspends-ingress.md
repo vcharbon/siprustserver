@@ -41,7 +41,8 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    only the time the control thread ran, so a process frozen whole reads live at its thaw); past
    `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, the process exits non-zero. No router turn
    waits on a call's lock or a decision, so neither threshold depends on the call-control timeout;
-   they stand at 10 s and 15 s so a CPU-starved worker, whose turns run long, keeps its calls.
+   a CPU-starved worker's turns run long, so they stand at 10 s, for it to stay ready, and at
+   15 s, for it to keep its calls.
    Detail: [appendix §4](appendix/0033-egress-never-suspends-ingress.md#4-a-recv-shard-states-its-liveness).
 5. **The invariant, stated:** an ingress loop awaits nothing whose completion a third party
    controls. `RoutingStrategy` is synchronous: a strategy that needs a network answer resolves
