@@ -86,7 +86,11 @@ impl TransactionLayer {
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
-        Self::spawn_on(Home { endpoint, advertised: None, peers_over: None }, parser, config)
+        Self::spawn_on(
+            Home { endpoint, advertised: None, peers_over: None, realm: None },
+            parser,
+            config,
+        )
     }
 
     /// [`spawn`](Self::spawn) over the one home `home`, advertised as

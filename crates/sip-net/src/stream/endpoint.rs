@@ -640,6 +640,11 @@ impl UdpEndpoint for StreamEndpoint {
         open.or_else(|| self.shared.places(name).into_iter().next())
     }
 
+    fn is_open_to(&self, name: &PeerName) -> bool {
+        let who = self.shared.peers.of(name);
+        self.shared.securing.is_some() && self.shared.table.open_of(who, |_| true).is_some()
+    }
+
     async fn recv(&self) -> Option<UdpPacket> {
         self.shared.inbound.take().await
     }

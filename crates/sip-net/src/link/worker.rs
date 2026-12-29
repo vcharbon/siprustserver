@@ -2,7 +2,7 @@
 //! endpoint per outside address, which reads and sends as if the peers were connected
 //! to it. The source of what it reads is the proxy, as over UDP.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -44,6 +44,9 @@ pub struct WorkerLinksOpts {
     pub local: SocketAddr,
     /// The outside addresses, each with an endpoint of its own.
     pub outsides: Vec<Outside>,
+    /// The groups of those addresses that are one door: a peer whose call came by one may be
+    /// connected to another. An address of no group is a door of its own.
+    pub doors: Vec<Vec<SocketAddr>>,
     /// What a link says of a peer is believed, so a connection from any other address is
     /// closed unread.
     pub may_be_proxy: MayBeProxy,
@@ -54,6 +57,7 @@ pub struct WorkerLinksOpts {
 struct Shared {
     local: SocketAddr,
     may_be_proxy: MayBeProxy,
+    doors: Vec<Vec<SocketAddr>>,
     end: End,
     serials: AtomicU32,
     keys: PeerKeys,
@@ -79,6 +83,19 @@ impl Drop for Own {
 #[derive(Clone)]
 pub struct WorkerLinks(Arc<Own>);
 
+/// The [`doors`](WorkerLinksOpts::doors) of `outsides`, each an address and its realm.
+pub fn doors<'a>(
+    outsides: impl IntoIterator<Item = (SocketAddr, Option<&'a str>)>,
+) -> Vec<Vec<SocketAddr>> {
+    let mut doors: BTreeMap<&str, Vec<SocketAddr>> = BTreeMap::new();
+    for (address, realm) in outsides {
+        if let Some(realm) = realm {
+            doors.entry(realm).or_default().push(address);
+        }
+    }
+    doors.into_values().collect()
+}
+
 impl WorkerLinks {
     pub async fn listen(
         streams: Arc<dyn ByteStreams>,
@@ -88,6 +105,7 @@ impl WorkerLinks {
         let shared = Arc::new(Shared {
             local: listener.local_addr(),
             may_be_proxy: opts.may_be_proxy,
+            doors: opts.doors,
             end: End::new(&opts.outsides, opts.limits, opts.clock),
             serials: AtomicU32::new(1),
             keys: PeerKeys::default(),
@@ -247,6 +265,8 @@ impl Shared {
     /// Has another proxy than that of `line`, which found nobody there, send `message` where
     /// `handed` says. With none, the request it was made of reached nobody.
     fn hand_on(&self, line: &Line, (outside, handed): (Outside, Handed), message: Bytes) {
+        let or_on = handed.peer.as_ref().map(|_| self.beside(outside.address));
+        let handed = Handed { or_on: or_on.unwrap_or_default(), ..handed };
         let facts = GoesTo { outside, peer: None, of_the_link: None, handed: Some(handed) };
         let another = || Some((self.end.line(|other| other.far.ip() != line.far.ip())?, None));
         if self.end.put(another, &facts, &message).is_ok() {
@@ -273,6 +293,12 @@ impl Shared {
         let stated = GoesTo { outside, peer: None, of_the_link, handed: None };
         let answer = move || word::answers(&stated, &said);
         line.outbox.say(About::Holding(outside), Box::new(answer));
+    }
+
+    /// The other addresses of the door `address` is of.
+    fn beside(&self, address: SocketAddr) -> Vec<SocketAddr> {
+        let door = self.doors.iter().find(|door| door.contains(&address));
+        door.into_iter().flatten().copied().filter(|other| *other != address).collect()
     }
 
     /// The line of `connection` where it is still open and its proxy holds `outside`, else
@@ -329,6 +355,8 @@ impl Way for Own {
             }
             Whose::To(None | Some(Recipient::Handed(_))) | Whose::Of(..) => (None, None),
         };
+        let or_on = || self.shared.beside(outside.address);
+        let peer = peer.map(|peer| PeerAt { or_on: or_on(), ..peer });
         if peer.is_some() != (outside.transport == Transport::Tls) {
             bump(&self.shared.end.tally.unsent);
             let message = "peers are named over TLS, and there alone".to_string();

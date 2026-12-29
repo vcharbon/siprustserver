@@ -135,6 +135,7 @@ async fn a_worker_that_cannot_serve_its_outside_homes_does_not_boot() {
 fn an_outside_home_states_the_address_of_the_proxy() {
     let mut env = behind("192.0.2.10:5070");
     let mut v6 = OutsideHome::new("v6", "[2001:db8::1]:5061".parse().unwrap(), Transport::Tls);
+    v6.realm = Some("carriers".into());
     env.outside_homes.push(v6.clone());
     (v6.name, v6.contact_host) = ("named".into(), Some("sip1.example".into()));
     v6.address.set_port(5062);
@@ -146,4 +147,5 @@ fn an_outside_home_states_the_address_of_the_proxy() {
     assert_eq!(contact("named"), ("sip1.example", 5062));
     assert_eq!(config.home_address(Some("trunks")), ("192.0.2.10", 5070));
     assert_eq!(config.home_carrier(Some("trunks")), Transport::Tcp);
+    assert!(config.is_of_the_realm(Some("v6"), 3) && !config.is_of_the_realm(Some("trunks"), 3));
 }

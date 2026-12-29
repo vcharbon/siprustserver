@@ -128,6 +128,7 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
         transport: Transport::Udp,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     let homes = std::iter::once(Ok(first))
         .chain(env.further_homes.iter().map(further_home))
@@ -165,6 +166,7 @@ fn further_home(home: &FurtherHome) -> Result<Home, String> {
         transport: home.transport,
         contact_host,
         contact_port: None,
+        realm: None,
     })
 }
 

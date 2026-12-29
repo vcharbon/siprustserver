@@ -151,6 +151,8 @@ pub(crate) struct ProxyCoreParts {
     pub run: u64,
     /// See [`ProxyCoreBuilder::also_at`].
     pub also_at: Vec<ProxyAddr>,
+    /// See [`ProxyCoreBuilder::beside`].
+    pub beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
 }
 
 pub struct ProxyCore {
@@ -185,6 +187,8 @@ pub struct ProxyCore {
     /// Drawn as the core is built, where its outside face carries connections: a Via that
     /// names one of another run names none of this one.
     run: u64,
+    /// The listeners of the other cores of this proxy, by the address peers reach each at.
+    beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
     /// Where each message no connection of the outside face carried is told.
     missed: OnceLock<mpsc::UnboundedSender<Missed>>,
 }
@@ -238,6 +242,7 @@ impl ProxyCore {
             first_view: parts.first_view,
             supervision: parts.supervision,
             run: parts.run,
+            beside: parts.beside,
             missed: OnceLock::new(),
         }
     }
@@ -280,9 +285,8 @@ impl ProxyCore {
         }
     }
 
-    /// Does `host:port` name THIS proxy — either face's advertise? The
-    /// self-identity check for Route popping (§16.4), the response top-Via
-    /// ownership check (§16.7.3), and Record-Route cookie recovery: in
+    /// Does `host:port` name THIS core — either face's advertise? The
+    /// self-identity check of a request it sent and is given back: in
     /// dual-face mode the proxy's Via/Record-Route entries legitimately carry
     /// EITHER face's advertise. Hosts compare as what they name
     /// ([`same_host`](sip_message::ip_literal::same_host)): another spelling
@@ -347,7 +351,16 @@ impl ProxyCore {
             Whose::For(Recipient::Peer(peer)) => endpoint.address_of(&peer.name),
             _ => None,
         };
-        let Some(dst) = target.to_socket_addr().or_else(where_it_is) else {
+        let beside = match whose {
+            Whose::For(Recipient::Peer(peer)) if face == Face::External => {
+                self.open_beside(&peer.name, &peer.or_on)
+            }
+            _ => None,
+        };
+        let there = beside.map(|(_, there)| there);
+        let to = there.or_else(|| target.to_socket_addr()).or_else(where_it_is);
+        let endpoint = beside.map_or(endpoint, |(listener, _)| listener);
+        let Some(dst) = to else {
             let named = self.named_of(face);
             return match whose {
                 Whose::For(Recipient::Peer(peer)) => Some(named.refuse(bytes, &peer.name)),
@@ -358,7 +371,8 @@ impl ProxyCore {
         self.metrics.record_send_failure();
         self.metrics.record_peer_failure(&dst, self.classify_peer(target), peer_failure_kind(&e));
         if let (Whose::Back(_, peer), sip_net::SendErrorKind::NotConnected) = (whose, e.kind) {
-            let elsewhere = Some(sip_net::Handed { to: Some(dst), peer: peer.clone() });
+            let elsewhere =
+                Some(sip_net::Handed { to: Some(dst), peer: peer.clone(), or_on: Vec::new() });
             self.miss(Missed { message: Bytes::copy_from_slice(bytes), elsewhere });
         }
         Some(e.kind)

@@ -116,7 +116,11 @@ mod tests {
         let elsewhere = ("192.0.2.8".to_string(), 5061);
         let named = ("callee.example.com".to_string(), 5061);
         let toward = |stated, named: Option<&str>| {
-            let peer = |name| PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(src) };
+            let peer = |name| PeerAt {
+                name: PeerName::new(name).unwrap(),
+                last_at: Some(src),
+                or_on: Vec::new(),
+            };
             let peer = named.map(peer);
             hop_of(stated, peer.as_ref())
                 .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))

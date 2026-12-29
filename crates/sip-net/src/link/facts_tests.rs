@@ -75,7 +75,11 @@ fn what_one_end_states_the_other_reads() {
         handed: None,
     });
     for last_at in [None, Some(at("203.0.113.9:5061"))] {
-        let peer = PeerAt { name: PeerName::new("one.example").expect("a name"), last_at };
+        let peer = PeerAt {
+            name: PeerName::new("one.example").expect("a name"),
+            last_at,
+            or_on: Vec::new(),
+        };
         there_and_back(GoesTo {
             outside: outside(Transport::Tls),
             peer: Some(peer),
@@ -107,7 +111,7 @@ fn a_message_handed_to_another_proxy_says_where_it_goes_and_over_tls_to_whom() {
     let (to, name) = (Some(at("203.0.113.9:5061")), PeerName::new("one.example").ok());
     let whole = [(Transport::Tcp, to, None), (Transport::Tls, to, name.clone())];
     for (transport, to, peer) in whole.into_iter().chain([(Transport::Tls, None, name.clone())]) {
-        let (outside, handed) = (outside(transport), Some(Handed { to, peer }));
+        let (outside, handed) = (outside(transport), Some(Handed { to, peer, or_on: Vec::new() }));
         there_and_back(CameOn {
             outside,
             peer: None,
@@ -120,7 +124,7 @@ fn a_message_handed_to_another_proxy_says_where_it_goes_and_over_tls_to_whom() {
     for (transport, to, peer) in
         [(Transport::Tcp, None, None), (Transport::Tcp, to, name), (Transport::Tls, to, None)]
     {
-        let handed = Some(Handed { to, peer });
+        let handed = Some(Handed { to, peer, or_on: Vec::new() });
         let goes = GoesTo { outside: outside(transport), peer: None, of_the_link: None, handed };
         assert_eq!(goes.stamp(MESSAGE.as_bytes()), Err(NotCarried::Unread), "{goes:?}");
     }
@@ -185,4 +189,18 @@ fn a_value_that_says_less_or_twice_is_refused_and_one_of_another_name_is_not_rea
     ] {
         assert_eq!(take(&value), Err(NotCarried::Unread), "{value}");
     }
+}
+
+/// The other addresses of a peer's door go with its name, and never without one.
+#[test]
+fn the_other_addresses_of_a_door_go_with_the_name_of_a_peer() {
+    let name = PeerName::new("one.example").expect("a name");
+    let or_on = vec![at("198.51.100.2:5061"), at("[2001:db8::2]:5061")];
+    let peer = PeerAt { name: name.clone(), last_at: None, or_on: or_on.clone() };
+    let outside = outside(Transport::Tls);
+    there_and_back(GoesTo { outside, peer: Some(peer), of_the_link: None, handed: None });
+    let handed = |peer| Some(Handed { to: None, peer, or_on: or_on.clone() });
+    let goes = |handed| GoesTo { outside, peer: None, of_the_link: None, handed };
+    there_and_back(goes(handed(Some(name))));
+    assert_eq!(goes(handed(None)).stamp(MESSAGE.as_bytes()), Err(NotCarried::Unread));
 }

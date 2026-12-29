@@ -228,7 +228,8 @@ async fn a_worker_is_told_that_a_name_led_to_nobody() {
         assert_eq!(proxy.sends(info, (WORKER, Face::Internal), on).await.len(), 0);
         let told = tokio::time::timeout(Duration::from_secs(3), unreached.recv()).await;
         let missed = told.expect("told in time").expect("told");
-        let to_a_peer = Handed { to: None, peer: PeerName::new("carrier.example.com").ok() };
+        let to_a_peer =
+            Handed { to: None, peer: PeerName::new("carrier.example.com").ok(), or_on: Vec::new() };
         let elsewhere = missed.elsewhere.clone();
         assert_eq!(elsewhere, peer.is_some().then_some(to_a_peer), "a name is one everywhere");
         proxy.core.treat_missed(Missed { elsewhere: None, ..missed }).await;
@@ -300,7 +301,11 @@ async fn what_the_link_gives_back_is_refused_to_its_sender() {
         };
         let given_back = |raw: &Bytes| UdpPacket {
             meant_for: peer.map(|name| {
-                Box::new(PeerAt { name: PeerName::new(name).expect("a name"), last_at: None })
+                Box::new(PeerAt {
+                    name: PeerName::new(name).expect("a name"),
+                    last_at: None,
+                    or_on: Vec::new(),
+                })
             }),
             unreached: true,
             ..UdpPacket::unparsed(raw.clone(), *worker, 0)
@@ -362,7 +367,7 @@ async fn a_message_for_a_worker_names_the_other_owner_of_its_call() {
 
 fn handed_to_the_carrier() -> Handed {
     let peer = PeerName::new("carrier.example.com").ok();
-    Handed { to: Some(at("203.0.113.20:5061")), peer }
+    Handed { to: Some(at("203.0.113.20:5061")), peer, or_on: Vec::new() }
 }
 
 /// The request and the answer of a worker, as this proxy was to write them.

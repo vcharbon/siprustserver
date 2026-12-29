@@ -102,6 +102,8 @@ pub struct Handed {
     pub to: Option<SocketAddr>,
     /// The authenticated peer it is for: over TLS always, over TCP never.
     pub peer: Option<PeerName>,
+    /// As [`PeerAt::or_on`], stated by the worker that passes it on.
+    pub or_on: Vec<SocketAddr>,
 }
 
 /// An authenticated peer, and which of the boxes that may prove its name is meant.
@@ -112,11 +114,14 @@ pub struct PeerAt {
     /// finds nobody at the address it goes to, this one is preferred to the others of
     /// that name.
     pub last_at: Option<SocketAddr>,
+    /// The other outside addresses of a front proxy it may be connected to, the door of
+    /// its call being theirs too: one it is open at is taken before one is opened to it.
+    pub or_on: Vec<SocketAddr>,
 }
 
 impl From<PeerName> for PeerAt {
     fn from(name: PeerName) -> Self {
-        Self { name, last_at: None }
+        Self { name, last_at: None, or_on: Vec::new() }
     }
 }
 

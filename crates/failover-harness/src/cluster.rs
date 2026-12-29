@@ -95,6 +95,8 @@ pub struct ClusterRecipe {
     pub inbound_paces: HashMap<String, InboundPace>,
     /// The workers' replication tunables (a backup ceiling, the reboot budget).
     pub replica: b2bua::ReplicaConfig,
+    /// Whether the outside addresses of its proxies are of one realm.
+    pub is_one_realm: bool,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
     pub http: Vec<(SocketAddr, Arc<dyn HttpService>)>,
 }
@@ -120,6 +122,7 @@ impl ClusterRecipe {
             rewrite_notes: None,
             inbound_paces: HashMap::new(),
             replica: b2bua::ReplicaConfig::default(),
+            is_one_realm: false,
             http: Vec::new(),
         }
     }
@@ -260,6 +263,7 @@ impl Cluster {
             }
             _ => FailoverHarness::new(name, &ordinals),
         };
+        let harness = if recipe.is_one_realm { harness.of_one_realm() } else { harness };
         let mut fh = harness
             .with_worker_services(recipe.services)
             .with_worker_compose(recipe.compose.clone())

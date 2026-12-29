@@ -15,6 +15,7 @@ fn home(name: &str, ip: &str, port: u16) -> Home {
         transport,
         contact_host: None,
         contact_port: None,
+        realm: None,
     }
 }
 
@@ -283,4 +284,28 @@ fn the_host_of_a_contact_is_a_name_or_an_address_one_node_is_reached_at() {
     for refused in ["", "a b", "sbc1.example.com:5061", "2001:db8::5", "0.0.0.0", "a;x=y", "a>"] {
         assert!(read(refused).is_err(), "{refused:?}");
     }
+}
+
+/// The homes of a realm take a leg's messages one for another, so all carry one transport.
+#[test]
+fn a_realm_is_of_homes_over_one_transport() {
+    let mut config = behind_the_proxy(&[("sip1.example.com", 5061), ("sip2.example.com", 5061)]);
+    config.homes[1].realm = Some("outside".into());
+    assert!(!config.is_of_the_realm(Some("outside-0"), 2), "the second is of none");
+    config.homes[2].realm = Some("outside".into());
+    assert_eq!(config.validate(), Ok(()));
+    for (of, home, expected) in [
+        (Some("outside-0"), 1, true),
+        (Some("outside-0"), 2, true),
+        (Some("outside-0"), 0, false),
+        (None, 0, true),
+        (None, 1, false),
+        (Some("unknown"), 1, false),
+    ] {
+        assert_eq!(config.is_of_the_realm(of, home), expected, "{of:?} at {home}");
+    }
+    config.homes[2].transport = Transport::Tcp;
+    let refused = config.validate_homes().expect_err("two transports");
+    let said = "homes \"outside-0\" and \"outside-1\" are of one realm over TLS and TCP";
+    assert!(refused.contains(said), "{refused}");
 }

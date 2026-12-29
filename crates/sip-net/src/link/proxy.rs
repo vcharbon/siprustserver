@@ -228,7 +228,11 @@ impl Shared {
         let another = |given: &Given| self.line_to(given.other?);
         let moved = self.end.take_back(line, another, |inlet, came: CameOn, message| {
             let sender = came.peer.map(|peer| {
-                Box::new(PeerAt { name: peer.name.clone(), last_at: Some(peer.ends.peer) })
+                Box::new(PeerAt {
+                    name: peer.name.clone(),
+                    last_at: Some(peer.ends.peer),
+                    or_on: Vec::new(),
+                })
             });
             let packet = UdpPacket::unparsed(message, line.far, self.end.now_ms());
             let handed = came.handed.map(Box::new);

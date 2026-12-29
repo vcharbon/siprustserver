@@ -207,7 +207,7 @@ async fn a_listener_tells_of_a_connection_open_already() {
 
 /// A message to an address for another proxy to write.
 fn elsewhere() -> Handed {
-    Handed { to: Some(at(PEER)), peer: None }
+    Handed { to: Some(at(PEER)), peer: None, or_on: Vec::new() }
 }
 
 /// A request and an answer that one proxy could not send reach the other as they are,

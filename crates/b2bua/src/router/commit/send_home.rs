@@ -59,7 +59,7 @@ pub(super) fn hop_of(
     let first = || sip_net::ip_socket_addr(&leg.source.address, leg.source.port);
     let address = address.or(last_at).or_else(first).or_else(|| connected(&name));
     let address = address.ok_or(CannotLeave::NotConnected)?;
-    Ok(NextHop { address, peer: Some(PeerAt { name, last_at }) })
+    Ok(NextHop { address, peer: Some(PeerAt { name, last_at, or_on: Vec::new() }) })
 }
 
 #[cfg(test)]

@@ -20,4 +20,4 @@ pub use end::LinkCounters;
 pub use facts::{CameOn, GoesTo, OfTheLink, Outside};
 pub use limits::LinkLimits;
 pub use proxy::{ProxyLinks, ProxyLinksOpts};
-pub use worker::{MayBeProxy, WorkerLinks, WorkerLinksOpts};
+pub use worker::{doors, MayBeProxy, WorkerLinks, WorkerLinksOpts};

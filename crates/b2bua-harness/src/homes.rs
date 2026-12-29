@@ -127,6 +127,7 @@ pub(crate) fn configure(config: &mut B2buaConfig, homes: &BoundHomes) {
                 transport: *transport,
                 contact_host: contact.as_ref().map(|(host, _)| host.clone()),
                 contact_port: contact.as_ref().map(|(_, port)| *port),
+                realm: None,
             }
         })
         .collect();

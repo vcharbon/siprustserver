@@ -47,7 +47,11 @@ fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> 
     let home = config.home_index(leg.home.as_deref()).map(HomeId::new)?;
     let peer = match leg.peer.as_deref() {
         None => None,
-        Some(peer) => Some(PeerAt { name: PeerName::new(&peer.name).ok()?, last_at: peer.last_at }),
+        Some(peer) => Some(PeerAt {
+            name: PeerName::new(&peer.name).ok()?,
+            last_at: peer.last_at,
+            or_on: Vec::new(),
+        }),
     };
     Some(HomedSeed { txn, home, peer, bye: SeededBye::default() })
 }

@@ -100,6 +100,8 @@ pub struct Home {
     /// holds their connections and names them: peers over TLS are authenticated there as
     /// they are here. `None`: the endpoint's own.
     pub peers_over: Option<Transport>,
+    /// The realm of the homes a peer may use one for another; `None`: it is alone.
+    pub realm: Option<String>,
 }
 
 /// One home as the owner holds it.
@@ -108,6 +110,7 @@ pub(super) struct Served {
     endpoint: Arc<dyn UdpEndpoint>,
     advertised: Option<String>,
     peers_over: Transport,
+    realm: Option<String>,
     /// Whether its messages come on connections.
     over_streams: bool,
     /// Whether leaving them unread slows the peers that send them, and nobody else:
@@ -117,12 +120,12 @@ pub(super) struct Served {
 }
 
 impl Served {
-    fn new(home: HomeId, Home { endpoint, advertised, peers_over }: Home) -> Self {
+    fn new(home: HomeId, Home { endpoint, advertised, peers_over, realm }: Home) -> Self {
         let over_streams = endpoint.transport().is_reliable();
         let paused_when_full = endpoint.stream_counters().is_some();
         let peers_over = peers_over.unwrap_or_else(|| endpoint.transport());
         let endpoint = Arc::from(endpoint);
-        Self { home, endpoint, advertised, peers_over, over_streams, paused_when_full }
+        Self { home, endpoint, advertised, peers_over, realm, over_streams, paused_when_full }
     }
 
     /// The next message of this home, one of a connection of its own only while
@@ -204,6 +207,12 @@ impl Homes {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Served> {
         self.served.iter()
+    }
+
+    /// Whether `one` and `other` are one home, or two of one realm.
+    pub(super) fn are_of_one_realm(&self, one: HomeId, other: HomeId) -> bool {
+        let realm = |home| self.get(home).and_then(|served| served.realm.as_ref());
+        one == other || realm(one).is_some_and(|realm_of_one| Some(realm_of_one) == realm(other))
     }
 
     /// How many homes the layer serves.

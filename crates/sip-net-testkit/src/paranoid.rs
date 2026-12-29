@@ -187,6 +187,9 @@ impl UdpEndpoint for ParanoidEndpoint {
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.inner.address_of(name)
     }
+    fn is_open_to(&self, name: &sip_net::stream::PeerName) -> bool {
+        self.inner.is_open_to(name)
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         self.inner.recv().await
     }

@@ -6,8 +6,8 @@
 //! nor a new INVITE on the call's identity that no leg on its arrival home
 //! holds. Where peers are authenticated the same goes for what comes from
 //! another peer than the leg's, the report of its CANCEL included, and a leg
-//! that names no peer is nobody's. A leg lives on its home and with its peer
-//! whatever its state.
+//! that names no peer is nobody's. A leg lives on its home, and on those of its realm, and
+//! with its peer whatever its state.
 //! Each is judged at ingress, against the call here or the INVITE that waits to
 //! open it, before the router stamps its call, counts it toward a cap or
 //! attributes its transaction: a request answered 481 from the home it reached
@@ -36,9 +36,9 @@ fn legs(call: &Call) -> impl Iterator<Item = &Leg> {
     std::iter::once(&call.a_leg).chain(&call.b_legs)
 }
 
-/// Whether `leg` lives on the home at place `home` under `config`.
+/// Whether `leg` lives on the home at place `home` under `config`, or on one of its realm.
 fn lives_on(config: &B2buaConfig, leg: &Leg, home: u8) -> bool {
-    config.home_index(leg.home.as_deref()) == Some(home)
+    config.is_of_the_realm(leg.home.as_deref(), home)
 }
 
 /// Where a message comes from: the place of the home it arrived on, and the name

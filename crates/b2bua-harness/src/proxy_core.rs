@@ -88,6 +88,8 @@ pub struct ExternalProxyFace {
     pub addr: SocketAddr,
     /// Where else peers reach this proxy, each address another core's.
     pub also_at: Vec<SocketAddr>,
+    /// The listeners there that hold connections.
+    pub beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
     /// What carries the calls of a worker to it, where that is not the socket all share.
     pub is_linked: Option<IsLinked>,
 }
@@ -163,7 +165,7 @@ pub fn spawn_proxy_over(
             advertised: ProxyAddr::from(ext.addr),
         };
         let also_at = ext.also_at.into_iter().map(ProxyAddr::from).collect();
-        builder = builder.external_face(face).also_at(also_at);
+        builder = builder.external_face(face).also_at(also_at).beside(ext.beside);
         if let Some(is_linked) = ext.is_linked {
             builder = builder.linked_by(is_linked);
         }

@@ -48,6 +48,8 @@ pub(super) struct Doors {
     pub outsides: Vec<Outside>,
     /// Those their links leave from.
     insides: Vec<IpAddr>,
+    /// The realm every one of `outsides` is of, if any.
+    realm: Option<String>,
 }
 
 /// What the proxy holds connections with, ended with it.
@@ -90,10 +92,12 @@ impl Linked {
             transport,
             contact_host: None,
             contact_port: None,
+            realm: None,
         };
         let linked = self.doors.outsides.iter().map(|outside| b2bua::config::Home {
             contact_host: Some(outside.address.ip().to_string().parse().expect("a host")),
             contact_port: Some(outside.address.port()),
+            realm: self.doors.realm.clone(),
             ..home(name_of(outside), outside.transport)
         });
         std::iter::once(home("udp".into(), Transport::Udp)).chain(linked).collect()
@@ -128,6 +132,12 @@ impl FailoverHarness {
         fh.sip_net.streams().unacknowledged_within(sockets.unacknowledged);
         fh.sip_net.streams().idle_dead_within(sockets.idle_dead_within());
         fh
+    }
+
+    /// The outside addresses are one door to a peer.
+    pub fn of_one_realm(mut self) -> Self {
+        self.doors.realm = Some("outside".into());
+        self
     }
 
     /// Every connection leaves from a port used once and none opens to `party`, as to one
@@ -211,17 +221,22 @@ impl FailoverHarness {
         let links = Arc::new(ProxyLinks::open(self.link_streams(), opts));
         let roles = || std::collections::HashSet::from([UaRole::Proxy]);
         let (mut metrics, mut tasks) = (Vec::new(), Vec::new());
-        let faces = held.into_iter().zip(links.endpoints());
-        for (seed, (outside, link)) in (first_seed..).zip(faces) {
-            let name = name_of(&outside);
-            let lane = format!("proxy-{name}");
-            let listen = outside.address.to_string();
-            let label = beside.map(Instance::label);
+        let label = beside.map(Instance::label);
+        let mut listeners: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)> = Vec::new();
+        for outside in &held {
+            let (lane, listen) =
+                (format!("proxy-{}", name_of(outside)), outside.address.to_string());
             let (endpoint, addr) = match label {
                 Some(label) => self.harness.bind_sut_on_lane(&lane, &listen, label, roles()).await,
                 None => self.harness.bind_sut_with_roles(&lane, &listen, roles()).await,
             };
-            assert!(links.tell_of(outside, &*endpoint), "{lane} tells of what opens there");
+            assert!(links.tell_of(*outside, &*endpoint), "{lane} tells of what opens there");
+            listeners.push((addr, endpoint.into()));
+        }
+        let faces = held.into_iter().zip(listeners.clone()).zip(links.endpoints());
+        for (seed, ((outside, (addr, endpoint)), link)) in (first_seed..).zip(faces) {
+            let name = name_of(&outside);
+            let lane = format!("proxy-{name}");
             let link = self.harness.adopt_sut(&format!("{lane}-link"), link, &name, roles());
             let own_lane =
                 label.map_or_else(|| addr.to_string(), |label| format!("{addr}#{label}"));
@@ -239,11 +254,14 @@ impl FailoverHarness {
                 worker.to_socket_addr().is_some_and(|at| of_links.serves(at))
             });
             let is_linked = Some(is_linked);
+            let elsewhere = listeners.iter().filter(|(other, _)| *other != addr);
+            let beside = elsewhere.cloned().collect();
+            let endpoint: Box<dyn UdpEndpoint> = Box::new(endpoint);
             let parts = proxy.node.enter(|| {
                 b2bua_harness::spawn_proxy_over(
                     proxy.registry.clone(),
                     (link, proxy.addr),
-                    Some(ExternalProxyFace { endpoint, addr, also_at, is_linked }),
+                    Some(ExternalProxyFace { endpoint, addr, also_at, is_linked, beside }),
                     self.clock.clone(),
                     seed,
                     self.proxy_limits.clone(),
@@ -295,12 +313,15 @@ impl ReplicatedB2buaSut {
             return Vec::new();
         }
         let proxies = self.linked.doors.insides.clone();
+        let realm = self.linked.doors.realm.as_deref();
+        let by_realm = outsides.iter().map(|outside| (outside.address, realm));
         let opts = WorkerLinksOpts {
             local: self.sip_addr,
             outsides: outsides.clone(),
             may_be_proxy: Arc::new(move |ip| proxies.contains(&ip)),
             limits: LinkLimits::DEFAULT,
             clock: self.clock.clone(),
+            doors: sip_net::link::doors(by_realm),
         };
         let links = WorkerLinks::listen(self.linked.streams.clone(), opts)
             .await

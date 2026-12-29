@@ -157,6 +157,7 @@ async fn over_sockets_nothing_goes_twice() {
             may_be_proxy: Arc::new(|_| true),
             limits,
             clock: Clock::system(),
+            doors: Vec::new(),
         };
         let links = WorkerLinks::listen(streams.clone(), opts).await.expect("listens");
         let endpoint = links.endpoints().remove(0);

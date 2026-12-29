@@ -104,6 +104,7 @@ impl Scene {
             may_be_proxy: Arc::new(|ip| ip == at(PROXY).ip()),
             limits: LinkLimits::DEFAULT,
             clock: Clock::test_at(0),
+            doors: Vec::new(),
         };
         let streams: Arc<dyn ByteStreams> = Arc::new(net.streams().clone());
         let ends = WorkerLinks::listen(streams.clone(), opts).await.expect("listens").endpoints();
@@ -123,6 +124,7 @@ impl Scene {
                 transport: outside.transport,
                 contact_host: Some("198.51.100.1".parse().expect("a host")),
                 contact_port: Some(outside.address.port()),
+                realm: None,
             };
             sut = sut.with_linked_home(home, end);
         }

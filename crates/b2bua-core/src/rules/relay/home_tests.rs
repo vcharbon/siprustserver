@@ -23,6 +23,7 @@ fn two_homes() -> B2buaConfig {
                 port: 5060,
                 contact_host: None,
                 contact_port: None,
+                realm: None,
             },
             Home {
                 transport: Transport::Udp,
@@ -31,6 +32,7 @@ fn two_homes() -> B2buaConfig {
                 port: 5080,
                 contact_host: None,
                 contact_port: None,
+                realm: None,
             },
         ],
         ..B2buaConfig::default()
@@ -59,6 +61,7 @@ fn homes_by_transport() -> B2buaConfig {
         transport,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),

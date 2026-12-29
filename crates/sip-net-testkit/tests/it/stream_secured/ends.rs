@@ -17,7 +17,7 @@ async fn a_message_for_a_peer_goes_to_the_box_it_was_last_heard_from() {
     elapse(50).await;
     let heard_at = |last: u8| {
         let last_at = Some(at(last));
-        Recipient::Peer(PeerAt { name: name("alice"), last_at })
+        Recipient::Peer(PeerAt { name: name("alice"), last_at, or_on: Vec::new() })
     };
     let send = |n: usize, whom: Recipient, to: u8| {
         let (listener, text) = (&guarded.listener, message(n));
@@ -49,7 +49,11 @@ async fn two_boxes_at_one_address_are_told_apart_by_where_each_was_heard() {
         elapse(50).await;
     }
     for port in [40_001, 40_002] {
-        let whom = Recipient::Peer(PeerAt { name: name("alice"), last_at: Some(near(port)) });
+        let whom = Recipient::Peer(PeerAt {
+            name: name("alice"),
+            last_at: Some(near(port)),
+            or_on: Vec::new(),
+        });
         assert_eq!(guarded.listener.reached_on(&whom, near(5_061)), near(port));
     }
 }

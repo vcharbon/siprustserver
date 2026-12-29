@@ -8,6 +8,7 @@
 use std::net::SocketAddr;
 
 use sip_message::{SipMessage, SipResponse};
+use sip_net::Recipient;
 
 use super::step::StepError;
 use super::Agent;
@@ -30,10 +31,13 @@ impl Agent {
                 self.txn.note_sent(&msg, wire, dst, self.ep.queue_depth());
             }
         }
-        self.ep
-            .send_to(wire, dst)
-            .await
-            .map_err(|e| StepError::Transport { who: self.name.clone(), detail: e.to_string() })
+        let sent = match self.txn.answered_on(wire) {
+            Some(connection) => {
+                self.ep.send_on(wire, dst, &Recipient::Connection(connection)).await
+            }
+            None => self.ep.send_to(wire, dst).await,
+        };
+        sent.map_err(|e| StepError::Transport { who: self.name.clone(), detail: e.to_string() })
     }
 
     /// Re-send the ACK the final `resp` draws, and say whether `resp` is

@@ -286,6 +286,7 @@ impl OutsideFaces {
                 .external_face(face_parts)
                 .linked_by(is_linked.clone())
                 .also_at(self.elsewhere(cfg, face))
+                .beside(self.listeners_beside(face, &listeners))
                 .build(link)
         });
         let cores = cores.collect();
@@ -326,6 +327,18 @@ impl OutsideFaces {
         let bind = || net.bind_stream(opts.clone());
         let bound = bind_with_retry(&name, face.address, interval, deadline, is_in_use, bind);
         Ok(bound.await?.into())
+    }
+
+    /// The `listeners`, in the order of the faces, but `face`'s own, by the address each is
+    /// stated to the workers by.
+    fn listeners_beside(
+        &self,
+        face: &OutsideFace,
+        listeners: &[Listener],
+    ) -> Vec<(SocketAddr, Arc<dyn UdpEndpoint>)> {
+        let others = self.faces.iter().zip(listeners);
+        let others = others.filter(|(other, _)| other.address != face.address);
+        others.map(|(other, (_, listener))| (other.outside().address, listener.clone())).collect()
     }
 
     /// The addresses peers may know this proxy by, stated or bound, but `face`'s own.

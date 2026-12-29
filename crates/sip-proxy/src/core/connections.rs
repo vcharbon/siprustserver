@@ -107,6 +107,23 @@ impl ProxyCore {
         }
     }
 
+    /// The listener of another core of this proxy, at one of the addresses `or_on`, that has
+    /// a connection open to `name`, and where that peer is. `None` where the listener of the
+    /// outside face has one itself, or none of them has. The addresses of one realm prove
+    /// names alike: a name proven at one is believed at the others.
+    pub(in crate::core) fn open_beside(
+        &self,
+        name: &PeerName,
+        or_on: &[SocketAddr],
+    ) -> Option<(&Arc<dyn UdpEndpoint>, SocketAddr)> {
+        if or_on.is_empty() || self.endpoint_of(Face::External).is_open_to(name) {
+            return None;
+        }
+        let may_be_there = self.beside.iter().filter(|(at, _)| or_on.contains(at));
+        let mut open = may_be_there.filter(|(_, listener)| listener.is_open_to(name));
+        open.find_map(|(_, listener)| Some((listener, listener.address_of(name)?)))
+    }
+
     /// Where the worker is that holds the call of `msg` beside the one at `target`, by
     /// `stated`, the cookie of a Route or a Via of this proxy, once it verifies.
     fn other_owner(
@@ -202,7 +219,7 @@ impl ProxyCore {
 
     /// The peer `peer` names, for what this proxy answers a worker in its place: it was
     /// heard nowhere else than the worker says.
-    fn standing_for(&self, PeerAt { name, last_at }: &PeerAt) -> Arc<PeerIdentity> {
+    fn standing_for(&self, PeerAt { name, last_at, .. }: &PeerAt) -> Arc<PeerIdentity> {
         let outside = self.endpoint_of(Face::External).local_addr();
         Arc::new(PeerIdentity::told(
             name.clone(),

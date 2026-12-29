@@ -226,7 +226,7 @@ pub(in crate::core) fn on_connection(number: u64, peer: Option<&str>) -> OnConne
 /// What a worker says on its link, for the peer `name`.
 pub(in crate::core) fn of_worker(name: Option<&str>) -> OnConnection {
     let name = name.map(|name| PeerName::new(name).expect("a name"));
-    let meant_for = name.map(|name| Box::new(PeerAt { name, last_at: None }));
+    let meant_for = name.map(|name| Box::new(PeerAt { name, last_at: None, or_on: Vec::new() }));
     OnConnection { connection: Some(ConnectionId::new(900)), peer: None, meant_for }
 }
 

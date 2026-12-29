@@ -47,13 +47,18 @@ impl ProxyCore {
         if let Some(face) = held {
             let by_name = told.clone();
             face.named.tell_unsent(move |message, peer| {
-                let elsewhere = peer.map(|peer| Handed { to: None, peer: Some(peer.clone()) });
+                let elsewhere = peer.map(|peer| Handed {
+                    to: None,
+                    peer: Some(peer.clone()),
+                    or_on: Vec::new(),
+                });
                 let _ =
                     by_name.send(Missed { message: Bytes::copy_from_slice(message), elsewhere });
             });
             face.endpoint.install_unreached_tap(Arc::new(move |unsent| {
                 let Unsent { message, to, peer, may_leave_elsewhere } = unsent;
-                let elsewhere = may_leave_elsewhere.then_some(Handed { to: Some(to), peer });
+                let elsewhere =
+                    may_leave_elsewhere.then_some(Handed { to: Some(to), peer, or_on: Vec::new() });
                 let _ = told.send(Missed { message, elsewhere });
             }));
         }
@@ -115,8 +120,11 @@ impl ProxyCore {
     /// Via names the outside address the two share, so the answer comes to whoever has it.
     pub(in crate::core) async fn write_handed(&self, message: Bytes, handed: Handed) {
         let endpoint = self.endpoint_of(Face::External);
-        let to = handed.to.or_else(|| endpoint.address_of(handed.peer.as_ref()?));
-        let Some(to) = to else {
+        let name = handed.peer.as_ref();
+        let beside = name.and_then(|name| self.open_beside(name, &handed.or_on));
+        let endpoint = beside.map_or(endpoint, |(listener, _)| listener);
+        let there = beside.map(|(_, there)| there).or(handed.to);
+        let Some(to) = there.or_else(|| endpoint.address_of(name?)) else {
             return self.miss(Missed { message, elsewhere: None });
         };
         let whose = Whose::For(Recipient::Handed(handed));

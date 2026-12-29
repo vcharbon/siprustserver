@@ -118,6 +118,13 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
+    /// Whether a connection of the authenticated peer `name` is open here. An endpoint that
+    /// wraps another forwards it.
+    fn is_open_to(&self, name: &PeerName) -> bool {
+        let _ = name;
+        false
+    }
+
     /// Asks whoever sends here on a link ([`crate::link`]) to send no more, and resolves
     /// once all they sent is queued and all this side sent is written. It goes on sending.
     /// Every endpoint of the link does it for all of them, and a second call asks nothing
@@ -290,6 +297,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         (**self).address_of(name)
+    }
+    fn is_open_to(&self, name: &PeerName) -> bool {
+        (**self).is_open_to(name)
     }
     async fn leave(&self) -> bool {
         (**self).leave().await

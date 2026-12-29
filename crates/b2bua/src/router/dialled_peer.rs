@@ -41,7 +41,7 @@ pub(super) fn name(ctx: &RouterCtx, result: &mut HandlerResult) {
 /// The authenticated peer that sent `event`, and where it wrote from, if any did.
 pub(super) fn sender_of(event: &CallEvent) -> Option<PeerAt> {
     let CallEvent::Sip { peer: Some(name), wrote_from, .. } = event else { return None };
-    Some(PeerAt { name: PeerName::new(name).ok()?, last_at: Some(*wrote_from) })
+    Some(PeerAt { name: PeerName::new(name).ok()?, last_at: Some(*wrote_from), or_on: Vec::new() })
 }
 
 /// Record where the peer of the leg `leg_id` of `call` wrote `event` from, a message of

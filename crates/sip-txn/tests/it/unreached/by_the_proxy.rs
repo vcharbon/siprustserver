@@ -39,6 +39,7 @@ impl Linked {
             may_be_proxy: Arc::new(|_| true),
             limits,
             clock: clock.clone(),
+            doors: Vec::new(),
         };
         let worker = WorkerLinks::listen(streams.clone(), opts).await.expect("listens");
         let (told, workers) = watch::channel(Arc::from([addr(B2BUA)]));

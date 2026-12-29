@@ -1,5 +1,6 @@
 //! [`ProxyCoreBuilder`] — the one place the defaults of a [`ProxyCore`] live.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_clock::Clock;
@@ -51,6 +52,7 @@ pub struct ProxyCoreBuilder {
     parser: CustomParser,
     supervision: Option<Arc<WorkerCapabilities>>,
     also_at: Vec<ProxyAddr>,
+    beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
 }
 
 impl ProxyCoreBuilder {
@@ -87,6 +89,7 @@ impl ProxyCoreBuilder {
             parser,
             supervision: None,
             also_at: Vec::new(),
+            beside: Vec::new(),
         }
     }
 
@@ -214,6 +217,13 @@ impl ProxyCoreBuilder {
         self.also_at = addresses;
         self
     }
+    /// The listeners of the other cores of this proxy, by the address the workers know each
+    /// by. A request for an authenticated peer that has no connection to this core's goes on
+    /// the one it has to another, where the worker says the two are one door.
+    pub fn beside(mut self, listeners: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>) -> Self {
+        self.beside = listeners;
+        self
+    }
     pub fn build(self, endpoint: Box<dyn UdpEndpoint>) -> ProxyCore {
         let clock = self.clock.unwrap_or_else(Clock::system);
         let traces = self.traces.unwrap_or_else(|| Arc::new(ProxyTraces::from_env(clock.now_ms())));
@@ -247,6 +257,7 @@ impl ProxyCoreBuilder {
             supervision: self.supervision,
             run,
             also_at: self.also_at,
+            beside: self.beside,
         })
     }
 }

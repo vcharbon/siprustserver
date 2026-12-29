@@ -30,7 +30,7 @@ use sip_proxy::registry::WorkerHealth;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
-fn at(addr: &str) -> SocketAddr {
+pub(crate) fn at(addr: &str) -> SocketAddr {
     addr.parse().expect("an address")
 }
 
@@ -45,7 +45,7 @@ fn to_route(callee: &str, transport: &str) -> NewCallResponse {
     NewCallResponse::Route(route)
 }
 
-fn to(callee: &str, transport: &str) -> ClusterRecipe {
+pub(crate) fn to(callee: &str, transport: &str) -> ClusterRecipe {
     let route = to_route(callee, transport);
     ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {
         let route = route.clone();
@@ -70,11 +70,11 @@ fn told_of_failures(
 }
 
 /// Alice and bob over TLS, each at an address of its own, which names it.
-const TLS_ALICE: &str = "203.0.113.10:5061";
-const TLS_BOB: &str = "203.0.113.20:5061";
+pub(crate) const TLS_ALICE: &str = "203.0.113.10:5061";
+pub(crate) const TLS_BOB: &str = "203.0.113.20:5061";
 
 /// Each transport the proxy holds connections over, its two parties, and its name in a URI.
-const OVER: [(Transport, [&str; 2], &str); 2] =
+pub(crate) const OVER: [(Transport, [&str; 2], &str); 2] =
     [(Transport::Tcp, [ALICE, BOB], "tcp"), (Transport::Tls, [TLS_ALICE, TLS_BOB], "tls")];
 
 #[tokio::test(start_paused = true)]
@@ -776,7 +776,7 @@ async fn a_probe_that_reaches_nobody_ends_the_call() {
 }
 
 /// The call is forgotten by the whole cluster, and everybody kept to the RFCs.
-async fn ends_clean(cluster: Cluster, name: &str, call_ref: &str, parties: &[&Agent]) {
+pub(crate) async fn ends_clean(cluster: Cluster, name: &str, call_ref: &str, parties: &[&Agent]) {
     let over = cluster.fh.settle_terminal(async || cluster.is_clear_of(call_ref).await).await;
     assert!(over, "the cluster forgets the call");
     cluster.fh.linger_peers(parties, Duration::from_secs(3)).await;

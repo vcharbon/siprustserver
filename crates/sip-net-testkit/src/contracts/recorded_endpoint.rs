@@ -154,6 +154,9 @@ impl UdpEndpoint for RecordedEndpoint {
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.inner.address_of(name)
     }
+    fn is_open_to(&self, name: &sip_net::stream::PeerName) -> bool {
+        self.inner.is_open_to(name)
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         let pkt = self.inner.recv().await;
         if let Some(p) = &pkt {

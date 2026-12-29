@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;from=203.0.113.9:40312;reached=198.51.100.1:5061;tls=1.3
-//! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061
+//! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061;or=198.51.100.2:5061
 //! X-Siprust-Outside: tls/198.51.100.1:5061;unreached=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;leaving=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;held=40
@@ -35,6 +35,7 @@ const FROM: &str = "from";
 const REACHED: &str = "reached";
 const TLS: &str = "tls";
 const AT: &str = "at";
+const OR: &str = "or";
 const FINGERPRINT: &str = "sha256";
 const SERIAL: &str = "serial";
 const ISSUER: &str = "issuer";
@@ -88,7 +89,8 @@ impl OfTheLink {
 impl Handed {
     /// Whether it says enough to be sent: over TLS to whom, over TCP where.
     fn is_whole(&self, is_over_tls: bool) -> bool {
-        self.peer.is_some() == is_over_tls && (is_over_tls || self.to.is_some())
+        let has_whom = self.peer.is_some() || self.or_on.is_empty();
+        has_whom && self.peer.is_some() == is_over_tls && (is_over_tls || self.to.is_some())
     }
 
     fn params(&self) -> Params {
@@ -96,7 +98,8 @@ impl Handed {
             Some(to) => Params::default().with(HANDED, to),
             None => Params::default().with(HANDED, YES),
         };
-        self.peer.iter().fold(params, |params, name| params.with(FOR, name))
+        let params = self.peer.iter().fold(params, |params, name| params.with(FOR, name));
+        params.with_each(OR, &self.or_on)
     }
 
     fn read(params: &Params) -> Result<Option<Self>, ()> {
@@ -106,7 +109,7 @@ impl Handed {
             Some(to) => Some(to.parse().map_err(drop)?),
         };
         let peer = params.one(FOR)?.map(PeerName::new).transpose().map_err(drop)?;
-        Ok(Some(Self { to, peer }))
+        Ok(Some(Self { to, peer, or_on: params.addresses(OR)? }))
     }
 }
 
@@ -175,6 +178,15 @@ impl Params {
     fn with(mut self, name: &str, value: impl ToString) -> Self {
         self.0.push((name.to_string(), value.to_string()));
         self
+    }
+
+    fn with_each(self, name: &str, addresses: &[SocketAddr]) -> Self {
+        addresses.iter().fold(self, |params, at| params.with(name, at))
+    }
+
+    /// Every value of `name`, each an address; an error where one is not.
+    fn addresses(&self, name: &'static str) -> Result<Vec<SocketAddr>, ()> {
+        self.all(name).map(|at| at.parse().map_err(drop)).collect()
     }
 
     fn all<'a>(&'a self, sought: &'static str) -> impl Iterator<Item = &'a str> {
@@ -303,10 +315,8 @@ impl Stated for GoesTo {
         }
         let Some(peer) = &self.peer else { return Params::default() };
         let params = Params::default().with(PEER, &peer.name);
-        match peer.last_at {
-            Some(at) => params.with(AT, at),
-            None => params,
-        }
+        let params = peer.last_at.iter().fold(params, |params, at| params.with(AT, at));
+        params.with_each(OR, &peer.or_on)
     }
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
@@ -319,7 +329,8 @@ impl Stated for GoesTo {
             Some(at) => Some(at.parse().ok()?),
             None => None,
         };
-        let peer = PeerAt { name: PeerName::new(name).ok()?, last_at };
+        let or_on = params.addresses(OR).ok()?;
+        let peer = PeerAt { name: PeerName::new(name).ok()?, last_at, or_on };
         Some(Self { outside, peer: Some(peer), of_the_link, handed })
     }
 }

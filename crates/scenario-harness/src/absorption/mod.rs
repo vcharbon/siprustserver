@@ -37,6 +37,7 @@
 
 mod abandoned;
 mod answered;
+mod connections;
 mod due_order;
 mod given_up;
 mod hop_ack;
@@ -162,6 +163,7 @@ pub struct Absorption {
     /// The INVITE client transactions whose caller gave up (§9.1) and that
     /// still ACK their non-2xx final (§17.1.1.3).
     abandoned: abandoned::AbandonedInvites,
+    connections: connections::Connections,
     /// The hop ACK each non-2xx final to this endpoint's INVITE drew, which a
     /// repeat of that final draws again (§17.1.1.2).
     rejected_acks: rejected_acks::RejectedAcks,
@@ -209,6 +211,7 @@ impl Absorption {
             retransmits: AtomicBool::new(true),
             repeats: Default::default(),
             abandoned: abandoned::AbandonedInvites::default(),
+            connections: connections::Connections::default(),
             rejected_acks: rejected_acks::RejectedAcks::default(),
             received_acks: received_acks::ReceivedAcks::default(),
             received_provisionals: Default::default(),
@@ -236,6 +239,7 @@ impl Absorption {
             retransmits: AtomicBool::new(true),
             repeats: Default::default(),
             abandoned: abandoned::AbandonedInvites::default(),
+            connections: connections::Connections::default(),
             rejected_acks: rejected_acks::RejectedAcks::default(),
             received_acks: received_acks::ReceivedAcks::default(),
             received_provisionals: Default::default(),

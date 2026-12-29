@@ -257,6 +257,9 @@ impl UdpEndpoint for SubEndpoint {
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.shared.address_of(name)
     }
+    fn is_open_to(&self, name: &sip_net::stream::PeerName) -> bool {
+        self.shared.is_open_to(name)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.shared.transport()
     }

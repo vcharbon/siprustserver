@@ -29,6 +29,7 @@ fn config() -> B2buaConfig {
         port: 5060,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
@@ -173,4 +174,34 @@ fn a_message_of_a_known_peer_is_of_the_leg_it_has_on_that_home() {
     call.b_legs[0].peer = None;
     assert!(!strays(&call, "alice-1555", None, (SOUTH, None)), "homes alone are judged");
     assert!(strays(&call, "alice-1555", None, (NORTH, Some("box7"))), "nobody's");
+}
+
+/// Homes of one realm are one home to the peer of a leg, whose messages come on either; to
+/// another peer, and on a home of another realm or of none, the leg is out of reach.
+#[test]
+fn a_leg_lives_on_every_home_of_its_realm_with_its_own_peer_alone() {
+    let (mut config, mut call) = (config(), call());
+    let of = |home: &Home, name: &str, realm: Option<&str>| Home {
+        name: name.into(),
+        realm: realm.map(str::to_string),
+        ..home.clone()
+    };
+    let south = config.homes[1].clone();
+    config.homes[1] = of(&south, "south", Some("outside"));
+    config.homes.push(of(&south, "beside", Some("outside")));
+    config.homes.push(of(&south, "elsewhere", Some("other")));
+    config.homes.push(of(&south, "alone", None));
+    call.b_legs[0].peer = Some(Box::new(call::LegPeer::named("carrier")));
+    for (home, whose, expected) in [
+        (SOUTH, "carrier", None),
+        (2, "carrier", None),
+        (2, "another", Some(Stray::OfAnotherPeer)),
+        (3, "carrier", Some(Stray::OffHome)),
+        (4, "carrier", Some(Stray::OffHome)),
+        (NORTH, "carrier", Some(Stray::OffHome)),
+    ] {
+        let found = stray(&config, &call, "1-alice-1555", Some("b-1"), (home, Some(whose)));
+        assert_eq!(found, expected, "from {whose} on home {home}");
+        assert_eq!(holds_on_home(&config, &call, "1-alice-1555", home), home == 1 || home == 2);
+    }
 }

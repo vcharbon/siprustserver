@@ -96,7 +96,7 @@ async fn answers_of_another_proxy_open_as_few_connections() {
         for port in 20_000..20_020 {
             let to = at(1, port);
             listening.push(bound.net.streams().listen(to).await.expect("listens"));
-            let handed = Recipient::Handed(Handed { to: Some(to), peer: None });
+            let handed = Recipient::Handed(Handed { to: Some(to), peer: None, or_on: Vec::new() });
             let _ = bound.listener.send_on(message, to, &handed).await;
         }
         sleep(Duration::from_secs(5)).await;
