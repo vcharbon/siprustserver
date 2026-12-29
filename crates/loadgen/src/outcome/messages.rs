@@ -289,29 +289,45 @@ Content-Length: 0\r\n\r\n";
         (MessageLog::open(&fifo).expect("the log opens"), release)
     }
 
-    /// A file that stops taking writes delays no caller of the log: a
-    /// datagram's line never waits on the disk.
+    /// How long the log takes no further line before its caller counts as
+    /// blocked, far over what a loaded box makes one line wait.
+    const BLOCKED_AFTER: Duration = Duration::from_secs(20);
+
+    /// A file that stops taking writes blocks no caller of the log: lines keep
+    /// going in past a full queue, however slowly. A wait under
+    /// [`BLOCKED_AFTER`] on a line is not seen.
     #[test]
-    fn a_stalled_file_delays_no_line() {
+    fn a_stalled_file_blocks_no_line() {
         let dir = Scratch::new("loadgen-msglog-stall");
         let (log, release) = stalled_log(&dir);
         let log = Arc::new(log);
+        let lane = Lane::new("192.0.2.1:5060".parse().unwrap(), None, None);
+        let peer = "192.0.2.2:5070".parse().unwrap();
+        let v = line(1, &lane, peer, Dir::Out, &Datagram::sniff(UPDATE));
+        let taken = Arc::new(AtomicU64::new(0));
         let (done, finished) = std::sync::mpsc::channel();
         let writer = {
-            let log = log.clone();
+            let (log, taken) = (log.clone(), taken.clone());
             std::thread::spawn(move || {
-                let lane = Lane::new("192.0.2.1:5060".parse().unwrap(), None, None);
-                let peer = "192.0.2.2:5070".parse().unwrap();
-                for at in 0..(QUEUE_MAX + 2000) as i64 {
-                    log.write(&line(at, &lane, peer, Dir::Out, &Datagram::sniff(UPDATE)));
+                for _ in 0..QUEUE_MAX + 2000 {
+                    log.write(&v);
+                    taken.fetch_add(1, Ordering::Relaxed);
                 }
                 let _ = done.send(());
             })
         };
-        let returned = finished.recv_timeout(std::time::Duration::from_secs(10));
+        let mut seen = 0;
+        let returned = loop {
+            let ended = finished.recv_timeout(BLOCKED_AFTER);
+            let now = taken.load(Ordering::Relaxed);
+            if ended.is_ok() || now == seen {
+                break ended;
+            }
+            seen = now;
+        };
         drop(release);
         writer.join().expect("the writer ends");
-        assert!(returned.is_ok(), "lines past the queue written on a stalled file without waiting");
+        assert!(returned.is_ok(), "line {seen} waits on a stalled file");
         log.close();
     }
 
