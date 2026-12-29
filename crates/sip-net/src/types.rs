@@ -266,6 +266,9 @@ pub type SendTap = Arc<dyn Fn(&[u8], SocketAddr, SendNote) + Send + Sync>;
 /// opened to, and of that peer: the message never left.
 pub type UnreachedTap = Arc<dyn Fn(Bytes, SocketAddr) + Send + Sync>;
 
+/// Told of each connection that opened, whoever opened it, by the address of its peer.
+pub type OpenedTap = Arc<dyn Fn(SocketAddr) + Send + Sync>;
+
 /// Per-endpoint counters: the live atomics behind an endpoint, plus the
 /// kernel's own drop count for a real socket, read at snapshot time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use sip_message::Bytes;
 use tokio::sync::Notify;
 
+use super::facts::Outside;
 use crate::poison;
 
 /// The answer to a keepalive.
@@ -26,6 +27,16 @@ pub(super) struct Given {
     /// Who else may take it where the far end is lost.
     pub other: Option<SocketAddr>,
 }
+
+/// What a word of the link itself is about: the last one said of it alone is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum About {
+    Leaving,
+    Holding(Outside),
+}
+
+/// A word of the link itself, made as it is written: it may state how long ago something was.
+pub(super) type Word = Box<dyn FnOnce() -> Option<Bytes> + Send>;
 
 /// What the writer writes next.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,7 +63,7 @@ pub(super) enum Refused {
     Ending,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Waiting {
     /// The messages not wholly written, the oldest first.
     messages: VecDeque<Given>,
@@ -66,7 +77,8 @@ struct Waiting {
     written: u64,
     /// Whether a keepalive waits for its answer: one answers them all.
     pong: bool,
-    of_the_link: Option<Bytes>,
+    /// Of the link itself, the oldest first: no more than one of each kind and address.
+    of_the_link: VecDeque<(About, Word)>,
     /// Once the far end asked for no more, how many of `messages`, the oldest, are still
     /// written to it.
     still_written: Option<usize>,
@@ -81,7 +93,6 @@ impl Waiting {
     }
 }
 
-#[derive(Debug)]
 pub(super) struct Outbox {
     waiting: Mutex<Waiting>,
     /// How many bytes written on the connection open now its far machine has.
@@ -131,10 +142,13 @@ impl Outbox {
         self.changed.notify_one();
     }
 
-    /// Writes `message`, one of the link itself, ahead of the messages that wait and
-    /// whatever their room.
-    pub fn say(&self, message: Bytes) {
-        poison::link(&self.waiting).of_the_link = Some(message);
+    /// Writes `word`, one of the link itself, ahead of the messages that wait and whatever
+    /// their room, in the place of one about the same that waits.
+    pub fn say(&self, about: About, word: Word) {
+        let mut waiting = poison::link(&self.waiting);
+        waiting.of_the_link.retain(|(other, _)| *other != about);
+        waiting.of_the_link.push_back((about, word));
+        drop(waiting);
         self.changed.notify_one();
     }
 
@@ -184,8 +198,10 @@ impl Outbox {
                 if std::mem::take(&mut waiting.pong) {
                     return Some(Turn::Pong);
                 }
-                if let Some(message) = waiting.of_the_link.take() {
-                    return Some(Turn::OfTheLink(message));
+                while let Some((_, word)) = waiting.of_the_link.pop_front() {
+                    if let Some(message) = word() {
+                        return Some(Turn::OfTheLink(message));
+                    }
                 }
                 if waiting.still_written == Some(0) {
                     return None;

@@ -48,7 +48,7 @@ carries to a worker that holds its call (ADR-0089 §5). No in-dialog request dra
 
 Two silences stay: a supervision OPTIONS with no worker to serve (ADR-0069), on purpose, whose
 sender reads it as this proxy being out; and what the parser refused, past the rate its 400s are
-held to, as on a worker that holds the connections.
+held to.
 
 A worker handed a request of a call that another live worker holds, which a proxy misread as dead,
 refuses it 500 with a `Retry-After`, which leaves the dialog up. An answer or an ACK so handed is
@@ -78,9 +78,9 @@ and still gets what was written. What a closed link did not carry
 goes to the call's other owner or is refused to its sender (ADR-0089 §5); at a worker it leaves by
 another link, else its transaction ends as `unreachable`.
 
-A worker answers by the link the request came on. What it sends first leaves by the link the outside
-address of the call was last heard on, so by the proxy that holds the address, else by the latest.
-A proxy that does not hold the address says that nobody was reached (§5).
+A worker sends by the proxy that holds the outside address: the one a connection last opened at. Each
+proxy says so with an OPTIONS on its links, as one opens, once in 100 ms at most, and with its age on a
+link that opens later. An answer leaves by the link of its request while that proxy holds the address.
 
 ### 7. The link is not encrypted
 
@@ -102,8 +102,8 @@ The proxy secures the peers and holds them to their limits. A worker is given ne
 ingress brake covers a link: the transaction layer refuses new calls on arrival while the event
 queue is past its gate (ADR-0050 §9), and an end nobody reads stops reading.
 
-The links of a proxy leave from an address of its own node, stated by the host. From an address that
-moves between proxies, the answers of a worker would come to the one that holds it.
+The links of a proxy leave from an IP address of its own node, stated by the host: a worker tells
+proxies apart by it, and one that moves would bring its answers to another proxy.
 
 ## Limits
 

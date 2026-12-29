@@ -210,6 +210,7 @@ impl FailoverHarness {
                 Some(label) => self.harness.bind_sut_on_lane(&lane, &listen, label, roles()).await,
                 None => self.harness.bind_sut_with_roles(&lane, &listen, roles()).await,
             };
+            assert!(links.tell_of(outside, &*endpoint), "{lane} tells of what opens there");
             let link = self.harness.adopt_sut(&format!("{lane}-link"), link, &name, roles());
             let own_lane =
                 label.map_or_else(|| addr.to_string(), |label| format!("{addr}#{label}"));

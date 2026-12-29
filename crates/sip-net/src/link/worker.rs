@@ -16,12 +16,12 @@ use tokio::time::timeout;
 
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
-use super::facts::{CameOn, GoesTo, Outside};
-use super::leaving;
+use super::facts::{CameOn, GoesTo, OfTheLink, Outside};
 use super::limits::LinkLimits;
 use super::line::Line;
-use super::outbox::Given;
+use super::outbox::{About, Given};
 use super::proxy::LetGo;
+use super::word;
 use crate::net::UdpEndpoint;
 use crate::poison;
 use crate::stream::{
@@ -206,8 +206,10 @@ impl Shared {
 
     async fn take(&self, line: &Line, message: Bytes) {
         let Some((came, message)) = self.end.read::<CameOn>(&message) else { return };
-        if came.leaving {
-            return;
+        match came.of_the_link {
+            Some(OfTheLink::Leaving) => return,
+            Some(OfTheLink::Held { ago }) => return self.hear(line, (came.outside, ago), message),
+            None => {}
         }
         if came.unreached && !message.starts_with(ANSWER) {
             return bump(&self.end.tally.misread);
@@ -221,19 +223,41 @@ impl Shared {
         let packet = UdpPacket::unparsed(message, line.far, 0);
         let unreached = came.unreached;
         let packet = UdpPacket { connection, peer: came.peer, unreached, ..packet };
+        if let Some(inlet) = self.end.inlet(came.outside).filter(|_| !unreached) {
+            inlet.holder.was(line.far.ip(), self.before(self.end.limits.settled_within));
+        }
         self.end.deliver(line, came.outside, packet).await;
     }
 
-    /// The line of `connection` where it is still open, else the one `outside` was last
-    /// heard on, whose proxy holds that address, else the most recent.
-    fn line_for(&self, outside: Outside, connection: Option<ConnectionId>) -> Option<Arc<Line>> {
-        let numbered = |number: u64| self.end.line(|line| u64::from(line.serial) == number);
-        let its_own = connection.and_then(|connection| numbered(connection.number()));
-        let heard_on = || {
-            let inlet = self.end.inlet(outside)?;
-            numbered(inlet.heard_on.load(Relaxed).into())
+    /// The time, on this worker's clock, `ago` from now.
+    fn before(&self, ago: Duration) -> i64 {
+        let ago = i64::try_from(ago.as_millis()).unwrap_or(i64::MAX);
+        self.end.clock.now_ms().saturating_sub(ago)
+    }
+
+    /// The proxy of `line` says, by `said`, that a connection opened at `outside`, `ago`.
+    fn hear(&self, line: &Line, (outside, ago): (Outside, Duration), said: Bytes) {
+        let Some(inlet) = self.end.inlet(outside) else {
+            return self.end.count_unserved(line, outside);
         };
-        its_own.or_else(heard_on).or_else(|| self.end.line(|_| true))
+        inlet.holder.was(line.far.ip(), self.before(ago));
+        let of_the_link = Some(OfTheLink::Held { ago });
+        let stated = GoesTo { outside, peer: None, of_the_link };
+        let answer = move || word::answers(&stated, &said);
+        line.outbox.say(About::Holding(outside), Box::new(answer));
+    }
+
+    /// The line of `connection` where it is still open and its proxy holds `outside`, else
+    /// one of the proxy that does, else that of `connection`, else the most recent.
+    fn line_for(&self, outside: Outside, connection: Option<ConnectionId>) -> Option<Arc<Line>> {
+        let its_own = connection.map(|connection| connection.number());
+        let its_own = its_own.and_then(|n| self.end.line(|line| u64::from(line.serial) == n));
+        let holder = self.end.inlet(outside).and_then(|inlet| inlet.holder.proxy());
+        if its_own.as_ref().is_some_and(|line| Some(line.far.ip()) == holder) {
+            return its_own;
+        }
+        let held = holder.and_then(|proxy| self.end.line(|line| line.far.ip() == proxy));
+        held.or(its_own).or_else(|| self.end.line(|_| true))
     }
 }
 
@@ -252,7 +276,7 @@ impl Way for Own {
             return false;
         };
         let ends = |line: &Line| (shared.local, line.far);
-        let asking = |line: &Line| leaving::asks_for_no_more(outside, ends(line), line.serial);
+        let asking = |line: &Line| word::asks_for_no_more(outside, ends(line), line.serial);
         shared.end.ask_for_no_more(asking).await;
         true
     }
@@ -282,7 +306,7 @@ impl Way for Own {
             let message = "peers are named over TLS, and there alone".to_string();
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
-        let facts = GoesTo { outside, peer, leaving: false };
+        let facts = GoesTo { outside, peer, of_the_link: None };
         let line = || Some((self.shared.line_for(outside, connection)?, None));
         self.shared.end.put(line, &facts, buf).map(drop)
     }

@@ -61,6 +61,7 @@ pub(super) async fn serve(
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
+    shared.tell_opened(connection);
     let carried = Carried::new(matches!(opened_by, OpenedBy::ThisSide));
     let reason = tokio::select! {
         biased;

@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::limits::LinkLimits;
-use super::outbox::Outbox;
+use super::outbox::{About, Outbox};
 use super::told::Told;
 use crate::poison;
 use crate::stream::{CloseReason, CountedStream};
@@ -77,7 +77,7 @@ impl Line {
     /// Asks the far end, by `message`, to send no more; once only.
     pub fn ask_for_no_more(&self, message: Bytes) {
         if !self.asked.swap(true, Relaxed) {
-            self.outbox.say(message);
+            self.outbox.say(About::Leaving, Box::new(|| Some(message)));
         }
     }
 

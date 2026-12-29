@@ -16,11 +16,11 @@ use tokio::time::{sleep, timeout, Instant};
 
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
-use super::facts::{CameOn, GoesTo, Outside};
-use super::leaving;
+use super::facts::{CameOn, GoesTo, OfTheLink, Outside};
 use super::limits::LinkLimits;
 use super::line::Line;
-use super::outbox::Given;
+use super::outbox::{About, Given};
+use super::word;
 use crate::net::UdpEndpoint;
 use crate::stream::{canonical, ByteStreams, CloseReason, CountedStream};
 use crate::types::{Origin, PeerAt, Recipient, SendError, UdpPacket};
@@ -42,17 +42,22 @@ struct Shared {
     local: SocketAddr,
     end: End,
     serials: AtomicU32,
+    /// When a connection last opened at each outside address.
+    opened: Vec<(Outside, Arc<watch::Sender<Option<Instant>>>)>,
+    words: AtomicU32,
 }
 
 /// Ends the links once dropped.
 struct Own {
     shared: Arc<Shared>,
     keeping: JoinHandle<()>,
+    telling: Vec<JoinHandle<()>>,
 }
 
 impl Drop for Own {
     fn drop(&mut self) {
         self.keeping.abort();
+        self.telling.iter().for_each(JoinHandle::abort);
         self.shared.end.release();
     }
 }
@@ -72,9 +77,32 @@ impl ProxyLinks {
             local,
             end: End::new(&outsides, limits, clock),
             serials: AtomicU32::new(1),
+            opened: outsides.iter().map(|outside| (*outside, Arc::default())).collect(),
+            words: AtomicU32::new(1),
         });
+        let telling = shared.opened.iter().map(|(outside, opened)| {
+            tokio::spawn(tell(shared.clone(), *outside, opened.subscribe()))
+        });
+        let telling = telling.collect();
         let keeping = tokio::spawn(keep(shared.clone(), workers));
-        Self(Arc::new(Own { shared, keeping }))
+        Self(Arc::new(Own { shared, keeping, telling }))
+    }
+
+    /// Tells every worker, from here on, that this proxy holds the address `outside`, as a
+    /// connection opens at `listener`, which listens there. One from that very address is of
+    /// this node, whichever proxy the network leads it to, and tells nothing. `false` where
+    /// `outside` is none of the links', or `listener` tells of no connection.
+    pub fn tell_of(&self, outside: Outside, listener: &dyn UdpEndpoint) -> bool {
+        let mut stated = self.0.shared.opened.iter();
+        let Some((_, opened)) = stated.find(|(stated, _)| *stated == outside) else {
+            return false;
+        };
+        let (own, opened) = (canonical(outside.address).ip(), opened.clone());
+        listener.install_opened_tap(Arc::new(move |peer| {
+            if peer.ip() != own || own.is_loopback() {
+                opened.send_replace(Some(Instant::now()));
+            }
+        }))
     }
 
     /// The endpoint of each outside address, in the order stated: it sends to a worker
@@ -124,6 +152,7 @@ impl Shared {
         if !self.end.hold(&line, usize::MAX) {
             return;
         }
+        self.say_what_is_held(&line);
         let take_back = || self.take_back(&line);
         let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
         let limits = &self.end.limits;
@@ -146,8 +175,26 @@ impl Shared {
             line.outbox.rewind();
             let Ok(next) = self.open(worker, limits.resumed_within).await else { return };
             self.end.count_resumed();
+            self.say_what_is_held(&line);
             stream = next;
         }
+    }
+
+    fn say_what_is_held(&self, line: &Line) {
+        for (outside, opened) in &self.opened {
+            let at = *opened.borrow();
+            if let Some(at) = at {
+                self.say_held(line, (*outside, at));
+            }
+        }
+    }
+
+    /// Says on `line` that a connection opened at `outside` at `at`.
+    fn say_held(&self, line: &Line, (outside, at): (Outside, Instant)) {
+        let numbers = (line.serial, self.words.fetch_add(1, Relaxed));
+        let ends = (self.local, line.far);
+        let said = move || word::holds((outside, at.elapsed()), ends, numbers);
+        line.outbox.say(About::Holding(outside), Box::new(said));
     }
 
     /// Gives each message `line` was given and its worker's machine may not have to the
@@ -167,8 +214,10 @@ impl Shared {
 
     async fn take(&self, line: &Line, message: Bytes) {
         let Some((to, message)) = self.end.read::<GoesTo>(&message) else { return };
-        if to.leaving {
-            return self.let_leave(line, (to.outside, &message));
+        match to.of_the_link {
+            Some(OfTheLink::Leaving) => return self.let_leave(line, (to.outside, message)),
+            Some(OfTheLink::Held { .. }) => return,
+            None => {}
         }
         let packet = UdpPacket::unparsed(message, line.far, 0);
         let packet = UdpPacket { meant_for: to.peer.map(Box::new), ..packet };
@@ -184,14 +233,15 @@ impl Shared {
 
 impl Shared {
     /// `line`'s worker asked for no more, by `asked`, which states `outside`.
-    fn let_leave(&self, line: &Line, (outside, asked): (Outside, &[u8])) {
+    fn let_leave(&self, line: &Line, (outside, asked): (Outside, Bytes)) {
         if line.outbox.is_held() {
             return;
         }
         bump(&self.end.tally.left);
-        if let Some(answer) = leaving::answers(outside, asked) {
-            line.outbox.say(answer);
-        }
+        let of_the_link = Some(OfTheLink::Leaving);
+        let stated = CameOn { outside, peer: None, unreached: false, of_the_link };
+        let answer = move || word::answers(&stated, &asked);
+        line.outbox.say(About::Leaving, Box::new(answer));
         line.outbox.hold();
     }
 }
@@ -208,6 +258,18 @@ impl Drop for LetGo<'_> {
     fn drop(&mut self) {
         (self.take_back)();
         self.end.let_go(self.line);
+    }
+}
+
+/// Says on every line that a connection opened at `outside`, as `opened` tells: at once,
+/// and then no more than once in each [`settled_within`](LinkLimits::settled_within).
+async fn tell(shared: Arc<Shared>, outside: Outside, mut opened: watch::Receiver<Option<Instant>>) {
+    while opened.changed().await.is_ok() {
+        let at = *opened.borrow_and_update();
+        if let Some(at) = at {
+            shared.end.lines().iter().for_each(|line| shared.say_held(line, (outside, at)));
+        }
+        sleep(shared.end.limits.settled_within).await;
     }
 }
 
@@ -282,7 +344,7 @@ impl Way for Own {
             Origin::Unreached => (None, true),
             Origin::Nobody => (None, false),
         };
-        let facts = CameOn { outside, peer, unreached, leaving: false };
+        let facts = CameOn { outside, peer, unreached, of_the_link: None };
         let its_own = || Some((self.shared.line_to(dst)?, other));
         let of_the_other = || Some((self.shared.line_to(other?)?, None));
         let end = &self.shared.end;

@@ -170,6 +170,10 @@ impl UdpEndpoint for EchoEndpoint {
     fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
         self.inner.install_unreached_tap(tap)
     }
+
+    fn install_opened_tap(&self, tap: sip_net::OpenedTap) -> bool {
+        self.inner.install_opened_tap(tap)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }

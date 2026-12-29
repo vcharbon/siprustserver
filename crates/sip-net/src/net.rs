@@ -220,6 +220,14 @@ pub trait UdpEndpoint: Send + Sync {
         false
     }
 
+    /// Install the tap told of each connection that opens here, and at once of one open
+    /// already. Returns `false` where none does (UDP). An endpoint that wraps another
+    /// forwards it.
+    fn install_opened_tap(&self, tap: crate::types::OpenedTap) -> bool {
+        let _ = tap;
+        false
+    }
+
     /// Once released, keep answering an in-dialog `OPTIONS` on this
     /// endpoint's dialogs with `200` for `hold`, where RFC 3261 §12.2.2 asks
     /// for a `481`: it models a UA that answers any `OPTIONS` without matching
@@ -325,6 +333,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
         (**self).install_unreached_tap(tap)
+    }
+    fn install_opened_tap(&self, tap: crate::types::OpenedTap) -> bool {
+        (**self).install_opened_tap(tap)
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         (**self).answer_options_after_release(hold)

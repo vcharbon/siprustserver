@@ -269,6 +269,11 @@ impl OutsideFaces {
             clock: shared.clock.clone(),
         };
         let links = ProxyLinks::open(Arc::new(links.limits.sockets()), opts);
+        for (face, (name, listener)) in self.faces.iter().zip(&listeners) {
+            if !links.tell_of(face.outside(), listener) {
+                return Err(format!("{name} tells of no connection opened there"));
+            }
+        }
         let of_links = links.clone();
         let is_linked: IsLinked =
             Arc::new(move |worker| worker.to_socket_addr().is_some_and(|at| of_links.serves(at)));

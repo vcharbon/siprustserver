@@ -29,8 +29,8 @@ use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
-    BindError, BindErrorReason, ConnectionId, PeerAt, PreIngressHook, Recipient, RecvTap,
-    SendError, SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
+    BindError, BindErrorReason, ConnectionId, OpenedTap, PeerAt, PreIngressHook, Recipient,
+    RecvTap, SendError, SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
 };
 
 /// The wait after a failed accept, so that a lasting failure (no descriptor
@@ -49,6 +49,7 @@ pub(super) struct Shared {
     pub traffic: Arc<Traffic>,
     pub pre_ingress: Option<PreIngressHook>,
     unreached: OnceLock<UnreachedTap>,
+    opened: OnceLock<OpenedTap>,
     pub clock: Clock,
     pub securing: Option<Arc<dyn Securing>>,
     securing_on: Handle,
@@ -128,6 +129,13 @@ impl Shared {
             self.lose(message, connection);
         }
         self.forget(connection);
+    }
+
+    /// Tells that `connection`, open from here on, is.
+    pub fn tell_opened(&self, connection: &Connection) {
+        if let Some(tap) = self.opened.get() {
+            tap(connection.peer);
+        }
     }
 
     fn tell_unreached(&self, message: Bytes, peer: SocketAddr) {
@@ -483,6 +491,7 @@ impl StreamEndpoint {
             traffic,
             pre_ingress: bind.pre_ingress,
             unreached: OnceLock::new(),
+            opened: OnceLock::new(),
             clock: bind.clock,
             securing,
             securing_on: securing_on.unwrap_or_else(Handle::current),
@@ -662,6 +671,16 @@ impl UdpEndpoint for StreamEndpoint {
 
     fn install_unreached_tap(&self, tap: UnreachedTap) -> bool {
         self.shared.unreached.set(tap).is_ok()
+    }
+
+    fn install_opened_tap(&self, tap: OpenedTap) -> bool {
+        if self.shared.opened.set(tap.clone()).is_err() {
+            return false;
+        }
+        if let Some(peer) = self.shared.table.any_open() {
+            tap(peer);
+        }
+        true
     }
 }
 

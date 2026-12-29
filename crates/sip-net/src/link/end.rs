@@ -2,7 +2,7 @@
 //! outside address and nobody took yet.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use sip_clock::Clock;
@@ -10,6 +10,7 @@ use sip_message::Bytes;
 use tokio::sync::Notify;
 
 use super::facts::{Outside, Stated};
+use super::holder::Holder;
 use super::limits::LinkLimits;
 use super::line::Line;
 use super::outbox::{Given, Refused};
@@ -67,8 +68,7 @@ pub(super) struct Inlet {
     pub outside: Outside,
     pub queue: PacketQueue,
     pub counters: Counters,
-    /// The line it was last heard on, 0 before any.
-    pub heard_on: AtomicU32,
+    pub holder: Holder,
     /// Told of each message no link took.
     pub unreached: OnceLock<UnreachedTap>,
 }
@@ -109,7 +109,7 @@ impl End {
                 outside: *outside,
                 queue: PacketQueue::new(limits.max_queued),
                 counters: Counters::default(),
-                heard_on: AtomicU32::default(),
+                holder: Holder::default(),
                 unreached: OnceLock::new(),
             })
         };
@@ -151,9 +151,13 @@ impl End {
         let Some(inlet) = self.inlet(outside) else {
             return self.count_unserved(line, outside);
         };
-        inlet.heard_on.store(line.serial, Relaxed);
         let arrival_ms = self.now_ms();
         inlet.count(inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await);
+    }
+
+    /// Every line held, the oldest first.
+    pub fn lines(&self) -> Vec<Arc<Line>> {
+        poison::link(&self.lines).clone()
     }
 
     /// Holds `line`; `false` past `most` of them.
@@ -196,7 +200,7 @@ impl End {
         loop {
             let mut settled = std::pin::pin!(self.settled.notified());
             settled.as_mut().enable();
-            let lines = poison::link(&self.lines).clone();
+            let lines = self.lines();
             for line in &lines {
                 if let Some(message) = asking(line) {
                     line.ask_for_no_more(message);

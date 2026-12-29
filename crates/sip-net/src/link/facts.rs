@@ -7,12 +7,12 @@
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061
 //! X-Siprust-Outside: tls/198.51.100.1:5061;unreached=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;leaving=yes
+//! X-Siprust-Outside: tls/198.51.100.1:5061;held=40
 //! ```
 //!
 //! The first is towards the worker, the second towards the proxy, and the third on the
-//! proxy's own answer to a request of the worker that reached nobody. The fourth is on the
-//! OPTIONS of a worker that asks for no more (`leaving`) and on its answer: both
-//! are of the link itself, whichever outside address they name. The certificate of
+//! proxy's own answer to a request of the worker that reached nobody. The last two are on an
+//! OPTIONS of the link itself and on its answer ([`OfTheLink`]). The certificate of
 //! `peer` adds `sha256`, `serial` and `issuer`, in hexadecimal digits, and an
 //! `authority` and a `name` for each of its own. A parameter of another name is not
 //! read.
@@ -20,6 +20,7 @@
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sip_message::outside::{self, NotCarried};
 use sip_message::{Bytes, Transport};
@@ -39,6 +40,7 @@ const AUTHORITY: &str = "authority";
 const NAME: &str = "name";
 const UNREACHED: &str = "unreached";
 const LEAVING: &str = "leaving";
+const HELD: &str = "held";
 const YES: &str = "yes";
 
 /// One address peers reach the front proxy at over connections.
@@ -46,6 +48,37 @@ const YES: &str = "yes";
 pub struct Outside {
     pub transport: Transport,
     pub address: SocketAddr,
+}
+
+/// What an OPTIONS of a link itself says, and its answer with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfTheLink {
+    /// The worker asks for no more, whichever outside address is named.
+    Leaving,
+    /// A connection opened at the outside address, at this proxy, so long ago.
+    Held { ago: Duration },
+}
+
+impl OfTheLink {
+    fn params(self) -> Params {
+        match self {
+            Self::Leaving => Params::default().with(LEAVING, YES),
+            Self::Held { ago } => Params::default().with(HELD, ago.as_millis()),
+        }
+    }
+
+    /// What `params` say of the link itself, if anything; an error where they say it badly.
+    fn read(params: &Params) -> Result<Option<Self>, ()> {
+        let leaving = params.says(LEAVING).ok_or(())?;
+        match params.one(HELD)? {
+            Some(_) if leaving => Err(()),
+            Some(ago) => {
+                let ago = Duration::from_millis(ago.parse().map_err(drop)?);
+                Ok(Some(Self::Held { ago }))
+            }
+            None => Ok(leaving.then_some(Self::Leaving)),
+        }
+    }
 }
 
 /// Where a message for the worker came from.
@@ -56,8 +89,8 @@ pub struct CameOn {
     pub peer: Option<Arc<PeerIdentity>>,
     /// The proxy's own answer to a request that reached nobody, and so of no peer.
     pub unreached: bool,
-    /// The proxy's answer to a worker that asked for no more.
-    pub leaving: bool,
+    /// The proxy's word on the link itself, or its answer to the worker's, and so of no peer.
+    pub of_the_link: Option<OfTheLink>,
 }
 
 /// Whom a message for the proxy is for; where it goes is what the message says.
@@ -67,8 +100,8 @@ pub struct GoesTo {
     /// The authenticated peer it is for, and nobody else: over TLS always, over TCP
     /// never.
     pub peer: Option<PeerAt>,
-    /// For the proxy itself, which is to send this worker no more.
-    pub leaving: bool,
+    /// The worker's word on the link itself, or its answer to the proxy's: for no peer.
+    pub of_the_link: Option<OfTheLink>,
 }
 
 /// What one end of a link states on each message it sends.
@@ -144,7 +177,7 @@ impl Stated for CameOn {
     }
 
     fn is_sound(&self) -> bool {
-        let of_the_proxy = self.unreached || self.leaving;
+        let of_the_proxy = self.unreached || self.of_the_link.is_some();
         self.peer.is_some() == (self.outside.transport == Transport::Tls && !of_the_proxy)
     }
 
@@ -152,8 +185,8 @@ impl Stated for CameOn {
         if self.unreached {
             return Params::default().with(UNREACHED, YES);
         }
-        if self.leaving {
-            return Params::default().with(LEAVING, YES);
+        if let Some(word) = self.of_the_link {
+            return word.params();
         }
         let Some(peer) = &self.peer else { return Params::default() };
         let version = match peer.version {
@@ -176,9 +209,9 @@ impl Stated for CameOn {
     }
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
-        let (unreached, leaving) = (params.says(UNREACHED)?, params.says(LEAVING)?);
+        let (unreached, of_the_link) = (params.says(UNREACHED)?, OfTheLink::read(params).ok()?);
         let Some(name) = params.one(PEER).ok()? else {
-            return Some(Self { outside, peer: None, unreached, leaving });
+            return Some(Self { outside, peer: None, unreached, of_the_link });
         };
         let ends = Ends {
             local: params.need(REACHED)?.parse().ok()?,
@@ -201,7 +234,7 @@ impl Stated for CameOn {
         };
         let name = PeerName::new(name).ok()?;
         let peer = PeerIdentity { name, certificate, ends, version };
-        Some(Self { outside, peer: Some(Arc::new(peer)), unreached, leaving })
+        Some(Self { outside, peer: Some(Arc::new(peer)), unreached, of_the_link })
     }
 }
 
@@ -211,12 +244,13 @@ impl Stated for GoesTo {
     }
 
     fn is_sound(&self) -> bool {
-        self.peer.is_some() == (self.outside.transport == Transport::Tls && !self.leaving)
+        let of_the_link = self.of_the_link.is_some();
+        self.peer.is_some() == (self.outside.transport == Transport::Tls && !of_the_link)
     }
 
     fn params(&self) -> Params {
-        if self.leaving {
-            return Params::default().with(LEAVING, YES);
+        if let Some(word) = self.of_the_link {
+            return word.params();
         }
         let Some(peer) = &self.peer else { return Params::default() };
         let params = Params::default().with(PEER, &peer.name);
@@ -227,16 +261,16 @@ impl Stated for GoesTo {
     }
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
-        let leaving = params.says(LEAVING)?;
+        let of_the_link = OfTheLink::read(params).ok()?;
         let Some(name) = params.one(PEER).ok()? else {
-            return Some(Self { outside, peer: None, leaving });
+            return Some(Self { outside, peer: None, of_the_link });
         };
         let last_at = match params.one(AT).ok()? {
             Some(at) => Some(at.parse().ok()?),
             None => None,
         };
         let peer = PeerAt { name: PeerName::new(name).ok()?, last_at };
-        Some(Self { outside, peer: Some(peer), leaving })
+        Some(Self { outside, peer: Some(peer), of_the_link })
     }
 }
 

@@ -145,6 +145,10 @@ impl UdpEndpoint for CaptureEndpoint {
     fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
         self.inner.install_unreached_tap(tap)
     }
+
+    fn install_opened_tap(&self, tap: crate::types::OpenedTap) -> bool {
+        self.inner.install_opened_tap(tap)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }

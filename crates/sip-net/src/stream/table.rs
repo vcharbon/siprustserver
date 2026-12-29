@@ -179,6 +179,12 @@ impl Table {
         held.by_id.get(&id).filter(|c| c.serves(None)).cloned()
     }
 
+    /// The address of a connection that is open, if any.
+    pub fn any_open(&self) -> Option<SocketAddr> {
+        let held = poison::table(&self.held);
+        held.by_id.values().find(|c| c.outbox.is_open()).map(|c| c.peer)
+    }
+
     pub fn remove(&self, connection: &Connection) {
         poison::table(&self.held).unlist(connection);
     }

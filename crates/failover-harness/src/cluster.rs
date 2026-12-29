@@ -32,10 +32,9 @@ pub const PROXY: &str = "127.0.0.1:5080";
 pub const OUTSIDE: &str = "127.0.0.1:5081";
 /// Where else it does: a peer has one connection to each.
 pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
-/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`].
-pub const OTHER_INSIDE: &str = "127.0.0.1:5083";
-/// Where they do in a cluster behind two proxies that both serve every outside address.
-pub const CROSSED_INSIDE: &str = "127.0.0.2:5080";
+/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`]. A
+/// worker tells the two apart by their IP addresses.
+pub const OTHER_INSIDE: &str = "127.0.0.2:5080";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
@@ -290,7 +289,7 @@ impl Cluster {
             }
             Behind::CrossedProxies(..) => {
                 let ProxyPair { a, b, .. } =
-                    fh.spawn_crossed_proxies(PROXY, addr(CROSSED_INSIDE), &pool).await;
+                    fh.spawn_crossed_proxies(PROXY, addr(OTHER_INSIDE), &pool).await;
                 (a, Some(b))
             }
             Behind::TwoProxies(senders) => {

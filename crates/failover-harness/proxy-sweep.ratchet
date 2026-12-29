@@ -1,22 +1,10 @@
 # The ratchet of the quiet sweep of two proxies (ADR-0089): the cells that fail, each
 # with the decision that owns it, and the count of each test's quiet Guaranteed cells.
 
-# The worker asks the proxy it last heard the address on, which writes to a connection
-# its peer no longer has, or has none any more.
-basic-over-tcp-caller/quiet/address-moved/q1-150ms ADR-0089 §2
-basic-over-tcp-caller/quiet/address-moved/q1-3500ms ADR-0089 §2
-basic-over-tcp-caller/quiet/address-moved/q1-700ms ADR-0089 §2
+# No connection opens at the address after it moved: the worker sends by the proxy that
+# lost it, whose dial nobody answers, and no other proxy is asked.
 basic-over-tcp-caller/quiet/address-moved-unnoticed/q1-30050ms ADR-0089 §2
-basic-over-tcp-caller/quiet/proxy-stopped/q1-150ms ADR-0089 §2
-basic-over-tcp-caller/quiet/proxy-stopped/q1-3500ms ADR-0089 §2
-basic-over-tcp-caller/quiet/proxy-stopped/q1-700ms ADR-0089 §2
-basic-over-tls-caller/quiet/address-moved/q1-150ms ADR-0089 §2
-basic-over-tls-caller/quiet/address-moved/q1-3500ms ADR-0089 §2
-basic-over-tls-caller/quiet/address-moved/q1-700ms ADR-0089 §2
 basic-over-tls-caller/quiet/address-moved-unnoticed/q1-30050ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-stopped/q1-150ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-stopped/q1-3500ms ADR-0089 §2
-basic-over-tls-caller/quiet/proxy-stopped/q1-700ms ADR-0089 §2
 
 guaranteed basic-over-tcp-caller/quiet/address-moved 6
 guaranteed basic-over-tcp-caller/quiet/address-moved-unnoticed 2
