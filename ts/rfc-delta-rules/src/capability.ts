@@ -115,15 +115,17 @@ export const capabilitySetInertOnTransactionDerived: RfcRow = {
   on: {
     kind: "header",
     family: ["allow", "supported", "accept", "accept-encoding", "accept-language"],
-    scope: ["ACK"]
+    scope: ["ACK", "CANCEL"]
   },
   rfc: "RFC 3261 §17.1.1.3, §20.5",
   why:
-    "An Allow, Supported or Accept family header handed to the system on an ACK and not relayed: " +
-    "RFC 3261 §20 Tables 2 and 3 mark each not applicable on an ACK, which the captured side broke " +
-    "in relaying it. Allow-Events is outside those tables; a line the replay places on its ACK " +
-    "stays visible.",
-  header: (h) => itemsOf(h, "replayed").length === 0 && advertisementDroppedOn(h, "ACK")
+    "An Allow or Accept family header handed in on an ACK or a CANCEL, or a Supported on an ACK, " +
+    "and not relayed: RFC 3261 §20 Tables 2 and 3 mark each not applicable there, which the " +
+    "captured side broke. A Supported lost on a CANCEL, an Allow-Events, and a line the replay " +
+    "places stay visible.",
+  header: (h) =>
+    itemsOf(h, "replayed").length === 0 &&
+    (advertisementDroppedOn(h, "ACK") || (advertisementDroppedOn(h, "CANCEL") && !is(h, "supported")))
 }
 
 export const capabilitySetNotGenerated: RfcRow = {
