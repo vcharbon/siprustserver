@@ -362,7 +362,8 @@ a `Retry-After`. A limit can also close the connection. A peer that sends too mu
 rate of `limits.refused`, so to refuse it costs little.
 
 `zoned_by` gives the trust zone of each IP address over TCP, on a worker that holds the connections
-itself. What one zone sends acts on no call of another zone. Give the same function to all the workers.
+itself. What one zone sends acts on no call of another zone. A call that the worker makes is in the zone of
+the first answer to its INVITE. Give the same function to all the workers.
 
 Set a limit when you do not trust each peer to send a sensible rate. A worker that holds the
 connections itself has none by default: one peer can then use all the new calls that the worker

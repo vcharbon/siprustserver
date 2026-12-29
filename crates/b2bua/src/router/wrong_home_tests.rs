@@ -164,7 +164,7 @@ fn call_of_peers() -> Call {
 fn a_message_of_a_known_peer_is_of_the_leg_it_has_on_that_home() {
     let (config, mut call) = (config(), call_of_peers());
     let strays = |call: &Call, id: &str, marked: Option<&str>, whence: Whence<'_>| {
-        is_of_another_peer(&config, call, id, marked, whence)
+        is_of_another_peer(&config, call, id, (Wrote::Request, marked), whence)
     };
     for marked in [None, Some("a")] {
         assert!(!strays(&call, "alice-1555", marked, (NORTH, of(Some("box7")))));
@@ -205,19 +205,31 @@ fn a_leg_lives_on_every_home_of_its_realm_with_its_own_peer_alone() {
         (4, "carrier", Some(Stray::OffHome)),
         (NORTH, "carrier", Some(Stray::OffHome)),
     ] {
-        let found = stray(&config, &call, "1-alice-1555", Some("b-1"), (home, Sender::Peer(whose)));
+        let found = stray(
+            &config,
+            &call,
+            "1-alice-1555",
+            (Wrote::Request, Some("b-1")),
+            (home, Sender::Peer(whose)),
+        );
         assert_eq!(found, expected, "from {whose} on home {home}");
         assert_eq!(holds_on_home(&config, &call, "1-alice-1555", home), home == 1 || home == 2);
     }
 }
 
 /// Where nobody is authenticated a zone stands for a peer; a dialled leg nothing of whose
-/// callee came is of any zone.
+/// callee came is with no zone, and may take an answer of any.
 #[test]
 fn a_message_of_another_zone_is_of_no_leg_with_its_own() {
     let (config, mut call) = (config(), call());
+    let judged = |call: &Call, id: &str, wrote: Wrote, whence: Whence<'_>| {
+        is_of_another_peer(&config, call, id, (wrote, None), whence)
+    };
     let strays = |call: &Call, id: &str, whence: Whence<'_>| {
-        is_of_another_peer(&config, call, id, None, whence)
+        let [asks, answers] =
+            [Wrote::Request, Wrote::Answer].map(|wrote| judged(call, id, wrote, whence));
+        assert_eq!(asks, answers, "{id} {whence:?}");
+        asks
     };
     assert!(!strays(&call, "alice-1555", (NORTH, Sender::Unknown)), "no zone is told");
     call.a_leg.zone = Some("core".into());
@@ -226,7 +238,9 @@ fn a_message_of_another_zone_is_of_no_leg_with_its_own() {
     assert!(strays(&call, "alice-1555", (NORTH, Sender::Peer("core"))), "a name is no zone");
     assert!(strays(&call, "alice-1555", (NORTH, Sender::Unknown)));
     assert!(strays(&call, "alice-1555", (SOUTH, Sender::In("core"))));
-    assert!(!strays(&call, "1-alice-1555", (SOUTH, Sender::In("edge"))), "not heard yet");
+    let edge = (SOUTH, Sender::In("edge"));
+    assert!(judged(&call, "1-alice-1555", Wrote::Request, edge), "not heard yet");
+    assert!(!judged(&call, "1-alice-1555", Wrote::Answer, edge), "a transaction tells");
     call.b_legs[0].zone = Some("core".into());
     assert!(strays(&call, "1-alice-1555", (SOUTH, Sender::In("edge"))));
 }

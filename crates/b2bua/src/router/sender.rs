@@ -64,11 +64,15 @@ impl<'a> Sender<'a> {
         self == Self::Unknown
     }
 
-    /// Whether what it sends may be of `leg`: the leg is with it, or with a zone not
-    /// known yet, nothing of its callee having come.
-    pub(super) fn may_write_on(self, leg: &Leg) -> bool {
-        let its = Sender::with(leg);
-        its == self || (its.is_unknown() && matches!(self, Self::In(_)))
+    /// Whether `leg` is with it: what it asks is of that leg.
+    pub(super) fn is_of(self, leg: &Leg) -> bool {
+        Sender::with(leg) == self
+    }
+
+    /// Whether a response it sends, of no transaction found yet, may be of `leg`: the leg
+    /// is with it, or has not heard its callee, whose trust zone is then not known.
+    pub(super) fn may_answer_on(self, leg: &Leg) -> bool {
+        self.is_of(leg) || (Sender::with(leg).is_unknown() && matches!(self, Self::In(_)))
     }
 }
 

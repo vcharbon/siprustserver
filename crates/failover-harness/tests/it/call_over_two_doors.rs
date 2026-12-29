@@ -28,9 +28,10 @@ use crate::call_over_connections::{at, ends_clean, to, OVER, TLS_ALICE, TLS_BOB}
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
 /// Why alice's messages leave their route.
-const ON_PURPOSE: &str = "her first trunk is down, and the second leads to the same peer";
+pub(crate) const ON_PURPOSE: &str =
+    "her first trunk is down, and the second leads to the same peer";
 
-fn to_bob() -> ClusterRecipe {
+pub(crate) fn to_bob() -> ClusterRecipe {
     of_one_realm(to(BOB, "udp"))
 }
 

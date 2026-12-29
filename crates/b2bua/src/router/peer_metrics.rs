@@ -277,6 +277,7 @@ mod tests {
             home: None,
             peer: None,
             zone: None,
+            came_elsewhere: Vec::new(),
         }
     }
 

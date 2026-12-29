@@ -535,6 +535,7 @@ pub fn build_b_leg_on(
         home: home.map(str::to_string),
         peer: None,
         zone: None,
+        came_elsewhere: Vec::new(),
     };
 
     let effect = OutboundSipEffect {

@@ -17,6 +17,7 @@ use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 use sip_message::Transport;
 use sip_net::stream::TrustZone;
+use sip_net_testkit::RecordedSipEntry;
 
 use crate::call_over_connections::{at, ends_clean, to};
 use crate::call_over_two_doors::cancel_of_the_first_invite;
@@ -162,4 +163,68 @@ async fn the_proxys_own_word_that_nobody_is_there_is_taken_on_a_leg_of_a_zone() 
     cluster.fh.advance(Duration::from_secs(5)).await;
     assert!(cluster.is_clear_of(&call_ref).await, "the call waits for a timer");
     ends_clean(cluster, name, &call_ref, &[&alice]).await;
+}
+
+/// Bob sent a 100 alone when his worker is lost: his leg is of no zone on the record. The
+/// worker that takes over answers mallory nothing, and takes his own answer.
+#[tokio::test(start_paused = true)]
+async fn the_leg_of_a_callee_that_has_not_answered_is_nobody_elses_after_a_takeover() {
+    let name = "callee-not-heard-between-zones-taken-over";
+    let (mut cluster, [alice, bob, mallory]) = between_zones(name).await;
+    for rule in ["response-echoes-request-via", "unacked-2xx-not-cleared"] {
+        cluster.fh.allow_rfc_violation(rule, "mallory answers an INVITE that is none of theirs");
+    }
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    let (primary, backup) = worker_ordinals(uas.request());
+    uas.respond(100, "Trying").await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    cluster.fh.advance(Duration::from_secs(1)).await;
+    cluster.kill(&primary, &backup);
+    cluster.fh.advance(Duration::from_secs(1)).await;
+
+    let before = cluster.fh.sip_entries().len();
+    let answer = answer_on_another_branch(&sent_to(&cluster, BOB, "INVITE "));
+    mallory.try_send_datagram(answer.as_bytes(), at(OUTSIDE)).await.expect("sent");
+    cluster.fh.advance(Duration::from_millis(400)).await;
+    let entries = cluster.fh.sip_entries().split_off(before);
+    let is_answered =
+        |entry: &&RecordedSipEntry| entry.to == at(MALLORY) || entry.raw.starts_with(b"ACK ");
+    assert_eq!(entries.iter().filter(is_answered).count(), 0, "{entries:?}");
+    assert!(!entries.iter().any(|e| e.to == at(ALICE) && e.raw.starts_with(b"SIP/2.0 2")));
+
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut hers = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bye = hers.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob, &mallory]).await;
+}
+
+/// The first message of the run sent to `party` whose first line begins with `start`.
+fn sent_to(cluster: &Cluster, party: &str, start: &str) -> String {
+    let entries = cluster.fh.sip_entries();
+    let is_it = |raw: &[u8]| raw.starts_with(start.as_bytes());
+    let found = entries.iter().find(|entry| entry.to == at(party) && is_it(&entry.raw));
+    String::from_utf8_lossy(&found.expect("sent").raw).into_owned()
+}
+
+/// A 200 to `invite`, the branch of its last Via one the worker never drew.
+fn answer_on_another_branch(invite: &str) -> String {
+    let kept = |line: &&str| {
+        ["Via:", "From:", "To:", "Call-ID:", "CSeq:"].iter().any(|name| line.starts_with(name))
+    };
+    let mut lines: Vec<String> = invite.lines().filter(kept).map(str::to_string).collect();
+    let last = lines.iter().rposition(|line| line.starts_with("Via:")).expect("the worker's");
+    lines[last] = lines[last].replace("branch=z9hG4bK", "branch=z9hG4bKinvented");
+    let to = lines.iter().position(|line| line.starts_with("To:")).expect("one");
+    lines[to].push_str(";tag=mallory");
+    format!(
+        "SIP/2.0 200 OK\r\n{}\r\nContact: <sip:m@203.0.113.30>\r\n\
+         Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{ANSWER}",
+        lines.join("\r\n"),
+        ANSWER.len()
+    )
 }

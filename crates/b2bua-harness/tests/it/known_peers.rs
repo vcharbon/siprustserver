@@ -29,6 +29,7 @@ use crate::common::spawn_lb_proxy;
 mod failures;
 mod forged;
 mod shared_identity;
+mod unheard_callee;
 
 const NODE: &str = "192.0.2.10:5060";
 const BOB: &str = "192.0.2.2:5060";

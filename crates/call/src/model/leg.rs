@@ -146,16 +146,55 @@ pub struct Leg {
     pub peer: Option<Box<LegPeer>>,
     /// The trust zone the leg is with, where nobody authenticates peers and the host tells
     /// zones apart: a message from another zone is not of the leg. The caller's from its
-    /// INVITE on; a dialled leg's from the first message of its callee, `None` before.
+    /// INVITE on; a dialled leg's from the first response one of its transactions took,
+    /// `None` before: then a message of no transaction of it is nobody's.
     /// Nothing is sent by it. A body without this slot decodes it as `None`.
     #[serde(default)]
     pub zone: Option<Box<str>>,
+    /// The latest requests of its peer that came in on another home of the leg's realm than
+    /// [`Self::home`], at most [`CAME_ELSEWHERE`]: each is answered, and its answer repeated,
+    /// from there, where its CANCEL and its copies come too (RFC 3261 §9.1, §18.2.2). A body
+    /// without this slot decodes it as none.
+    #[serde(default)]
+    pub came_elsewhere: Vec<CameElsewhere>,
+}
+
+/// How many requests [`Leg::came_elsewhere`] keeps.
+pub const CAME_ELSEWHERE: usize = 8;
+
+/// A request that came in on another home than its leg's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameElsewhere {
+    /// Its top-Via branch: its server transaction.
+    pub branch: String,
+    /// The name of the home it came in on, as [`Leg::home`] names one.
+    pub home: Option<String>,
 }
 
 impl Leg {
     /// The name of the authenticated peer the leg is with, if any.
     pub fn peer_name(&self) -> Option<&str> {
         self.peer.as_ref().map(|peer| peer.name.as_str())
+    }
+
+    /// The home the request of the leg's peer on `branch` came in on: the leg's own but for
+    /// one it keeps as come elsewhere.
+    pub fn home_of(&self, branch: Option<&str>) -> Option<&str> {
+        let is_it = |came: &&CameElsewhere| {
+            branch.is_some_and(|branch| came.branch.eq_ignore_ascii_case(branch))
+        };
+        let elsewhere = self.came_elsewhere.iter().find(is_it);
+        elsewhere.map_or(self.home.as_deref(), |came| came.home.as_deref())
+    }
+
+    /// Keeps that the request on `branch` came in on the home `home`, another than the
+    /// leg's own.
+    pub fn note_elsewhere(&mut self, branch: &str, home: Option<&str>) {
+        self.came_elsewhere.retain(|came| !came.branch.eq_ignore_ascii_case(branch));
+        let past = self.came_elsewhere.len().saturating_add(1).saturating_sub(CAME_ELSEWHERE);
+        let (branch, home) = (branch.to_string(), home.map(str::to_string));
+        let kept = std::mem::take(&mut self.came_elsewhere).into_iter().skip(past);
+        self.came_elsewhere = kept.chain([CameElsewhere { branch, home }]).collect();
     }
 
     /// The name of whom the leg is with, its authenticated peer or else its trust zone.

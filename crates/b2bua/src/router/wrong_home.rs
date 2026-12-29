@@ -5,7 +5,8 @@
 //! new INVITE on the call's identity that no leg on its arrival home holds. Where peers are
 //! authenticated the same goes for what comes from another peer than the leg's, the report of its
 //! CANCEL included, and a leg that names no peer is nobody's. Where they are not and the host tells
-//! trust zones apart, a zone stands for a peer, and a leg dialled is of any until it is heard. A
+//! trust zones apart, a zone stands for a peer, and until its callee is heard a leg dialled takes
+//! the answers to its own requests alone ([`dialled_peer`](super::dialled_peer)). A
 //! leg lives on its home, and on those of its realm, and with its peer whatever its state. Each is
 //! judged at ingress, against the call here or the INVITE that waits to open it, before the router
 //! stamps its call, counts it toward a cap or attributes its transaction: a request answered 481
@@ -44,7 +45,7 @@ pub(super) type Whence<'a> = (u8, Sender<'a>);
 
 /// Whether a leg of `call` holding the Call-ID `call_id` is with `sender`.
 pub(super) fn holds_with(call: &Call, call_id: &str, sender: Sender<'_>) -> bool {
-    legs(call).any(|leg| leg.call_id == call_id && sender.may_write_on(leg))
+    legs(call).any(|leg| leg.call_id == call_id && sender.is_of(leg))
 }
 
 /// Whether a leg of `call` holding the Call-ID `call_id` lives on the home
@@ -86,20 +87,32 @@ fn names_no_leg(
     !legs(call).any(|leg| leg.call_id == call_id && is_of(leg))
 }
 
-/// Whether a message under the Call-ID `call_id` names no leg of `call` with who
+/// What a message judged here is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    Request,
+    /// A response no client transaction took.
+    Answer,
+}
+
+/// Whether what was `wrote` under the Call-ID `call_id` names no leg of `call` with who
 /// sent it, its authenticated peer or its trust zone, on the home it arrived on, as
 /// [`is_off_home`] judges homes. Never where neither it nor a leg names either.
 fn is_of_another_peer(
     config: &B2buaConfig,
     call: &Call,
     call_id: &str,
-    marked: Option<&str>,
+    (wrote, marked): (Wrote, Option<&str>),
     (home, sender): Whence<'_>,
 ) -> bool {
     if sender.is_unknown() && legs(call).all(|leg| leg.with().is_none()) {
         return false;
     }
-    let is_of = |leg: &Leg| sender.may_write_on(leg) && lives_on(config, leg, home);
+    let is_with = |leg: &Leg| match wrote {
+        Wrote::Request => sender.is_of(leg),
+        Wrote::Answer => sender.may_answer_on(leg),
+    };
+    let is_of = |leg: &Leg| is_with(leg) && lives_on(config, leg, home);
     names_no_leg(call, call_id, marked, is_of)
 }
 
@@ -110,19 +123,20 @@ enum Stray {
     OfAnotherPeer,
 }
 
-/// Why a message under the Call-ID `call_id` that comes from `whence` is of no
+/// Why what was `wrote` under the Call-ID `call_id` and comes from `whence` is of no
 /// leg of `call`, the leg `marked` its call mark names; `None` when it is of one.
 fn stray(
     config: &B2buaConfig,
     call: &Call,
     call_id: &str,
-    marked: Option<&str>,
+    (wrote, marked): (Wrote, Option<&str>),
     whence: Whence<'_>,
 ) -> Option<Stray> {
     if config.home_count() > 1 && is_off_home(config, call, call_id, marked, whence.0) {
         return Some(Stray::OffHome);
     }
-    is_of_another_peer(config, call, call_id, marked, whence).then_some(Stray::OfAnotherPeer)
+    is_of_another_peer(config, call, call_id, (wrote, marked), whence)
+        .then_some(Stray::OfAnotherPeer)
 }
 
 /// What a message on a call's identity falls on here.
@@ -163,7 +177,9 @@ pub(super) fn falls_on_a_call_of_others(
     let call_id = req.call_id().as_str();
     match here(ctx, call_ref, whence) {
         Here::OfAnother => true,
-        Here::Call(call) => stray(&ctx.config, &call, call_id, None, whence).is_some(),
+        Here::Call(call) => {
+            stray(&ctx.config, &call, call_id, (Wrote::Request, None), whence).is_some()
+        }
         Here::Nothing => false,
     }
 }
@@ -199,8 +215,8 @@ pub(super) async fn refused(
         return true;
     }
     let here = here(ctx, call_ref, whence);
-    let judge = |call_id: &str, marked: Option<&str>| match &here {
-        Here::Call(call) => stray(&ctx.config, call, call_id, marked, whence),
+    let judge = |call_id: &str, said: (Wrote, Option<&str>)| match &here {
+        Here::Call(call) => stray(&ctx.config, call, call_id, said, whence),
         Here::OfAnother => Some(Stray::OfAnotherPeer),
         Here::Nothing => None,
     };
@@ -220,12 +236,11 @@ pub(super) async fn refused_in_turn(
         return false;
     };
     let whence = (*home, Sender::of_event(event));
-    let judge = |call_id: &str, marked: Option<&str>| {
-        is_of_another_peer(&ctx.config, call, call_id, marked, whence)
-            .then_some(Stray::OfAnotherPeer)
+    let judge = |call_id: &str, said: (Wrote, Option<&str>)| {
+        is_of_another_peer(&ctx.config, call, call_id, said, whence).then_some(Stray::OfAnotherPeer)
     };
     if let CallEvent::Cancelled { call_id, .. } = event {
-        let refused = judge(call_id, None).is_some();
+        let refused = judge(call_id, (Wrote::Request, None)).is_some();
         if refused {
             count_request_of_another(ctx, event);
         }
@@ -235,13 +250,13 @@ pub(super) async fn refused_in_turn(
 }
 
 /// End the message `event` carries, resolved by `res`, when `judge`, handed its
-/// Call-ID and the leg its call mark names, tells that it is of no leg of its
+/// Call-ID, what it is and the leg its call mark names, tells that it is of no leg of its
 /// call; whether it did. A request is answered 481, an ACK and a response dropped.
 async fn end_stray(
     ctx: &RouterCtx,
     (event, matched_client_txn): (&CallEvent, bool),
     res: &Resolution,
-    judge: impl Fn(&str, Option<&str>) -> Option<Stray>,
+    judge: impl Fn(&str, (Wrote, Option<&str>)) -> Option<Stray>,
 ) -> bool {
     let CallEvent::Sip { message, src, home, .. } = event else { return false };
     let marked = res.indexed.is_none().then_some(res.source_leg_id.as_str());
@@ -249,18 +264,15 @@ async fn end_stray(
         SipMessage::Request(req) => req,
         SipMessage::Response(_) if matched_client_txn => return false,
         SipMessage::Response(resp) => {
-            match judge(resp.call_id().as_str(), marked) {
+            match judge(resp.call_id().as_str(), (Wrote::Answer, marked)) {
                 None => return false,
                 Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_response(),
-                Some(Stray::OfAnotherPeer) => {
-                    ctx.metrics.bump_another_peer_response();
-                    count_stray(ctx, event);
-                }
+                Some(Stray::OfAnotherPeer) => count_answer_of_another(ctx, event),
             }
             return true;
         }
     };
-    match judge(req.call_id().as_str(), marked) {
+    match judge(req.call_id().as_str(), (Wrote::Request, marked)) {
         None => return false,
         Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_request(),
         Some(Stray::OfAnotherPeer) => count_request_of_another(ctx, event),
@@ -282,7 +294,9 @@ async fn refused_cancel(
     whence: Whence<'_>,
 ) -> bool {
     let is_of_another = match here(ctx, call_ref, whence) {
-        Here::Call(call) => is_of_another_peer(&ctx.config, &call, call_id, None, whence),
+        Here::Call(call) => {
+            is_of_another_peer(&ctx.config, &call, call_id, (Wrote::Request, None), whence)
+        }
         Here::OfAnother => true,
         Here::Nothing => false,
     };
@@ -296,6 +310,12 @@ async fn refused_cancel(
 
 fn count_request_of_another(ctx: &RouterCtx, event: &CallEvent) {
     ctx.metrics.bump_another_peer_request();
+    count_stray(ctx, event);
+}
+
+/// Counts the response `event` carries, dropped as another peer's.
+pub(super) fn count_answer_of_another(ctx: &RouterCtx, event: &CallEvent) {
+    ctx.metrics.bump_another_peer_response();
     count_stray(ctx, event);
 }
 

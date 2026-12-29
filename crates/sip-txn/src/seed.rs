@@ -218,6 +218,16 @@ impl TxnSeed {
         }
     }
 
+    /// The top-Via branch of the request a server transaction answers; `None` for a client
+    /// one.
+    pub fn server_branch(&self) -> Option<&str> {
+        match self.stated() {
+            (_, true) => None,
+            (Stated::Request(req), false) => req.top_via().branch(),
+            (Stated::Response(resp), false) => resp.top_via().branch(),
+        }
+    }
+
     /// The leg it names: a client transaction's in the `lg` of its Via.
     pub fn leg_id(&self) -> Option<String> {
         match self {

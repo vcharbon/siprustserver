@@ -115,6 +115,7 @@ pub fn build_initial_call_as(
         home: home.map(str::to_string),
         peer: peer.map(Box::new),
         zone: None,
+        came_elsewhere: Vec::new(),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

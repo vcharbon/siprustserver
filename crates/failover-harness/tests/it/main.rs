@@ -180,6 +180,7 @@ mod refused_reinvite_repeated_at_the_takeover;
 mod reinvite_2xx_acked_through_the_primary;
 mod reinvite_2xx_acked_while_the_copy_stalls;
 mod reinvite_answer_failover;
+mod reinvite_at_the_second_door;
 mod reinvite_copies_unread_at_the_freeze;
 mod reinvite_naming_no_replica_during_a_departure;
 mod reinvite_refused_by_proxy;

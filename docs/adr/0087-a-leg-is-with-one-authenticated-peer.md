@@ -97,8 +97,8 @@ the same; a list of names cut short is told as such, for a name missing there pr
 ### 5. Over plain TCP a trust zone stands for the name
 
 The host may say which trust zone an address is of (`TrustZoneOf`). §2 then holds between zones
-(`Leg::zone`). But a dialled leg takes the zone of its first answer; an answer of no zone is a front
-proxy's own word, and is taken; the `callRef` and the index tell no zones apart, so an INVITE under
+(`Leg::zone`). But a dialled leg takes the zone of the first answer that a transaction of its own
+takes, and nothing of the leg is taken before; an answer of no zone is a front proxy's own word, and is taken; the `callRef` and the index tell no zones apart, so an INVITE under
 the identity of another zone's call is refused, not a call of its own; and nothing is sent by a zone.
 
 ## Departures
