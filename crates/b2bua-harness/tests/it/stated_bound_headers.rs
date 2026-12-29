@@ -8,6 +8,7 @@ use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{HeaderUpdate, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaScene, B2buaSut};
 use call::features::StatedHeaders;
+use sip_message::header::HeaderName;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -75,4 +76,38 @@ async fn bound_headers_and_advertisements_are_never_stamped() {
     for (name, _) in STATED {
         assert!(reported.contains(name), "the report names {name}: {reported}");
     }
+}
+
+/// An advertisement a route adds to the finals rides no final a peer answers
+/// with, one that carries none included: it is left out of the call, and one
+/// report names it.
+#[tokio::test(start_paused = true)]
+async fn an_advertisement_a_route_adds_to_the_finals_is_reported() {
+    let mut stated = StatedHeaders::default();
+    let accept = HeaderUpdate::Add(vec!["text/plain".to_string()]);
+    stated.originator_finals.insert("Accept".to_string(), accept);
+    let mut s = B2buaScene::with_b2bua("stated-finals-advertisement", |bob_port| {
+        let engine = ScriptedDecisionEngine::builder()
+            .fallback(move |_| {
+                let mut route = route_to("127.0.0.1", bob_port);
+                route.features.stated_headers = Some(stated.clone());
+                NewCallResponse::Route(route)
+            })
+            .build();
+        B2buaSut::builder(Arc::new(engine))
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+    let answer = call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+    let defects = s.b2bua.take_model_violations();
+    let _report = s.finish().await;
+
+    assert_eq!(answer.raw(HeaderName::Accept).count(), 0);
+    assert_eq!(defects.len(), 1, "{defects:?}");
+    let reported = defects[0].lines().next().unwrap_or_default();
+    assert!(reported.contains("Accept"), "the report names it: {reported}");
 }
