@@ -96,10 +96,10 @@ it across its decision round trip (`B2BUA_CALL_CONTROL_TIMEOUT_MS`): a bulk
 reclaim defers a call whose lock a turn holds to that call's own queue
 (ADR-0010 X2), so neither threshold depends on that timeout. The longest wait
 of a router turn is on the node's own clock: arming a reclaimed call that ends
-undecided while its backup owes a thaw catch-up (ADR-0045 item 12) waits
-that bound out twice, before the write and before the effects leave, then the
-sync cap, 4.1 s at the defaults, and boot refuses a stall threshold not above
-it. The stall threshold defaults to 10 s: a lower one would exit a CPU-starved
+undecided while its backup owes a thaw catch-up (ADR-0045 item 12) waits at
+most that bound twice, before the write and before the effects leave, and the
+sync cap, 4.1 s at the defaults; boot refuses a stall threshold not above
+that. The stall threshold defaults to 10 s: a lower one would exit a CPU-starved
 worker that still serves its calls. A bulk reclaim beats the router's pulse
 per call. Under the `cpu_starve` chaos the 0.5 CPU
 quota is shared by every runnable thread: with N runtime threads busy, a
