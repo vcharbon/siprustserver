@@ -22,15 +22,15 @@ use super::door::{Door, Guest, TurnedAway};
 use super::inbound::Inbound;
 use super::keeping::keep;
 use super::limits::{places, BindStreamOpts, StreamLimits};
-use super::outbox::Refused;
+use super::outbox::{Given, Refused};
 use super::secure::{Ends, Insecure, PeerKey, PeerKeys, PeerName, Securing};
 use super::securings::Securings;
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
-    BindError, BindErrorReason, ConnectionId, OpenedTap, PeerAt, PreIngressHook, Recipient,
-    RecvTap, SendError, SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
+    BindError, BindErrorReason, ConnectionId, PeerTap, PreIngressHook, Recipient, RecvTap,
+    SendError, SendErrorKind, Sign, UdpEndpointCounters, UdpPacket, UnreachedTap, Unsent,
 };
 
 /// The wait after a failed accept, so that a lasting failure (no descriptor
@@ -49,7 +49,7 @@ pub(super) struct Shared {
     pub traffic: Arc<Traffic>,
     pub pre_ingress: Option<PreIngressHook>,
     unreached: OnceLock<UnreachedTap>,
-    opened: OnceLock<OpenedTap>,
+    signs: OnceLock<PeerTap>,
     pub clock: Clock,
     pub securing: Option<Arc<dyn Securing>>,
     securing_on: Handle,
@@ -85,8 +85,8 @@ impl Shared {
         if served.counted.ended == CloseReason::RefusedByPeer {
             connection.outbox.finish();
             tracing::warn!(peer = %connection.peer, "the peer refused this side's connection");
-            for message in connection.outbox.take_unheard() {
-                self.lose(message, connection);
+            for given in connection.outbox.take_unheard() {
+                self.lose(given, connection, false);
             }
         }
     }
@@ -122,37 +122,40 @@ impl Shared {
     }
 
     /// [`forget`](Self::forget) a connection that never opened, each message
-    /// that waited on it told to the unreached tap.
-    pub fn give_up(&self, connection: &Connection) {
+    /// that waited on it told to the unreached tap: `is_unanswered` where nobody answered.
+    pub fn give_up(&self, connection: &Connection, is_unanswered: bool) {
         connection.outbox.finish();
-        for message in connection.outbox.take_waiting() {
-            self.lose(message, connection);
+        for given in connection.outbox.take_waiting() {
+            self.lose(given, connection, is_unanswered);
         }
         self.forget(connection);
     }
 
-    /// Tells that `connection`, open from here on, is.
-    pub fn tell_opened(&self, connection: &Connection) {
-        if let Some(tap) = self.opened.get() {
-            tap(connection.peer);
+    pub fn tell_sign(&self, connection: &Connection, sign: Sign) {
+        if let Some(tap) = self.signs.get() {
+            tap(connection.peer, sign);
         }
     }
 
-    fn tell_unreached(&self, message: Bytes, peer: SocketAddr) {
+    fn tell_unreached(&self, unsent: Unsent) {
         if let Some(tap) = self.unreached.get() {
             bump(&self.tally.unreached);
-            tap(message, peer);
+            tap(unsent);
         }
     }
 
-    /// Tells that `message`, which its sender takes for sent, never reached the peer
-    /// of `connection`, or counts it as unsent where nobody listens.
-    pub fn lose(&self, message: Bytes, connection: &Connection) {
+    /// Tells that `given`, which its sender takes for sent, never reached the peer
+    /// of `connection`, `is_unanswered` where nobody answered there; or counts it as unsent
+    /// where nobody listens.
+    pub fn lose(&self, given: Given, connection: &Connection, is_unanswered: bool) {
         self.traffic.of(connection.meant_for.as_ref()).unreached();
         if self.unreached.get().is_none() {
             bump(&self.tally.unsent);
         }
-        self.tell_unreached(message, connection.peer);
+        let (to, peer) = (connection.peer, connection.meant_for.clone());
+        let Given { message, is_handed } = given;
+        let may_leave_elsewhere = is_unanswered && !is_handed;
+        self.tell_unreached(Unsent { message, to, peer, may_leave_elsewhere });
     }
 
     /// What `securing` makes of a connection by `deadline`, on the runtime for
@@ -281,6 +284,9 @@ impl Shared {
     fn way_of(&self, recipient: &Recipient, dst: SocketAddr) -> Way {
         match self.key_of(recipient) {
             Some(who) => self.way_with(who, recipient, dst),
+            None if matches!(recipient, Recipient::Handed(_)) && self.securing.is_none() => {
+                self.way_to(dst)
+            }
             None if matches!(recipient, Recipient::Connection(_)) => {
                 let mut found = self.way_to(dst)?;
                 found.to = DialledTo::Answer;
@@ -295,7 +301,10 @@ impl Shared {
     fn key_of(&self, recipient: &Recipient) -> Option<PeerKey> {
         match recipient {
             Recipient::Connection(connection) => connection.peer(),
-            Recipient::Peer(peer) => self.securing.as_ref().map(|_| self.peers.of(&peer.name)),
+            Recipient::Peer(_) | Recipient::Handed(_) => {
+                self.securing.as_ref()?;
+                recipient.name().map(|name| self.peers.of(name))
+            }
         }
     }
 
@@ -309,7 +318,7 @@ impl Shared {
     fn open_or_place(&self, who: PeerKey, recipient: &Recipient, dst: SocketAddr) -> Leads {
         let last_at = match recipient {
             Recipient::Peer(peer) => peer.last_at.map(canonical),
-            Recipient::Connection(_) => None,
+            Recipient::Connection(_) | Recipient::Handed(_) => None,
         };
         let open = |is_there: &dyn Fn(SocketAddr) -> bool| {
             let last = last_at.filter(|at| is_there(*at));
@@ -326,7 +335,7 @@ impl Shared {
         if let Some(elsewhere) = open(&|_| true) {
             return Leads::Open(elsewhere);
         }
-        let Recipient::Peer(PeerAt { name, .. }) = recipient else { return Leads::Nowhere };
+        let Some(name) = recipient.name() else { return Leads::Nowhere };
         let first = self.places(name).into_iter().next();
         first.map_or(Leads::Nowhere, |first| Leads::Place(name.clone(), first))
     }
@@ -373,7 +382,7 @@ impl Shared {
     fn named_by(&self, recipient: &Recipient) -> Option<Arc<Connection>> {
         match recipient {
             Recipient::Connection(connection) => self.table.get(*connection),
-            Recipient::Peer(_) => None,
+            Recipient::Peer(_) | Recipient::Handed(_) => None,
         }
     }
 
@@ -491,7 +500,7 @@ impl StreamEndpoint {
             traffic,
             pre_ingress: bind.pre_ingress,
             unreached: OnceLock::new(),
-            opened: OnceLock::new(),
+            signs: OnceLock::new(),
             clock: bind.clock,
             securing,
             securing_on: securing_on.unwrap_or_else(Handle::current),
@@ -507,10 +516,10 @@ impl StreamEndpoint {
         Ok(Self { shared, accepting, keeping })
     }
 
-    /// Puts `message` on the connection `way` gives, and opens a new one.
-    fn put(&self, message: &Bytes, way: Way) -> Result<(), Refused> {
+    /// Puts `given` on the connection `way` gives, and opens a new one.
+    fn put(&self, given: &Given, way: Way) -> Result<(), Refused> {
         let found = way?;
-        let put = found.connection.outbox.push(message.clone());
+        let put = found.connection.outbox.push(given.clone());
         self.shared.begin(found);
         put
     }
@@ -563,12 +572,15 @@ impl UdpEndpoint for StreamEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         let dst = canonical(dst);
         let message = Bytes::copy_from_slice(buf);
-        let put = match self.put(&message, self.shared.way_to(dst)) {
-            Err(Refused::Ending) => self.put(&message, self.shared.way_to(dst)),
+        let given = Given::from(message.clone());
+        let put = match self.put(&given, self.shared.way_to(dst)) {
+            Err(Refused::Ending) => self.put(&given, self.shared.way_to(dst)),
             put => put,
         };
-        if put.is_err() {
-            self.shared.tell_unreached(message, dst);
+        if let Err(refused) = put {
+            let may_leave_elsewhere = refused == Refused::Unserved;
+            let peer = self.shared.peer_at(dst);
+            self.shared.tell_unreached(Unsent { message, to: dst, peer, may_leave_elsewhere });
         }
         put.map_err(refusal)
     }
@@ -584,14 +596,19 @@ impl UdpEndpoint for StreamEndpoint {
         let shared = &self.shared;
         let open = shared.named_by(recipient);
         let open = open.map(Found::open);
-        let mut put = self.put(&message, open.ok_or(Refused::Ending));
+        let is_handed = matches!(recipient, Recipient::Handed(_));
+        let given = Given { message: message.clone(), is_handed };
+        let mut put = self.put(&given, open.ok_or(Refused::Ending));
         for _ in 0..2 {
             if put == Err(Refused::Ending) {
-                put = self.put(&message, shared.way_of(recipient, dst));
+                put = self.put(&given, shared.way_of(recipient, dst));
             }
         }
-        if put.is_err() && matches!(recipient, Recipient::Peer(_)) {
-            shared.tell_unreached(message, dst);
+        let is_told = !matches!(recipient, Recipient::Connection(_));
+        if let (Err(refused), true) = (put, is_told) {
+            let may_leave_elsewhere = refused == Refused::Unserved && !is_handed;
+            let peer = recipient.name().cloned();
+            shared.tell_unreached(Unsent { message, to: dst, peer, may_leave_elsewhere });
         }
         put.map_err(refusal)
     }
@@ -673,12 +690,12 @@ impl UdpEndpoint for StreamEndpoint {
         self.shared.unreached.set(tap).is_ok()
     }
 
-    fn install_opened_tap(&self, tap: OpenedTap) -> bool {
-        if self.shared.opened.set(tap.clone()).is_err() {
+    fn install_peer_tap(&self, tap: PeerTap) -> bool {
+        if self.shared.signs.set(tap.clone()).is_err() {
             return false;
         }
         if let Some(peer) = self.shared.table.any_open() {
-            tap(peer);
+            tap(peer, Sign::Opened);
         }
         true
     }

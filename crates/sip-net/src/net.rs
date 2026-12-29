@@ -52,7 +52,7 @@ pub trait UdpEndpoint: Send + Sync {
         recipient: &Recipient,
     ) -> Result<(), SendError> {
         match recipient {
-            Recipient::Connection(_) => self.send_to(buf, dst).await,
+            Recipient::Connection(_) | Recipient::Handed(_) => self.send_to(buf, dst).await,
             Recipient::Peer(peer) => Err(SendError {
                 message: format!("no peer is authenticated here, {} neither", peer.name),
                 kind: SendErrorKind::NotConnected,
@@ -220,10 +220,10 @@ pub trait UdpEndpoint: Send + Sync {
         false
     }
 
-    /// Install the tap told of each connection that opens here, and at once of one open
-    /// already. Returns `false` where none does (UDP). An endpoint that wraps another
+    /// Install the tap told of each connection that opens here, at once of one open
+    /// already, and of what each peer writes. Returns `false` where none does (UDP). An endpoint that wraps another
     /// forwards it.
-    fn install_opened_tap(&self, tap: crate::types::OpenedTap) -> bool {
+    fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
         let _ = tap;
         false
     }
@@ -334,8 +334,8 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
         (**self).install_unreached_tap(tap)
     }
-    fn install_opened_tap(&self, tap: crate::types::OpenedTap) -> bool {
-        (**self).install_opened_tap(tap)
+    fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
+        (**self).install_peer_tap(tap)
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         (**self).answer_options_after_release(hold)

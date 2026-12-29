@@ -248,7 +248,9 @@ async fn a_worker_is_told_of_what_no_link_takes() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let tap = {
         let told = told.clone();
-        move |message: sip_message::Bytes, to| told.lock().unwrap().push((message.len(), to))
+        move |unsent: sip_net::Unsent| {
+            told.lock().unwrap().push((unsent.message.len(), unsent.to));
+        }
     };
     assert!(worker.tcp.install_unreached_tap(Arc::new(tap)));
     worker.tcp.send_to(&asks(3), at(9)).await.expect_err("no link is open");
@@ -389,7 +391,7 @@ async fn a_worker_is_told_of_what_its_lost_link_did_not_write() {
     let worker = worker(&streams).await;
     let told = Arc::new(Mutex::new(0));
     let count = told.clone();
-    worker.tcp.install_unreached_tap(Arc::new(move |_, _| *count.lock().unwrap() += 1));
+    worker.tcp.install_unreached_tap(Arc::new(move |_| *count.lock().unwrap() += 1));
     let proxy = proxy_within(&streams, LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT });
     advance_settled(Duration::from_millis(20)).await;
     for nth in 0..40 {

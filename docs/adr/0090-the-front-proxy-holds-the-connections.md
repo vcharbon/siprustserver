@@ -26,7 +26,7 @@ the header from all that comes from outside, over UDP too, so nobody outside sta
 ### 2. A core for each outside address, a home for each at the worker
 
 The home of a leg names the outside address the leg is on. Contact and Record-Route state that
-address and its transport, and the Via on the link says TCP. The UDP core has no part in it.
+address and its transport, and the Via on the link says TCP.
 A Route that names any address of this proxy is its own (RFC 3261 §16.4), so a request that comes
 in at another address than its call's reaches the worker, which refuses it 481 (ADR-0080 §4).
 
@@ -58,11 +58,15 @@ datagrams alone, as its envelope names neither home nor peer. The Limits state w
 ### 5. A worker is told that nobody was reached
 
 A worker's request that no connection to its peer carried, or whose host name led to no address in
-time, draws the 503 of RFC 3261 §16.9, marked
-`unreached=yes` and naming no peer. The worker's transaction acknowledges it and ends as the failed
+time, draws the 503 of RFC 3261 §16.9, marked `unreached=yes` and naming no peer. The worker's transaction acknowledges it and ends as the failed
 connection of ADR-0085 §3 does, `timeout_kind: "unreachable"`. A 503 of the peer is an answer: it
 leaves a call up where it answers a liveness probe, and the word of the proxy ends it. The name of a
 host is not looked up for a named peer: whoever is there may be another (ADR-0087 §4).
+
+Where nobody answered the connect, and no peer was heard at that outside address for `held_within`,
+the network may lead the address to another proxy. The message goes back on a link with
+`handed=` and where it was to go; the worker, any for an answer, passes it to a proxy at another
+IP, which writes it as it is, once. Its Via names the address both share.
 
 ### 6. A new call goes where a link is open
 
@@ -71,12 +75,11 @@ is open, else another does, and with none the call draws 503. A call that exists
 link: that is opened again sooner. The UDP core places by health alone. The proxy links to each
 worker it probes, wherever its address moves.
 
-An end with no room stops reading its link, so nothing read is lost. The other end's room fills, and
-it refuses the next request at once. A worker that reads nothing for as long as a silent machine is given is
-lost (ADR-0089 §5); one that reads on, but takes longer than `write_within` for one message, has its link closed
-and still gets what was written. What a closed link did not carry
-goes to the call's other owner or is refused to its sender (ADR-0089 §5); at a worker it leaves by
-another link, else its transaction ends as `unreachable`.
+An end with no room stops reading its link; the other end's room fills, and it refuses the next
+request at once. A worker that reads nothing for as long as a silent machine is given is lost
+(ADR-0089 §5); one that takes longer than `write_within` for one message has its link closed and
+still gets what was written. What a closed link did not carry goes to the call's other owner or is
+refused to its sender; at a worker it leaves by another link, else ends as `unreachable`.
 
 A worker sends by the proxy that holds the outside address: the one a connection last opened at. Each
 proxy says so with an OPTIONS on its links, as one opens, once in 100 ms at most, and with its age on a
@@ -98,8 +101,8 @@ A host gives the proxy its outside addresses, what secures each and what limits 
 hold no connection. All is checked before a socket is bound: an address over TLS cannot be stated
 without what secures it, and the link carries the longest message of a peer and what it states of it.
 
-The proxy secures the peers and holds them to their limits. A worker is given neither, and no
-ingress brake covers a link: the transaction layer refuses new calls on arrival while the event
+The proxy, not the worker, secures the peers and holds them to their limits. No ingress
+brake covers a link: the transaction layer refuses new calls on arrival while the event
 queue is past its gate (ADR-0050 §9), and an end nobody reads stops reading.
 
 The links of a proxy leave from an IP address of its own node, stated by the host: a worker tells
@@ -122,9 +125,7 @@ proxies apart by it, and one that moves would bring its answers to another proxy
 
 ## Alternatives considered
 
-- **An envelope around each message.** Rejected: a trace of the link would not be SIP, and no tool of
-  SIP would read it.
-- **TLS on the link.** Rejected: it protects from whoever is already on the internal plane, which the
-  UDP path trusts as much.
-- **A plain 503 for a peer not reached.** Rejected: the worker would take it for the word of a peer
-  that is alive.
+- **An envelope around each message.** Rejected: a trace of the link would not be SIP.
+- **TLS on the link.** Rejected: UDP trusts the internal plane as much.
+- **A plain 503 for a peer not reached.** Rejected: the worker would take it for the word of a live
+  peer.

@@ -9,7 +9,10 @@ use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::LinkLimits;
 use sip_net::stream::{ByteStreams, StreamEndpoint};
-use sip_net::{BindStreamOpts, BindUdpOpts, OpenedTap, Origin, Recipient, UdpEndpoint};
+use sip_net::{
+    BindStreamOpts, BindUdpOpts, Handed, Origin, PeerTap, Recipient, SendErrorKind, Sign,
+    UdpEndpoint,
+};
 use sip_net_testkit::SimulatedStreams;
 use tokio::io::AsyncReadExt;
 
@@ -192,11 +195,83 @@ async fn a_listener_tells_of_a_connection_open_already() {
     let _open = streams.connect(at(PEER), at(9)).await.expect("opens");
     advance_settled(SOON).await;
     let told = Arc::new(Mutex::new(Vec::new()));
-    let tap: OpenedTap = {
+    let tap: PeerTap = {
         let told = told.clone();
-        Arc::new(move |peer| told.lock().unwrap().push(peer))
+        Arc::new(move |peer, sign| told.lock().unwrap().push((peer, sign)))
     };
-    assert!(listener.install_opened_tap(tap.clone()));
-    assert_eq!(*told.lock().unwrap(), [at(PEER)]);
-    assert!(!listener.install_opened_tap(tap), "one is told");
+    assert!(listener.install_peer_tap(tap.clone()));
+    assert_eq!(*told.lock().unwrap(), [(at(PEER), Sign::Opened)]);
+    assert!(!listener.install_peer_tap(tap), "one is told");
+}
+
+/// A message to an address for another proxy to write.
+fn elsewhere() -> Handed {
+    Handed { to: Some(at(PEER)), peer: None }
+}
+
+/// A request and an answer that one proxy could not send reach the other as they are,
+/// whom they are for beside them; the worker between reads neither.
+#[tokio::test(start_paused = true)]
+async fn what_one_proxy_cannot_send_leaves_by_the_other() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let (worker, proxies) = two_proxies(&streams).await;
+    let handed = elsewhere();
+    let answer = b"SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
+    for (message, dst) in [(asks(3), WORKER), (answer, PROXY)] {
+        let first = &proxies[0].0.tcp;
+        first.pass_on(&message, at(dst), Origin::Elsewhere(&handed), None).await.expect("sends");
+        let packet = received(&*proxies[1].0.tcp).await;
+        assert_eq!(packet.raw, message);
+        assert_eq!(packet.handed.as_deref(), Some(&handed));
+        assert!(worker.tcp.try_recv().is_none());
+        assert_eq!(lengths(&**first), Vec::<usize>::new(), "it does not come back");
+    }
+    assert_eq!(worker.links.counters().to_the_other, 2);
+}
+
+/// A proxy that heard a peer at the address lately holds it: no other is asked.
+#[tokio::test(start_paused = true)]
+async fn a_proxy_that_heard_a_peer_lately_asks_no_other() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let (_worker, proxies) = two_proxies(&streams).await;
+    let (handed, limits) = (elsewhere(), LinkLimits::DEFAULT);
+    let hand = || proxies[0].0.tcp.pass_on(&[], at(WORKER), Origin::Elsewhere(&handed), None);
+    proxies[0].1.opened_from(PEER).await;
+    advance_settled(limits.held_within - SOON * 2).await;
+    let refused = hand().await.expect_err("it holds the address");
+    assert_eq!(refused.kind, SendErrorKind::NotConnected);
+    advance_settled(SOON * 2).await;
+    let message = asks(3);
+    let first = &proxies[0].0.tcp;
+    first.pass_on(&message, at(WORKER), Origin::Elsewhere(&handed), None).await.expect("sends");
+    assert_eq!(received(&*proxies[1].0.tcp).await.raw, message);
+}
+
+/// With no other proxy linked, the worker is told that its request, as it gave it, reached
+/// nobody; an answer and what no message is are gone.
+#[tokio::test(start_paused = true)]
+async fn a_worker_with_one_proxy_alone_is_told_that_nobody_was_reached() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let worker = worker_at(&streams, WORKER, LinkLimits::DEFAULT).await;
+    let proxy = proxy_to(&streams, PROXY, &[WORKER], LinkLimits::DEFAULT);
+    advance_settled(SOON).await;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tap = told.clone();
+    worker.tcp.install_unreached_tap(Arc::new(move |unsent: sip_net::Unsent| {
+        tap.lock().unwrap().push((unsent.message, unsent.may_leave_elsewhere));
+    }));
+    let rest = "Via: SIP/2.0/TCP 192.0.2.2;branch=z9hG4bKw\r\nMax-Forwards: 70\r\n\
+                From: <sip:a@example.com>;tag=a\r\nTo: <sip:b@example.com>;tag=b\r\n\
+                Call-ID: handed\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n";
+    let start = "BYE sip:b@192.0.2.200 SIP/2.0\r\n";
+    let written = format!("{start}Via: SIP/2.0/TCP 198.51.100.1;branch=z9hG4bKp\r\n{rest}");
+    let answer = format!("SIP/2.0 200 OK\r\n{rest}");
+    let handed = elsewhere();
+    for message in [written.into_bytes(), answer.into_bytes(), asks(3)] {
+        let origin = Origin::Elsewhere(&handed);
+        proxy.tcp.pass_on(&message, at(WORKER), origin, None).await.expect("sends");
+        advance_settled(SOON).await;
+    }
+    let expected = format!("{start}{rest}");
+    assert_eq!(*told.lock().unwrap(), [(expected.into_bytes().into(), false)]);
 }

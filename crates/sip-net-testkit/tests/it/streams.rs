@@ -544,8 +544,8 @@ async fn what_no_connection_opened_for_is_told_to_the_unreached_tap() {
     let net = network();
     let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
     let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
-    assert!(alice.install_unreached_tap(std::sync::Arc::new(move |message, peer| {
-        let _ = told.send((message, peer));
+    assert!(alice.install_unreached_tap(std::sync::Arc::new(move |unsent: sip_net::Unsent| {
+        let _ = told.send((unsent.message, unsent.to));
     })));
     alice.send_to(&message(0, 0), at(2)).await.expect("sends");
     received(&*bob).await;

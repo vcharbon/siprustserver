@@ -8,11 +8,13 @@
 //! X-Siprust-Outside: tls/198.51.100.1:5061;unreached=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;leaving=yes
 //! X-Siprust-Outside: tls/198.51.100.1:5061;held=40
+//! X-Siprust-Outside: tls/198.51.100.1:5061;handed=203.0.113.9:5061;for=carrier.example.com
 //! ```
 //!
 //! The first is towards the worker, the second towards the proxy, and the third on the
-//! proxy's own answer to a request of the worker that reached nobody. The last two are on an
-//! OPTIONS of the link itself and on its answer ([`OfTheLink`]). The certificate of
+//! proxy's own answer to a request of the worker that reached nobody. The next two are on an
+//! OPTIONS of the link itself and on its answer ([`OfTheLink`]). The last is on a message one
+//! proxy could not send, on its way to another by the worker ([`Handed`]). The certificate of
 //! `peer` adds `sha256`, `serial` and `issuer`, in hexadecimal digits, and an
 //! `authority` and a `name` for each of its own. A parameter of another name is not
 //! read.
@@ -26,7 +28,7 @@ use sip_message::outside::{self, NotCarried};
 use sip_message::{Bytes, Transport};
 
 use crate::stream::{Ends, PeerCertificate, PeerIdentity, PeerName, TlsVersion};
-use crate::types::PeerAt;
+use crate::types::{Handed, PeerAt};
 
 const PEER: &str = "peer";
 const FROM: &str = "from";
@@ -41,6 +43,8 @@ const NAME: &str = "name";
 const UNREACHED: &str = "unreached";
 const LEAVING: &str = "leaving";
 const HELD: &str = "held";
+const HANDED: &str = "handed";
+const FOR: &str = "for";
 const YES: &str = "yes";
 
 /// One address peers reach the front proxy at over connections.
@@ -81,6 +85,31 @@ impl OfTheLink {
     }
 }
 
+impl Handed {
+    /// Whether it says enough to be sent: over TLS to whom, over TCP where.
+    fn is_whole(&self, is_over_tls: bool) -> bool {
+        self.peer.is_some() == is_over_tls && (is_over_tls || self.to.is_some())
+    }
+
+    fn params(&self) -> Params {
+        let params = match self.to {
+            Some(to) => Params::default().with(HANDED, to),
+            None => Params::default().with(HANDED, YES),
+        };
+        self.peer.iter().fold(params, |params, name| params.with(FOR, name))
+    }
+
+    fn read(params: &Params) -> Result<Option<Self>, ()> {
+        let to = match params.one(HANDED)? {
+            None => return Ok(None),
+            Some(YES) => None,
+            Some(to) => Some(to.parse().map_err(drop)?),
+        };
+        let peer = params.one(FOR)?.map(PeerName::new).transpose().map_err(drop)?;
+        Ok(Some(Self { to, peer }))
+    }
+}
+
 /// Where a message for the worker came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameOn {
@@ -91,6 +120,8 @@ pub struct CameOn {
     pub unreached: bool,
     /// The proxy's word on the link itself, or its answer to the worker's, and so of no peer.
     pub of_the_link: Option<OfTheLink>,
+    /// A message of the worker that this proxy could not send, for another to send: of no peer.
+    pub handed: Option<Handed>,
 }
 
 /// Whom a message for the proxy is for; where it goes is what the message says.
@@ -102,6 +133,8 @@ pub struct GoesTo {
     pub peer: Option<PeerAt>,
     /// The worker's word on the link itself, or its answer to the proxy's: for no peer.
     pub of_the_link: Option<OfTheLink>,
+    /// It leaves as it is, another proxy having found nobody: whom it is for is said here.
+    pub handed: Option<Handed>,
 }
 
 /// What one end of a link states on each message it sends.
@@ -177,8 +210,13 @@ impl Stated for CameOn {
     }
 
     fn is_sound(&self) -> bool {
+        let is_over_tls = self.outside.transport == Transport::Tls;
+        if let Some(handed) = &self.handed {
+            let is_alone = !self.unreached && self.of_the_link.is_none() && self.peer.is_none();
+            return is_alone && handed.is_whole(is_over_tls);
+        }
         let of_the_proxy = self.unreached || self.of_the_link.is_some();
-        self.peer.is_some() == (self.outside.transport == Transport::Tls && !of_the_proxy)
+        self.peer.is_some() == (is_over_tls && !of_the_proxy)
     }
 
     fn params(&self) -> Params {
@@ -187,6 +225,9 @@ impl Stated for CameOn {
         }
         if let Some(word) = self.of_the_link {
             return word.params();
+        }
+        if let Some(handed) = &self.handed {
+            return handed.params();
         }
         let Some(peer) = &self.peer else { return Params::default() };
         let version = match peer.version {
@@ -210,8 +251,9 @@ impl Stated for CameOn {
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
         let (unreached, of_the_link) = (params.says(UNREACHED)?, OfTheLink::read(params).ok()?);
+        let handed = Handed::read(params).ok()?;
         let Some(name) = params.one(PEER).ok()? else {
-            return Some(Self { outside, peer: None, unreached, of_the_link });
+            return Some(Self { outside, peer: None, unreached, of_the_link, handed });
         };
         let ends = Ends {
             local: params.need(REACHED)?.parse().ok()?,
@@ -234,7 +276,7 @@ impl Stated for CameOn {
         };
         let name = PeerName::new(name).ok()?;
         let peer = PeerIdentity { name, certificate, ends, version };
-        Some(Self { outside, peer: Some(Arc::new(peer)), unreached, of_the_link })
+        Some(Self { outside, peer: Some(Arc::new(peer)), unreached, of_the_link, handed })
     }
 }
 
@@ -244,13 +286,20 @@ impl Stated for GoesTo {
     }
 
     fn is_sound(&self) -> bool {
-        let of_the_link = self.of_the_link.is_some();
-        self.peer.is_some() == (self.outside.transport == Transport::Tls && !of_the_link)
+        let is_over_tls = self.outside.transport == Transport::Tls;
+        if let Some(handed) = &self.handed {
+            let is_alone = self.of_the_link.is_none() && self.peer.is_none();
+            return is_alone && handed.is_whole(is_over_tls);
+        }
+        self.peer.is_some() == (is_over_tls && self.of_the_link.is_none())
     }
 
     fn params(&self) -> Params {
         if let Some(word) = self.of_the_link {
             return word.params();
+        }
+        if let Some(handed) = &self.handed {
+            return handed.params();
         }
         let Some(peer) = &self.peer else { return Params::default() };
         let params = Params::default().with(PEER, &peer.name);
@@ -262,15 +311,16 @@ impl Stated for GoesTo {
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
         let of_the_link = OfTheLink::read(params).ok()?;
+        let handed = Handed::read(params).ok()?;
         let Some(name) = params.one(PEER).ok()? else {
-            return Some(Self { outside, peer: None, of_the_link });
+            return Some(Self { outside, peer: None, of_the_link, handed });
         };
         let last_at = match params.one(AT).ok()? {
             Some(at) => Some(at.parse().ok()?),
             None => None,
         };
         let peer = PeerAt { name: PeerName::new(name).ok()?, last_at };
-        Some(Self { outside, peer: Some(peer), of_the_link })
+        Some(Self { outside, peer: Some(peer), of_the_link, handed })
     }
 }
 

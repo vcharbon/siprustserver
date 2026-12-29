@@ -17,7 +17,7 @@ use super::outbox::{Given, Refused};
 use crate::net::Counters;
 use crate::poison;
 use crate::queue::PacketQueue;
-use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap};
+use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap, Unsent};
 
 /// What an end counts since it was made, and the connections open now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,7 +86,8 @@ impl Inlet {
 
     pub fn tell_unreached(&self, message: &[u8], to: SocketAddr) {
         if let Some(tap) = self.unreached.get() {
-            tap(Bytes::copy_from_slice(message), to);
+            let message = Bytes::copy_from_slice(message);
+            tap(Unsent { message, to, peer: None, may_leave_elsewhere: false });
         }
     }
 }

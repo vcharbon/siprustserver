@@ -45,6 +45,9 @@ pub struct LinkLimits {
     /// took before: within it, the message does not tell that the other holds the outside
     /// address again. A proxy says so once in as long, however many connections open.
     pub settled_within: Duration,
+    /// How long after the last sign of a peer at an outside address a proxy still takes that
+    /// address for its own: a peer it does not reach is then sought from nowhere else.
+    pub held_within: Duration,
     /// The most connections a worker holds. A proxy holds one to each of its workers.
     pub max_lines: usize,
 }
@@ -68,6 +71,7 @@ impl LinkLimits {
         left_within: Duration::from_secs(20),
         keepalive: Duration::from_secs(1),
         settled_within: Duration::from_millis(100),
+        held_within: Duration::from_secs(10),
         max_lines: 64,
     };
 

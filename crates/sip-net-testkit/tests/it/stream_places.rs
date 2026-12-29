@@ -90,7 +90,7 @@ impl Node {
         let listener = net.bind_stream(opts).await.expect("binds");
         let unreached = Arc::new(Mutex::new(0));
         let told = unreached.clone();
-        listener.install_unreached_tap(Arc::new(move |_, _| *told.lock().unwrap() += 1));
+        listener.install_unreached_tap(Arc::new(move |_| *told.lock().unwrap() += 1));
         Self { net, listener, placed, unreached }
     }
 

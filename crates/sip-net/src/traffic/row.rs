@@ -125,10 +125,12 @@ impl MessageKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialResult {
     Opened,
-    /// Nothing answered at the address.
+    /// The address answered that nothing listens there.
     NotConnected,
     /// This side has as many open as it may ([`DialLimits`](crate::stream::DialLimits)).
     Full,
+    /// Nobody answered at the address.
+    Unanswered,
     /// It was not secured.
     Insecure(Insecure),
 }
@@ -136,7 +138,7 @@ pub enum DialResult {
 impl DialResult {
     pub(super) fn all() -> impl Iterator<Item = Self> {
         let refused = Insecure::ALL.into_iter().map(Self::Insecure);
-        [Self::Opened, Self::NotConnected, Self::Full].into_iter().chain(refused)
+        [Self::Opened, Self::NotConnected, Self::Full, Self::Unanswered].into_iter().chain(refused)
     }
 
     fn index(self) -> usize {
@@ -144,7 +146,8 @@ impl DialResult {
             Self::Opened => 0,
             Self::NotConnected => 1,
             Self::Full => 2,
-            Self::Insecure(reason) => (reason as usize).saturating_add(3),
+            Self::Unanswered => 3,
+            Self::Insecure(reason) => (reason as usize).saturating_add(4),
         }
     }
 
@@ -154,6 +157,7 @@ impl DialResult {
             Self::Opened => "opened",
             Self::NotConnected => "not_connected",
             Self::Full => "full",
+            Self::Unanswered => "unanswered",
             Self::Insecure(reason) => reason.label(),
         }
     }
@@ -168,7 +172,7 @@ pub struct Row {
     opened: OfConnections,
     closed: [OfConnections; CloseReason::ALL.len()],
     messages: [[[AtomicU64; KINDS.len()]; WAYS]; TRANSPORTS.len()],
-    dialled: [AtomicU64; Insecure::ALL.len() + 3],
+    dialled: [AtomicU64; Insecure::ALL.len() + 4],
     unreached: AtomicU64,
     strays: AtomicU64,
     over_limit: [[AtomicU64; KINDS.len()]; Over::ALL.len()],

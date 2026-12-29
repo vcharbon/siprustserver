@@ -18,7 +18,7 @@ use super::limits::LinkLimits;
 use super::outbox::{About, Outbox};
 use super::told::Told;
 use crate::poison;
-use crate::stream::{CloseReason, CountedStream};
+use crate::stream::{is_silence, CloseReason, CountedStream};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 65_536;
@@ -56,9 +56,7 @@ impl Ended {
     }
 
     fn by(error: &io::Error) -> Self {
-        use io::ErrorKind::{HostUnreachable, NetworkUnreachable, TimedOut};
-        let is_silent = matches!(error.kind(), TimedOut | HostUnreachable | NetworkUnreachable);
-        Self { reason: CloseReason::Broken, may_resume: !is_silent }
+        Self { reason: CloseReason::Broken, may_resume: !is_silence(error) }
     }
 }
 

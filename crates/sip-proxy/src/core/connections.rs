@@ -11,7 +11,7 @@ use std::sync::Arc;
 use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
-use sip_net::stream::{Ends, PeerIdentity};
+use sip_net::stream::{Ends, PeerIdentity, PeerName};
 use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::addr::ProxyAddr;
@@ -55,6 +55,8 @@ pub(in crate::core) enum Whose {
     /// For a worker, this proxy's own word that its request reached nobody.
     Unreached,
     For(Recipient),
+    /// For whoever is on this connection, or else for the authenticated peer it was of.
+    Back(ConnectionId, Option<PeerName>),
 }
 
 impl Whose {
@@ -73,6 +75,9 @@ impl Whose {
             }
             Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached, None).await,
             Self::For(recipient) => endpoint.send_on(bytes, dst, recipient).await,
+            Self::Back(connection, _) => {
+                endpoint.send_on(bytes, dst, &Recipient::Connection(*connection)).await
+            }
         }
     }
 }
@@ -147,7 +152,7 @@ impl ProxyCore {
             self.endpoint_of(egress).connection_of(number, name)
         });
         let whose = match (connection, peer) {
-            (Some(connection), _) => Whose::For(Recipient::Connection(connection)),
+            (Some(connection), peer) => Whose::Back(connection, peer.map(|peer| peer.name.clone())),
             (None, Some(peer)) => Whose::For(Recipient::Peer(peer.clone())),
             (None, None) => Whose::Address,
         };

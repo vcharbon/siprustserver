@@ -32,7 +32,7 @@ pub(super) fn asks_for_no_more(
 ) -> Option<Bytes> {
     let of_the_link = Some(OfTheLink::Leaving);
     let asked = options(ends, &format!("leaving-{serial}"), 1)?;
-    GoesTo { outside, peer: None, of_the_link }.stamp(&asked).ok()
+    GoesTo { outside, peer: None, of_the_link, handed: None }.stamp(&asked).ok()
 }
 
 /// The OPTIONS by which the proxy at the first of `ends` says to the worker at the other
@@ -44,7 +44,7 @@ pub(super) fn holds(
 ) -> Option<Bytes> {
     let of_the_link = Some(OfTheLink::Held { ago });
     let said = options(ends, &format!("held-{serial}"), nth)?;
-    CameOn { outside, peer: None, unreached: false, of_the_link }.stamp(&said).ok()
+    CameOn { outside, peer: None, unreached: false, of_the_link, handed: None }.stamp(&said).ok()
 }
 
 /// An OPTIONS from the first address to the second, the `cseq`th of `id`.
@@ -87,7 +87,8 @@ mod tests {
             transport: Transport::Tcp,
             address: "198.51.100.1:5060".parse().expect("an address"),
         };
-        let stated = GoesTo { outside, peer: None, of_the_link: Some(OfTheLink::Leaving) };
+        let stated =
+            GoesTo { outside, peer: None, of_the_link: Some(OfTheLink::Leaving), handed: None };
         for asked in
             ["", "\r\n\r\n", "OPTIONS sip:192.0.2.1 SIP/2.0\r\n\r\n", "SIP/2.0 200 OK\r\n\r\n"]
         {
@@ -114,12 +115,14 @@ mod tests {
             for transport in [Transport::Tcp, Transport::Tls] {
                 let outside = Outside { transport, address: at("198.51.100.1:5061") };
                 let (worker, proxy) = (at(worker), at(proxy));
-                let to_proxy = |word| GoesTo { outside, peer: None, of_the_link: Some(word) };
+                let to_proxy =
+                    |word| GoesTo { outside, peer: None, of_the_link: Some(word), handed: None };
                 let to_worker = |word| CameOn {
                     outside,
                     peer: None,
                     unreached: false,
                     of_the_link: Some(word),
+                    handed: None,
                 };
 
                 let asked = asks_for_no_more(outside, (worker, proxy), 7).expect("asks");

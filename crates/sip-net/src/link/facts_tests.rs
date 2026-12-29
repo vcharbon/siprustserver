@@ -22,6 +22,7 @@ fn came_from(certificate: Option<PeerCertificate>) -> CameOn {
         peer: Some(Arc::new(peer)),
         unreached: false,
         of_the_link: None,
+        handed: None,
     }
 }
 
@@ -49,6 +50,7 @@ fn what_one_end_states_the_other_reads() {
             peer: None,
             unreached,
             of_the_link: None,
+            handed: None,
         });
     }
     there_and_back(CameOn {
@@ -56,6 +58,7 @@ fn what_one_end_states_the_other_reads() {
         peer: None,
         unreached: true,
         of_the_link: None,
+        handed: None,
     });
     there_and_back(came_from(None));
     there_and_back(came_from(Some(certificate(&["a.example", "*.b.example"]))));
@@ -65,13 +68,19 @@ fn what_one_end_states_the_other_reads() {
         "a;peer=victim.example",
         "é%3b",
     ]))));
-    there_and_back(GoesTo { outside: outside(Transport::Tcp), peer: None, of_the_link: None });
+    there_and_back(GoesTo {
+        outside: outside(Transport::Tcp),
+        peer: None,
+        of_the_link: None,
+        handed: None,
+    });
     for last_at in [None, Some(at("203.0.113.9:5061"))] {
         let peer = PeerAt { name: PeerName::new("one.example").expect("a name"), last_at };
         there_and_back(GoesTo {
             outside: outside(Transport::Tls),
             peer: Some(peer),
             of_the_link: None,
+            handed: None,
         });
     }
 }
@@ -81,9 +90,39 @@ fn what_is_said_of_the_link_itself_is_of_no_peer_over_tls_either() {
     for word in [OfTheLink::Leaving, OfTheLink::Held { ago: Duration::from_millis(40) }] {
         for transport in [Transport::Tcp, Transport::Tls] {
             let (outside, of_the_link) = (outside(transport), Some(word));
-            there_and_back(CameOn { outside, peer: None, unreached: false, of_the_link });
-            there_and_back(GoesTo { outside, peer: None, of_the_link });
+            there_and_back(CameOn {
+                outside,
+                peer: None,
+                unreached: false,
+                of_the_link,
+                handed: None,
+            });
+            there_and_back(GoesTo { outside, peer: None, of_the_link, handed: None });
         }
+    }
+}
+
+#[test]
+fn a_message_handed_to_another_proxy_says_where_it_goes_and_over_tls_to_whom() {
+    let (to, name) = (Some(at("203.0.113.9:5061")), PeerName::new("one.example").ok());
+    let whole = [(Transport::Tcp, to, None), (Transport::Tls, to, name.clone())];
+    for (transport, to, peer) in whole.into_iter().chain([(Transport::Tls, None, name.clone())]) {
+        let (outside, handed) = (outside(transport), Some(Handed { to, peer }));
+        there_and_back(CameOn {
+            outside,
+            peer: None,
+            unreached: false,
+            of_the_link: None,
+            handed: handed.clone(),
+        });
+        there_and_back(GoesTo { outside, peer: None, of_the_link: None, handed });
+    }
+    for (transport, to, peer) in
+        [(Transport::Tcp, None, None), (Transport::Tcp, to, name), (Transport::Tls, to, None)]
+    {
+        let handed = Some(Handed { to, peer });
+        let goes = GoesTo { outside: outside(transport), peer: None, of_the_link: None, handed };
+        assert_eq!(goes.stamp(MESSAGE.as_bytes()), Err(NotCarried::Unread), "{goes:?}");
     }
 }
 
@@ -96,6 +135,7 @@ fn a_peer_is_named_over_tls_and_there_alone() {
             peer: None,
             unreached: false,
             of_the_link: None,
+            handed: None,
         },
         CameOn { unreached: true, ..named.clone() },
         CameOn { of_the_link: Some(OfTheLink::Leaving), ..named.clone() },
@@ -128,6 +168,12 @@ fn a_value_that_says_less_or_twice_is_refused_and_one_of_another_name_is_not_rea
         "tcp/198.51.100.1:5060;leaving=no".into(),
         format!("{whole};leaving=yes"),
         format!("{whole};held=1"),
+        format!("{whole};handed=192.0.2.7:1;for=one.example"),
+        "tls/198.51.100.1:5061;handed=yes".into(),
+        "tcp/198.51.100.1:5060;handed=yes".into(),
+        "tcp/198.51.100.1:5060;handed=192.0.2.7".into(),
+        "tcp/198.51.100.1:5060;handed=192.0.2.7:1;held=1".into(),
+        "tcp/198.51.100.1:5060;handed=192.0.2.7:1;unreached=yes".into(),
         "tcp/198.51.100.1:5060;held=".into(),
         "tcp/198.51.100.1:5060;held=-1".into(),
         "tcp/198.51.100.1:5060;held=1;held=2".into(),

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -22,8 +22,9 @@ use super::line::Line;
 use super::outbox::{About, Given};
 use super::word;
 use crate::net::UdpEndpoint;
+use crate::poison;
 use crate::stream::{canonical, ByteStreams, CloseReason, CountedStream};
-use crate::types::{Origin, PeerAt, Recipient, SendError, UdpPacket};
+use crate::types::{Origin, PeerAt, Recipient, SendError, SendErrorKind, Sign, UdpPacket};
 
 /// What a proxy opens its links with.
 pub struct ProxyLinksOpts {
@@ -42,9 +43,31 @@ struct Shared {
     local: SocketAddr,
     end: End,
     serials: AtomicU32,
-    /// When a connection last opened at each outside address.
-    opened: Vec<(Outside, Arc<watch::Sender<Option<Instant>>>)>,
+    signs: Vec<(Outside, Arc<Signs>)>,
     words: AtomicU32,
+}
+
+/// What shows that the network leads one outside address to this proxy.
+#[derive(Default)]
+struct Signs {
+    /// When a connection last opened there.
+    opened: watch::Sender<Option<Instant>>,
+    /// When a peer last opened one or wrote on one.
+    last: Mutex<Option<Instant>>,
+}
+
+impl Signs {
+    fn note(&self, sign: Sign) {
+        let now = Some(Instant::now());
+        *poison::link(&self.last) = now;
+        if sign == Sign::Opened {
+            self.opened.send_replace(now);
+        }
+    }
+
+    fn is_within(&self, time: Duration) -> bool {
+        poison::link(&self.last).is_some_and(|last| last.elapsed() < time)
+    }
 }
 
 /// Ends the links once dropped.
@@ -77,11 +100,11 @@ impl ProxyLinks {
             local,
             end: End::new(&outsides, limits, clock),
             serials: AtomicU32::new(1),
-            opened: outsides.iter().map(|outside| (*outside, Arc::default())).collect(),
+            signs: outsides.iter().map(|outside| (*outside, Arc::default())).collect(),
             words: AtomicU32::new(1),
         });
-        let telling = shared.opened.iter().map(|(outside, opened)| {
-            tokio::spawn(tell(shared.clone(), *outside, opened.subscribe()))
+        let telling = shared.signs.iter().map(|(outside, signs)| {
+            tokio::spawn(tell(shared.clone(), *outside, signs.opened.subscribe()))
         });
         let telling = telling.collect();
         let keeping = tokio::spawn(keep(shared.clone(), workers));
@@ -93,14 +116,11 @@ impl ProxyLinks {
     /// this node, whichever proxy the network leads it to, and tells nothing. `false` where
     /// `outside` is none of the links', or `listener` tells of no connection.
     pub fn tell_of(&self, outside: Outside, listener: &dyn UdpEndpoint) -> bool {
-        let mut stated = self.0.shared.opened.iter();
-        let Some((_, opened)) = stated.find(|(stated, _)| *stated == outside) else {
-            return false;
-        };
-        let (own, opened) = (canonical(outside.address).ip(), opened.clone());
-        listener.install_opened_tap(Arc::new(move |peer| {
+        let Some(signs) = self.0.shared.signs_at(outside).cloned() else { return false };
+        let own = canonical(outside.address).ip();
+        listener.install_peer_tap(Arc::new(move |peer, sign| {
             if peer.ip() != own || own.is_loopback() {
-                opened.send_replace(Some(Instant::now()));
+                signs.note(sign);
             }
         }))
     }
@@ -180,9 +200,13 @@ impl Shared {
         }
     }
 
+    fn signs_at(&self, outside: Outside) -> Option<&Arc<Signs>> {
+        self.signs.iter().find(|(stated, _)| *stated == outside).map(|(_, signs)| signs)
+    }
+
     fn say_what_is_held(&self, line: &Line) {
-        for (outside, opened) in &self.opened {
-            let at = *opened.borrow();
+        for (outside, signs) in &self.signs {
+            let at = *signs.opened.borrow();
             if let Some(at) = at {
                 self.say_held(line, (*outside, at));
             }
@@ -220,7 +244,8 @@ impl Shared {
             None => {}
         }
         let packet = UdpPacket::unparsed(message, line.far, 0);
-        let packet = UdpPacket { meant_for: to.peer.map(Box::new), ..packet };
+        let (meant_for, handed) = (to.peer.map(Box::new), to.handed.map(Box::new));
+        let packet = UdpPacket { meant_for, handed, ..packet };
         if self.end.inlet(to.outside).is_none() {
             self.end.count_unserved(line, to.outside);
             let Some(any) = self.end.inlets().first() else { return };
@@ -239,7 +264,7 @@ impl Shared {
         }
         bump(&self.end.tally.left);
         let of_the_link = Some(OfTheLink::Leaving);
-        let stated = CameOn { outside, peer: None, unreached: false, of_the_link };
+        let stated = CameOn { outside, peer: None, unreached: false, of_the_link, handed: None };
         let answer = move || word::answers(&stated, &asked);
         line.outbox.say(About::Leaving, Box::new(answer));
         line.outbox.hold();
@@ -339,17 +364,28 @@ impl Way for Own {
             Whose::Of(origin, other) => (origin, other),
             Whose::To(_) => (Origin::Nobody, None),
         };
-        let (peer, unreached) = match origin {
-            Origin::Peer(peer) => (Some(peer.clone()), false),
-            Origin::Unreached => (None, true),
-            Origin::Nobody => (None, false),
+        let end = &self.shared.end;
+        let of_nobody =
+            CameOn { outside, peer: None, unreached: false, of_the_link: None, handed: None };
+        let facts = match origin {
+            Origin::Peer(peer) => CameOn { peer: Some(peer.clone()), ..of_nobody },
+            Origin::Unreached => CameOn { unreached: true, ..of_nobody },
+            Origin::Nobody => of_nobody,
+            Origin::Elsewhere(handed) => {
+                let signs = self.shared.signs_at(outside);
+                if signs.is_none_or(|signs| signs.is_within(end.limits.held_within)) {
+                    let message = "the outside address is led here".to_string();
+                    return Err(SendError { message, kind: SendErrorKind::NotConnected });
+                }
+                CameOn { handed: Some(handed.clone()), ..of_nobody }
+            }
         };
-        let facts = CameOn { outside, peer, unreached, of_the_link: None };
+        let is_for_any = facts.handed.is_some();
         let its_own = || Some((self.shared.line_to(dst)?, other));
         let of_the_other = || Some((self.shared.line_to(other?)?, None));
-        let end = &self.shared.end;
-        let taken = end.put(|| its_own().or_else(of_the_other), &facts, buf)?;
-        if taken.far != canonical(dst) {
+        let any = || Some((end.line(|_| is_for_any)?, None));
+        let taken = end.put(|| its_own().or_else(of_the_other).or_else(any), &facts, buf)?;
+        if !is_for_any && taken.far != canonical(dst) {
             bump(&end.tally.to_the_other);
         }
         Ok(())

@@ -20,7 +20,7 @@ use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
 use crate::traffic::{Direction, MessageKind, OpenedBy, Row};
-use crate::types::PreIngressAction;
+use crate::types::{PreIngressAction, Sign};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 8_192;
@@ -61,7 +61,7 @@ pub(super) async fn serve(
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
-    shared.tell_opened(connection);
+    shared.tell_sign(connection, Sign::Opened);
     let carried = Carried::new(matches!(opened_by, OpenedBy::ThisSide));
     let reason = tokio::select! {
         biased;
@@ -219,6 +219,7 @@ async fn read(
         if !std::mem::replace(&mut heard, true) {
             connection.outbox.heard();
         }
+        shared.tell_sign(connection, Sign::Heard);
         carried.bytes();
         reading.splitter.push(bytes);
         let messages = match hand_up(shared, connection, &mut reading).await {
@@ -332,7 +333,7 @@ async fn deliver<'a>(
         PreIngressAction::Reply { datagram, .. } => {
             bump(&counters.pre_ingress_replies);
             let kind = MessageKind::of_written(&datagram);
-            if connection.outbox.push(Bytes::from(datagram)).is_err() {
+            if connection.outbox.push(Bytes::from(datagram).into()).is_err() {
                 bump(&counters.pre_ingress_reply_failures);
             } else {
                 reading.row(shared).message(shared.transport(), Direction::Out, kind);

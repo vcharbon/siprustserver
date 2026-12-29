@@ -25,6 +25,7 @@ use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
 use sip_message::header::HeaderName;
 use sip_message::outside::X_SIPRUST_OUTSIDE;
 use sip_message::Transport;
+use sip_net::StreamLimits;
 use sip_proxy::registry::WorkerHealth;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
@@ -280,6 +281,43 @@ async fn the_proxy_that_does_not_hold_the_address_says_so_at_once() {
         assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{named}");
         let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// A callee nobody reaches, with nothing lost: the call fails after one dial of the proxy
+/// that heard a peer at the address lately, and after one of each where none did.
+#[tokio::test(start_paused = true)]
+async fn a_callee_that_never_answers_a_connect_fails_the_call_in_one_dial_or_two() {
+    let one = StreamLimits::DEFAULT.connect_within;
+    let around = Duration::from_millis(100);
+    for (transport, [_, bobs], named) in OVER {
+        for (is_heard, dials) in [(true, 1), (false, 2)] {
+            let name = format!("call-to-silent-{named}-callee-{dials}");
+            let failures = Arc::new(Mutex::new(Vec::new()));
+            let recipe = told_of_failures(to_route(bobs, named), failures.clone());
+            let level = b2bua::repl::SyncLevel::default();
+            let cluster =
+                Cluster::start_over_crossed_proxies(transport, &name, &recipe, &[bobs], level)
+                    .await;
+            let alice = cluster.fh.agent("alice", ALICE).await;
+            let bob = cluster.fh.agent("bob", bobs).await;
+            if is_heard {
+                for front in [OUTSIDE, OTHER_OUTSIDE] {
+                    cluster.fh.connects(at(bobs), at(front)).await;
+                }
+                cluster.fh.is_lost_to(at(bobs), at(OUTSIDE));
+                cluster.fh.is_lost_to(at(bobs), at(OTHER_OUTSIDE));
+            }
+            cluster.fh.is_silent(at(bobs));
+            let from = tokio::time::Instant::now();
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+            call.expect(503).await;
+            let took = from.elapsed();
+            assert!(took >= one * dials && took < one * dials + around, "{name}: {took:?}");
+            assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{name}");
+            let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+            ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+        }
     }
 }
 

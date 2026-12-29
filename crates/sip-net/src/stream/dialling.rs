@@ -1,6 +1,7 @@
 //! The connections this side opens: one place of the peer after the other, all
 //! within one time.
 
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,17 +17,25 @@ use super::secure::{Ends, Insecure};
 use super::table::Connection;
 use crate::traffic::{DialResult, OpenedBy};
 
+/// Whether `error` says that a machine did not answer, rather than what it answered.
+pub(crate) fn is_silence(error: &io::Error) -> bool {
+    use io::ErrorKind::{HostUnreachable, NetworkUnreachable, TimedOut};
+    matches!(error.kind(), TimedOut | HostUnreachable | NetworkUnreachable)
+}
+
 /// Gives up a connection being opened once dropped, unless it opened.
 struct Dialling<'a> {
     shared: &'a Shared,
     connection: Arc<Connection>,
     is_open: bool,
+    /// Whether no place tried so far answered.
+    is_unanswered: bool,
 }
 
 impl Drop for Dialling<'_> {
     fn drop(&mut self) {
         if !self.is_open {
-            self.shared.give_up(&self.connection);
+            self.shared.give_up(&self.connection, self.is_unanswered);
         }
     }
 }
@@ -37,7 +46,8 @@ impl Shared {
     /// connection its peer has open as the address fails. A place with others after
     /// it has half of the time left, so that one that never answers hides none.
     pub async fn dial(&self, connection: Arc<Connection>, others: Vec<SocketAddr>, to: DialledTo) {
-        let mut dialling = Dialling { shared: self, connection, is_open: false };
+        let mut dialling =
+            Dialling { shared: self, connection, is_open: false, is_unanswered: true };
         let deadline = self.limits.secured_by();
         let mut others = others.into_iter();
         let (held, _dialled) = loop {
@@ -50,6 +60,7 @@ impl Shared {
             if let Ok(held) = opened {
                 break held;
             }
+            dialling.is_unanswered &= matches!(result, DialResult::Unanswered | DialResult::Full);
             bump(&self.tally.dial_failures);
             if self.handed_over(&dialling.connection) {
                 return;
@@ -75,9 +86,9 @@ impl Shared {
             return false;
         };
         connection.outbox.finish();
-        for message in connection.outbox.take_waiting() {
-            if let Err(message) = open.outbox.push_within(message) {
-                self.lose(message, connection);
+        for given in connection.outbox.take_waiting() {
+            if let Err(given) = open.outbox.push_within(given) {
+                self.lose(given, connection, false);
             }
         }
         true
@@ -99,7 +110,11 @@ impl Shared {
         let connected_by = deadline.min(from_now(self.limits.connect_within));
         let opening = self.streams.connect(self.local, connection.peer);
         let opening = tokio::time::timeout_at(connected_by, opening).await;
-        let Ok(Ok(stream)) = opening else { return Err(DialResult::NotConnected) };
+        let stream = match opening {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) if !is_silence(&error) => return Err(DialResult::NotConnected),
+            _ => return Err(DialResult::Unanswered),
+        };
         let Some(securing) = self.securing.clone() else {
             return Ok((Held::plain(stream), dialled));
         };

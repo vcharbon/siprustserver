@@ -137,6 +137,17 @@ impl FailoverHarness {
         self.sip_net.streams().set_dial(party, Dial::Refused);
     }
 
+    /// `party` opens a connection to the proxy at `outside`.
+    pub async fn connects(&self, party: SocketAddr, outside: SocketAddr) {
+        self.sip_net.connect(party, outside).await;
+        self.advance(Duration::from_millis(10)).await;
+    }
+
+    /// No connect to `party` is ever answered; those it opened stay.
+    pub fn is_silent(&self, party: SocketAddr) {
+        self.sip_net.streams().set_dial(party, Dial::Unanswered);
+    }
+
     /// The connections of `party` to the proxy at `outside` break, and none opens to
     /// `party` again.
     pub fn is_lost_to(&self, party: SocketAddr, outside: SocketAddr) {

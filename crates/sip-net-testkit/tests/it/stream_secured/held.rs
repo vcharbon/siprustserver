@@ -71,7 +71,7 @@ async fn a_securing_that_holds_its_thread_is_given_up_in_time() {
     let listener = net.bind_stream(opts).await.expect("binds");
     let unreached = Arc::new(Mutex::new(0));
     let told = unreached.clone();
-    listener.install_unreached_tap(Arc::new(move |_, _| *told.lock().unwrap() += 1));
+    listener.install_unreached_tap(Arc::new(move |_| *told.lock().unwrap() += 1));
     let _trunk = net.streams().listen(at(5)).await.expect("listens");
     let counts = || listener.stream_counters().expect("a stream endpoint");
 

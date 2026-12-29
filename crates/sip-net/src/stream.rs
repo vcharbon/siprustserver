@@ -34,6 +34,7 @@ mod tcp;
 
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams, CountedStream};
 pub use counters::{CloseReason, StreamCounters};
+pub(crate) use dialling::is_silence;
 pub use dials::DialLimits;
 pub(crate) use door::Site;
 pub use door::{site_of, DoorLimits, TurnedAway};

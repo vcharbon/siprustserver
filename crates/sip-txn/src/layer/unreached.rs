@@ -20,9 +20,11 @@ pub(super) fn watch(homes: &Homes) -> mpsc::UnboundedReceiver<Unreached> {
     let (told, unreached) = mpsc::unbounded_channel();
     for served in homes.iter() {
         let told = told.clone();
-        served.endpoint().install_unreached_tap(std::sync::Arc::new(move |message, _| {
-            let _ = told.send(Unreached(message));
-        }));
+        served.endpoint().install_unreached_tap(std::sync::Arc::new(
+            move |unsent: sip_net::Unsent| {
+                let _ = told.send(Unreached(unsent.message));
+            },
+        ));
     }
     unreached
 }

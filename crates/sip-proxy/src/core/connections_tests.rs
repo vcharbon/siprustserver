@@ -65,6 +65,7 @@ impl UdpEndpoint for Tap {
         let whose = match to {
             Recipient::Connection(connection) => format!("connection {}", connection.number()),
             Recipient::Peer(peer) => format!("peer {}", peer.name),
+            Recipient::Handed(handed) => format!("handed, {handed:?}"),
         };
         self.took(whose, dst, buf)
     }
@@ -78,6 +79,7 @@ impl UdpEndpoint for Tap {
         let whose = match origin {
             Origin::Nobody => "from nobody known".into(),
             Origin::Unreached => "nobody was reached".into(),
+            Origin::Elsewhere(handed) => format!("elsewhere, {handed:?}"),
             Origin::Peer(peer) => {
                 let shown = if peer.certificate.is_some() { " with its certificate" } else { "" };
                 format!("from {}{shown}", peer.name)
@@ -244,7 +246,7 @@ fn callers(method: &str, over: &str, to_tag: &str, max_forwards: u8) -> SipMessa
 }
 
 /// The 486 of the worker to `forwarded`, as it read it.
-fn answer(forwarded: &SipMessage) -> SipMessage {
+pub(in crate::core) fn answer(forwarded: &SipMessage) -> SipMessage {
     let SipMessage::Request(req) = forwarded else { panic!("a request") };
     let opts = sip_message::generators::GenerateResponseOpts {
         to_tag: Some("w".into()),

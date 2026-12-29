@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_clock::Clock;
-use sip_message::{Bytes, Transport};
+use sip_message::header::Via;
+use sip_message::{Bytes, CustomParser, SipMessage, SipParser, Transport};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -23,12 +24,13 @@ use super::outbox::{About, Given};
 use super::proxy::LetGo;
 use super::word;
 use crate::net::UdpEndpoint;
+use crate::parse_guard::parse_datagram;
 use crate::poison;
 use crate::stream::{
     canonical, ByteListener, ByteStreams, CloseReason, CountedStream, Ends, PeerKey, PeerKeys,
     PeerName,
 };
-use crate::types::{ConnectionId, PeerAt, Recipient, SendError, SendErrorKind, UdpPacket};
+use crate::types::{ConnectionId, Handed, PeerAt, Recipient, SendError, SendErrorKind, UdpPacket};
 
 /// The wait after a failed accept, so that a lasting failure does not spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(10);
@@ -113,6 +115,16 @@ impl WorkerLinks {
     }
 }
 
+/// `message`, a request as a proxy was to write it, as this worker gave it to that proxy:
+/// without the Via the proxy pushed.
+fn as_given(message: Bytes) -> Option<Bytes> {
+    #[expect(clippy::disallowed_methods, reason = "a proxy of this stack wrote it")]
+    let parser = CustomParser::built();
+    let parsed = parse_datagram(message, |raw| parser.parse_shared(raw));
+    let SipMessage::Request(written) = parsed.ok()?.ok()? else { return None };
+    Some(written.thaw().pop_top::<Via>().ok()?.freeze().ok()?.image().clone())
+}
+
 /// Whether `other` is another line of the proxy of `line`.
 fn is_beside(other: &Line, line: &Line) -> bool {
     other.serial != line.serial && other.far.ip() == line.far.ip()
@@ -158,8 +170,11 @@ impl Shared {
                 let beside = self.end.line(|other| is_beside(other, &line));
                 beside.or_else(|| self.end.line(|other| other.serial != line.serial))
             };
-            let moved = self.end.take_back(&line, another, |inlet, _: GoesTo, message| {
-                inlet.tell_unreached(&message, line.far);
+            let moved = self.end.take_back(&line, another, |inlet, to: GoesTo, message| {
+                let its_own = if to.handed.is_some() { as_given(message) } else { Some(message) };
+                if let Some(message) = its_own {
+                    inlet.tell_unreached(&message, line.far);
+                }
             });
             self.end.tally.to_the_other.fetch_add(moved, Relaxed);
         };
@@ -211,6 +226,9 @@ impl Shared {
             Some(OfTheLink::Held { ago }) => return self.hear(line, (came.outside, ago), message),
             None => {}
         }
+        if let Some(handed) = came.handed {
+            return self.hand_on(line, (came.outside, handed), message);
+        }
         if came.unreached && !message.starts_with(ANSWER) {
             return bump(&self.end.tally.misread);
         }
@@ -229,6 +247,19 @@ impl Shared {
         self.end.deliver(line, came.outside, packet).await;
     }
 
+    /// Has another proxy than that of `line`, which found nobody there, send `message` where
+    /// `handed` says. With none, the request it was made of reached nobody.
+    fn hand_on(&self, line: &Line, (outside, handed): (Outside, Handed), message: Bytes) {
+        let facts = GoesTo { outside, peer: None, of_the_link: None, handed: Some(handed) };
+        let another = || Some((self.end.line(|other| other.far.ip() != line.far.ip())?, None));
+        if self.end.put(another, &facts, &message).is_ok() {
+            return bump(&self.end.tally.to_the_other);
+        }
+        if let (Some(inlet), Some(message)) = (self.end.inlet(outside), as_given(message)) {
+            inlet.tell_unreached(&message, line.far);
+        }
+    }
+
     /// The time, on this worker's clock, `ago` from now.
     fn before(&self, ago: Duration) -> i64 {
         let ago = i64::try_from(ago.as_millis()).unwrap_or(i64::MAX);
@@ -242,7 +273,7 @@ impl Shared {
         };
         inlet.holder.was(line.far.ip(), self.before(ago));
         let of_the_link = Some(OfTheLink::Held { ago });
-        let stated = GoesTo { outside, peer: None, of_the_link };
+        let stated = GoesTo { outside, peer: None, of_the_link, handed: None };
         let answer = move || word::answers(&stated, &said);
         line.outbox.say(About::Holding(outside), Box::new(answer));
     }
@@ -299,14 +330,14 @@ impl Way for Own {
                 let name = connection.peer().and_then(|key| named.get(&key).cloned());
                 (name.map(PeerAt::from), Some(*connection))
             }
-            Whose::To(None) | Whose::Of(..) => (None, None),
+            Whose::To(None | Some(Recipient::Handed(_))) | Whose::Of(..) => (None, None),
         };
         if peer.is_some() != (outside.transport == Transport::Tls) {
             bump(&self.shared.end.tally.unsent);
             let message = "peers are named over TLS, and there alone".to_string();
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
-        let facts = GoesTo { outside, peer, of_the_link: None };
+        let facts = GoesTo { outside, peer, of_the_link: None, handed: None };
         let line = || Some((self.shared.line_for(outside, connection)?, None));
         self.shared.end.put(line, &facts, buf).map(drop)
     }
@@ -314,7 +345,7 @@ impl Way for Own {
     fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr> {
         let connection = match recipient {
             Recipient::Connection(connection) => Some(*connection),
-            Recipient::Peer(_) => None,
+            Recipient::Peer(_) | Recipient::Handed(_) => None,
         };
         self.shared.line_for(outside, connection).map(|line| line.far)
     }
