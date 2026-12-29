@@ -42,6 +42,9 @@ pub struct LinkCounters {
     /// Messages of a lost link given to another: those for a worker to the other owner of
     /// their call, those of a worker to the other proxy.
     pub to_the_other: u64,
+    /// Messages for a peer nobody answered at given to the other proxy: by a proxy, those it
+    /// gave back; by a worker, those it passed on.
+    pub handed: u64,
     /// Links whose worker asked for no more.
     pub left: u64,
 }
@@ -56,6 +59,7 @@ pub(super) struct Tally {
     pub unsent: AtomicU64,
     pub resumed: AtomicU64,
     pub to_the_other: AtomicU64,
+    pub handed: AtomicU64,
     pub left: AtomicU64,
 }
 
@@ -294,6 +298,7 @@ impl End {
             unsent: read(&self.tally.unsent),
             resumed: read(&self.tally.resumed),
             to_the_other: read(&self.tally.to_the_other),
+            handed: read(&self.tally.handed),
             left: read(&self.tally.left),
         }
     }

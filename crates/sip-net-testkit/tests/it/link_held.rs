@@ -126,8 +126,11 @@ async fn an_answer_follows_the_address() {
     let connection = received(&*worker.tcp).await.connection.expect("came on one");
     let back = Recipient::Connection(connection);
     assert_eq!(worker.tcp.reached_on(&back, at(PEER)), at(PROXY));
+    let held_at = |ip| vec![(worker.links.holders()[0].0, ip)];
+    assert_eq!(worker.links.holders(), held_at(at(PROXY).ip()));
     proxies[1].1.opened_from(PEER).await;
     assert_eq!(worker.tcp.reached_on(&back, at(PEER)), at(OTHER_PROXY));
+    assert_eq!(worker.links.holders(), held_at(at(OTHER_PROXY).ip()));
 }
 
 /// A link that opens or resumes says when the last connection opened, so that a proxy
@@ -227,7 +230,8 @@ async fn what_one_proxy_cannot_send_leaves_by_the_other() {
         assert!(worker.tcp.try_recv().is_none());
         assert_eq!(lengths(&**first), Vec::<usize>::new(), "it does not come back");
     }
-    assert_eq!(worker.links.counters().to_the_other, 2);
+    let first = &proxies[0].0.links;
+    assert_eq!([worker.links.counters().handed, first.counters().handed], [2, 2]);
 }
 
 /// A proxy that heard a peer at the address lately holds it: no other is asked.

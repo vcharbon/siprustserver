@@ -318,6 +318,9 @@ only the second close sends them to the other one. What a loss does to a call is
 | `sip_net_link_resumed_total` | Links that broke and were opened again in time. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
 | `sip_net_link_left_total` | Links whose worker stopped on purpose and asked for no more: one for each worker of a rollout. |
 | `sip_net_link_to_the_other_total` | Messages given to the other worker of their call, because the first was out of reach. It climbs when a worker is lost, and stops when it is back. |
+| `sip_net_link_holder{outside,proxy}` | On a worker: the proxy it writes to for each address, the one at which a peer last connected. It changes when an address moves. If it does not, the peers did not connect again. |
+| `sip_net_link_handed_total` | Messages that the proxy could not connect for, given to the other proxy. If it climbs with no address moved, peers do not connect again, or are down. |
+| `sip_net_dials_total{peer,result}` | The connections that this side opened to a peer, and their result. |
 | `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |
 | `sip_proxy_worker_health{worker,state}` | The state the proxy reads for each worker: `alive`, `slow`, `unknown` or `dead`. |

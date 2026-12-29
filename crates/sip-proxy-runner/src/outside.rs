@@ -270,7 +270,7 @@ impl Shown {
         let counted = self.links.as_ref().map(ProxyLinks::counters).unwrap_or_default();
         let mut text = self.traffic.prometheus_text();
         text.push_str(&listeners::prometheus_text(&self.listeners));
-        text.push_str(&link::families::prometheus_text(counted));
+        text.push_str(&link::families::prometheus_text(counted, &[]));
         text
     }
 }

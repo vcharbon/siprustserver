@@ -442,6 +442,12 @@ async fn a_proxy_and_its_worker_serve_peers_over_connections() {
     }
     tells(places.worker_probes, "sip_net_link_open 1").await;
     tells(places.worker_probes, "sip_net_link_turned_away_total 0").await;
+    let held = format!(
+        "sip_net_link_holder{{outside=\"tls/{}\",proxy=\"{}\"}} 1",
+        places.over_tls,
+        places.proxy.ip()
+    );
+    tells(places.worker_probes, &held).await;
     let mut stranger = TcpStream::connect(places.worker).await.expect("accepted");
     let ended = timeout(SOON, stranger.read(&mut [0; 16])).await.expect("closed");
     assert!(!matches!(ended, Ok(1..)), "a stranger is told nothing: {ended:?}");

@@ -390,7 +390,9 @@ impl Way for Own {
         let of_the_other = || Some((self.shared.line_to(other?)?, None));
         let any = || Some((end.line(|_| is_for_any)?, None));
         let taken = end.put(|| its_own().or_else(of_the_other).or_else(any), &facts, buf)?;
-        if !is_for_any && taken.far != canonical(dst) {
+        if is_for_any {
+            bump(&end.tally.handed);
+        } else if taken.far != canonical(dst) {
             bump(&end.tally.to_the_other);
         }
         Ok(())

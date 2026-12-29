@@ -125,6 +125,13 @@ impl WorkerLinks {
         self.0.shared.end.inlets().iter().map(endpoint).collect()
     }
 
+    /// Each outside address a proxy is heard to hold, and where the links of that one leave
+    /// from.
+    pub fn holders(&self) -> Vec<(Outside, IpAddr)> {
+        let inlets = self.0.shared.end.inlets().iter();
+        inlets.filter_map(|inlet| Some((inlet.outside, inlet.holder.proxy()?))).collect()
+    }
+
     pub fn counters(&self) -> LinkCounters {
         self.0.shared.end.counters()
     }
@@ -271,7 +278,7 @@ impl Shared {
         let facts = GoesTo { outside, peer: None, of_the_link: None, handed: Some(handed) };
         let another = || Some((self.end.line(|other| other.far.ip() != line.far.ip())?, None));
         if self.end.put(another, &facts, &message).is_ok() {
-            return bump(&self.end.tally.to_the_other);
+            return bump(&self.end.tally.handed);
         }
         if let (Some(inlet), Some(message)) = (self.end.inlet(outside), as_given(message)) {
             inlet.tell_unreached(&message, line.far);
