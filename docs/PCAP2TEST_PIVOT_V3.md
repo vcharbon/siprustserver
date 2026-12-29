@@ -501,7 +501,10 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
 - a body is only ever a match target, never extracted and resent;
 - `${num:<name>:<form>}` names a registered identity in a form it declares, so a number-bearing
   header (`Refer-To`, `P-Asserted-Identity`, `Diversion`, `History-Info`, `Contact` …) composes
-  per lane instead of freezing one capture's number.
+  per lane instead of freezing one capture's number;
+- a deviation that states a message (§11) reads that message's own `${step:<id>.via-branch}`, the
+  branch the leg's stack gives it, and `${step:<id>.body-length}`; anywhere after it, `via-branch`
+  is the branch a step really sent or took.
 
 ### 8.2 Tier data is NORMATIVE DATA, not prose
 
@@ -604,6 +607,13 @@ past it), an INVITE a scripted leg sent holds it until its final (`invite-unansw
 in Calling). The run never waits for a claim; whoever holds the records answers it after the call
 (`crates/pivot-interpreter/src/records.rs`, ADR-0060 appendix §4).
 
+**"Nothing came" is stated.** `postconditions.silent_ms` — AUTHORED ONLY — holds the settle open
+that long after the last step, on every leg: any arrival but a `background` policy's fails the run
+(`datagram-after-flow`), a response the settle would otherwise absorb included. An INVITE a
+deviation stated (§11) that drew no provisional is then neither awaited nor `invite-unanswered`.
+Before the last step no statement is needed: an arrival no step takes fails the run, so a later
+step's `delay` is the watch. With neither, the run ends without watching.
+
 **CDR checking is default-on.** A document states a `call-records` expectation or an open reason
 token for its absence; a generated one states `{ "absent": "capture-carries-no-cdr" }`. HTTP-body
 assertions are not part of the format: the routing adapter is driver-compiled (§4.3) and asserted
@@ -625,6 +635,34 @@ What the defined kinds do NOT change:
 - the `preserve` set is closed (`header-order`, `casing`); another token is refused.
 
 A held automatic is no deviation: the hold is the auto step's `delay`.
+
+**A message stated as it is sent — AUTHORED ONLY** (`crates/pivot-schema/src/as_sent.rs`,
+`crates/pivot-interpreter/src/exec/as_sent.rs`). One per `send` step, which keeps its
+discriminator:
+
+- `stated-lines`: the stack composes the step, then `lines` replace the tier-1 lines they name
+  (`start-line` for the first one) where those stood, and `omit` leaves lines out. A name stated
+  twice gives two lines. No other byte moves: a stated `Content-Length` leaves the body alone.
+  `{ "kind": "stated-lines", "step": "s1", "lines": [{ "name": "Content-Length", "value": "9" }], "omit": ["Max-Forwards"] }`
+- `raw-message`: the resource IS the datagram, any bytes, its accessors resolved and nothing
+  added: `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
+  discriminator alone. A `${` in the resource is always an accessor; one that does not resolve
+  fails the run by name before the send, and lint, which reads no resource, does not see it. A
+  datagram goes out once: a retransmission is a step of its own. A request inside a dialog the leg
+  does not hold is stated this way, the stack composing none.
+
+What the leg learns is read back off the bytes sent, by the run's reader. Read as SIP, they count
+as if composed: CSeq, transaction, dialog, so the stack's own ACK and BYE follow a raw INVITE.
+They must then be the step's own method or status; a request under a Call-ID not the leg's moves
+nothing of a dialog it holds. Not read, they teach nothing, and the recording says so.
+
+What comes back finds its leg, once a run has stated a message, by the branch for a response (the
+leg that sent it, RFC 3261 §17.1.3), else by a Call-ID a leg's dialog has or a leg wrote. An
+arrival that fits two legs is refused by name. An arrival the run's reader refuses ends the run by
+name.
+
+These steps go out as one datagram each. Over a stream a `Content-Length` other than the body's
+also moves where the peer reads the next message, which no step can then expect: unsupported.
 
 ### 11.1 rfc_violations
 
@@ -651,7 +689,9 @@ violation (`Rule::description_borne`) where the run shows that copy is the party
 words, the party's description relayed line for line but for one well-formed `o=` and the order
 of a section's `a=` lines, inside the SUT's exchange (`crates/pivot-replay/src/carried.rs`). A
 census hit on a hop the case does not carry is stated on the carried hop's copy of that message
-(`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
+(`ts/pipeline/src/captured.ts`). A datagram with no Via branch names no transaction: the entry
+at the step that sent it cancels its finding. One whose start line, Call-ID or CSeq does not read
+is judged by no rule. Lint: `ref/violation-*`.
 
 ### 11.2 Going on past a failure
 
@@ -910,7 +950,7 @@ the confrontation runs as its own pass over the recording.
 **A captured document may carry nothing a capture cannot justify**
 (`crates/pivot-schema/src/lint/subset.rs`). Refused on `origin: capture`: more than one call,
 `background` beyond §5.1's exception, `alt`, `unordered`, `inject`, `optional` (save §6.9's
-flagged surplus), `after`, `awaits`, inline and postcondition `checks`, any run-time accessor
+flagged surplus), `after`, `awaits`, `silent_ms`, the as-sent deviations (§11), inline and postcondition `checks`, any run-time accessor
 (`${num:…}` is not one), and a `cseq-override` relative to a run-time value. Required: `case.source`,
 `timing.capture_span_ms`, `observed` on every step but a flagged owed ACK (§13.2).
 
