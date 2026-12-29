@@ -1,8 +1,9 @@
 //! `answer_from_own` over formats of one encoding whose `fmtp` parameters
 //! exclude each other: AMR / AMR-WB `mode-set` (RFC 4867 §8.3.1) and H.264
-//! `packetization-mode` and sub-profile (RFC 6184 §8.2.2). What the two
-//! descriptions leave in doubt stays common.
+//! `packetization-mode` (RFC 6184 §8.2.2). What the two descriptions leave in
+//! doubt stays common, under the parameters the answering party stated.
 
+use sip_message::sdp_answer::BothWays;
 use sip_message::{answer_from_own, answer_reoffer_both_ways, FormatPreference};
 
 const ANSWERER: &str = "192.0.2.1";
@@ -118,47 +119,50 @@ fn an_amr_format_pairs_with_the_first_whose_mode_set_meets_its_own() {
     );
 }
 
-/// RFC 4867 §8.3.1: an answer returns the mode set of the offer unmodified.
 #[test]
-fn an_answer_states_the_offered_mode_set_where_the_two_overlap() {
-    assert_eq!(
-        one_to_one(
-            "audio",
-            AMR,
-            &["mode-set=0,2,4,7"],
-            &["octet-align=0; mode-set=0,2,5; mode-change-period=2"],
-        ),
-        stream(
-            "audio",
-            4000,
-            &[(98, AMR, &["octet-align=0; mode-set=0,2,4,7; mode-change-period=2"])]
-        )
+fn an_amr_format_of_an_overlapping_mode_set_answers_as_written() {
+    assert_common_as_written(
+        "audio",
+        AMR,
+        &["mode-set=0,2,4,7"],
+        &["octet-align=0; mode-set=0,2,5; mode-change-period=2"],
     );
+}
+
+fn both_ways(original: &str, reoffer: &str) -> Option<BothWays> {
+    let original = description(ANSWERER, original);
+    answer_reoffer_both_ways(
+        description(OFFERER, reoffer).as_bytes(),
+        original.as_bytes(),
+        original.as_bytes(),
+        "- 1 2 IN IP4 192.0.2.1",
+    )
+}
+
+/// Each party of an early re-offer is told the other's mode set.
+#[test]
+fn a_reoffer_of_an_overlapping_mode_set_states_each_partys_own_to_the_other() {
+    let original = stream("audio", 4000, &[(96, AMR, &["mode-set=0,2,7"])]);
+    let reoffer = stream("audio", 5000, &[(96, AMR, &["mode-set=0,2"])]);
+    let answers = both_ways(&original, &reoffer).expect("AMR is common");
+    assert_eq!(media_of(&answers.to_reofferer), original);
+    assert_eq!(media_of(&answers.to_offerer), reoffer);
 }
 
 /// The two answers of an early re-offer agree on refusing the format; with
 /// no other in common the re-offer is refused.
 #[test]
 fn a_reoffer_of_a_disjoint_mode_set_is_answered_both_ways_without_it() {
-    let both = |original: &str, reoffer: &str| {
-        let original = description(ANSWERER, original);
-        answer_reoffer_both_ways(
-            description(OFFERER, reoffer).as_bytes(),
-            original.as_bytes(),
-            original.as_bytes(),
-            "- 1 2 IN IP4 192.0.2.1",
-        )
-    };
     let original = stream("audio", 4000, &[(96, AMR, &["mode-set=0,2"]), (8, "PCMA/8000", &[])]);
     let reoffer = stream("audio", 5000, &[(96, AMR, &["mode-set=7"]), (8, "PCMA/8000", &[])]);
-    let answers = both(&original, &reoffer).expect("PCMA is common");
+    let answers = both_ways(&original, &reoffer).expect("PCMA is common");
     let pcma = |port| stream("audio", port, &[(8, "PCMA/8000", &[])]);
     assert_eq!(media_of(&answers.to_reofferer), pcma(4000));
     assert_eq!(media_of(&answers.to_offerer), pcma(5000));
 
     let original = stream("audio", 4000, &[(96, AMR, &["mode-set=0,2"])]);
     let reoffer = stream("audio", 5000, &[(96, AMR, &["mode-set=7"])]);
-    assert_eq!(both(&original, &reoffer), None);
+    assert_eq!(both_ways(&original, &reoffer), None);
 }
 
 #[test]
@@ -167,49 +171,31 @@ fn h264_formats_of_different_packetization_modes_are_not_common() {
     let mode = |m: u8| format!("{profile};packetization-mode={m}");
     assert_not_common("video", H264, &[&mode(1)], &[&mode(0)]);
     assert_not_common("video", H264, &[&mode(1)], &[&mode(2)]);
-    assert_not_common("video", H264, &[&mode(1)], &[profile]);
-    assert_not_common("video", H264, &[&mode(1)], &[]);
+    assert_not_common("video", H264, &["packetization-mode=0"], &["Packetization-Mode = 2"]);
 }
 
-/// The sub-profiles of RFC 6184 §8.1, table 5.
+/// RFC 6184 §8.1 has a party list one payload type per packetization mode it
+/// supports: the one of the offered mode answers.
 #[test]
-fn h264_formats_of_different_profiles_are_not_common() {
-    let (constrained_baseline, baseline, main, extended, high, high10, high10_intra) =
-        ("42E01F", "42801F", "4D001F", "58001F", "64001F", "6E001F", "6E101F");
-    for (a, b) in [
-        (constrained_baseline, baseline),
-        (constrained_baseline, main),
-        (baseline, high),
-        (main, high),
-        (main, extended),
-        (high10, high10_intra),
-    ] {
-        let id = |p: &str| format!("packetization-mode=1; profile-level-id={p}");
-        assert_not_common("video", H264, &[&id(a)], &[&id(b)]);
-    }
-}
-
-/// RFC 6184 §8.1 has a party list one payload type per packetization mode and
-/// sub-profile it supports: the one of the offered configuration answers.
-#[test]
-fn an_h264_format_pairs_with_the_first_of_its_configuration() {
+fn an_h264_format_pairs_with_the_first_of_its_packetization_mode() {
     let own = stream(
         "video",
         4000,
         &[
             (96, H264, &["profile-level-id=42801F;packetization-mode=0"]),
-            (97, H264, &["profile-level-id=64001F;packetization-mode=1"]),
-            (99, H264, &["profile-level-id=42801F;packetization-mode=1;max-fs=3600"]),
+            (97, H264, &["profile-level-id=42801F;packetization-mode=1;max-fs=3600"]),
         ],
     );
     let offered =
-        stream("video", 5000, &[(98, H264, &["profile-level-id=428016;packetization-mode=1"])]);
-    let answer = stream(
-        "video",
-        4000,
-        &[(98, H264, &["profile-level-id=42801F;packetization-mode=1;max-fs=3600"])],
+        stream("video", 5000, &[(98, H264, &["profile-level-id=42801F;packetization-mode=1"])]);
+    assert_eq!(
+        answered(&offered, &own, FormatPreference::Offerer),
+        stream(
+            "video",
+            4000,
+            &[(98, H264, &["profile-level-id=42801F;packetization-mode=1;max-fs=3600"])]
+        )
     );
-    assert_eq!(answered(&offered, &own, FormatPreference::Offerer), answer);
 }
 
 #[test]
@@ -231,37 +217,31 @@ fn a_mode_set_one_side_alone_states_or_nobody_can_read_excludes_nothing() {
 }
 
 #[test]
-fn an_h264_configuration_nobody_can_read_excludes_nothing() {
-    let stated = "profile-level-id=42E01F;packetization-mode=1";
+fn a_packetization_mode_one_side_alone_states_or_nobody_can_read_excludes_nothing() {
     for doubtful in [
-        "packetization-mode=1",
-        "profile-level-id=42E01;packetization-mode=1",
-        "profile-level-id=+4D01F;packetization-mode=1",
-        "profile-level-id=640C1F;packetization-mode=1",
-        "profile-level-id=64001F;profile-level-id=42E01F;packetization-mode=1",
-        "profile-level-id=42E01F;packetization-mode=3",
-        "profile-level-id=42E01F;packetization-mode",
-        "profile-level-id=42E01F;packetization-mode=0;packetization-mode=1",
+        &[][..],
+        &["profile-level-id=42E01F"],
+        &["packetization-mode"],
+        &["packetization-mode="],
+        &["packetization-mode=3"],
+        &["packetization-mode=0;packetization-mode=2"],
+        &["packetization-mode=0", "packetization-mode=2"],
+        &["profile-level-id=42E01F", "packetization-mode=0"],
     ] {
-        assert_common_as_written("video", H264, &[stated], &[doubtful]);
+        assert_common_as_written("video", H264, &["packetization-mode=1"], doubtful);
     }
-    let split = ["profile-level-id=42E01F", "packetization-mode=1"];
-    assert_common_as_written("video", H264, &[stated], &split);
 }
 
-/// RFC 6184 §8.2.2: the level part is changeable (level 1b's
-/// `constraint_set3_flag` included), and table 5 spells one sub-profile
-/// several ways.
+/// RFC 6184 §8.1: a decoder of one profile may decode another's streams.
 #[test]
-fn the_h264_level_and_an_equivalent_profile_exclude_nothing() {
+fn an_h264_profile_or_level_excludes_nothing() {
     for (a, b) in [
+        ("42E01F", "42801F"),
         ("42E01F", "42e00a"),
-        ("42E01F", "42F00B"),
-        ("4D001F", "4D100B"),
         ("42E01F", "4D801F"),
-        ("42E01F", "58C01F"),
-        ("42801F", "58801F"),
-        ("64001F", "640028"),
+        ("42801F", "4D001F"),
+        ("42801F", "64001F"),
+        ("4D001F", "64001F"),
     ] {
         let id = |p: &str| format!("packetization-mode=1; profile-level-id={p}");
         assert_common_as_written("video", H264, &[&id(a)], &[&id(b)]);
