@@ -3,7 +3,7 @@
 
 use lookup_map::LookupMap;
 
-use super::exclusion::{mode_set, Allowed};
+use super::exclusion::Allowed;
 use crate::sdp_doc::{canonical_rtpmap, extract_fmtps, extract_rtpmaps, repeated_fmtps, MediaLine};
 
 /// The payload format a format of a media line names: its encoding, lower-cased
@@ -19,13 +19,11 @@ struct PayloadFormat {
 struct Described {
     payload: PayloadFormat,
     allowed: Allowed,
-    /// The `mode-set` an AMR or AMR-WB format states.
-    mode_set: Option<String>,
 }
 
 /// The formats of one line naming one payload format, by the first position
-/// allowing each configuration: at most one entry per bit of [`Allowed`],
-/// whatever the number of formats.
+/// allowing each mode: at most one entry per bit of [`Allowed`], whatever the
+/// number of formats.
 struct FirstAllowing {
     covered: Allowed,
     entries: Vec<(Allowed, usize)>,
@@ -87,18 +85,14 @@ impl<'a> FormatTable<'a> {
                     continue;
                 };
                 let params = fmtps.get(format).map(String::as_str).unwrap_or_default();
-                let described = if repeated.contains(format) {
-                    Described { payload, allowed: Allowed::ALL, mode_set: None }
+                let allowed = if repeated.contains(format) {
+                    Allowed::ALL
                 } else {
-                    Described {
-                        allowed: Allowed::by(&payload.encoding, params),
-                        mode_set: mode_set(&payload.encoding, params).map(str::to_string),
-                        payload,
-                    }
+                    Allowed::by(&payload.encoding, params)
                 };
-                table.described.insert(format, described);
+                table.described.insert(format, Described { payload, allowed });
             }
-            let Some(Described { payload, allowed, .. }) = table.described.get(format) else {
+            let Some(Described { payload, allowed }) = table.described.get(format) else {
                 continue;
             };
             let first = table.first.entry(payload.clone());
@@ -114,11 +108,6 @@ impl<'a> FormatTable<'a> {
     /// The encoding `format` names on this line, if any.
     pub(super) fn encoding(&self, format: &str) -> Option<&str> {
         self.described.get(format).map(|d| d.payload.encoding.as_str())
-    }
-
-    /// The `mode-set` the AMR or AMR-WB format `format` states on this line.
-    pub(super) fn mode_set(&self, format: &str) -> Option<&str> {
-        self.described.get(format)?.mode_set.as_deref()
     }
 
     /// The format of this line that is the same payload format as `format` of

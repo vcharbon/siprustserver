@@ -28,7 +28,6 @@ pub use reject::reject_offer;
 
 use lookup_map::LookupMap;
 
-use exclusion::with_mode_set;
 use formats::{is_dynamic, FormatTable};
 
 /// Whose order of preference picks the one format an answered stream keeps.
@@ -79,13 +78,11 @@ pub enum FormatPreference {
 /// A static format (below 96) is common by number; a dynamic one by encoding
 /// (name, clock rate, channels, RFC 4566 §6), whatever number each side gives
 /// it; any other format token by equality. Formats matched by encoding are not
-/// common where their `fmtp` parameters exclude each other for certain: AMR
-/// and AMR-WB in another `octet-align` mode or under disjoint `mode-set`s (RFC
-/// 4867 §8.3.1), H.264 of another `packetization-mode` (0 where left out) or
-/// sub-profile (RFC 6184 §8.2.2: the level excludes nothing). A `mode-set` or
-/// a `profile-level-id` one side alone states, and a value that cannot be
-/// read, exclude nothing; no other parameter is compared. Where both sides
-/// state a `mode-set`, the answer states the offer's.
+/// common where their `fmtp` parameters exclude each other: AMR and AMR-WB in
+/// another `octet-align` mode (0 where left out) or, both stated, under
+/// disjoint `mode-set`s (RFC 4867 §8.3.1); H.264, both stated, under another
+/// `packetization-mode` (RFC 6184 §8.2.2). No other parameter is compared.
+/// Departure from RFC 4867 §8.3.1: the answer states `own`'s `mode-set`, not the offer's.
 ///
 /// A rejected m-line carries no attribute, and `own`'s first media-level `c=`
 /// line where `own` states no session-level one (RFC 4566 §5.7).
@@ -246,12 +243,10 @@ pub fn answer_direction(own: SdpDirection, offered: SdpDirection) -> SdpDirectio
     }
 }
 
-/// One kept format: the number the offer gives it and the one `own` gives it,
-/// and the offer's `mode-set` where both state one.
+/// One kept format: the number the offer gives it and the one `own` gives it.
 struct Kept {
     offered: String,
     own: String,
-    mode_set: Option<String>,
 }
 
 /// The formats an answered stream keeps: the first common format in the
@@ -265,24 +260,28 @@ fn kept_formats(
 ) -> Option<Vec<Kept>> {
     let offered_table = FormatTable::of(offered);
     let own_table = FormatTable::of(own);
-    let common: Vec<(String, String)> = match preference {
+    let common: Vec<Kept> = match preference {
         FormatPreference::Offerer => offered
             .formats
             .iter()
-            .filter_map(|f| Some((f.clone(), own_table.counterpart(f, &offered_table)?)))
+            .filter_map(|f| {
+                Some(Kept { own: own_table.counterpart(f, &offered_table)?, offered: f.clone() })
+            })
             .collect(),
         FormatPreference::Answerer => own
             .formats
             .iter()
-            .filter_map(|f| Some((offered_table.counterpart(f, &own_table)?, f.clone())))
+            .filter_map(|f| {
+                Some(Kept { offered: offered_table.counterpart(f, &own_table)?, own: f.clone() })
+            })
             .collect(),
     };
-    let events = |(offered, _): &(String, String)| {
+    let events = |k: &Kept| {
         offered_table
-            .encoding(offered)
+            .encoding(&k.offered)
             .is_some_and(|enc| enc.split('/').next() == Some("telephone-event"))
     };
-    let codec = common.iter().position(|pair| !events(pair))?;
+    let codec = common.iter().position(|k| !events(k))?;
     let te = offered
         .r#type
         .eq_ignore_ascii_case("audio")
@@ -293,14 +292,7 @@ fn kept_formats(
             .into_iter()
             .enumerate()
             .filter(|(i, _)| *i == codec || Some(*i) == te)
-            .map(|(_, (offered, own))| Kept {
-                mode_set: own_table
-                    .mode_set(&own)
-                    .and(offered_table.mode_set(&offered))
-                    .map(str::to_string),
-                offered,
-                own,
-            })
+            .map(|(_, k)| k)
             .collect(),
     )
 }
@@ -387,11 +379,11 @@ const PER_FORMAT: [&str; 3] = ["rtpmap:", "fmtp:", "rtcp-fb:"];
 
 /// `own`'s media section `text` answering as `answer` states: the m-line's
 /// format list replaced, each per-format attribute kept for a kept format only
-/// and renumbered (an `rtpmap` spelled as the offer spells it, an `fmtp` under
-/// the kept format's [`Kept::mode_set`]), the first `crypto` line written as
-/// the answer's one and any other dropped, the first direction attribute
-/// written as the answer's and any other dropped, the direction added at the
-/// end where the section states none and the inherited one differs.
+/// and renumbered (an `rtpmap` spelled as the offer spells it), the first
+/// `crypto` line written as the answer's one and any other dropped, the first
+/// direction attribute written as the answer's and any other dropped, the
+/// direction added at the end where the section states none and the inherited
+/// one differs.
 fn answered_section(out: &mut String, text: &str, answer: &Answered<'_>, eol: &str) {
     let mut section = lines(text);
     let m_value = section.next().and_then(|l| l.get(2..)).unwrap_or_default();
@@ -428,10 +420,9 @@ fn answered_section(out: &mut String, text: &str, answer: &Answered<'_>, eol: &s
             if name == "rtpmap:" {
                 mapped.push(&kept.offered);
             }
-            let tail = match (name, offered_maps.get(&kept.offered), &kept.mode_set) {
-                ("rtpmap:", Some(enc), _) => enc.clone(),
-                ("fmtp:", _, Some(set)) => with_mode_set(tail, set),
-                _ => tail.to_string(),
+            let tail = match offered_maps.get(&kept.offered) {
+                Some(enc) if name == "rtpmap:" => enc.as_str(),
+                _ => tail,
             };
             let line = format!("a={name}{} {tail}", kept.offered);
             push_line(out, crate::whitespace::trim_end(&line), eol);
