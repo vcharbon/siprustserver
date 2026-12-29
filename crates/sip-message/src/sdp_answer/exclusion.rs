@@ -40,9 +40,10 @@ impl Allowed {
     }
 }
 
-/// The mode `value` states, 0 to `highest`.
+/// The mode `value` states in digits, 0 to `highest`.
 fn one(value: &str, highest: u32) -> Option<Allowed> {
-    let mode = trim(value).parse::<u32>().ok().filter(|m| *m <= highest)?;
+    let digits = Some(trim(value)).filter(|v| v.bytes().all(|b| b.is_ascii_digit()))?;
+    let mode = digits.parse::<u32>().ok().filter(|m| *m <= highest)?;
     Some(Allowed(1 << mode))
 }
 
