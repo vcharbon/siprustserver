@@ -5,10 +5,11 @@
 
 use call::Call;
 use sip_message::generators::{RelayDirection, RelaySituation};
-use sip_message::{Method, SipHeader};
+use sip_message::header::HeaderName;
+use sip_message::{Method, SipHeader, SipStr};
 
 use crate::config::B2buaConfig;
-use crate::rules::relay;
+use crate::rules::{kinds_held, relay};
 use b2bua_sdk::model::RuleContext;
 
 /// What the decision authored for the caller's final, as
@@ -32,6 +33,27 @@ pub(super) fn build_a_leg_response_headers(
         out.push(relay::redirect_contact(contact)?);
     }
     Ok(out)
+}
+
+/// The capability advertisements the call's stated finals add to a final that
+/// carries the lines `carried`, each only where they hold none of its name. The
+/// final is their mint: the stamp at the end of the turn writes none.
+pub(super) fn added_advertisements(call: &Call, carried: &[SipHeader]) -> Vec<SipHeader> {
+    let stated = call.features.as_ref().and_then(|f| f.stated_headers.as_ref());
+    let Some(stated) = stated else { return Vec::new() };
+    let finals = &stated.of_leg(&call.a_leg.leg_id).originator_finals;
+    let mut added = Vec::new();
+    for (name, update) in finals.iter().filter(|(n, u)| kinds_held::adds_an_advertisement(n, u)) {
+        let header = HeaderName::from(name.as_str());
+        if carried.iter().any(|h| header.matches(&h.name)) {
+            continue;
+        }
+        added.extend(update.lines().iter().map(|line| SipHeader {
+            name: SipStr::owned(header.as_wire_str()),
+            value: SipStr::owned(line),
+        }));
+    }
+    added
 }
 
 /// The failed leg whose final a `/call/failure` fold's final restates: the

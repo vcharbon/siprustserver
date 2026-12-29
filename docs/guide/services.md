@@ -182,9 +182,9 @@ list that can apply to a message, in their order. It removes these entries:
 It also removes from every scope each statement of a header that it cannot change on a message
 it already built: `Allow`, `Supported`, `Accept` and the headers that the call engine, the
 transaction or a negotiation owns. The other statements of the scope stay. One report gives the
-names of these headers. An `Allow`, `Supported` or `Accept` that `originator_finals` adds stays
-without a report. The call engine does not write it: a final keeps the line that it already
-carries, and a final without that line goes out without it.
+names of these headers. A reject or a redirect that answers a failed route is different: the
+call engine writes an `Allow`, `Supported` or `Accept` that the decision adds. It writes it on
+the final of that decision only, and only where the final carries no line of that name.
 
 Each time the call engine takes the features of a decision into the call, it sends one report
 for each reason of removal, with the number of entries that it removed for that reason. The

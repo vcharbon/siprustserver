@@ -378,9 +378,10 @@ pub(crate) fn restatable(name: &str) -> bool {
 /// `takes` names what the message takes a statement of, any other name
 /// keeping its lines whatever is stated and drawing no refusal here,
 /// `carried` reads the message's lines of a name, `thaw` opens its draft,
-/// `first_ingress` the bound of a new request. A name whose resolved lines the wire cannot carry whole, or that
-/// resolves to a second line of a single-valued header, keeps its carried
-/// lines, its refusal pushed onto `skipped`.
+/// `first_ingress` the bound of a new request. A name whose resolved lines the
+/// wire cannot carry whole, or that resolves to a second line of a
+/// single-valued header, keeps its carried lines, its refusal pushed onto
+/// `skipped`.
 fn restated<D: Draft>(
     sets: &[&SipHeaderUpdates],
     takes: impl Fn(&str) -> bool,

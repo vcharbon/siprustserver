@@ -117,7 +117,7 @@ export const capabilitySetInertOnTransactionDerived: RfcRow = {
     family: ["allow", "supported", "accept", "accept-encoding", "accept-language"],
     scope: ["ACK", "CANCEL"]
   },
-  rfc: "RFC 3261 §17.1.1.3, §20.5",
+  rfc: "RFC 3261 §20 Tables 2 and 3, §20.5",
   why:
     "An Allow or Accept family header handed in on an ACK or a CANCEL, or a Supported on an ACK, " +
     "and not relayed: RFC 3261 §20 Tables 2 and 3 mark each not applicable there, which the " +

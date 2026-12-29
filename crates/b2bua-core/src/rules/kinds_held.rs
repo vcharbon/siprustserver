@@ -11,9 +11,9 @@
 //! ([`BufferedObservabilityEffect::StatedTextSkipped`]); the decision stands.
 //! A statement of a header no built message takes (any but a
 //! [`Restatement::Free`] one) is left out of every scope it stands in,
-//! and one report per fold names those headers. An advertisement added to the
-//! finals stays, unreported: it yields to a line the final carries, and a final
-//! that carries none leaves without it.
+//! and one report per fold names those headers. An advertisement that a decision
+//! applying no route adds to the finals stays ([`hold_stated`]): the final it
+//! authors is minted with it where it carries no line of the name.
 //! A tree of sets past the header-updates gauge's walk is held as far as the
 //! walk reaches: the gauge reads it past every cap. An advertisement, a face's
 //! or a kind's, naming a method the stack refuses or an option tag it
@@ -37,7 +37,8 @@ use crate::rules::{capabilities, stated_headers};
 /// Holds `features`' lists by message kind to the entries that can apply,
 /// handing back the reports of what was left out.
 pub fn hold(features: &mut FeatureActivations) -> Vec<BufferedObservabilityEffect> {
-    let mut reports = features.stated_headers.as_mut().map(hold_stated).unwrap_or_default();
+    let hold_route = |stated| hold_sets(stated, |_, _| false);
+    let mut reports = features.stated_headers.as_mut().map(hold_route).unwrap_or_default();
     if let Some(arm) = features.advertise_capabilities.as_mut() {
         let unserved = hold_served(arm);
         if unserved > 0 {
@@ -76,8 +77,19 @@ fn hold_served(arm: &mut AdvertiseCapabilitiesFeature) -> usize {
     left_out.saturating_add(listed.saturating_sub(arm.by_kind.len()))
 }
 
-/// [`hold`] for the statements of `root` and of every set it holds.
+/// [`hold`] for the statements of a decision that applies no route, `root` and
+/// every set it holds: an advertisement added to the finals stays, for the final
+/// the decision authors ([`adds_an_advertisement`]).
 pub fn hold_stated(root: &mut StatedHeaders) -> Vec<BufferedObservabilityEffect> {
+    hold_sets(root, adds_an_advertisement)
+}
+
+/// Holds `root` and every set it holds, the finals keeping, beside the headers
+/// a built message takes, the statements `stays` names.
+fn hold_sets(
+    root: &mut StatedHeaders,
+    stays: fn(&str, &HeaderUpdate) -> bool,
+) -> Vec<BufferedObservabilityEffect> {
     let mut left = Left::default();
     let mut unrestated = BTreeSet::new();
     let mut sets = vec![root];
@@ -98,7 +110,7 @@ pub fn hold_stated(root: &mut StatedHeaders) -> Vec<BufferedObservabilityEffect>
         for stated in [launched_invite, every_message].into_iter().chain(by_kind) {
             keep_restatable(stated, &mut unrestated, |_, _| false);
         }
-        keep_restatable(originator_finals, &mut unrestated, yields_to_the_minted);
+        keep_restatable(originator_finals, &mut unrestated, stays);
         sets.extend(legs.values_mut());
         sets.extend(reverts_to.as_deref_mut());
         ControlFlow::Continue(())
@@ -136,9 +148,9 @@ fn keep_restatable(
     });
 }
 
-/// Whether `update` adds a capability advertisement, which the finals state
-/// on the stack's own account or relay.
-fn yields_to_the_minted(name: &str, update: &HeaderUpdate) -> bool {
+/// Whether `update` adds a capability advertisement: stated where a message is
+/// minted, only where it carries no line of `name`.
+pub(super) fn adds_an_advertisement(name: &str, update: &HeaderUpdate) -> bool {
     update.adds() && HeaderName::restatement_of(name) == Restatement::AtMint
 }
 

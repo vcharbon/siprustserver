@@ -24,7 +24,8 @@ use crate::rules::RelayedFinal;
 use b2bua_sdk::model::{GlareRefusal, RuleContext};
 
 use super::authored_final::{
-    build_a_leg_response_headers, failed_leg_answered, failure_headers_answering, AuthoredFinal,
+    added_advertisements, build_a_leg_response_headers, failed_leg_answered,
+    failure_headers_answering, AuthoredFinal,
 };
 use super::ActionExecutor;
 
@@ -249,7 +250,9 @@ impl ActionExecutor<'_> {
     /// and a refused redirect are new instructions, not relayed refusals, so
     /// they carry none of the peer's headers. A failure final that restates
     /// no peer's carries the deployment's advertisement for a minted final,
-    /// under the decision's statements. A statement of a header the final
+    /// under the decision's statements. An advertisement the call's stated
+    /// finals add rides where the final carries none of its name
+    /// ([`added_advertisements`]). A statement of a header the final
     /// does not take from the decision is left out and reported
     /// ([`relay::admitted`]), so the peer's line of it rides as relayed.
     pub(super) fn respond_to_a_leg(
@@ -313,6 +316,7 @@ impl ActionExecutor<'_> {
                 }
             }
         }
+        extra.extend(added_advertisements(call, &extra));
         if let Some(effect) = relay::response_to_a_leg(
             call,
             fx,

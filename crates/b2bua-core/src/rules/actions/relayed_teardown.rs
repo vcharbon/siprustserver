@@ -52,10 +52,11 @@ impl Relayed {
 /// peer's (a CANCEL for an early BYE, §9.1, or a BYE for a CANCEL) relays
 /// nothing of it but `Reason`, every line as it came. An advertisement header
 /// RFC 3261 §20 Tables 2 and 3 mark not applicable to the method stays behind
-/// ([`generators::admitted_on`]). A `Timestamp` the peer stated is restated with this turn's clock (RFC 3261 §20.38). A BYE minted
-/// from the peer's BYE carries its body verbatim with every header describing it
-/// (§20.11); any other minted request carries no body, so the source's body
-/// metadata is withheld. `situation` names the minted request for the relay policy.
+/// ([`generators::admitted_on`]). A `Timestamp` the peer stated is restated with
+/// this turn's clock (RFC 3261 §20.38). A BYE minted from the peer's BYE carries
+/// its body verbatim with every header describing it (§20.11); any other minted
+/// request carries no body, so the source's body metadata is withheld.
+/// `situation` names the minted request for the relay policy.
 pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>) -> Relayed {
     let bye = ctx.request().filter(|request| request.method() == Method::Bye);
     let (received, method) = match bye {
