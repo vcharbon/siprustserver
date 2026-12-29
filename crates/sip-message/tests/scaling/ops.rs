@@ -389,6 +389,16 @@ pub fn sdp_answer_attributes_kib(kib: usize) -> Op {
     })
 }
 
+pub fn sdp_answer_same_name_formats_kib(kib: usize) -> Op {
+    let (offer, own) = wire::sdp_same_name_formats(kib * 1024);
+    let answer = answer_from_own(&offer, &own, FormatPreference::Offerer, None);
+    let answer = String::from_utf8(answer.expect("the fixture is answered")).expect("text");
+    assert!(answer.contains("m=audio 40000 RTP/AVP 96\r\n"), "{answer}");
+    Box::new(move || {
+        black_box(answer_from_own(&offer, &own, FormatPreference::Offerer, None));
+    })
+}
+
 pub fn multipart_decompose_kib(kib: usize) -> Op {
     let body = wire::multipart(kib * 1024);
     Box::new(move || {

@@ -361,14 +361,31 @@ pub fn extract_fmtps(media: &MediaLine) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut seen: LookupSet<&str> = LookupSet::new();
     for attr in &media.attributes {
-        let Some(tail) = strip_prefix_ci(attr, "fmtp:") else { continue };
-        let tail = crate::whitespace::trim(tail);
-        let (format, params) = tail.split_once(' ').unwrap_or((tail, ""));
-        if !format.is_empty() && seen.insert(format) {
-            out.push((format.to_string(), crate::whitespace::trim(params).to_string()));
+        let Some((format, params)) = fmtp(attr) else { continue };
+        if seen.insert(format) {
+            out.push((format.to_string(), params.to_string()));
         }
     }
     out
+}
+
+/// The formats more than one `a=fmtp:` line of `media` states parameters for.
+pub(crate) fn repeated_fmtps(media: &MediaLine) -> LookupSet<&str> {
+    let mut seen: LookupSet<&str> = LookupSet::new();
+    let mut repeated: LookupSet<&str> = LookupSet::new();
+    for (format, _) in media.attributes.iter().filter_map(|attr| fmtp(attr)) {
+        if !seen.insert(format) {
+            repeated.insert(format);
+        }
+    }
+    repeated
+}
+
+/// The format and the parameters of an `fmtp` attribute.
+fn fmtp(attr: &str) -> Option<(&str, &str)> {
+    let tail = crate::whitespace::trim(strip_prefix_ci(attr, "fmtp:")?);
+    let (format, params) = tail.split_once(' ').unwrap_or((tail, ""));
+    (!format.is_empty()).then(|| (format, crate::whitespace::trim(params)))
 }
 
 /// Every `a=crypto:<tag> <crypto-suite> <key-params> [<session-params>]` in

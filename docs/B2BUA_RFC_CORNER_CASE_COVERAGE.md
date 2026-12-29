@@ -187,6 +187,7 @@ Severity = operational risk if the behaviour is wrong.
 | OA-ANSWER-UNREL-1 | 3262 §5 | Answer in unreliable 18x | Answers nothing; the 2xx carries the answer | high | ✅ | `a_bodiless_200_to_the_initial_invite_carries_the_answer_of_the_reliable_183`, `the_200_carries_the_answering_forks_answer`; rfc-audit `final-2xx-answers-the-offer` |
 | OA-NO-PENDING-1 | 3264 §4 | New offer while one outstanding (same leg) | Queue until answered | high | ✅ | rfc-audit `no-new-offer-while-offer-pending` (gates the system under test) |
 | OA-EMPTY-2XX-1 | 3264 §5 | 2xx to offered INVITE has empty body | Must answer, unless the answer was shown reliably | high | 🟡 | sdp_answer NoAliceSdp; add wire-level assert for an answer given nowhere; given in a reliable 1xx: `a_bodiless_200_to_the_callers_reinvite_carries_the_answer_of_the_reliable_183`, `a_bodiless_200_stays_so_where_she_acknowledged_the_answer`; rfc-audit `final-2xx-answers-the-offer` |
+| OA-FORMAT-1 | 4867 §8.3.1, 6184 §8.2.2 | An answer the stack composes: AMR of disjoint mode sets, H.264 of another packetization mode or profile | Not a common format: the next one, else the stream rejected | med | ✅ | sdp_answer_exclusions |
 
 ### 100rel negotiation & PRACK mechanics
 

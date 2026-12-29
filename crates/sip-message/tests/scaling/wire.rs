@@ -184,6 +184,31 @@ pub fn sdp_attributes(size: usize) -> Vec<u8> {
     sdp.into_bytes()
 }
 
+/// An SDP offer and an own description of about `size` bytes each, every format
+/// AMR: the offer repeats one format, whose mode set excludes that of every
+/// format of the own description but the last.
+pub fn sdp_same_name_formats(size: usize) -> (Vec<u8>, Vec<u8>) {
+    const SESSION: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
+                           c=IN IP4 192.0.2.10\r\nt=0 0\r\n";
+    let last = "a=rtpmap:96 AMR/8000\r\na=fmtp:96 mode-set=7\r\n";
+    let repeated = " 96".repeat(size / 3);
+    let offer = format!("{SESSION}m=audio 40000 RTP/AVP{repeated}\r\n{last}");
+    let (mut numbers, mut attributes) = (String::new(), String::new());
+    let mut k = 1usize;
+    while numbers.len() + attributes.len() < size {
+        let set: Vec<String> =
+            (0..7).filter(|m| (k % 127 + 1) >> m & 1 == 1).map(|m| m.to_string()).collect();
+        numbers.push_str(&format!(" f{k}"));
+        attributes.push_str(&format!(
+            "a=rtpmap:f{k} AMR/8000\r\na=fmtp:f{k} mode-set={}\r\n",
+            set.join(",")
+        ));
+        k += 1;
+    }
+    let own = format!("{SESSION}m=audio 40000 RTP/AVP{numbers} 96\r\n{attributes}{last}");
+    (offer.into_bytes(), own.into_bytes())
+}
+
 /// The boundary of every multipart body here.
 pub const BOUNDARY: &str = "unique-boundary-1";
 
