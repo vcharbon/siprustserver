@@ -64,6 +64,7 @@ pub mod dialog_gate;
 pub mod effects;
 pub mod failure_terminate;
 pub mod failure_unavailable;
+pub mod fold_payload;
 pub mod initial_invite;
 pub mod landing;
 pub mod limiter;

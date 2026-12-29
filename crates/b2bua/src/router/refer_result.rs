@@ -5,9 +5,9 @@
 use serde::Serialize;
 use serde_json::json;
 
-use super::fold_payload::to_payload;
 use crate::decision::{CallDecisionError, CallReferResponse, SipHeaderUpdates};
 use crate::decision_log::STACK_AUTHORED;
+use crate::fold_payload::to_payload;
 
 #[derive(Serialize)]
 struct ReferDestinationPayload {

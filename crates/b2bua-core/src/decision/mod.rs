@@ -4,16 +4,19 @@
 //! ([`FailureCaller`]), the error a consult that gave no decision
 //! states, and the folds that apply an answer to the call — the route up to its admit
 //! and dialled ([`route_fold`]), the limiter-reject failover
-//! ([`failover_fold`]), the reject and redirect ([`apply_reject`]). The
-//! consults themselves are the shell's.
+//! ([`failover_fold`]), the reject and redirect ([`apply_reject`]) — and the
+//! payloads a consult answered off the call's turn comes back to it with
+//! ([`failure_fold`], [`route_payload`]). The consults themselves are the shell's.
 
 pub mod apply_reject;
 mod error;
 pub mod failover_fold;
 mod failure_caller;
+pub mod failure_fold;
 mod new_call_origin;
 mod no_answer;
 pub mod route_fold;
+pub mod route_payload;
 mod schemas;
 
 pub use b2bua_sdk::header_update::{header_lines, payload_lines, HeaderUpdate, SipHeaderUpdates};

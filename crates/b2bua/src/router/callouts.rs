@@ -1,34 +1,31 @@
 //! The fire-and-forget decision callouts: detached async work (`/call/refer`,
 //! `/call/failure`, `call_release`, the generic service HTTP request, a
 //! service's replacement of the call's admission set) that folds its result
-//! back into the router as a re-entrant internal event, plus the JSON
-//! marshalling both directions ride (typed `Serialize` payloads out, tolerant
-//! hand parsers in).
+//! back into the router as a re-entrant internal event. The payload a failure
+//! consult's answer folds as is `b2bua-core`'s ([`failure_fold`]).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use call::{AdmitReport, Call, CallLimiterState, ConsultAdmits};
-use serde::Serialize;
 use serde_json::json;
 
-use super::fold_payload::{put, to_payload};
 use super::RouterCtx;
 use crate::answer_deadline;
 use crate::consult_budget::{ConsultBudget, CONSULT_SPENT};
+use crate::decision::failure_fold::failure_fold;
 use crate::decision::{
-    CallDecisionEngine, CallDecisionError, CallFailureRequest, CallReleaseResponse, CallSnapshot,
-    CallTreatment, FailedPeerHeaders, FailureCaller, FailureInfo, RedirectContact,
-    SipHeaderUpdates,
+    CallDecisionEngine, CallFailureRequest, CallReleaseResponse, CallSnapshot, CallTreatment,
+    FailureCaller, FailureInfo,
 };
 use crate::decision_log::STACK_AUTHORED;
+use crate::fold_payload::{put, to_payload};
 use crate::limiter::report::{admit_report_of, LimiterAdmitResult};
 use crate::limiter::{LimiterEntry, LimiterHeld, LimiterWorker};
 use crate::metrics::AdmitSite;
 use crate::rules::release_reroute::RELEASE_HEADERS;
 use crate::{failure_terminate, failure_unavailable};
 use b2bua_sdk::event::CallEvent;
-use b2bua_sdk::failure_image::WITHHOLDS_FAILURE_IMAGE;
 use route_admit::admit_route_limiters;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -156,49 +153,6 @@ pub(super) fn spawn_refer_callout(
 
 // ── /call/failure ───────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
-struct FailureRejectPayload {
-    code: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    update_headers: Option<SipHeaderUpdates>,
-    failed_leg_id: String,
-    /// `call_limiter` when this resolution answers a limiter refusal rather
-    /// than the failed peer's final — the a-facing mint then carries none of
-    /// the peer's relayed headers (ADR-0017 X2).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<&'static str>,
-    /// The reject's service slices, merged by the fold as a route's are.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    service_ext: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The decision's label, for the fold's `MarkDecision`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
-}
-
-#[derive(Serialize)]
-struct FailureRedirectPayload {
-    code: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-    /// Each `{uri, q, params?}`, `q` emitted even when null: the pinned shape
-    /// [`RedirectContact::from_json`] reads back.
-    contacts: Vec<RedirectContact>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    update_headers: Option<SipHeaderUpdates>,
-    failed_leg_id: String,
-    /// See [`FailureRejectPayload::origin`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<&'static str>,
-    /// The redirect's service slices, merged by the fold as a route's are.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    service_ext: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The decision's label, for the fold's `MarkDecision`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
-}
-
 /// Kick the async `/call/failure` decision (b-leg failover) and fold the
 /// treatment back in as a `call-failure-result` internal event. Call-scoped
 /// context is attached HERE, the call's snapshot and its caller
@@ -254,10 +208,12 @@ pub(super) fn spawn_failure_callout(
 /// `origin`, so the a-facing mint carries none of the peer's relayed headers
 /// (ADR-0017 X2). A resolution other than a route after a refusal carries the
 /// refused admit's report in `limiter_admit`: the refusal dropped the call's
-/// set. The chain's admits are numbered from `admits.first_change` on, one
-/// each, in the block the dispatching turn reserved for them. Every consult
-/// of the chain carries the call's `snapshot`, is handed its `caller` and runs
-/// under what `bound` reads as it is asked.
+/// set. A chain exhausted, or a refused route with no context, folds the
+/// bare 503 of an unavailable decision. The chain's admits are numbered from
+/// `admits.first_change` on, one each, in the block the dispatching turn
+/// reserved for them. Every consult of the chain carries the call's
+/// `snapshot`, is handed its `caller` and runs under what `bound` reads as it
+/// is asked.
 async fn failure_outcome(
     ctx: &Arc<RouterCtx>,
     limiter: &CallLimiterState,
@@ -280,127 +236,49 @@ async fn failure_outcome(
     // as an attempt that dialled nothing.
     let mut refused_routes = Vec::new();
     let (outcome, mut payload) = loop {
-        match ctx.decision.call_failure_of(caller.clone(), req, bound()).await {
-            Ok(CallTreatment::Route(route)) => {
-                let change = admits.first_change.saturating_add(u64::from(depth));
-                let admitted =
-                    match admit_route_limiters(ctx, limiter.key(), &held, may_hold, change, &route)
-                        .await
-                    {
-                        Ok(admitted) => admitted,
-                        Err(report) => {
-                            refused_routes.push(crate::attempts::refused_route_entry(
-                                route.label.as_deref(),
-                                &route.service_ext,
-                                route.no_answer(),
-                            ));
-                            let limiter_id =
-                                report.outcome.refused_on().unwrap_or_default().to_string();
-                            held = report.held().unwrap_or_default();
-                            may_hold = !held.entries.is_empty();
-                            refused = Some(report);
-                            if route.callback_context.is_some()
-                                && depth < crate::decision::apply_route::MAX_LIMITER_FAILOVER
-                            {
-                                depth += 1;
-                                req = CallFailureRequest {
-                                    callback_context: route.callback_context.clone(),
-                                    failure: FailureInfo {
-                                        origin: "call_limiter".to_string(),
-                                        limiter_id: Some(limiter_id),
-                                        failed_leg_id: (!failed_leg_id.is_empty())
-                                            .then(|| failed_leg_id.clone()),
-                                        ..Default::default()
-                                    },
-                                    snapshot: snapshot.clone(),
-                                };
-                                continue;
-                            }
-                            // Chain exhausted / no context → the initial path's
-                            // terminal limiter treatment: the bare 503 of an
-                            // unavailable decision.
-                            break (
-                                failure_unavailable::OUTCOME,
-                                json!({
-                                    "code": failure_unavailable::STATUS,
-                                    "failed_leg_id": failed_leg_id,
-                                    "origin": "call_limiter",
-                                    STACK_AUTHORED: true,
-                                }),
-                            );
-                        }
-                    };
-                break (
-                    "failover",
-                    super::route_payload::route_result_payload(
-                        route,
-                        admitted,
-                        Some(failed_leg_id),
-                    ),
-                );
-            }
-            // Decision-authored reject — the plan declined to fail over and
-            // supplied its own final failure (code/reason/headers).
-            Ok(CallTreatment::Reject(rj)) => {
-                let withholds = rj.failed_peer_headers == FailedPeerHeaders::Withheld;
-                let mut payload = to_payload(FailureRejectPayload {
-                    code: rj.reject_code,
-                    reason: rj.reject_reason,
-                    update_headers: rj.update_headers,
-                    failed_leg_id,
-                    origin: (depth > 0).then_some("call_limiter"),
-                    service_ext: rj.service_ext,
-                    label: rj.label,
-                });
-                if withholds {
-                    put(&mut payload, WITHHOLDS_FAILURE_IMAGE, json!(true));
-                }
-                break ("reject", payload);
-            }
-            // Decision-authored 3xx redirect with a Contact list.
-            Ok(CallTreatment::Redirect(rd)) => {
-                break (
-                    "redirect",
-                    to_payload(FailureRedirectPayload {
-                        code: rd.code,
-                        reason: rd.reason,
-                        contacts: rd.contacts,
-                        update_headers: rd.update_headers,
-                        failed_leg_id,
-                        origin: (depth > 0).then_some("call_limiter"),
-                        service_ext: rd.service_ext,
-                        label: rd.label,
-                    }),
-                );
-            }
-            // Explicit `Relay` → relay the original b-leg failure (response
-            // path) + tear the call down. Echo the failure's status/reason the
-            // seed stashed for the relay.
-            Ok(CallTreatment::Relay { label }) => {
-                break (
-                    failure_terminate::OUTCOME,
-                    failure_terminate::payload(request, &failed_leg_id, label),
-                );
-            }
-            // The engine's stated refusal: the reject fold a decision reject
-            // takes, on the stack's own account.
-            Err(CallDecisionError::Refused { code, reason, update_headers }) => {
-                let mut payload = to_payload(FailureRejectPayload {
-                    code,
-                    reason,
-                    update_headers,
-                    failed_leg_id,
-                    origin: (depth > 0).then_some("call_limiter"),
-                    service_ext: Default::default(),
-                    label: None,
-                });
-                put(&mut payload, STACK_AUTHORED, json!(true));
-                break ("reject", payload);
-            }
-            Err(CallDecisionError::Unavailable(_)) => {
-                break (failure_unavailable::OUTCOME, failure_unavailable::payload(request));
-            }
+        let answer = ctx.decision.call_failure_of(caller.clone(), req, bound()).await;
+        let Ok(CallTreatment::Route(route)) = &answer else {
+            break failure_fold(answer, None, request, depth > 0);
+        };
+        let change = admits.first_change.saturating_add(u64::from(depth));
+        let sent = admit_route_limiters(ctx, limiter.key(), &held, may_hold, change, route).await;
+        let report = match sent {
+            Ok(admitted) => break failure_fold(answer, Some(admitted), request, depth > 0),
+            Err(report) => report,
+        };
+        refused_routes.push(crate::attempts::refused_route_entry(
+            route.label.as_deref(),
+            &route.service_ext,
+            route.no_answer(),
+        ));
+        let limiter_id = report.outcome.refused_on().unwrap_or_default().to_string();
+        held = report.held().unwrap_or_default();
+        may_hold = !held.entries.is_empty();
+        refused = Some(report);
+        if route.callback_context.is_none()
+            || depth >= crate::decision::apply_route::MAX_LIMITER_FAILOVER
+        {
+            break (
+                failure_unavailable::OUTCOME,
+                json!({
+                    "code": failure_unavailable::STATUS,
+                    "failed_leg_id": failed_leg_id,
+                    "origin": "call_limiter",
+                    STACK_AUTHORED: true,
+                }),
+            );
         }
+        depth += 1;
+        req = CallFailureRequest {
+            callback_context: route.callback_context.clone(),
+            failure: FailureInfo {
+                origin: "call_limiter".to_string(),
+                limiter_id: Some(limiter_id),
+                failed_leg_id: (!failed_leg_id.is_empty()).then(|| failed_leg_id.clone()),
+                ..Default::default()
+            },
+            snapshot: snapshot.clone(),
+        };
     };
     if let Some(report) = refused.filter(|_| outcome != "failover") {
         put(&mut payload, LimiterAdmitResult::REPORT, to_payload(report));
