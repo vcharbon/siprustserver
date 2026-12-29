@@ -65,7 +65,7 @@ struct RoutePayload {
     label: Option<String>,
 }
 
-/// Serialize a [`RouteDecision`] into the [`RoutePayload`] internal-event JSON.
+/// Serialize a [`RouteDecision`] into the route-fold internal-event JSON.
 /// `admitted` is the report of the admit of the route's limiter set;
 /// `failed_leg_id` is the failover fold's echo (release folds pass `None`).
 pub fn route_result_payload(

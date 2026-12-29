@@ -325,7 +325,7 @@ pub(super) fn discharge_ack(
     (discharged, call, fx)
 }
 
-/// A route-shaped fold payload (what `callouts::route_result_payload` emits).
+/// A route-shaped fold payload (what `decision::route_payload::route_result_payload` emits).
 pub(super) fn route_fold_payload() -> serde_json::Value {
     serde_json::json!({
         "destination": { "host": "127.0.0.1", "port": 5070 },
