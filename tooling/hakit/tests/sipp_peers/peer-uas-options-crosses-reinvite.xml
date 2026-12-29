@@ -7,6 +7,7 @@
 <scenario name="peer uas: OPTIONS crosses the first re-INVITE">
   <recv request="INVITE" crlf="true">
     <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
       <ereg regexp=".*" search_in="hdr" header="From:" assign_to="caller"/>
       <ereg regexp="sip:[^>;]*" search_in="hdr" header="Contact:" assign_to="caller_contact"/>
     </action>
@@ -45,7 +46,11 @@
     ]]>
   </send>
   <recv request="ACK" crlf="true"/>
-  <recv request="INVITE" crlf="true"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
+    </action>
+  </recv>
   <send>
     <![CDATA[
       OPTIONS [$caller_contact] SIP/2.0
@@ -81,7 +86,11 @@
   </send>
   <recv request="ACK" crlf="true"/>
   <recv response="200" timeout="3000"/>
-  <recv request="INVITE" crlf="true"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
+    </action>
+  </recv>
   <send retrans="500">
     <![CDATA[
       SIP/2.0 200 OK
@@ -116,11 +125,12 @@
       Content-Length: 0
     ]]>
   </send>
-  <!-- Absorbs a copy of the caller's INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
+  <!-- Absorbs a copy of the caller's last INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
   <label id="_unexp.main"/>
   <recv request="INVITE" crlf="true">
     <action>
-      <ereg regexp=";tag=" search_in="hdr" header="To:" check_it_inverse="true" assign_to="in_dialog"/>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="copy_via"/>
+      <strcmp variable="copy_via" variable2="inv_via" check_it="true"/>
     </action>
   </recv>
   <nop>
@@ -131,5 +141,4 @@
     </action>
   </nop>
   <label id="done"/>
-  <Reference variables="in_dialog"/>
 </scenario>

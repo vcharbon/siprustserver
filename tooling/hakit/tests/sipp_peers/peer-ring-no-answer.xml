@@ -2,7 +2,11 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <!-- Acknowledges with a 100, rings and never answers; answers the CANCEL 200 and the INVITE 487. -->
 <scenario name="peer-ring-no-answer">
-  <recv request="INVITE" crlf="true"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
+    </action>
+  </recv>
   <send>
     <![CDATA[
       SIP/2.0 100 Trying
@@ -61,7 +65,8 @@
   <label id="_unexp.main"/>
   <recv request="INVITE" crlf="true">
     <action>
-      <ereg regexp=";tag=" search_in="hdr" header="To:" check_it_inverse="true" assign_to="in_dialog"/>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="copy_via"/>
+      <strcmp variable="copy_via" variable2="inv_via" check_it="true"/>
     </action>
   </recv>
   <nop>
@@ -72,5 +77,4 @@
     </action>
   </nop>
   <label id="done"/>
-  <Reference variables="in_dialog"/>
 </scenario>
