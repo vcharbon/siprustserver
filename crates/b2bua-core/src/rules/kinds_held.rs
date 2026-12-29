@@ -12,7 +12,8 @@
 //! A statement of a header no built message takes (any but a
 //! [`Restatement::Free`] one) is left out of every scope it stands in,
 //! and one report per fold names those headers. An advertisement added to the
-//! finals stays, unreported: it yields to the one a final is minted with.
+//! finals stays, unreported: it yields to a line the final carries, and a final
+//! that carries none leaves without it.
 //! A tree of sets past the header-updates gauge's walk is held as far as the
 //! walk reaches: the gauge reads it past every cap. An advertisement, a face's
 //! or a kind's, naming a method the stack refuses or an option tag it
@@ -135,8 +136,8 @@ fn keep_restatable(
     });
 }
 
-/// Whether `update` adds a capability advertisement, which stands aside for
-/// the one its final is minted with.
+/// Whether `update` adds a capability advertisement, which the finals state
+/// on the stack's own account or relay.
 fn yields_to_the_minted(name: &str, update: &HeaderUpdate) -> bool {
     update.adds() && HeaderName::restatement_of(name) == Restatement::AtMint
 }

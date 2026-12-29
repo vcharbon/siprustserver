@@ -183,7 +183,8 @@ It also removes from every scope each statement of a header that it cannot chang
 it already built: `Allow`, `Supported`, `Accept` and the headers that the call engine, the
 transaction or a negotiation owns. The other statements of the scope stay. One report gives the
 names of these headers. An `Allow`, `Supported` or `Accept` that `originator_finals` adds stays
-without a report: it gives way to the line that the final already carries.
+without a report. The call engine does not write it: a final keeps the line that it already
+carries, and a final without that line goes out without it.
 
 Each time the call engine takes the features of a decision into the call, it sends one report
 for each reason of removal, with the number of entries that it removed for that reason. The

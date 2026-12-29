@@ -163,13 +163,15 @@ fn a_header_no_stamp_restates_leaves_every_scope_and_is_named_once() {
     assert_eq!(details(&hold_stated(&mut set)), Vec::<String>::new());
 }
 
-/// An advertisement a decision adds to the finals yields to the one a final is
-/// minted with: it is no statement left out.
+/// An advertisement a decision adds to the finals yields to the line a final
+/// carries: it stays in the call and is no statement left out.
 #[test]
 fn an_advertisement_added_to_the_finals_is_not_reported() {
     let adds = [("Allow".to_string(), HeaderUpdate::Add(vec!["INVITE".into()]))];
-    let mut set = StatedHeaders { originator_finals: adds.into(), ..StatedHeaders::default() };
+    let stated = StatedHeaders { originator_finals: adds.into(), ..StatedHeaders::default() };
+    let mut set = stated.clone();
     assert_eq!(details(&hold_stated(&mut set)), Vec::<String>::new());
+    assert_eq!(set, stated);
 }
 
 /// Advertisements for a request other than an INVITE leave the bound to the
