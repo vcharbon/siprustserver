@@ -38,6 +38,7 @@ mod end_known;
 mod new_call;
 mod on_connections;
 mod parties;
+pub mod proxy_turns;
 pub mod quiet;
 mod ratchet;
 pub mod report;

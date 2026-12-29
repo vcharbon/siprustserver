@@ -88,6 +88,11 @@ pub struct CellReport {
     pub silent_for: Duration,
     /// How long after the strike the next one was sent; `None` where none was.
     pub next_after: Option<Duration>,
+    /// The first message after the strike between a proxy and a party of the lost side went
+    /// to that party.
+    pub written_first: bool,
+    /// Its parties may each have missed a message lost with a connection.
+    pub excused: bool,
     /// The nodes whose transaction layer sent held messages at their bound
     /// in the run, before the strike or after it, once each.
     pub bound_passed_on: Vec<String>,
@@ -172,6 +177,47 @@ fn accept_what_it_costs(ctx: &CallCtx, strike: Strike, level: SyncLevel, cut: Cu
     }
 }
 
+/// The call as the incident struck it.
+#[derive(Default)]
+struct AtTheStrike {
+    /// When the last message before it was sent.
+    last_ms: u64,
+    /// The instant, and the capture place of that message; `None` with no strike.
+    at: Option<(u64, Option<u64>)>,
+    silent_for: Duration,
+    /// See [`CellReport::unaccepted`].
+    unaccepted: bool,
+    /// See [`CellReport::excused`].
+    excused: bool,
+}
+
+impl AtTheStrike {
+    /// The call of `shape` in `cluster` just before `cut`, its parties excused what they may
+    /// miss.
+    fn of(shape: &dyn SweepShape, cluster: &Cluster, cut: Cut) -> Self {
+        let entries = cluster.fh.sip_entries();
+        let now_ms = now_ms(cluster);
+        let silent_for = quiet::silent_for(&entries, now_ms);
+        let alice = ALICE.parse().expect("alice's address");
+        Self {
+            last_ms: entries.iter().map(|e| e.sent_ms).max().unwrap_or(0),
+            at: Some((now_ms, entries.iter().map(|e| e.seq).max())),
+            silent_for,
+            unaccepted: !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice),
+            excused: quiet::excuse_what_dies_unread(shape, cut, silent_for, &cluster.fh),
+        }
+    }
+
+    /// Notes in `cell` how it was, and what `entries`, the run's messages, tell came next.
+    fn note_in(&self, cell: &mut CellReport, front: Front, entries: &[RecordedSipEntry]) {
+        cell.unaccepted = self.unaccepted;
+        cell.silent_for = self.silent_for;
+        cell.excused = self.excused;
+        cell.next_after = self.at.and_then(|at| quiet::next_after(entries, at));
+        cell.written_first = self.at.is_some_and(|(_, last)| front.is_written_first(entries, last));
+    }
+}
+
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
 /// `report` keeps the cell's unified report under `target/seq-reports/`, and
 /// its capture in what it measured. `owned` holds the cell's lease to a
@@ -221,13 +267,11 @@ pub async fn run_cell(
 
     let mut verdict = None;
     let mut struck = None;
-    let mut unaccepted = false;
-    let mut struck_ms = 0;
-    let mut silent_for = Duration::ZERO;
-    let mut struck_at = None;
+    let mut before = AtTheStrike::default();
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
+    let mut settles_at = tokio::time::Instant::now();
     let mut was_clear = false;
     let mut lease_freed_while_up = 0;
     loop {
@@ -236,14 +280,7 @@ pub async fn run_cell(
             held = async { awaited.as_mut().expect("guarded").reached().await }, if awaited.is_some() => {
                 awaited = None;
                 let cut = cut.expect("armed");
-                let alice = ALICE.parse().expect("alice's address");
-                let entries = cluster.fh.sip_entries();
-                struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
-                struck_at = Some((now_ms(&cluster), entries.iter().map(|e| e.seq).max()));
-                silent_for = quiet::silent_for(&entries, now_ms(&cluster));
-                unaccepted =
-                    !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
-                quiet::excuse_what_dies_unread(shape, cut, silent_for, &cluster.fh);
+                before = AtTheStrike::of(shape, &cluster, cut);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 accept_what_it_costs(&ctx, strike, level, cut);
                 struck = Some(strike);
@@ -254,9 +291,10 @@ pub async fn run_cell(
             }
             v = &mut run, if verdict.is_none() => {
                 verdict = Some(v);
+                settles_at = tokio::time::Instant::now() + SETTLE_STEP;
                 lease_freed_while_up = cluster.limiter.stats().lease_expired_calls;
             }
-            () = tokio::time::sleep(SETTLE_STEP), if verdict.is_some() => {
+            () = tokio::time::sleep_until(settles_at), if verdict.is_some() => {
                 let answered = parties.answer_strays().await;
                 let awaiting_ack = parties.repeat_unacked_finals().await;
                 let awaiting_answer = parties.repeat_unanswered_requests().await;
@@ -274,6 +312,7 @@ pub async fn run_cell(
                     break;
                 }
                 was_clear = quiet;
+                settles_at = tokio::time::Instant::now() + SETTLE_STEP;
             }
         }
     }
@@ -296,13 +335,12 @@ pub async fn run_cell(
     let mut cell = CellReport {
         tier: cluster.fh.tier(),
         observed,
-        unaccepted,
-        silent_for,
-        next_after: struck_at.and_then(|at| quiet::next_after(&cluster.fh.sip_entries(), at)),
         lease_freed: cluster.limiter.stats().lease_expired_calls,
         lease_freed_while_up,
         ..CellReport::default()
     };
+    let AtTheStrike { last_ms: struck_ms, unaccepted, .. } = before;
+    before.note_in(&mut cell, shape.front(), &cluster.fh.sip_entries());
     if unaccepted {
         let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
         let silence =

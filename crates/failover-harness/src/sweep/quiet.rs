@@ -56,7 +56,7 @@ const STOPPED_WITHIN: Duration = Duration::from_millis(500);
 
 /// How long the parties pause at least: past every [`BEFORE_THE_NEXT`] and the
 /// silence ahead of it.
-const PAUSE: Duration = Duration::from_secs(10);
+pub(super) const PAUSE: Duration = Duration::from_secs(10);
 
 /// A time with no message of the call on any hop, in ms from its placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,7 +278,7 @@ fn untimely(
 }
 
 /// A shape, its parties pausing this long between their acts.
-struct Paused<'a>(&'a dyn SweepShape, Duration);
+pub(super) struct Paused<'a>(pub &'a dyn SweepShape, pub Duration);
 
 impl SweepShape for Paused<'_> {
     fn id(&self) -> &'static str {
@@ -348,17 +348,17 @@ fn paced(shape: &dyn SweepShape, incident: Incident) -> (Paused<'_>, Baseline, V
     (paused, uncut, points)
 }
 
-/// Run `shape` cut at `point` by `incident` and judge it against `uncut`;
-/// `report` keeps its unified report.
-fn run_point(
+/// Run `shape` cut at `point` by `incident` and judge it against `uncut`, as the cell of
+/// `prefix` there; `report` keeps its unified report.
+pub(super) fn run_point(
     shape: &Paused<'_>,
     uncut: &Baseline,
     incident: Incident,
     point: Point,
-    report: bool,
+    (prefix, report): (&str, bool),
 ) -> Ran {
     let cut = Cut { at: point.at, incident };
-    let name = format!("{}{}", prefix(shape, incident), cut.at.label());
+    let name = format!("{prefix}{}", cut.at.label());
     let answers_after = shape.service_answers_after();
     let bound = match shape.connections() {
         Some(_) => late_on_connections_by(incident, point, answers_after),
@@ -374,6 +374,9 @@ fn run_point(
     let timed = if is_timed { &late[..] } else { &[] };
     let failure = match outcome {
         Err(payload) => Some(panic_text(payload.as_ref())),
+        Ok(_) if is_timed && measured.excused => {
+            Some(format!("[{name}] quiet, and excused a message lost with its connection"))
+        }
         Ok(_) if is_promised_nothing(shape, Some(incident), &measured) => None,
         Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
             .or_else(|| untimely(&name, timed, bound, spared(shape, uncut.turns.len()))),
@@ -381,11 +384,11 @@ fn run_point(
     Ran { name, at: cut.at, measured, window: Default::default(), failure }
 }
 
-/// The prefix of the cells of one test.
-fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
+/// The prefix of the cells of one test of `lane`.
+pub(super) fn prefix(shape: &dyn SweepShape, lane: &str, incident: Incident) -> String {
     let over = |over: Transport| format!("-over-{}", over.in_via().to_ascii_lowercase());
     let over = shape.connections().map(over).unwrap_or_default();
-    format!("{}{over}{}/quiet/{}/", shape.id(), shape.front().label(), incident.label())
+    format!("{}{over}{}/{lane}/{}/", shape.id(), shape.front().label(), incident.label())
 }
 
 /// Cut `shape` by `incident` in every silence of its baseline and hold the
@@ -393,14 +396,14 @@ fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
 /// on a shape with no silence to cut.
 pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet) {
     let (paused, uncut, points) = paced(shape, incident);
-    let ran: Vec<Ran> =
-        points.into_iter().map(|p| run_point(&paused, &uncut, incident, p, false)).collect();
-    let guaranteed = ran
-        .iter()
-        .filter(|r| r.measured.tier == Some(Tier::Guaranteed))
-        .filter(|r| incident.is_planned() || is_quiet(incident, &r.measured))
-        .count();
-    let prefix = prefix(shape, incident);
+    let prefix = prefix(shape, "quiet", incident);
+    let run = |point| run_point(&paused, &uncut, incident, point, (&prefix, false));
+    let ran: Vec<Ran> = points.into_iter().map(run).collect();
+    let is_promised = |r: &&Ran| {
+        let is_guaranteed = r.measured.tier == Some(Tier::Guaranteed);
+        is_guaranteed && (incident.is_planned() || is_quiet(incident, &r.measured))
+    };
+    let guaranteed = ran.iter().filter(is_promised).count();
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
     stopping::assert_met(&prefix, incident, &ran);
@@ -408,6 +411,8 @@ pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet
     let is_held = guaranteed > 0 || !is_of_proxies || ratchet.states_none(&prefix);
     assert!(is_held, "{prefix}: no cell is quiet, nothing is held: record `guaranteed {prefix} 0`");
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
+    let written_first = ran.iter().filter(is_promised).filter(|r| r.measured.written_first).count();
+    ratchet.hold(&format!("{prefix}written-first/"), &[], written_first, &[]);
 }
 
 /// [`quiet_sweep`] of `shape`, its parties and its legs over `transport`.
@@ -449,8 +454,9 @@ pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
     let (paused, uncut, points) = paced(shape, incident);
     let labels: Vec<String> = points.iter().map(|p| p.at.label()).collect();
     let named = points.into_iter().find(|p| p.at.label() == cut);
+    let prefix = prefix(shape, "quiet", incident);
     let point = named.unwrap_or_else(|| panic!("{}: {cut} is none of {labels:?}", shape.id()));
-    if let Some(finding) = run_point(&paused, &uncut, incident, point, true).failure {
+    if let Some(finding) = run_point(&paused, &uncut, incident, point, (&prefix, true)).failure {
         panic!("{finding}");
     }
 }
@@ -462,21 +468,23 @@ fn is_quiet(incident: Incident, cell: &CellReport) -> bool {
 
 /// A call of `shape` over connections, silent for `silent_for` at the strike of `cut`, that
 /// is not quiet at it may lose one request with its worker or its proxy, which nobody sends
-/// again: its parties may each miss that one.
+/// again: its parties may each miss that one. Whether they may.
 pub(super) fn excuse_what_dies_unread(
     shape: &dyn SweepShape,
     cut: Cut,
     silent_for: Duration,
     fh: &FailoverHarness,
-) {
+) -> bool {
     let next_after = match cut.at {
         At::Silent(at) => at.before_the_next,
         At::Turn(_) | At::Exit(_) => Duration::ZERO,
     };
     let is_quiet = Around::of(cut.incident).is_kept(silent_for, Some(next_after));
-    if shape.connections().is_some() && !cut.incident.is_planned() && !is_quiet {
+    let may_miss = shape.connections().is_some() && !cut.incident.is_planned() && !is_quiet;
+    if may_miss {
         fh.excuse_one_lost_message();
     }
+    may_miss
 }
 
 /// Whether the parties of the call of `cell` are promised nothing: `shape` is on

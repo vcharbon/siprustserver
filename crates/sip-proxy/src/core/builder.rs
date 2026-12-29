@@ -129,7 +129,9 @@ impl ProxyCoreBuilder {
     }
     /// The answers to refused requests. Pass ONE to every recv shard so a copy
     /// arriving on another socket draws the same answer; the default is a
-    /// private one, its secret drawn from the builder's generator.
+    /// private one, its secret drawn from the builder's generator. Proxies that an address
+    /// moves between key theirs alike ([`own_final_tagger`](crate::security::own_final_tag)):
+    /// each then absorbs the ACK of a refusal the other sent.
     pub fn refusals(mut self, refusals: Arc<Refusals>) -> Self {
         self.refusals = Some(refusals);
         self

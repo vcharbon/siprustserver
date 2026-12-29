@@ -18,9 +18,9 @@ use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_message::Transport;
 use sip_net::link::Outside;
-use sip_net_testkit::PeersByAddress;
+use sip_net_testkit::{PeersByAddress, RecordedSipEntry};
 
-use super::{baseline, uncut, ServiceDeadline, SweepShape};
+use super::{baseline, parties, uncut, ServiceDeadline, SweepShape};
 use crate::cluster::{ClusterRecipe, OTHER_OUTSIDE, OUTSIDE};
 use crate::harness::connections::name_of as home_named_after;
 
@@ -50,6 +50,19 @@ impl Front {
             Self::TwoProxies(Lost::Caller) => (OUTSIDE, OTHER_OUTSIDE),
             Self::TwoProxies(Lost::Callees) => (OTHER_OUTSIDE, OUTSIDE),
         }
+    }
+
+    /// Whether the first of `entries` past the place `last` between a proxy and a party of
+    /// the lost side goes to that party: whoever holds its address has to find it.
+    pub(super) fn is_written_first(self, entries: &[RecordedSipEntry], last: Option<u64>) -> bool {
+        let Self::TwoProxies(lost) = self else { return false };
+        let is_lost = |at: SocketAddr| {
+            let party = parties::addresses().into_iter().find(|(_, address)| *address == at);
+            party.is_some_and(|(name, _)| (name == "alice") == (lost == Lost::Caller))
+        };
+        let later = entries.iter().filter(|e| Some(e.seq) > last);
+        let first = later.filter(|e| is_lost(e.from) || is_lost(e.to)).min_by_key(|e| e.seq);
+        first.is_some_and(|e| is_lost(e.to))
     }
 
     /// What it adds to the name of a shape's cells.
