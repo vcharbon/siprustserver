@@ -101,10 +101,20 @@ impl Joined {
     }
 
     /// Nothing crosses it any more. The peer of its end in place `own` reads a reset, and
-    /// that end learns nothing.
-    fn cut_off(&self, own: usize) {
+    /// that end learns nothing but by its probes, `idle_dead_within` later.
+    fn cut_off(&self, own: usize, idle_dead_within: Option<Duration>) {
         self.pipes().for_each(|pipe| pipe.stall());
         self.writes[own].upgrade().into_iter().for_each(|pipe| pipe.reset());
+        let Some(within) = idle_dead_within else { return };
+        let [writes, reads] = [own, 1 - own].map(|way| self.writes[way].clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(within).await;
+            let (Some(writes), Some(reads)) = (writes.upgrade(), reads.upgrade()) else { return };
+            if writes.unacknowledged() == 0 {
+                writes.give_up_writing();
+                reads.give_up_reading();
+            }
+        });
     }
 }
 
@@ -116,6 +126,7 @@ struct Fabric {
     /// The transit between two addresses, where it is not the network's.
     delays: HashMap<(SocketAddr, SocketAddr), Duration>,
     unacknowledged_within: Option<Duration>,
+    idle_dead_within: Option<Duration>,
     dials: HashMap<SocketAddr, Dial>,
     connections: Vec<Joined>,
     holders: Holder,
@@ -257,6 +268,13 @@ impl SimulatedStreams {
         self.lock().unacknowledged_within = Some(within);
     }
 
+    /// An end whose connection is cut off by [`lead`](Self::lead) gives it up after
+    /// `within` with nothing of its own on the way: its kernel's probes go unanswered.
+    /// None does by default.
+    pub fn idle_dead_within(&self, within: Duration) {
+        self.lock().idle_dead_within = Some(within);
+    }
+
     /// The bytes `from` wrote to `to` on their newest connection that nothing
     /// acknowledged, for as long as either end holds it, failed or not.
     pub fn unacknowledged(&self, from: SocketAddr, to: SocketAddr) -> usize {
@@ -286,25 +304,25 @@ impl SimulatedStreams {
     /// Lead `addr`, a shared address, to its listener in `place` from now on, as routers do
     /// once another machine takes it: a later dial reaches that one. The connections any
     /// other holds at `addr` are cut off: their far ends read a reset, as from a machine
-    /// that knows nothing of them, and their holders learn nothing. Answers the far ends
-    /// that had opened theirs.
+    /// that knows nothing of them, and their holders learn nothing but by
+    /// [`idle_dead_within`](Self::idle_dead_within). Answers those far ends.
     pub fn lead(&self, addr: SocketAddr, place: usize) -> Vec<SocketAddr> {
         let mut fabric = self.lock();
         assert!(fabric.shared.contains_key(&addr), "{addr} is one listener's");
         fabric.shared.insert(addr, Arc::new(move |_| place));
         let holder = fabric.listener(addr, addr).map(|listens| listens.holder);
-        let mut opened = Vec::new();
+        let mut cut_off = Vec::new();
         for joined in &fabric.connections {
             let is_cut = |own: &usize| {
                 let lives = joined.pipes().next().is_some();
                 lives && joined.ends[*own] == addr && Some(joined.holders[*own]) != holder
             };
             for own in [0, 1].into_iter().filter(is_cut) {
-                joined.cut_off(own);
-                opened.extend((own == 1).then_some(joined.ends[0]));
+                joined.cut_off(own, fabric.idle_dead_within);
+                cut_off.push(joined.ends[1 - own]);
             }
         }
-        opened
+        cut_off
     }
 
     /// Break every connection between `a` and `b`: what was in flight is lost,

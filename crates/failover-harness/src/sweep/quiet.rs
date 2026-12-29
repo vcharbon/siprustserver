@@ -1,8 +1,8 @@
 //! The quiet sweep (ADR-0089): every shape is cut in its silences. A call is
-//! quiet at an incident when no message of it was on any hop for one sync cap
-//! before; what its parties send afterwards, however soon, is part of what they
-//! are promised. Each silence of the uncut call is cut at each of
-//! `BEFORE_THE_NEXT` ahead of the message that ends it, and, when the primary
+//! quiet at an incident when no message of it was on any hop for as long before
+//! and after as `Around` tells of that incident. Each silence of the uncut call
+//! is cut at each of `BEFORE_THE_NEXT` ahead of the message that ends it, on both
+//! sides of the silence asked for after the incident, and, when the primary
 //! ends it by a turn of its own (a timer, a backend's answer), at that turn's
 //! sub-points.
 //!
@@ -24,10 +24,12 @@ use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_message::Transport;
 use sip_net::link::LinkLimits;
+use sip_net::stream::StreamLimits;
 use sip_net_testkit::RecordedSipEntry;
 use sip_retransmit::{Class, Schedule};
 
 use super::aftermath::{probe_reads_dead_after, READY_POLL, REBOOT_AFTER};
+use super::around::Around;
 use super::at::{At, SilentAt};
 use super::on_connections::{Front, Lost, OnConnections};
 use super::stopping;
@@ -46,18 +48,14 @@ use crate::FailoverHarness;
 const BEFORE_THE_NEXT: [Duration; 3] =
     [Duration::from_millis(1), Duration::from_millis(700), Duration::from_millis(3_500)];
 
-/// The one more where a message is promised nothing right after the strike too
-/// ([`Incident::moves_an_address`]).
-const PAST_THE_WORD: Duration = Duration::from_millis(150);
-
 /// The sync level the sweep runs at: a quiet call is promised nothing at `off`.
 const LEVEL: SyncLevel = SyncLevel::Applied;
 
 /// How long a message may wait for a primary that stops on purpose to be gone.
 const STOPPED_WITHIN: Duration = Duration::from_millis(500);
 
-/// How long the parties pause: past every [`BEFORE_THE_NEXT`] and the silence
-/// ahead of it.
+/// How long the parties pause at least: past every [`BEFORE_THE_NEXT`] and the
+/// silence ahead of it.
 const PAUSE: Duration = Duration::from_secs(10);
 
 /// A time with no message of the call on any hop, in ms from its placement.
@@ -150,12 +148,12 @@ pub(super) struct Point {
 /// The cut points of `silences` by `incident`, in a call of `turns`: each instant at least
 /// the sync cap into its silence, and the sub-points of the turn that ended it.
 fn cut_points(incident: Incident, silences: &[Silence], turns: &[Turn]) -> Vec<Point> {
-    let past_the_word = incident.moves_an_address().then_some(PAST_THE_WORD);
+    let cuts = Around::of(incident).cuts(&BEFORE_THE_NEXT);
     let mut points = Vec::new();
     for (i, silence) in silences.iter().enumerate() {
         let ender = silence.turn.and_then(|turn| Some((turn, turns.get(turn - 1)?)));
         let own = ender.is_some();
-        for before_the_next in BEFORE_THE_NEXT.into_iter().chain(past_the_word) {
+        for &before_the_next in &cuts {
             let after_placement =
                 Duration::from_millis(silence.until_ms).saturating_sub(before_the_next);
             if after_placement >= Duration::from_millis(silence.from_ms + sync_cap_ms()) {
@@ -222,20 +220,17 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
 ///   the replication and one connect nobody answers.
 /// - What the primary owed by itself waits for the probe's verdict, as over UDP, then as
 ///   long for the confirmation, and leaves with the takeover.
-/// - What a worker sends by a proxy that is lost waits until its link is given up, then
-///   goes by the other one.
+/// - After a planned move of an address the worker knows where it is. After a crash one
+///   dial from the proxy that lost it may go unanswered first.
 fn late_on_connections_by(incident: Incident, point: Point, answers_after: Duration) -> Duration {
     if incident.is_planned() {
         return STOPPED_WITHIN;
     }
     let limits = LinkLimits::DEFAULT;
     if incident.strikes_a_proxy() {
-        return HOPS
-            + match incident {
-                Incident::ProxyKilled => limits.resumed_within,
-                Incident::ProxyVanished => UNACKNOWLEDGED,
-                _ => Duration::ZERO,
-            };
+        let is_told = matches!(incident, Incident::ProxyStopped | Incident::AddressMoved);
+        let dial = StreamLimits::default().connect_within;
+        return HOPS + if is_told { Duration::ZERO } else { dial };
     }
     let reopened = limits.reopened_after + HOPS;
     if !incident.kills_the_primary() {
@@ -282,8 +277,8 @@ fn untimely(
     Some(format!("[{name}] {what} is {late} ms late, not within {within:?}"))
 }
 
-/// `shape`, its parties pausing [`PAUSE`] between their acts.
-struct Paused<'a>(&'a dyn SweepShape);
+/// A shape, its parties pausing this long between their acts.
+struct Paused<'a>(&'a dyn SweepShape, Duration);
 
 impl SweepShape for Paused<'_> {
     fn id(&self) -> &'static str {
@@ -312,12 +307,13 @@ impl SweepShape for Paused<'_> {
 
     fn call_env(&self, env: &mut CallEnv<'_>) {
         self.0.call_env(env);
-        env.ring_delay = PAUSE;
-        env.talk_time = PAUSE;
-        env.reinvite_gap = PAUSE;
-        env.options_cadence = PAUSE;
-        env.options_hold = 2 * PAUSE;
-        env.long_hold = env.long_hold.max(2 * PAUSE);
+        let pause = self.1;
+        env.ring_delay = pause;
+        env.talk_time = pause;
+        env.reinvite_gap = pause;
+        env.options_cadence = pause;
+        env.options_hold = 2 * pause;
+        env.long_hold = env.long_hold.max(2 * pause);
     }
 
     fn replication_delay_ms(&self) -> u64 {
@@ -344,7 +340,7 @@ impl SweepShape for Paused<'_> {
 /// `shape` paced for its silences, its uncut run, and where `incident` cuts it. Panics on
 /// a shape with no silence to cut.
 fn paced(shape: &dyn SweepShape, incident: Incident) -> (Paused<'_>, Baseline, Vec<Point>) {
-    let paused = Paused(shape);
+    let paused = Paused(shape, Around::of(incident).pause(PAUSE));
     let uncut = super::baseline(&paused, LEVEL);
     let mut points = cut_points(incident, &uncut.silences, &uncut.turns);
     assert!(!points.is_empty(), "{}: no silence to cut, so nothing is tested", shape.id());
@@ -456,35 +452,27 @@ pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
     }
 }
 
-/// Whether the call was quiet when `incident` struck `cell`, and after it as long as a
-/// worker may take to be told where an address went (ADR-0089 §2).
+/// Whether the call was quiet when `incident` struck `cell` (ADR-0089 §2).
 fn is_quiet(incident: Incident, cell: &CellReport) -> bool {
-    let is_told = !incident.moves_an_address() || cell.next_after.is_none_or(is_quiet_for);
-    is_quiet_for(cell.silent_for) && is_told
+    Around::of(incident).is_kept(cell.silent_for, cell.next_after)
 }
 
-/// Whether a call silent for `silent_for` is quiet.
-pub(super) fn is_quiet_for(silent_for: Duration) -> bool {
-    silent_for >= WritePath::default().sync_cap
-}
-
-/// A call of `shape` over connections with a message on its way within `silent_for` of the
-/// strike of `cut` may lose one request with its worker or its proxy, which nobody sends
-/// again: its parties may each miss that one. So may one with a message right after an
-/// address left a live proxy.
+/// A call of `shape` over connections, silent for `silent_for` at the strike of `cut`, that
+/// is not quiet at it may lose one request with its worker or its proxy, which nobody sends
+/// again: its parties may each miss that one.
 pub(super) fn excuse_what_dies_unread(
     shape: &dyn SweepShape,
     cut: Cut,
     silent_for: Duration,
     fh: &FailoverHarness,
 ) {
-    let is_told_first = match cut.at {
-        At::Silent(at) => is_quiet_for(at.before_the_next),
-        At::Turn(_) | At::Exit(_) => false,
+    let next_after = match cut.at {
+        At::Silent(at) => at.before_the_next,
+        At::Turn(_) | At::Exit(_) => Duration::ZERO,
     };
-    let is_quiet = is_quiet_for(silent_for) && (is_told_first || !cut.incident.moves_an_address());
+    let is_quiet = Around::of(cut.incident).is_kept(silent_for, Some(next_after));
     if shape.connections().is_some() && !cut.incident.is_planned() && !is_quiet {
-        fh.excuse_one_lost_request();
+        fh.excuse_one_lost_message();
     }
 }
 
@@ -652,6 +640,11 @@ macro_rules! proxy_quiet_sweep {
                     #[test]
                     fn address_moved() {
                         run(Incident::AddressMoved);
+                    }
+
+                    #[test]
+                    fn address_moved_unnoticed() {
+                        run(Incident::AddressMovedUnnoticed);
                     }
                 }
             )+

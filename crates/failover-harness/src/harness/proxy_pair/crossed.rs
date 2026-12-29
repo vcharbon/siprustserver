@@ -39,17 +39,23 @@ impl FailoverHarness {
         pair
     }
 
-    /// `outside` is led to B from now on. A party that had opened a connection there opens
-    /// another at once; one the proxy opened waits, as a listener does.
+    /// `outside` is led to B from now on. Each party that had a connection there, whoever
+    /// opened it, opens another at once.
     pub fn lead_to_the_second(&mut self, outside: SocketAddr) {
-        self.mark("proxy-b", None, "address", &format!("{outside} is led to it"));
-        for party in self.sip_net.streams().lead(outside, 1) {
+        for party in self.lead_unnoticed(outside) {
             let network = self.sip_net.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(REOPENED_AFTER).await;
                 network.connect(party, outside).await;
             });
         }
+    }
+
+    /// `outside` is led to B from now on, and no party opens a connection for that. Answers
+    /// those that had one there.
+    pub fn lead_unnoticed(&mut self, outside: SocketAddr) -> Vec<SocketAddr> {
+        self.mark("proxy-b", None, "address", &format!("{outside} is led to it"));
+        self.sip_net.streams().lead(outside, 1)
     }
 
     /// Every byte between `worker` and the proxy whose links leave from `inside` is lost.

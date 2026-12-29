@@ -75,6 +75,10 @@ pub(super) fn strike(
             cluster.vanish_the_first_proxy();
             None
         }
+        Incident::AddressMovedUnnoticed => {
+            cluster.move_the_address_unnoticed();
+            None
+        }
         Incident::ProxyStopped | Incident::AddressMoved => {
             cluster.move_the_address();
             None

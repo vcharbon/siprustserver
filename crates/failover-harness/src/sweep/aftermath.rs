@@ -120,7 +120,8 @@ impl Aftermath {
             | Incident::PrimaryStoppedAtOnce
             | Incident::ProxyKilled
             | Incident::ProxyVanished
-            | Incident::AddressMoved => vec![],
+            | Incident::AddressMoved
+            | Incident::AddressMovedUnnoticed => vec![],
             Incident::ProxyStopped => vec![(PROXY_DRAINS - ROUTES_GONE_AFTER, Step::ProxyExits)],
         };
         Self {

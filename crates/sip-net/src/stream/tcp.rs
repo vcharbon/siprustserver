@@ -20,7 +20,7 @@ const BACKLOG: i32 = 1_024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TcpStreams {
     /// The silence after which the kernel probes the peer, and between two
-    /// probes: what keeps a NAT's binding open.
+    /// probes: what keeps a NAT's binding open, and finds an idle connection dead.
     pub keepalive: Duration,
     /// The longest time sent data or a probe stays unacknowledged before the
     /// connection is dead (`TCP_USER_TIMEOUT`). Under Timer F, so a request
@@ -30,7 +30,25 @@ pub struct TcpStreams {
 
 impl Default for TcpStreams {
     fn default() -> Self {
-        Self { keepalive: Duration::from_secs(30), unacknowledged: Duration::from_secs(10) }
+        Self { keepalive: Duration::from_secs(5), unacknowledged: Duration::from_secs(10) }
+    }
+}
+
+impl TcpStreams {
+    /// The longest an idle connection whose peer is gone passes for open: until the first
+    /// probe past [`unacknowledged`](Self::unacknowledged), the second one at the earliest.
+    pub fn idle_dead_within(&self) -> Duration {
+        let mut dead = self.keepalive.saturating_mul(2);
+        while !self.keepalive.is_zero() && dead <= self.unacknowledged {
+            dead = dead.saturating_add(self.keepalive);
+        }
+        dead
+    }
+
+    /// The longest any connection whose peer is gone passes for open: written to just before
+    /// it was found dead, it waits for that one's acknowledgement.
+    pub fn dead_within(&self) -> Duration {
+        self.idle_dead_within().saturating_add(self.unacknowledged)
     }
 }
 
@@ -117,5 +135,20 @@ impl ByteListener for Listening {
 
     fn local_addr(&self) -> SocketAddr {
         self.local
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dead_connection_is_found_by_the_first_probe_past_the_limit() {
+        let dead = |keepalive, unacknowledged| {
+            let [keepalive, unacknowledged] = [keepalive, unacknowledged].map(Duration::from_secs);
+            let sockets = TcpStreams { keepalive, unacknowledged };
+            (sockets.idle_dead_within().as_secs(), sockets.dead_within().as_secs())
+        };
+        assert_eq!([dead(5, 10), dead(30, 10), dead(1, 1)], [(15, 25), (60, 70), (2, 3)]);
     }
 }

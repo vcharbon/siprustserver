@@ -124,7 +124,9 @@ impl FailoverHarness {
             address: at.parse().unwrap_or_else(|why| panic!("bad addr {at:?}: {why}")),
         };
         fh.doors.outsides = outsides.iter().map(outside).collect();
-        fh.sip_net.streams().unacknowledged_within(TcpStreams::default().unacknowledged);
+        let sockets = TcpStreams::default();
+        fh.sip_net.streams().unacknowledged_within(sockets.unacknowledged);
+        fh.sip_net.streams().idle_dead_within(sockets.idle_dead_within());
         fh
     }
 

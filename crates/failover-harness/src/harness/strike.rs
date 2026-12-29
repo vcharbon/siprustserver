@@ -4,7 +4,7 @@
 //! its end, which of the rows that fired it accepts.
 
 use b2bua::repl::{SyncLevel, WritePath};
-use scenario_harness::dialogs::DIALOG_CSEQ_SKIP;
+use scenario_harness::dialogs::{DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST};
 use scenario_harness::WaiverScope;
 
 use super::{FailoverHarness, HarnessHandle};
@@ -148,14 +148,18 @@ impl FailoverHarness {
         })
     }
 
-    /// A request on its way is lost from here on, and nobody sends it again: each dialog
-    /// may miss one CSeq (RFC 3261 §12.2.2 lets a UAS read a gap). The audit of the same gap
-    /// still asks the capture for the request it lost.
-    pub fn excuse_one_lost_request(&self) {
-        let why = "a request on a connection was lost with it, and is sent once";
+    /// From now on each party may miss, once in a dialog, a message that was lost with the
+    /// connection it was on and that nobody sends again: a request, whose CSeq it then
+    /// skips, or the 2xx to its INVITE, whose call the worker ends with a BYE as no ACK
+    /// comes (RFC 3261 §13.3.1.4). The audit of a gap still asks the capture for the request
+    /// it lost.
+    pub fn excuse_one_lost_message(&self) {
+        let why = "a message on a connection was lost with it, and is sent once";
         for party in self.harness.judged_parties() {
-            let skip = WaiverScope::rule(DIALOG_CSEQ_SKIP, why).on_party(party);
-            self.harness.waive(skip.from_now_once_per_dialog().conditional());
+            for rule in [DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST] {
+                let lost = WaiverScope::rule(rule, why).on_party(&party);
+                self.harness.waive(lost.from_now_once_per_dialog().conditional());
+            }
         }
     }
 

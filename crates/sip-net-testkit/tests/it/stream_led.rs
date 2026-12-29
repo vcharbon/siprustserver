@@ -80,8 +80,7 @@ async fn a_move_cuts_off_only_who_the_address_leaves() {
 }
 
 /// What a machine dials from an address led elsewhere is answered to the other machine: it
-/// never opens. Its peer, a listener, is told of a connection it had from there and opens
-/// none.
+/// never opens. A connection its peer had from there is cut off, whoever opened it.
 #[tokio::test(start_paused = true)]
 async fn a_dial_from_an_address_led_elsewhere_never_opens() {
     let (net, [first, second, peer]) = two_and_a_peer().await;
@@ -92,7 +91,7 @@ async fn a_dial_from_an_address_led_elsewhere_never_opens() {
     first.send_to(MESSAGE, at(PEER)).await.expect("sends");
     assert_eq!(read(&*peer).await, 1);
 
-    assert!(net.streams().lead(at(SHARED), 1).is_empty(), "the peer opened none");
+    assert_eq!(net.streams().lead(at(SHARED), 1), [at(PEER)]);
     second.send_to(MESSAGE, at(PEER)).await.expect("sends");
     assert_eq!(read(&*peer).await, 1);
 }
@@ -119,4 +118,31 @@ async fn each_end_waits_for_an_acknowledgement_as_long_as_its_own_limit() {
     assert_eq!(from.elapsed(), short);
     taken.read(&mut nothing).await.expect_err("given up");
     assert_eq!(from.elapsed(), long);
+}
+
+/// The machine an address left finds an idle connection there dead by its probes alone, and
+/// one it wrote to by what nobody acknowledged, however late it wrote.
+#[tokio::test(start_paused = true)]
+async fn a_connection_cut_off_is_given_up_idle_or_written_to() {
+    let streams = SimulatedStreams::new(Duration::from_millis(1));
+    let (idle, unacknowledged) = (Duration::from_secs(15), Duration::from_secs(10));
+    streams.unacknowledged_within(unacknowledged);
+    streams.idle_dead_within(idle);
+    streams.share_address(at(SHARED), Arc::new(|_| 0));
+    let first = streams.of_one_endpoint().listen(at(SHARED)).await.expect("listens");
+    let _second = streams.of_one_endpoint().listen(at(SHARED)).await.expect("listens");
+    let _peers = [
+        streams.connect(at(PEER), at(SHARED)).await.expect("opens"),
+        streams.connect(at(PEER), at(SHARED)).await.expect("opens"),
+    ];
+    let mut left = [accepted(&*first).await, accepted(&*first).await];
+    assert_eq!(streams.lead(at(SHARED), 1).len(), 2);
+    let from = Instant::now();
+    let mut nothing = [0; 8];
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    left[1].write_all(b"late").await.expect("is taken");
+    left[0].read(&mut nothing).await.expect_err("given up");
+    assert_eq!(from.elapsed(), idle);
+    left[1].read(&mut nothing).await.expect_err("given up");
+    assert_eq!(from.elapsed(), Duration::from_secs(14) + unacknowledged);
 }

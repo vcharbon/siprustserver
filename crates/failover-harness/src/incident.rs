@@ -72,6 +72,9 @@ pub enum Incident {
     /// That address is led to the other proxy, both alive: one that was lost is back and
     /// takes its address again.
     AddressMoved,
+    /// An [`AddressMoved`](Self::AddressMoved) whose peers open no other connection: nobody
+    /// at the new proxy tells that it holds the address.
+    AddressMovedUnnoticed,
 }
 
 impl Incident {
@@ -113,6 +116,7 @@ impl Incident {
             Incident::ProxyVanished => "proxy-vanished",
             Incident::ProxyStopped => "proxy-stopped",
             Incident::AddressMoved => "address-moved",
+            Incident::AddressMovedUnnoticed => "address-moved-unnoticed",
         }
     }
 
@@ -152,13 +156,14 @@ impl Incident {
 
     /// Whether the incident befalls one of two proxies, and no worker.
     pub fn strikes_a_proxy(self) -> bool {
-        matches!(self, Incident::ProxyKilled | Incident::ProxyVanished) || self.moves_an_address()
-    }
-
-    /// Whether an address leaves a proxy that lives on: what that one is still given for a
-    /// peer there reaches nobody.
-    pub fn moves_an_address(self) -> bool {
-        matches!(self, Incident::ProxyStopped | Incident::AddressMoved)
+        matches!(
+            self,
+            Incident::ProxyKilled
+                | Incident::ProxyVanished
+                | Incident::ProxyStopped
+                | Incident::AddressMoved
+                | Incident::AddressMovedUnnoticed
+        )
     }
 
     /// Whether the incident kills the primary and nobody is told.

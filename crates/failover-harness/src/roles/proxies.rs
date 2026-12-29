@@ -12,6 +12,12 @@ impl Cluster {
         self.fh.lead_to_the_second(OUTSIDE.parse().expect("an address"));
     }
 
+    /// [`OUTSIDE`] is led to the second proxy, both alive, and no party opens a connection
+    /// there.
+    pub fn move_the_address_unnoticed(&mut self) {
+        self.fh.lead_unnoticed(OUTSIDE.parse().expect("an address"));
+    }
+
     /// The process of the first proxy is killed.
     pub fn kill_the_first_proxy(&mut self) {
         self.move_the_address();
