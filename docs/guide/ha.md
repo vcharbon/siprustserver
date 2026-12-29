@@ -120,6 +120,8 @@ list.
 12. A worker restarted in place knows nothing of a call whose record was deleted before the restart.
    It sends no CANCEL to a callee who rings only then, and no ACK or BYE for a late 2xx. A late
    copy of a refused INVITE starts a new call.
+13. A deadline on an unanswered INVITE may expire later, up to 4.5 s after the restarted worker or
+   the backup sends that INVITE again: a callee whose 2xx was lost is heard only at its next copy.
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by

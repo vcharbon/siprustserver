@@ -119,7 +119,7 @@ and `B2buaConfig` carry no HA field.
   crate depends only on blind crates.
 - A word net refuses `takeover`, `reclaim`, `tombstone`, `materialise`, `stand-down` and
   `replica` in the blind crates, with no allowlist.
-- The guarantee is R1-R6 of `docs/guide/ha.md`; R1 needs round trips within 90 % of the cap.
+- The guarantee is R1-R6 of `docs/guide/ha.md`.
 - A failover sweep cuts each shape at each turn point by each incident at both levels. A
   Guaranteed cell, and any cell losing no worker, equals the uncut run but for R1's exceptions
   (appendix §11). Any other deviation is a window table row.
@@ -128,8 +128,9 @@ and `B2buaConfig` carry no HA field.
 ### 12. A request the worker originates names its leg
 
 The worker's own Via carries a signed via-extension, so an owner holding no request record of
-a dialled INVITE can CANCEL it, ACK its final and BYE its 2xx from the response. A worker with
-replication on refuses to start without the signing key.
+a dialled INVITE can CANCEL it, ACK its final and BYE its 2xx from the response. An ACK built from
+a refusal alone lacks the front proxy's own Route rows (against RFC 3261 §17.1.1.3): accepted.
+A worker with replication on refuses to start without the signing key.
 
 ### 13. Harness verbs
 
@@ -150,5 +151,4 @@ exactly-once CDR; three ways of letting a takeover copy keep a call its primary 
 
 ## Consequences
 
-- A call whose write was lost at a kill, or whose copies diverged across a split, ends cleanly.
 - A new in-dialog method gets HA by a row in the method table and a shape in the sweep.
