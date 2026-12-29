@@ -209,6 +209,19 @@ pub fn sdp_same_name_formats(size: usize) -> (Vec<u8>, Vec<u8>) {
     (offer.into_bytes(), own.into_bytes())
 }
 
+/// An SDP description of about `size` bytes: one format repeated over half of
+/// it, its encoding name the other half.
+pub fn sdp_long_encoding_name(size: usize) -> Vec<u8> {
+    let repeated = " 96".repeat(size / 6);
+    let name = "A".repeat(size / 2);
+    format!(
+        "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
+         c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 40000 RTP/AVP{repeated}\r\n\
+         a=rtpmap:96 {name}/8000\r\n"
+    )
+    .into_bytes()
+}
+
 /// The boundary of every multipart body here.
 pub const BOUNDARY: &str = "unique-boundary-1";
 

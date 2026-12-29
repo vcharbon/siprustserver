@@ -206,6 +206,7 @@ fn a_mode_set_one_side_alone_states_or_nobody_can_read_excludes_nothing() {
         &["mode-set"],
         &["mode-set="],
         &["mode-set=0-2"],
+        &["mode-set=+0"],
         &["mode-set=0,,2"],
         &["mode-set=0,8"],
         &["mode-set=0; mode-set=2"],
@@ -224,6 +225,7 @@ fn a_packetization_mode_one_side_alone_states_or_nobody_can_read_excludes_nothin
         &["packetization-mode"],
         &["packetization-mode="],
         &["packetization-mode=3"],
+        &["packetization-mode=+0"],
         &["packetization-mode=0;packetization-mode=2"],
         &["packetization-mode=0", "packetization-mode=2"],
         &["profile-level-id=42E01F", "packetization-mode=0"],
@@ -259,4 +261,55 @@ fn a_parameter_of_another_encoding_excludes_nothing() {
         &["packetization-mode=1"],
     );
     assert_common_as_written("audio", AMR, &["mode-change-period=1"], &["mode-change-period=2"]);
+}
+
+const H263: &str = "H263/90000";
+
+/// Offered 34, which its line binds to H.264 of packetization mode 1.
+fn answered_to_a_rebound_34(own: &[(u8, &str, &[&str])], preference: FormatPreference) -> String {
+    let offered = stream("video", 5000, &[(34, H264, &["packetization-mode=1"])]);
+    answered(&offered, &stream("video", 4000, own), preference)
+}
+
+const PREFERENCES: [FormatPreference; 2] = [FormatPreference::Offerer, FormatPreference::Answerer];
+
+/// The same static number bound to another encoding on each side does not
+/// stand in for the format an exclusion took out, whichever side binds it.
+#[test]
+fn an_excluded_format_gives_no_way_to_another_encoding_of_the_same_number() {
+    let excluded: &[&str] = &["packetization-mode=0"];
+    let common: &[&str] = &["packetization-mode=1"];
+    for preference in PREFERENCES {
+        let own = [(96, H264, excluded), (34, H263, &[][..])];
+        assert_eq!(answered_to_a_rebound_34(&own, preference), "m=video 0 RTP/AVP 34\r\n");
+        let own = [(96, H264, excluded), (34, H263, &[][..]), (97, H264, common)];
+        assert_eq!(
+            answered_to_a_rebound_34(&own, preference),
+            stream("video", 4000, &[(34, H264, common)])
+        );
+        let offered = stream("video", 5000, &[(96, H264, excluded), (34, H263, &[])]);
+        let own = stream("video", 4000, &[(34, H264, common)]);
+        assert_eq!(answered(&offered, &own, preference), "m=video 0 RTP/AVP 96 34\r\n");
+    }
+}
+
+/// The same static number is common by number where no format before it was
+/// taken out, and where both sides bind it to one encoding.
+#[test]
+fn a_static_number_is_common_by_number_beside_an_excluded_format() {
+    let excluded: &[&str] = &["packetization-mode=0"];
+    let common: &[&str] = &["packetization-mode=1"];
+    for preference in PREFERENCES {
+        for own in [&[(34, H263, &[][..])][..], &[(34, H263, &[][..]), (96, H264, excluded)][..]] {
+            assert_eq!(
+                answered_to_a_rebound_34(own, preference),
+                stream("video", 4000, &[(34, H264, &[])])
+            );
+        }
+        let own = [(96, H264, excluded), (34, H264, common)];
+        assert_eq!(
+            answered_to_a_rebound_34(&own, preference),
+            stream("video", 4000, &[(34, H264, common)])
+        );
+    }
 }

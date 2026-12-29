@@ -208,6 +208,13 @@ const CASES: &[Case] = &[
         KIB,
         LINEAR_KIB,
     ),
+    case(
+        "answer_from_own",
+        "SDP KiB, encoding name",
+        ops::sdp_answer_long_encoding_name_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
     case("multipart decompose", "body KiB", ops::multipart_decompose_kib, KIB, LINEAR_KIB),
     case(
         "Multipart::read",

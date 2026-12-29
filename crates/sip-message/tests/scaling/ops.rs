@@ -399,6 +399,17 @@ pub fn sdp_answer_same_name_formats_kib(kib: usize) -> Op {
     })
 }
 
+pub fn sdp_answer_long_encoding_name_kib(kib: usize) -> Op {
+    let offer = wire::sdp_long_encoding_name(kib * 1024);
+    let own = wire::sdp_long_encoding_name(kib * 1024);
+    let answer = answer_from_own(&offer, &own, FormatPreference::Offerer, None);
+    let answer = String::from_utf8(answer.expect("the fixture is answered")).expect("text");
+    assert!(answer.contains("m=audio 40000 RTP/AVP 96\r\n"), "the fixture's format is common");
+    Box::new(move || {
+        black_box(answer_from_own(&offer, &own, FormatPreference::Offerer, None));
+    })
+}
+
 pub fn multipart_decompose_kib(kib: usize) -> Op {
     let body = wire::multipart(kib * 1024);
     Box::new(move || {
