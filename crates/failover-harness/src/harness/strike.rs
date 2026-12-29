@@ -155,6 +155,7 @@ impl FailoverHarness {
     /// it lost.
     pub fn excuse_one_lost_message(&self) {
         let why = "a message on a connection was lost with it, and is sent once";
+        self.rfc_acceptance.excuse_what_connections_lose();
         for party in self.harness.judged_parties() {
             for rule in [DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST] {
                 let lost = WaiverScope::rule(rule, why).on_party(&party);

@@ -1,10 +1,11 @@
 //! The two views of one run's recorded events the failover audit judges, and
 //! which rule reads which.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use layer_harness::Stamped;
-use sip_net_testkit::{cross_audit_event, SignalingNetworkEvent};
+use sip_net::types::{RecvDisposition, UdpPacket};
+use sip_net_testkit::{cross_audit_event, to_sip_entries, SignalingNetworkEvent, WireStamp};
 
 /// The rules decided on one message, or one transaction, at the node that
 /// sent it: a call served by several nodes leaves each of them judgeable.
@@ -24,6 +25,31 @@ pub(super) fn at_every_node(rule: &str) -> bool {
 /// Whether `rule` is judged at every node, all the workers one sender.
 pub(super) fn across_workers(rule: &str) -> bool {
     ACROSS_WORKERS.contains(&rule)
+}
+
+/// `events`, each send to a recorded bind that nobody read told as an arrival its taker lost.
+pub(super) fn with_unread_sends_lost(
+    events: Vec<Stamped<SignalingNetworkEvent>>,
+) -> Vec<Stamped<SignalingNetworkEvent>> {
+    let binds: HashSet<_> = events.iter().map(|s| s.event.bind_key().clone()).collect();
+    let mut unread: HashMap<u64, SignalingNetworkEvent> = to_sip_entries(&events)
+        .into_iter()
+        .filter(|e| !e.delivered && binds.contains(&e.to.to_string()))
+        .map(|e| {
+            let lost = SignalingNetworkEvent::RecvItem {
+                bind_key: e.to.to_string(),
+                disposition: RecvDisposition::LossModel,
+                wire: WireStamp::of_bytes(&e.raw),
+                packet: UdpPacket::unparsed(e.raw, e.from, e.sent_ms),
+            };
+            (e.seq, lost)
+        })
+        .collect();
+    let with_its_loss = |s: Stamped<SignalingNetworkEvent>| {
+        let lost = unread.remove(&s.seq).map(|event| Stamped { event, ..s.clone() });
+        std::iter::once(s).chain(lost)
+    };
+    events.into_iter().flat_map(with_its_loss).collect()
 }
 
 /// The events one audit judges.

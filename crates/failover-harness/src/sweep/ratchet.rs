@@ -29,6 +29,11 @@ impl Ratchet {
         Ratchet { path, cells, guaranteed }
     }
 
+    /// Whether a line says that `test` has no Guaranteed cell.
+    pub fn states_none(&self, test: &str) -> bool {
+        self.guaranteed.get(test.trim_end_matches('/')) == Some(&0)
+    }
+
     /// Hold the run of the cells under `prefix` to the ratchet: `ran` is every
     /// cell run, with its failure if it failed, `guaranteed` the count of
     /// those in the Guaranteed tier, `dead` the dead windows the witness check

@@ -175,7 +175,9 @@ impl FailoverHarness {
             .chain(self.link_lanes(self.views.all_sip_addrs().into_iter()))
             .collect();
         let workers: Vec<_> = self.all_worker_sip_addrs.iter().map(|a| a.to_string()).collect();
-        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out, &workers)
+        let recorded = self.harness.recording().channel().snapshot();
+        let recorded = self.rfc_acceptance.with_what_is_lost(recorded);
+        AuditedEvents::of(recorded, scoped_out, &workers)
     }
 }
 

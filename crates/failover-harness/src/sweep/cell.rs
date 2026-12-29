@@ -198,6 +198,9 @@ pub async fn run_cell(
         cluster.fh.lapses_owned_by(owned);
     }
     let parties = Parties::bind(&cluster.fh, &shape.shared_callees()).await;
+    if shape.front() != Front::OneProxy {
+        parties::connect_a_neighbour(&cluster.fh).await;
+    }
     let placement = cluster.place_next_call(&parties.alice, PRIMARY);
     let primary_addr = cluster.node(&placement.primary).sip_addr();
     let delay = shape.replication_delay_ms();

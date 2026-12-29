@@ -404,6 +404,9 @@ pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
     stopping::assert_met(&prefix, incident, &ran);
+    let is_of_proxies = shape.front() != Front::OneProxy;
+    let is_held = guaranteed > 0 || !is_of_proxies || ratchet.states_none(&prefix);
+    assert!(is_held, "{prefix}: no cell is quiet, nothing is held: record `guaranteed {prefix} 0`");
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
 }
 

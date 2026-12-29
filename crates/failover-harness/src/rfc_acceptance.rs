@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use layer_harness::Stamped;
@@ -141,9 +142,30 @@ pub struct RfcAcceptance {
     /// Window-scoped acceptances, in the order their rows stand in the window
     /// table; outside every window the rule gates in full.
     windows: Vec<AcceptanceWindow>,
+    /// Whether a message may be lost with its connection
+    /// ([`excuse_what_connections_lose`](Self::excuse_what_connections_lose)).
+    loses_with_connections: AtomicBool,
 }
 
 impl RfcAcceptance {
+    /// A message sent in this run and read by nobody was lost with the connection it was on,
+    /// as one a loss model drops is: what the audit explains by that loss, it does.
+    pub fn excuse_what_connections_lose(&self) {
+        self.loses_with_connections.store(true, Ordering::Relaxed);
+    }
+
+    /// `events`, with what this run excuses told as lost.
+    pub fn with_what_is_lost(
+        &self,
+        events: Vec<Stamped<SignalingNetworkEvent>>,
+    ) -> Vec<Stamped<SignalingNetworkEvent>> {
+        if self.loses_with_connections.load(Ordering::Relaxed) {
+            audited::with_unread_sends_lost(events)
+        } else {
+            events
+        }
+    }
+
     /// Stop judging `rule` for the rest of the run (the coarse scope), for
     /// the reason `justification` states.
     pub fn waive_lifetime(&mut self, rule: &str, justification: &str) {

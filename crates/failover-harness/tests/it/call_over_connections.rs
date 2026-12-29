@@ -284,6 +284,44 @@ async fn the_proxy_that_does_not_hold_the_address_says_so_at_once() {
     }
 }
 
+/// The first call to an address nobody was heard on may be given to the proxy the network
+/// does not lead it to: the callee rings after the one dial nobody answers there, once, and
+/// the next call goes by the proxy it answered.
+#[tokio::test(start_paused = true)]
+async fn the_first_call_from_an_address_reaches_its_callee_by_either_proxy() {
+    for (transport, [_, bobs], named) in OVER {
+        let name = format!("first-call-to-{named}-crossed-proxies");
+        let level = b2bua::repl::SyncLevel::default();
+        let recipe = to(bobs, named);
+        let cluster =
+            Cluster::start_over_crossed_proxies(transport, &name, &recipe, &[bobs], level).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", bobs).await;
+        let mut took = Vec::new();
+        for _ in 0..2 {
+            let from = tokio::time::Instant::now();
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+            let mut uas = bob.receive("INVITE").await;
+            took.push(from.elapsed());
+            uas.respond(200, "OK").with_sdp(ANSWER).await;
+            call.expect(200).await;
+            let mut dialog = call.ack().await;
+            bob.receive("ACK").await;
+            let mut bye = dialog.bye().await;
+            bob.receive("BYE").await.respond(200, "OK").await;
+            bye.expect(200).await;
+        }
+        let (one, around) = (StreamLimits::DEFAULT.connect_within, Duration::from_millis(100));
+        assert!(took[0] < one + around && took[1] < around, "{name}: {took:?}");
+        let invites = cluster.fh.sip_entries().into_iter().filter(|e| {
+            e.to == at(bobs) && e.received_ms.is_some() && e.raw.starts_with(b"INVITE ")
+        });
+        assert_eq!(invites.count(), 2, "{name}: each rings bob once");
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
 /// A callee nobody reaches, with nothing lost: the call fails after one dial of the proxy
 /// that heard a peer at the address lately, and after one of each where none did.
 #[tokio::test(start_paused = true)]
