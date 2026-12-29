@@ -211,6 +211,27 @@ pub async fn node_limited(
     .await
 }
 
+/// [`node_deciding`] on `limiter`, its config and services the defaults.
+pub async fn node_deciding_on(
+    net: &SimulatedSignalingNetwork,
+    ordinal: &str,
+    decision: Arc<dyn CallDecisionEngine>,
+    limiter: Arc<dyn CallLimiter>,
+) -> Node {
+    node_given(
+        net,
+        ordinal,
+        decision,
+        |_| {},
+        Vec::new(),
+        Default::default(),
+        limiter,
+        #[cfg(feature = "media")]
+        None,
+    )
+    .await
+}
+
 /// [`node_probed`] on `limiter`, given the media relay `anchor`
 /// ([`crate::anchor`]); `None` anchors nothing.
 #[cfg(feature = "media")]

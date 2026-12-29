@@ -624,6 +624,8 @@ pub(super) fn spawn_limiter_admit_callout(ctx: &Arc<RouterCtx>, c: LimiterAdmitC
     });
 }
 
+#[cfg(test)]
+mod failure_payload_tests;
 mod route_admit;
 #[cfg(test)]
 mod tests;
