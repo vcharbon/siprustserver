@@ -1,7 +1,5 @@
 //! What a proxy asked to hold connections refuses before it binds anything.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured};
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
@@ -116,4 +114,17 @@ fn each_peer_is_held_to_a_limit_unless_the_host_lifts_it() {
     let faces = OutsideFaces::linked(links());
     assert!(faces.limit.is_some());
     assert!(faces.unlimited().limit.is_none());
+}
+
+/// A proxy that holds connections closes them within its drain; one that holds none has
+/// nothing to close.
+#[test]
+fn a_drain_too_short_to_close_the_connections_is_refused() {
+    let brief = Duration::from_secs(1);
+    let faces = OutsideFaces::linked(links()).with(tcp());
+    faces.closing_within(brief).expect_err("they close past it");
+    assert_eq!(faces.closing_within(Duration::from_millis(8_800)), Ok(Closing::DEFAULT));
+    let soon = Closing { routes_gone_after: brief / 4, before_exit: brief / 4 };
+    assert_eq!(faces.closed_by(soon).closing_within(brief), Ok(soon));
+    assert!(OutsideFaces::none().closing_within(brief).is_ok());
 }

@@ -55,8 +55,8 @@ pub use sip_message::ip_literal::{ip_host, ip_socket_addr};
 pub use stream::{BindStreamOpts, StreamCounters, StreamLimits};
 pub use traffic::Traffic;
 pub use types::{
-    all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, ConnectionId, Handed,
-    Origin, PeerAt, PeerTap, PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, Recipient,
-    RecvDisposition, RecvTap, SendError, SendErrorKind, SendNote, SendTap, Sign, SocketBuffers,
-    UaRole, UdpEndpointCounters, UdpPacket, UndeliveredPacket, UnreachedTap, Unsent,
+    all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, Closed, ConnectionId,
+    Handed, Origin, PeerAt, PeerTap, PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind,
+    Recipient, RecvDisposition, RecvTap, SendError, SendErrorKind, SendNote, SendTap, Sign,
+    SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket, UndeliveredPacket, UnreachedTap, Unsent,
 };

@@ -50,17 +50,17 @@ struct Shared {
 /// What shows that the network leads one outside address to this proxy.
 #[derive(Default)]
 struct Signs {
-    /// When a connection last opened there.
+    /// When a connection last opened there, since this side closed those it had.
     opened: watch::Sender<Option<Instant>>,
-    /// When a peer last opened one or wrote on one.
+    /// When a peer last opened one or wrote on one, since this side closed those it had.
     last: Mutex<Option<Instant>>,
 }
 
 impl Signs {
     fn note(&self, sign: Sign) {
-        let now = Some(Instant::now());
+        let now = (sign != Sign::Left).then(Instant::now);
         *poison::link(&self.last) = now;
-        if sign == Sign::Opened {
+        if sign != Sign::Heard {
             self.opened.send_replace(now);
         }
     }
@@ -119,7 +119,7 @@ impl ProxyLinks {
         let Some(signs) = self.0.shared.signs_at(outside).cloned() else { return false };
         let own = canonical(outside.address).ip();
         listener.install_peer_tap(Arc::new(move |peer, sign| {
-            if peer.ip() != own || own.is_loopback() {
+            if sign == Sign::Left || peer.ip() != own || own.is_loopback() {
                 signs.note(sign);
             }
         }))

@@ -55,6 +55,7 @@ pub(super) struct Doors {
 /// What the proxy holds connections with, ended with it.
 pub(super) struct OutsideFaces {
     links: Arc<ProxyLinks>,
+    pub(super) listeners: Vec<Arc<dyn UdpEndpoint>>,
     metrics: Vec<Arc<ProxyMetrics>>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -278,7 +279,8 @@ impl FailoverHarness {
             metrics.push(parts.metrics);
             tasks.push(parts.task);
         }
-        proxy.connections = Some(OutsideFaces { links, metrics, tasks });
+        let listeners = listeners.into_iter().map(|(_, listener)| listener).collect();
+        proxy.connections = Some(OutsideFaces { links, listeners, metrics, tasks });
     }
 
     /// The lanes of the links of every worker of the run, at its end of them.

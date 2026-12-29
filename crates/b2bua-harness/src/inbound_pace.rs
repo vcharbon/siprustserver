@@ -158,6 +158,9 @@ impl UdpEndpoint for PacedInbound {
     fn install_peer_tap(&self, tap: sip_net::PeerTap) -> bool {
         self.inner.install_peer_tap(tap)
     }
+    fn close_connections(&self, which: sip_net::Closed) {
+        self.inner.close_connections(which)
+    }
     fn install_send_tap(&self, tap: sip_net::SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }

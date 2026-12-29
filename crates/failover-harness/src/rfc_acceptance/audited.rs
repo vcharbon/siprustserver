@@ -29,24 +29,30 @@ pub(super) fn across_workers(rule: &str) -> bool {
 }
 
 /// `events`, each send of `sent_ms` to a recorded bind that nobody read told as an arrival its
-/// taker lost.
+/// taker lost, or as lost by its sender where several binds share the address.
 pub(super) fn with_unread_sends_lost(
     events: Vec<Stamped<SignalingNetworkEvent>>,
     sent_ms: &RangeInclusive<u64>,
 ) -> Vec<Stamped<SignalingNetworkEvent>> {
     let binds: HashSet<_> = events.iter().map(|s| s.event.bind_key().clone()).collect();
+    let shared: HashSet<_> = binds.iter().filter_map(|b| Some(b.split_once('#')?.0)).collect();
     let mut unread: HashMap<u64, SignalingNetworkEvent> = to_sip_entries(&events)
         .into_iter()
         .filter(|e| !e.delivered && sent_ms.contains(&e.sent_ms))
-        .filter(|e| binds.contains(&e.to.to_string()))
-        .map(|e| {
-            let lost = SignalingNetworkEvent::RecvItem {
-                bind_key: e.to.to_string(),
-                disposition: RecvDisposition::LossModel,
-                wire: WireStamp::of_bytes(&e.raw),
-                packet: UdpPacket::unparsed(e.raw, e.from, e.sent_ms),
+        .filter_map(|e| {
+            let taker = e.to.to_string();
+            let lost = if binds.contains(&taker) {
+                SignalingNetworkEvent::RecvItem {
+                    bind_key: taker,
+                    disposition: RecvDisposition::LossModel,
+                    wire: WireStamp::of_bytes(&e.raw),
+                    packet: UdpPacket::unparsed(e.raw, e.from, e.sent_ms),
+                }
+            } else {
+                shared.contains(taker.as_str()).then_some(())?;
+                SignalingNetworkEvent::SendLost { bind_key: e.from_lane?, to: e.to, msg: e.raw }
             };
-            (e.seq, lost)
+            Some((e.seq, lost))
         })
         .collect();
     let with_its_loss = |s: Stamped<SignalingNetworkEvent>| {

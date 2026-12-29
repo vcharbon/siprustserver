@@ -251,14 +251,20 @@ does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cf
   one zone sends then acts on no call of another zone. Without it, all TCP peers are one zone. Give
   the same function to the two proxies. The zone of a peer that you call is the zone of its first
   answer. Two zones cannot use the same Call-ID and tag at the same time: the second INVITE gets a 500.
+- `closed_by` sets when a proxy that stops closes its connections: 5 s after the SIGTERM, then again
+  1 s before its exit. See [Two proxies](#two-proxies).
 - `counted_in` sets which peers the metrics show apart.
 
 Give each worker one home for each of these addresses (`outside_homes`, see
-[services.md](services.md)). The addresses must be the same on the two sides.
+[services.md](services.md)). The addresses must be the same on the two sides. When a peer can use
+several addresses for the same trunk, set the same `realm` on their homes: a request of a call can then
+come at any of them, and a request to the peer leaves from one where it is connected. Without a realm, a
+request at a different address than its call gets a 481. A CANCEL, and the ACK of a refusal, always go to
+the address of their INVITE.
 
 The proxy refuses to start when an address is set twice, is a wildcard or has port 0, when a bound is
 0, when the link cannot carry the longest message of a peer, when the connections may need more files
-than the process may open, when the links cannot leave from their address, or when `PROXY_WORKERS`
+than the process may open, when the drain is too short to close the connections, when the links cannot leave from their address, or when `PROXY_WORKERS`
 lists a worker by a name. If one address does not
 bind, the proxy does not start.
 
@@ -278,9 +284,22 @@ the proxy nodes reach the SIP port of a worker on TCP.
 | `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
 | `max_lines` | 64 | The links a worker accepts. |
 
-A proxy on two nodes needs one address of this kind for each proxy: a connection does not move to
-the other proxy. The loss and the planned exit of a worker are covered ([ha.md](ha.md)). A proxy that
-stops can end calls of these peers.
+### Two proxies
+
+Give the same addresses to the two proxies. The network leads each address to one of them, and to the
+other one when the first is out. Use two addresses, each led to a different proxy, and one realm for the
+two: a peer that connects to both keeps one connection when a proxy is lost. The links of the two proxies
+must leave from different IP addresses: a worker tells the proxies apart by it.
+
+A connection does not move to the other proxy: the peer must open a new one, and quickly. Ask the peer to
+connect again at once when its connection ends, and to send a keepalive (RFC 5626) when it is silent. The
+connection of one peer is enough: the workers then know which proxy has the address. When no peer connects
+again, the proxy that lost the address needs up to 27 s to see it.
+
+A proxy that stops closes its connections itself. Set `routes_gone_after` longer than your network takes to
+lead the addresses to the other proxy. If it is too short, the peers connect to the same proxy again, and
+only the second close sends them to the other one. What a loss does to a call is in
+[ha.md](ha.md#a-call-over-tcp-or-tls).
 
 ## What to monitor
 

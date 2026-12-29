@@ -497,3 +497,32 @@ fn a_request_lost_with_its_connection_explains_the_gap_it_leaves() {
     later.excuse_what_connections_lose(4..=9);
     assert!(gates(&later, 4), "no connection was lost yet");
 }
+
+/// A refusal that nobody at an address two proxies share read draws no ACK, in a run whose
+/// connections may be cut.
+#[test]
+fn a_refusal_lost_with_its_connection_owes_no_ack() {
+    let invite = request("INVITE", 1, "z9hG4bK-i").replace("<sip:b@x>;tag=b", "<sip:b@x>");
+    let refusal = invite.replacen(invite.lines().next().unwrap(), "SIP/2.0 487 Terminated", 1);
+    let events = || {
+        let mut at_the_first = sent(invite.clone(), CALLER, 1);
+        at_the_first.event.rename_bind(&format!("{PROXY}#A"));
+        let refusal = refusal.clone();
+        vec![
+            at_the_first,
+            taken_at(CALLER, invite.clone(), PROXY, 2),
+            sent_at(CALLER, refusal, PROXY, 3),
+        ]
+    };
+    let gates = |acceptance: &RfcAcceptance| {
+        let events = acceptance.with_what_is_lost(events());
+        let view = AuditedEvents::of(events, HashSet::from([format!("{PROXY}#A")]), &[]);
+        let (run, owners) = (ServingChanges::default(), OwnerFacts::default());
+        let out = acceptance.partition(&view, |bind| bind != CALLER, run, &owners);
+        out.gating.iter().any(|(rule, ..)| rule == "unacked-invite-non-2xx-final")
+    };
+    let acceptance = RfcAcceptance::default();
+    assert!(gates(&acceptance), "nothing is lost in this run");
+    acceptance.excuse_what_connections_lose(3..=3);
+    assert!(!gates(&acceptance));
+}

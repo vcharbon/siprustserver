@@ -4,14 +4,15 @@
 use super::facts::{Datagram, Ident, LossFacts};
 use super::Explanation;
 
-/// **RFC 3261 §13.2.2.4: the UAC ACKs every 2xx that confirms a dialog.** The
-/// UAS's record holds `final_`, the dialog-creating 2xx it sent, and no ACK to
-/// it. The UAC's first ACK answers every copy of the 2xx it took before it,
-/// and it ACKs again each copy it takes after. Explained where every copy of
-/// the 2xx was lost toward the UAC (§13.3.1.4: it took none, so it owed none),
-/// or the ACKs to that INVITE CSeq on that dialog lost toward the UAS
-/// outnumber the copies of the 2xx the UAC took after the first ACK. A copy
-/// the network duplicated and the sender's record states once counts once.
+/// **RFC 3261 §13.2.2.4: the UAC ACKs every 2xx that confirms a dialog**, and
+/// its transaction every other final (§17.1.1.3). The UAS's record holds
+/// `final_`, the final it sent, and no ACK to it. The UAC's first ACK answers
+/// every copy of the final it took before it, and it ACKs again each copy it
+/// takes after. Explained where every copy was lost toward the UAC (§13.3.1.4:
+/// it took none, so it owed none), or the ACKs to that INVITE CSeq on that
+/// dialog lost toward the UAS outnumber the copies the UAC took after the
+/// first ACK. A copy the network duplicated and the sender's record states
+/// once counts once.
 pub fn ack_missing(facts: &LossFacts, final_: &Ident) -> Explanation {
     let ack = |d: &Datagram| {
         d.ident.is_request("ACK")

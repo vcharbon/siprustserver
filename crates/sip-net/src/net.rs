@@ -236,11 +236,17 @@ pub trait UdpEndpoint: Send + Sync {
     }
 
     /// Install the tap told of each connection that opens here, at once of one open
-    /// already, and of what each peer writes. Returns `false` where none does (UDP). An endpoint that wraps another
-    /// forwards it.
+    /// already, and of what each peer writes. Returns `false` where none does (UDP). An
+    /// endpoint that wraps another forwards it.
     fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
         let _ = tap;
         false
+    }
+
+    /// End the connections `which` says, each in order: what waits on it is written, then it
+    /// is closed. Nothing over UDP. An endpoint that wraps another forwards it.
+    fn close_connections(&self, which: crate::types::Closed) {
+        let _ = which;
     }
 
     /// Once released, keep answering an in-dialog `OPTIONS` on this
@@ -354,6 +360,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
         (**self).install_peer_tap(tap)
+    }
+    fn close_connections(&self, which: crate::types::Closed) {
+        (**self).close_connections(which)
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         (**self).answer_options_after_release(hold)

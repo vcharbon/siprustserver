@@ -31,9 +31,10 @@ A call is quiet at a loss when no message of it was on any hop for this long bef
 | A proxy, planned: it stops, or an address goes back to the proxy that lost it | 100 ms | 100 ms |
 | A proxy, by a crash: its process is killed, or its machine goes silent | 100 ms | 30 s |
 
-The loss of a proxy is the instant its address is led to the other one. A planned one assumes that the peers
-whose connection is cut open another at once: one of them is enough for the whole address (ADR-0090). An
-address where nobody does falls under the last row. Its 30 s outlast the longest a dead connection
+The loss of a proxy is the instant its address is led to the other one. That of a proxy that stops
+lasts from there until it closes its connections, 1 s by default: nothing tells a peer sooner (ADR-0090 §6). A
+planned loss assumes that the peers whose connection ends open another at once: one of them is enough for
+the whole address. An address where nobody does falls under the last row. Its 30 s outlast the longest a dead connection
 passes for open (25 s, `TcpStreams::dead_within`) and one dial nobody answers (1.5 s).
 
 | | Promise |
@@ -70,8 +71,7 @@ Over connections nobody repeats, so a message waits where it is until somebody h
 | Primary's machine gone, silent | The replication's silence and its connect, 2 s each, and that pause: 4.1 s | The verdict, that connect and the service's time: 5.6 s and more |
 
 A message may come early by one replication round trip per turn: a survivor with no backup waits for none.
-The B2BUA's own keepalive OPTIONS has no bound: it may shift, or wait for the
-call's next message (R1, exception 6), and the sweep does not judge when it comes.
+The B2BUA's own keepalive OPTIONS has no bound (R1, exception 6), and the sweep does not judge when it comes.
 
 A new call whose backend had not answered, taken over past its start bound, is refused 503 (ADR-0070
 §4; R1, exception 11). The quiet sweep's ratchet lists those cells, over UDP and over connections.
@@ -82,8 +82,7 @@ Every shape is cut in every silence of its uncut run: 1 ms, 700 ms and 3.5 s bef
 ends it, and at the sub-points of the primary's turn when a timer or a backend's answer ends it. Each is also
 cut on both sides of the silence §2 asks for after the loss.
 
-A cell measures its silence from its own recorded messages. A shape with no silence fails its test, and
-a ratchet holds the exact count of quiet Guaranteed cells.
+A cell measures its silence from its own recorded messages. A ratchet holds the exact count of quiet Guaranteed cells.
 
 A worker's planned exit loses no message, so every stream call is held to its uncut run, quiet or
 not, and is also cut so that the exit comes at each millisecond of each exchange. The backup may repeat the
@@ -118,7 +117,7 @@ may leave in a dialog's CSeqs is that of a request the capture shows lost on a l
   meanwhile waits for up to `left_within`, and goes to the other worker once this one is gone.
 - **A refusal taken over leaves at the takeover.** No copy of the INVITE comes to draw it.
 
-Workers exchange the call's context alone: no message goes from one to the other.
+Workers exchange the call's context alone.
 
 ## Considered
 

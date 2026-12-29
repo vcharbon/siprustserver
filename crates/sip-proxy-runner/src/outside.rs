@@ -9,6 +9,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use sip_message::Transport;
 use sip_net::link::{self, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts};
@@ -21,7 +22,7 @@ use sip_net::{
 };
 use sip_proxy::message_limit::limited;
 use sip_proxy::registry::WorkerRegistry;
-use sip_proxy::{ExternalFaceParts, IsLinked, ProxyAddr, ProxyCore, RoutingStrategy};
+use sip_proxy::{Closing, ExternalFaceParts, IsLinked, ProxyAddr, ProxyCore, RoutingStrategy};
 use tokio::runtime::Handle;
 
 use crate::binds::bind_with_retry;
@@ -146,12 +147,19 @@ pub struct OutsideFaces {
     links: Option<Links>,
     traffic: Arc<Traffic>,
     limit: Option<Arc<dyn MessageLimit>>,
+    closing: Closing,
 }
 
 impl OutsideFaces {
     /// None: the proxy serves UDP alone.
     pub fn none() -> Self {
-        Self { faces: Vec::new(), links: None, traffic: Arc::default(), limit: None }
+        Self {
+            faces: Vec::new(),
+            links: None,
+            traffic: Arc::default(),
+            limit: None,
+            closing: Closing::DEFAULT,
+        }
     }
 
     /// None yet, the workers linked to as `links` says, each peer held to the default
@@ -180,6 +188,21 @@ impl OutsideFaces {
     /// of a worker, which then drops the datagrams of others.
     pub fn unlimited(self) -> Self {
         Self { limit: None, ..self }
+    }
+
+    /// Told to stop, the proxy closes its connections as `closing` says, within its drain
+    /// (`PROXY_DRAIN_GRACE_MS`): once its addresses are led to another proxy, or its peers
+    /// connect to it again and not to that one until its exit.
+    pub fn closed_by(self, closing: Closing) -> Self {
+        Self { closing, ..self }
+    }
+
+    /// How a proxy whose drain lasts `grace` closes its connections; `Err` where it cannot.
+    pub(crate) fn closing_within(&self, grace: Duration) -> Result<Closing, String> {
+        if !self.is_empty() {
+            self.closing.fits(grace)?;
+        }
+        Ok(self.closing)
     }
 
     pub fn len(&self) -> usize {

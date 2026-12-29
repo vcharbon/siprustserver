@@ -22,6 +22,7 @@ use sip_message::Transport;
 use sip_net::stream::TcpStreams;
 use sip_net::StreamLimits;
 use sip_net_testkit::RecordedSipEntry;
+use sip_proxy::Closing;
 
 use crate::call_over_connections::{at, ends_clean, to, OVER, TLS_ALICE, TLS_BOB};
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
@@ -145,6 +146,41 @@ async fn what_another_proxy_hands_over_leaves_by_the_address_she_is_connected_to
     he_reaches_her(&cluster, &alice, &mut his).await;
     let handed_over = StreamLimits::DEFAULT.connect_within;
     assert!(from.elapsed() >= handed_over, "nobody was dialled at the first address");
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// The routes leave a proxy told to stop later than it expects: it closes the connections of
+/// both parties, they connect to it again, and only then is the address led to the other
+/// proxy. It closes those too before it exits, so the call goes on by the other one.
+#[tokio::test(start_paused = true)]
+async fn an_address_that_leaves_late_is_closed_again_before_the_exit() {
+    let name = "call-over-tls-address-leaves-late";
+    let mut cluster = crossed(name, to(TLS_BOB, "tls")).await;
+    let alice = cluster.fh.agent("alice", TLS_ALICE).await;
+    let bob = cluster.fh.agent("bob", TLS_BOB).await;
+    let (mut hers, mut his) = answered(&cluster, &alice, &bob).await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    let (secs, a_while) = (Duration::from_secs, Duration::from_millis(500));
+
+    let closing = Closing { routes_gone_after: secs(1), before_exit: secs(1) };
+    cluster.drain_the_first_proxy(closing, secs(4));
+    cluster.fh.advance(secs(1) + a_while).await;
+    for party in [TLS_ALICE, TLS_BOB] {
+        cluster.fh.connects(at(party), at(OUTSIDE)).await;
+    }
+    let mut info = hers.request(InDialogMethod::Info, None).await;
+    bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    cluster.move_the_address_unannounced();
+    cluster.fh.advance(secs(2)).await;
+    cluster.end_the_first_proxy();
+
+    let mut info = his.request(InDialogMethod::Info, None).await;
+    alice.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    let mut bye = hers.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
     ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
 }
 

@@ -203,4 +203,7 @@ impl UdpEndpoint for FloodedEndpoint {
     fn install_peer_tap(&self, tap: sip_net::PeerTap) -> bool {
         self.inner.install_peer_tap(tap)
     }
+    fn close_connections(&self, which: sip_net::Closed) {
+        self.inner.close_connections(which)
+    }
 }

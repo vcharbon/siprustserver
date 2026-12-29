@@ -319,13 +319,25 @@ pub struct Unsent {
 /// Told of each message an endpoint took and could not send.
 pub type UnreachedTap = Arc<dyn Fn(Unsent) + Send + Sync>;
 
-/// What shows that the network leads the address of an endpoint to it.
+/// What shows whether the network leads the address of an endpoint to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sign {
     /// A connection opened, whoever opened it.
     Opened,
     /// Its peer wrote something on one, a message or not.
     Heard,
+    /// This side closed those it had, its address being led elsewhere by then: told of the
+    /// endpoint's own address.
+    Left,
+}
+
+/// The connections of an endpoint closed at once, each in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// Those open now. Others open after.
+    OpenNow,
+    /// Every one, and none opens or is accepted any more.
+    ForGood,
 }
 
 /// Told of each [`Sign`], and of the address of the peer.

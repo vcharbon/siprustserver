@@ -196,6 +196,12 @@ impl Table {
         held.by_id.values().for_each(|c| c.outbox.finish());
     }
 
+    /// End each connection open now once it is drained; others open after.
+    pub fn finish_open(&self) {
+        let held = poison::table(&self.held);
+        held.by_id.values().filter(|c| c.outbox.is_open()).for_each(|c| c.outbox.finish());
+    }
+
     /// The messages that wait on every connection.
     pub fn unwritten(&self) -> usize {
         let held: Vec<_> = poison::table(&self.held).by_id.values().cloned().collect();

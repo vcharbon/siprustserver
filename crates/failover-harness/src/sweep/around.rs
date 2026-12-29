@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use b2bua::repl::WritePath;
+use sip_proxy::Closing;
 
 use crate::incident::Incident;
 
@@ -11,6 +12,15 @@ use crate::incident::Incident;
 /// past the longest a connection the network cut off passes for open, and a dial that nobody
 /// answers.
 pub(crate) const AFTER_A_CRASH: Duration = Duration::from_secs(30);
+
+/// How long a proxy told to stop drains, by default (`PROXY_DRAIN_GRACE_MS`), and how long
+/// its address is still led to it meanwhile (ADR-0056): it is struck then.
+const PROXY_DRAINS: Duration = Duration::from_millis(8_800);
+const ROUTES_GONE_AFTER: Duration = Duration::from_secs(4);
+pub(super) const DRAINS_ON_FOR: Duration = PROXY_DRAINS.saturating_sub(ROUTES_GONE_AFTER);
+/// How long after that it closes its connections, by default: its peers learn it then.
+pub(super) const CLOSED_AFTER: Duration =
+    Closing::DEFAULT.routes_gone_after.saturating_sub(ROUTES_GONE_AFTER);
 
 /// How far from the instant a silence ends the cuts on both sides of it are.
 const BESIDE: Duration = Duration::from_millis(50);
@@ -29,7 +39,8 @@ impl Around {
             Incident::ProxyKilled | Incident::ProxyVanished | Incident::AddressMovedUnnoticed => {
                 AFTER_A_CRASH
             }
-            Incident::ProxyStopped | Incident::AddressMoved => before,
+            Incident::ProxyStopped => CLOSED_AFTER + before,
+            Incident::AddressMoved => before,
             _ => Duration::ZERO,
         };
         Self { before, after }
@@ -88,7 +99,9 @@ mod tests {
         assert!(is_quiet(Incident::PrimaryKilled, 100, Some(0)));
         assert!(!is_quiet(Incident::PrimaryKilled, 99, None));
         assert!(is_quiet(Incident::AddressMoved, 100, Some(100)));
-        assert!(!is_quiet(Incident::ProxyStopped, 100, Some(99)));
+        assert!(!is_quiet(Incident::AddressMoved, 100, Some(99)));
+        assert!(is_quiet(Incident::ProxyStopped, 100, Some(1_100)));
+        assert!(!is_quiet(Incident::ProxyStopped, 100, Some(1_099)));
         assert!(is_quiet(Incident::ProxyKilled, 100, Some(30_000)));
         assert!(!is_quiet(Incident::ProxyVanished, 100, Some(29_999)));
         assert!(is_quiet(Incident::AddressMovedUnnoticed, 100, None));

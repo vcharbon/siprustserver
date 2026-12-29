@@ -3,6 +3,9 @@
 //! second one from then on.
 
 use std::net::SocketAddr;
+use std::time::Duration;
+
+use sip_proxy::Closing;
 
 use crate::cluster::{Cluster, OUTSIDE};
 
@@ -16,6 +19,18 @@ impl Cluster {
     /// there.
     pub fn move_the_address_unnoticed(&mut self) {
         self.fh.lead_unnoticed(OUTSIDE.parse().expect("an address"));
+    }
+
+    /// [`OUTSIDE`] is led to the second proxy, both alive, which a party learns once its
+    /// connection there ends, and not before.
+    pub fn move_the_address_unannounced(&mut self) {
+        self.fh.lead_unannounced(OUTSIDE.parse().expect("an address"));
+    }
+
+    /// The first proxy drains for `grace` from now on, and closes its connections as
+    /// `closing` says.
+    pub fn drain_the_first_proxy(&mut self, closing: Closing, grace: Duration) {
+        self.proxy.drain(closing, grace);
     }
 
     /// The process of the first proxy is killed.

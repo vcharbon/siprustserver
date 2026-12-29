@@ -4,7 +4,7 @@
 ADR-0087 (a leg is with one peer). Restricts ADR-0050 §5 to datagrams.
 
 **Owner:** `crates/sip-net/src/link/` (the link), `crates/sip-message/src/outside.rs` (its header),
-`crates/sip-proxy/src/core/{connections,undelivered}.rs`, `crates/sip-txn/src/layer/unreached.rs`,
+`crates/sip-proxy/src/{closing,core/connections,core/undelivered}.rs`, `crates/sip-txn/src/layer/unreached.rs`,
 `crates/sip-proxy-runner/src/outside.rs` and `crates/b2bua-runner-kit/src/linked.rs` (the hosts).
 
 ## Context
@@ -53,15 +53,14 @@ held to.
 A worker handed a request of a call that another live worker holds, which a proxy misread as dead,
 refuses it 500 with a `Retry-After`, which leaves the dialog up. An answer or an ACK so handed is
 counted and lost, for nobody sends it again. The relay between workers (ADR-0047 D1) carries
-datagrams alone, as its envelope names neither home nor peer. The Limits state what it costs.
+datagrams alone, as its envelope names neither home nor peer.
 
 ### 5. A worker is told that nobody was reached
 
 A worker's request that no connection to its peer carried, or whose host name led to no address in
 time, draws the 503 of RFC 3261 §16.9, marked `unreached=yes` and naming no peer. The worker's transaction acknowledges it and ends as the failed
 connection of ADR-0085 §3 does, `timeout_kind: "unreachable"`. A 503 of the peer is an answer: it
-leaves a call up where it answers a liveness probe, and the word of the proxy ends it. The name of a
-host is not looked up for a named peer: whoever is there may be another (ADR-0087 §4).
+leaves a call up where it answers a liveness probe, and the word of the proxy ends it.
 
 Where nobody answered the connect, and no peer was heard at that outside address for `held_within`,
 the network may lead the address to another proxy. The message goes back on a link with
@@ -72,7 +71,7 @@ IP, which writes it as it is, once. Its Via names the address both share.
 
 A worker takes a new call from outside over a connection while the proxy reads it alive and its link
 is open, else another does, and with none the call draws 503. A call that exists is not moved for a
-link: that is opened again sooner. The UDP core places by health alone. The proxy links to each
+link: that is opened again sooner. The proxy links to each
 worker it probes, wherever its address moves.
 
 An end with no room stops reading its link; the other end's room fills, and it refuses the next
@@ -84,6 +83,11 @@ refused to its sender; at a worker it leaves by another link, else ends as `unre
 A worker sends by the proxy that holds the outside address: the one a connection last opened at. Each
 proxy says so with an OPTIONS on its links, as one opens, once in 100 ms at most, and with its age on a
 link that opens later. An answer leaves by the link of its request while that proxy holds the address.
+
+A proxy told to stop closes its connections in order, what it was given written first, at two instants of
+its drain (`Closing`, ADR-0056 §4). Once its addresses are led elsewhere, 5 s in, for nothing else tells a
+silent peer; one that comes back is served. Then for good, 1 s before the exit. From the first on it
+holds no address: what reaches nobody there is handed over (§5).
 
 ### 7. The link is not encrypted
 
@@ -98,8 +102,7 @@ be a proxy's. Whoever hosts the worker says which may, with no default.
 
 A host gives the proxy its outside addresses, what secures each and what limits its peers
 (`OutsideFaces`), and the worker a home for each (`OutsideHome`). No variable does, and the binaries
-hold no connection. All is checked before a socket is bound: an address over TLS cannot be stated
-without what secures it, and the link carries the longest message of a peer and what it states of it.
+hold no connection. All is checked before a socket is bound.
 
 The proxy, not the worker, secures the peers and holds them to their limits. No ingress
 brake covers a link: the transaction layer refuses new calls on arrival while the event
@@ -126,6 +129,5 @@ proxies apart by it, and one that moves would bring its answers to another proxy
 ## Alternatives considered
 
 - **An envelope around each message.** Rejected: a trace of the link would not be SIP.
-- **TLS on the link.** Rejected: UDP trusts the internal plane as much.
 - **A plain 503 for a peer not reached.** Rejected: the worker would take it for the word of a live
   peer.

@@ -8,6 +8,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use tokio::io::ReadBuf;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 /// The bytes a way holds, in flight and unread together, before its writer
@@ -53,6 +54,9 @@ struct State {
     dead_to_reader: bool,
     /// Nothing written arrives.
     silent: bool,
+    /// What its reader's kernel answers goes to a machine that knows nothing of it: a reset
+    /// follows whatever arrives, and the writer never learns.
+    is_answered_elsewhere: bool,
     /// The bytes ever written.
     written: u64,
     /// How often its reader made room.
@@ -132,6 +136,12 @@ impl State {
         self.in_flight.back().map_or(due, |(last, _)| due.max(*last))
     }
 
+    /// When the reset that answers what arrives at `due` is back at its reader, where that
+    /// goes to another machine.
+    fn answered_elsewhere(&self, due: Instant) -> Option<Instant> {
+        self.is_answered_elsewhere.then(|| due + self.transit * 2)
+    }
+
     /// The most bytes the next read takes: a few, or up to a common segment.
     fn cut(&mut self) -> usize {
         let Some(state) = &mut self.draws else { return usize::MAX };
@@ -148,6 +158,8 @@ impl State {
 pub(super) struct Pipe {
     state: Mutex<State>,
     window: usize,
+    /// Told once the end or a reset arrived.
+    over: Notify,
     /// The pieces every way of the network has still to show a reader.
     awaited: Arc<AtomicI64>,
 }
@@ -184,7 +196,8 @@ impl Pipe {
         draws: Option<u64>,
         awaited: Arc<AtomicI64>,
     ) -> Self {
-        Self { state: Mutex::new(State { draws, transit, ..State::default() }), window, awaited }
+        let state = Mutex::new(State { draws, transit, ..State::default() });
+        Self { state, window, over: Notify::new(), awaited }
     }
 
     fn await_one_more(&self, state: &mut State) {
@@ -227,6 +240,7 @@ impl Pipe {
         state.aborted = true;
         self.await_none_once_read(&mut state);
         state.wake();
+        self.over.notify_waiters();
     }
 
     pub fn stall(&self) {
@@ -234,6 +248,30 @@ impl Pipe {
         state.silent = true;
         state.lose_in_flight();
         self.await_none_once_read(&mut state);
+    }
+
+    /// Its writer's machine lost the address: what it still writes arrives, and is answered
+    /// to another machine.
+    pub fn is_answered_elsewhere_from_now(&self) {
+        let mut state = self.lock();
+        state.acknowledge();
+        state.unacknowledged.iter_mut().for_each(|(due, _)| *due = None);
+        state.is_answered_elsewhere = true;
+    }
+
+    /// Waits until its reader's end was told that the connection is over.
+    pub async fn until_over(&self) {
+        loop {
+            let mut told = std::pin::pin!(self.over.notified());
+            told.as_mut().enable();
+            {
+                let state = self.lock();
+                if state.ended || state.aborted {
+                    return;
+                }
+            }
+            told.await;
+        }
     }
 
     /// Whether a reset reached the reader's end.
@@ -264,7 +302,7 @@ impl Pipe {
     }
 
     /// Nobody reads what arrives from now on.
-    fn leave(&self) -> Unread {
+    pub fn leave(&self) -> Unread {
         let mut state = self.lock();
         state.land();
         state.acknowledge();
@@ -307,9 +345,24 @@ impl Pipe {
             return;
         }
         let due = state.arrives(at);
+        let resets = matches!(piece, Piece::End).then(|| state.answered_elsewhere(due)).flatten();
         state.in_flight.push_back((due, piece));
         drop(state);
         self.wake_at(due, tell);
+        self.reset_at(resets);
+    }
+
+    /// A reset arrives at `at`, whoever's.
+    fn reset_at(self: &Arc<Self>, at: Option<Instant>) {
+        let (Some(at), Ok(runtime)) = (at, tokio::runtime::Handle::try_current()) else { return };
+        let pipe = self.clone();
+        drop(runtime.spawn(async move {
+            tokio::time::sleep_until(at).await;
+            let mut state = pipe.lock();
+            state.aborted = true;
+            state.wake();
+            pipe.over.notify_waiters();
+        }));
     }
 
     /// Lets what arrives at `due` be seen, by the writer of `tell` too.
@@ -321,6 +374,9 @@ impl Pipe {
             let mut state = pipe.lock();
             state.land();
             state.reader.take().into_iter().for_each(Waker::wake);
+            if state.ended || state.aborted {
+                pipe.over.notify_waiters();
+            }
             drop(state);
             if let Some(tell) = tell {
                 tell.lock().writer.take().into_iter().for_each(Waker::wake);
@@ -346,8 +402,9 @@ impl Pipe {
             state.unacknowledged.push_back((None, taken));
             return Written::Bounced(taken, due);
         }
-        let back = state.crossing();
-        state.unacknowledged.push_back((Some(due + back), taken));
+        let resets = state.answered_elsewhere(due);
+        let acknowledged = resets.is_none().then(|| due + state.crossing());
+        state.unacknowledged.push_back((acknowledged, taken));
         state.in_flight.push_back((due, Piece::Bytes(bytes[..taken].to_vec())));
         self.await_one_more(&mut state);
         if state.at_once {
@@ -356,6 +413,7 @@ impl Pipe {
             drop(state);
             self.wake_at(due, None);
         }
+        self.reset_at(resets);
         Written::Taken(taken)
     }
 

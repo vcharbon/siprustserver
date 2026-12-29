@@ -322,3 +322,19 @@ fn a_2xx_every_copy_of_which_was_lost_owes_no_ack() {
     let one_taken = vec![lost_send(BOB, ok(), ALICE, 2), re_emit(BOB, ok(), ALICE, 3)];
     assert_eq!(no_ack(&missing_ack_under(one_taken)), 1);
 }
+
+/// RFC 3261 §17.1.1.3 has the UAC's transaction ACK the refusal it takes: one lost on send
+/// owes none, one taken does.
+#[test]
+fn a_refusal_every_copy_of_which_was_lost_owes_no_ack() {
+    let refusal = || resp(487, 1, "INVITE", "bt", "z9hG4bK-i");
+    let charged = |after: Vec<Stamped<SignalingNetworkEvent>>| {
+        let invite = recv(BOB, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0);
+        let mut evs = vec![invite, sent(BOB, refusal(), ALICE, 1)];
+        evs.extend(after);
+        live(RuleId::UnackedInviteNon2xxFinal).check_positioned(&evs).len()
+    };
+    assert_eq!(charged(vec![lost_send(BOB, refusal(), ALICE, 2)]), 0);
+    let again = re_emit(BOB, refusal(), ALICE, 3);
+    assert_eq!(charged(vec![lost_send(BOB, refusal(), ALICE, 2), again]), 1);
+}

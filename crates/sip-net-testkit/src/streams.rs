@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 
 use crate::simulated::FlowPick;
 use end::SimStream;
-use pipe::Pipe;
+use pipe::{Pipe, Unread};
 
 /// Where a dialled connection leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -105,6 +105,25 @@ impl Joined {
     fn cut_off(&self, own: usize, idle_dead_within: Option<Duration>) {
         self.pipes().for_each(|pipe| pipe.stall());
         self.writes[own].upgrade().into_iter().for_each(|pipe| pipe.reset());
+        self.is_found_dead(own, idle_dead_within);
+    }
+
+    /// What the peer of its end in place `own` sends, acknowledgements included, reaches a
+    /// machine that knows nothing of it and answers with a reset. What that end sends still
+    /// arrives. Answers the way its peer reads.
+    fn led_away(&self, own: usize, idle_dead_within: Option<Duration>) -> Option<Arc<Pipe>> {
+        let [writes, reads] = [own, 1 - own].map(|way| self.writes[way].upgrade());
+        let (writes, reads) = (writes?, reads?);
+        writes.is_answered_elsewhere_from_now();
+        if let Unread { in_flight: Some(due), .. } = reads.leave() {
+            writes.abort(due, &reads);
+        }
+        self.is_found_dead(own, idle_dead_within);
+        Some(writes)
+    }
+
+    /// Its end in place `own` learns nothing but by its probes, `idle_dead_within` later.
+    fn is_found_dead(&self, own: usize, idle_dead_within: Option<Duration>) {
         let Some(within) = idle_dead_within else { return };
         let [writes, reads] = [own, 1 - own].map(|way| self.writes[way].clone());
         tokio::spawn(async move {
@@ -115,6 +134,19 @@ impl Joined {
                 reads.give_up_reading();
             }
         });
+    }
+}
+
+/// The far end of a connection whose holder no longer has its address.
+pub struct LedAway {
+    pub peer: SocketAddr,
+    reads: Arc<Pipe>,
+}
+
+impl LedAway {
+    /// Waits until that end was told that its connection is over.
+    pub async fn is_told(self) {
+        self.reads.until_over().await;
     }
 }
 
@@ -307,6 +339,30 @@ impl SimulatedStreams {
     /// that knows nothing of them, and their holders learn nothing but by
     /// [`idle_dead_within`](Self::idle_dead_within). Answers those far ends.
     pub fn lead(&self, addr: SocketAddr, place: usize) -> Vec<SocketAddr> {
+        self.lead_with(addr, place, |joined, own, within| {
+            joined.cut_off(own, within);
+            Some(joined.ends[1 - own])
+        })
+    }
+
+    /// [`lead`](Self::lead), told to nobody: the far end of a connection there reads the end
+    /// or a reset once it wrote something, or once something its holder wrote or closed with
+    /// arrives, what arrived being read first. Answers those far ends.
+    pub fn lead_unannounced(&self, addr: SocketAddr, place: usize) -> Vec<LedAway> {
+        self.lead_with(addr, place, |joined, own, within| {
+            let reads = joined.led_away(own, within)?;
+            Some(LedAway { peer: joined.ends[1 - own], reads })
+        })
+    }
+
+    /// Leads `addr` to `place`, and `cuts` the end, by its place, of each live connection
+    /// another holds there.
+    fn lead_with<T>(
+        &self,
+        addr: SocketAddr,
+        place: usize,
+        cuts: impl Fn(&Joined, usize, Option<Duration>) -> Option<T>,
+    ) -> Vec<T> {
         let mut fabric = self.lock();
         assert!(fabric.shared.contains_key(&addr), "{addr} is one listener's");
         fabric.shared.insert(addr, Arc::new(move |_| place));
@@ -318,8 +374,7 @@ impl SimulatedStreams {
                 lives && joined.ends[*own] == addr && Some(joined.holders[*own]) != holder
             };
             for own in [0, 1].into_iter().filter(is_cut) {
-                joined.cut_off(own, fabric.idle_dead_within);
-                cut_off.push(joined.ends[1 - own]);
+                cut_off.extend(cuts(joined, own, fabric.idle_dead_within));
             }
         }
         cut_off

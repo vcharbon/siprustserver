@@ -30,7 +30,7 @@ use super::zone::{zone_at, TrustZone, TrustZoneOf, Unplaced};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
-    BindError, BindErrorReason, ConnectionId, PeerTap, PreIngressHook, Recipient, RecvTap,
+    BindError, BindErrorReason, Closed, ConnectionId, PeerTap, PreIngressHook, Recipient, RecvTap,
     SendError, SendErrorKind, Sign, UdpEndpointCounters, UdpPacket, UnreachedTap, Unsent,
 };
 
@@ -543,6 +543,13 @@ impl StreamEndpoint {
         put
     }
 
+    /// Accepts and opens nothing more, and ends each connection once it is drained.
+    fn end_all(&self) {
+        self.accepting.abort();
+        self.keeping.iter().for_each(JoinHandle::abort);
+        self.shared.table.release();
+    }
+
     /// What tells of this endpoint once it is dropped.
     pub fn watch(&self) -> StreamWatch {
         StreamWatch(self.shared.clone())
@@ -723,13 +730,21 @@ impl UdpEndpoint for StreamEndpoint {
         }
         true
     }
+
+    fn close_connections(&self, which: Closed) {
+        match which {
+            Closed::OpenNow => self.shared.table.finish_open(),
+            Closed::ForGood => self.end_all(),
+        }
+        if let Some(tap) = self.shared.signs.get() {
+            tap(self.shared.local, Sign::Left);
+        }
+    }
 }
 
 impl Drop for StreamEndpoint {
     fn drop(&mut self) {
-        self.accepting.abort();
-        self.keeping.iter().for_each(JoinHandle::abort);
-        self.shared.table.release();
+        self.end_all();
         self.shared.inbound.close();
     }
 }

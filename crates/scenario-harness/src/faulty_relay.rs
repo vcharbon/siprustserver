@@ -148,6 +148,9 @@ impl UdpEndpoint for FaultyEndpoint {
     fn install_peer_tap(&self, tap: sip_net::PeerTap) -> bool {
         self.inner.install_peer_tap(tap)
     }
+    fn close_connections(&self, which: sip_net::Closed) {
+        self.inner.close_connections(which)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }

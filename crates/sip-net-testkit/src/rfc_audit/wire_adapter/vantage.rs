@@ -155,15 +155,18 @@ impl Live {
                 |f, v| (f.emitter == v.bind || f.taker == v.bind) && admits(f),
                 self.detail,
             ),
-            Vantage::TakerElseEmitter => {
-                let recorded = pass.recorded();
+            Vantage::TakerElseEmitter(explained) => {
+                let (recorded, facts) = (pass.recorded(), pass.loss_facts());
+                let excused = |f: &rfc_rules::Finding, v: &_| {
+                    explained.is_some_and(|explained| explained(facts, v, f).excuses())
+                };
                 at_vantage(
                     pass,
                     &views,
                     body,
                     |f, v| {
                         let at = if recorded.holds(&f.taker) { &f.taker } else { &f.emitter };
-                        *at == v.bind && admits(f)
+                        *at == v.bind && admits(f) && !excused(f, v)
                     },
                     self.detail,
                 )

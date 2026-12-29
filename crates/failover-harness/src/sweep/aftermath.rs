@@ -12,6 +12,7 @@ use std::time::Duration;
 use sip_proxy::health::HealthProbeConfig;
 use tokio::time::Instant;
 
+use super::around::DRAINS_ON_FOR;
 use super::stopping::Stopping;
 use crate::cluster::Cluster;
 use crate::incident::Incident;
@@ -42,10 +43,6 @@ const DEPARTS_AFTER: Duration = Duration::from_secs(300);
 pub(super) const REBOOT_AFTER: Duration = Duration::from_secs(1);
 /// How long a process takes to start again in place ([`Incident::PrimaryRestarted`]).
 const RESTART_AFTER: Duration = Duration::from_millis(100);
-/// How long a proxy told to stop drains, by default (`PROXY_DRAIN_GRACE_MS`), and how long
-/// its address is still led to it meanwhile (ADR-0056).
-const PROXY_DRAINS: Duration = Duration::from_millis(8_800);
-const ROUTES_GONE_AFTER: Duration = Duration::from_secs(4);
 /// How often a restarted primary is looked at until it is ready.
 pub(super) const READY_POLL: Duration = Duration::from_millis(100);
 /// How long a restarted primary has to become ready.
@@ -122,7 +119,7 @@ impl Aftermath {
             | Incident::ProxyVanished
             | Incident::AddressMoved
             | Incident::AddressMovedUnnoticed => vec![],
-            Incident::ProxyStopped => vec![(PROXY_DRAINS - ROUTES_GONE_AFTER, Step::ProxyExits)],
+            Incident::ProxyStopped => vec![(DRAINS_ON_FOR, Step::ProxyExits)],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),

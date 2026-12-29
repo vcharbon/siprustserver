@@ -11,7 +11,7 @@ use sip_net::link::LinkLimits;
 use sip_net::stream::{ByteStreams, StreamEndpoint};
 use sip_net::SignalingNetwork as _;
 use sip_net::{
-    BindStreamOpts, BindUdpOpts, Handed, Origin, PeerTap, Recipient, SendErrorKind, Sign,
+    BindStreamOpts, BindUdpOpts, Closed, Handed, Origin, PeerTap, Recipient, SendErrorKind, Sign,
     UdpEndpoint,
 };
 use sip_net_testkit::{Dial, SimulatedSignalingNetwork, SimulatedStreams};
@@ -246,6 +246,26 @@ async fn a_proxy_that_heard_a_peer_lately_asks_no_other() {
     let first = &proxies[0].0.tcp;
     first.pass_on(&message, at(WORKER), Origin::Elsewhere(&handed), None).await.expect("sends");
     assert_eq!(received(&*proxies[1].0.tcp).await.raw, message);
+}
+
+/// One that closed its connections has lost the address, however lately it heard a peer: it
+/// asks another at once, and a worker that links to it later hears of none.
+#[tokio::test(start_paused = true)]
+async fn a_proxy_that_closed_its_connections_asks_another() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let (_worker, proxies) = two_proxies(&streams).await;
+    proxies[0].1.opened_from(PEER).await;
+    proxies[0].1.endpoint.close_connections(Closed::OpenNow);
+    advance_settled(SOON).await;
+    let (message, handed) = (asks(3), elsewhere());
+    let first = &proxies[0].0.tcp;
+    first.pass_on(&message, at(WORKER), Origin::Elsewhere(&handed), None).await.expect("sends");
+    assert_eq!(received(&*proxies[1].0.tcp).await.raw, message);
+
+    streams.delay(at(OTHER_PROXY), at(OTHER_WORKER), TRANSIT * 3 / 2);
+    let started_since = worker_at(&streams, OTHER_WORKER, LinkLimits::DEFAULT).await;
+    advance_settled(Duration::from_secs(1)).await;
+    assert_eq!(sent_to(&started_since, &proxies).await, 1, "neither says it holds the address");
 }
 
 /// With no other proxy linked, the worker is told that its request, as it gave it, reached

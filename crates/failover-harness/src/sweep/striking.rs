@@ -1,5 +1,8 @@
 //! How a cell's incident befalls its cluster.
 
+use sip_proxy::Closing;
+
+use super::around::{CLOSED_AFTER, DRAINS_ON_FOR};
 use super::Cut;
 use crate::cluster::Cluster;
 use crate::incident::Incident;
@@ -79,7 +82,13 @@ pub(super) fn strike(
             cluster.move_the_address_unnoticed();
             None
         }
-        Incident::ProxyStopped | Incident::AddressMoved => {
+        Incident::ProxyStopped => {
+            let closing = Closing { routes_gone_after: CLOSED_AFTER, ..Closing::DEFAULT };
+            cluster.move_the_address_unannounced();
+            cluster.drain_the_first_proxy(closing, DRAINS_ON_FOR);
+            None
+        }
+        Incident::AddressMoved => {
             cluster.move_the_address();
             None
         }

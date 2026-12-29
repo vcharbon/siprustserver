@@ -11,6 +11,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sip_proxy::Closing;
+
 use super::{Instance, ProxyPair};
 use crate::harness::{FailoverHarness, ProxySut};
 
@@ -58,6 +60,20 @@ impl FailoverHarness {
         self.sip_net.streams().lead(outside, 1)
     }
 
+    /// `outside` is led to B from now on, which no party is told of. Each that had a
+    /// connection there opens another as soon as it reads that it is over.
+    pub fn lead_unannounced(&mut self, outside: SocketAddr) {
+        self.mark("proxy-b", None, "address", &format!("{outside} is led to it"));
+        for led_away in self.sip_net.streams().lead_unannounced(outside, 1) {
+            let (network, party) = (self.sip_net.clone(), led_away.peer);
+            tokio::spawn(async move {
+                led_away.is_told().await;
+                tokio::time::sleep(REOPENED_AFTER).await;
+                network.connect(party, outside).await;
+            });
+        }
+    }
+
     /// Every byte between `worker` and the proxy whose links leave from `inside` is lost.
     pub fn silence_links_from(&self, inside: SocketAddr, worker: SocketAddr) {
         assert!(self.sip_net.streams().stall(worker, inside) > 0, "{worker} had a link");
@@ -65,6 +81,14 @@ impl FailoverHarness {
 }
 
 impl ProxySut {
+    /// It drains for `grace` from now on, and closes its connections as `closing` says. It
+    /// is alive after that.
+    pub fn drain(&self, closing: Closing, grace: Duration) {
+        let held = self.connections.as_ref().expect("a proxy that holds connections");
+        let listeners = held.listeners.clone();
+        self.node.enter(|| tokio::spawn(async move { closing.drain(&listeners, grace).await }));
+    }
+
     /// Its process is killed: the kernel closes its connections, and it does nothing more.
     pub fn die(&mut self) {
         self.connections = None;

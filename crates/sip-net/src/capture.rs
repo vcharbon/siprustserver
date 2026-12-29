@@ -149,6 +149,9 @@ impl UdpEndpoint for CaptureEndpoint {
     fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
         self.inner.install_peer_tap(tap)
     }
+    fn close_connections(&self, which: crate::types::Closed) {
+        self.inner.close_connections(which)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
