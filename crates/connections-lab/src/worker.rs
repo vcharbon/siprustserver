@@ -4,7 +4,8 @@
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallRequest, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_runner_kit::{Connections, Links, OutsideHome, RunnerEnv};
-use sip_message::Transport;
+use sip_message::header::{HeaderValue, Via};
+use sip_message::{SipStr, Transport};
 
 use crate::settings::{self, Lookup};
 
@@ -19,28 +20,48 @@ pub fn behind(env: &mut RunnerEnv, lookup: Lookup<'_>) -> Result<Connections, St
     };
     env.outside_homes = settings::outsides(lookup)?.into_iter().map(home).collect();
     let proxies = settings::proxies(lookup)?;
-    Ok(Connections::default().linked(Links::from(move |ip| proxies.contains(&ip))))
+    Ok(Connections::default()
+        .linked(Links::from(move |ip| proxies.iter().any(|block| block.holds(ip)))))
 }
 
-/// Routes every call to `host:port`, or over TLS to the peer `callee`.
-pub fn routing(host: &str, port: u16, callee: String) -> ScriptedDecisionEngine {
-    let host = host.to_string();
+/// Where calls go.
+pub struct Callee {
+    /// The peer a call over TLS goes to.
+    pub peer: String,
+    pub host: String,
+    pub port: u16,
+    /// Over TCP and TLS, at the caller's own address in place of `host`, that many ports
+    /// after its own.
+    pub port_after: Option<u16>,
+}
+
+/// Routes every call to `callee`.
+pub fn routing(callee: Callee) -> ScriptedDecisionEngine {
     let route = move |request: &NewCallRequest| {
-        let over = carrier(request);
+        let (over, caller) = carrier(request);
+        let beside = callee.port_after.filter(|_| over != Transport::Udp).zip(caller);
+        let beside = beside.map(|(after, (host, port))| (host, port.saturating_add(after)));
+        let (host, port) = beside.unwrap_or_else(|| (callee.host.clone(), callee.port));
         let mut route = route_to(&host, port);
         route.destination = route.destination.over(over);
-        route.destination.peer = (over == Transport::Tls).then(|| callee.clone());
+        route.destination.peer = (over == Transport::Tls).then(|| callee.peer.clone());
         NewCallResponse::Route(route)
     };
     ScriptedDecisionEngine::builder().fallback(route).build()
 }
 
-/// What the caller's own Via states: the last, under the proxy's.
-fn carrier(request: &NewCallRequest) -> Transport {
-    let own = request.via.last().map(|via| via.to_ascii_uppercase()).unwrap_or_default();
-    match own {
-        via if via.contains("/TLS ") => Transport::Tls,
-        via if via.contains("/TCP ") => Transport::Tcp,
+/// What the caller's own Via states, the last, under the proxy's: its transport and its
+/// address.
+fn carrier(request: &NewCallRequest) -> (Transport, Option<(String, u16)>) {
+    let own = request.via.last().and_then(|via| Via::parse(&SipStr::owned(via.as_str())).ok());
+    let over = match own.as_ref().map(|via| via.transport().to_ascii_uppercase()).as_deref() {
+        Some("TLS") => Transport::Tls,
+        Some("TCP") => Transport::Tcp,
         _ => Transport::Udp,
-    }
+    };
+    let address = |via: Via| {
+        let (host, port) = via.host_port();
+        (host.to_string(), port)
+    };
+    (over, own.map(address))
 }

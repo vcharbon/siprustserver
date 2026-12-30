@@ -7,9 +7,11 @@
 //!   with an address over TLS.
 //! - `LAB_PEERS`: the names peers prove over TLS, comma-separated (`alice,bob,charlie`).
 //! - `LAB_LINKS_FROM`: the proxy's own node address its links leave from. Proxy only.
-//! - `LAB_PROXIES`: the addresses the links of the proxies come from, comma-separated.
-//!   Worker only.
+//! - `LAB_PROXIES`: the addresses the links of the proxies come from, comma-separated,
+//!   each an address or a block (`172.20.0.0/17`). Worker only.
 //! - `LAB_CALLEE`: the peer calls over TLS go to (`bob`). Worker only.
+//! - `LAB_CALLEE_PORT_AFTER`: a call over TCP or TLS goes to its caller's own address, this
+//!   many ports after its caller's; unset, to `B2BUA_DEST` as over UDP. Worker only.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -57,6 +59,45 @@ impl std::str::FromStr for Outside {
     }
 }
 
+/// The addresses whose first `bits` bits are those of `base`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    base: IpAddr,
+    bits: u32,
+}
+
+impl Block {
+    pub fn holds(&self, ip: IpAddr) -> bool {
+        match (self.base, ip) {
+            (IpAddr::V4(base), IpAddr::V4(ip)) => {
+                let past = u32::BITS.saturating_sub(self.bits);
+                (base.to_bits() ^ ip.to_bits()).checked_shr(past).unwrap_or(0) == 0
+            }
+            (IpAddr::V6(base), IpAddr::V6(ip)) => {
+                let past = u128::BITS.saturating_sub(self.bits);
+                (base.to_bits() ^ ip.to_bits()).checked_shr(past).unwrap_or(0) == 0
+            }
+            _ => false,
+        }
+    }
+}
+
+impl std::str::FromStr for Block {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let wrong = || format!("LAB_PROXIES: {text:?} is no address and no block");
+        let (base, bits) = text.split_once('/').map_or((text, None), |(ip, b)| (ip, Some(b)));
+        let base: IpAddr = base.parse().map_err(|_| wrong())?;
+        let most = if base.is_ipv4() { u32::BITS } else { u128::BITS };
+        let bits = bits.map_or(Ok(most), |bits| bits.parse().map_err(|_| wrong()))?;
+        if bits > most {
+            return Err(wrong());
+        }
+        Ok(Self { base, bits })
+    }
+}
+
 fn listed<T>(
     lookup: Lookup<'_>,
     variable: &str,
@@ -70,8 +111,15 @@ pub fn outsides(lookup: Lookup<'_>) -> Result<Vec<Outside>, String> {
     listed(lookup, "LAB_OUTSIDE", str::parse)
 }
 
-pub fn proxies(lookup: Lookup<'_>) -> Result<Vec<IpAddr>, String> {
-    listed(lookup, "LAB_PROXIES", |one| one.parse().map_err(|e| format!("LAB_PROXIES: {e}")))
+pub fn proxies(lookup: Lookup<'_>) -> Result<Vec<Block>, String> {
+    listed(lookup, "LAB_PROXIES", str::parse)
+}
+
+pub fn callee_port_after(lookup: Lookup<'_>) -> Result<Option<u16>, String> {
+    let read = |stated: String| {
+        stated.parse().map_err(|e| format!("LAB_CALLEE_PORT_AFTER {stated:?}: {e}"))
+    };
+    lookup("LAB_CALLEE_PORT_AFTER").map(read).transpose()
 }
 
 pub fn links_from(lookup: Lookup<'_>) -> Result<IpAddr, String> {
@@ -96,6 +144,20 @@ pub fn tls_dir(lookup: Lookup<'_>) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_holds_the_addresses_that_begin_as_it_does() {
+        let holds = |block: &str, ip: &str| {
+            block.parse::<Block>().expect("a block").holds(ip.parse().expect("an address"))
+        };
+        assert!(holds("192.0.2.0/25", "192.0.2.127") && !holds("192.0.2.0/25", "192.0.2.128"));
+        assert!(holds("192.0.2.7", "192.0.2.7") && !holds("192.0.2.7", "192.0.2.6"));
+        assert!(holds("0.0.0.0/0", "203.0.113.1") && !holds("0.0.0.0/0", "2001:db8::1"));
+        assert!(holds("2001:db8::/32", "2001:db8:1::1") && !holds("2001:db8::/32", "2001:db9::1"));
+        for wrong in ["192.0.2.0/33", "192.0.2.0/", "worker"] {
+            assert!(wrong.parse::<Block>().is_err(), "{wrong:?}");
+        }
+    }
 
     #[test]
     fn an_outside_address_states_its_home_name_and_transport() {

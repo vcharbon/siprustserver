@@ -1,0 +1,58 @@
+schema: profile.v1
+name: connections-tour
+description: >-
+  Each loss of the guarantee over connections (ADR-0089) once, under calls whose
+  parties are on TCP, and others on mutual TLS: a worker killed, the workers
+  rolled out, a front proxy killed, the node of one stopped, which closes no
+  connection, and the front proxies rolled out. Every call is held 90 s, silent
+  between its ACK and its BYE, so that many are silent for the 30 s a crash asks.
+  The system under test is `kind-lab.sh deploy-connections`; the generator's
+  parties connect again at once.
+duration_s: 1560
+drain_s: 200
+settle_s: 40
+setup_slow_ms: 1000
+catalogs: [loadgen-shapes]
+preflight:
+  min_free_memory_gib: 4
+  min_free_disk_gib: 10
+streams:
+  - name: tcp
+    driver: loadgen
+    shape: basic_call
+    target: 192.168.60.250:5060
+    cps: 5
+    setup_deadline_s: 32
+    ring_s: 1
+    hold_s: 90
+    params: &over
+      image: siprustserver:dev
+      command: /usr/local/bin/loadgen
+      transport: tcp
+      outside: sip1.example@192.168.60.250:5060,sip2.example@192.168.60.250:5070
+  - name: tls
+    driver: loadgen
+    shape: basic_call
+    target: 192.168.60.250:5061
+    cps: 5
+    setup_deadline_s: 32
+    ring_s: 1
+    hold_s: 90
+    params:
+      <<: *over
+      transport: tls
+      outside: sip1.example@192.168.60.250:5061,sip2.example@192.168.60.250:5071
+      tls_dir: ../../../../deploy/helm/.connections-lab-tls
+schedule:
+  at:
+    - { at_s: 120, incident: kill_worker, budget: connections-worker }
+    - { at_s: 345, incident: worker_rollout, budget: worker-drain }
+    - { at_s: 630, incident: kill_proxy, budget: connections-proxy-crash }
+    - at_s: 860
+      incident: node_stop
+      target: { selector: app=sip-front-proxy, pick: one }
+      params: { internal_vip: 172.20.255.250 }
+      duration_s: 60
+      expected_s: 200
+      budget: connections-proxy-crash
+    - { at_s: 1230, incident: proxy_rollout, budget: connections-proxy-stop }

@@ -1,5 +1,6 @@
 {{- /*
-The workers' ingress: SIP from the proxies and, with replication, from the
+The workers' ingress: SIP from the proxies (over TCP too, from their nodes, with
+`proxyLinks`) and, with replication, from the
 other workers (a backup relays a message routed to it to the call's primary,
 ADR-0047 D1), replication from the other workers, the probe port from the
 monitoring namespace. Everything else is
@@ -44,6 +45,14 @@ spec:
             matchLabels: { app: b2bua-worker }
         {{- end }}
       {{- end }}
+    {{- if and .Values.proxy.enabled $np.proxyLinks }}
+    - ports:
+        - { port: 5060, protocol: TCP }
+      from:
+        {{- range $np.proxyNodeCidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+    {{- end }}
     {{- if $w.replication.enabled }}
     - ports:
         - { port: {{ int $w.replication.port }}, protocol: TCP }

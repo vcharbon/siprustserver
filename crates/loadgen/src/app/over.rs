@@ -41,8 +41,8 @@ pub struct OverArgs {
     #[arg(long, value_enum, default_value = "udp")]
     pub transport: Over,
     /// An outside address of the system under test, `<name>@<ip>:<port>`, the name its
-    /// certificate is for. Repeatable; required over TCP and TLS, `--target` among them.
-    #[arg(long = "outside", value_name = "NAME@IP:PORT")]
+    /// certificate is for. Repeatable, or several with commas; required over TCP and TLS, `--target` among them.
+    #[arg(long = "outside", value_name = "NAME@IP:PORT", value_delimiter = ',')]
     pub outsides: Vec<Outside>,
     /// Over TLS, the directory of `ca.pem`, which vouches for every certificate, and of
     /// `alice`, `bob` and `charlie`, each a `.pem` and a `.key`.

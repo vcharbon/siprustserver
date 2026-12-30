@@ -22,6 +22,11 @@
 #                                    VIP and isolation smokes (when the SUT runs a
 #                                    proxy) and the series check; helm args go to
 #                                    the SUT release (e.g. --set worker.replicas=3)
+#   kind-lab.sh deploy-connections [helm args]
+#                                    deploy, with peers on TCP and TLS too
+#                                    (values-kind-connections.yaml): draws the
+#                                    certificates of the proxies and of the
+#                                    generator's parties into LAB_TLS_DIR
 #   kind-lab.sh template [helm args] the SUT release as deploy would install it,
 #                                    rendered, nothing applied
 #   kind-lab.sh chaos-mesh           Chaos Mesh alone (chaos-mesh-values-kind.yaml)
@@ -150,11 +155,36 @@ lab_deploy() {
   kubectl -n "$NS" get pods -o wide
 }
 
+# The certificates of the lab's outside names and of the generator's parties,
+# drawn once by the image that reads them, for the proxies in a Secret. The
+# generator reads the directory itself (hakit `tls_dir`); never committed.
+LAB_TLS_DIR="${LAB_TLS_DIR:-$HELM_DIR/.connections-lab-tls}"
+lab_certificates() {
+  if [ ! -f "$LAB_TLS_DIR/ca.pem" ]; then
+    log "drawing the lab's certificates into $LAB_TLS_DIR"
+    mkdir -p "$LAB_TLS_DIR"
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$LAB_TLS_DIR:/out" "$SUT_IMAGE" \
+      /usr/local/bin/connections-lab certificates /out sip1.example sip2.example alice bob charlie \
+      || die "the certificates were not drawn: rebuild the image ('$0 images')"
+  fi
+  kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null \
+    || die "cannot create namespace $NS"
+  kubectl -n "$NS" create secret generic connections-lab-tls --dry-run=client -o yaml \
+    --from-file="$LAB_TLS_DIR/ca.pem" \
+    --from-file="$LAB_TLS_DIR/sip1.example.pem" --from-file="$LAB_TLS_DIR/sip1.example.key" \
+    --from-file="$LAB_TLS_DIR/sip2.example.pem" --from-file="$LAB_TLS_DIR/sip2.example.key" \
+    | kubectl apply -f - >/dev/null || die "cannot write secret connections-lab-tls in $NS"
+}
+
 case "${1:-}" in
   up) up ;;
   images) lab_preflight; lab_images ;;
   image) shift; lab_image "$@" ;;
   deploy) shift; lab_deploy "$@" ;;
+  deploy-connections)
+    shift
+    lab_certificates
+    lab_deploy -f "$HELM_DIR/siprust/values-kind-connections.yaml" "$@" ;;
   template) shift; sut_template "$@" ;;
   chaos-mesh) chaos_mesh_release ;;
   metallb) metallb_release ;;
@@ -165,5 +195,5 @@ case "${1:-}" in
     done ;;
   uas) hakit_uas_up ;;
   down) down ;;
-  *) die "usage: $0 {up|images|image <tag> [build args]|deploy [helm args]|template [helm args]|chaos-mesh|metallb|tor|routes|uas|down}" ;;
+  *) die "usage: $0 {up|images|image <tag> [build args]|deploy [helm args]|deploy-connections [helm args]|template [helm args]|chaos-mesh|metallb|tor|routes|uas|down}" ;;
 esac

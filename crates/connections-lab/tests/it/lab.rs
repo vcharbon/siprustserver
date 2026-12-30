@@ -66,12 +66,14 @@ pub struct Lab {
     outsides: [SocketAddr; 2],
     worker: SocketAddr,
     probes: [SocketAddr; 4],
+    /// Alice, bob and charlie: one address, a port after the other.
     parties: [SocketAddr; 3],
 }
 
 impl Lab {
     pub fn over(transport: &'static str, net: u8) -> Self {
         let at = |host: u8| free(&format!("127.0.{net}.{host}"));
+        let alice = at(21);
         let dir = std::env::temp_dir().join(format!("lab-{net}-{}", std::process::id()));
         certificates::write(&dir, &NAMES.map(String::from), &clock()).expect("certificates");
         Self {
@@ -82,7 +84,7 @@ impl Lab {
             outsides: [at(11), at(12)],
             worker: at(3),
             probes: [at(4), at(5), at(6), at(7)],
-            parties: [at(21), at(22), at(23)],
+            parties: [0, 1, 2].map(|after| SocketAddr::new(alice.ip(), alice.port() + after)),
         }
     }
 
@@ -108,7 +110,7 @@ impl Lab {
     }
 
     pub fn worker(&self) -> Process {
-        let ([first, second], bob) = (self.links_from, self.parties[1]);
+        let [first, second] = self.links_from;
         let mut environment = self.shared();
         environment.extend([
             ("LAB_PROXIES", format!("{},{}", first.ip(), second.ip())),
@@ -117,7 +119,7 @@ impl Lab {
             ("B2BUA_MODE", "proxied".to_string()),
             ("B2BUA_OUTBOUND_PROXY", self.inside.to_string()),
             ("B2BUA_CONTACT_ADDRESS", self.inside.to_string()),
-            ("B2BUA_DEST", bob.to_string()),
+            ("LAB_CALLEE_PORT_AFTER", "1".to_string()),
             ("B2BUA_METRICS", self.probes[2].to_string()),
             ("B2BUA_RELAY_HEADERS", "X-Loadgen-Id".to_string()),
         ]);

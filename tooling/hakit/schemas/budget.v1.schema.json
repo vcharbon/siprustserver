@@ -115,14 +115,14 @@
       }
     },
     "quiet": {
-      "description": "Over TCP and TLS, the calls that crossed no message from `before_ms` before the window's loss to `after_ms` after it, and were up all that time: each of them ends with no impact, whatever the budget allows the others, and the window holds at least `min_calls` of them once the run answered any call before it. The loss is the window's strike, from its `inject` to its `injected`, or each end inside the window of a connection of the call's parties, which leaves unjudged the calls of a party that had none back within `after_ms`. Absent: not judged.",
+      "description": "Over TCP and TLS, the calls that crossed no message from `before_ms` before each loss of the window to `after_ms` after it, and were up all that time: each of them ends with no impact, whatever the budget allows the others, and the window holds at least `min_calls` of them once the run answered any call before it. `strike`: the window's strike, from its `inject` to its `injected`. `connection_end`: each end, past the strike's silence, of a connection of the call's parties; the calls of a party that had none back within `after_ms` go unjudged. Absent: not judged.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["before_ms", "after_ms", "at", "min_calls"],
+      "required": ["min_calls"],
+      "minProperties": 2,
       "properties": {
-        "before_ms": { "type": "number", "minimum": 0 },
-        "after_ms": { "type": "number", "minimum": 0 },
-        "at": { "enum": ["strike", "connection_end"] },
+        "strike": { "$ref": "#/$defs/silence" },
+        "connection_end": { "$ref": "#/$defs/silence" },
         "min_calls": { "type": "integer", "minimum": 1 }
       }
     },
@@ -195,6 +195,15 @@
     }
   },
   "$defs": {
+    "silence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before_ms", "after_ms"],
+      "properties": {
+        "before_ms": { "type": "number", "minimum": 0 },
+        "after_ms": { "type": "number", "minimum": 0 }
+      }
+    },
     "keyed": {
       "type": "object",
       "additionalProperties": false,

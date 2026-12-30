@@ -20,8 +20,8 @@ STRUCK = INJECT + 100
 CLOSED = INJECT + 5_000  # when the connections end, in a planned stop
 
 
-def rule(at: str, after_ms: float) -> Json:
-    quiet = {"before_ms": 100, "after_ms": after_ms, "at": at, "min_calls": 1}
+def rule(silences: dict[str, float]) -> Json:
+    quiet: Json = {"min_calls": 1, **{loss: {"before_ms": 100, "after_ms": after} for loss, after in silences.items()}}
     lost = [{"stream": "*", "class": "dialog_request_failed", "detail": "*", "max_calls": 100}]
     return {"schema": "budget.v1", "name": "silent", "description": "d", "quiet": quiet, "in_dialog": lost}
 
@@ -43,8 +43,10 @@ def call(
     return {**r, "messages_at_ms": [started, started + 100, *messages], "connections_ended": [end]}
 
 
-def quiet(tmp_path: Path, records: list[Json], at: str = "strike", after_ms: float = 0) -> Json:
-    d = run_dir(tmp_path, records, calls=len(records), events=kill(1, INJECT, budget="silent"), budgets=[rule(at, after_ms)])
+def quiet(tmp_path: Path, records: list[Json], **after_ms: float) -> Json:
+    """The window's row, each loss asking 100 ms before it and `after_ms` after it."""
+    silences = after_ms or {"strike": 0}
+    d = run_dir(tmp_path, records, calls=len(records), events=kill(1, INJECT, budget="silent"), budgets=[rule(silences)])
     v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     (w,) = jv.objs(v, "windows")
@@ -85,23 +87,34 @@ def test_a_call_that_spoke_just_outside_the_silence_is_judged(tmp_path: Path) ->
 
 @pytest.mark.parametrize(("spoke", "calls"), [(STRUCK + 29_000, 0), (STRUCK + 30_001, 1)])
 def test_a_crash_of_a_proxy_asks_a_long_silence_after(tmp_path: Path, spoke: float, calls: int) -> None:
-    assert quiet(tmp_path, [call("up", [spoke])], after_ms=30_000)["calls"] == calls
+    assert quiet(tmp_path, [call("up", [spoke])], strike=30_000)["calls"] == calls
 
 
 def test_a_call_that_ended_within_the_silence_is_not_judged(tmp_path: Path) -> None:
-    assert quiet(tmp_path, [call("short", [], ended=20_000)], after_ms=30_000)["calls"] == 0
+    assert quiet(tmp_path, [call("short", [], ended=20_000)], strike=30_000)["calls"] == 0
 
 
 @pytest.mark.parametrize(
     ("spoke", "calls"), [(INJECT, 1), (CLOSED - 100, 0), (CLOSED + 100, 0), (CLOSED + 101, 1)]
 )
 def test_a_planned_stop_is_judged_where_the_connections_end(tmp_path: Path, spoke: float, calls: int) -> None:
-    assert quiet(tmp_path, [call("up", [spoke])], "connection_end", 100)["calls"] == calls
+    assert quiet(tmp_path, [call("up", [spoke])], connection_end=100)["calls"] == calls
+
+
+@pytest.mark.parametrize(("spoke", "calls"), [(CLOSED, 0), (CLOSED - 101, 1), (STRUCK, 0)])
+def test_a_call_is_silent_around_the_strike_and_around_an_address_taken_back(tmp_path: Path, spoke: float, calls: int) -> None:
+    """The proxy that was killed returns: the connections end once more."""
+    assert quiet(tmp_path, [call("up", [spoke])], strike=0, connection_end=100)["calls"] == calls
+
+
+def test_a_connection_that_ends_within_the_strikes_silence_asks_nothing_more(tmp_path: Path) -> None:
+    late = call("up", [INJECT - 101], again_after_ms=9_000)
+    assert quiet(tmp_path, [late], strike=30_000, connection_end=100)["calls"] == 1
 
 
 @pytest.mark.parametrize("again", [None, 101])
 def test_a_party_late_to_connect_again_leaves_its_calls_unjudged(tmp_path: Path, again: float | None) -> None:
-    row = quiet(tmp_path, [call("late", [], again_after_ms=again)], "connection_end", 100)
+    row = quiet(tmp_path, [call("late", [], again_after_ms=again)], connection_end=100)
     assert judged(row) == (0, 0, True), "and a window with none silent is a finding"
 
 

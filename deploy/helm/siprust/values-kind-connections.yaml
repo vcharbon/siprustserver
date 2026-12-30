@@ -1,0 +1,31 @@
+# The kind lab with peers on TCP and TLS: the lab's proxy and worker
+# (crates/connections-lab) in place of the stock ones, which serve UDP alone.
+# Two outside addresses per transport, both on the external VIP: a port each.
+# `kind-lab.sh deploy-connections` passes it after values-kind.yaml and draws
+# the certificates its Secret holds.
+
+worker:
+  command: ["/usr/local/bin/connections-lab", "worker"]
+  networkPolicy:
+    proxyLinks: true
+  extraEnv: &outside
+    - name: LAB_OUTSIDE
+      value: >-
+        tcp1=sip1.example@192.168.60.250:5060/tcp,tcp2=sip2.example@192.168.60.250:5070/tcp,tls1=sip1.example@192.168.60.250:5061/tls,tls2=sip2.example@192.168.60.250:5071/tls
+    # The proxy nodes' addresses, worker.networkPolicy.proxyNodeCidrs.
+    - { name: LAB_PROXIES, value: 172.20.0.0/17 }
+    # The generator's callee listens on the port after its caller's.
+    - { name: LAB_CALLEE_PORT_AFTER, value: "1" }
+    - { name: LAB_TLS_DIR, value: /etc/connections-lab }
+    # The address a proxy's links leave from: its node's.
+    - name: LAB_LINKS_FROM
+      valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+
+proxy:
+  command: ["/usr/local/bin/connections-lab", "proxy"]
+  extraEnv: *outside
+  extraVolumes:
+    - name: connections-lab
+      secret: { secretName: connections-lab-tls }
+  extraVolumeMounts:
+    - { name: connections-lab, mountPath: /etc/connections-lab, readOnly: true }

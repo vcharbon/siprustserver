@@ -89,7 +89,9 @@ async fn serve_worker() -> Result<ExitCode, String> {
     let connections = worker::behind(&mut env, &stated)?;
     let base = env.bind_with("connections-lab-worker", &connections).await?;
     let (host, port) = split_host_port(&env_or("B2BUA_DEST", "127.0.0.1:5070"));
-    let engine = worker::routing(&host, port, settings::callee(&stated));
+    let port_after = settings::callee_port_after(&stated)?;
+    let callee = worker::Callee { peer: settings::callee(&stated), host, port, port_after };
+    let engine = worker::routing(callee);
     let mut deps = base.deps(Arc::new(engine), base.cdr_sink_from_env()?).await;
     deps.replication = base.replication_setup_from_env().await?;
     let core = base.spawn(deps, Vec::new(), ConfigCheck::new())?;

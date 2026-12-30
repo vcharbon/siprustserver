@@ -79,11 +79,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cargo build --release -p sip-proxy-runner \
  && cargo build --release -p route-guard \
  && cargo build --release -p call-limiter-runner \
- && cargo build --release -p b2bua-runner -p cdr-consumer-runner -p loadgen \
+ && cargo build --release -p b2bua-runner -p cdr-consumer-runner -p loadgen -p connections-lab \
  && mkdir -p /out \
  && cd "$CARGO_TARGET_DIR/release" \
  && cp sip-proxy-runner route-guard b2bua-runner call-limiter-runner \
-       cdr-consumer-runner loadgen /out/ \
+       cdr-consumer-runner loadgen connections-lab /out/ \
  && rm -rf /target/nothing
 
 # Trixie, not the builder's bookworm: its nft (1.1) writes on a node whose
@@ -104,6 +104,7 @@ COPY --from=builder /out/b2bua-runner        /usr/local/bin/b2bua-runner
 COPY --from=builder /out/call-limiter-runner /usr/local/bin/call-limiter-runner
 COPY --from=builder /out/cdr-consumer-runner  /usr/local/bin/cdr-consumer-runner
 COPY --from=builder /out/loadgen              /usr/local/bin/loadgen
+COPY --from=builder /out/connections-lab      /usr/local/bin/connections-lab
 # Default to the worker; the chart sets `command` for every other runner.
 ENTRYPOINT []
 CMD ["/usr/local/bin/b2bua-runner"]

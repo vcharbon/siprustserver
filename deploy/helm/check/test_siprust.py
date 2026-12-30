@@ -434,6 +434,19 @@ class WorkerNetworkPolicy(unittest.TestCase):
         self.assertEqual(rules["TCP/9091"]["from"], [{"namespaceSelector": {"matchLabels": {
             "kubernetes.io/metadata.name": "observability"}}}])
 
+    def test_the_lab_of_connections_lets_the_proxies_links_in_from_their_nodes_alone(self) -> None:
+        rules = self.rules(*KIND, "-f", str(SIPRUST / "values-kind-connections.yaml"))
+        self.assertEqual(set(rules), {"UDP/5060", "TCP/5060", "TCP/9092", "TCP/9091"})
+        self.assertEqual(rules["TCP/5060"]["from"], [{"ipBlock": {"cidr": "172.20.0.0/17"}}])
+
+    def test_the_lab_of_connections_runs_its_own_proxy_and_worker(self) -> None:
+        docs = render(SIPRUST, *KIND, "-f", str(SIPRUST / "values-kind-connections.yaml"))
+        for kind, name, verb in (("Deployment", "sip-front-proxy", "proxy"), ("StatefulSet", "b2bua-worker", "worker")):
+            c = container(find(docs, kind, name), name)
+            self.assertEqual(c["command"], ["/usr/local/bin/connections-lab", verb])
+            outside = env(c)["LAB_OUTSIDE"]
+            self.assertEqual(outside.count(f"@{env(c).get('LAB_VIP', '192.168.60.250')}:"), 4)
+
     def test_a_standalone_worker_takes_sip_from_anywhere_and_opens_no_replication(self) -> None:
         rules = self.rules("--set", "proxy.enabled=false")
         self.assertEqual(set(rules), {"UDP/5060", "TCP/9091"})

@@ -1,0 +1,23 @@
+schema: budget.v1
+name: connections-proxy-crash
+description: >-
+  A front proxy killed, or its machine gone silent, under calls whose parties
+  are on TCP or TLS connections (ADR-0089, the third row). Nobody closes the
+  connections: each side finds them dead by itself, within 30 s. A call that
+  crossed no message from 100 ms before the loss to 30 s after goes on whole,
+  unless it spoke as the proxy, back, took its addresses again: that is the
+  second row's loss (connections-proxy-stop).
+  Any other may fail its setup or its request, within 30 s of the offered rate.
+  Each such call leaves nothing behind.
+quiet:
+  strike: { before_ms: 100, after_ms: 30000 }
+  connection_end: { before_ms: 5100, after_ms: 100 }
+  min_calls: 20
+setup_failed:
+  - { stream: "*", code: 0, reason: timeout, max_seconds: 30 }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 30 }
+setup_slow:
+  max_seconds: 30
+in_dialog:
+  - { stream: "*", class: dialog_request_failed, detail: "*", max_seconds: 30 }
+  - { stream: "*", class: call_cut, detail: "*", max_seconds: 30 }

@@ -231,14 +231,18 @@ class RecoveryRule:
 
 
 @dataclass(frozen=True)
-class QuietRule:
-    """The silence a window's budget asks a call for its guarantee (quiet.py):
-    how long before and after the loss, and what the loss is, the `strike` or
-    each `connection_end`."""
-
+class Silence:
     before_ms: float
     after_ms: float
-    at: str
+
+
+@dataclass(frozen=True)
+class QuietRule:
+    """The silence a window's budget asks a call around each kind of loss, for
+    its guarantee (quiet.py)."""
+
+    strike: Silence | None
+    connection_end: Silence | None
     min_calls: int
 
 
@@ -297,13 +301,16 @@ def _count_allowance(d: Json) -> CountAllowance:
     )
 
 
+def _silence(d: Json) -> Silence | None:
+    return Silence(before_ms=jv.number(d, "before_ms"), after_ms=jv.number(d, "after_ms")) if d else None
+
+
 def _quiet_rule(d: Json) -> QuietRule | None:
     if not d:
         return None
     return QuietRule(
-        before_ms=jv.number(d, "before_ms"),
-        after_ms=jv.number(d, "after_ms"),
-        at=jv.string(d, "at"),
+        strike=_silence(jv.obj(d, "strike")),
+        connection_end=_silence(jv.obj(d, "connection_end")),
         min_calls=int(jv.number(d, "min_calls")),
     )
 
