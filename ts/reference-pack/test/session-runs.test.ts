@@ -95,14 +95,20 @@ const one = red.results[0]!`,
       Effect.gen(function*() {
         const { id } = yield* opened(place)
         const both = `{ concurrency: 2 }`
-        const dialled = yield* valued(
+        const across = yield* asked(
           place,
           id,
           `${CASES}const one = yield* Effect.all([run([answered, busy], { lane: "simulated" }), run([answered, busy], { lane: "reference" })], ${both})
-const found = compare(one[0], one[1]).cases.flatMap((each) => each.messages)`,
-          `[found.filter((one) => one.only !== undefined), [...new Set(found.flatMap((one) => one.differences.map((each) => each.field)))].toSorted()]`
+compare(one[0], one[1])`
         )
-        expect(dialled, "how the lane's dial names the called party, and nothing else").toEqual([[], ["request-uri", "x-api-call"]])
+        expect(across, "nothing of how the rig reaches a lane").toMatchObject({ _tag: "Done", value: "a is simulated, b is reference: 2 case(s) the same, 0 different" })
+        const dialled = yield* asked(
+          place,
+          id,
+          `const elsewhere = yield* run(dialling("carol"), { lane: "reference" })
+compare(one[0].results[0]!, elsewhere.results[0]!)`
+        )
+        expect(dialled).toMatchObject({ _tag: "Done", value: expect.stringMatching(/^different answered[^]*A INVITE: request-uri "sip:bob@<host>[^]*sip:carol@/) })
         const again = yield* asked(place, id, `const two = yield* run([answered, busy], { lane: "reference" })\ncompare(one[1], two)`)
         expect(again).toMatchObject({ _tag: "Done", value: "a is reference, b is reference: 2 case(s) the same, 0 different" })
         const other = yield* asked(place, id, "compare(one[0].results[0]!, one[1].results[1]!)")

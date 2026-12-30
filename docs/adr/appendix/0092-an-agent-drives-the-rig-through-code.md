@@ -132,7 +132,9 @@ every lane. The first reason of an `error` is why nothing was judged.
 and the messages that one side alone has, and all that differs in the other messages: Request-URI, headers,
 session description, body. Two results are the same only where all of that is equal. What changes with each
 call or each lane is masked by a list that `help(compare)` prints, and nothing else is: a header that the
-system of one lane adds is shown. A hold is no address, so it is shown too.
+system of one lane adds is shown. A hold is no address, so it is shown too. What the rig writes to reach a
+lane is no difference of the call: the headers that the case's run configuration (`run-config.json` of its
+bundle) stamps, and a Request-URI that names no user but the address such a header states.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.

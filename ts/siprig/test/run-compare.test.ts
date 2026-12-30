@@ -51,9 +51,9 @@ const message = (made: Made, method: string, { body = "", headers = [], start, t
 }
 
 /** A result whose leg A holds `messages`, or that failed for `failures`. */
-const result = (messages: ReadonlyArray<string>, failures: ReadonlyArray<Failure> = []): CaseResult => {
+const result = (messages: ReadonlyArray<string>, failures: ReadonlyArray<Failure> = [], config: unknown = null): CaseResult => {
   const recording = { A: messages.map((raw, at) => JSON.stringify({ dir: "out", at_us: at * 1000, seq: at + 1, leg: "A", raw })).join("\n") }
-  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null }, "call"))
+  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, config }, "call"))
 }
 
 const INVITE = "INVITE sip:bob@biloxi.example.com SIP/2.0"
@@ -99,6 +99,19 @@ describe("two calls compared", () => {
     expect(compared.same).toBe(false)
     expect(inspect(compared)).toContain("expected 480, seen 486")
     expect(compare(failed("404"), failed("404")).same).toBe(true)
+  })
+
+  it("are the same but for what the rig wrote to reach a lane, and nothing more", () => {
+    const pin = JSON.stringify({ to: { host: "192.0.2.30", port: 5070 } })
+    const config = { call_headers: { c1: { "X-Pin": pin } } }
+    const pinned = (value: string, uri = "sip:192.0.2.30:5070") =>
+      result([invite(ONE, { headers: [`X-Pin: ${value}`] }), invite(ONE, { start: `INVITE ${uri} SIP/2.0` })], [], config)
+    const plain = result([invite(ONE), invite(ONE)])
+    expect(inspect(compare(plain, pinned(pin)))).toBe("same call: a pass, b pass")
+    expect(inspect(compare(plain, pinned("another")))).toContain("x-pin none | \"another\"")
+    for (const uri of ["sip:carol@192.0.2.30:5070", "sip:192.0.2.30:5071", "sip:192.0.2.3:5070"]) {
+      expect(inspect(compare(plain, pinned(pin, uri))), uri).toContain("request-uri")
+    }
   })
 
   it("are the same but for what is made for each call", () => {

@@ -12,15 +12,19 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 import { inspect } from "node:util"
+import { type Stamps, stampsOf } from "./run-reach.ts"
 import type { CallView, Heard, Leg, Message } from "./run-surface.ts"
 
 /** A bundle's files. */
 export interface Evidence extends CellRecording {
   /** Its media report; null where it holds none. */
   readonly media: unknown
+  /** Its run configuration; null where it holds none. */
+  readonly config: unknown
 }
 
-const NONE: Evidence = { recording: {}, pivot: null, media: null }
+/** What a case that wrote no bundle holds. */
+export const NONE: Evidence = { recording: {}, pivot: null, media: null, config: null }
 
 /** The JSON at `file`; null where it does not read. */
 export const jsonAt = (file: string) =>
@@ -33,7 +37,10 @@ export const jsonAt = (file: string) =>
 export const evidenceOf = (dir: string | undefined) =>
   dir === undefined
     ? Effect.succeed(NONE)
-    : Effect.map(Effect.all([readCellRecording(dir), jsonAt(path.join(dir, "media.json"))]), ([recorded, media]): Evidence => ({ ...recorded, media }))
+    : Effect.map(
+      Effect.all([readCellRecording(dir), jsonAt(path.join(dir, "media.json")), jsonAt(path.join(dir, "run-config.json"))]),
+      ([recorded, media, config]): Evidence => ({ ...recorded, media, config })
+    )
 
 const text = new TextDecoder()
 
@@ -155,6 +162,11 @@ export class Evidenced implements CallView {
 
   get recording(): RunRecording {
     return this.#recording ??= parseRecording(this.#evidence.recording)
+  }
+
+  /** The headers the rig stamped to reach the lane. */
+  get stamps(): Stamps {
+    return stampsOf(this.#evidence.config)
   }
 
   get legs(): ReadonlyArray<Leg> {

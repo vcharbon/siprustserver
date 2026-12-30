@@ -1,12 +1,13 @@
 /**
  * Two results side by side. The messages of each leg are aligned in their
  * order (`@sip/viewer-core` `align.ts`), then compared whole but for what
- * `run-mask.ts` masks; so are the reasons of the two.
+ * `run-mask.ts` masks and what the rig wrote to reach each lane
+ * (`run-reach.ts`); so are the reasons of the two.
  */
 import { compareLayouts } from "@sip/viewer-core/compare"
 import { buildRecordingLayout, recordedEventId } from "@sip/viewer-core/recording"
 import { inspect } from "node:util"
-import { maskedOf, textMaskOf } from "./run-mask.ts"
+import { isReached, maskedOf, REQUEST_URI, textMaskOf } from "./run-mask.ts"
 import { titleOf } from "./run-messages.ts"
 import { CaseRun, failureText } from "./run-results.ts"
 import type { CaseComparison, CaseResult, Difference, FailureComparison, Message, MessageComparison, RunComparison, RunResult } from "./run-surface.ts"
@@ -109,7 +110,9 @@ const casesCompared = (a: CaseRun, b: CaseRun): ComparedCase => {
     const ofA = row.scenarioEventId === undefined ? undefined : left.get(row.scenarioEventId)
     const ofB = row.recordingEventId === undefined ? undefined : right.get(row.recordingEventId)
     if (ofA !== undefined && ofB !== undefined) {
-      const differences = differencesOf(maskedOf(ofA, maskA), maskedOf(ofB, maskB))
+      const reached = isReached(ofA, a.stamps) || isReached(ofB, b.stamps)
+      const differences = differencesOf(maskedOf(ofA, maskA, a.stamps), maskedOf(ofB, maskB, b.stamps))
+        .filter(({ field }) => !reached || field !== REQUEST_URI)
       return differences.length === 0 ? [] : [{ leg: row.leg, message: titleOf(ofA), differences }]
     }
     const alone = ofA ?? ofB

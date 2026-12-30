@@ -5,6 +5,7 @@
  * side alone has still shows.
  */
 import * as HeaderName from "@sip/contracts/header-name"
+import { isStamp, isStampedAddress, type Stamps } from "./run-reach.ts"
 import type { Message } from "./run-surface.ts"
 
 type Mask = (text: string) => string
@@ -79,19 +80,27 @@ const boundaryOf = (message: Message): string => /;\s*boundary="?([^";]+)/i.exec
 
 const inDialog = (message: Message): boolean => /;\s*tag=/i.test(message.header("to") ?? "")
 
-/** The parts of `message` by name, masked: its Request-URI, its reason phrase, each header, its session description, the rest of its body. */
-export const maskedOf = (message: Message, mask: Mask): ReadonlyMap<string, string> => {
+/** The part of a message that is its Request-URI. */
+export const REQUEST_URI = "request-uri"
+
+/** Whether the Request-URI of `message` is the address that `stamps` state, and so nothing of the call. */
+export const isReached = (message: Message, stamps: Stamps): boolean => message.uri !== undefined && isStampedAddress(stamps, message.uri)
+
+/** The parts of `message` by name, masked: its Request-URI, its reason phrase, each header but those of `stamps`, its session description, the rest of its body. */
+export const maskedOf = (message: Message, mask: Mask, stamps: Stamps): ReadonlyMap<string, string> => {
   const boundary = boundaryOf(message)
   const own: Mask = (text) => mask(replaced(text, boundary, "<boundary>"))
-  const headers = message.headerNames.map((name): readonly [string, string] => {
+  const headers = message.headerNames.flatMap((name): ReadonlyArray<readonly [string, string]> => {
+    const values = message.headers(name).filter((value) => !isStamp(stamps, name, value))
+    if (values.length === 0) return []
     const canonical = HeaderName.canonical(name)
     const special = HEADERS[canonical] ?? ((value) => value)
-    return [canonical, message.headers(name).map((value) => own(special(value))).join(", ")]
+    return [[canonical, values.map((value) => own(special(value))).join(", ")]]
   })
   const { reason, sdp, uri } = message
   const rest = sdp === undefined ? message.body : message.body.replace(sdp, () => "")
   return new Map([
-    ...(uri === undefined ? [] : [["request-uri", mask(inDialog(message) ? targetMasked(uri) : uri)] as const]),
+    ...(uri === undefined ? [] : [[REQUEST_URI, mask(inDialog(message) ? targetMasked(uri) : uri)] as const]),
     ...(reason === undefined ? [] : [["reason phrase", reason] as const]),
     ...headers,
     ...(sdp === undefined ? [] : [["sdp", sdpMasked(sdp, mask)] as const]),

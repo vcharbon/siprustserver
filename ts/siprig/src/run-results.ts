@@ -7,8 +7,9 @@ import type { RunRecording } from "@sip/viewer-core/recording"
 import * as Effect from "effect/Effect"
 import * as path from "node:path"
 import { inspect } from "node:util"
-import { Evidenced, evidenceOf, jsonAt } from "./run-messages.ts"
+import { Evidenced, evidenceOf, jsonAt, NONE } from "./run-messages.ts"
 import { reasonsOf, unansweredClaimsOf } from "./run-reasons.ts"
+import type { Stamps } from "./run-reach.ts"
 import type { CaseResult, Failure, Heard, Leg, Message, RunResult } from "./run-surface.ts"
 
 /** The most passing cases a result names one by one. */
@@ -62,6 +63,11 @@ export class CaseRun implements CaseResult {
 
   get recording(): RunRecording {
     return this.#calls.recording
+  }
+
+  /** The headers the rig stamped to reach the lane. */
+  get stamps(): Stamps {
+    return this.#calls.stamps
   }
 
   get legs(): ReadonlyArray<Leg> {
@@ -160,6 +166,6 @@ export const caseRunOf = Effect.fn("RunResults.caseRunOf")(function*(
 
 /** `cell`, which a stop kept from its first call. */
 export const notStarted = (cell: Cell, bundle: string): CaseRun =>
-  new CaseRun(cell.id, "stopped", [], [], bundle, new Evidenced({ recording: {}, pivot: null, media: null }, cell.id))
+  new CaseRun(cell.id, "stopped", [], [], bundle, new Evidenced(NONE, cell.id))
 
 export * as RunResults from "./run-results.ts"

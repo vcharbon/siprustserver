@@ -185,6 +185,7 @@ export interface Runs {
    * tags, Call-IDs, Session-IDs, the numbers of CSeq, RSeq and RAck, dates, Content-Length, the boundary of a multipart body;
    * a Via but its transport, and in a Contact, a route or the Request-URI of a dialog the value of each URI parameter that no RFC defines;
    * in a session description the session id and version, ICE values, SSRCs, TLS ids and keys; digests and signatures.
+   * What the rig writes to reach a lane is left out: a header it stamps on a call, with the value it states, and a Request-URI that holds no user but the address such a header states. The run configuration in each case's bundle says which. A user that the case dials counts.
    * The time of the messages and the order of their headers are not compared.
    */
   compare: {

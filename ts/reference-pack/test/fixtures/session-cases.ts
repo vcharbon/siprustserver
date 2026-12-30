@@ -6,6 +6,10 @@ const PARTIES = { caller: "sip:alice@atlanta.example.com", callee: "sip:bob@bilo
 /** A call answered, then ended by the caller. */
 export const answered = defineBasicCase({ title: "answered", shape: "basic_call", ...PARTIES, final: [{ field: "status", eq: 200 }] })
 
+/** The answered call, dialled to `user`. */
+export const dialling = (user: string) =>
+  defineBasicCase({ title: "answered", shape: "basic_call", ...PARTIES, callee: `sip:${user}@biloxi.example.com`, final: [{ field: "status", eq: 200 }] })
+
 /** A call the callee rejects with a 486. */
 export const busy = defineBasicCase({ title: "busy", shape: "invite_reject", ...PARTIES, final: [{ field: "status", eq: 486 }] })
 
