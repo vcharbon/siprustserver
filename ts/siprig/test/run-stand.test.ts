@@ -102,4 +102,19 @@ describe("a lane that stands between runs", () => {
     expect(told).toEqual([["a"]])
     expect(report.exitCode).toBe(0)
   })
+
+  it("leaves a call that a stop cut short as stopped, though it settles like any other", async () => {
+    let told = false
+    const report = await over({
+      gates: gates(null),
+      hangup: () => Effect.sync(() => void (told = true)),
+      run: (_spec, _injector, settled) =>
+        Effect.gen(function*() {
+          while (!told) yield* Effect.yieldNow
+          settled?.()
+          return { ...NOTHING, exitCode: 5 }
+        })
+    }, true, (stand) => Effect.map(Effect.all([oneRun(stand), stand.host.hangup()], { concurrency: 2 }), ([run]) => run.report))
+    expect(report.exitCode).toBe(5)
+  })
 })
