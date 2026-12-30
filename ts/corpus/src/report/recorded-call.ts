@@ -132,9 +132,12 @@ const heardOf = (recording: RunRecording, { media, pivot }: Evidence): ReadonlyA
   return replayedStreams(pivot, report, []).flatMap((one) => {
     const due = runDueUs(instants, one)
     if (one.outcome.kind !== "judged" || due === undefined) return []
-    const { firstHeardMs, fromLeg, lastHeardMs, toLeg } = one.outcome.figures
+    const { firstHeardMs, fromLeg, lastHeardMs, silencesMs = [], toLeg } = one.outcome.figures
     if (toLeg === undefined || firstHeardMs === undefined || lastHeardMs === undefined) return []
-    return [{ listener: toLeg, speaker: fromLeg, from: seconds(due + firstHeardMs * 1000), to: seconds(due + lastHeardMs * 1000) }]
+    const at = (ms: number) => seconds(due + ms * 1000)
+    const starts = [firstHeardMs, ...silencesMs.map(([, to]) => to)]
+    const ends = [...silencesMs.map(([from]) => from), lastHeardMs]
+    return starts.map((from, n) => ({ listener: toLeg, speaker: fromLeg, from: at(from), to: at(ends[n] ?? lastHeardMs) }))
   })
 }
 

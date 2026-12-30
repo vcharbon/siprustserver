@@ -45,6 +45,7 @@ export interface Message {
   readonly raw: string
 }
 
+/** One stretch in which a party heard another; a silence of over 200 ms, as of a hold, ends it, and the next one is an entry of its own. */
 export interface Heard {
   /** The leg that heard. */
   readonly listener: string
