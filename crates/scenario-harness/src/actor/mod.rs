@@ -289,6 +289,25 @@ async fn drive_actors(
     std::future::pending().await
 }
 
+/// How long a stopped call waits for the provisional its caller's INVITE has
+/// not drawn: no CANCEL goes out before one (RFC 3261 §9.1).
+const STOP_PROVISIONAL_WAIT: Duration = Duration::from_secs(1);
+
+/// The verdict of a call its run stops: resolves once the run is stopped and
+/// `caller`'s INVITE, when it is out, drew a response or waited
+/// [`STOP_PROVISIONAL_WAIT`] for one. The call's teardown then ends it.
+async fn stopped(ctx: &CallCtx, obs: &ObservedState, caller: &'static str) -> CallVerdict {
+    ctx.stop().stopped().await;
+    let answered_or_unsent = |s: &StateInner| {
+        s.leg_ref(caller)
+            .is_none_or(|leg| leg.phase() != LegPhase::Early || !leg.responses().is_empty())
+    };
+    let until = tokio::time::Instant::now() + STOP_PROVISIONAL_WAIT;
+    let _ = await_pred(obs, FailedAt::STOPPED, answered_or_unsent, until).await;
+    let cause = StepError::timeout(caller, None, "the call's end, its run stopped");
+    CallVerdict::Failed(FailedAt::at_barrier(FailedAt::STOPPED), cause)
+}
+
 /// Run one declarative [`CallPlan`] to a verdict with its own fresh observed
 /// state + per-call recorder — the self-contained (SUT-less toy call) form.
 /// Adapter surfaces use [`run_call_with`] to share the driver's `CallCtx` and
@@ -330,7 +349,8 @@ pub async fn run_call_with(
 /// [`run_call_with`] where the `(caller role, accepted endings)` pair lets the
 /// caller end its call cleanly on an accepted establishing-INVITE final
 /// ([`Expect::accepts_final`]): its remaining goals and plan barriers are
-/// dropped, while teardown and settle still hold the verdict.
+/// dropped, while teardown and settle still hold the verdict. The stop of
+/// `ctx`'s run ends the call where it stands ([`stopped`]).
 pub(crate) async fn run_call_accepting(
     mut call: CallPlan,
     (caller, accepted): (&'static str, Expect),
@@ -398,6 +418,7 @@ pub(crate) async fn run_call_accepting(
                 let at = FailedAt { who: f.who, goal: f.goal, barrier: controller.pending_barrier() };
                 CallVerdict::Failed(at, f.cause)
             }
+            v = stopped(ctx, &obs, caller) => v,
         }
     };
     let result = std::panic::AssertUnwindSafe(drive).catch_unwind().await;

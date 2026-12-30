@@ -32,6 +32,7 @@ mod outcome_records;
 mod pending_request;
 mod samples;
 mod smoke;
+mod stop;
 mod stray_cancel_net;
 mod teardown_release;
 mod waiver_lane;

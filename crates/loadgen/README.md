@@ -271,6 +271,13 @@ load agents (`alice`, `bob`, `bob2`, `charlie`); a shape's anchors are declared
 on its `ShapeDescriptor` in `e2e-model::registry`. Key `firstProvisional` from
 an `optional: true` block, since the 18x is best effort.
 
+### Stopping a run
+
+SIGTERM or SIGINT places no further call and ends each call in flight: CANCEL
+for one not answered yet, BYE for one that is. The run waits 10 s at most for
+their finals, then writes its report and records as at its duration. A second
+signal ends the process at once.
+
 ### In a soak
 
 A run profile of `tooling/hakit` (ADR-0049) runs `loadgen` as a stream

@@ -16,6 +16,7 @@ mod env;
 mod lost;
 mod presentation;
 mod scope;
+mod stop;
 
 pub use auth::{Challenge, ChallengeResponder};
 pub use ctx::CallCtx;
@@ -23,6 +24,7 @@ pub use env::{CallEnv, CoreIdentity, CorrelationStamp, InvitePlan};
 pub use lost::{LossNotes, LossSink, LossSource, LostMessage};
 pub use presentation::{quoted_len, Presentation};
 pub use scope::CallScope;
+pub use stop::RunStop;
 
 /// Stable scenario name — the Prometheus `scenario` label and report dir name.
 pub type ScenarioId = &'static str;
