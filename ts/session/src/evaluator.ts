@@ -15,6 +15,7 @@ import { captured } from "./captured-console.ts"
 import { type Carried, type Checked, Checker, PRELUDE } from "./checker.ts"
 import { compiled } from "./compiled.ts"
 import { failureOf } from "./failure.ts"
+import { withAgentFrames } from "./frames.ts"
 import { general } from "./general.ts"
 import { examplesText, helpText, type Served } from "./help.ts"
 import * as ModuleLoads from "./module-loads.ts"
@@ -64,15 +65,22 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   const packages = known.flatMap(({ module }) => module.packages ?? [])
   const checker = new Checker(workspace, packages, known)
   const calls = new Calls(Checker.offered(known.map(({ text }) => text)), workspace)
-  const loads: ModuleLoads.Workspace = { root: workspace, packages, versionOf: (file) => checker.versionOf(file), fileAt: (specifier, containing) => checker.fileAt(specifier, containing) }
+  const loads: ModuleLoads.Workspace = {
+    root: workspace,
+    packages,
+    snapshotAt: (file, version) => checker.snapshotAt(file, version),
+    standing: (specifier, containing) => checker.standing(specifier, containing)
+  }
   yield* Effect.acquireRelease(Effect.sync(() => ModuleLoads.serve(loads)), (end) => Effect.sync(end))
 
+  const valueShown = (value: unknown): string => shown(value, calls.frames)
   const all: Array<Served> = []
   const host: SessionHost = {
     id: session,
     directory: options.directory,
     workspace,
     print: (line) => void calls.print(line),
+    shown: valueShown,
     progress: (line) =>
       Effect.sync(() => {
         const call = calls.current()
@@ -88,11 +96,15 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   for (const one of known) all.push({ ...one, functions: yield* one.module.make(host) })
   const prelude = yield* Effect.promise(() => Promise.all(PRELUDE.map(async (name) => [name, await ModuleLoads.loaded(loads, `effect/${name}`, undefined)] as const)))
   const offered: Readonly<Record<string, unknown>> = { ...Object.fromEntries(prelude), ...Object.assign({}, ...all.map(({ functions }) => functions)) }
-  yield* captured((line) => calls.print(line))
+  yield* captured((line) => calls.print(line), (text) => withAgentFrames(text, calls.frames))
 
   let lastActivity = yield* Clock.currentTimeMillis
   const fibers = yield* Scope.make("parallel")
-  const stopAll = Scope.close(fibers, Exit.void).pipe(Effect.forkDetach, Effect.flatMap(Fiber.await), Effect.timeoutOption(cleanUp), Effect.asVoid)
+  const stopAll = Effect.gen(function*() {
+    for (const call of calls.running) call.stopped = true
+    const closing = yield* Effect.forkDetach(Scope.close(fibers, Exit.void))
+    yield* Fiber.await(closing).pipe(Effect.timeoutOption(cleanUp))
+  })
   yield* Effect.addFinalizer(() => stopAll)
 
   const variablesOf = (specifier: string): unknown => {
@@ -126,7 +138,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     const checked = checker.check(calls.next, snippet, carried, (name) => calls.setting(name)?.id)
     if ("errors" in checked) return checked
     const number = calls.next
-    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: "", variables: {} }
+    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: "", stopped: false, variables: {} }
     calls.add(call)
     return { call, effect: body(call, snippet, carried, checked) }
   }
@@ -144,10 +156,10 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
       return { _tag: "Job", session, id: exit.value.id, kind: exit.value.kind, page: exit.value.page, printed, ...(cut === undefined ? {} : { cut }) }
     }
     if (Exit.isSuccess(exit)) {
-      const { text, ...rest } = limited(call.printed, shown(exit.value), id)
+      const { text, ...rest } = limited(call.printed, valueShown(exit.value), id)
       return { _tag: "Done", session, value: text, names, ...rest }
     }
-    const error = failureOf(exit.cause, id, calls.frames)
+    const error = failureOf(exit.cause, call, calls.frames)
     const { text, ...rest } = limited(call.printed, error.message, id)
     return { _tag: "Failed", session, error: { ...error, message: text }, names, ...rest }
   }
@@ -183,6 +195,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     }
     const answer = (said: string): Stopped => ({ session, target, said, names: call.ended?.names ?? [], sessionEnded: false })
     if (call.ended !== undefined) return answer(`${target} had already ended`)
+    call.stopped = true
     const interrupting = yield* Effect.forkIn(Fiber.interrupt(call.fiber), fibers)
     yield* Fiber.await(interrupting).pipe(Effect.timeoutOption(cleanUp))
     return answer(call.ended === undefined
@@ -195,7 +208,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     stop,
     stopAll,
     stray: (error) => {
-      const line = `[an error outside every call] ${error instanceof Error ? error.stack ?? error.message : shown(error)}`
+      const line = `[an error outside every call] ${valueShown(error)}`
       if (!calls.print(line)) console.error(line)
     },
     lastActivity: () => lastActivity,

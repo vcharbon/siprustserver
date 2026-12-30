@@ -162,7 +162,7 @@ it("takes the last expression or what the code returns, wherever it returns", ()
       const answers = yield* answersTo(session, [
         "const rows = [1, 2]\nif (rows.length === 2) return \"two\"\nconst never = 1\nnever",
         "rows.length",
-        "Effect.succeed(1)"
+        "Effect.sync(() => 1)"
       ])
       expect(answers.map(told)).toEqual([done("two", "rows"), done("2"), done(expect.stringContaining("yield*") as never)])
     })

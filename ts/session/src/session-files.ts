@@ -1,14 +1,16 @@
 /**
  * The files a session's TypeScript is read from: the virtual module of each
- * call at the workspace's root, the workspace's files as they stand now, and
- * everything else (the compiler's library, the packages) once. A package the
- * session offers resolves from the module that offers it.
+ * call at the workspace's root, the workspace's files, and everything else
+ * (the compiler's library, the packages) once. An import of a workspace file
+ * leads a call's module to the snapshot of that file taken when the call was
+ * checked, for as long as the session lasts. A package the session offers
+ * resolves from the module that offers it.
  */
-import { createHash } from "node:crypto"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import type { OfferedPackage } from "./session-module.ts"
+import { type Snapshot, Snapshots } from "./snapshots.ts"
 
 export const OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext,
@@ -20,6 +22,7 @@ export const OPTIONS: ts.CompilerOptions = {
   strict: true,
   noEmit: true,
   skipLibCheck: true,
+  isolatedModules: true,
   allowImportingTsExtensions: true
 }
 
@@ -36,23 +39,26 @@ export const packageOf = (specifier: string): string | undefined => {
   return scope!.startsWith("@") ? `${scope}/${name}` : scope
 }
 
+const extensionOf = (file: string): string => /\.d\.[cm]?ts$/.exec(file)?.[0] ?? path.extname(file)
+
 export class SessionFiles {
   readonly host: ts.CompilerHost
+  readonly snapshots: Snapshots
   readonly #cells = new Map<string, ts.SourceFile>()
+  /** The snapshots each call's module imports, by specifier. */
+  readonly #imports = new Map<string, Map<string, Snapshot>>()
   readonly #read = new Map<string, ts.SourceFile | undefined>()
-  /** What each workspace file and call imports of the workspace, as last resolved. */
-  readonly #imports = new Map<string, Set<string>>()
 
   constructor(readonly workspace: string, readonly packages: ReadonlyArray<OfferedPackage>) {
     const base = ts.createCompilerHost(OPTIONS, true)
+    this.snapshots = new Snapshots(workspace, (specifier, containing) => this.#workspaceFile(this.#found(specifier, containing)))
     this.host = {
       ...base,
       getCurrentDirectory: () => workspace,
       fileExists: (file) => this.#cells.has(file) || base.fileExists(file),
       readFile: (file) => this.#cells.get(file)?.text ?? base.readFile(file),
       getSourceFile: (file, version) => this.#cells.get(file) ?? this.#sourceOf(file, version, base),
-      resolveModuleNameLiterals: (literals, containing, redirected, options) =>
-        literals.map((literal) => this.#resolved(literal.text, containing, redirected, options))
+      resolveModuleNameLiterals: (literals, containing) => literals.map((literal) => this.#resolved(literal.text, containing))
     }
   }
 
@@ -64,65 +70,63 @@ export class SessionFiles {
   put(number: number, text: string): string {
     const file = this.cell(number)
     this.#cells.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true))
+    this.#imports.set(file, new Map())
     return file
   }
 
   drop(number: number): void {
     this.#cells.delete(this.cell(number))
+    this.#imports.delete(this.cell(number))
   }
 
-  /** The workspace's files `file` reaches through its imports, no call's module among them. */
-  reachedFrom(file: string): ReadonlySet<string> {
-    const seen = new Set<string>()
-    const visit = (at: string): void => {
-      for (const next of this.#imports.get(at) ?? []) {
-        if (seen.has(next) || this.#cells.has(next)) continue
-        seen.add(next)
-        visit(next)
-      }
-    }
-    visit(file)
-    return seen
+  /** The workspace file that `specifier` leads the call's module `cell` to, once a program has read it. */
+  importedBy(cell: string, specifier: string): Snapshot | undefined {
+    return this.#imports.get(cell)?.get(specifier)
   }
 
-  /** The version of the workspace file `file`: a hash of its text and of every workspace file it reaches. */
-  versionOf(file: string): string {
-    const hash = createHash("sha256")
-    for (const one of [...new Set([file, ...this.reachedFrom(file)])].sort()) hash.update(`${one}\0${this.#read.get(one)?.text ?? ""}\0`)
-    return hash.digest("hex").slice(0, 16)
-  }
-
-  /** The workspace file `specifier` names in `containing`, undefined where it is none. */
-  workspaceFile(specifier: string, containing: string): string | undefined {
-    const file = this.#resolved(specifier, containing, undefined, OPTIONS).resolvedModule?.resolvedFileName
-    return file !== undefined && inWorkspace(this.workspace, file) ? file : undefined
+  /** The workspace file `specifier` names in the workspace file `containing`, as it stands now. */
+  standing(specifier: string, containing: string): Snapshot | undefined {
+    const file = this.#workspaceFile(this.#found(specifier, containing))
+    return file === undefined ? undefined : this.snapshots.take(file)
   }
 
   #sourceOf(file: string, version: ts.ScriptTarget | ts.CreateSourceFileOptions, base: ts.CompilerHost): ts.SourceFile | undefined {
-    const known = this.#read.get(file)
-    if (!inWorkspace(this.workspace, file)) {
-      if (!this.#read.has(file)) this.#read.set(file, base.getSourceFile(file, version))
-      return this.#read.get(file)
+    if (!this.#read.has(file)) {
+      const snapshot = this.snapshots.named(file)
+      this.#read.set(file, snapshot === undefined ? base.getSourceFile(Snapshots.shown(file), version) : ts.createSourceFile(file, snapshot.text, version, true))
     }
-    const text = base.readFile(file)
-    this.#imports.delete(file)
-    if (known?.text !== text) this.#read.set(file, text === undefined ? undefined : ts.createSourceFile(file, text, version, true))
     return this.#read.get(file)
   }
 
-  #resolved(
-    specifier: string,
-    containing: string,
-    redirected: ts.ResolvedProjectReference | undefined,
-    options: ts.CompilerOptions
-  ): ts.ResolvedModuleWithFailedLookupLocations {
-    const local = inWorkspace(this.workspace, containing)
-    const offered = local ? this.packages.find((one) => one.name === packageOf(specifier)) : undefined
-    const answer = ts.resolveModuleName(specifier, offered?.from ?? containing, options, this.host, undefined, redirected)
-    const file = answer.resolvedModule?.resolvedFileName
-    if (local && file !== undefined && inWorkspace(this.workspace, file)) {
-      this.#imports.set(containing, (this.#imports.get(containing) ?? new Set()).add(file))
+  #found(specifier: string, containing: string): ts.ResolvedModuleWithFailedLookupLocations {
+    const offered = inWorkspace(this.workspace, containing) ? this.packages.find((one) => one.name === packageOf(specifier)) : undefined
+    return ts.resolveModuleName(specifier, offered?.from ?? containing, OPTIONS, this.host)
+  }
+
+  #workspaceFile({ resolvedModule }: ts.ResolvedModuleWithFailedLookupLocations): string | undefined {
+    const file = resolvedModule?.resolvedFileName
+    return file !== undefined && !this.#cells.has(file) && inWorkspace(this.workspace, file) ? file : undefined
+  }
+
+  #resolved(specifier: string, containing: string): ts.ResolvedModuleWithFailedLookupLocations {
+    const importer = this.snapshots.named(containing)
+    const imports = importer?.imports ?? this.#imports.get(containing)
+    const known = imports?.get(specifier)
+    if (known !== undefined) return this.#leadingTo(known)
+    const found = this.#found(specifier, importer?.file ?? containing)
+    const file = imports === undefined ? undefined : this.#workspaceFile(found)
+    if (file === undefined) return found
+    const snapshot = this.snapshots.take(file)
+    this.#imports.get(containing)?.set(specifier, snapshot)
+    return this.#leadingTo(snapshot)
+  }
+
+  #leadingTo(snapshot: Snapshot): ts.ResolvedModuleWithFailedLookupLocations {
+    const resolvedModule: ts.ResolvedModuleFull = {
+      resolvedFileName: this.snapshots.nameOf(snapshot),
+      extension: extensionOf(snapshot.file),
+      isExternalLibraryImport: false
     }
-    return answer
+    return { resolvedModule }
   }
 }

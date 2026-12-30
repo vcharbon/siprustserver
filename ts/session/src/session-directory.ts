@@ -3,6 +3,7 @@
  * and its record: which process serves it, when it was last called, and why it
  * closed. The process alone writes the record; everyone reads it.
  */
+import { Detached } from "@sip/toolchain/detached"
 import { Liveness } from "@sip/toolchain/liveness"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
@@ -56,7 +57,7 @@ export const write = Effect.fn("SessionDirectory.write")(function*(directory: st
   const file = recordOf(directory)
   yield* fs.writeFileString(`${file}.tmp`, `${yield* Schema.encodeEffect(RecordFile)(record)}\n`)
   yield* fs.rename(`${file}.tmp`, file)
-}, Effect.orDie)
+})
 
 /** Whether the process of `record` still runs. */
 export const alive = (record: SessionRecord) => Liveness.recordedAlive({ pid: record.pid, ticks: record.ticks })
@@ -72,21 +73,38 @@ export const freeId = Effect.fn("SessionDirectory.freeId")(function*(root: strin
 
 const KEPT_MS = 7 * 24 * 3_600_000
 
+/** The names under the directory that holds the sessions of `root`. */
+const idsOf = Effect.fn("SessionDirectory.idsOf")(function*(root: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* fs.readDirectory(parentOf(root)).pipe(Effect.orElseSucceed(() => []))
+})
+
 /** The records of the sessions of `root`, the ended ones included. */
 export const list = Effect.fn("SessionDirectory.list")(function*(root: string) {
-  const fs = yield* FileSystem.FileSystem
-  const ids = yield* fs.readDirectory(parentOf(root)).pipe(Effect.orElseSucceed(() => []))
-  const records = yield* Effect.forEach(ids, (id) => recorded(directoryOf(root, id)))
+  const records = yield* Effect.forEach(yield* idsOf(root), (id) => recorded(directoryOf(root, id)))
   return records.filter((record) => record !== undefined)
 })
 
-/** Removes the directories of the sessions of `root` that ended more than 7 days ago. */
+/** When the detached start under `directory` was made, where nothing of it still runs; undefined for any other directory. */
+const abandoned = Effect.fn("SessionDirectory.abandoned")(function*(directory: string) {
+  const fs = yield* FileSystem.FileSystem
+  if (yield* Detached.running(directory)) return undefined
+  return yield* fs.readFileString(path.join(directory, "started")).pipe(Effect.map((at) => Date.parse(at.trim())), Effect.orElseSucceed(() => undefined))
+})
+
+/** Removes the directories of the sessions of `root` that ended, or failed to open, more than 7 days ago. */
 export const removeOld = Effect.fn("SessionDirectory.removeOld")(function*(root: string) {
   const fs = yield* FileSystem.FileSystem
   const before = (yield* Clock.currentTimeMillis) - KEPT_MS
-  for (const record of yield* list(root)) {
-    const ended = Date.parse(record.closed?.at ?? record.lastCall?.at ?? record.opened)
-    if (ended < before && !(yield* alive(record))) yield* fs.remove(directoryOf(root, record.id), { recursive: true, force: true })
+  for (const id of yield* idsOf(root)) {
+    const directory = directoryOf(root, id)
+    const record = yield* recorded(directory)
+    const ended = record === undefined
+      ? yield* abandoned(directory)
+      : (yield* alive(record))
+      ? undefined
+      : Date.parse(record.closed?.at ?? record.lastCall?.at ?? record.opened)
+    if (ended !== undefined && ended < before) yield* fs.remove(directory, { recursive: true, force: true })
   }
 }, Effect.orDie)
 

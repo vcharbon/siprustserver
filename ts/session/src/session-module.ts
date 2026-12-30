@@ -42,6 +42,8 @@ export interface SessionHost {
   readonly workspace: string
   /** Adds a line to the output of the call that runs. */
   readonly print: (line: string) => void
+  /** A value as text, as an answer shows it. */
+  readonly shown: (value: unknown) => string
   /** States how far the call that runs has come, in place of what it stated before. */
   readonly progress: (line: string) => Effect.Effect<void>
   /** States the lanes the session holds, in place of those it stated before. */
@@ -53,6 +55,11 @@ export interface SessionHost {
   readonly examples: (topic: string | undefined) => string
 }
 
+/**
+ * What a session is offered. A process that a function starts ends with the
+ * session, unless it leads a process group of its own: a function that starts
+ * something meant to outlive the session, a job, starts it detached.
+ */
 export interface SessionModule {
   readonly name: string
   /** What the module is for, in one line. */

@@ -4,15 +4,22 @@ import { format } from "node:util"
 
 const METHODS = ["log", "info", "warn", "error", "debug"] as const
 
-/** Gives each line printed on the console to `print` for the length of the scope; a line `print` refuses goes where it went. */
-export const captured = (print: (line: string) => boolean) =>
+const isObject = (value: unknown): boolean => typeof value === "object" && value !== null
+
+/**
+ * Gives each line printed on the console to `print` for the length of the
+ * scope, one that shows an object as `inspected` gives it; a line `print`
+ * refuses goes where it went.
+ */
+export const captured = (print: (line: string) => boolean, inspected: (text: string) => string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const before = Object.fromEntries(METHODS.map((method) => [method, console[method]]))
       for (const method of METHODS) {
         const written = console[method]
         console[method] = (...values: ReadonlyArray<unknown>) => {
-          if (!print(format(...values))) written(...values)
+          const text = format(...values)
+          if (!print(values.some(isObject) ? inspected(text) : text)) written(...values)
         }
       }
       return before

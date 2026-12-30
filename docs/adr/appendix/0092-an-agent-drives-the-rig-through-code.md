@@ -46,7 +46,8 @@ its variables once it ends, else that it still runs. Code that names a variable 
 
 A `let` that a later call assigns has the new value for every function that reads it. A function keeps
 the variables it was written with when a later call declares their names again. What a call acquires in
-its scope ends with the call.
+its scope ends with the call. A name imported from a workspace file keeps the type and the value the file gave
+it then, whatever becomes of the file. A new import reads the file again.
 
 A script blocked in a synchronous loop answers nothing: `stop` then kills the session's process
 after 10 s without an answer, and says that the session's variables are lost.
@@ -56,8 +57,12 @@ after 10 s without an answer, and says that the session's variables are lost.
 `<sessions root>/mcp/<id>/`: `socket`, `session.json` (pid and its start ticks, workspace, opened,
 last call, lanes held, and when and why it closed), `runs/<id>/` (the bundles of each `run`), `log`, and
 the record of a detached start (`cmd`, `started`, `pid`, `exit`). A process that died leaves no closing.
+Once the session is open, a write of `session.json` that fails is a line of the log, and the call runs.
 A new session removes the directories of sessions that ended more than 7 days ago. The path of
 `socket` holds 107 bytes at most.
+
+When a session closes or is killed, the processes that its code started in its process group get a SIGTERM,
+and a SIGKILL 2 s later. A job leads a group of its own and goes on.
 
 ## 7. The functions
 

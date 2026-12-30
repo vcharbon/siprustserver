@@ -1,27 +1,27 @@
 /**
  * The modules a session's code imports, loaded in its process. A file of the
- * workspace is the one the checker read for the same import, an ES module
- * whatever its directory says, imported at its version: an unchanged file is
- * the module already loaded, a changed one is read again. A package the
- * session offers, imported by its code or by a file of the workspace, resolves
- * from the module that offers it.
+ * workspace is the snapshot the checker read for the same import, an ES module
+ * whatever its directory says, or JSON: one snapshot is one module, so an
+ * unchanged file is the module already loaded. A package the session offers,
+ * imported by its code or by a file of the workspace, resolves from the module
+ * that offers it.
  */
-import * as fs from "node:fs"
 import { registerHooks } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import * as vm from "node:vm"
 import ts from "typescript"
 import { inWorkspace, packageOf } from "./session-files.ts"
 import type { OfferedPackage } from "./session-module.ts"
+import type { Snapshot } from "./snapshots.ts"
 
 /** One session's workspace, as the resolve hook reads it. */
 export interface Workspace {
   readonly root: string
   readonly packages: ReadonlyArray<OfferedPackage>
-  /** The version of a file of the workspace: another one once the file, or a file it imports, has changed. */
-  readonly versionOf: (file: string) => string
-  /** The file of the workspace that `specifier` names in the file `containing`. */
-  readonly fileAt: (specifier: string, containing: string) => string | undefined
+  /** The snapshot of `file` at `version`, where the checker took one. */
+  readonly snapshotAt: (file: string, version: string) => Snapshot | undefined
+  /** The file of the workspace that `specifier` names in the file `containing`, as it stands now. */
+  readonly standing: (specifier: string, containing: string) => Snapshot | undefined
 }
 
 /** The scheme a session's own code imports an offered package by, then the workspace's root and the specifier. */
@@ -44,7 +44,22 @@ const offeredBy = (workspace: Workspace | undefined, specifier: string): string 
   return from === undefined ? undefined : pathToFileURL(from).href
 }
 
-const urlOf = (workspace: Workspace, file: string): string => `${pathToFileURL(file).href}?version=${workspace.versionOf(file)}`
+const urlOf = ({ file, version }: Snapshot): string => `${pathToFileURL(file).href}?version=${version}`
+
+/** The snapshot a module's URL names. */
+const snapshotOf = (url: string | undefined): Snapshot | undefined => {
+  const file = fileOf(url)
+  const version = /\?version=(\w+)$/.exec(url ?? "")?.[1]
+  return file === undefined || version === undefined ? undefined : holding(file)?.snapshotAt(file, version)
+}
+
+const isJson = ({ file }: Snapshot): boolean => file.endsWith(".json")
+
+/** Where the resolve hook leads an import of `snapshot`: JSON is given the attribute it needs where the import states none. */
+const leadingTo = (snapshot: Snapshot) =>
+  isJson(snapshot)
+    ? { url: urlOf(snapshot), format: "json", importAttributes: { type: "json" }, shortCircuit: true }
+    : { url: urlOf(snapshot), format: "module", shortCircuit: true }
 
 /** The specifier a session's own code imports, with the workspace it stands in; undefined for an import of a module. */
 const askedByCode = (asked: string): { readonly workspace: Workspace | undefined; readonly specifier: string } | undefined => {
@@ -60,18 +75,21 @@ const register = (): void => {
   registered = true
   registerHooks({
     resolve: (asked, context, next) => {
+      const itself = snapshotOf(asked)
+      if (itself !== undefined) return leadingTo(itself)
       const parent = fileOf(context.parentURL)
       const { specifier, workspace } = askedByCode(asked) ?? { specifier: asked, workspace: parent === undefined ? undefined : holding(parent) }
       if (workspace === undefined) return next(specifier, context)
       const from = offeredBy(workspace, specifier)
       if (from !== undefined) return next(specifier, { ...context, parentURL: from })
-      const file = parent === undefined ? undefined : workspace.fileAt(specifier, parent)
-      return file === undefined ? next(specifier, context) : { url: urlOf(workspace, file), format: "module", shortCircuit: true }
+      const imported = parent === undefined ? undefined : snapshotOf(context.parentURL)?.imports.get(specifier) ?? workspace.standing(specifier, parent)
+      return imported === undefined ? next(specifier, context) : leadingTo(imported)
     },
     load: (url, context, next) => {
-      const file = fileOf(url)
-      if (file === undefined || !/\.ts$/.test(file) || holding(file) === undefined) return next(url, context)
-      const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: COMPILED, fileName: file })
+      const snapshot = snapshotOf(url)
+      if (snapshot !== undefined && isJson(snapshot)) return { format: "json", source: snapshot.text, shortCircuit: true }
+      if (snapshot === undefined || !snapshot.file.endsWith(".ts")) return next(url, context)
+      const { outputText } = ts.transpileModule(snapshot.text, { compilerOptions: COMPILED, fileName: snapshot.file })
       return { format: "module", source: outputText, shortCircuit: true }
     }
   })
@@ -84,9 +102,9 @@ export const serve = (workspace: Workspace): () => void => {
   return () => workspaces.delete(workspace.root)
 }
 
-/** The module `specifier` names in the code of the session at `workspace`, where the checker found it at `file`. */
-export const loaded = (workspace: Workspace, specifier: string, file: string | undefined): Promise<Readonly<Record<string, unknown>>> => {
-  if (file !== undefined) return load(urlOf(workspace, file))
+/** The module `specifier` names in the code of the session at `workspace`: `snapshot`, where the checker read it as a workspace file. */
+export const loaded = (workspace: Workspace, specifier: string, snapshot: Snapshot | undefined): Promise<Readonly<Record<string, unknown>>> => {
+  if (snapshot !== undefined) return load(urlOf(snapshot))
   return load(packageOf(specifier) === undefined || offeredBy(workspace, specifier) === undefined
     ? specifier
     : `${OFFERED}${JSON.stringify([workspace.root, specifier])}`)

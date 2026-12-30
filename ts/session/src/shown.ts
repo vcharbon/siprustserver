@@ -1,16 +1,18 @@
 /** Values as an agent reads them, and the limit of an answer's text. */
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import { inspect } from "node:util"
 import type { RejectedError } from "./answer.ts"
+import { type Frames, withAgentFrames } from "./frames.ts"
 
 /** The characters an answer holds at most (ADR-0092 item 18). */
 export const LIMIT = 20_000
 
-/** `value` as text: a string as it is, an object in its own short form where it states one (`util.inspect.custom`). */
-export const shown = (value: unknown): string => {
+/** `value` as text: a string as it is, an object in its own short form where it states one (`util.inspect.custom`), an error with the agent's `frames`. */
+export const shown = (value: unknown, frames: Frames): string => {
   if (typeof value === "string") return value
-  if (Effect.isEffect(value) && !(value instanceof Error)) return "(an Effect that has not run: write `yield*` before it)"
-  return inspect(value, { depth: 4, breakLength: 120, compact: 3, maxArrayLength: 100, maxStringLength: 2_000 })
+  if (Effect.isEffect(value) && !Exit.isExit(value) && !(value instanceof Error)) return "(an Effect that has not run: write `yield*` before it)"
+  return withAgentFrames(inspect(value, { depth: 4, breakLength: 120, compact: 3, maxArrayLength: 100, maxStringLength: 2_000 }), frames)
 }
 
 const note = (cut: number, rest: string): string => `\n... ${cut.toLocaleString("en-US")} characters cut. ${rest}`

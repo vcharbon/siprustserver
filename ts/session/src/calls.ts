@@ -6,7 +6,8 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type { Carried } from "./checker.ts"
 import type { Compiled, Variables } from "./compiled.ts"
-import { failureOf, type Frames } from "./failure.ts"
+import { failureOf } from "./failure.ts"
+import type { Frames } from "./frames.ts"
 import type { CallInfo, Waited } from "./general-surface.ts"
 import { NoSuchCall } from "./no-such-call.ts"
 
@@ -21,6 +22,8 @@ export interface Call {
   readonly types: ReadonlyArray<string>
   printed: string
   progress?: string
+  /** Whether a stop asked for its end. */
+  stopped: boolean
   variables: Variables
   compiled?: Compiled
   fiber?: Fiber.Fiber<unknown, unknown>
@@ -155,10 +158,10 @@ export class Calls {
     return new NoSuchCall({ id, next: this.#all.length === 0 ? "It has none yet." : `It has r1 to r${this.#all.length}: \`calls()\` lists them.` })
   }
 
-  #stateOf({ ended }: Call): CallInfo["state"] {
+  #stateOf({ ended, stopped }: Call): CallInfo["state"] {
     if (ended === undefined) return "running"
     if (Exit.isSuccess(ended.exit)) return "done"
-    return Cause.hasInterruptsOnly(ended.exit.cause) ? "stopped" : "failed"
+    return stopped && Cause.hasInterruptsOnly(ended.exit.cause) ? "stopped" : "failed"
   }
 
   #waited(call: Call): Waited {
@@ -167,6 +170,6 @@ export class Calls {
     const names = Object.fromEntries(ended.names.map((name) => [name, call.variables[name]]))
     return Exit.isSuccess(ended.exit)
       ? { _tag: "Done", id, value: ended.exit.value, names }
-      : { _tag: "Failed", id, error: failureOf(ended.exit.cause, id, this.frames), names }
+      : { _tag: "Failed", id, error: failureOf(ended.exit.cause, call, this.frames), names }
   }
 }

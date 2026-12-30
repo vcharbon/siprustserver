@@ -1,7 +1,7 @@
 /**
  * One snippet of an agent read as the body of an Effect generator: what it
  * declares and names, and the two texts made of it. The CHECK text is a module
- * whose top level is the snippet's own, each `yield*` awaited through
+ * whose top level is the snippet's own, each `yield*` a call of
  * {@link YIELD}, so its variables, functions, classes, types and imports are
  * exported as they stand. The RUN text is the generator itself, its imports
  * moved before it.
@@ -34,11 +34,13 @@ export interface Snippet {
   readonly declared: ReadonlyMap<string, boolean>
   /** Every identifier the snippet writes. */
   readonly mentioned: ReadonlySet<string>
+  /** Where the snippet first calls `require`. */
+  readonly requires: number | undefined
   /** Each top-level import, in the order written. */
   readonly imports: ReadonlyArray<Import>
 }
 
-/** The checked module's name for what a `yield*` awaits. */
+/** The checked module's name for the function that gives what a `yield*` of an Effect gives. */
 export const YIELD = "__yield"
 /** The checked module's name for what a `return` before the end throws. */
 export const RETURN = "__return"
@@ -101,9 +103,16 @@ const declaredBy = (statement: ts.Statement): ReadonlyArray<readonly [string, bo
 
 const ownScope = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node)
 
+/** A `yield*` in a function that is no generator, which reads as a variable `yield` multiplied. */
+const isStrayYield = (node: ts.Node): boolean =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken && ts.isIdentifier(node.left) && node.left.text === "yield"
+
 const refusalOf = (node: ts.Node, nested: boolean): string | undefined => {
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     return "import(...) is not offered here: write `import { name } from \"./file.ts\"` at the top level"
+  }
+  if (isStrayYield(node)) {
+    return "`yield*` runs nothing inside a function that is no generator. For a list, write `yield* Effect.forEach(list, (item) => ...)`. For a function, wrap its body: `Effect.gen(function*() { ... })`"
   }
   if (nested) return undefined
   if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined)) {
@@ -124,12 +133,14 @@ interface Walked {
   readonly mentioned: Set<string>
   readonly yields: Array<ts.YieldExpression>
   readonly returns: Array<ts.ReturnStatement>
+  readonly requires: Array<number>
 }
 
 const walk = (node: ts.Node, nested: boolean, into: Walked): void => {
   const refused = refusalOf(node, nested)
   if (refused !== undefined) into.refusals.push({ at: offsetOf(node.getStart()), message: refused })
   if (ts.isIdentifier(node)) into.mentioned.add(node.text)
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") into.requires.push(offsetOf(node.getStart()))
   if (!nested && ts.isYieldExpression(node)) into.yields.push(node)
   if (!nested && ts.isReturnStatement(node)) into.returns.push(node)
   const inner = nested || ownScope(node)
@@ -171,7 +182,7 @@ export const read = (code: string): Read | { readonly refusals: ReadonlyArray<Re
     return { refusals: syntax.map((d) => ({ at: Math.min(offsetOf(d.start), code.length), message: ts.flattenDiagnosticMessageText(d.messageText, " ") })) }
   }
   if (!closed) return { refusals: [{ at: 0, message: "a `}` closes more than the code opened" }] }
-  const walked: Walked = { refusals: [], mentioned: new Set(), yields: [], returns: [] }
+  const walked: Walked = { refusals: [], mentioned: new Set(), yields: [], returns: [], requires: [] }
   for (const statement of statements) {
     const refused = refusedStatement(statement)
     if (refused !== undefined) walked.refusals.push({ at: offsetOf(statement.getStart()), message: refused })
@@ -185,6 +196,7 @@ export const read = (code: string): Read | { readonly refusals: ReadonlyArray<Re
     code,
     declared: new Map(statements.flatMap(declaredBy)),
     mentioned: walked.mentioned,
+    requires: walked.requires[0],
     imports: imports.map((one) => ({
       specifier: (one.moduleSpecifier as ts.StringLiteral).text,
       at: offsetOf(one.getStart()),
@@ -196,7 +208,7 @@ export const read = (code: string): Read | { readonly refusals: ReadonlyArray<Re
       ...(value === undefined ? [] : enclosed(value.start, value.from - value.start, `const ${VALUE} = (`, value.end)),
       ...walked.yields.flatMap((one) => {
         const [from, to] = [offsetOf(one.getStart()), offsetOf(one.expression!.getStart())]
-        return enclosed(from, to - from, `await ${YIELD}(`, offsetOf(one.getEnd()))
+        return enclosed(from, to - from, `${YIELD}(`, offsetOf(one.getEnd()))
       }),
       ...walked.returns.filter((one) => one !== value?.statement).flatMap((one) => {
         const from = offsetOf(one.getStart())

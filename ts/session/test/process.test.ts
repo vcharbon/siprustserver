@@ -178,7 +178,7 @@ while (true) {}`
     })
   ))
 
-it("closes once idle, and a new session removes the ones ended for more than 7 days", () =>
+it("closes once idle, and a new session removes the ones that ended, or did not open, more than 7 days ago", () =>
   underRoot((root) =>
     Effect.gen(function*() {
       const { id } = yield* open(root, { idle: "10 millis" })
@@ -194,9 +194,13 @@ it("closes once idle, and a new session removes the ones ended for more than 7 d
       expect(record.closed!.why).toContain("no call for")
       yield* open(root)
       expect(fs.existsSync(directory)).toBe(true)
-      yield* SessionDirectory.write(directory, { ...record, closed: { ...record.closed!, at: new Date(Date.now() - 8 * 24 * 3_600_000).toISOString() } })
+      const longAgo = new Date(Date.now() - 8 * 24 * 3_600_000).toISOString()
+      yield* SessionDirectory.write(directory, { ...record, closed: { ...record.closed!, at: longAgo } })
+      const unopened = SessionDirectory.directoryOf(root, "s-0000")
+      fs.mkdirSync(unopened)
+      fs.writeFileSync(path.join(unopened, "started"), `${longAgo}\n`)
       yield* open(root)
-      expect(fs.existsSync(directory)).toBe(false)
+      expect([directory, unopened].map((one) => fs.existsSync(one))).toEqual([false, false])
     })
   ))
 

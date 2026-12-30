@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect"
 import { fileURLToPath } from "node:url"
 import type { General } from "./general-surface.ts"
 import type { Example, SessionModule } from "./session-module.ts"
-import { shown } from "./shown.ts"
 
 const SELF = fileURLToPath(import.meta.url)
 
@@ -61,7 +60,7 @@ export const general: SessionModule = {
         calls: host.calls,
         output: host.output,
         wait: (id, options) => host.wait(id, options?.seconds ?? WAIT_S),
-        print: (...values) => host.print(values.map(shown).join(" "))
+        print: (...values) => host.print(values.map(host.shown).join(" "))
       }
       return { ...functions }
     })

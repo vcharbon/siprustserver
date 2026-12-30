@@ -19,6 +19,7 @@ import type { Stopped } from "./answer.ts"
 import { DEFAULT_WAIT_S, MAX_WAIT_S, PATH, SessionRpc, StartLine } from "./protocol.ts"
 import { SessionDirectory, type SessionRecord } from "./session-directory.ts"
 import { SessionBlocked, SessionEnded, SessionNotOpened, SessionUnknown, SessionUnreached } from "./session-errors.ts"
+import { SessionGroup } from "./session-group.ts"
 
 export interface OpenOptions {
   /** The directory the code's relative imports resolve from. */
@@ -182,10 +183,11 @@ export const evaluate = Effect.fn("SessionClient.evaluate")(function*(
   return Option.isSome(answer) ? answer.value : yield* blockedOf(id)
 })
 
-/** The process of the session of `record` killed, and it alone: what it had started sees its end closed. */
-const killed = Effect.fn("SessionClient.killed")(function*(record: SessionRecord, target: string, why: string) {
+/** The process of the session of `record` killed, then what its code had started and left in its group. */
+const killed = Effect.fn("SessionClient.killed")(function*(root: string, record: SessionRecord, target: string, why: string) {
   yield* Effect.sync(() => process.kill(record.pid, "SIGKILL")).pipe(Effect.catchDefect(() => Effect.void))
   yield* ends(record, "10 seconds")
+  yield* SessionGroup.endStarted(SessionDirectory.directoryOf(root, record.id))
   const stopped: Stopped = {
     session: record.id,
     target,
@@ -204,16 +206,16 @@ const killed = Effect.fn("SessionClient.killed")(function*(record: SessionRecord
 export const stop = Effect.fn("SessionClient.stop")(function*(root: string, id: string, target: string, bounds: Bounds = BOUNDS) {
   const record = yield* live(root, id)
   const answers = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(Effect.catchTag("RpcClientError", lost(root, id)))
-  if (Option.isNone(answers)) return yield* killed(record, target, `did not answer within ${shownTime(bounds.answers)}`)
+  if (Option.isNone(answers)) return yield* killed(root, record, target, `did not answer within ${shownTime(bounds.answers)}`)
   const closed: Stopped = { session: id, target, said: `${id} is closed`, names: [], sessionEnded: true }
   const stopped = yield* asked(root, id, bounds.stops, (client) => client.Stop({ target })).pipe(
     Effect.catchTag("RpcClientError", lost(root, id)),
     Effect.catchTag("SessionEnded", (ended) => (target === id ? Effect.succeed(Option.some(closed)) : Effect.fail(ended)))
   )
-  if (Option.isNone(stopped)) return yield* killed(record, target, `did not stop ${target} within ${shownTime(bounds.stops)}`)
+  if (Option.isNone(stopped)) return yield* killed(root, record, target, `did not stop ${target} within ${shownTime(bounds.stops)}`)
   if (!stopped.value.sessionEnded) return stopped.value
   if (yield* ends(record, bounds.stops)) return closed
-  return yield* killed(record, target, `did not close within ${shownTime(bounds.stops)}`)
+  return yield* killed(root, record, target, `did not close within ${shownTime(bounds.stops)}`)
 })
 
 export * as SessionClient from "./session-client.ts"
