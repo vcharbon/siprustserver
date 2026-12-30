@@ -1,0 +1,5 @@
+#!/bin/sh
+# The pack's image setup, run in the pack's directory: its packages are those
+# the base image installed for the same directory of this repository.
+set -eu
+ln -s /opt/siprig/ts/foreign-system-example/node_modules node_modules

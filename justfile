@@ -373,6 +373,13 @@ reference-campaign:
     cargo build -p pivot-replay -p pivot-schema -p b2bua-runner -p sip-pcap
     REPLAY_BIN={{ justfile_directory() }}/target/debug/pivot-replay B2BUA_RUNNER_BIN={{ justfile_directory() }}/target/debug/b2bua-runner PIVOT_SCHEMA_BIN={{ justfile_directory() }}/target/debug/pivot-schema SIPFLOW_BIN={{ justfile_directory() }}/target/debug/sipflow pnpm -C ts/reference-pack exec vitest run
 
+# The reference pack's image, reference-rig:<sha> (tooling/siprig/README.md): the
+# base image, the B2BUA runner its reference lane stands, then the pack.
+reference-image:
+    tooling/siprig/kit base
+    docker build -f tooling/siprig/Dockerfile --target reference-binaries --resource memory=${SIPRIG_IMAGE_BUILD_MEMORY:-12g} --output type=local,dest=ts/reference-pack/image/build .
+    tooling/siprig/kit pack ts/reference-pack
+
 # The recorded captures recorded again (ts/reference-pack/README.md, "The
 # reference capture" and "The recorded samples"): each recorded case played on
 # the reference lane, the B2BUA runner's capture of it replacing its own file

@@ -24,3 +24,6 @@ lanes   = ["freeswitch"]
 
 [modules]
 lanes = "./lanes"
+
+[image]
+setup = "./image/setup"

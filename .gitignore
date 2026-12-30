@@ -32,3 +32,4 @@ _TODOS.md
 # The host's env file the DB-bound test suites read (ts/store/test/server-url.ts)
 ts/.env.local
 ts/viewer-app/dist/
+ts/reference-pack/image/build/

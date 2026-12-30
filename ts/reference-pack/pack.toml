@@ -13,3 +13,9 @@ sources = ["./cases.ts"]
 [modules]
 lanes = "./lanes"
 session = "./session.ts"
+
+# The image (`just reference-image`): `binaries`, ignored by git, holds the
+# B2BUA runner the reference lane stands.
+[image]
+binaries = "./image/build"
+setup = "./image/setup"
