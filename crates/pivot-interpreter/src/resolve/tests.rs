@@ -244,3 +244,15 @@ fn arithmetic_is_a_reference_plus_a_delta() {
         serde_json::from_str(r#"{"from":"${step:s7.header.To}","delta":1}"#).unwrap();
     assert!(matches!(r.computed(&textual).unwrap_err(), ResolveError::NotNumeric { .. }));
 }
+
+/// A raw datagram is resolved over its bytes: what is no text goes out as
+/// stored, and `${$}` is a `$` that opens nothing.
+#[test]
+fn a_raw_datagram_keeps_its_bytes_and_writes_a_literal_dollar() {
+    let (state, bindings) = (state(), bindings());
+    let r = Resolver::new(&state, &bindings);
+    let stored = b"\xff ${$}{x} $${leg:B.cseq.local} ${$}${leg:B.rseq}\x00$";
+    assert_eq!(r.bytes(stored).unwrap(), b"\xff ${x} $4 $2\x00$");
+    let refused = r.bytes(b"${name}").unwrap_err().to_string();
+    assert!(refused.contains("`leg:`"), "{refused}");
+}

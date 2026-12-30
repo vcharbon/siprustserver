@@ -2,7 +2,7 @@
 //! accessors their own step reads, on the base document of [`super::lint`] (A
 //! sends the INVITE `s1`, B expects it as `s2`).
 
-use pivot_schema::lint::lint_str;
+use pivot_schema::lint::{lint_case, lint_str};
 use pivot_schema::PivotV3;
 use serde_json::{json, Value};
 
@@ -163,4 +163,52 @@ fn a_captured_document_states_neither_a_message_as_sent_nor_a_silence() {
         captured_base(d);
         d["postconditions"]["silent_ms"] = json!(1000);
     });
+}
+
+/// The findings of the base document whose raw `s1` sends `datagram`.
+fn raw_findings(name: &str, datagram: &[u8]) -> Vec<(String, String)> {
+    let dir = std::env::temp_dir().join(format!("lint-raw-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("resources")).expect("the case directory");
+    std::fs::write(dir.join("resources/invite.sip"), datagram).expect("the datagram");
+    let mut document = super::lint::base();
+    sent_raw(&mut document);
+    let report = lint_case(&document.to_string(), &dir);
+    std::fs::remove_dir_all(&dir).expect("the case directory");
+    let raw = report.diagnostics.into_iter().filter(|d| d.path.contains("resources/invite.sip"));
+    raw.map(|d| (d.rule.to_string(), format!("{} ({})", d.message, d.hint))).collect()
+}
+
+/// Each `${…}` of a raw datagram that no run resolves is refused before one,
+/// naming what it should have been.
+#[test]
+fn a_bad_accessor_of_a_raw_datagram_is_refused_with_the_names_it_may_have() {
+    for (name, text, rule, says) in [
+        ("field", "${leg:A.callid}", "accessor/malformed", "call-id, local-tag"),
+        ("bare", "${call-id}", "accessor/malformed", "${leg:<id>.<field>}"),
+        ("open", "${leg:A.call-id", "accessor/malformed", "${$}"),
+        ("leg", "${leg:Z.call-id}", "accessor/leg-unknown", "`legs`: A, B"),
+        ("later", "${step:s2.header.Via}", "accessor/forward-step", "has not run yet"),
+        ("body", "\r\n\r\n${step:s1.body-length}", "accessor/body-length-elsewhere", "s1"),
+    ] {
+        let found = raw_findings(name, format!("INVITE sip:a SIP/2.0\r\nX: {text}").as_bytes());
+        let [(found_rule, message)] = found.as_slice() else { panic!("{name}: {found:?}") };
+        assert_eq!(found_rule, rule, "{name}");
+        assert!(message.contains(says), "{name}: {message}");
+    }
+}
+
+#[test]
+fn a_raw_datagram_reads_its_own_message_and_holds_any_byte_and_a_literal_dollar() {
+    let datagram = b"INVITE \xff\x00 ${$}{name} $5 ${leg:A.call-id}\r\n\
+        Via: ${step:s1.via-branch}\r\nl: ${step:s1.body-length}\r\n\r\n${step:s1.via-branch}";
+    assert_eq!(raw_findings("clean", datagram), []);
+}
+
+#[test]
+fn a_raw_datagram_that_is_not_beside_its_document_is_refused() {
+    let mut document = super::lint::base();
+    sent_raw(&mut document);
+    let nowhere = std::env::temp_dir().join("lint-raw-no-such-directory");
+    let report = lint_case(&document.to_string(), &nowhere);
+    assert!(report.rules().contains("deviation/raw-message-unread"), "{}", report.render());
 }

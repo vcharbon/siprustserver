@@ -10,6 +10,7 @@
 //! Arithmetic is structural: `{ from, delta }` and nothing else is computable.
 
 use pivot_schema::accessor::{Accessor, Computed, EarlyField, LegField, StepField};
+use pivot_schema::as_sent::{self, Piece};
 use pivot_schema::bundle::{BindingError, IdentityBindings};
 
 use crate::state::RunState;
@@ -19,6 +20,8 @@ use crate::state::RunState;
 pub enum ResolveError {
     /// The text carries a `${…}` that is not an accessor.
     Malformed { text: String, detail: String },
+    /// A raw resource carries a `${…}` that is not an accessor.
+    NoAccessor { detail: String },
     /// The run has not touched this leg.
     LegUnknown { accessor: String, leg: String },
     /// The leg exists, but has not learned this field yet.
@@ -47,6 +50,7 @@ impl std::fmt::Display for ResolveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ResolveError::Malformed { text, detail } => write!(f, "{text:?}: {detail}"),
+            ResolveError::NoAccessor { detail } => f.write_str(detail),
             ResolveError::LegUnknown { accessor, leg } => {
                 write!(f, "{accessor}: the run has not touched leg {leg:?}")
             }
@@ -113,19 +117,19 @@ impl<'a> Resolver<'a> {
         Resolver { sending: Some(sending), ..self }
     }
 
-    /// Substitute every `${…}` in `raw`, any bytes, and keep every other byte.
+    /// The bytes the raw resource `raw` puts on the wire: every `${…}`
+    /// substituted, every other byte kept.
     pub fn bytes(&self, raw: &[u8]) -> Result<Vec<u8>, ResolveError> {
         let mut out = Vec::with_capacity(raw.len());
-        let mut rest = raw;
-        while let Some(start) = rest.windows(2).position(|pair| pair == b"${") {
-            out.extend_from_slice(&rest[..start]);
-            let close = rest[start..].iter().position(|&b| b == b'}');
-            let end = close.map_or(rest.len(), |at| start + at + 1);
-            let accessor = String::from_utf8_lossy(&rest[start..end]);
-            out.extend_from_slice(self.text(&accessor)?.as_bytes());
-            rest = &rest[end..];
+        for piece in as_sent::pieces(raw) {
+            match piece {
+                Piece::Bytes(bytes) => out.extend_from_slice(bytes),
+                Piece::Accessor(Ok(accessor)) => {
+                    out.extend_from_slice(self.accessor(&accessor)?.as_bytes());
+                }
+                Piece::Accessor(Err(detail)) => return Err(ResolveError::NoAccessor { detail }),
+            }
         }
-        out.extend_from_slice(rest);
         Ok(out)
     }
 

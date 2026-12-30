@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pivot_schema::as_sent::head_and_body;
 use pivot_schema::bundle::Failure;
 use pivot_schema::deviation::{Deviation, StatedLine, START_LINE};
 use sip_message::{sniff, HeaderName, Method, SipMessage};
@@ -181,7 +182,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         let branch = self.stacks.get_mut(&step.leg).map(|stack| stack.fresh_branch());
         let sending =
             Sending { step: &step.id, via_branch: &branch.unwrap_or_default(), body_length: None };
-        let (head, body) = stored.split_at(sniff::head_end(&stored).unwrap_or(stored.len()));
+        let (head, body) = head_and_body(&stored);
         let resolved = |sending: Sending<'_>, bytes: &[u8]| {
             let resolver = self.resolver().while_sending(sending);
             resolver.bytes(bytes).map_err(|e| unresolved(step, deviation, &e))

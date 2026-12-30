@@ -10,7 +10,7 @@ use pivot_schema::lint::lint_str;
 use serde_json::{json, Value};
 
 /// A document that lints clean: one authored call, one send, one expect.
-fn base() -> Value {
+pub(crate) fn base() -> Value {
     json!({
         "pivot_version": 3,
         "case": {

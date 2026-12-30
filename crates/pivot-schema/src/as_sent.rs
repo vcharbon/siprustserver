@@ -3,8 +3,9 @@
 //! `raw-message`, a datagram the document holds whole. What one may ask is
 //! judged here alone, for lint and the interpreter's plan both.
 
-use sip_message::HeaderName;
+use sip_message::{sniff, HeaderName};
 
+use crate::accessor::Accessor;
 use crate::deviation::{Deviation, RAW_MESSAGE, START_LINE, STATED_LINES};
 use crate::flow::{Op, Step};
 use crate::msg::MsgSpec;
@@ -23,6 +24,51 @@ pub struct Misuse {
 /// Whether `kind` states a message as it goes on the wire.
 pub fn is_as_sent(kind: &str) -> bool {
     kind == STATED_LINES || kind == RAW_MESSAGE
+}
+
+/// What a raw resource writes for a `$` that opens no accessor: `${$}{` is a
+/// literal `${`.
+pub const LITERAL_DOLLAR: &str = "${$}";
+
+/// One piece of a raw resource, in its order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece<'a> {
+    /// Bytes that go out as stored.
+    Bytes(&'a [u8]),
+    /// A `${…}` the run resolves, or why it is none.
+    Accessor(Result<Accessor, String>),
+}
+
+/// The header block of a raw resource, its empty line included, and its body:
+/// the body is resolved first, so the block alone may read its length.
+pub fn head_and_body(stored: &[u8]) -> (&[u8], &[u8]) {
+    stored.split_at(sniff::head_end(stored).unwrap_or(stored.len()))
+}
+
+/// The pieces of `raw`, any bytes: every `${` opens an accessor but the one of
+/// [`LITERAL_DOLLAR`].
+pub fn pieces(raw: &[u8]) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.windows(2).position(|pair| pair == b"${") {
+        let (before, opened) = rest.split_at(start);
+        if !before.is_empty() {
+            out.push(Piece::Bytes(before));
+        }
+        if let Some(after) = opened.strip_prefix(LITERAL_DOLLAR.as_bytes()) {
+            out.push(Piece::Bytes(b"$"));
+            rest = after;
+            continue;
+        }
+        let close = opened.iter().position(|&byte| byte == b'}');
+        let (token, after) = opened.split_at(close.map_or(opened.len(), |at| at + 1));
+        out.push(Piece::Accessor(String::from_utf8_lossy(token).parse()));
+        rest = after;
+    }
+    if !rest.is_empty() {
+        out.push(Piece::Bytes(rest));
+    }
+    out
 }
 
 /// Every misuse of `deviation` in `document`, an entry of any kind that carries
