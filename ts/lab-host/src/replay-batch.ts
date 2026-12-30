@@ -603,6 +603,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   const end = Effect.tap(awaitEnd, () => (endLine === undefined && exit === undefined ? kill : Effect.void))
 
   const host: Host = {
+    pid: child.pid,
     run,
     died: () => exit,
     end,

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.0.0-rc.111",
+    "@sip/basic-case": "workspace:*",
     "@sip/campaign-runner": "workspace:*",
     "@sip/cli": "workspace:*",
     "@sip/contracts": "workspace:*",
@@ -22,9 +23,11 @@
     "@sip/pipeline": "workspace:*",
     "@sip/rfc-delta-rules": "workspace:*",
     "@sip/rig": "workspace:*",
+    "@sip/session": "workspace:*",
     "@sip/site": "workspace:*",
     "@sip/store": "workspace:*",
     "@sip/toolchain": "workspace:*",
+    "@sip/viewer-core": "workspace:*",
     "@sip/workspace": "workspace:*",
     "effect": "4.0.0-rc.111",
     "tsx": "4.20.6"

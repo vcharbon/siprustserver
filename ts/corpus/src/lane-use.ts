@@ -14,6 +14,7 @@ import type * as Locks from "./locks.js"
 import type { Options } from "./options.js"
 import * as Pressure from "./pressure.js"
 import * as Session from "./session.js"
+import type * as StandingLanes from "./standing-lanes.js"
 
 /** The line naming the runs beside this one. */
 export const RUNS_BESIDE = Verification.RUNS_BESIDE
@@ -30,10 +31,10 @@ const line = (name: string, message: string): Verification.Verification => ({
 export const said = (lines: ReadonlyArray<Pick<Verification.Verification, "message">>): string | undefined =>
   lines.length === 0 ? undefined : lines.map((one) => one.message).join("; ")
 
-/** The lane `options` name taken for the caller's scope, `what` naming the run; answers how to read what the box was like since. */
-export const taken = (options: Pick<Options, "lane" | "patience">, what: string, watch?: Locks.Watch) =>
+/** The lane `options` name taken for the caller's scope, `what` naming the run, the caller's own standing lane `mine` left; answers how to read what the box was like since. */
+export const taken = (options: Pick<Options, "lane" | "patience">, what: string, watch?: Locks.Watch, mine?: StandingLanes.Owner) =>
   Effect.gen(function*() {
-    yield* Session.forLane(options, what, watch)
+    yield* Session.forLane(options, what, watch, mine)
     const lane = yield* Effect.flatMap(LaneHosting.Service, (hosting) => hosting.lane(options.lane))
     if (lane.clock !== "real") return Effect.succeed<ReadonlyArray<Verification.Verification>>([])
     const beside = yield* Beside.stated(what, options.lane)

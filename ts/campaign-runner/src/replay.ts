@@ -24,7 +24,9 @@
  * {@link LaneHosting} `refusal`), or one lacking a capability a campaign
  * needs, is the phase's failure. What the box was like while a batch ran (the
  * runs beside it, a high CPU pressure) is said, and is an informative line of
- * each cell that ended red.
+ * each cell that ended red. A caller that keeps a hosted lane standing lends it
+ * ({@link Borrowed}): the batch then takes no lock, stands nothing and stops
+ * nothing. A run may be told to stop ({@link Stop}).
  *
  * The rig's batch-scope collectors the deployment wires on the lane
  * (`@sip/corpus` `Collectors`) bracket every batch, the simulated lane's too,
@@ -62,7 +64,7 @@ import { inBatch, unjudgedOf } from "./batch.js"
 import { type Cell, type CellResult, type Lane, withCollected } from "./cell.js"
 import * as PlanesLine from "./planes.js"
 import { leftChangedOf as stepsLeftChangedOf, stepsOf } from "./cell-steps.js"
-import { exec } from "./exec.js"
+import { exec, type Ran } from "./exec.js"
 import { judge, unjudgedAtEnd } from "./judge.js"
 import { catalogLane, endpointAddresses, pacingOf, refusalOf, timingToleranceOf, unbuiltOf } from "./lanes.js"
 import type { CampaignPack } from "./pack.js"
@@ -70,7 +72,7 @@ import { type Members, mergedOf, partialOf } from "./overlays.js"
 import { plannedOf } from "./planned.js"
 import * as Results from "@sip/store/campaign-results"
 import { type LaneOutcome, PhaseFailed } from "./run.js"
-import { type Alone, schedule } from "./schedule.js"
+import { type Alone, type Pacing, schedule } from "./schedule.js"
 import { aloneOn } from "./selection.js"
 import { sinkOf } from "./setup-phase.js"
 
@@ -136,6 +138,37 @@ export interface Context<C extends Cell = Cell, L extends LaneView.View = LaneVi
   readonly ended?: Effect.Effect<void>
   /** The directory of the run's partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
   readonly overlays?: string | undefined
+  /** What the hosted lane already stands, its owner's to keep; the batch stands and stops its own where absent. */
+  readonly borrowed?: Borrowed | undefined
+  /** The cells it runs at once, where fewer than the lane takes. */
+  readonly concurrency?: number | undefined
+  /** Whether a stop of the run was asked: no call is placed after it, and each cell not ended by then is reported {@link STOPPED}. */
+  readonly stop?: Stop | undefined
+}
+
+/** A stop that may be asked of a run. */
+export interface Stop {
+  readonly asked: () => boolean
+  /** Resolves once it is. */
+  readonly wait: Effect.Effect<void>
+}
+
+/** The report of a cell a stop kept from placing its call, or ended in its own process. */
+export const STOPPED: ReplayCli.RunReport = {
+  outcome: ReplayCli.outcomeOf(5),
+  exitCode: 5,
+  stdout: "",
+  stderr: "stopped: told to stop before it ended"
+}
+
+/** What a caller that keeps a hosted lane standing between batches lends each of them. */
+export interface Borrowed {
+  /** Reads what the box was like since the caller took the lane, which it holds until {@link Context.ended}. */
+  readonly box: Effect.Effect<ReadonlyArray<Verification.Verification>>
+  /** The batch process, stood on its first use: its stop does nothing and its end is an ask of the gates. */
+  readonly host: LaneBatch.StandBatch
+  /** The system, likewise. */
+  readonly sut: LaneBatch.StandSut
 }
 
 /** A cell placed for its batch: its run-spec, its bundle, its locks. */
@@ -402,6 +435,19 @@ const dirtyOf = (batch: LaneBatch.Ended<unknown>, steps?: string): { readonly di
   return { ...(end === "" ? {} : { dirty: end }), ...(changed === "" ? {} : { leftChanged: changed }) }
 }
 
+/** How fast the run places its cells on `found`. */
+const paceOf = (found: LaneView.View, { concurrency, stop }: Pick<Context, "concurrency" | "stop">): Pacing => {
+  const pacing = pacingOf(found)
+  return { ...pacing, concurrency: Math.min(pacing.concurrency, concurrency ?? pacing.concurrency), hurried: stop?.asked }
+}
+
+/** `ran`, ended and reported stopped where `stop` is asked first. */
+const untilStopped = <R>(stop: Stop | undefined, ran: Effect.Effect<Ran, never, R>): Effect.Effect<Ran, never, R> => {
+  if (stop === undefined) return ran
+  const stopped = Effect.as(stop.wait, { code: STOPPED.exitCode, stdout: STOPPED.stdout, stderr: STOPPED.stderr })
+  return Effect.suspend(() => (stop.asked() ? stopped : Effect.raceFirst(ran, stopped)))
+}
+
 const simulated = <C extends Cell, L extends LaneView.View, R>(
   pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf">,
   hosting: LaneHosting<C, L, R>,
@@ -419,11 +465,11 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
       ...(yield* rigCollectorsOf(pack, lane, found, placed, context, (ended: ReadonlyArray<Ended>) => ended)),
       drive: () =>
         Effect.map(
-          schedule(placed, pacingOf(found), (p) =>
+          schedule(placed, paceOf(found, context), (p) =>
             Effect.map(
-              timed(exec(hosting.command, [p.spec], box).pipe(
+              timed(untilStopped(context.stop, exec(hosting.command, [p.spec], box).pipe(
                 Effect.catch((e) => Effect.succeed({ code: 3, stdout: "", stderr: `environment: ${e.message}` }))
-              )),
+              ))),
               ({ value: ran, startedAt }): Ended => ({ code: ran.code, summary: `${ran.stdout}\n${ran.stderr}`, startedAt })
             )),
           (ended) => ({ value: ended, interrupted: 0 })
@@ -451,7 +497,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
 ) =>
   Effect.gen(function*() {
     const name = found.id
-    const hold = Effect.gen(function*() {
+    const own = Effect.gen(function*() {
       const boxOf = yield* LaneUse.taken({ lane: name, patience: { waitMs: Locks.DEFAULT_WAIT_MS } }, `${pack.verb} ${context.root}`, context.watch).pipe(
         Effect.mapError((e) => failed(lane, e.message))
       )
@@ -460,7 +506,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
       const box = LaneUse.said(yield* boxOf)
       return yield* failed(lane, box === undefined ? refused : `${refused}; ${box}`)
     })
-    const pacing = pacingOf(found)
+    const pacing = paceOf(found, context)
     const sutVariables = hosting.sutVariables(found)
     const events = yield* JobEvents.Service
     const sink = sinkOf(context.job === undefined ? undefined : { id: context.job, events }, "step")
@@ -483,16 +529,19 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
     ) =>
       Effect.suspend(() => {
         const changed = stepsLeftChangedOf(left)
-        if (changed !== undefined) {
+        if (changed !== undefined || context.stop?.asked() === true) {
           unrun.add(p.cell.id)
-          return Effect.map(timed(Effect.succeed(notRunOf(changed))), (value) => ({ value, held: Effect.void }))
+          const report = changed === undefined ? STOPPED : notRunOf(changed)
+          return Effect.map(timed(Effect.succeed(report)), (value) => ({ value, held: Effect.void }))
         }
         return cells.around(p.cell.id, ranOf(p, host, sut, settled), ({ value: report }) =>
           describedAlone(pack, lane, found, p, context.attempt, { code: report.exitCode, summary: `${report.stdout}\n${report.stderr}` }))
       })
+    const { borrowed } = context
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: name,
-      hold,
+      hold: borrowed === undefined ? own : Effect.succeed(borrowed.box),
+      ...(borrowed === undefined ? {} : { host: borrowed.host, sut: borrowed.sut }),
       notChecked: CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "batch"),
       stand: {
         under: batchDirOf(context.root, lane, context.attempt),

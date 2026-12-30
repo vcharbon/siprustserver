@@ -284,5 +284,5 @@ export const stand = <L extends LaneView.View, R>(
       const said = [...unclaimed.values(), ...(current === undefined ? [] : [current])]
       return said.length === 0 ? undefined : said.join("; ")
     }
-    return { metrics, died, stop: Effect.suspend(() => held.stop), restand } satisfies SutHandle
+    return { metrics, pid: () => held.pid, died, stop: Effect.suspend(() => held.stop), restand } satisfies SutHandle
   }).pipe(Effect.withSpan("ReplaySut.stand"))

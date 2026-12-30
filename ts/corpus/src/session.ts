@@ -11,7 +11,8 @@
  *   the size of the replay. Two lanes sharing an address wait for each other,
  *   two that share none run together. A lane on a simulated clock binds
  *   nothing, and one its file states not exclusive takes any number at once:
- *   neither is locked;
+ *   neither is locked. A session keeps its lane standing between two runs with
+ *   no lock on it, and gives it back to whoever takes it (`standing-lanes.ts`);
  * - the load limit ({@link forLoad}), for the box's memory: a LARGE replay
  *   alone takes it, once, around all its batches. A small one never takes it,
  *   never waits for it and never holds a large one back.
@@ -32,6 +33,7 @@ import type * as Scope from "effect/Scope"
 import { LaneHosting, type Roots } from "./deployment/index.js"
 import * as Locks from "./locks.js"
 import type { Options } from "./options.js"
+import * as StandingLanes from "./standing-lanes.js"
 
 /** The most cells a small replay runs; one of more is large, and takes the load limit. */
 export const SMALL_RUN_CELLS = 100
@@ -81,22 +83,31 @@ export const laneLocks = (id: string, lane: Pick<LaneHosting.Lane, "addresses">)
 
 type Requirements = Scope.Scope | FileSystem.FileSystem | Roots.Service | LaneHosting.Service
 
+/** Whether a run takes the lane for itself: it runs on a real clock, and its file does not state otherwise. */
+export const isLocked = (lane: Pick<LaneHosting.Lane, "clock" | "exclusive">): boolean => lane.clock === "real" && lane.exclusive
+
 /**
  * The lane `options` name held for the caller's scope, where it is one run's
- * at a time: on a real clock, its file not stating otherwise. `watch` hears
- * whom it waits for.
+ * at a time ({@link isLocked}). A lane that a session keeps standing there is
+ * given back first, but for the caller's own, `mine`. `watch` hears whom it
+ * waits for.
  */
 export const forLane = (
   options: Pick<Options, "lane" | "patience">,
   what: string,
-  watch?: Locks.Watch
+  watch?: Locks.Watch,
+  mine?: StandingLanes.Owner
 ): Effect.Effect<void, Held | Roots.RootsUnstated | LaneHosting.LaneUnstated, Requirements> =>
   Effect.gen(function*() {
     const lane = yield* (yield* LaneHosting.Service).lane(options.lane)
-    if (lane.clock !== "real" || !lane.exclusive) return
-    for (const { name, thing } of laneLocks(options.lane, lane)) {
+    if (!isLocked(lane)) return
+    const locks = laneLocks(options.lane, lane)
+    for (const { name, thing } of locks) {
       yield* acquire(Locks.exclusive(name, what, options.patience, watch, thing))
     }
+    yield* StandingLanes.givenBack(locks.map(({ name }) => name), what, mine, watch).pipe(
+      Effect.catchTag("StandingLanes.Kept", ({ detail }) => Effect.fail(new Held({ held: detail })))
+    )
   })
 
 /**

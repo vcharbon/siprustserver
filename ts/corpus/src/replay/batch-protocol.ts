@@ -60,6 +60,8 @@ export type Injector = (ask: InjectAsk) => Effect.Effect<void, string>
 
 /** A batch process, as the batch holds it. */
 export interface BatchHost {
+  /** Its process, where it says so. */
+  readonly pid?: number | undefined
   /**
    * Runs one cell's run-spec in the process, the injects it asks performed by
    * `injector`, refused where none is given; `onSettled` told once where the
@@ -108,6 +110,8 @@ export interface Restood {
 export interface SutHandle {
   /** Where it publishes Prometheus text, where it publishes any. */
   readonly metrics: string | undefined
+  /** The process a managed SUT is now; none for a standing one. */
+  readonly pid?: () => number
   /**
    * How a managed SUT died, where it has: each death a {@link restand} stood it
    * again after and no step claimed, and the death of the one now stood;

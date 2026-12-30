@@ -323,5 +323,13 @@ export const exclusive = (
     return yield* takenOf(claim(file, what, stamp(), thing), patience, watch, `${file} could not be locked`)
   })
 
+/** Who holds the needed lock `name`, as a wait names it; undefined where nobody does. */
+export const heldBy = (name: string): Effect.Effect<string | undefined, Roots.RootsUnstated, Requirements> =>
+  Effect.gen(function*() {
+    const root = yield* Effect.flatMap(Roots.Service, (roots) => roots.locks)
+    const holder = yield* liveHolder(path.join(root, `${name}.json`))
+    return holder === undefined ? undefined : named(holder)
+  })
+
 /** Whether a take came back as the lock rather than a refusal. */
 export const isTaken = (outcome: Taken | Held): outcome is Taken => "release" in outcome
