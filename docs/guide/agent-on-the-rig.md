@@ -4,15 +4,15 @@ The test rig has a site. An AI agent can connect to that site, write test calls,
 your system and read what each party sent and heard. The agent can be on another machine than
 the rig. This page tells you how to start it, what to ask, and how to stop it.
 
-The page uses the image of the reference pack: its wrapper is `reference-rig`, and its system is
-the reference B2BUA. With your own pack, use the name of your wrapper.
+The page uses the image of the reference pack. Its wrapper, the command that starts the site, is
+`rigref`, and its system is the reference B2BUA. With your own pack, use the name of your wrapper.
 
 ## Before you start
 
 You need:
 
-- the image of your pack and its wrapper ([Image kit](../../tooling/siprig/README.md)). In a
-  checkout, `just reference-image` builds the image of the reference pack;
+- the image of your pack ([Image kit](../../tooling/siprig/README.md)). In a checkout,
+  `just reference-image` builds the image of the reference pack;
 - a lane: a file that says where your system listens and where the called party answers
   ([an example with FreeSWITCH](../../ts/foreign-system-example/README.md));
 - [Claude Code](https://code.claude.com), or another client that speaks MCP over HTTP.
@@ -22,24 +22,40 @@ it is not there, the agent loses time on calls that your system answers with 404
 
 ## Turn it on
 
-1. Make a workspace, and make it a git repository. The agent keeps its work as commits.
+1. Get the wrapper from the image, and put it on your `PATH`.
 
    ```
-   reference-rig init ~/rig
+   docker run --rm --entrypoint cat reference-rig:<sha> /opt/siprig/image/wrapper > rigref
+   chmod +x rigref
+   ```
+
+2. Make a workspace, and make it a git repository. The agent keeps its work as commits.
+
+   ```
+   rigref init ~/rig
    cd ~/rig
    git init
    git add .gitignore rig.toml
    git commit -m "the workspace"
    ```
 
-2. In `rig.toml`, remove the `#` before `[mcp]`. An empty table is sufficient.
-3. Start the site.
+3. In `rig.toml`, remove the `#` before `[mcp]`. An empty table is sufficient.
+4. Start the site. If it was already on, use `rigref restart`.
 
    ```
-   reference-rig up
+   rigref up
    ```
 
-   If the site was already on, use `reference-rig restart`.
+5. Put your lanes in the workspace. A new workspace has only the lane `simulated`, which calls no
+   system. These lines copy the lanes of the pack and the files they name.
+
+   ```
+   rigref exec cp -r /opt/siprig/pack/lanes /opt/siprig/pack/targets .
+   git add rig.toml lanes targets
+   git commit -m "the lanes"
+   ```
+
+   Change the addresses in the files of your lane if another program uses them.
 
 The first start writes a token in `.siprig/mcp-token`. Only your user can read the file, and git
 ignores it.
@@ -96,8 +112,9 @@ messages of each call, and the audio as WAV files. Run the new case on a system 
 too. A case that fails on each system shows nothing. Read the reason that the agent gives as an
 opinion: the messages are the evidence.
 
-A lane whose target states `media = false` has a system that relays no audio. A case there can
-still say what each party must hear, and the check then says that the lane does not make it.
+For audio, the lane must state `media = true`. The lane `reference` states `media = false`, because
+its system relays no audio, and the parties then stay silent. Write `media = true` in the copy of
+your workspace: the parties send their audio directly to each other.
 
 ## What the agent can do
 
@@ -120,12 +137,13 @@ and `down` end each session.
 |---|---|
 | One run, one job, one lane or one session | Ask the agent. |
 | A job, without the agent | Use the page of the job on the site. |
-| All | `reference-rig down`. It ends each session and each job. |
+| All | `rigref down`. It ends each session and each job, and does not ask first. |
 | The access of the agent | Delete `.siprig/mcp-token`, and restart the site. |
 
-Stop the runs before `down` or `restart`, so that each call can end. When the agent stops a run, the calls in progress end in less than 10 seconds, with the CANCEL or
+When the agent stops a run, the calls in progress end in less than 10 seconds, with the CANCEL or
 the BYE that each party must send. A call that your system did not answer at all stays open: SIP does
 not permit a CANCEL before the first response. The result names it.
+`rigref down` ends the calls of a run in progress with a BYE too.
 
 ## What it cannot do
 

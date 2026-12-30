@@ -75,7 +75,8 @@ exercised there (`test/calls-campaign.test.ts`).
 ## The image
 
 `just reference-image` builds the base image and this pack's, `reference-rig:<sha>`, which holds the
-B2BUA runner (`image/build/`, build output git ignores). Its wrapper is `reference-rig`.
+B2BUA runner (`image/build/`, build output git ignores). Its wrapper is `rigref`, at
+`/opt/siprig/image/wrapper` in the image.
 
 The reference lane states `media = false`, so a case's parties are not asked to talk: the runner
 relays no RTP, and six cases of `calls/media-matrix.ts` need a system that does. A workspace whose
