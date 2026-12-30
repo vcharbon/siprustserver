@@ -11,12 +11,20 @@ const CALL = { title: "a call", caller: "sip:alice@atlanta.example.com", callee:
 const text = (datagram: Uint8Array): string => new TextDecoder("utf-8", { fatal: true }).decode(datagram)
 
 describe("a sip template", () => {
-  it("ends each of its lines with CRLF, a CRLF of its own once", () => {
+  it("ends each of its lines with CRLF", () => {
     expect(text(sip`BYE sip:a SIP/2.0
-X: 1\r
 é
 
-`)).toBe("BYE sip:a SIP/2.0\r\nX: 1\r\né\r\n\r\n")
+`)).toBe("BYE sip:a SIP/2.0\r\né\r\n\r\n")
+  })
+
+  it("sends a backslash as the page shows it, but the one that keeps a backtick or a `${` in the text", () => {
+    expect(text(sip`"\\\"" \d \r \u \`x\` C:\x`)).toBe(String.raw`"\\\"" \d \r \u ` + "`x` C:\\x")
+  })
+
+  it("opens no variable where the author's texts only meet", () => {
+    expect(text(sip`$${"{leg:A.call-id}"} ${"$"}{leg:A.call-id} ${bytes(0x24)}${"{x}"} ${bytes(0x24, 0x7b)}x}`))
+      .toBe("${$}{leg:A.call-id} ${$}{leg:A.call-id} ${$}{x} ${$}{x}")
   })
 
   it("puts in bytes, a text's and a lone line end's, as they are", () => {
