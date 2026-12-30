@@ -252,6 +252,7 @@ deploy/helm/kind-lab.sh up       # cluster, sipext bridge, host preflight, image
 deploy/helm/kind-lab.sh images   # the images of `up` rebuilt from the tree and kind-loaded, cluster kept
 deploy/helm/kind-lab.sh image <tag> [docker build args]   # one more image, built and kind-loaded
 deploy/helm/kind-lab.sh deploy   # both releases, Chaos Mesh, SIPp UAS (hakit uas-basic.xml), image roll, VIP, isolation and policy smokes, series check
+deploy/helm/kind-lab.sh deploy-connections   # deploy, the proxy and the worker of crates/connections-lab: peers on TCP and TLS
 deploy/helm/kind-lab.sh template # the SUT release as deploy would install it, rendered
 deploy/helm/kind-lab.sh chaos-mesh   # Chaos Mesh alone, pinned, chaos-mesh-values-kind.yaml
 deploy/helm/kind-lab.sh down
@@ -265,6 +266,13 @@ then the product chart's own `values-kind.yaml` when it has one, then the helm
 args (`lib/sut.sh`). A namespace
 holds one SUT release: `deploy` refuses one another release owns. The VIP,
 isolation and policy smokes run when the release deploys the front proxy.
+
+The stock proxy and worker speak UDP alone: which addresses take TCP and TLS is
+stated in the code of the program that hosts them (ADR-0090). `deploy-connections`
+runs the lab's own, with `values-kind-connections.yaml`: two addresses for each
+transport, a port each on the external VIP. It draws the certificates once, into
+`.connections-lab-tls/` (`LAB_TLS_DIR`), which the profile `connections-tour`
+gives the load generator.
 
 `up` and `down` are `lib/cluster.sh`, the smokes `lib/smokes.sh`; `deploy`
 needs the host stack up (`deploy/observability/install.sh --bootstrap`) and is
