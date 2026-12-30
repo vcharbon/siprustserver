@@ -106,11 +106,8 @@ export const egressOf = (document: Pivot.PivotV3): string | undefined => {
   return document.actors.find((a) => a.id === leg?.actor)?.endpoint
 }
 
-/** The endpoints `document`'s calls dial, once each in the order dialled, and those its calls place from; a document placing no call, its called parties' and its callers'. */
+/** The endpoints `document`'s calls dial, once each in the order dialled, and those its calls place from. */
 const dialsOf = (document: Pivot.PivotV3) => {
-  if (document.calls.length === 0) {
-    return { dialled: [...new Set(endpointsOfKind(document, "uas"))], callers: new Set<string | undefined>(endpointsOfKind(document, "uac")) }
-  }
   const endpointOf = (legId: string) => document.actors.find((a) => a.id === document.legs.find((l) => l.id === legId)?.actor)?.endpoint
   const callers = new Set(document.calls.map((call) => endpointOf(call.caller_leg)))
   const dialled = [...new Set(document.calls.flatMap((call) => call.attempts.map((attempt) => endpointOf(attempt.leg))))]
