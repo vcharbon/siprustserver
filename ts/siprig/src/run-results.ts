@@ -1,8 +1,8 @@
 /** What a run on a lane came to, as a session's code reads it: each case with why it failed and its calls (`run-messages.ts`). */
 import type { Cell, CellResult } from "@sip/campaign-runner/cell"
 import type * as CheckLines from "@sip/campaign-runner/check-lines"
-import { storedOutcomeOf } from "@sip/campaign-runner/case-result"
-import { Postcondition } from "@sip/contracts"
+import { caseResultOf, storedOutcomeOf } from "@sip/campaign-runner/case-result"
+import { Postcondition, Verification } from "@sip/contracts"
 import { jsonAt } from "@sip/corpus/report/recorded-call"
 import type { RunRecording } from "@sip/viewer-core/recording"
 import * as Effect from "effect/Effect"
@@ -37,6 +37,11 @@ export const failureText = ({ check, expected, rfc, seen }: Failure): string => 
   return how.length === 0 ? what : `${what}: ${how.join(", ")}`
 }
 
+/** The names of the lines of `lines` that a check decided, passed or failed. */
+const checkedIn = (lines: ReadonlyArray<Verification.Verification>): ReadonlyArray<string> => [
+  ...new Set(lines.filter((line) => Verification.decides(line) && (line.answer === "pass" || line.answer === "fail")).map(({ name }) => name))
+]
+
 /** The most characters of a reason on the line of its case. */
 const LINE = 300
 
@@ -44,6 +49,8 @@ const onOneLine = (text: string): string => {
   const line = text.replace(/\s*\n\s*/g, " ")
   return line.length > LINE ? `${line.slice(0, LINE)}...` : line
 }
+
+const CODE_PASSED = `${Verification.CASE_CHECK} passed`
 
 /** One case of a run; its calls are parsed when the code asks. */
 export class CaseRun implements CaseResult {
@@ -60,7 +67,8 @@ export class CaseRun implements CaseResult {
     readonly bundle: string,
     calls: Evidenced,
     /** The lane it ran on. */
-    readonly lane: string
+    readonly lane: string,
+    readonly checked: ReadonlyArray<string> = []
   ) {
     this.case = id
     this.directory = path.dirname(path.dirname(bundle))
@@ -92,19 +100,26 @@ export class CaseRun implements CaseResult {
     return this.#calls.ladder()
   }
 
-  /** Its status and first reason, on one line. */
+  /** Whether it passed, its case's own code too. */
+  get isPassedByCode(): boolean {
+    return this.status === "pass" && this.checked.includes(Verification.CASE_CHECK)
+  }
+
+  /** Its status and first reason, on one line; of a pass, that the check in code passed. */
   get line(): string {
     const [first] = this.failures
     const more = this.failures.length > 1 ? ` (${this.failures.length - 1} more)` : ""
     const open = this.leftOpen.length > 0 ? `; still open: ${this.leftOpen.join(", ")}` : ""
-    return `${this.status} ${this.case}${first === undefined ? "" : `: ${onOneLine(failureText(first))}${more}`}${open}`
+    const byCode = this.isPassedByCode ? `: ${CODE_PASSED}` : ""
+    return `${this.status} ${this.case}${byCode}${first === undefined ? "" : `: ${onOneLine(failureText(first))}${more}`}${open}`
   }
 
   [inspect.custom](): string {
     const reasons = this.failures.map((failure) => `  ${failureText(failure)}`)
     const open = this.leftOpen.map((leg) => `  still open: ${leg}`)
     const calls = `  legs ${this.legs.map(({ id }) => id).join(", ") || "none"}, ${this.messages.length} messages: \`ladder()\` draws them. ${this.bundle}`
-    return [`${this.status} ${this.case}`, ...reasons, ...open, calls].join("\n")
+    const byCode = this.isPassedByCode ? [`  ${CODE_PASSED}`] : []
+    return [`${this.status} ${this.case}`, ...byCode, ...reasons, ...open, calls].join("\n")
   }
 }
 
@@ -136,12 +151,13 @@ export class LaneRun implements RunResult {
   [inspect.custom](): string {
     const folded = this.passed > NAMED
     const lines = this.results.filter(({ status }) => !folded || status !== "pass").map(({ line }) => `  ${line}`)
+    const byCode = this.results.filter(({ isPassedByCode }) => isPassedByCode).length
     const others = [[this.skipped, "skipped"], [this.stopped, "stopped"]] as const
     const counts = [`${this.passed} passed`, `${this.failed} failed`, ...others.filter(([n]) => n > 0).map(([n, how]) => `${n} ${how}`)]
     return [
       `${this.lane}: ${counts.join(", ")}`,
       ...lines,
-      ...(folded ? [`  pass ${this.passed} cases`] : []),
+      ...(folded ? [`  pass ${this.passed} cases${byCode > 0 ? `, ${CODE_PASSED} in ${byCode}` : ""}`] : []),
       ...this.notes.map((note) => `  note: ${note}`)
     ].join("\n")
   }
@@ -158,14 +174,15 @@ export const recordsUnclaimed = <C extends Cell>(result: CellResult<C>): CellRes
 
 /** `result` on the lane `lane`, of a run whose waits are bounded by `within` seconds, with what its bundle holds; `unanswered` tells why nothing on its lane answers a claim. */
 export const caseRunOf = (own: CheckLines.Own, lane: string, result: CellResult, bundle: string, read: Pick<Read, "within" | "unanswered">) =>
-  readOf(lane, result.cell.id, statusOf(own, result), result, bundle, read)
+  readOf(lane, result.cell.id, statusOf(own, result), result, caseResultOf(own, result).verifications ?? [], bundle, read)
 
-/** The case `id` of the lane `lane`, which ended `status` with `result`, with what its bundle holds. */
+/** The case `id` of the lane `lane`, which ended `status` with `result` and its lines `lines`, with what its bundle holds. */
 export const readOf = Effect.fn("RunResults.readOf")(function*(
   lane: string,
   id: string,
   status: CaseResult["status"],
   result: Reasoned & Pick<CellResult, "bundle">,
+  lines: ReadonlyArray<Verification.Verification>,
   bundle: string,
   { unanswered, within }: Pick<Read, "within" | "unanswered">
 ) {
@@ -173,7 +190,7 @@ export const readOf = Effect.fn("RunResults.readOf")(function*(
   const evidence = yield* evidenceOf(result.bundle)
   const failures = status === "pass" || status === "stopped" ? [] : reasonsOf(result, { document: evidence.pivot, verdict, within, unanswered })
   const leftOpen = STILL_OPEN.exec(result.message)?.[1]?.split("; ") ?? []
-  return new CaseRun(id, status, failures, leftOpen, bundle, new Evidenced(evidence, id), lane)
+  return new CaseRun(id, status, failures, leftOpen, bundle, new Evidenced(evidence, id), lane, checkedIn(lines))
 })
 
 /** `cell` of the lane `lane`, which a stop kept from its first call. */

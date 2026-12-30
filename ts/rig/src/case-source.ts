@@ -9,9 +9,9 @@
  * A source is refused, naming its file, when it does not load, when its
  * default export is no array, when a cell does not decode or does not hold
  * (`compiled-cell.ts`), when two of its cells state one id, and when its
- * `checks` holds what is no function or names no case of its cells. A cut's
- * output directory is read as a source too ({@link ofCut}): what a capture
- * was cut into replays as the cells of a campaign.
+ * `checks` is no plain record, holds what is no function or names no case of
+ * its cells. A cut's output directory is read as a source too ({@link ofCut}):
+ * what a capture was cut into replays as the cells of a campaign.
  */
 import { Pivot } from "@sip/contracts"
 import * as Effect from "effect/Effect"
@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
+import type { CaseCheck } from "./call-view.js"
 import * as CompiledCell from "./compiled-cell.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
 import * as Pack from "./pack.js"
@@ -47,17 +48,30 @@ export interface Exported {
   readonly checks?: unknown
 }
 
+/** Whether `value` holds what it states as its own fields: a plain object, or a module read as one; no list, map or class. */
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== "object" || value === null) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || prototype === Object.prototype
+}
+
+const isCheck = (value: unknown): value is CaseCheck => typeof value === "function"
+
 /** `cells` with the checks `stated`, a source's `checks` export, holds for their cases, or why it does not hold. */
 const checked = (cells: ReadonlyArray<CompiledCell.CompiledCell>, stated: unknown): Result.Result<ReadonlyArray<CompiledCell.CompiledCell>, string> => {
   if (stated === undefined) return Result.succeed(cells)
-  if (typeof stated !== "object" || stated === null) return Result.fail("its `checks` is no record of functions by case")
-  const checks = new Map(Object.entries(stated))
+  if (!isRecord(stated)) return Result.fail("its `checks` is no plain record of functions by case: write `export const checks: Checks = { \"<case>\": (call) => [] }`")
+  const checks = new Map<string, CaseCheck>()
   const cases = [...new Set(cells.map((cell) => cell.case))]
-  for (const [name, check] of checks) {
+  for (const [name, check] of Object.entries(stated)) {
     if (!cases.includes(name)) return Result.fail(`its \`checks\` names ${name}, which is no case of it: its cases are ${cases.join(", ")}`)
-    if (typeof check !== "function") return Result.fail(`its check of ${name} is no function`)
+    if (!isCheck(check)) return Result.fail(`its check of ${name} is no function`)
+    checks.set(name, check)
   }
-  return Result.succeed(cells.map((cell) => (checks.has(cell.case) ? { ...cell, check: checks.get(cell.case) } : cell)))
+  return Result.succeed(cells.map((cell) => {
+    const check = checks.get(cell.case)
+    return check === undefined ? cell : { ...cell, check }
+  }))
 }
 
 /** The cells the source module `file` yields by its exports, each with its case's check, or why the source is refused. */
