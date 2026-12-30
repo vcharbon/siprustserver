@@ -1130,6 +1130,7 @@ dependencies = [
  "jemalloc-stats",
  "loadgen",
  "observe",
+ "serde_json",
  "sip-clock",
  "sip-message",
  "sip-net",

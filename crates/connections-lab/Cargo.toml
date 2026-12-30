@@ -39,3 +39,4 @@ jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
 loadgen = { path = "../loadgen" }
+serde_json = { workspace = true }
