@@ -665,6 +665,7 @@ async fn replay_directed(
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
         tap: None,
         window: pivot_interpreter::Window::NONE,
+        hangup: Default::default(),
     };
 
     let dir = bundle_dir(&case);

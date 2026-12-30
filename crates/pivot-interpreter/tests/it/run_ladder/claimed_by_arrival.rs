@@ -61,6 +61,7 @@ async fn replay_binding_nothing(scene: &B2buaScene, user: &str) -> (Outcome, Pat
         injector: None,
         tap: None,
         window: pivot_interpreter::Window::NONE,
+        hangup: Default::default(),
         reader: Arc::new(sip_message::CustomParser::built()),
     };
     let dir = bundle_dir(&document.case.id);

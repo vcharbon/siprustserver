@@ -167,6 +167,7 @@ impl Registered for PlainBatch {
             )));
         }
         let case = Case::load(&spec.case, false, &spec.run.endpoint_addresses)?;
+        let cell_spec = path.to_string_lossy();
         let lane = HostedLane {
             name: &block.name,
             out_dir: &spec.out_dir,
@@ -187,8 +188,8 @@ impl Registered for PlainBatch {
             domain: DOMAIN,
             trunk: "",
             multiplexed: host.multiplexed.as_ref(),
+            hangup: host.hangup(&cell_spec),
         };
-        let cell_spec = path.to_string_lossy();
         let system = PlainHosted {
             host,
             spec: &cell_spec,

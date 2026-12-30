@@ -1,5 +1,5 @@
 //! The batch's protocol lines on stdout, one JSON object each: `ready`,
-//! `settled`, `cell`, `inject` and `end`. A product pins every shape it writes beside its
+//! `settled`, `cell`, `inject`, `gates` and `end`. A product pins every shape it writes beside its
 //! crate, where its batch client's suite decodes the same file.
 
 use pivot_interpreter::InjectRequest;
@@ -52,6 +52,14 @@ pub fn inject_line(ask: &str, spec: &str, request: &InjectRequest) -> serde_json
         inject["target"] = target.as_str().into();
     }
     serde_json::json!({ "inject": inject })
+}
+
+/// The `gates` line answering the harness's ask `ask`: what the `end` line
+/// states, over the cells placed since the gates last ran.
+pub fn gates_line<R: Serialize>(ask: u64, end: &End<R>) -> serde_json::Value {
+    let mut gates = serde_json::json!(end);
+    gates["ask"] = ask.into();
+    serde_json::json!({ "gates": gates })
 }
 
 /// The batch's `end` line.

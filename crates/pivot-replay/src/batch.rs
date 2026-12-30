@@ -14,11 +14,21 @@
 //! `{"settled":…}` the instant the cell settled; `{"end":…}` once
 //! stdin closed, every cell ended and the batch's own gates ran ([`End`]),
 //! with what the backend double served and how fast (`served`). Each stdin
-//! line is the path of one cell's run-spec, or, starting with `{`, the
-//! harness's answer to an `{"inject":…}` line a cell wrote once one of its
-//! document's `inject` nodes was due, echoing that line's ask id
-//! ([`Injects`]). A SIGTERM or SIGINT ends
-//! the process at once.
+//! line is the path of one cell's run-spec, or, starting with `{`:
+//!
+//! - the harness's answer to an `{"inject":…}` line a cell wrote once one of
+//!   its document's `inject` nodes was due, echoing that line's ask id
+//!   ([`Injects`]);
+//! - `{"hangup":{"specs":[…]}}`: the cells named, or every running one where
+//!   `specs` is absent, stop their scripts and end their calls, each writing
+//!   its `cell` line under the exit code of a stopped run
+//!   ([`Failure::Stopped`](crate::Failure::Stopped));
+//! - `{"gates":{"ask":n}}`: the batch's gates, read now over the cells placed
+//!   since they last ran, answered by `{"gates":{"ask":n,…}}` in the form of
+//!   the `end` line, whose own gates then cover only the cells no ask did.
+//!
+//! A SIGTERM or SIGINT, or the death of the process that started the batch,
+//! hangs up every cell, then ends the process with no `end` line (`stop`).
 //!
 //! Every wait of the batch's end is bounded, the bound beside it; a wait
 //! that lasts is stated on stderr every 30 s (`waiting`), the harness's stdin
@@ -34,7 +44,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use pivot_interpreter::DialogIdentity;
+use pivot_interpreter::{DialogIdentity, HangUp};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -44,9 +54,11 @@ use crate::{exit_code, nofile, Failure, RunSummary};
 pub use cell::{guarded, line_of, run_cell};
 pub use end::{End, Ended, BACKEND_SETTLE};
 pub use injects::{Injects, CLOSED, INJECT_WITHIN};
-pub use lines::{cell_line, end_line, inject_line, ready_line, settled_line, CellLine};
+pub use lines::{cell_line, end_line, gates_line, inject_line, ready_line, settled_line, CellLine};
+pub use orders::Order;
 pub use placed::Placed;
 pub use served::{Quantiles, Served};
+pub use stop::on_signal;
 pub use waiting::Waiting;
 pub use wiring::{Wiring, MISWIRED};
 
@@ -121,9 +133,11 @@ pub trait Registered: Sized + Send + Sync + 'static {
     /// on the calling thread.
     fn cell(host: &Host<Self>, path: &Path, ordinal: u64) -> Result<RunSummary, Failure>;
 
-    /// The batch's end gates over the cells of `placed`: each gate's answer,
-    /// its charges written to the cells' verdicts, how the end stands on
-    /// each line it answers for every cell.
+    /// The batch's gates over the cells of `placed`: each gate's answer, its
+    /// charges written to the cells' verdicts, how it stands on each line it
+    /// answers for every cell. Run once per ask of the harness, over the cells
+    /// placed since the last, and at the batch's end over the rest, which may
+    /// be none.
     fn end(host: &Host<Self>, placed: &[Placed]) -> impl Future<Output = Ended<Self::Report>>;
 
     /// Each cell that recorded, with the epoch its record is rebased on,
@@ -145,7 +159,8 @@ pub struct Host<P: Registered> {
     registered: P,
     /// Every cell that recorded, and the epoch its record is rebased on.
     finished: Mutex<Vec<(PathBuf, i64)>>,
-    /// Every cell's bundle with the calls it placed.
+    /// Each cell placed since the gates last ran: its bundle, with the calls
+    /// it placed.
     minted: Mutex<Vec<Placed>>,
     /// What the batch waits for, stated while a wait lasts.
     pub waiting: Waiting,
@@ -153,6 +168,8 @@ pub struct Host<P: Registered> {
     pub wiring: Wiring,
     /// The cells' injects asked of the harness and not answered yet.
     pub injects: Arc<Injects>,
+    /// The cells running now, each told apart when to hang up.
+    running: Running,
     /// Where the batch writes its protocol lines, once it serves them.
     out: OnceLock<Out>,
 }
@@ -186,6 +203,7 @@ impl<P: Registered> Host<P> {
             waiting: Waiting::start(waiting::EVERY, |line| eprintln!("{line}")),
             wiring: Wiring::default(),
             injects: Arc::default(),
+            running: Running::default(),
             out: OnceLock::new(),
         })
     }
@@ -206,13 +224,20 @@ impl<P: Registered> Host<P> {
         minted.push(Placed { bundle: out_dir.to_path_buf(), seeds: seeds.to_vec() });
     }
 
-    /// Every cell placed so far, in the order each placed its calls.
-    pub fn placed(&self) -> Vec<Placed> {
-        self.minted.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    /// What tells the cell whose run-spec is `spec`, as its line names it, to
+    /// hang up.
+    pub fn hangup(&self, spec: &str) -> HangUp {
+        self.running.hangup(spec)
+    }
+
+    /// The cells placed since the gates last ran, in the order each placed its
+    /// calls, handed to one run of the gates.
+    fn unjudged(&self) -> Vec<Placed> {
+        std::mem::take(&mut *self.minted.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// A cell recorded its bundle at `out_dir`, its record rebased on
-    /// `epoch_ms`: [`Registered::recorded`] takes it again at batch end.
+    /// `epoch_ms`: [`Registered::recorded`] takes it when the gates next run.
     pub fn finished(&self, out_dir: &Path, epoch_ms: i64) {
         let mut finished = self.finished.lock().unwrap_or_else(|p| p.into_inner());
         finished.push((out_dir.to_path_buf(), epoch_ms));
@@ -256,9 +281,9 @@ fn emit(out: &Out, value: &serde_json::Value) {
     let _ = writeln!(out, "{value}").and_then(|()| out.flush());
 }
 
-/// `replay batch <batch-spec.json>`: the process's exit code — 0 once the
+/// `replay batch <batch-spec.json>`: the process's exit code. 0 once the
 /// batch ended (its gates are in the end line), 2 a spec refused, 3 a host
-/// that could not stand.
+/// that could not stand, 143 a batch stopped from outside (`stop`).
 pub fn run<P: Registered>(spec_path: &Path) -> i32 {
     let served = read_spec::<P>(spec_path).and_then(|spec| {
         let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
@@ -267,6 +292,7 @@ pub fn run<P: Registered>(spec_path: &Path) -> i32 {
     });
     match served {
         Ok(()) => 0,
+        Err(Failure::Stopped(_)) => stop::SIGNALLED,
         Err(failure) => {
             eprintln!("replay batch: {failure}");
             exit_code(&Err(failure))
@@ -285,12 +311,14 @@ fn read_spec<P: Registered>(spec_path: &Path) -> Result<P::Spec, Failure> {
 pub struct Process {
     /// The descriptor limit, as `nofile::raise` stated it.
     pub nofile: String,
-    /// Whether SIGTERM / SIGINT end the process.
+    /// Whether SIGTERM, SIGINT and the harness's death stop the batch and end
+    /// the process.
     pub signals: bool,
 }
 
 /// The batch: the host stood, one cell per line of `cells`, the protocol
-/// lines on `out`.
+/// lines on `out`. A batch stopped from outside is `Failure::Stopped`, its
+/// cells' lines written and its end not run.
 pub fn serve<P: Registered>(
     spec: &P::Spec,
     cells: impl BufRead,
@@ -301,7 +329,7 @@ pub fn serve<P: Registered>(
     let seed = fresh_seed();
     let host = Arc::new(rt.block_on(Host::<P>::stand(spec, seed))?);
     if process.signals {
-        rt.spawn(on_signal());
+        rt.spawn(stop::on_stop(host.clone()));
     }
     host.injects.speak_on(out.clone());
     let _ = host.out.set(out.clone());
@@ -312,25 +340,29 @@ pub fn serve<P: Registered>(
     }
 
     let received = Arc::new(AtomicUsize::new(0));
-    let live: Arc<Mutex<BTreeSet<String>>> = Arc::default();
-    {
-        let (received, live, injects) = (received.clone(), live.clone(), host.injects.clone());
-        host.waiting.on(move || {
-            format!(
-                "the harness to close stdin: {} cell(s) received, {}, {}",
-                received.load(Ordering::SeqCst),
-                running_of(&live),
-                injects.awaited()
-            )
-        });
-    }
+    wait_for_lines(&host, &received);
     let mut running = Vec::new();
     let mut ordinal = 0u64;
     for line in cells.lines() {
         let Ok(line) = line else { break };
         let path = line.trim().to_string();
         if path.starts_with('{') {
-            host.injects.answer(&path);
+            match Order::of(&path) {
+                None => host.injects.answer(&path),
+                Some(Ok(Order::Hangup { specs })) => {
+                    for spec in host.running.hang_up(specs.as_deref()) {
+                        eprintln!("replay batch: a hangup for no running cell: {spec}");
+                    }
+                }
+                Some(Ok(Order::Gates { ask })) => {
+                    let end = rt.block_on(host.finish());
+                    emit(&out, &gates_line(ask, &end));
+                    wait_for_lines(&host, &received);
+                }
+                Some(Err(e)) => {
+                    eprintln!("replay batch: an order that does not decode ({e}): {path}")
+                }
+            }
             continue;
         }
         ordinal += 1;
@@ -338,20 +370,19 @@ pub fn serve<P: Registered>(
             continue;
         }
         received.fetch_add(1, Ordering::SeqCst);
-        live.lock().unwrap_or_else(|p| p.into_inner()).insert(path.clone());
-        let (cell_host, cell_out, cell_live) = (host.clone(), out.clone(), live.clone());
+        host.running.enter(&path);
+        let (cell_host, cell_out) = (host.clone(), out.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("cell-{ordinal}"))
             .stack_size(8 << 20)
             .spawn(move || {
                 let line = run_cell(&cell_host, &path, ordinal);
                 emit(&cell_out, &cell_line(&line));
-                cell_live.lock().unwrap_or_else(|p| p.into_inner()).remove(&path);
+                cell_host.running.left(&path);
             });
         match spawned {
             Ok(handle) => running.push(handle),
             Err(e) => {
-                live.lock().unwrap_or_else(|p| p.into_inner()).remove(line.trim());
                 emit(
                     &out,
                     &cell_line(&CellLine {
@@ -360,54 +391,43 @@ pub fn serve<P: Registered>(
                         summary: format!("environment: spawn the cell's thread: {e}"),
                         stderr: String::new(),
                     }),
-                )
+                );
+                host.running.left(line.trim());
             }
         }
     }
     host.injects.close();
     {
-        let live = live.clone();
-        host.waiting.on(move || format!("the cells to end: {}", running_of(&live)));
+        let running = Arc::downgrade(&host);
+        host.waiting.on(move || match running.upgrade() {
+            Some(host) => format!("the cells to end: {}", host.running),
+            None => "the cells to end".to_string(),
+        });
     }
     for handle in running {
         let _ = handle.join();
+    }
+    if host.running.stopping() {
+        return Err(Failure::Stopped("stopped from outside, its cells' lines written".into()));
     }
     let end = rt.block_on(host.finish());
     emit(&out, &end_line(&end));
     Ok(())
 }
 
-/// How many cells of `live` still run, the first few named.
-fn running_of(live: &Mutex<BTreeSet<String>>) -> String {
-    const NAMED: usize = 5;
-    let live = live.lock().unwrap_or_else(|p| p.into_inner());
-    if live.is_empty() {
-        return "none running".to_string();
-    }
-    let names: Vec<&str> = live
-        .iter()
-        .take(NAMED)
-        .map(|spec| Path::new(spec).file_name().and_then(|n| n.to_str()).unwrap_or(spec))
-        .collect();
-    let more = live.len().saturating_sub(NAMED);
-    let tail = if more == 0 { String::new() } else { format!(" and {more} more") };
-    format!("{} running: {}{tail}", live.len(), names.join(", "))
-}
-
-/// Ends the process on SIGTERM or SIGINT.
-pub async fn on_signal() {
-    use tokio::signal::unix::{signal, SignalKind};
-    let (Ok(mut term), Ok(mut int)) =
-        (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
-    else {
-        return;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
-    }
-    eprintln!("replay batch: signalled; ending with its cells in flight");
-    std::process::exit(143);
+/// The batch waits for the harness's next line: said while it lasts, with the
+/// cells `received` so far, those that run and the injects they ask.
+fn wait_for_lines<P: Registered>(host: &Arc<Host<P>>, received: &Arc<AtomicUsize>) {
+    let (batch, received) = (Arc::downgrade(host), received.clone());
+    host.waiting.on(move || match batch.upgrade() {
+        Some(host) => format!(
+            "the harness to close stdin: {} cell(s) received, {}, {}",
+            received.load(Ordering::SeqCst),
+            host.running,
+            host.injects.awaited()
+        ),
+        None => "the harness to close stdin".to_string(),
+    });
 }
 
 mod cell;
@@ -415,10 +435,15 @@ mod end;
 pub mod gates;
 mod injects;
 mod lines;
+mod orders;
 mod placed;
+mod running;
 mod served;
+mod stop;
 mod waiting;
 mod wiring;
+
+use running::Running;
 
 #[cfg(test)]
 mod tests;

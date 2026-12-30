@@ -16,6 +16,11 @@
 //! up, and the settle contract (§10) says so — which is a finding about the
 //! system, not something a scripted peer papers over.
 //!
+//! **A run told to hang up closes from every leg** ([`Teardown::EachLeg`]): the
+//! order comes from outside the call and the system never hears it, so a leg
+//! that answered sends its own BYE once its dialog is confirmed (§15), and a
+//! BYE sent keeps its leg open until the final it draws.
+//!
 //! **Read off the RECORDING, never off the document.** An obligation is derived
 //! from the datagrams that crossed the leg, so a shape this program has never
 //! seen closes the same way and no document scripts its own close. The emission
@@ -34,6 +39,17 @@ mod transactions;
 
 pub use transactions::{pending_invites, unacked_finals, PendingInvite, UnackedFinal};
 
+/// Which legs of a call whose script ended start its teardown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Teardown {
+    /// The leg that opened the dialog; one that answered it waits for the far
+    /// side's.
+    Opener,
+    /// Every leg, each waiting for the final its BYE draws: a run told to hang
+    /// up.
+    EachLeg,
+}
+
 /// What one scripted leg still owes once its script has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owed {
@@ -47,6 +63,9 @@ pub enum Owed {
     /// This leg ANSWERED the dialog, so the far side closes it (RFC 3261 §15)
     /// and this end answers whatever teardown arrives.
     AwaitTeardown,
+    /// The BYE this leg sent has drawn no final yet, where its teardown waits
+    /// for one ([`Teardown::EachLeg`]).
+    AwaitByeFinal,
     /// A request this leg took and never answered with a final: the
     /// transaction it names (CSeq and the dialog's To-tag), the status, and
     /// — for a request that named no dialog — the tag of the early dialog the
@@ -61,7 +80,8 @@ pub enum Owed {
     /// A final this leg took and never acknowledged (RFC 3261 §13.2.2.4 for a
     /// 2xx, §17.1.1.3 for anything else).
     Ack(Box<SipResponse>),
-    /// The dialog this leg opened, established and acknowledged.
+    /// The dialog this leg opened, or, under [`Teardown::EachLeg`], answered:
+    /// established and acknowledged.
     Bye,
     /// The INVITE this leg sent, with a provisional behind it and no final.
     Cancel,
@@ -73,7 +93,7 @@ impl Owed {
     /// far side can move.
     pub fn act(&self) -> Option<CloseOwed> {
         match self {
-            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown => None,
+            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown | Owed::AwaitByeFinal => None,
             Owed::Answer { .. } => Some(CloseOwed::Answer),
             Owed::Ack(_) => Some(CloseOwed::Ack),
             Owed::Bye => Some(CloseOwed::Bye),
@@ -97,22 +117,27 @@ impl std::fmt::Display for Owed {
                 "answered the dialog, and the teardown its far side owes has not \
                              arrived",
             ),
+            Owed::AwaitByeFinal => f.write_str("sent a BYE no final has answered yet"),
             Owed::Answer { cseq_method, status, .. } => {
                 write!(f, "owes a {status} to the {cseq_method} it took")
             }
             Owed::Ack(response) => {
                 write!(f, "owes an ACK to the {} it took", response.status())
             }
-            Owed::Bye => f.write_str("owes the BYE that ends the dialog it opened"),
+            Owed::Bye => f.write_str("owes the BYE that ends its dialog"),
             Owed::Cancel => f.write_str("owes a CANCEL for the INVITE it sent"),
         }
     }
 }
 
-/// What every leg the run recorded still owes.
-pub fn obligations(recording: &Recording) -> BTreeMap<String, Owed> {
+/// What every leg the run recorded still owes, its call torn down by `teardown`.
+pub fn obligations(recording: &Recording, teardown: Teardown) -> BTreeMap<String, Owed> {
     let reader = recording.reader();
-    recording.legs().iter().map(|(leg, messages)| (leg.clone(), owed(reader, messages))).collect()
+    recording
+        .legs()
+        .iter()
+        .map(|(leg, messages)| (leg.clone(), owed(reader, messages, teardown)))
+        .collect()
 }
 
 /// The recording note on a request a leg refused as naming no dialog it holds
@@ -141,6 +166,8 @@ struct LegView {
     /// Whether a BYE crossed this leg in either direction: the dialog is over,
     /// or is being ended by the side that sent it.
     bye_seen: bool,
+    /// The BYEs this leg SENT that no final has answered, by CSeq.
+    pending_byes: BTreeSet<u32>,
     /// The tag this leg holds its ESTABLISHED dialog under — the To-tag the
     /// peer's in-dialog requests carry (RFC 3261 §12.2.2) — while the dialog
     /// is up: the tag of the 2xx this leg sent to the INVITE it took, or the
@@ -177,6 +204,9 @@ struct LegView {
     /// Whether this leg TOOK an INVITE, and the final it answered it with.
     took_invite: bool,
     answered_invite: Option<u16>,
+    /// The CSeq of the last INVITE this leg answered 2xx, until its ACK: the
+    /// dialog is confirmed on this side only then (RFC 3261 §15).
+    unacked_answer: Option<u32>,
     /// The non-2xx finals this leg SENT to INVITEs it took and the peer has
     /// not ACKed, by CSeq: the status and the instant of the first emission.
     /// Each holds a server transaction in Completed (RFC 3261 §17.2.1); the
@@ -213,14 +243,19 @@ type Transaction = (u32, Option<String>);
 /// early dialog's To-tag, its RSeq and the INVITE CSeq it answers.
 type Reliable = (Option<String>, u32, u32);
 
-/// What one leg owes, read off its recorded ladder.
-fn owed(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Owed {
+/// What one leg owes, read off its recorded ladder, its call torn down by
+/// `teardown`. Under [`Teardown::EachLeg`] a dialog this leg answered is its
+/// own to end once the ACK confirmed it, never before (RFC 3261 §15).
+fn owed(reader: &dyn SipParser, messages: &[RecordedMessage], teardown: Teardown) -> Owed {
     let view = view(reader, messages);
 
     // A request the peer is still waiting on comes first: an unanswered server
     // transaction retransmits, and every other obligation is behind it.
     if let Some(answer) = view.to_answer() {
         return answer;
+    }
+    if teardown == Teardown::EachLeg && !view.pending_byes.is_empty() {
+        return Owed::AwaitByeFinal;
     }
     // The dialog this leg OPENED.
     if view.sent_invite.is_some() {
@@ -244,7 +279,9 @@ fn owed(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Owed {
     if view.took_invite {
         let established = view.answered_invite.is_some_and(|status| (200..300).contains(&status));
         if established && !view.bye_seen {
-            return Owed::AwaitTeardown;
+            let confirmed = view.unacked_answer.is_none();
+            let own = teardown == Teardown::EachLeg && confirmed;
+            return if own { Owed::Bye } else { Owed::AwaitTeardown };
         }
     }
     Owed::Nothing
@@ -527,7 +564,10 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
                         view.acked.insert(cseq);
                     }
                     Method::Cancel => view.sent_cancel = true,
-                    Method::Bye => view.bye_seen = true,
+                    Method::Bye => {
+                        view.bye_seen = true;
+                        view.pending_byes.insert(cseq);
+                    }
                     Method::Refer | Method::Subscribe => {
                         view.subscribed.insert(request.from().tag().map(str::to_string));
                     }
@@ -545,6 +585,7 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
                     }
                     Method::Ack => {
                         view.sent_finals.remove(&request.cseq().seq());
+                        view.unacked_answer.take_if(|cseq| *cseq == request.cseq().seq());
                     }
                     _ => {}
                 }
@@ -607,6 +648,7 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
                             }
                             view.last_held.clone_from(&to_tag);
                             view.held_dialog = to_tag;
+                            view.unacked_answer = Some(cseq.seq());
                         } else {
                             view.rang.retain(|_, invite| *invite != cseq.seq());
                             if ends_open {
@@ -643,6 +685,9 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
             }
             (Dir::In, SipMessage::Response(response)) => {
                 let cseq = response.cseq();
+                if cseq.method() == Method::Bye && response.status() >= 200 {
+                    view.pending_byes.remove(&cseq.seq());
+                }
                 if cseq.method() == Method::Invite {
                     if response.status() >= 200 {
                         view.pending_invites.remove(&cseq.seq());

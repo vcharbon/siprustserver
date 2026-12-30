@@ -991,6 +991,11 @@ what it holds by the RFC's own rules, read off its recording and composed by its
 the settle budget (`crates/pivot-interpreter/src/close.rs`). Abandoned steps raise no
 `flow-incomplete`; the verdict's `abandoned` section names them.
 
+**A run told from outside to hang up** (`crates/pivot-interpreter/src/hangup.rs`) stops its script
+where it stands and closes the same way, with three differences. Every leg ends its own dialog,
+the one that answered included. The run has 10 s for it, whatever the document's budget. The steps
+that never ran are a `flow-incomplete`, so its verdict never reads as a pass.
+
 What the interpreter never does: read `calls` beyond leg sequencing and per-call directive
 placement, read `case.annotations`, `case.requires` or `observed`, choose a matching strictness,
 infer that a message was minted rather than relayed, re-split a multipart body, or hold callflow

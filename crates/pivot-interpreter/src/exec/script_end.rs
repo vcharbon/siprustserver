@@ -6,7 +6,7 @@ use pivot_schema::bundle::{Abandoned, CloseAct, Dir, Failure};
 use sip_message::{Method, SipMessage};
 
 use super::Runner;
-use crate::close::{self, Owed};
+use crate::close::{self, Owed, Teardown};
 use crate::stack::reason_for;
 
 impl<'a, 'p> Runner<'a, 'p> {
@@ -48,7 +48,11 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
-        close::obligations(&self.instance.recording())
+        let teardown = match self.hung_up {
+            Some(_) => Teardown::EachLeg,
+            None => Teardown::Opener,
+        };
+        close::obligations(&self.instance.recording(), teardown)
             .into_iter()
             .filter(|(leg, owed)| {
                 owed.open() && *owed != Owed::AwaitFinal && self.agent_of_leg(leg).is_some()
@@ -158,7 +162,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             ),
             // Nothing to compose: the caller filtered these out by asking for the
             // act first, and a match without them would be a wildcard.
-            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown => {
+            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown | Owed::AwaitByeFinal => {
                 return Err(Box::new(fail(format!("{owed} puts no message on the wire"))))
             }
         };

@@ -119,6 +119,9 @@ pub enum Failure {
     /// The run body panicked. The armed bundle writer still left the ladder
     /// under a `RunUnwound` verdict. Exit 4.
     Panicked(String),
+    /// The run was told to hang up before it ended (`hosted`): neither a
+    /// pass nor a failure of the system. Exit 5.
+    Stopped(String),
 }
 
 impl std::fmt::Display for Failure {
@@ -127,6 +130,7 @@ impl std::fmt::Display for Failure {
             Failure::Refused(m) => write!(f, "refused: {m}"),
             Failure::Environment(m) => write!(f, "environment: {m}"),
             Failure::Panicked(m) => write!(f, "panicked: {m}"),
+            Failure::Stopped(m) => write!(f, "stopped: {m}"),
         }
     }
 }
@@ -169,7 +173,7 @@ impl RunSummary {
 }
 
 /// The process exit vocabulary: 0 pass, 1 failed run (verdict, cleanup or RFC
-/// audit), 2 refused, 3 environment, 4 panicked.
+/// audit), 2 refused, 3 environment, 4 panicked, 5 told to hang up.
 pub fn exit_code(result: &Result<RunSummary, Failure>) -> i32 {
     match result {
         Ok(summary) if summary.passed() => 0,
@@ -177,6 +181,7 @@ pub fn exit_code(result: &Result<RunSummary, Failure>) -> i32 {
         Err(Failure::Refused(_)) => 2,
         Err(Failure::Environment(_)) => 3,
         Err(Failure::Panicked(_)) => 4,
+        Err(Failure::Stopped(_)) => 5,
     }
 }
 

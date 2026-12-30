@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use pivot_interpreter::HangUp;
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
 use sip_mux::{CallRouting, Correlation, EndpointSpec, MuxCore, MuxNetwork, Role};
@@ -32,7 +33,8 @@ use crate::{Case, Failure};
 const INBOX: usize = 256;
 
 /// How long a cell refused a key another cell holds waits for a release
-/// before it tries again whatever it heard.
+/// before it tries again whatever it heard, and the longest any wait for a
+/// turn lasts before the cell reads whether it is told to hang up.
 const RECHECK: Duration = Duration::from_secs(1);
 
 /// The least a cell held back on a cooling key waits before it binds again,
@@ -90,6 +92,8 @@ pub struct CellBind<'a> {
     pub seed: u64,
     pub clock: Clock,
     pub timeout: Duration,
+    /// What tells the cell to hang up: it gives up its turn.
+    pub hangup: &'a HangUp,
 }
 
 impl Multiplexed {
@@ -187,18 +191,24 @@ impl Multiplexed {
     /// `cell`'s endpoints bound, those at a fixed called address on the
     /// multiplexer under its keys, the others on sockets of their own;
     /// each refusal of a key waited out first, on the calling thread,
-    /// before `runtime` runs anything of the cell.
+    /// before `runtime` runs anything of the cell. A cell told to hang up
+    /// while it waits its turn is stopped within [`RECHECK`].
     pub fn bind(
         &self,
         runtime: &tokio::runtime::Runtime,
         cell: &CellBind<'_>,
     ) -> Result<(AgentBinder, Bound), Failure> {
         loop {
+            if cell.hangup.raised() {
+                return Err(Failure::Stopped("told to hang up before it placed a call".into()));
+            }
             let released = self.turns.seen();
             match runtime.block_on(self.attempt(cell)) {
                 Ok(bound) => return Ok(bound),
                 Err(Attempt::Failed(failure)) => return Err(failure),
-                Err(Attempt::HeldBack) => self.turns.wait(released, self.cooling(cell.keys)),
+                Err(Attempt::HeldBack) => {
+                    self.turns.wait(released, self.cooling(cell.keys).min(RECHECK))
+                }
                 Err(Attempt::Taken) => self.turns.wait(released, RECHECK),
             }
         }

@@ -4,7 +4,8 @@
 //! datagram preflight, the cell's own runtime, the endpoints bound on real
 //! sockets with ids seeded from the batch seed and the cell's ordinal, the
 //! URI composer and the identities, the run configuration, and the
-//! interpreter's run under `catch_unwind`. A SUT taking SIP from each side at
+//! interpreter's run under `catch_unwind`. A cell told to hang up is finished
+//! as any other, then ends as [`Failure::Stopped`], naming what it left open. A SUT taking SIP from each side at
 //! an address of its own has each leg's requests sent to its side and the
 //! source of each request it sent checked (`crate::lanes::sides`,
 //! `crate::lanes::sources`). The product's registered system
@@ -26,7 +27,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pivot_interpreter::{Booking, DialogIdentity, Injector, Lane, LaneEvents, Window};
+use pivot_interpreter::{Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, Window};
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
@@ -97,6 +98,8 @@ pub struct HostedLane<'a> {
     /// addresses (`crate::lanes::multiplexed`); `None` on any other lane,
     /// whose cells bind every endpoint on a socket of their own.
     pub multiplexed: Option<&'a Multiplexed>,
+    /// What tells the cell to hang up (`crate::batch::Host::hangup`).
+    pub hangup: HangUp,
 }
 
 impl HostedLane<'_> {
@@ -279,7 +282,7 @@ fn body(
                 nonce: &nonce,
                 trunk: lane.trunk,
             };
-            bind_multiplexed(multiplexed, &rt, &parts, ids, clock.clone())?
+            bind_multiplexed(multiplexed, &rt, &parts, ids, clock.clone(), &lane.hangup)?
         }
     };
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
@@ -333,6 +336,7 @@ fn body(
             Some(multiplexed) => Window { span: multiplexed.window(), opened: run.settled() },
             None => Window::NONE,
         },
+        hangup: lane.hangup.clone(),
     };
     let sut = HostedSut { metrics: lane.metrics };
     let http_epoch_ms = now_ms();
@@ -359,7 +363,24 @@ fn body(
         sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
     }
     let wire = Wire { binder: &binder, case, addrs: &addrs };
-    run.finish(ran, http_epoch_ms, wire)
+    let hung_up = match &mut ran {
+        Ok(Ok(outcome)) => outcome.hung_up.take(),
+        _ => None,
+    };
+    let finished = run.finish(ran, http_epoch_ms, wire)?;
+    match hung_up {
+        Some(open) => Err(stopped(&open)),
+        None => Ok(finished),
+    }
+}
+
+/// The outcome of a cell told to hang up, `open` what its calls left open.
+fn stopped(open: &[String]) -> Failure {
+    Failure::Stopped(if open.is_empty() {
+        "told to hang up; no call left open".to_string()
+    } else {
+        format!("told to hang up; still open: {}", open.join("; "))
+    })
 }
 
 /// The cell of `parts` bound on `multiplexed`, in its turn on its keys, its
@@ -372,6 +393,7 @@ fn bind_multiplexed(
     parts: &CellParts<'_>,
     ids: u64,
     clock: Clock,
+    hangup: &HangUp,
 ) -> Result<(AgentBinder, Bound, Stamps), Failure> {
     let case = parts.case;
     if let Some(refused) = multiplexed.refusal(case) {
@@ -388,6 +410,7 @@ fn bind_multiplexed(
         seed: ids,
         clock,
         timeout: ENDPOINT_TIMEOUT,
+        hangup,
     };
     let (binder, bound) = multiplexed.bind(rt, &cell)?;
     Ok((binder, bound, keys.stamps))

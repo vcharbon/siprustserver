@@ -5,15 +5,17 @@
 
 use std::cell::RefCell;
 use std::fmt::Display;
+use std::io::Write;
 
 thread_local! {
     static KEPT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Writes `text` as one line of stderr, and keeps it for the capturing cell.
+/// Writes `text` as one line of stderr, and keeps it for the capturing cell. A
+/// stderr nobody reads any more, its harness dead, loses the line and nothing else.
 pub fn line(text: impl Display) {
     let text = text.to_string();
-    eprintln!("{text}");
+    let _ = writeln!(std::io::stderr(), "{text}");
     KEPT.with(|kept| {
         if let Some(kept) = kept.borrow_mut().as_mut() {
             kept.push_str(&text);

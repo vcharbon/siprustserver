@@ -22,6 +22,7 @@ fn lane<'a>(overlay: &'a RunOverlay, ingress: &str, called_side: Option<&str>) -
         domain: "",
         trunk: "",
         multiplexed: None,
+        hangup: Default::default(),
     }
 }
 

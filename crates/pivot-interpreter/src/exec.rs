@@ -31,6 +31,7 @@ mod deliver;
 mod dispatch;
 mod emit;
 mod flow;
+mod hanging_up;
 mod injects;
 mod ladders;
 mod legs;
@@ -105,6 +106,9 @@ pub struct Lane<'a> {
     /// addresses holds a cell there that long, so that what the system
     /// retransmits late is answered and recorded in the cell it belongs to.
     pub window: crate::Window,
+    /// What tells the run to stop its script and end its calls
+    /// ([`crate::HangUp`]); the default one where nothing outside the run does.
+    pub hangup: crate::HangUp,
 }
 
 impl Lane<'_> {
@@ -128,6 +132,10 @@ pub struct Outcome {
     /// holds the records to answer ([`crate::records::judge`]); `None` where
     /// the document claims none or the run never drove.
     pub call_records: Option<RecordsClaim>,
+    /// Whether the run was told to hang up ([`crate::HangUp`]) before it ended:
+    /// what its calls left open, by leg and in words, empty where they all
+    /// ended; `None` on a run nobody told.
+    pub hung_up: Option<Vec<String>>,
 }
 
 impl Outcome {
@@ -152,10 +160,12 @@ pub async fn run_recording_into(
 ) -> Outcome {
     let mut instance = Instance::with_recording(plan, config, recording.clone());
     let mut call_records = None;
+    let mut hung_up = None;
     let (timing, wire_view) = if instance.verdict().passed() {
         let mut runner = Runner::new(&mut instance, lane);
         let timing = runner.drive(sut).await;
         let wire_view = runner.absorption.wire_view();
+        hung_up = runner.left_open();
         call_records = state_call_records(&instance);
         (timing, wire_view)
     } else {
@@ -173,7 +183,8 @@ pub async fn run_recording_into(
         )
     };
     instance.seal_verdict();
-    Outcome { verdict: instance.verdict().clone(), recording, timing, wire_view, call_records }
+    let verdict = instance.verdict().clone();
+    Outcome { verdict, recording, timing, wire_view, call_records, hung_up }
 }
 
 /// The document's call-records claim as `instance`'s run states it, a check
@@ -217,6 +228,8 @@ struct Runner<'a, 'p> {
     /// (§11.2), and what the generic close then emitted. `None` on every run
     /// that followed its flow.
     abandoned: Option<Abandoned>,
+    /// When the run was told to hang up; `None` while nobody told it.
+    hung_up: Option<Instant>,
     /// Legs whose close emission was refused. A close that cannot compose or
     /// send says so ONCE: retrying it every settle turn would bury the cause
     /// under a thousand copies of itself.
@@ -327,6 +340,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             drawn: DrawnAcks::new(),
             late_datagram_reported: false,
             abandoned: None,
+            hung_up: None,
             close_refused: std::collections::BTreeSet::new(),
             byes_sent: std::collections::BTreeSet::new(),
             timer_h_reported: std::collections::BTreeSet::new(),
