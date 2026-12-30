@@ -177,13 +177,13 @@ export class Calls {
     return told.text
   }
 
-  /** The call `id` once it ended, or as it goes on after `seconds`: without them, shortly before the answer of the call that waits is due, and with no bound where that one was answered already. */
+  /** The call `id` once it ended, or as it goes on after `seconds`: without them, shortly before the answer of the call that waits is due, and with no bound where that one was answered already. A call that names itself is not waited for. */
   wait(id: string, seconds: number | undefined): Effect.Effect<Waited, NoSuchCall> {
     return Effect.gen({ self: this }, function*() {
       const call = yield* this.known(id)
       const { fiber } = call
-      if (fiber === undefined) return this.#waited(call)
       const waiting = this.current()
+      if (fiber === undefined || call === waiting) return this.#waited(call)
       const left = (waiting?.due ?? 0) - (yield* Clock.currentTimeMillis)
       const bound = seconds !== undefined ? seconds * 1000 : left > 0 ? Math.max(0, left - BEFORE_DUE) : undefined
       const end: Effect.Effect<unknown> = bound === undefined ? Fiber.await(fiber) : Effect.timeoutOption(Fiber.await(fiber), bound)
