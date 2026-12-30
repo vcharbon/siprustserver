@@ -18,6 +18,7 @@ import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
+import { createHash } from "node:crypto"
 import * as path from "node:path"
 import { CaseBroken } from "./run-errors.ts"
 import type { Case } from "./run-surface.ts"
@@ -62,7 +63,14 @@ const numbered = (cases: ReadonlyArray<Case>, times: number): ReadonlyArray<Case
 /** Cases read at once. */
 const AT_ONCE = 8
 
-/** The lint of a session's cases by the binary `pivotSchema` names, which is made ready once; a document it passed is not read again. */
+/** What tells a case from another for the lint: its document, `text`, and its resources, to the byte. */
+const linted = (text: string, { resources }: Case): string => {
+  const hash = createHash("sha256").update(text)
+  for (const [resource, content] of Object.entries(resources)) hash.update(`\0${resource}\0${content.length}\0`).update(content)
+  return hash.digest("hex")
+}
+
+/** The lint of a session's cases by the binary `pivotSchema` names, which is made ready once; a case it passed, its resources the same, is not read again. */
 export const linter = <R>(pivotSchema: Effect.Effect<string, Error, R>) => {
   const passed = new Set<string>()
   let ready: Effect.Success<ReturnType<typeof pivotLint>> | undefined
@@ -78,15 +86,18 @@ export const linter = <R>(pivotSchema: Effect.Effect<string, Error, R>) => {
           try: () => Pivot.emitPivot(one.document),
           catch: (error) => broken(`${one.id} is no valid document: ${error instanceof Error ? error.message : String(error)}`)
         })
-        if (passed.has(text)) return
+        const known = linted(text, one)
+        if (passed.has(known)) return
         const lint = yield* Effect.mapError(readied, notRun(one.id))
         const fs = yield* FileSystem.FileSystem
-        const findings = yield* Effect.scoped(Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: "case-lint-" }), (dir) => {
-          const file = path.join(dir, CompiledCell.DOCUMENT_FILE)
-          return Effect.andThen(fs.writeFileString(file, text), lint(file))
-        })).pipe(Effect.mapError(notRun(one.id)))
+        const findings = yield* fs.makeTempDirectoryScoped({ prefix: "case-lint-" }).pipe(
+          Effect.flatMap((scratch) => CompiledCell.write(scratch, one)),
+          Effect.flatMap((dir) => lint(path.join(dir, CompiledCell.DOCUMENT_FILE))),
+          Effect.scoped,
+          Effect.mapError(notRun(one.id))
+        )
         if (findings.length > 0) return yield* broken(`${one.id} fails the pivot schema lint: ${findings.join("; ")}`)
-        passed.add(text)
+        passed.add(known)
       }), { concurrency: AT_ONCE, discard: true })
 }
 
