@@ -16,8 +16,9 @@ impl RunStop {
         Self(Arc::new(watch::Sender::new(false)))
     }
 
-    /// Stop the run: each call of it ends its scenario, then its teardown
-    /// CANCELs or BYEs what it left open.
+    /// Stop the run: each call of it leaves its scenario and ends on the wire,
+    /// by CANCEL and 487 or by BYE; its teardown then CANCELs or BYEs what is
+    /// still open.
     pub fn stop(&self) {
         self.0.send_replace(true);
     }

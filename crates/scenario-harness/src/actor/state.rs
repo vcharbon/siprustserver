@@ -318,6 +318,13 @@ impl StateInner {
         !self.legs.is_empty() && self.legs.values().all(|l| l.phase() == LegPhase::Terminated)
     }
 
+    /// Whether every party's leg ended: each that appeared, and that of each
+    /// party an INVITE reached. True of a call that placed nothing.
+    pub fn every_party_ended(&self) -> bool {
+        let ended = |role| self.leg_ref(role).is_some_and(|l| l.phase() == LegPhase::Terminated);
+        self.legs.keys().chain(self.invited.keys()).all(|role| ended(role))
+    }
+
     /// Whether a leg has an unconsumed response fact at or beyond `from` —
     /// `need_final` restricts to finals (>= 200); otherwise any non-100 fact
     /// counts (100 is transaction plumbing). Borrow-based: the goal-arm gate

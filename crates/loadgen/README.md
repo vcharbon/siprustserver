@@ -273,9 +273,11 @@ an `optional: true` block, since the 18x is best effort.
 
 ### Stopping a run
 
-SIGTERM or SIGINT places no further call and ends each call in flight: CANCEL
-for one not answered yet, BYE for one that is. The run waits 10 s at most for
-their finals, then writes its report and records as at its duration. A second
+SIGTERM or SIGINT places no further call and ends each call in flight. The
+caller cancels one not answered yet, once it drew a provisional, and sends a
+BYE for one that is, after the ACK it still owes. The called parties answer
+until then: a cancelled INVITE draws its 487. The run waits 10 s at most, then
+writes its report and records as at its duration. A second
 signal ends the process at once.
 
 ### In a soak

@@ -287,7 +287,9 @@ pub(super) async fn react_response(
                     st.feed.on_answer_rx.stamp(st.ctx);
                     // ACK the 2xx and register the confirmed dialog with NO await
                     // between (the drop-safety rule).
+                    inv.hold_ack(st.ctx.stop()).await;
                     let (mut dialog, ack_sent) = if st.ack_withheld_for(0) {
+                        st.dialogs.unacked = Some(Box::new(resp.clone()));
                         (inv.confirmed_unacked(), Ok(()))
                     } else {
                         let answer =
@@ -546,6 +548,18 @@ fn delayed_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> (String, Vec<u
     st.media.framing().frame(&sdp).into_body()
 }
 
+/// ACK the 2xx whose ACK a declared automatic withheld, where one is, with
+/// the answer it owes (RFC 3261 §13.2.2.4).
+pub(super) async fn ack_withheld_final(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    let Some(resp) = st.dialogs.unacked.take() else { return Ok(()) };
+    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
+    let body = answer.as_ref().map(|(ct, b)| (ct.as_str(), b.clone()));
+    match st.dialogs.confirmed.as_mut() {
+        Some(dialog) => dialog.try_ack_carrying(resp.cseq().seq(), body, &[]).await,
+        None => Ok(()),
+    }
+}
+
 /// The dialog `resp` rode: its From and To tags.
 fn rode(resp: &SipResponse) -> DialogKey {
     DialogKey::of_message(resp.from().tag(), resp.to().tag())
@@ -563,7 +577,7 @@ fn reliable_rseq(resp: &SipResponse) -> Option<u32> {
 fn withheld_final_retransmitted(st: &ActorState<'_>, resp: &SipResponse) -> bool {
     (200..300).contains(&resp.status())
         && resp.cseq().method() == "INVITE"
-        && st.ack_withheld_for(0)
+        && st.dialogs.unacked.is_some()
         && st.dialogs.won_invite.as_ref().is_some_and(|w| w.invite_cseq() == resp.cseq().seq())
         && st
             .dialogs

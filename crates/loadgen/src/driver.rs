@@ -50,7 +50,7 @@ pub(crate) use one_call::{LossViewsSlot, SettledSlot};
 use record::record_unrun;
 use seeds::{next_seed, xorshift};
 
-/// How long a stopped run waits for its calls' CANCELs and BYEs to be answered.
+/// How long a stopped run waits for its calls to end.
 pub const STOP_BOUND: Duration = Duration::from_secs(10);
 
 /// The mux transport the driver binds calls on.
@@ -242,8 +242,8 @@ impl Driver {
     }
 
     /// The run's stop: raised, no further call is placed and each call in
-    /// flight ends by its teardown's CANCEL or BYE, the run finishing within
-    /// [`STOP_BOUND`].
+    /// flight ends on both its sides by the caller's CANCEL or BYE, the run
+    /// finishing within [`STOP_BOUND`].
     pub fn stop_handle(&self) -> RunStop {
         self.run.stop.clone()
     }

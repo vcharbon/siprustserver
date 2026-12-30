@@ -59,6 +59,11 @@ impl CallScope {
         *self.inner.lock().unwrap() = TeardownState::Early(Box::new(handle));
     }
 
+    /// Whether the call's INVITE drew a provisional and is not answered.
+    pub fn is_early(&self) -> bool {
+        matches!(*self.inner.lock().unwrap(), TeardownState::Early(_))
+    }
+
     /// Forget the early phase: the INVITE it named was answered and replaced by
     /// one that has drawn no provisional yet.
     pub fn clear_early(&self) {

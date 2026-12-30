@@ -92,7 +92,7 @@ async fn a_stopped_run_cancels_its_ringing_calls() {
     assert!(run.after < Duration::from_secs(2), "ended {:?} after its stop", run.after);
     assert_eq!(run.sent.len(), 5, "no call is placed past the stop");
     for sent in &run.sent {
-        assert_eq!(sent, &["INVITE", "CANCEL"], "{sent:?}");
+        assert_eq!(sent, &["INVITE", "CANCEL", "ACK"], "{sent:?}");
     }
 }
 

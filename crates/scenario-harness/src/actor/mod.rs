@@ -38,7 +38,8 @@
 //! `react` / `response` / `answer` / `held` / `drive` / `originate` /
 //! `script` / `select` / `accept_delta` and its inbound fan-out in
 //! [`shared_endpoint`]; the verdict machinery is `state` + `ledger` +
-//! `settle` + `ending` + `verdict`; scenario surfaces are `spec` +
+//! `settle` + `ending` + `verdict`; the end of a stopped run's calls is
+//! `stop`; scenario surfaces are `spec` +
 //! [`scenarios`].
 
 mod accept_delta;
@@ -91,6 +92,7 @@ pub mod shared_endpoint;
 mod side_acts;
 mod spec;
 mod state;
+mod stop;
 mod verdict;
 mod waivers;
 
@@ -279,7 +281,7 @@ impl CallController {
 /// once every actor has resolved cleanly it parks forever (`pending`), so the
 /// controller's verdict — not a cleanly-finished actor — decides the call.
 async fn drive_actors(
-    mut actors: FuturesUnordered<impl std::future::Future<Output = Result<(), ActorFailure>>>,
+    actors: &mut FuturesUnordered<impl std::future::Future<Output = Result<(), ActorFailure>>>,
 ) -> ActorFailure {
     while let Some(r) = actors.next().await {
         if let Err(e) = r {
@@ -289,21 +291,22 @@ async fn drive_actors(
     std::future::pending().await
 }
 
-/// How long a stopped call waits for the provisional its caller's INVITE has
-/// not drawn: no CANCEL goes out before one (RFC 3261 §9.1).
-const STOP_PROVISIONAL_WAIT: Duration = Duration::from_secs(1);
-
-/// The verdict of a call its run stops: resolves once the run is stopped and
-/// `caller`'s INVITE, when it is out, drew a response or waited
-/// [`STOP_PROVISIONAL_WAIT`] for one. The call's teardown then ends it.
-async fn stopped(ctx: &CallCtx, obs: &ObservedState, caller: &'static str) -> CallVerdict {
-    ctx.stop().stopped().await;
-    let answered_or_unsent = |s: &StateInner| {
-        s.leg_ref(caller)
-            .is_none_or(|leg| leg.phase() != LegPhase::Early || !leg.responses().is_empty())
+/// The verdict of a call its run stopped: its actors, the ones that fail left
+/// out, end it on the wire ([`stop`]) before its teardown.
+async fn stopped(
+    actors: &mut FuturesUnordered<impl std::future::Future<Output = Result<(), ActorFailure>>>,
+    obs: &ObservedState,
+    caller: &'static str,
+) -> CallVerdict {
+    let others = async {
+        loop {
+            drive_actors(actors).await;
+        }
     };
-    let until = tokio::time::Instant::now() + STOP_PROVISIONAL_WAIT;
-    let _ = await_pred(obs, FailedAt::STOPPED, answered_or_unsent, until).await;
+    tokio::select! {
+        () = stop::ended(obs) => {}
+        () = others => {}
+    }
     let cause = StepError::timeout(caller, None, "the call's end, its run stopped");
     CallVerdict::Failed(FailedAt::at_barrier(FailedAt::STOPPED), cause)
 }
@@ -350,7 +353,7 @@ pub async fn run_call_with(
 /// caller end its call cleanly on an accepted establishing-INVITE final
 /// ([`Expect::accepts_final`]): its remaining goals and plan barriers are
 /// dropped, while teardown and settle still hold the verdict. The stop of
-/// `ctx`'s run ends the call where it stands ([`stopped`]).
+/// `ctx`'s run takes the call out of its plan and ends it ([`stopped`]).
 pub(crate) async fn run_call_accepting(
     mut call: CallPlan,
     (caller, accepted): (&'static str, Expect),
@@ -402,7 +405,7 @@ pub(crate) async fn run_call_accepting(
         // The pumps are joined with the actors: one task, one `select!` — a pump
         // is as reactive as the actors it feeds, and a fatal receive surfaces
         // through the same arm an actor's would.
-        let actors: FuturesUnordered<futures::future::BoxFuture<'_, Result<(), ActorFailure>>> =
+        let mut actors: FuturesUnordered<futures::future::BoxFuture<'_, Result<(), ActorFailure>>> =
             states.into_iter().map(|s| run_actor(s).boxed()).collect();
         for pump in pumps {
             let who = pump.role();
@@ -413,13 +416,15 @@ pub(crate) async fn run_call_accepting(
             );
         }
         tokio::select! {
-            v = controller.drive_to_verdict() => v,
-            f = drive_actors(actors) => {
+            biased;
+            () = ctx.stop().stopped() => {}
+            v = controller.drive_to_verdict() => return v,
+            f = drive_actors(&mut actors) => {
                 let at = FailedAt { who: f.who, goal: f.goal, barrier: controller.pending_barrier() };
-                CallVerdict::Failed(at, f.cause)
+                return CallVerdict::Failed(at, f.cause);
             }
-            v = stopped(ctx, &obs, caller) => v,
         }
+        Box::pin(stopped(&mut actors, &obs, caller)).await
     };
     let result = std::panic::AssertUnwindSafe(drive).catch_unwind().await;
     ctx.resolved();
