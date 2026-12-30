@@ -26,6 +26,7 @@ export interface Ask {
 export type Lent = Omit<Borrowed, "box">
 
 export interface Stand {
+  /** Its batch process; a hangup of every cell cuts short the run that borrows it. */
   readonly host: BatchHost
   readonly sut: SutHandle | undefined
   /** Why the next run stands the lane again; undefined where it takes it as it is. */
@@ -70,6 +71,8 @@ export const stood = Effect.fn("RunStand.stood")(function*(
 
 const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | undefined, close: Effect.Effect<void>): Stand => {
   let why: string | undefined
+  /** Whether the run that borrows it was told to hang up: a call that settles from then on was cut short, and stays reported so. */
+  let cutShort = false
   const managed = pid !== undefined
   const renew = (reason: string) => void (why ??= reason)
   const renewal = () =>
@@ -78,6 +81,7 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
   const lend = (cells: number, ended: (count: number) => void): Lent => {
     let read: GatesRead | undefined
     let count = 0
+    cutShort = false
     /** The cells whose calls ended while they still hold their keys for what may come late. */
     const windows = new Set<string>()
     const counted = () => {
@@ -94,7 +98,7 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
       Effect.suspend(() => {
         const over = counted()
         const settled = () => {
-          windows.add(spec)
+          if (!cutShort) windows.add(spec)
           onSettled?.()
           over()
         }
@@ -129,7 +133,12 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
     const lentSut = sut === undefined ? undefined : { ...sut, stop: Effect.void }
     return { host: () => Effect.succeed(lentHost), sut: () => Effect.succeed(lentSut) }
   }
-  return { host, sut, renewal, lend, close }
+  const hangup: BatchHost["hangup"] = (specs) =>
+    Effect.suspend(() => {
+      if (specs === undefined) cutShort = true
+      return host.hangup(specs)
+    })
+  return { host: { ...host, hangup }, sut, renewal, lend, close }
 }
 
 export * as RunStand from "./run-stand.ts"
