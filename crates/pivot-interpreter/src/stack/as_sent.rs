@@ -117,4 +117,6 @@ impl LegStack {
 }
 
 #[cfg(test)]
+mod stray_tests;
+#[cfg(test)]
 mod tests;
