@@ -166,11 +166,13 @@ async fn a_reask_past_a_cap_trips_and_dials_nothing() {
     assert_eq!(ctx.metrics.reaper_verdicts_total(), 1, "the trip is reported");
 }
 
-/// The ending's turn of a call whose INVITE's branch another transaction here
-/// holds: ended with one CDR and nothing on the wire. Run again, or for a
-/// call of another incarnation, it ends nothing and leaves no queue.
+/// The ending's notice of a call whose INVITE's branch another transaction
+/// here holds, as the router loop takes it: the call ends with one CDR,
+/// nothing asked and nothing on the wire. A notice of another incarnation, or
+/// of a call decided meanwhile, ends nothing; one of a call already gone
+/// leaves no queue.
 #[tokio::test(start_paused = true)]
-async fn an_ending_turn_ends_its_own_call_alone_off_the_wire() {
+async fn an_ending_notice_ends_its_own_undecided_call_alone_off_the_wire() {
     use std::time::Duration;
 
     use sip_net::{BindUdpOpts, SignalingNetwork};
@@ -183,18 +185,36 @@ async fn an_ending_turn_ends_its_own_call_alone_off_the_wire() {
     let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
     let ctx = node.core.router_ctx().clone();
     let call = born();
-    let (call_ref, incarnation) = (call.call_ref.clone(), call.incarnation().to_string());
-    ctx.state.create(call, None);
+    let call_ref = call.call_ref.clone();
+    let notice = super::notice(&call, super::ENDS, serde_json::json!(0));
+    let taken = |notice: b2bua_sdk::event::CallEvent| async {
+        ctx.reentry_tx.send(notice).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
 
-    super::settle_turn(&ctx, &call_ref, 0, Some("another")).await;
+    let mut decided = call.clone();
+    call::helpers::mark_decision(&mut decided, 5, DecisionKind::Route, Some("a".into()), None);
+    ctx.state.create(decided, None);
+    taken(notice.clone()).await;
+    assert!(ctx.state.contains(&call_ref), "a call decided meanwhile lives on");
+
+    ctx.state.update(call);
+    let mut another = notice.clone();
+    if let b2bua_sdk::event::CallEvent::InternalEvent { incarnation, .. } = &mut another {
+        *incarnation = Some("another".into());
+    }
+    taken(another).await;
     assert!(ctx.state.contains(&call_ref), "another incarnation's ending is not this call's");
+
     for _ in 0..2 {
-        super::settle_turn(&ctx, &call_ref, 0, Some(&incarnation)).await;
+        taken(notice.clone()).await;
         assert!(!ctx.state.contains(&call_ref), "the call ended");
+        assert!(!ctx.dispatcher.has_queue(&call_ref), "no queue is left behind");
     }
     let lines = heard(caller.as_ref(), Duration::from_millis(500)).await;
     assert!(lines.is_empty(), "nothing is sent on the other transaction: {lines:?}");
-    assert_eq!(node.cdr.snapshot().len(), 1, "its one CDR");
-    assert!(!ctx.dispatcher.has_queue(&call_ref), "no queue is left behind");
+    let cdrs = node.cdr.snapshot();
+    assert_eq!(cdrs.len(), 1, "its one CDR");
+    assert!(cdrs[0].decision_log.is_empty(), "nothing asked: {:?}", cdrs[0]);
     assert_eq!(ctx.state.lock_count(), 0, "no lock entry is left behind");
 }
