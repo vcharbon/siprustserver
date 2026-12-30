@@ -253,9 +253,9 @@ const graceOf = Effect.fn("Replay.grace")(function*(jobId: number) {
  * `failed` when the process failed before it had one.
  *
  * The whole of it runs MASKED: a SIGTERM (the runtime interrupts the main
- * fiber) lands in one of three places — the wait for the load limit or the job
+ * fiber) lands in one of three places: the wait for the load limit or the job
  * collectors' opening (a lock wait, an `open`), which simply end, or the wait
- * on the phase, which asks it to stop and waits for its answer — and the
+ * on the phase, which asks it to stop and waits for its answer. The
  * collectors' close and the row are written whatever came in. The fiber ends
  * interrupted once the mask is left, so the process exits `INTERRUPTED_EXIT`
  * as the row says. A job collector whose `close` left the lab changed raises

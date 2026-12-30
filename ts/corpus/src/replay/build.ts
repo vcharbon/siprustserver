@@ -63,8 +63,8 @@ export interface With {
 }
 
 /**
- * The lane read first — a lane the deployment does not state is refused before
- * any build — then the tools built, then the replay's job pre-checks run
+ * The lane read first (one the deployment does not state is refused before any
+ * build), then the tools built, then the replay's job pre-checks run
  * (`pre-checks.ts`, failing `PreChecks.Refused`), then the settle a
  * real-clock lane owes a build that compiled.
  */

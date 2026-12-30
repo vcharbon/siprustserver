@@ -852,7 +852,7 @@ export const phase = Effect.fn("Replay.phase")(function*(request: PhaseRequest) 
       `prep${prepId} in ${batches} batch(es) of ${options.batchSize} cell(s), ` +
       `${limits.cells} at once, each capped at ${options.memoryMax}`
   )
-  // The row says whom the job waits for: whose build, whose lane.
+  /** Tells the job's row whom the job waits for: whose build, whose lane. */
   const watch = (holder: string | undefined) =>
     job === undefined ? Effect.void : jobs.waiting(job.id, holder ?? null).pipe(Effect.ignore)
   yield* (request.binaries ?? ((w: Tools.Watch) =>
