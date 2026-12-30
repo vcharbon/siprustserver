@@ -13,7 +13,9 @@ export default [
 
 export const checks: Checks = {
   "ring in time": (call) => {
-    const [rung, heard] = call.messages.filter(({ status }) => status === 180)
+    const ringing = call.messages.filter(({ status }) => status === 180)
+    const rung = ringing.find(({ direction }) => direction === "sent")
+    const heard = ringing.find(({ direction }) => direction === "received")
     if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
     const ms = Math.round((heard.at - rung.at) * 1000)
     return ms <= 500 ? [] : [`the ring reaches the caller after ${ms} ms`]

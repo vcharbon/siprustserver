@@ -142,7 +142,9 @@ export default [
 
 export const checks: Checks = {
   "ring in time": (call) => {
-    const [rung, heard] = call.messages.filter(({ status }) => status === 180)
+    const ringing = call.messages.filter(({ status }) => status === 180)
+    const rung = ringing.find(({ direction }) => direction === "sent")
+    const heard = ringing.find(({ direction }) => direction === "received")
     if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
     const ms = Math.round((heard.at - rung.at) * 1000)
     return ms <= 500 ? [] : [`the ring reaches the caller after ${ms} ms`]
@@ -150,10 +152,14 @@ export const checks: Checks = {
 }
 ```
 
+- `messages` holds each message as it crossed the wire, `sent` by a party of the test or `received`
+  by it. A retransmission is one more message: `find` takes the first.
 - Its line, `case-check`, stands beside the others and replaces none: a call that fails otherwise
   still fails. It runs on every lane, and never on a call that did not run.
 - One that throws, or answers no list of strings, fails its line. It waits for nothing: no promise.
-- A name that is no case of the module refuses the module.
+- A name that is no case of the module refuses the module, and so do `checks` that are no plain object.
+- In a session, `load` the file: an `import` brings its cases without their checks. `checked` of a
+  result has `case-check` where the check ran, and a pass prints it.
 - Nothing bounds it: one that never returns holds its run, or its session, until you kill the process.
 
 ## The run's values

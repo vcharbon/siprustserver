@@ -109,7 +109,9 @@ const ringing = defineBasicCase({
 })
 // One text for each thing wrong; none is a pass
 const inTime: CaseCheck = (call) => {
-  const [rung, heard] = call.messages.filter(({ status }) => status === 180)
+  const rings = call.messages.filter(({ status }) => status === 180)
+  const rung = rings.find(({ direction }) => direction === "sent")
+  const heard = rings.find(({ direction }) => direction === "received")
   if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
   const ms = Math.round((heard.at - rung.at) * 1000)
   return ms <= 500 ? [] : [\`the ring reaches the caller after \${ms} ms\`]
