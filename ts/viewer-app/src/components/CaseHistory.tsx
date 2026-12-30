@@ -234,7 +234,7 @@ export const CaseHistory = ({ view, total, caseId, lanes, onClose, onDelta }: {
                       <div className="muted cp-small">{statusOf(result)}</div>
                     </td>
                     <td className="mono cp-small">
-                      {result.checks.map((c) => <div key={`${c.anchor}${c.field}`}>✗ {c.anchor} · {c.field}</div>)}
+                      {result.checks.map((c, at) => <div key={at}>✗ {c.anchor} · {c.field}</div>)}
                       {(result.lines ?? []).filter((line) => line.waived).map((line, at) => (
                         <div key={`waived${at}`} className="muted">waived {line.name}{line.message === null ? "" : ` · ${line.message}`}</div>
                       ))}
