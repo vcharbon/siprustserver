@@ -17,7 +17,7 @@ bash({ command: string, session?: string, wait?: number }): Answer   // in the w
 ```ts
 type Answer = { session: string; printed: string; cut?: number } & (
   | { _tag: "Rejected"; errors: ReadonlyArray<{ line: number; column: number; message: string }> }
-  | { _tag: "Failed"; error: { tag: string; message: string; defect: boolean; next?: string } }
+  | { _tag: "Failed"; error: { tag: string; message: string; defect: boolean; next?: string }; names: ReadonlyArray<string> }
   | { _tag: "Done"; value: string; names: ReadonlyArray<string> }
   | { _tag: "Running"; id: string; since: string; progress?: string }
   | { _tag: "Job"; id: number; kind: "campaign" | "fuzz"; page: string }
@@ -48,26 +48,31 @@ sessions closed for more than 7 days.
 help(fn?): string;  examples(topic?): string
 lanes(): Effect<ReadonlyArray<LaneInfo>>               // clock, target, who holds it
 load(file): Effect<ReadonlyArray<Case>, CaseBroken>    // a case file of the workspace
-run(cases, { lane, times?, concurrency?, audio? }): Effect<RunResult, RunError>
-campaign.start({ name, lanes?, case? }): Effect<JobRef, JobRefused>
+run(cases, { lane, times?, concurrency?, within?, audio? }): Effect<RunResult, RunError>
+campaign.start({ name | sources, lanes?, case? }): Effect<JobRef, JobRefused>
 fuzz.start({ lane, seconds, rate?, seed?, only?, loss? }): Effect<JobRef, JobRefused>
 fuzz.failures(job): Effect<ReadonlyArray<FuzzFailure>>  // by signature: count, seeds, ladder()
 fuzz.replay(job, seed, { times? }): Effect<FuzzReplay>
 fuzz.minimise(job, seed): Effect<FuzzCause>
 job(id): Effect<JobInfo>                               // state, progress, results, log()
 
-interface RunResult { passed: number; failed: number; results: ReadonlyArray<CaseResult>; lane: string }
-interface CaseResult {
+interface RunResult { passed: number; failed: number; results: ReadonlyArray<CaseResult>
+  lane: string; within: number; openBefore: number /* calls the system held before the first cell */ }
+interface CaseResult extends CallView {
   case: string; status: "pass" | "failure" | "error" | "skipped" | "stopped"
   failures: ReadonlyArray<{ check: string; expected?: string; seen?: string; rfc?: string }>
+  leftOpen: ReadonlyArray<string>; bundle: string
+}
+interface CallView {
   legs: ReadonlyArray<Leg>; messages: ReadonlyArray<Message>
   heard: ReadonlyArray<{ listener: string; speaker: string; from: number; to: number }>
-  ladder(): string; bundle: string
+  ladder(): string
 }
 ```
 
 `RunError` is `LaneHeld` (by whom, since when), `LaneUnready` or `LaneUnknown`. A failing case is
-a result and never an error.
+a result and never an error. A cell is answered when its call settled: a correlation window that
+follows holds its keys and not the result.
 
 ## 9. Who holds what
 
@@ -75,18 +80,22 @@ a result and never an error.
 |---|---|---|
 | a session, its lane standing, no run | yes | no |
 | a session's run on a real-clock lane | yes | yes |
+| a session's fuzz replay or reduction | yes | yes |
 | a campaign or a fuzz job | yes | yes, on a real-clock lane |
 
-A job waits for a lane as it does for another job's, its row naming the session. A session's
-`run` on a lane that another holds fails at once with `LaneHeld`.
+A job waits for a lane that another job holds, and is refused at once by one that a session of
+another agent holds. A session's `run` on a lane that another holds fails at once with `LaneHeld`.
 
 ## 11. The batch process's new input lines
 
 - `{"hangup":{"specs":[…]}}`: the scripts of the cells named, or of every cell when `specs` is
   absent, stop where they are; the generic close ends their calls. Each writes its `cell` line,
   its outcome `stopped`, within 10 s.
-- `{"gates":{"ask":n}}`: the end's gates read now, answered `{"gates":{"ask":n,…}}` in the form of
+- `{"gates":{"ask":n}}`: the end's gates read now, over the cells placed since the last ask, answered `{"gates":{"ask":n,…}}` in the form of
   the `end` line. The caller asks when no cell runs.
+
+A stop writes `hangup` and reads the cell lines before it interrupts anything. The process's kill
+grace is 15 s.
 
 SIGTERM, and a standard input closed by the death of its writer while cells run, do as `hangup`
 without `specs`; the process then ends.
@@ -94,11 +103,12 @@ without `specs`; the process then ends.
 ## 13. A check in code
 
 ```ts
-check: (call: CaseResult) => ReadonlyArray<string>   // one line per thing wrong; none passes
+export const checks: Record<string /* case */, (call: CallView) => ReadonlyArray<string>>
+// one line per thing wrong; an empty answer passes
 ```
 
-Its line is `case-check`. The function is the case module's, called in the process that judges
-the cell, once the cell's records are joined.
+Its line is `case-check`, answered in the process that judges the cell. A name that is no case of
+the module refuses the module.
 
 ## 17. The workspace's settings
 
