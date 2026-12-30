@@ -28,7 +28,7 @@ SMOKE = "kill-worker-smoke"
 
 
 def runner(content: Content, tmp_path: Path, rules: list[Rule] | None = None) -> tuple[Runner, FakeExecutor]:
-    clock, fake = simulated(rules)
+    clock, fake = simulated(rules, list(content.shapes))
     return Runner(content, SCHEMAS, LAB, fake, clock, tmp_path / "results", say=lambda _m: None), fake
 
 
