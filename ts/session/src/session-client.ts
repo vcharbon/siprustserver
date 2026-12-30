@@ -273,4 +273,16 @@ export const stop = Effect.fn("SessionClient.stop")(function*(root: string, id: 
   return yield* killed(root, record, target, `did not close within ${shownTime(bounds.stops)}`)
 })
 
+/**
+ * Asks the session `id`, for `by`, to give back `target`, which it holds;
+ * answers what it said, `None` where it did not answer within `bound`. The
+ * session goes on, whatever comes of it.
+ */
+export const giveBack = Effect.fn("SessionClient.giveBack")(function*(root: string, id: string, target: string, by: string, bound: Duration.Input) {
+  const stopped = yield* asked(root, id, bound, (client) => client.Stop({ target, by })).pipe(
+    Effect.catchTag("RpcClientError", lost(root, id))
+  )
+  return Option.map(stopped, ({ said }) => said)
+})
+
 export * as SessionClient from "./session-client.ts"

@@ -62,10 +62,10 @@ const recording = Effect.fn("SessionMain.recording")(function*(start: Start) {
 const listening = (directory: string, evaluator: Evaluator.Evaluator, called: (code: string) => Effect.Effect<void>, close: Effect.Effect<unknown>, id: string) => {
   const handlers = SessionRpc.toLayer({
     Evaluate: ({ code, wait }) => Effect.andThen(called(code), evaluator.evaluate(code, Duration.seconds(Math.min(wait, MAX_WAIT_S)))),
-    Stop: ({ target }) =>
+    Stop: ({ by, target }) =>
       target === id
         ? Effect.as(close, { session: id, target, said: `${id} closes`, names: [], sessionEnded: true })
-        : evaluator.stop(target),
+        : evaluator.stop(target, by),
     Ping: () => Effect.void
   })
   return HttpRouter.serve(RpcServer.layerHttp({ group: SessionRpc, path: PATH, protocol: "http", disableTracing: true }), { disableLogger: true, disableListenLog: true }).pipe(

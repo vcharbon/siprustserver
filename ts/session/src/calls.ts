@@ -136,6 +136,11 @@ export class Calls {
     return Effect.provideService(effect, Current, call)
   }
 
+  /** `effect` run as the code of no call. */
+  static aside<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.provideService(effect, Current, undefined)
+  }
+
   info(): ReadonlyArray<CallInfo> {
     return this.#all.map((call) => ({
       id: call.id,

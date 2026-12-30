@@ -8,7 +8,9 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
+import * as path from "node:path"
 import { type Answer, NothingToStop, type RejectedError, type Stopped } from "./answer.ts"
 import { BoundedText } from "./bounded-text.ts"
 import { type Call, Calls } from "./calls.ts"
@@ -20,7 +22,7 @@ import { withAgentFrames } from "./frames.ts"
 import { general } from "./general.ts"
 import { examplesText, helpText, type Served } from "./help.ts"
 import * as ModuleLoads from "./module-loads.ts"
-import { type SessionHost, type SessionModule, StartedJob } from "./session-module.ts"
+import { type SessionHost, type SessionModule, StartedJob, type StopOf } from "./session-module.ts"
 import { limited, limitedErrors, shown } from "./shown.ts"
 import { positionOf, read, type Read } from "./snippet.ts"
 import { surfaceText } from "./surface-text.ts"
@@ -43,8 +45,8 @@ export interface Options {
 
 export interface Evaluator {
   readonly evaluate: (code: string, wait: Duration.Input) => Effect.Effect<Answer>
-  /** Stops a running call: its fiber is interrupted, and what it cleans up waited for. */
-  readonly stop: (id: string) => Effect.Effect<Stopped, NothingToStop>
+  /** Stops a running call, its fiber interrupted, or what a module holds, `by` naming who asks for it; what they clean up is waited for. */
+  readonly stop: (target: string, by?: string) => Effect.Effect<Stopped, NothingToStop>
   /** Stops every running call, as {@link Evaluator.stop} does. */
   readonly stopAll: Effect.Effect<void>
   /** An error no call's fiber saw, told in the output of the last call, on the console before the first. */
@@ -79,6 +81,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
 
   const valueShown = (value: unknown): string => shown(value, calls.frames)
   const all: Array<Served> = []
+  const stops: Array<StopOf> = []
   const host: SessionHost = {
     id: session,
     directory: options.directory,
@@ -87,12 +90,23 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     write: (text) => void calls.write(text),
     print: (line) => void calls.print(line),
     shown: valueShown,
+    aside: Calls.aside,
     progress: (line) =>
       Effect.sync(() => {
         const call = calls.current()
         if (call !== undefined) call.progress = line
       }),
     holds: options.holds,
+    stops: (stop) => void stops.push(stop),
+    load: (file) =>
+      Effect.tryPromise({
+        try: () => {
+          const snapshot = checker.standing(path.resolve(workspace, file), path.join(workspace, "code.ts"))
+          if (snapshot === undefined) throw new Error("the workspace holds no such file")
+          return ModuleLoads.loaded(loads, file, snapshot)
+        },
+        catch: (error) => error instanceof Error ? error.message : String(error)
+      }),
     calls: () => calls.info(),
     output: (id) => calls.output(id),
     wait: (id, seconds) => calls.wait(id, seconds),
@@ -194,9 +208,22 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     return answered(call)
   })
 
-  const stop = Effect.fn("Session.stop")(function*(target: string) {
+  /** What the modules that hold `target` said of its stop; undefined where it is no module's. */
+  const stoppedByModule = Effect.fn("Session.stoppedByModule")(function*(target: string, by: string | undefined) {
+    for (const stop of stops) {
+      const stopping = yield* Effect.forkIn(stop(target, by), fibers)
+      const said = yield* Fiber.join(stopping).pipe(Effect.timeoutOption(cleanUp))
+      if (Option.isNone(said)) return `${target} was told to stop and still ends after ${Duration.format(cleanUp)}`
+      if (said.value !== undefined) return said.value
+    }
+    return undefined
+  })
+
+  const stop = Effect.fn("Session.stop")(function*(target: string, by?: string) {
     const call = calls.get(target)
     if (call?.fiber === undefined) {
+      const said = yield* stoppedByModule(target, by)
+      if (said !== undefined) return { session, target, said, names: [], sessionEnded: false }
       const running = calls.running.map(({ id }) => id)
       return yield* new NothingToStop({ target, next: running.length === 0 ? "No call runs." : `Running: ${running.join(", ")}.` })
     }

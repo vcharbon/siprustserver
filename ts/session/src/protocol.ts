@@ -12,8 +12,8 @@ export const PATH = "/session"
 
 const Evaluate = Rpc.make("Evaluate", { payload: { code: Schema.String, wait: Schema.Number }, success: Answer })
 
-/** Stops a running call by its id, or the session by its own. */
-const Stop = Rpc.make("Stop", { payload: { target: Schema.String }, success: Stopped, error: NothingToStop })
+/** Stops a running call by its id, the session by its own, or what a module holds. `by` names another process that asks. */
+const Stop = Rpc.make("Stop", { payload: { target: Schema.String, by: Schema.optionalKey(Schema.String) }, success: Stopped, error: NothingToStop })
 
 /** Answered at once by a process that is not blocked. */
 const Ping = Rpc.make("Ping")

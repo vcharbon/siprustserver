@@ -6,6 +6,7 @@
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 import { expect, it } from "vitest"
 import { client, INITIALIZE, inWorkspace, served, sessionIn, tokenIn } from "./mcp-client.ts"
 
@@ -91,6 +92,19 @@ it("tells what it cannot do as a result that says what to do next", () =>
       expect(yield* call("run_code", {})).toMatch(/^error .*code/s)
       expect(yield* call("stop", { target: "r1" })).toMatch(/^error NotStopped: r1 is a call of a session\nnext: /)
       expect(yield* call("stop", { target: "nothing" })).toMatch(/^error NotStopped: there is no nothing to stop\nnext: A target is `r12`/)
+      expect(yield* call("stop", { target: "lane:reference" })).toMatch(/^error NotStopped: no session holds the lane reference\n/)
+    })
+  ))
+
+/** A module whose `keep` holds a lane. */
+const KEEPER = fileURLToPath(new URL("../../session/test/fixtures/keeper.ts", import.meta.url))
+
+it("stops a lane in the session that holds it, whichever it is", () =>
+  inWorkspace("[mcp]\n", (root) =>
+    Effect.gen(function*() {
+      const { call, ended } = yield* client(root, { sessionModules: [KEEPER] })
+      const session = sessionIn(yield* ended("run_code", { code: "yield* keep(\"reference\")" }))
+      expect(yield* call("stop", { target: "lane:reference" })).toBe(`reference is given to nobody (session ${session})`)
       expect(yield* call("stop", { target: "lane:reference" })).toMatch(/^error NotStopped: no session holds the lane reference\n/)
     })
   ))

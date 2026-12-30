@@ -33,6 +33,13 @@ export interface OfferedPackage {
   readonly from: string
 }
 
+/**
+ * Stops `target` where it is the module's and says what it did; undefined
+ * where it is not. `by` names who asks for what the session holds, where it is
+ * not the session's own user.
+ */
+export type StopOf = (target: string, by: string | undefined) => Effect.Effect<string | undefined>
+
 /** What a session gives the modules that serve it. */
 export interface SessionHost {
   readonly id: string
@@ -48,10 +55,16 @@ export interface SessionHost {
   readonly print: (line: string) => void
   /** A value as text, as an answer shows it. */
   readonly shown: (value: unknown) => string
+  /** Runs `effect` so that what it prints goes to the session's log and to no call's output. */
+  readonly aside: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** States how far the call that runs has come, in place of what it stated before. */
   readonly progress: (line: string) => Effect.Effect<void>
   /** States the lanes the session holds, in place of those it stated before. */
   readonly holds: (lanes: ReadonlyArray<string>) => Effect.Effect<void>
+  /** Has `stop` asked of each target that is no call of the session, `lane:<name>` for one. */
+  readonly stops: (stop: StopOf) => void
+  /** What the file at `file`, a path from the workspace's root, exports as it stands now; fails with why it does not load. */
+  readonly load: (file: string) => Effect.Effect<Readonly<Record<string, unknown>>, string>
   readonly calls: () => ReadonlyArray<CallInfo>
   readonly output: (id: string) => string
   readonly wait: (id: string, seconds: number) => Effect.Effect<Waited, NoSuchCall>
