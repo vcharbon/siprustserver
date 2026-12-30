@@ -49,7 +49,7 @@ export const answeredOf = (compiled: CompiledCell.CompiledCell): Result.Result<A
   if (claim === undefined) {
     return stated
       ? Result.succeed({ compiled, notRequested })
-      : Result.fail(`${compiled.id}: states no ${CALL_RECORDS} claim: the simulated lane counts every call's records`)
+      : Result.fail(`${compiled.id}: states no ${CALL_RECORDS} claim: a campaign counts every call's records. Add \`claims: { "${CALL_RECORDS}": { count: 1 } }\`, or the count that is right`)
   }
   if (stated) return Result.fail(`${compiled.id}: states its ${CALL_RECORDS} claim both in its document and beside it`)
   const post = compiled.document.postconditions

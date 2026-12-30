@@ -597,6 +597,8 @@ match = "to-user"              # what tells its calls apart there: to-user | hea
 # header = "X-Correlation"      # with header: the one the system copies to the called side
 # extract = "^[^-]+-(.*)$"      # with call-id: the pattern whose first group is the caller's Call-ID
 # black_box = true             # a system that is not the reference one: only calls no compliant system may fail
+# cells = "end!=keepalive-unanswered"   # the calls its system can pass, as `--fuzz-cells` states them; a run's own `=` on a dimension holds over it
+# rates = ["refer=0"]          # the share of the calls a part of the draw takes, as `--fuzz-rate` states it
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
 # site_refusal = "…"            # top level: why the site starts no replay on this lane (a capture's,

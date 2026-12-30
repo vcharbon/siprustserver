@@ -18,7 +18,7 @@ export interface StartedJob {
 export interface FuzzOptions {
   /** A lane whose file states `[fuzz]`: where its system sends the calls. One that does not refuses the job and says what to add. */
   readonly lane: string
-  /** What to draw among, in the words a failure's `draw` starts with: `"end=caller-bye|callee-bye,talk=short,1xx!=reliable"`. Every call by default. */
+  /** What to draw among, in the words a failure's `draw` starts with: `"end=caller-bye|callee-bye,talk=short,1xx!=reliable"`. By default every call that the lane's file says its system can pass (`[fuzz]`). */
   readonly cells?: string
   /** 100 by default. */
   readonly calls?: number
@@ -109,7 +109,7 @@ export interface Jobs {
   /** The job of this number as it stands: its state, how far it is, and once it is over what it found. */
   job(id: number): Effect.Effect<JobInfo, JobUnread>
   readonly campaign: {
-    /** Runs a campaign as a job, kept in the history of the site: one of `campaign.list()` by its name, or case files of the workspace. On the campaign's own lanes, or on every lane, where `lanes` names none. */
+    /** Runs a campaign as a job, kept in the history of the site: one of `campaign.list()` by its name, or case files of the workspace. On the campaign's own lanes, or on every lane, where `lanes` names none. Each case states what it claims of its call records, `claims: { "call-records": { count: 1 } }` for a call answered or refused: a file where one does not is refused whole, and the job's `log()` names the case. */
     start(nameOrFiles: string | ReadonlyArray<string>, options?: { readonly lanes?: ReadonlyArray<string> }): Effect.Effect<StartedJob, JobRefused>
     /** The campaigns of the pack and those of the workspace's configuration file (`[campaign.<name>]`). */
     list(): Effect.Effect<ReadonlyArray<CampaignInfo>, JobRefused>

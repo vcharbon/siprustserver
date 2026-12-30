@@ -12,6 +12,11 @@
  *   pattern `extract` in the Call-ID.
  * - `black_box`: only calls that no compliant system may fail are drawn. For a
  *   system that is not the reference one.
+ * - `cells`: the calls its system can pass, in the words of a draw
+ *   (`end!=keepalive-unanswered`). A run that keeps values of the same
+ *   dimension by a `=` of its own draws those.
+ * - `rates`: the share of the calls that a part of the draw takes, where its
+ *   system asks for another than the generator's: `refer=0`.
  *
  * A lane without the table runs no drawn call.
  */
@@ -28,7 +33,9 @@ export const Table = Schema.Struct({
   match: Schema.Literals(MATCHES),
   header: Schema.optionalKey(Text),
   extract: Schema.optionalKey(Text),
-  black_box: Schema.optionalKey(Schema.Boolean)
+  black_box: Schema.optionalKey(Schema.Boolean),
+  cells: Schema.optionalKey(Text),
+  rates: Schema.optionalKey(Schema.Array(Text))
 })
 export interface Table extends Schema.Schema.Type<typeof Table> {}
 

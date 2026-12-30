@@ -139,7 +139,16 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           _tag: "Failed",
           error: { tag: "JobRefused", next: expect.stringContaining("[fuzz]") }
         })
-      }), (lane) => lane.replace(/\n\[fuzz\][^[]*/, "\n")))
+      }), (lane) => lane.replace(/\n\[fuzz\][^]*?(?=\n\[)/, "\n")))
+
+  it("refuse words that no call spells before a job starts", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        const refused = (cells: string) => asked(place, id, `yield* fuzz({ lane: "reference", cells: "${cells}" })`)
+        expect(yield* refused("talk=shrt")).toMatchObject({ _tag: "Failed", error: { tag: "JobRefused", message: expect.stringContaining("no cell states talk=shrt") } })
+        expect(yield* refused("end=caller-bye,end=callee-bye")).toMatchObject({ _tag: "Failed", error: { message: expect.stringContaining("keeps no cell") } })
+      })))
 
   it("run a shape of the pack beside its example", () =>
     onReference((place) =>

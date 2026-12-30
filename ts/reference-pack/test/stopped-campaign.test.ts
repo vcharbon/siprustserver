@@ -21,6 +21,7 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import { SqlClient } from "effect/unstable/sql/SqlClient"
 import { spawn } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -193,6 +194,8 @@ describe.skipIf(!served || skipping)("a campaign that ends during a held call", 
     await Effect.runPromise(Fiber.interrupt(running))
     expect(hungUpBy(written, ingressOf(dir)).size, "a BYE from each party, on its own leg").toBe(2)
     expect(causesOf(written), "the call ended by a party, not by the runner's stop").toEqual(["remote_bye"])
+    const [stored] = await on(SCRATCH, Effect.flatMap(SqlClient, (sql) => sql<{ readonly detail: string }>`SELECT detail FROM runs ORDER BY id DESC LIMIT 1`))
+    expect(stored?.detail).toBe("the run was stopped before its report")
   })
 
   it("hangs up both legs and leaves no batch process where the campaign's whole process group is killed", async () => {

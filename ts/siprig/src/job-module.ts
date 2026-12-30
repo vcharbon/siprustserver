@@ -51,8 +51,8 @@ export interface JobPack<L extends LaneView.View, R> {
   readonly unnamed: Effect.Effect<string, string, R>
   /** The lanes, by id or short form, of a campaign that names none. */
   readonly lanesOf: (catalog: LaneCatalog.Catalog<L>) => Effect.Effect<ReadonlyArray<string>, never, R>
-  /** `callfuzz-out`, with the generator beside it. */
-  readonly reader: string
+  /** The generator of the drawn calls, and what reads them. */
+  readonly binaries: FuzzGenerator.Binaries
   /** The session tree. */
   readonly sessions: string
   /** The store and the entry points of the jobs. */
@@ -65,6 +65,8 @@ const CPS = 5
 
 /** The seeds a job draws its own among. */
 const SEEDS = 1_000_000_000
+
+const BUILD = "Build callfuzz and callfuzz-load."
 
 const CORRECT = "Correct it, then start the job again."
 
@@ -166,7 +168,7 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
         Effect.andThen(Effect.sync(() => placings.set(lane.id, placed.add(placing))), tellHeld),
         () => Effect.sync(() => placed.delete(placing)).pipe(Effect.andThen(tellHeld), Effect.andThen(Deferred.succeed(placing.ended, undefined)))
       )
-      return yield* Effect.andThen(own, FuzzGenerator.ran(pack.reader, args, {}, (line) => void Effect.runFork(tell(line)))).pipe(
+      return yield* Effect.andThen(own, FuzzGenerator.ran(pack.binaries.reader, args, {}, (line) => void Effect.runFork(tell(line)))).pipe(
         Effect.scoped,
         Effect.provide(hosting),
         Effect.mapError((error) => error._tag === "GeneratorFailed" ? asUnready(error) : error),
@@ -175,7 +177,7 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
     }).pipe(Effect.scoped, Effect.provideContext(context))
 
   const readerOn = (lane: string): Reader => ({
-    read: (args) => Effect.mapError(FuzzGenerator.ran(pack.reader, args), ({ message }) => new JobUnread({ detail: message, next: "Build callfuzz and callfuzz-load." })),
+    read: (args) => Effect.mapError(FuzzGenerator.ran(pack.binaries.reader, args), ({ message }) => new JobUnread({ detail: message, next: BUILD })),
     placed: placedOn(lane)
   })
 
@@ -208,7 +210,9 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
       Effect.gen(function*() {
         const wrong = wrongOption(options)
         if (wrong !== undefined) return yield* refuse(wrong)
-        const { lane } = yield* fuzzedIn(yield* catalogued, options.lane)
+        const { fuzz, lane } = yield* fuzzedIn(yield* catalogued, options.lane)
+        const undrawn = yield* Effect.mapError(FuzzGenerator.refusalOf(pack.binaries.generator, fuzz, options.cells ?? ""), ({ message }) => refuse(message, BUILD))
+        if (undrawn !== undefined) return yield* refuse(`no call is drawn from these \`cells\`: ${undrawn}`)
         const seed = options.seed ?? (yield* Random.nextIntBetween(1, SEEDS))
         return yield* started("fuzz")(JobStart.fuzz(pack.sessions, {
           lane: lane.id,
@@ -256,7 +260,15 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
   return { ...functions }
 })
 
-const examplesOn = (lane: string): ReadonlyArray<Example> => [
+/** What the examples of a pack's jobs name. */
+export interface Named {
+  /** A lane that says where its system sends the drawn calls; no example fuzzes where absent. */
+  readonly fuzzed?: string
+  /** What a campaign start names, and its lane. */
+  readonly campaign: { readonly files: ReadonlyArray<string>; readonly lane: string } | { readonly name: string; readonly lane: string }
+}
+
+const fuzzExamplesOn = (lane: string): ReadonlyArray<Example> => [
   {
     topic: "fuzz",
     title: "Fuzz a lane, then find what its most frequent failure needs. The number is the one the first call answers",
@@ -273,29 +285,34 @@ if (worst !== undefined) print(worst, yield* worst.ladder(), yield* worst.minimi
 //   import { defineBasicCase } from "@sip/basic-case"
 //   export default [defineBasicCase({ title: "what fails", shape: "basic_call", caller: "sip:alice@atlanta.example.com",
 //     callee: "sip:bob@biloxi.example.com", final: [{ field: "status", eq: 200 }], claims: { "call-records": { count: 1 } } })]
-// A campaign runs only the cases that claim their call records.
 // It fails until the system is corrected. Then commit the file
 yield* run(yield* load("fuzzed.ts"), { lane: "${lane}" })`
   },
-  FlowExample.flowExampleOn(lane),
-  {
-    topic: "campaign",
-    title: "Run a file of cases as a campaign, and read its results",
-    code: `
-yield* campaign.start(["cases.ts"], { lanes: ["${lane}"] })
+  FlowExample.flowExampleOn(lane)
+]
+
+const campaignExample = (campaign: Named["campaign"]): Example => ({
+  topic: "campaign",
+  title: "files" in campaign ? "Run a file of cases as a campaign, and read its results" : "Run a campaign, and read its results",
+  code: `
+yield* campaign.start(${"files" in campaign ? `[${campaign.files.map((file) => JSON.stringify(file)).join(", ")}]` : JSON.stringify(campaign.name)}, { lanes: ["${campaign.lane}"] })
 
 // the next call
 const ran = yield* (yield* job(13)).ended()
 yield* ran.result()`
-  }
+})
+
+const examplesOf = ({ campaign, fuzzed }: Named): ReadonlyArray<Example> => [
+  ...(fuzzed === undefined ? [] : fuzzExamplesOn(fuzzed)),
+  campaignExample(campaign)
 ]
 
-/** The module over `pack`, its examples on the lane `lane`. */
-export const jobModuleOf = <L extends LaneView.View, R>(pack: JobPack<L, R>, lane: string): SessionModule => ({
+/** The module over `pack`, its examples naming what `named` says. */
+export const jobModuleOf = <L extends LaneView.View, R>(pack: JobPack<L, R>, named: Named): SessionModule => ({
   name: "jobs",
   summary: "drawn calls and campaigns as jobs, which outlive the session",
   surface: { file: fileURLToPath(new URL("./job-surface.ts", import.meta.url)), interface: "Jobs" },
-  examples: examplesOn(lane),
+  examples: examplesOf(named),
   make: (host) => functionsOf(pack, host)
 })
 

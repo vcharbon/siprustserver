@@ -48,6 +48,27 @@ const matchOf = ({ extract, header, match }: LaneFuzz.Table): ReadonlyArray<stri
   ...(extract === undefined ? [] : ["--correlation-extract", extract])
 ]
 
+const termsOf = (cells: string): ReadonlyArray<string> => cells.split(",").map((term) => term.trim()).filter((term) => term !== "")
+
+/** The dimension that `term` keeps values of; undefined where it leaves them out. */
+const keptBy = (term: string): string | undefined => /^([^=!]+)=/.exec(term)?.[1]
+
+/** The words of `asked` on a lane whose system passes `passed`: a dimension whose values `asked` keeps is drawn as it says. */
+export const cellsOf = (passed: string, asked: string): string => {
+  const kept = termsOf(asked).flatMap((term) => keptBy(term) ?? [])
+  return [...termsOf(passed).filter((term) => !kept.includes(term.split(/!?=/)[0]!)), ...termsOf(asked)].join(",")
+}
+
+/** What the calls of a run that asks for `asked` on a lane that states `fuzz` are drawn among. */
+const drawOf = (fuzz: LaneFuzz.Table, asked: string): ReadonlyArray<string> => {
+  const cells = cellsOf(fuzz.cells ?? "", asked)
+  return [
+    ...(cells === "" ? [] : ["--fuzz-cells", cells]),
+    ...(fuzz.rates ?? []).flatMap((rate) => ["--fuzz-rate", rate]),
+    ...(fuzz.black_box === true ? ["--fuzz-black-box"] : [])
+  ]
+}
+
 const audioOf = (lane: LaneView.Hosted, dir: string): ReadonlyArray<string> => [
   "--fuzz-audio",
   dir,
@@ -65,8 +86,7 @@ export const argsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table, ask: Ask, di
     ...matchOf(fuzz),
     ...(routesItself(lane) ? [] : ["--route-pin-to-uas"]),
     ...["--scenario", "fz_cell=1", "--fuzz-seed", ask.seed],
-    ...(ask.cells === "" ? [] : ["--fuzz-cells", ask.cells]),
-    ...(fuzz.black_box === true ? ["--fuzz-black-box"] : []),
+    ...drawOf(fuzz, ask.cells),
     ...(ask.audio ? audioOf(lane, dir) : []),
     ...["--cps", String(ask.calls / seconds), "--duration", String(seconds)],
     ...["--metrics-addr", "127.0.0.1:0", "--background-record-every", "1", "--out-dir", dir],
@@ -120,5 +140,9 @@ export const ran = (command: string, args: ReadonlyArray<string>, env: Readonly<
     child.once("close", (code) => resume(Effect.succeed({ code, said: said.join("") })))
     return child.pid === undefined ? Effect.void : ended(child.pid)
   })
+
+/** Why the generator `binary` draws no call among `cells` on a lane that states `fuzz`, or `undefined`: a word that no call spells, words that leave no call. */
+export const refusalOf = (binary: string, fuzz: LaneFuzz.Table, cells: string): Effect.Effect<string | undefined, GeneratorFailed> =>
+  Effect.map(ran(binary, [...drawOf(fuzz, cells), "--list-shapes"]), ({ code, said }) => (code === 0 ? undefined : /^error: (.*)$/m.exec(said)?.[1] ?? said.trim()))
 
 export * as FuzzGenerator from "./fuzz-generator.ts"

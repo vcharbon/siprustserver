@@ -33,8 +33,11 @@ CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
 
 A lane whose file states `[fuzz]` (ADR-0060 appendix, the lane file) runs the same calls as a job:
 `called` is the address its system routes them to, `match` how a call is told from another there
-(`to-user`, `header`, `call-id`), and `black_box = true` stands for a system you do not run. The
-job places them from `called` and its two neighbour ports, and its directory is a run as below.
+(`to-user`, `header`, `call-id`), and `black_box = true` stands for a system you do not run. The table
+also leaves out the calls its system cannot pass: `cells = "end!=keepalive-unanswered"` where it pings
+no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The words are those of
+`--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
+all the same. The job places them from `called` and its two neighbour ports, and its directory is a run as below.
 
 ```bash
 siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1

@@ -32,7 +32,7 @@ const JOBS: JobPack<LaneView.View, NodeServices.NodeServices> = {
   campaigns: Effect.flatMap(packed, ({ manifest }) => definedOf(manifest, workspace)),
   unnamed: Effect.map(packed, ({ manifest }) => manifest.name),
   lanesOf: (catalog) => Effect.succeed(lanesOf("", catalog)),
-  reader: FuzzGenerator.binariesOf(env, CHECKOUT).reader,
+  binaries: FuzzGenerator.binariesOf(env, CHECKOUT),
   sessions,
   store: Layer.unwrap(Effect.map(packed, (pack) =>
     Layer.merge(
@@ -42,4 +42,4 @@ const JOBS: JobPack<LaneView.View, NodeServices.NodeServices> = {
   services: PACK.services
 }
 
-export const sessionModule = jobModuleOf(JOBS, "reference")
+export const sessionModule = jobModuleOf(JOBS, { fuzzed: "reference", campaign: { files: ["cases.ts"], lane: "reference" } })
