@@ -95,13 +95,19 @@ no INVITE goes out:
 - on `new_call` and on `call_failure`, the caller gets 503;
 - on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
 
-**The transport of a leg.** Each home uses one transport: UDP, or TCP (ADR-0085). A route can
-state the transport of the leg that it dials, `udp` or `tcp`, in `destination.transport`. The
+**The transport of a leg.** Each home uses one transport: UDP, TCP or TLS (ADR-0085). A route can
+state the transport of the leg that it dials, `udp`, `tcp` or `tls`, in `destination.transport`. The
 call engine then dials from the home that has this transport on the IP address of the caller's
 home. If there is no such home, no INVITE goes out, as for an unknown home name. A route that
 states no home and no transport uses UDP. If the worker has no UDP on that address, the call
 engine dials from the home of the caller. For a transfer, the leg that sent the REFER takes the
 place of the caller. The size of a message never changes its transport.
+
+To dial a peer that TLS authenticates, put its name in `destination.peer` (ADR-0087). The leg uses a
+connection that this peer already has open, for example a box behind a NAT. If there is none, the
+worker opens one, if the configuration gives an address for the peer. If not, the attempt fails at
+once. A route that names a peer and states no transport uses TLS. Behind a front proxy, a route
+over TLS must name the peer.
 
 When no connection opens to a callee, the leg fails after the time to connect (1.5 s
 by default), or at once if the callee refuses the connection. `call_failure` gets
@@ -516,9 +522,9 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
 | Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. An interval below the 90 s floor draws 422 when the request supports `timer`, and is raised to the floor when it does not. The worker runs no session timer of its own. |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
-| Transport | UDP |
+| Transport | UDP, TCP and TLS: one for each home |
 
-Not supported: TCP and TLS, digest authentication, REGISTER, attended transfer (Replaces), DNS
+Not supported: digest authentication, REGISTER, attended transfer (Replaces), DNS
 SRV for a destination, and media. The worker handles signalling only. RTP flows between the
 endpoints or through your media servers.
 
