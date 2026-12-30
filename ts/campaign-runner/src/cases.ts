@@ -116,10 +116,15 @@ const dialsOf = (document: Pivot.PivotV3) => {
 
 /**
  * The endpoints at a lane's called end: those an attempt of a call lands on
- * and no call places from, in the order the calls dial them; every other
- * endpoint is at its caller end.
+ * and no call places from, in the order the calls dial them, or, where the
+ * document places no call, its called parties' that no caller speaks from;
+ * every other endpoint is at its caller end.
  */
 export const calledOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
+  if (document.calls.length === 0) {
+    const callers = endpointsOfKind(document, "uac")
+    return [...new Set(endpointsOfKind(document, "uas"))].filter((endpoint) => !callers.includes(endpoint))
+  }
   const { dialled, callers } = dialsOf(document)
   return dialled.filter((endpoint) => !callers.has(endpoint))
 }

@@ -83,25 +83,37 @@ export const ownVariables = (step: string): OwnVariables => ({
 /** `values` as bytes of a datagram, for those no text holds: a zero, a lone LF, what is no UTF-8. */
 export const bytes = (...values: ReadonlyArray<number>): Uint8Array => Uint8Array.from(values)
 
-/** `text` as a raw resource stores it: a `${` of the author's own opens no variable. */
+/** `text`, a character a byte, as a raw resource stores it: a `${` of the author's own opens no variable. */
 const literal = (text: string): string => text.replaceAll("${", "${$}{")
 
 const encoder = new TextEncoder()
 
+/** `bytes` as a text of a character each, and back. */
+const latin = (bytes: Uint8Array): string => Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")
+const ofLatin = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0))
+
+/** A template's text as its source shows it, but the backslash that keeps a backtick or a `${` in it. */
+const shown = (raw: string): string => raw.replace(/\\(?=`|\$\{)/g, "").replaceAll("\n", "\r\n")
+
 /**
- * The datagram a template writes, exactly as it reads: UTF-8, each line end of
- * the template a CRLF (RFC 3261 §7), the run's variables resolved when it
- * leaves, a text or a number put in as it is, {@link bytes} untouched. The
- * first line follows the opening backtick, and the empty line that ends the
- * header block is written.
+ * The datagram a template writes, exactly as its source reads: UTF-8, each
+ * line end of the template a CRLF (RFC 3261 §7), a backslash a backslash but
+ * before a backtick or a `${`, the run's variables resolved when it leaves, a
+ * text, a number or {@link bytes} put in as it is. The first line follows the
+ * opening backtick, and the empty line that ends the header block is written.
  */
 export const sip = (template: TemplateStringsArray, ...values: ReadonlyArray<Variable | Uint8Array | string | number>): Uint8Array => {
-  const pieces = template.flatMap((text, at) => {
+  let datagram = ""
+  let stated = ""
+  for (const [at, raw] of template.raw.entries()) {
+    stated += latin(encoder.encode(shown(raw)))
     const value = values[at]
-    const written = encoder.encode(literal(text.replace(/\r?\n/g, "\r\n")))
-    if (value === undefined) return [written]
-    if (value instanceof Uint8Array) return [written, value]
-    return [written, encoder.encode(value instanceof Variable ? value.toString() : literal(String(value)))]
-  })
-  return Uint8Array.from(pieces.flatMap((piece) => [...piece]))
+    if (value instanceof Variable) {
+      datagram += literal(stated) + latin(encoder.encode(value.toString()))
+      stated = ""
+    } else if (value !== undefined) {
+      stated += latin(value instanceof Uint8Array ? value : encoder.encode(String(value)))
+    }
+  }
+  return ofLatin(datagram + literal(stated))
 }

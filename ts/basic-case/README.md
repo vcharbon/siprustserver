@@ -5,13 +5,29 @@ usual shape is a `defineBasicCase` (`src/case.ts`). Any other is written step by
 `CallFlow` and made a cell by `defineFlow`: leg `A` is the caller's, toward the system, leg `B`
 the called party's, from it. The stack writes what a message needs beyond what its step states.
 
-To check a source without running it: `siprig-campaign validate --sources <file>`.
+- A step returns its id. A later one names it: `from` is the step it follows (the call's start
+  where absent), `ms` how long after.
+- `auto: true` marks what a stack sends unasked (a 100, the ACK of a final): on an `expect` it is
+  recorded, never required.
+- `ANSWER` is the form's SDP answer, and `REWRITE` puts the lane's own address and port in it.
+
+```sh
+export SIPRIG_PACK=<pack directory>   # its lanes run the case; reference-pack/ is one
+siprig-campaign validate --sources /abs/my-case.ts
+siprig-campaign run --sources /abs/my-case.ts --lanes simulated   # its store: DATABASE_URL
+```
+
+`run` prints a line per cell, `PASS` or `FAIL`, with each failed check under it and the cell's
+directory at its end: `verdict.json` names the step that failed and what arrived,
+`recording/A.jsonl` holds every message of leg `A` as it crossed the wire. Exit 0: every cell
+passed.
 
 ## A message the stack would not write
 
 **Some lines of it.** An ordinary `send` with `lines`, each in place of the stack's line of that
-name (a list for several, `start-line` for the first line), and `omit` for lines left out. The
-rest stays the stack's, and nothing else is adjusted.
+name (a list for several, `start-line` for the first line), and `omit` for lines left out. Nothing
+else is adjusted. Both take the lines the stack owns: Via, From, To, Call-ID, CSeq, Contact, Route,
+Record-Route, Max-Forwards, Content-Type, Content-Length. Any other goes in the message's `headers`.
 
 ```ts
 import { CallFlow, defineFlow } from "@sip/basic-case"
@@ -40,7 +56,8 @@ export default [
 
 **All of it.** `sendRaw` with the datagram as a `sip` template: what the template shows is what
 leaves. The message beside it (`{ method: "INVITE" }`, or a `status` and `cseq-method`) says what
-the flow counts it as. The stack goes on from it: this call's ACK and BYE are ordinary steps.
+the flow counts it as. The stack goes on from it: this call's ACK and BYE are ordinary steps. A
+lane adds and rewrites nothing in it, its SDP address included.
 
 ```ts
 import { ANSWER, CallFlow, defineFlow, REWRITE, sip } from "@sip/basic-case"
@@ -95,10 +112,13 @@ In a `sip` template:
 
 - the first line follows the backtick, and the empty line that ends the headers is written;
 - each line end is a CRLF;
-- `\${` is a literal `${`, and a string or a number put in with `${…}` is taken as it is;
+- a backslash is sent as you see it, `\r` as two characters; only the one that keeps a backtick or
+  a `${` in the text (`\${`) is not;
+- a string or a number put in with `${…}` is sent as it is;
 - `bytes(0, 0xff)` puts in bytes no text holds: a zero, a lone LF, what is no UTF-8.
 
-`lines` may be a function too: `lines: (own) => ({ Via: ... own.branch ... })`.
+`lines` may be a function too: `lines: (own) => ({ Via: ... own.branch ... })`. A line cannot hold
+a literal `${`: write that message whole.
 
 ## The run's values
 
@@ -107,22 +127,25 @@ Each is put in a template or a string with `${…}`; the run fills it in when th
 | value | from | |
 | --- | --- | --- |
 | `callId`, `localTag`, `remoteTag` | `flow.leg("A")` | the leg's dialog; the first two exist before its first message |
-| `remoteTarget`, `routeSet` | `flow.leg("A")` | where a request in the dialog goes |
-| `nextCseq` | `flow.leg("A")` | the CSeq number of the leg's next request |
+| `remoteTarget`, `routeSet` | `flow.leg("A")` | where a request in the dialog goes; `routeSet` may be empty |
+| `nextCseq` | `flow.leg("A")` | the CSeq number of the leg's next request; refused while several early dialogs ring |
 | `address`, `system` | `flow.leg("A")` | the `host:port` of the party, and of the system |
-| `branch`, `cseq`, `header("To")` | `flow.step(invite)` | a message already sent or received, by what its step returned; a CANCEL and the ACK of a refusal take their INVITE's `branch` |
+| `branch`, `cseq`, `header("To")` | `flow.step(invite)` | a message already sent or received, by what its step returned; a CANCEL and the ACK of a refusal take their INVITE's `branch`. `header` is the first row of that name: where several Via rows came, answer with an ordinary `send` and `lines` |
 | `branch`, `bodyLength` | the argument of the datagram's or the lines' function | the message being written: a branch of its own, its body's length |
 
 ## What comes back
 
-- `expect` takes the answer as any other, by its Via branch, whatever its Call-ID.
+- `expect` takes the answer by the branch and the Call-ID of the request, by the branch alone where
+  the request had no Call-ID.
+- A message written beside a call the leg has (another Call-ID, say) changes nothing of that call:
+  the stack acknowledges its refusal, and the ACK and BYE of its 200 are yours to write.
 - Nothing came: `flow.silence(ms)` after the last step. Before it, the next step's `ms` is the
   watch: an arrival no step takes fails the run.
 - `breaks: ["max-forwards"]` beside `lines`, `omit` or `sendRaw` names the RFC rules the message
   breaks on purpose. A breach left out is listed as the party's, and fails nothing.
-- Limit: an answer that does not read as SIP, one that echoes no Call-ID for example, ends the run
-  by name; no `expect` takes it. The upstream B2BUA sends none: it drops a request whose Via, From,
-  To, Call-ID or CSeq does not read.
+- A message that does not read as SIP is sent all the same; the recording says so, and `nextCseq`
+  and the ACK do not follow from it. An INVITE whose From has no tag is one.
+- Limit: an answer that does not read as SIP ends the run by name; no `expect` takes it.
 
 More of them: `reference-pack/calls/raw-messages.ts`. The document they compile to:
 `docs/PCAP2TEST_PIVOT_V3.md` §8.1, §11.

@@ -506,7 +506,8 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
 - a deviation that states a message (§11) reads that message's own `${step:<id>.via-branch}`, the
   branch the leg's stack gives it, and `${step:<id>.body-length}`; anywhere after it, `via-branch`
   is the branch a step really sent or took. Its own leg's Call-ID and tag resolve there before the
-  leg has sent anything.
+  leg has sent anything. `cseq.next` is refused while the leg rings several early dialogs, and
+  `remote-target` until a message gave one.
 
 ### 8.2 Tier data is NORMATIVE DATA, not prose
 
@@ -656,11 +657,14 @@ discriminator:
 
 What the leg learns is read back off the bytes sent, by the run's reader. Read as SIP, they count
 as if composed: CSeq, transaction, dialog, so the stack's own ACK and BYE follow a raw INVITE.
-They must then be the step's own method or status; a request under a Call-ID not the leg's moves
-nothing of a dialog it holds. Not read, they teach nothing, and the recording says so.
+They must then be the step's own method or status. A stated message moves nothing of a dialog or
+of an INVITE transaction the leg already has: the stack composes the ACK of its refusal alone, and
+a 2xx to it is acknowledged and ended by the document. Not read, they teach nothing, and the
+recording says so.
 
-What comes back finds its leg, once a run has stated a message, by the branch for a response (the
-leg that sent it, RFC 3261 §17.1.3), else by a Call-ID a leg's dialog has or a leg wrote. An
+What comes back finds its leg, once a run has stated a message, by the branch and the Call-ID of
+the request for a response (by the branch alone where the request carried no Call-ID; RFC 3261
+§17.1.3, §8.2.6.2), else by a Call-ID a leg's dialog has or a leg wrote. An
 arrival that fits two legs is refused by name. An arrival the run's reader refuses ends the run by
 name: no `expect` takes an answer that echoes no Call-ID, say.
 
