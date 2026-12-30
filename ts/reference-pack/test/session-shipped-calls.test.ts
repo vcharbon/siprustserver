@@ -60,11 +60,12 @@ describe.skipIf(!served || skipping)("the pack's calls in a session", () => {
         expect(inSession).toEqual(expect.arrayContaining(ANYWHERE.map((name) => [name, "pass", []])))
       })))
 
-  it("are named by the help of `run`, with the page that tells how a message is sent whole", () =>
+  it("are named by the help of `run`, whose examples name the page that tells how a message is sent whole", () =>
     onReference((place) =>
       Effect.gen(function*() {
         const { id } = yield* opened(place)
-        expect(yield* asked(place, id, "print(help(run))")).toMatchObject({ _tag: "Done", printed: expect.stringMatching(/sendRaw.*basic-case\/README\.md/) })
+        expect(yield* asked(place, id, "print(help(run))")).toMatchObject({ _tag: "Done", printed: expect.stringMatching(/sendRaw.*examples\("run"\)/) })
+        expect(yield* asked(place, id, `print(examples("run"))`)).toMatchObject({ _tag: "Done", printed: expect.stringMatching(/a message at a time: \/.*basic-case\/README\.md/) })
       })))
 
   it("are refused where a message they send whole changed to one that does not hold, their document the same", () =>
