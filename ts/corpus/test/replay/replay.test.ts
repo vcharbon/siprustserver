@@ -36,6 +36,7 @@ import { Client } from "@sip/store"
 import { CURRENT } from "@sip/store/test-identity"
 import { drop, fresh, migrated, on, scratch, served, urlFor } from "@sip/store/test-server"
 import { ReplayCli } from "@sip/toolchain"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
@@ -50,7 +51,7 @@ import type { Options } from "../../src/options.js"
 import { TERMINATED } from "../../src/replay/cell-trim.js"
 import * as Content from "../../src/content/content.js"
 import { cellsOf, planWork } from "../../src/replay/plan.js"
-import { phase, type StandBatch } from "../../src/replay/replay.js"
+import { phase, type StandBatch, type Stop } from "../../src/replay/replay.js"
 
 const SCRATCH = await scratch("corpus_replay_test")
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "corpus-replay-test-"))
@@ -318,6 +319,7 @@ const replay = (
     readonly breaking?: string
     /** The deployment's collectors, none where absent. */
     readonly collectors?: Layer.Layer<Collectors.Service>
+    readonly stop?: Stop
   } = {}
 ) =>
   withStore(
@@ -335,7 +337,8 @@ const replay = (
         binaries: () => Effect.void,
         identity: (_lane, load) => Effect.succeed({ ...CURRENT, load }),
         provenance: Effect.succeed([]),
-        ...(extra.host === undefined ? {} : { host: extra.host })
+        ...(extra.host === undefined ? {} : { host: extra.host }),
+        ...(extra.stop === undefined ? {} : { stop: extra.stop })
       })
       const sql = yield* SqlClient
       const rows = yield* sql<{ capture: string; status: string; concurrency: number; cleanup: string | null }>`
@@ -604,6 +607,49 @@ describe.skipIf(!served)("the replay phase", () => {
     expect(done.dirty).toEqual(["the SUT still held a call"])
     expect(rows.every((row) => row.cleanup === "the SUT still held a call")).toBe(true)
     expect(rows.every((row) => row.concurrency === 2)).toBe(true)
+  })
+
+  it("hangs up a batch process's calls as soon as it is stopped, places none after, and lands no cell told to hang up", async () => {
+    const events: Array<string> = []
+    const stop: Stop = await Effect.runPromise(Deferred.make<number>())
+    const hungUp = await Effect.runPromise(Deferred.make<void>())
+    const bothIn = await Effect.runPromise(Deferred.make<void>())
+    const host: StandBatch = () =>
+      Effect.succeed({
+        run: (spec) =>
+          Effect.gen(function*() {
+            events.push(`run ${spec}`)
+            yield* Deferred.await(bothIn)
+            yield* Deferred.succeed(stop, 2)
+            yield* Deferred.await(hungUp)
+            return { outcome: { _tag: "stopped" as const }, exitCode: 5, stdout: "", stderr: "stopped: told to hang up; no call left open" }
+          }),
+        died: () => undefined,
+        end: Effect.sync(() => {
+          events.push("gate")
+          return undefined
+        }),
+        contexts: () => undefined,
+        gates: () => Effect.fail("no gates ask in this suite"),
+        hangup: () => {
+          events.push("hangup")
+          return Effect.asVoid(Deferred.succeed(hungUp, undefined))
+        },
+        kill: Effect.sync(() => void events.push("killed"))
+      })
+    const drive = ((cell: Campaign.CampaignCell, context: { runDir: string }) =>
+      Effect.gen(function*() {
+        const id = Campaign.cellCaseId(cell)
+        if (id === `${ONE}-b`) yield* Effect.andThen(Deferred.succeed(bothIn, undefined), Deferred.await(hungUp))
+        const report = yield* (yield* ReplayCli.Service).run(id)
+        const ran = yield* describedDrive(cell, context as never)
+        return report.outcome._tag === "stopped" ? { ...ran, summary: { ...ran.summary, passed: false }, stopped: true } : ran
+      })) as unknown as typeof runCell
+    const { done, rows, batches } = await replay(BATCHED, { host, drive, stop })
+    expect(events).toEqual([`run ${ONE}-a`, "hangup", "killed"])
+    expect(done.interrupted).toBe(true)
+    expect(rows.map((row) => row.status)).toEqual(["interrupted", "interrupted"])
+    expect(batches.map((row) => row.detail)).toEqual(["2 cell(s) interrupted"])
   })
 
   it("passes a batch process's cell that landed pending once its end answers the line it waited on", async () => {
