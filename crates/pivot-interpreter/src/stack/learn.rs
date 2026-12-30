@@ -120,10 +120,12 @@ impl LegStack {
     /// later response can answer it. The remote tag is learned only until a
     /// 2xx confirms the dialog, which fixes it (RFC 3261 §12.1.2); a request
     /// under another fork's tag then teaches the confirmed dialog nothing, and
-    /// neither does one inside a dialog under another Call-ID.
+    /// neither does one that opens none, under another Call-ID than that of the
+    /// call the leg has.
     pub fn learn_request(&mut self, request: &SipRequest) {
         let opens = request.to().tag().is_none() && creates_dialog(request.method());
-        if !opens && request.call_id().as_str() != self.dialog.call_id {
+        let foreign = request.call_id().as_str() != self.dialog.call_id;
+        if foreign && !opens && !self.holds_nothing() {
             self.received.push(request.clone());
             return;
         }

@@ -3,7 +3,7 @@
 
 use sip_message::{SipMessage, SipRequest};
 
-use super::super::tests::{calling, ringing};
+use super::super::tests::{calling, ringing, stack};
 use super::super::*;
 use super::stray_tests::{answer, foreign_invite, read};
 
@@ -56,6 +56,20 @@ fn the_ack_of_a_2xx_to_a_stated_invite_is_refused_by_name() {
     let ok = answer(&foreign, 200, "t1", "elsewhere");
     let refused = uac.ack_for(&ok, &[], Vec::new(), None, None).expect_err("no ACK");
     assert!(matches!(refused, StackError::StrayDialog { status: 200, .. }), "{refused}");
+}
+
+/// On a leg that has no call, a request opening none states who its peer is,
+/// under whatever Call-ID it came.
+#[test]
+fn a_request_to_a_leg_with_no_call_states_its_peer() {
+    let mut uas = stack("B", "127.0.0.1:5060");
+    let options = "OPTIONS sip:callee@127.0.0.1:5060 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-ping\r\nMax-Forwards: 70\r\n\
+         From: <sip:probe@pivot.invalid>;tag=p1\r\nTo: <sip:callee@pivot.invalid>\r\n\
+         Call-ID: ping@pivot.invalid\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n";
+    let SipMessage::Request(options) = read(options) else { panic!("a request") };
+    uas.learn_request(&options);
+    assert_eq!(uas.remote_tag(), Some("p1"));
 }
 
 /// A request inside a dialog under another Call-ID, the peer's own tag on it,

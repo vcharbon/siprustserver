@@ -73,7 +73,7 @@ impl LegStack {
 
     /// Whether the leg has no dialog, none ringing, and no request open that
     /// may create one, sent or received.
-    fn holds_nothing(&self) -> bool {
+    pub(super) fn holds_nothing(&self) -> bool {
         let offered = |request: &SipRequest| {
             let transaction = (request_key(request), request.method().to_string());
             request.to().tag().is_none()
