@@ -7,9 +7,6 @@ import type { Example, SessionModule } from "./session-module.ts"
 
 const SELF = fileURLToPath(import.meta.url)
 
-/** How long `wait` waits by default: less than a call's own default wait, so that both answer in one call. */
-const WAIT_S = 40
-
 const EXAMPLES: ReadonlyArray<Example> = [
   {
     topic: "session",
@@ -50,7 +47,7 @@ calls().filter((call) => call.state === "running")
 
 // the next call
 print(output("r3"))
-yield* wait("r3", { seconds: 30 })`
+yield* wait("r3")`
   }
 ]
 
@@ -63,11 +60,11 @@ export const general: SessionModule = {
   make: (host) =>
     Effect.sync(() => {
       const functions: General = {
-        help: host.help,
-        examples: host.examples,
+        help: (...about) => host.help(about),
+        examples: (...topics) => host.examples(topics),
         calls: host.calls,
         output: host.output,
-        wait: (id, options) => host.wait(id, options?.seconds ?? WAIT_S),
+        wait: (id, bound) => host.wait(id, typeof bound === "number" ? bound : bound?.seconds),
         bash: (command) => bash(command, host.workspace, host.write),
         print: (...values) => host.print(values.map(host.shown).join(" "))
       }

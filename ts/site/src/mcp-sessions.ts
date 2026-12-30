@@ -1,14 +1,11 @@
 /** The sessions the MCP tools run in: which one a call goes to, opened where it is needed, and what a stop's target names. */
 import { type OpenOptions, SessionClient, type SessionNotOpened, type SessionRecord } from "@sip/session"
+import { DEFAULT_WAIT_S, MAX_WAIT_S } from "@sip/session/protocol"
 import { Clock, Duration, Effect, Fiber, Option, Schema, Semaphore } from "effect"
 import type { JobConsole } from "./jobs.ts"
 
 /** The session of every shell command that names none. */
 export const SHELL_SESSION = "s-bash"
-
-/** The seconds a call waits where it states none, and at most. */
-const WAIT_S = 45
-const MAX_WAIT_S = 50
 
 /** A stop that found nothing under its target. */
 export class NotStopped extends Schema.TaggedError<NotStopped>()("NotStopped", { detail: Schema.String, next: Schema.String }) {
@@ -57,7 +54,7 @@ export const make = Effect.fn("McpSessions.make")(function*(root: string, option
   })
 
   /** `code` run in the session `id` once `opening` is over; the time that takes is part of the wait. */
-  const evaluated = (id: string, opening: Opening | undefined, code: string, wait = WAIT_S) =>
+  const evaluated = (id: string, opening: Opening | undefined, code: string, wait = DEFAULT_WAIT_S) =>
     Effect.gen(function*() {
       const asked = yield* Clock.currentTimeMillis
       if (opening !== undefined) yield* Fiber.join(opening)

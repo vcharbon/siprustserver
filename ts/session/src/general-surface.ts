@@ -43,16 +43,16 @@ export interface BashResult {
 }
 
 export interface General {
-  /** What the session offers and how its code is written; for one function, its declaration. Takes the function or its name. */
-  help(about?: unknown): string
-  /** Code to start from: the topics, or the examples of one. */
-  examples(topic?: string): string
+  /** What the session offers and how its code is written; for each function named, its declaration. Takes functions or their names. */
+  help(...about: ReadonlyArray<unknown>): string
+  /** Code to start from: the topics, or the examples of each one named. */
+  examples(...topics: ReadonlyArray<string>): string
   /** The calls of this session, the ended ones included. */
   calls(): ReadonlyArray<CallInfo>
   /** What a call has printed so far, whole up to 2,000,000 characters: of a longer one the first and the last million. Print a slice of it when it is long. */
   output(id: string): string
-  /** Waits for a call that still runs, 40 s by default. Gives its value and every variable it set, also those a later call has declared again. */
-  wait(id: string, options?: { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
+  /** Waits for a call that still runs: these seconds, or as long as this call has until its own answer. Gives its value and every variable it set, also those a later call has declared again; `Running` where it goes on. */
+  wait(id: string, seconds?: number | { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
   /** Runs a shell command in the workspace's root and prints what it writes as it comes. A stop ends it; what it leaves running ends with the session. */
   bash(command: string): Effect.Effect<BashResult>
   /** Shows values in the answer. A string is printed as it is. `console.log` and `Effect.log` do the same. */

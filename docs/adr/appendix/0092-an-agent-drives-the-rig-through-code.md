@@ -28,7 +28,7 @@ the stopped call had set. The stop waits 20 s at most for what the code cleans u
 ## 3. The answers
 
 ```ts
-type Answer = { session: string; printed: string; cut?: number } & (
+type Answer = { session: string; printed: string; cut?: number; notShown?: ReadonlyArray<string> } & (
   | { _tag: "Rejected"; errors: ReadonlyArray<{ line: number; column: number; message: string }> }
   | { _tag: "Failed"; error: { tag: string; message: string; defect: boolean; next?: string }; names: ReadonlyArray<string> }
   | { _tag: "Done"; value: string; names: ReadonlyArray<string> }
@@ -38,7 +38,8 @@ type Answer = { session: string; printed: string; cut?: number } & (
 ```
 
 `Job` is the answer when the code's value is a started job. `next` says what to do about an
-expected error. `names` lists the variables the call set.
+expected error. `names` lists the variables the call set. `notShown` lists the texts of `help` and
+`examples` that the code asked for, and neither printed nor gave as its value.
 
 The tools answer it as text only, the case first. They give no `structuredContent`: Claude Code shows an agent
 that object in place of the text.
@@ -53,8 +54,10 @@ A session that gives no answer is an error of the tool (`isError`, its `next` in
 
 ## 5. Calls that go on
 
-`calls()` lists them. `output(id)` is what one printed so far, `wait(id, { seconds })` its value and
-its variables once it ends, else that it still runs. Code that names a variable of a call still running is
+`calls()` lists them. `output(id)` is what one printed so far, `wait(id, seconds)` its value and
+its variables once it ends, else that it still runs. Without `seconds` it waits as long as the call that asks
+has until its own answer. A call whose value is such a wait, or that is still in one when its answer is due,
+answers `Running` with the id and the progress of the call waited for, never `Done`. Code that names a variable of a call still running is
 `Rejected`, and the error names that call, also when an earlier call had set the name. Code that declares the name
 of a function of the session, a module's too, is `Rejected`.
 
@@ -89,7 +92,7 @@ running ends the same way, when `stop` names that session or when it opens again
 ## 7. The functions
 
 ```ts
-help(fn?): string;  examples(topic?): string
+help(...fns): string;  examples(...topics): string
 lanes(): Effect<ReadonlyArray<LaneInfo>>               // clock, target, state, who holds it, this session's last result
 load(file): Effect<ReadonlyArray<Case>, CaseBroken>    // a case file of the workspace
 run(cases, { lane, times?, concurrency?, within?, audio? }): Effect<RunResult, RunError>
@@ -111,7 +114,7 @@ interface FuzzFailure { count: number; seed: string; line: string; draw: string 
 
 interface RunResult { passed: number; failed: number; skipped: number; stopped: number
   results: ReadonlyArray<CaseResult>
-  lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane, why nobody talked, why calls took turns */
+  lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane, why nobody talked, why calls waited */
   openBefore?: number /* calls the system held before the first cell, where it tells */ }
 interface CaseResult extends CallView {
   case: string; status: "pass" | "failure" | "error" | "skipped" | "stopped"

@@ -1,5 +1,6 @@
 /** The calls of a session: what each printed, set and ended on. */
 import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -10,7 +11,11 @@ import type { Compiled, Variables } from "./compiled.ts"
 import { failureOf } from "./failure.ts"
 import type { Frames } from "./frames.ts"
 import type { CallInfo, Waited } from "./general-surface.ts"
+import type { Told } from "./help.ts"
 import { NoSuchCall } from "./no-such-call.ts"
+
+/** How long before a call's own answer is due a wait without a bound ends, in ms: that answer then holds what the wait gave. */
+const BEFORE_DUE = 1_000
 
 export interface Call {
   readonly number: number
@@ -23,6 +28,12 @@ export interface Call {
   readonly types: ReadonlyArray<string>
   readonly printed: BoundedText
   progress?: string
+  /** What it asked of `help` and `examples`. */
+  readonly told: Array<Told>
+  /** Epoch milliseconds: when its answer is due, whether or not it ended. */
+  due: number
+  /** The calls its code waits for now. */
+  readonly awaits: Set<Call>
   /** Whether a stop asked for its end. */
   stopped: boolean
   variables: Variables
@@ -52,6 +63,8 @@ export class Calls {
   readonly #all: Array<Call> = []
   /** The call each name is read from. */
   readonly #owners = new Map<string, Carried>()
+  /** What a wait gave of a call that went on, with that call. */
+  readonly #goingOn = new WeakMap<object, Call>()
 
   constructor(offered: ReadonlyArray<string>, readonly workspace: string) {
     for (const name of offered) this.#owners.set(name, { name, cell: 0, assignable: false })
@@ -158,11 +171,43 @@ export class Calls {
     return call.printed.toString()
   }
 
-  wait(id: string, seconds: number): Effect.Effect<Waited, NoSuchCall> {
-    return this.known(id).pipe(
-      Effect.tap((call) => (call.fiber === undefined ? Effect.void : Fiber.await(call.fiber).pipe(Effect.timeoutOption(seconds * 1000)))),
-      Effect.map((call) => this.#waited(call))
-    )
+  /** Adds a text of `help` or `examples` to what the current call asked for. */
+  tell(told: Told): string {
+    this.current()?.told.push(told)
+    return told.text
+  }
+
+  /** The call `id` once it ended, or as it goes on after `seconds`: without them, shortly before the answer of the call that waits is due, and with no bound where that one was answered already. */
+  wait(id: string, seconds: number | undefined): Effect.Effect<Waited, NoSuchCall> {
+    return Effect.gen({ self: this }, function*() {
+      const call = yield* this.known(id)
+      const { fiber } = call
+      if (fiber === undefined) return this.#waited(call)
+      const waiting = this.current()
+      const left = (waiting?.due ?? 0) - (yield* Clock.currentTimeMillis)
+      const bound = seconds !== undefined ? seconds * 1000 : left > 0 ? Math.max(0, left - BEFORE_DUE) : undefined
+      const end: Effect.Effect<unknown> = bound === undefined ? Fiber.await(fiber) : Effect.timeoutOption(Fiber.await(fiber), bound)
+      waiting?.awaits.add(call)
+      yield* Effect.ensuring(end, Effect.sync(() => waiting?.awaits.delete(call)))
+      return this.#waited(call)
+    })
+  }
+
+  /** The call that `value` tells of, where `value` is what a wait gave of one that went on. */
+  goingOn(value: unknown): Call | undefined {
+    return typeof value === "object" && value !== null ? this.#goingOn.get(value) : undefined
+  }
+
+  /** The running call at the end of `call`'s wait: `call` itself where it waits for none, or for several. */
+  awaited(call: Call): Call {
+    const seen = new Set<Call>()
+    let last = call
+    while (!seen.has(last)) {
+      seen.add(last)
+      const [next, ...others] = last.awaits
+      if (next !== undefined && others.length === 0 && next.ended === undefined) last = next
+    }
+    return last
   }
 
   #unknown(id: string): NoSuchCall {
@@ -177,7 +222,11 @@ export class Calls {
 
   #waited(call: Call): Waited {
     const { ended, id } = call
-    if (ended === undefined) return { _tag: "Running", id, since: sinceOf(call), ...progressOf(call) }
+    if (ended === undefined) {
+      const going = { _tag: "Running", id, since: sinceOf(call), ...progressOf(call) } as const
+      this.#goingOn.set(going, call)
+      return going
+    }
     const names = Object.fromEntries(ended.names.map((name) => [name, call.variables[name]]))
     return Exit.isSuccess(ended.exit)
       ? { _tag: "Done", id, value: ended.exit.value, names }

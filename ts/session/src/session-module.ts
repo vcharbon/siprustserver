@@ -69,9 +69,10 @@ export interface SessionHost {
   readonly load: (file: string) => Effect.Effect<Readonly<Record<string, unknown>>, string>
   readonly calls: () => ReadonlyArray<CallInfo>
   readonly output: (id: string) => string
-  readonly wait: (id: string, seconds: number) => Effect.Effect<Waited, NoSuchCall>
-  readonly help: (about: unknown) => string
-  readonly examples: (topic: string | undefined) => string
+  /** Waits for a call: `seconds`, or as long as the call that asks has until its answer. */
+  readonly wait: (id: string, seconds: number | undefined) => Effect.Effect<Waited, NoSuchCall>
+  readonly help: (about: ReadonlyArray<unknown>) => string
+  readonly examples: (topics: ReadonlyArray<string>) => string
 }
 
 /**

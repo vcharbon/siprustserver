@@ -117,8 +117,8 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     calls: () => calls.info(),
     output: (id) => calls.output(id),
     wait: (id, seconds) => calls.wait(id, seconds),
-    help: (about) => helpText(all, about),
-    examples: (topic) => examplesText(all, topic)
+    help: (about) => calls.tell(helpText(all, about)),
+    examples: (topics) => calls.tell(examplesText(all, topics))
   })
   for (const one of known) all.push({ ...one, functions: yield* one.module.make(hostOf(one.module)) })
   const prelude = yield* Effect.promise(() => Promise.all(PRELUDE.map(async (name) => [name, await ModuleLoads.loaded(loads, `effect/${name}`, undefined)] as const)))
@@ -165,31 +165,47 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     const checked = checker.check(calls.next, snippet, carried, (name) => calls.setting(name)?.id)
     if ("errors" in checked) return checked
     const number = calls.next
-    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: new BoundedText(), stopped: false, variables: {} }
+    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: new BoundedText(), told: [], due: 0, awaits: new Set(), stopped: false, variables: {} }
     calls.add(call)
     return { call, effect: body(call, snippet, carried, checked) }
   }
 
+  /** What `call` asked of `help` and `examples` and shows neither in what it printed nor in `value`. */
+  const notShownBy = (call: Call, value: string) => {
+    if (call.told.length === 0) return {}
+    const printed = call.printed.toString()
+    const notShown = [...new Set(call.told.filter(({ text }) => !printed.includes(text) && !value.includes(text)).map(({ asked }) => asked))]
+    return notShown.length === 0 ? {} : { notShown }
+  }
+
+  /** The answer of `call` where `running` goes on: itself, or the one it waits for. */
+  const goingOn = (call: Call, running: Call): Answer => {
+    const { text: _, ...rest } = limited(call.printed, "", { call: call.id, session })
+    const waits = running === call || call.ended !== undefined ? undefined : `${call.id} waits for it`
+    const progress = [running.progress, waits].filter((one) => one !== undefined).join("; ")
+    return { _tag: "Running", session, id: running.id, since: new Date(running.since).toISOString(), ...(progress === "" ? {} : { progress }), ...rest }
+  }
+
   const answered = (call: Call): Answer => {
-    const { ended, id } = call
-    const from = { call: id, session }
-    if (ended === undefined) {
-      const { cut, printed } = limited(call.printed, "", from)
-      const progress = call.progress === undefined ? {} : { progress: call.progress }
-      return { _tag: "Running", session, id, since: new Date(call.since).toISOString(), printed, ...progress, ...(cut === undefined ? {} : { cut }) }
-    }
+    const { ended } = call
+    if (ended === undefined) return goingOn(call, calls.awaited(call))
+    const from = { call: call.id, session }
     const { exit, names } = ended
-    if (Exit.isSuccess(exit) && exit.value instanceof StartedJob) {
-      const { cut, printed } = limited(call.printed, "", from)
-      return { _tag: "Job", session, id: exit.value.id, kind: exit.value.kind, page: exit.value.page, printed, ...(cut === undefined ? {} : { cut }) }
-    }
     if (Exit.isSuccess(exit)) {
-      const { text, ...rest } = limited(call.printed, valueShown(exit.value), from)
-      return { _tag: "Done", session, value: text, names, ...rest }
+      const { value } = exit
+      const waited = calls.goingOn(value)
+      if (waited !== undefined) return goingOn(call, waited)
+      if (value instanceof StartedJob) {
+        const { text: _, ...rest } = limited(call.printed, "", from)
+        return { _tag: "Job", session, id: value.id, kind: value.kind, page: value.page, ...rest, ...notShownBy(call, "") }
+      }
+      const whole = valueShown(value)
+      const { text, ...rest } = limited(call.printed, whole, from)
+      return { _tag: "Done", session, value: text, names, ...rest, ...notShownBy(call, whole) }
     }
     const error = failureOf(exit.cause, call, calls.frames)
     const { text, ...rest } = limited(call.printed, error.message, from)
-    return { _tag: "Failed", session, error: { ...error, message: text }, names, ...rest }
+    return { _tag: "Failed", session, error: { ...error, message: text }, names, ...rest, ...notShownBy(call, "") }
   }
 
   const evaluate = Effect.fn("Session.evaluate")(function*(code: string, wait: Duration.Input) {
@@ -202,6 +218,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     const started = start(code, snippet, now)
     if ("errors" in started) return rejected(session, started.errors)
     const { call, effect } = started
+    call.due = (yield* Clock.currentTimeMillis) + Duration.toMillis(wait)
     call.fiber = yield* Calls.as(call, Effect.scoped(effect)).pipe(
       Effect.onExit((exit) =>
         Effect.map(Clock.currentTimeMillis, (at) => {

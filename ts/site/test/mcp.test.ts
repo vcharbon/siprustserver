@@ -8,7 +8,20 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { expect, it } from "vitest"
+import { McpText } from "../src/mcp-text.ts"
 import { client, INITIALIZE, inWorkspace, served, sessionIn, tokenIn } from "./mcp-client.ts"
+
+/** A tool as a client is told of it. */
+interface ServedTool {
+  readonly name: string
+  readonly inputSchema: { readonly properties: Readonly<Record<string, { readonly description?: string }>> }
+}
+
+it("says that it waited the most a call may, where more was asked", () => {
+  const running = { _tag: "Running", session: "s-1", id: "r2", since: "2027-01-01T00:00:00.000Z", printed: "" } as const
+  expect(McpText.answerText(running, "http://127.0.0.1", 600)).toContain("this call waited 50 s, the most one may")
+  expect(McpText.answerText(running, "http://127.0.0.1", 50)).not.toContain("the most one may")
+})
 
 it("has no /mcp without an [mcp] table, and makes no token", () =>
   inWorkspace("", (root) =>
@@ -43,12 +56,17 @@ it("runs code in a session that keeps its variables, over a restart of the site,
   inWorkspace("[mcp]\nlane_idle = \"45m\"\nsession_idle = \"1d\"\n", (root) =>
     Effect.gen(function*() {
       const before = yield* client(root)
-      const { tools } = (yield* before.request("tools/list", {})) as { readonly tools: ReadonlyArray<{ readonly name: string }> }
+      const { tools } = (yield* before.request("tools/list", {})) as { readonly tools: ReadonlyArray<ServedTool> }
       expect(tools.map(({ name }) => name)).toEqual(["run_code", "stop", "bash"])
+      const undescribed = tools.flatMap(({ inputSchema, name }) =>
+        Object.entries(inputSchema.properties).flatMap(([field, { description }]) => (description === undefined ? [`${name}.${field}`] : [])))
+      expect(undescribed).toEqual([])
+      expect(tools[0]!.inputSchema.properties["wait"]).toEqual({ type: "number", description: expect.stringMatching(/45 by default, 50 at most/) })
       const first = yield* before.ended("run_code", { code: "print(\"kept\")\nconst rows = [1, 2]\nrows.length" })
       const session = sessionIn(first)
       expect(first).toBe(`Done (session ${session}, set rows)\nprinted:\nkept\nvalue:\n2`)
       expect(fs.readFileSync(path.join(root, "runs/mcp", session, "cmd"), "utf8")).toMatch(/"idle":86400000,"options":\{"laneIdle":"2700000 millis"\}/)
+      expect(yield* before.ended("run_code", { session, code: "help(\"wait\")\n1" })).toContain("value:\n1\nnot shown: help(\"wait\")")
       const running = yield* before.begun("run_code", { session, code: "yield* Effect.never", wait: 0 })
       expect(running.answer).toMatch(/^Running r\d+ since .*\nIt goes on\./)
       yield* before.stop

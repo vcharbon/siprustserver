@@ -30,6 +30,19 @@ it("answers Running with an id, runs other calls beside it, and gives the value 
       expect(valueOf(yield* session.run("[heard, output(\"r1\")]"))).toBe("[ 'both', 'placed\\n' ]")
     }), { modules }))
 
+it("answers Running with the call waited for as long as that one goes on, however the wait is bounded", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      yield* session.begin("yield* pass(\"a\")\n7")
+      const going = { _tag: "Running", id: "r1", progress: "at gate a" }
+      expect(yield* session.run("print(\"looked\")\nyield* wait(\"r1\", 0)")).toMatchObject({ ...going, printed: "looked\n" })
+      expect(yield* session.evaluate("yield* wait(\"r1\")", "1100 millis")).toMatchObject({ _tag: "Running", id: "r1", progress: expect.stringMatching(/^at gate a/) })
+      expect(yield* session.begin("yield* wait(\"r1\", { seconds: 300 })")).toMatchObject({ ...going, progress: "at gate a; r4 waits for it" })
+      expect(yield* session.begin("yield* wait(\"r4\")")).toMatchObject({ ...going, progress: "at gate a; r5 waits for it" })
+      yield* session.run("yield* open(\"a\")")
+      expect(valueOf(yield* session.run("yield* wait(\"r1\")"))).toContain("_tag: 'Done', id: 'r1', value: 7")
+    }), { modules }))
+
 it("keeps the later value of a name two calls set, the earlier one read by its call", () =>
   inSession((session) =>
     Effect.gen(function*() {

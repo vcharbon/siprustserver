@@ -18,7 +18,9 @@ const Common = {
   /** What the call printed. */
   printed: Schema.String,
   /** The characters the answer left out. */
-  cut: Schema.optionalKey(Schema.Number)
+  cut: Schema.optionalKey(Schema.Number),
+  /** The texts of `help` and `examples` that the code asked for and did not show, each as it was asked. */
+  notShown: Schema.optionalKey(Schema.Array(Schema.String))
 }
 
 const Names = Schema.Array(Schema.String)

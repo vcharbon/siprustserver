@@ -33,6 +33,15 @@ function broken(): number {
     })
   ))
 
+it("names the texts of help and examples that a call asked for and did not show", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const lost = yield* session.run("help(\"wait\")\nexamples(\"session\")\nhelp(output, \"bash\")")
+      expect(lost).toMatchObject({ _tag: "Done", notShown: ["help(\"wait\")", "examples(\"session\")"], value: expect.stringMatching(/^What a call has printed[^]*Runs a shell command/) })
+      expect(yield* session.run("print(help(\"wait\"), examples(\"session\"))\nhelp()")).not.toHaveProperty("notShown")
+    })
+  ))
+
 it("says stopped only of a call that a stop ended", () =>
   inSession((session) =>
     Effect.gen(function*() {

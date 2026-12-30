@@ -41,7 +41,7 @@ const overview = (served: ReadonlyArray<Served>): string =>
     LANGUAGE,
     "",
     ...served.flatMap((one) => [...moduleLines(one), ""]),
-    `help(name) prints a function's declaration. examples(topic) prints code: ${topicsOf(served).join(", ")}.`
+    `help(name) gives a function's declaration. examples(topic) gives code: ${topicsOf(served).join(", ")}. Both take several names: print(help("wait", "output")).`
   ].join("\n")
 
 /** The types `text` names, and those they name in turn, as the surface states them. */
@@ -64,21 +64,38 @@ const declarationOf = (member: Member, text: SurfaceText): string =>
     ...typesNamed(member.signature, text.types).flatMap((body) => ["", body])
   ].join("\n")
 
-/** The text of `help(about)`: `about` a function, its name, or nothing. */
-export const helpText = (served: ReadonlyArray<Served>, about: unknown): string => {
-  if (about === undefined) return overview(served)
+/** What {@link helpText} and {@link examplesText} answer. */
+export interface Told {
+  /** The call as an agent writes it. */
+  readonly asked: string
+  readonly text: string
+}
+
+const toldOf = (name: "help" | "examples", about: ReadonlyArray<string>, text: string): Told => ({
+  asked: `${name}(${about.map((one) => JSON.stringify(one)).join(", ")})`,
+  text
+})
+
+/** The name `about` has among the functions, and its declaration; `about` is a function or its name. */
+const functionText = (served: ReadonlyArray<Served>, about: unknown): readonly [name: string, text: string] => {
   for (const { functions, text } of served) {
     const member = withGroups(text.members).find((one) => one.name === about || (typeof about !== "string" && valueAt(functions, one.name) === about))
-    if (member !== undefined) return declarationOf(member, text)
+    if (member !== undefined) return [member.name, declarationOf(member, text)]
   }
   const names = served.flatMap(({ text }) => flat(text.members).map((member) => member.name))
-  return `The session offers no such function. It has ${names.join(", ")}.`
+  return [String(about), `The session offers no such function. It has ${names.join(", ")}.`]
+}
+
+/** What `help(...about)` tells: of each function, or of the session where it names none. */
+export const helpText = (served: ReadonlyArray<Served>, about: ReadonlyArray<unknown>): Told => {
+  if (about.length === 0) return toldOf("help", [], overview(served))
+  const found = about.map((one) => functionText(served, one))
+  return toldOf("help", found.map(([name]) => name), found.map(([, text]) => text).join("\n\n"))
 }
 
 const exampleText = (example: Example): string => `// ${example.title}\n${example.code.trim()}`
 
-/** The text of `examples(topic)`. */
-export const examplesText = (served: ReadonlyArray<Served>, topic: string | undefined): string => {
+const topicText = (served: ReadonlyArray<Served>, topic: string | undefined): string => {
   const all = served.flatMap(({ module }) => module.examples)
   const found = all.filter((example) => example.topic === topic)
   if (found.length > 0) return found.map(exampleText).join("\n\n")
@@ -87,3 +104,7 @@ export const examplesText = (served: ReadonlyArray<Served>, topic: string | unde
     ...topicsOf(served).map((name) => `examples("${name}"): ${all.filter((one) => one.topic === name).map((one) => one.title).join("; ")}`)
   ].join("\n")
 }
+
+/** What `examples(...topics)` tells: the examples of each, or the topics where it names none. */
+export const examplesText = (served: ReadonlyArray<Served>, topics: ReadonlyArray<string>): Told =>
+  toldOf("examples", topics, topics.length === 0 ? topicText(served, undefined) : topics.map((topic) => topicText(served, topic)).join("\n\n"))
