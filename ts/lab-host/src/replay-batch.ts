@@ -274,6 +274,8 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     | undefined
   let readied: ((error: Error | undefined) => void) | undefined
   let isReady = false
+  /** What the process said of itself when it was ready. */
+  let readyLine: string | undefined
   /** The batch's lane-wiring error, once a cell line named it: no later cell is sent. */
   let miswired: string | undefined
   /** Why readiness failed before anyone waited on it; a later wait fails with it at once. */
@@ -387,7 +389,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     const parsed = read.line
     if (parsed.ready !== undefined) {
       isReady = true
-      console.log(`[batch] ${lane}: ${JSON.stringify(parsed.ready)}`)
+      readyLine = JSON.stringify(parsed.ready)
       readied?.(undefined)
     } else if (parsed.settled !== undefined) {
       const told = settles.get(parsed.settled.spec)
@@ -510,7 +512,10 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     }
     return Effect.sync(() => clearTimeout(timer))
   })
-  const ready = awaitReady.pipe(Effect.onError(() => kill))
+  const ready = awaitReady.pipe(
+    Effect.andThen(Effect.sync(() => console.log(`[batch] ${lane}: ${readyLine}`))),
+    Effect.onError(() => kill)
+  )
 
   /** An interrupted run's cell `specPath`: its call hung up, then no longer waited on; one that wrote no line by then is the batch's kill's. */
   const unwaited = (specPath: string) =>

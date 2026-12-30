@@ -112,7 +112,7 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
   const runsDirectory = path.join(host.directory, "runs")
   const idle = Duration.fromInputUnsafe((host.options["laneIdle"] ?? IDLE) as Duration.Input)
   const lanes = yield* RunLanes.make<C, L, R>(pack, host, idle)
-  const lint = RunCells.linter(pack.pivotSchema)
+  const lint = RunCells.linter(host.aside(pack.pivotSchema))
   let count = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory(runsDirectory)).pipe(
     Effect.map((entries) => entries.length),
     Effect.orElseSucceed(() => 0),
@@ -126,7 +126,7 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
   /** The lane that `name` names, by its id or its short form. */
   const laneOf = Effect.fn("RunModule.laneOf")(function*(name: string) {
     const unknown = (detail: string, next: string) => new LaneUnknown({ lane: name, detail, next })
-    const catalog = yield* Effect.mapError(pack.catalog, (why) => unknown(why, "Correct the file it names, then run again."))
+    const catalog = yield* Effect.mapError(pack.catalog, (why) => unknown(why, "Correct what it names, then run again."))
     const found = catalogLane(pack.hostingOf(undefined).prefix, catalog, name)
     if (found !== undefined) return { catalog, found }
     const refused = LaneCatalog.unloadedRefusal(catalog, name)

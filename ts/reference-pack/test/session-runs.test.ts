@@ -23,6 +23,7 @@ describe.skipIf(skipping)("the runs of a session", () => {
           "[green.results.map((one) => [one.case, one.status]), green.openBefore, green.notes]"
         )
         expect(first).toBe("failure")
+        expect(yield* asked(place, id, "output(\"r1\")"), "nothing of the lane's processes").toMatchObject({ value: "\"failure\"\n" })
         expect(second).toEqual([[["answered", "pass"], ["busy", "pass"], ["answered-2", "pass"], ["busy-2", "pass"]], 0, []])
         expect(before).toHaveLength(1)
         expect(standing(place)).toEqual(before)

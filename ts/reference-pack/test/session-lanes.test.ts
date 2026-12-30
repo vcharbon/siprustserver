@@ -65,6 +65,23 @@ describe.skipIf(skipping)("a lane that a session keeps up", () => {
         }
       })))
 
+  it("goes down on a stop, which ends the run in progress and the one that waits for it", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        yield* asked(place, id, `${CASES}const red = yield* run(held(600_000), { lane: "reference" })`, 0)
+        yield* saw(place, "ACK sip:")
+        yield* asked(place, id, `import { answered as next } from "./cases.ts"\nconst late = yield* run(next, { lane: "reference" })`, 0)
+        const progress = () => valued(place, id, "", `calls().find((one) => one.id === "r2")?.progress ?? ""`)
+        while ((yield* progress()) !== "waits for an earlier run of this session on reference") yield* Effect.sleep("20 millis")
+
+        const { said } = yield* SessionClient.stop(place.root, id, "lane:reference")
+        expect(said).toBe("the lane reference is down; 2 run(s) on it stopped, the last result is `last` in `lanes()`")
+        yield* asked(place, id, `yield* wait("r1")\nyield* wait("r2")`)
+        expect(yield* valued(place, id, "", "[red, late].map((run) => run.results[0]?.status)")).toEqual(["stopped", "stopped"])
+        expect(standing(place)).toEqual([])
+      })))
+
   it("stands again once its system or its batch process was killed", () =>
     onReference((place) =>
       Effect.gen(function*() {
