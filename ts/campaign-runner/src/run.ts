@@ -84,7 +84,7 @@ export interface LaneOutcome<C extends Cell = Cell> {
 
 /** What a run holds of what it shares. */
 export interface Hold {
-  /** Gives back the environment, once the last batch's calls and collectors ended, where nothing the run still does uses it. */
+  /** Gives back the environment, once no batch is left to run, where nothing the run still does uses it; run again, it does nothing. */
   readonly callsEnded: Effect.Effect<void>
   /** Gives back, once the job's collectors closed, what nothing after them uses. */
   readonly afterCalls: Effect.Effect<void>
@@ -186,8 +186,9 @@ const notRetried = <C extends Cell>(lane: Lane, cell: C, changed: string): CellR
  * Each lane's batches of `cells`, its retries included: each cell's kept
  * attempt answered, what errored outside a cell to `errors`. A batch that left
  * the lab changed ends the lane's retries, each cell it would retry given an
- * attempt not run. The last lane's batch that has no retry left to a cell is
- * the run's last whatever it answers: `hold.callsEnded` runs as its calls end.
+ * attempt not run. `hold.callsEnded` runs as the calls of the
+ * run's last batch end where no cell of it has a retry left, else once every
+ * lane ended: only that batch's verdicts say it was the last.
  */
 const replayLanes = <R, C extends Cell>(
   lanes: ReadonlyArray<Lane>,
@@ -225,6 +226,7 @@ const replayLanes = <R, C extends Cell>(
       }
       results.push(...[...attempts.values()].filter((tried) => tried.length > 0).map(keptOf))
     }
+    yield* hold.callsEnded
     return results as ReadonlyArray<CellResult<C>>
   })
 

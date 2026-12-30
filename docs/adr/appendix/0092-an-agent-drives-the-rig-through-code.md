@@ -142,9 +142,10 @@ cells takes it: alone on a real clock, with the other large ones on a simulated 
 runs take only the lane's lock.
 
 A job builds what its lanes run before it takes any lock. A campaign holds the environment it
-provisions until its last batch's calls and collectors ended, so no cell of that batch is judged
-under it. It holds it until the job's collectors closed where one of them may still read the
-environment, and to its end where it has setup operations to heal.
+provisions until its last batch's calls and collectors ended. Where a cell of that batch may still
+be replayed again, only its verdict tells, so the batch is judged first. The campaign holds the
+environment until the job's collectors closed where one of them may still read it, and to its end
+where it has setup operations to heal.
 
 A collector that writes or drains one thing locks that thing by its name (`locks_on`, ADR-0060
 appendix §5), so two lanes with files of their own do not wait for each other. A wait for such a lock

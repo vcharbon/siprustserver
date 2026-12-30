@@ -13,8 +13,8 @@
  * campaign job plans. A run of more than `Session.SMALL_RUN_CELLS` cells over
  * its lanes takes the load limit (`@sip/corpus` `session.ts`), a quick one
  * never; then the pack's environment is held. What its lanes run is built
- * before either (`LaneHosting.ready`). The environment is given back once the
- * last batch's calls and collectors ended, where the run has no setup
+ * before either (`LaneHosting.ready`). The environment is given back once no
+ * batch is left to run (`run.ts` `Hold.callsEnded`), where the run has no setup
  * operation to heal and its job's collectors are all of
  * `Filled.environmentFree`; else once the job's collectors closed.
  *
