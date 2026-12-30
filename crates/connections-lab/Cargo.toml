@@ -1,0 +1,41 @@
+[package]
+name = "connections-lab"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The front proxy and the reference worker of the HA lab with peers on TCP and TLS: the stock runners, their outside addresses stated in code as a host of its own does, and the certificates of the lab. Lab only; not production code."
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "connections-lab"
+path = "src/main.rs"
+
+[dependencies]
+b2bua = { path = "../b2bua", features = ["testkit"] }
+b2bua-runner-kit = { path = "../b2bua-runner-kit" }
+base64 = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+observe = { path = "../observe", features = ["otlp"] }
+sip-clock = { path = "../sip-clock" }
+sip-message = { path = "../sip-message" }
+sip-net = { path = "../sip-net" }
+sip-proxy = { path = "../sip-proxy" }
+sip-proxy-runner = { path = "../sip-proxy-runner" }
+sip-tls = { path = "../sip-tls" }
+# The lab's certification authority.
+sip-tls-testkit = { path = "../sip-tls-testkit" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = "0.7"
+jemalloc-stats = { path = "../jemalloc-stats" }
+
+[dev-dependencies]
+loadgen = { path = "../loadgen" }

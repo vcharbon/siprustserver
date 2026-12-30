@@ -1,0 +1,100 @@
+//! `connections-lab proxy`, `connections-lab worker`: the lab's two processes, their
+//! settings in the environment ([`connections_lab::settings`] and the stock runners').
+//! `connections-lab certificates <dir> <name>...`: the certificates they read.
+
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use b2bua_runner_kit::{env_or, split_host_port, ConfigCheck, RunnerEnv};
+use clap::Parser;
+use connections_lab::{certificates, proxy, settings, worker};
+use sip_clock::Clock;
+use sip_proxy_runner::config::ProxyConfig;
+
+#[derive(Parser)]
+#[command(about = "The HA lab's proxy and worker with peers on TCP and TLS")]
+enum Verb {
+    Proxy,
+    Worker,
+    Certificates { dir: PathBuf, names: Vec<String> },
+}
+
+fn stated(variable: &str) -> Option<String> {
+    std::env::var(variable).ok()
+}
+
+fn clock() -> Result<Clock, String> {
+    #[expect(clippy::disallowed_methods, reason = "the process's one clock")]
+    Clock::checked_system().map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    match Verb::parse() {
+        Verb::Proxy => {
+            let serving = logged("connections-lab-proxy", serve_proxy());
+            let to_its_end = async {
+                if serving.await != ExitCode::SUCCESS {
+                    std::process::exit(1);
+                }
+            };
+            sip_proxy_runner::runtime::block_on(to_its_end)
+        }
+        Verb::Worker => b2bua_runner_kit::runtime::block_on(
+            "connections-lab-worker",
+            logged("connections-lab-worker", serve_worker()),
+        ),
+        Verb::Certificates { dir, names } => {
+            match clock().and_then(|clock| certificates::write(&dir, &names, &clock)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(why) => {
+                    eprintln!("connections-lab: {why}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
+
+/// `serving` under the process's log, a refused boot logged once.
+async fn logged(
+    name: &'static str,
+    serving: impl std::future::Future<Output = Result<ExitCode, String>>,
+) -> ExitCode {
+    let _observe = match observe::init_production(name) {
+        Ok(guard) => guard,
+        Err(e) => {
+            eprintln!("{name} FATAL: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    serving.await.unwrap_or_else(|refusal| {
+        tracing::error!(error = %refusal, "refusing to start");
+        ExitCode::FAILURE
+    })
+}
+
+async fn serve_proxy() -> Result<ExitCode, String> {
+    let faces = proxy::faces(&stated, &clock()?)?;
+    let code = sip_proxy_runner::serve::run(ProxyConfig::from_env()?, faces).await?;
+    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+}
+
+async fn serve_worker() -> Result<ExitCode, String> {
+    let mut env = RunnerEnv::from_env()?;
+    let connections = worker::behind(&mut env, &stated)?;
+    let base = env.bind_with("connections-lab-worker", &connections).await?;
+    let (host, port) = split_host_port(&env_or("B2BUA_DEST", "127.0.0.1:5070"));
+    let engine = worker::routing(&host, port, settings::callee(&stated));
+    let mut deps = base.deps(Arc::new(engine), base.cdr_sink_from_env()?).await;
+    deps.replication = base.replication_setup_from_env().await?;
+    let core = base.spawn(deps, Vec::new(), ConfigCheck::new())?;
+    let _probe =
+        base.spawn_probe_server(&core, Some(Arc::new(jemalloc_stats::prometheus_text)), None).await;
+    base.spawn_gauge_sampler(&core);
+    Ok(base.run_until_shutdown(&core).await)
+}
