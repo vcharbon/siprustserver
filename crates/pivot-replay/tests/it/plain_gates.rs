@@ -98,3 +98,53 @@ fn each_ask_judges_the_cells_placed_since_the_last_and_the_end_the_rest() {
     assert_eq!(files(&second_out), second_left, "and so does the second");
     drop(h);
 }
+
+/// The calls one ask charged are not the next ask's cells': the system still
+/// holds them, the gate says so, and a cell that added none passes. One that
+/// adds a call of its own is charged.
+#[test]
+fn an_ask_charges_its_cells_with_the_calls_held_since_the_last_ask_only() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    let (h, b2bua) = stand_b2bua(&rt);
+    let held = Arc::new(AtomicU64::new(0));
+    let metrics = {
+        let held = held.clone();
+        metrics_of(Arc::new(move || {
+            let held = held.load(Ordering::SeqCst);
+            format!(
+                "b2bua_active_calls {held}\nb2bua_store_calls {held}\nb2bua_store_sip_index {held}\n"
+            )
+        }))
+    };
+    let dir = scratch("gates-held-before");
+    let case = fixture("alice-calls-bob");
+    let spec = Batch::spec(
+        &dir,
+        serde_json::json!({
+            "lane": "hosted", "metrics": metrics.to_string(), "metrics_reap_ms": 100
+        }),
+    );
+    let mut batch =
+        Batch::over(Command::new(env!("CARGO_BIN_EXE_pivot-replay")).arg("batch").arg(spec));
+    let mut asked = |ask: u64, name: &str, holds: u64| {
+        let (cell, out) = cell_of(&dir, &case, name, b2bua.addr);
+        held.store(holds, Ordering::SeqCst);
+        batch.say(&cell);
+        assert_eq!(batch.line()["cell"]["exit"], 0);
+        batch.say(&serde_json::json!({ "gates": { "ask": ask } }).to_string());
+        (batch.line()["gates"].clone(), out)
+    };
+
+    let (leaked, first) = asked(1, "first", 1);
+    assert_eq!(leaked["charged"], serde_json::json!([first]), "{leaked}");
+    let (before, second) = asked(2, "second", 1);
+    assert_eq!(before["charged"], serde_json::json!([]), "{before}");
+    assert_eq!(cleanup(&second), "pass");
+    assert_eq!(before["gates"][0]["answer"], "fail", "the system is not clean: {before}");
+    let said = before["gates"][0]["message"].as_str().expect("a message");
+    assert!(said.contains("held before these cells"), "{said}");
+    let (again, third) = asked(3, "third", 2);
+    assert_eq!(again["charged"], serde_json::json!([third]), "{again}");
+    batch.end();
+    drop(h);
+}

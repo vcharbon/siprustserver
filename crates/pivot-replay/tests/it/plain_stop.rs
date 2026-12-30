@@ -1,7 +1,7 @@
-//! What ends a `pivot-replay batch` process from outside: a SIGTERM, and the
-//! death of the process that writes its lines. Either hangs up every running
-//! cell, writes their `cell` lines and ends the process with no `end` line; a
-//! second SIGTERM ends it at once.
+//! What ends a `pivot-replay batch` process from outside: a SIGTERM or a
+//! SIGHUP, and the death of the process that writes its lines. Either hangs up
+//! every running cell, writes their `cell` lines and ends the process with no
+//! `end` line; a second SIGTERM ends it at once.
 
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,20 @@ fn a_sigterm_hangs_up_every_cell_before_the_process_ends() {
             command
         },
         |batch| send(batch.pid(), Signal::TERM),
+    );
+}
+
+/// The terminal the batch runs under closed.
+#[test]
+fn a_sighup_hangs_up_every_cell_before_the_process_ends() {
+    stopped_while_talking(
+        "stop-sighup",
+        |binary, spec| {
+            let mut command = Command::new(binary);
+            command.arg("batch").arg(spec);
+            command
+        },
+        |batch| send(batch.pid(), Signal::HUP),
     );
 }
 
