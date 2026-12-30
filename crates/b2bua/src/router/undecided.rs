@@ -56,6 +56,9 @@ use b2bua_sdk::event::CallEvent;
 /// The topic of the re-ask notice, an internal event the router raises itself
 /// and its turn consumes before any rule reads it.
 pub(super) const TOPIC: &str = "undecided-reask";
+/// That notice's outcome when the call ends asking nothing; empty when its
+/// decision is asked again.
+const ENDS: &str = "ends";
 
 /// Whether `call` is still waiting on its first routing decision: live, the
 /// caller unanswered, no decision applied, nothing dialled.
@@ -96,20 +99,7 @@ pub(super) async fn settle_undecided(
     mut call: Call,
     seeded: usize,
 ) {
-    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Settle(call_ref));
-    // A CANCEL the layer took for the INVITE before the call was resident
-    // marked its setup: the call ends cancelled.
-    if ctx.state.is_setup_cancelled(call_ref, call.a_leg_invite.cseq) {
-        call.setup_cancelled = true;
-    }
-    if seeded > 0 && !call.setup_cancelled && !ctx.readiness.left_the_slice() {
-        tracing::info!(
-            node = observe::node(),
-            call_ref,
-            call_id = %call.a_leg.call_id,
-            "undecided call: its decision is asked again"
-        );
-        let _ = ctx.reentry_tx.send(notice(&call));
+    if asked_again(ctx, call_ref, &mut call, seeded) {
         return;
     }
     let now_ms = ctx.clock.now_ms();
@@ -134,24 +124,112 @@ pub(super) async fn settle_undecided(
     off_wire::end(ctx, call_ref, ending, caller, now_ms, label).await;
 }
 
-/// The re-ask notice of `call`, carrying its INVITE's receipt.
-fn notice(call: &Call) -> CallEvent {
+/// [`settle_undecided`] for the router loop, which waits on nothing: a call
+/// that ends does so on a turn of its own ([`settle_turn`]), its ending's
+/// write and send held while its backup catches up (ADR-0045 item 12), and
+/// the loop is what reads that the backup did.
+pub(super) fn settle_off_the_loop(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    mut call: Call,
+    seeded: usize,
+) {
+    if !asked_again(ctx, call_ref, &mut call, seeded) {
+        let _ = ctx.reentry_tx.send(notice(&call, ENDS, serde_json::json!(seeded)));
+    }
+}
+
+/// Ask the decision of the undecided `call` again on a turn of its own, when
+/// its caller still waits on a transaction here (`seeded`) and the node's
+/// endpoint is in the slice; whether it did. A CANCEL the layer took for the
+/// INVITE before the call was resident marked its setup: `call` reads
+/// cancelled.
+fn asked_again(ctx: &RouterCtx, call_ref: &str, call: &mut Call, seeded: usize) -> bool {
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Settle(call_ref));
+    if ctx.state.is_setup_cancelled(call_ref, call.a_leg_invite.cseq) {
+        call.setup_cancelled = true;
+    }
+    if seeded == 0 || call.setup_cancelled || ctx.readiness.left_the_slice() {
+        return false;
+    }
+    tracing::info!(
+        node = observe::node(),
+        call_ref,
+        call_id = %call.a_leg.call_id,
+        "undecided call: its decision is asked again"
+    );
+    let _ = ctx.reentry_tx.send(notice(call, "", serde_json::Value::from(call.received_at)));
+    true
+}
+
+/// The notice of `call`, its `payload` what `outcome` reads: its INVITE's
+/// receipt for a re-ask, what the materialisation seeded for an ending.
+fn notice(call: &Call, outcome: &str, payload: serde_json::Value) -> CallEvent {
     CallEvent::InternalEvent {
         call_ref: call.call_ref.clone(),
         topic: TOPIC.to_string(),
-        outcome: String::new(),
-        payload: serde_json::Value::from(call.received_at),
+        outcome: outcome.to_string(),
+        payload,
         body: Vec::new(),
         incarnation: Some(call.incarnation().to_string()),
     }
 }
 
-/// Whether `event` is the re-ask notice ([`notice`]), and of which call.
-pub(super) fn notice_of(event: &CallEvent) -> Option<&str> {
-    match event {
-        CallEvent::InternalEvent { call_ref, topic, .. } if topic == TOPIC => Some(call_ref),
-        _ => None,
+/// What a [`notice`] asks of its call's turn.
+#[derive(Clone, Copy)]
+pub(super) enum Notice<'a> {
+    /// Its decision asked again ([`reask_turn`]).
+    Reask { call_ref: &'a str },
+    /// Its ending ([`settle_turn`]).
+    Ends { call_ref: &'a str, seeded: usize, incarnation: Option<&'a str> },
+}
+
+/// The [`notice`] `event` is, `None` for any other event.
+pub(super) fn notice_of(event: &CallEvent) -> Option<Notice<'_>> {
+    let CallEvent::InternalEvent { call_ref, topic, outcome, payload, incarnation, .. } = event
+    else {
+        return None;
+    };
+    if topic != TOPIC {
+        return None;
     }
+    if outcome != ENDS {
+        return Some(Notice::Reask { call_ref });
+    }
+    let seeded = usize::from(payload.as_u64().is_some_and(|n| n > 0));
+    Some(Notice::Ends { call_ref, seeded, incarnation: incarnation.as_deref() })
+}
+
+/// The turn of `notice`, a re-ask's under `budget`. An ending's is boxed: it
+/// is rare, and the turn body that runs every event stays small.
+pub(super) async fn notice_turn(ctx: &Arc<RouterCtx>, notice: Notice<'_>, budget: SetupBudget) {
+    match notice {
+        Notice::Reask { call_ref } => reask_turn(ctx, call_ref, budget).await,
+        Notice::Ends { call_ref, seeded, incarnation } => {
+            Box::pin(settle_turn(ctx, call_ref, seeded, incarnation)).await
+        }
+    }
+}
+
+/// The turn a [`Notice::Ends`] asks for: `call_ref` settled when it is still
+/// the undecided call of `incarnation`, left as it is when it was ended or
+/// decided meanwhile.
+async fn settle_turn(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    seeded: usize,
+    incarnation: Option<&str>,
+) {
+    {
+        let _guard = ctx.state.lock(call_ref).await;
+        super::reclaim::meet_ahead(ctx, call_ref).await;
+        let call = ctx.state.peek(call_ref);
+        let same = |c: &Call| is_undecided(c) && incarnation == Some(c.incarnation());
+        if let Some(call) = call.filter(same) {
+            settle_undecided(ctx, call_ref, call, seeded).await;
+        }
+    }
+    super::reclaim::deferred::release_if_left(ctx, call_ref).await;
 }
 
 /// The setup budget of the re-ask `event` names, `None` for any other event:
@@ -159,10 +237,8 @@ pub(super) fn notice_of(event: &CallEvent) -> Option<&str> {
 /// the INVITE's receipt the call's record states (ADR-0070), so a re-ask
 /// whose caller may have heard no 100 for longer than the bound dials no one.
 pub(super) fn reask_budget(ctx: &RouterCtx, event: &CallEvent) -> Option<SetupBudget> {
-    let CallEvent::InternalEvent { topic, payload, .. } = event else { return None };
-    if topic != TOPIC {
-        return None;
-    }
+    let Some(Notice::Reask { .. }) = notice_of(event) else { return None };
+    let CallEvent::InternalEvent { payload, .. } = event else { return None };
     let received_at = payload.as_i64().unwrap_or(i64::MIN);
     let ago = ctx.clock.now_ms().saturating_sub(received_at).max(0);
     let ago = Duration::from_millis(ago.unsigned_abs());

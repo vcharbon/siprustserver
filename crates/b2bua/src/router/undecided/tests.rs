@@ -165,3 +165,36 @@ async fn a_reask_past_a_cap_trips_and_dials_nothing() {
     assert!(resident.limiter.owed_release().is_some(), "its admit's release is owed");
     assert_eq!(ctx.metrics.reaper_verdicts_total(), 1, "the trip is reported");
 }
+
+/// The ending's turn of a call whose INVITE's branch another transaction here
+/// holds: ended with one CDR and nothing on the wire. Run again, or for a
+/// call of another incarnation, it ends nothing and leaves no queue.
+#[tokio::test(start_paused = true)]
+async fn an_ending_turn_ends_its_own_call_alone_off_the_wire() {
+    use std::time::Duration;
+
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+    use sip_net_testkit::SimulatedSignalingNetwork;
+
+    use crate::router::test_support::{heard, node_on};
+
+    let net = SimulatedSignalingNetwork::new(1);
+    let node = node_on(&net, "w0", |_| {}, Vec::new()).await;
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
+    let ctx = node.core.router_ctx().clone();
+    let call = born();
+    let (call_ref, incarnation) = (call.call_ref.clone(), call.incarnation().to_string());
+    ctx.state.create(call, None);
+
+    super::settle_turn(&ctx, &call_ref, 0, Some("another")).await;
+    assert!(ctx.state.contains(&call_ref), "another incarnation's ending is not this call's");
+    for _ in 0..2 {
+        super::settle_turn(&ctx, &call_ref, 0, Some(&incarnation)).await;
+        assert!(!ctx.state.contains(&call_ref), "the call ended");
+    }
+    let lines = heard(caller.as_ref(), Duration::from_millis(500)).await;
+    assert!(lines.is_empty(), "nothing is sent on the other transaction: {lines:?}");
+    assert_eq!(node.cdr.snapshot().len(), 1, "its one CDR");
+    assert!(!ctx.dispatcher.has_queue(&call_ref), "no queue is left behind");
+    assert_eq!(ctx.state.lock_count(), 0, "no lock entry is left behind");
+}
