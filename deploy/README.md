@@ -81,7 +81,7 @@ cd tooling/hakit
 uv run --locked hakit validate                     # the content of the search path
 uv run --locked hakit --dry-run run kill-worker-smoke   # the profile replayed against a fake executor
 uv run --locked hakit run kill-worker-smoke        # 10 min: basic calls, a worker crash every 150 s
-uv run --locked hakit run connections-tour         # 26 min: calls over TCP and TLS, each loss of ADR-0089 (after deploy-connections)
+uv run --locked hakit run connections-tour         # 40 min: calls over TCP and TLS, each loss of ADR-0089 (after deploy-connections)
 ```
 
 `hakit run` writes the run directory under `HAKIT_RESULTS` (default
