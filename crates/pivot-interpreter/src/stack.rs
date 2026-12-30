@@ -297,13 +297,6 @@ impl LegStack {
             && self.unacked().any(|sent| sent.1 == answered && !self.is_stray(&sent))
     }
 
-    /// Whether `response` answers a stray INVITE this leg sent and has not
-    /// ACKed.
-    pub fn owes_stray_ack(&self, response: &SipResponse) -> bool {
-        let answered = echoed_key(response);
-        self.unacked().any(|sent| sent == answered && self.is_stray(&sent))
-    }
-
     /// The INVITEs this leg sent and has not ACKed, in send order.
     fn unacked(&self) -> impl Iterator<Item = SentKey> + '_ {
         self.sent_invites.iter().map(sent_key).filter(|sent| !self.acked_invites.contains(sent))
@@ -322,19 +315,13 @@ impl LegStack {
         }
     }
 
-    /// The CSeqs of the INVITEs this leg sent and has not ACKed, in send order.
-    #[cfg(test)]
-    pub fn outstanding_invites(&self) -> impl Iterator<Item = u32> + '_ {
-        self.unacked().map(|(_, (_, cseq))| cseq)
-    }
-
     fn is_stray(&self, sent: &SentKey) -> bool {
         self.strays.contains(sent)
     }
 
     /// Whether `response` answers a request a deviation stated outside
     /// whatever the leg has.
-    fn answers_a_stray(&self, response: &SipResponse) -> bool {
+    pub fn answers_a_stray(&self, response: &SipResponse) -> bool {
         !self.strays.is_empty() && self.is_stray(&echoed_key(response))
     }
 

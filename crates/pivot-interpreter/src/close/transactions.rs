@@ -5,6 +5,7 @@
 use pivot_schema::bundle::RecordedMessage;
 use sip_message::SipParser;
 
+use super::calls::Call;
 use super::{calls, view};
 
 /// A non-2xx final this leg SENT to an INVITE it took and the peer has not
@@ -25,7 +26,7 @@ pub struct UnackedFinal {
 pub fn unacked_finals(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Vec<UnackedFinal> {
     calls(messages)
         .into_iter()
-        .flat_map(|(_, call)| view(reader, &call).sent_finals)
+        .flat_map(|call| view(reader, &call.messages).sent_finals)
         .map(|(cseq, (status, sent_at_us))| UnackedFinal { cseq, status, sent_at_us })
         .collect()
 }
@@ -42,11 +43,11 @@ pub struct PendingInvite {
     pub proceeding: bool,
 }
 
-/// The INVITEs one leg sent that are still awaiting their final, by Call-ID
-/// and CSeq, read off its recorded ladder. Any final ends the wait, a 2xx included.
+/// The INVITEs one leg sent that are still awaiting their final, each copy
+/// sent on a branch of its own apart, read off its recorded ladder. Any final ends the wait, a 2xx included.
 pub fn pending_invites(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Vec<PendingInvite> {
-    let pending = |(call_id, call): (String, Vec<&RecordedMessage>)| {
-        let invites = view(reader, &call).pending_invites.into_iter();
+    let pending = |Call { call_id, messages, .. }: Call<'_>| {
+        let invites = view(reader, &messages).pending_invites.into_iter();
         invites.map(move |(cseq, (sent_at_us, proceeding))| PendingInvite {
             call_id: call_id.clone(),
             cseq,

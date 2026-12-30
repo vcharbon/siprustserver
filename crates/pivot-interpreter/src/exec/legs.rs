@@ -69,20 +69,25 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// message. A response on the branch of a request a leg sent is for that
     /// leg (RFC 3261 §17.1.3), and for none where it carries another Call-ID
     /// than the request's (§8.2.6.2). Any other datagram is for each leg whose
-    /// dialog has its Call-ID or that wrote it, those on `actor`'s endpoint
-    /// before the others.
+    /// dialog has its Call-ID or that sent or took a message under it, those on
+    /// `actor`'s endpoint before the others.
     fn legs_fitting(&self, actor: &str, inbound: &Inbound) -> Vec<String> {
         if inbound.status.is_some() {
             if let Some(sent) = self.legs_answered(inbound) {
                 return sent;
             }
         }
+        let recorded = self.instance.recording().legs();
+        let carried = |leg: &String| {
+            let under = |m: &RecordedMessage| {
+                sniff::call_id(m.wire()).is_some_and(|id| id == inbound.call_id)
+            };
+            recorded.get(leg).is_some_and(|messages| messages.iter().any(under))
+        };
         let mut fitting: Vec<String> = self
             .stacks
             .iter()
-            .filter(|(leg, stack)| {
-                stack.call_id() == inbound.call_id || self.stated.wrote(leg, &inbound.call_id)
-            })
+            .filter(|(leg, stack)| stack.call_id() == inbound.call_id || carried(leg))
             .map(|(leg, _)| leg.clone())
             .collect();
         let here = |leg: &String| self.on_endpoint_of(actor, leg);

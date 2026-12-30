@@ -30,6 +30,24 @@ fn the_next_cseq_is_the_one_the_next_request_carries() {
     }
 }
 
+/// A refused call leaves its count: the PRACK of its early dialog, ended by
+/// the refusal, is a number the next INVITE of the leg goes past.
+#[test]
+fn the_next_cseq_after_a_refusal_is_past_the_ended_dialog_s() {
+    let mut uac = calling();
+    let invite = uac.sent_invite().expect("an INVITE").clone();
+    let reliable = String::from_utf8(answer(&invite, 183, "t1", "callee").image().to_vec());
+    let reliable = reliable.expect("text").replace("CSeq:", "Require: 100rel\r\nRSeq: 1\r\nCSeq:");
+    let SipMessage::Response(reliable) = read(&reliable) else { panic!("a response") };
+    uac.learn_response(&reliable);
+    let prack = uac.prack(None, &[], Vec::new(), None, None).expect("a PRACK");
+    assert_eq!(prack.cseq().seq(), 2);
+    let refusal = answer(&invite, 407, "t1", "callee");
+    uac.learn_response(&refusal);
+    uac.ack_for(&refusal, &[], Vec::new(), None, None).expect("an ACK");
+    assert_eq!(uac.next_cseqs(), [3]);
+}
+
 /// A response to a request the leg never sent, under another Call-ID and on a
 /// branch no request of the leg's used.
 #[test]

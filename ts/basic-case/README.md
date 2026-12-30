@@ -54,9 +54,9 @@ export default [
 ]
 ```
 
-**All of it.** `sendRaw` with the datagram as a `sip` template. The message beside it (`{ method: "INVITE" }`, or a `status` and `cseq-method`) says what
-the flow counts it as. The stack goes on from it: this call's ACK and BYE are ordinary steps. A
-lane adds and rewrites nothing in it, its SDP address included.
+**All of it.** `sendRaw` with the datagram as a `sip` template. What stands before it
+(`{ method: "INVITE" }`, or a `status` and `cseq-method`) is what the flow counts it as. The stack
+goes on from it: this call's ACK and BYE are ordinary steps. A lane changes nothing in it.
 
 ```ts
 import { ANSWER, CallFlow, defineFlow, REWRITE, sip } from "@sip/basic-case"
@@ -134,16 +134,16 @@ Each is put in a template or a string with `${…}`; the run fills it in when th
 
 ## What comes back
 
-- `expect` takes the answer by the branch and the Call-ID of the request, by the branch alone where
-  the request had no Call-ID.
-- A message written beside a call the leg has (another Call-ID, say) changes nothing of that call:
-  the stack acknowledges its refusal, and the ACK and BYE of its 200 are yours to write.
+- An answer finds its leg by the branch and the Call-ID of its request, by the branch alone where
+  that had none. No `expect` says which request it is for: keep one of a method open at a time.
+- A message written beside a call the leg has, or had answered (another Call-ID, say), changes
+  nothing of it: the stack acknowledges its refusal; the ACK and BYE of its 200 are yours.
 - Nothing came: `flow.silence(ms)` after the last step. Before it, the next step's `ms` is the
   watch: an arrival no step takes fails the run.
 - `breaks: ["max-forwards"]` beside `lines`, `omit` or `sendRaw` names the RFC rules the message
   breaks on purpose. A breach left out is listed as the party's, and fails nothing.
 - A message that does not read as SIP (an INVITE whose From has no tag, say) is sent all the same;
-  `nextCseq` and the stack's ACK do not follow from it, and the recording says so.
+  `nextCseq` and the stack's ACK do not follow from it.
 - Limit: an answer that does not read as SIP ends the run by name; no `expect` takes it.
 
 More of them: `reference-pack/calls/raw-messages.ts`. The document they compile to:

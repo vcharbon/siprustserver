@@ -6,7 +6,7 @@
 //! reader. Bytes that reader refuses teach it nothing: no CSeq, no transaction,
 //! no dialog.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use pivot_schema::as_sent::head_and_body;
 use pivot_schema::bundle::Failure;
@@ -27,8 +27,7 @@ pub(super) const UNREAD: &str =
 /// What the run keeps of the messages its deviations stated.
 #[derive(Debug, Default)]
 pub(super) struct Stated {
-    /// Leg → each Call-ID it wrote in one.
-    call_ids: BTreeMap<String, BTreeSet<String>>,
+    any: bool,
     /// `(leg, Call-ID, CSeq)` of each INVITE one put on the wire.
     invites: BTreeSet<(String, String, u32)>,
 }
@@ -36,12 +35,7 @@ pub(super) struct Stated {
 impl Stated {
     /// Whether no deviation stated a message yet.
     pub fn is_empty(&self) -> bool {
-        self.call_ids.is_empty()
-    }
-
-    /// Whether `leg` wrote `call_id` in one.
-    pub fn wrote(&self, leg: &str, call_id: &str) -> bool {
-        self.call_ids.get(leg).is_some_and(|ids| ids.contains(call_id))
+        !self.any
     }
 
     /// Whether the INVITE `cseq` of `leg` under `call_id` is one.
@@ -112,8 +106,7 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Keep what `emission`, a deviation's, put under `leg`'s name.
     fn note_stated(&mut self, leg: &str, emission: &Emission) {
-        let call_ids = self.stated.call_ids.entry(leg.to_string()).or_default();
-        call_ids.extend(sniff::call_id(&emission.wire));
+        self.stated.any = true;
         if let Some(SipMessage::Request(request)) = &emission.message {
             if *request.method() == Method::Invite {
                 let (call_id, cseq) = (request.call_id().to_string(), request.cseq().seq());

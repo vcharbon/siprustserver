@@ -87,13 +87,13 @@ impl LegStack {
 
     /// The CSeq the leg's next request takes, in each dialog that request may
     /// ride: the one a 2xx opened, else each early dialog still ringing. Where
-    /// there is none, the number past every one the leg used under its
-    /// Call-ID, an ended early dialog's included.
+    /// there is none, the number past every one the leg used, an ended early
+    /// dialog's included.
     pub fn next_cseqs(&self) -> Vec<u32> {
         let own = self.dialog.local_cseq;
         let of = |ended: bool| {
-            let mine = self.early.iter().map(|(_, early)| early).filter(move |e| e.ended == ended);
-            mine.filter(|e| e.dialog.call_id == self.dialog.call_id).map(|e| e.dialog.local_cseq)
+            let rang = self.early.iter().map(|(_, early)| early);
+            rang.filter(move |e| e.ended == ended).map(|e| e.dialog.local_cseq)
         };
         let ringing: Vec<u32> = of(false).map(|used| used.saturating_add(1)).collect();
         if self.has_dialog || ringing.is_empty() {

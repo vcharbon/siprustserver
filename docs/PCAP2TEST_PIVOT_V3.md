@@ -657,16 +657,17 @@ discriminator:
 
 What the leg learns is read back off the bytes sent, by the run's reader. Read as SIP, they count
 as if composed: CSeq, transaction, dialog, so the stack's own ACK and BYE follow a raw INVITE.
-They must then be the step's own method or status. A stated message moves nothing of a dialog or
-of an INVITE transaction the leg already has: the stack composes the ACK of its refusal alone, and
-a 2xx to it is acknowledged and ended by the document. Not read, they teach nothing, and the
-recording says so.
+They must then be the step's own method or status. A stated message moves nothing of a dialog a 2xx
+opened on the leg, ended or not, nor of one ringing or an INVITE transaction open there: the stack
+composes the ACK of its refusal alone, and a 2xx to it is acknowledged and ended by the document.
+Not read, they teach nothing, and the recording says so.
 
 What comes back finds its leg, once a run has stated a message, by the branch and the Call-ID of
 the request for a response (by the branch alone where the request carried no Call-ID; RFC 3261
-§17.1.3, §8.2.6.2), else by a Call-ID a leg's dialog has or a leg wrote. An
-arrival that fits two legs is refused by name. An arrival the run's reader refuses ends the run by
-name: no `expect` takes an answer that echoes no Call-ID, say.
+§17.1.3, §8.2.6.2), else by a Call-ID a leg's dialog has or a message of the leg carried. No
+step names the request it awaits the answer of. An arrival that fits two legs is refused by name.
+An arrival the run's reader refuses ends the run by name: no `expect` takes an answer that echoes
+no Call-ID, say.
 
 How a case source writes these: `ts/basic-case/README.md`.
 

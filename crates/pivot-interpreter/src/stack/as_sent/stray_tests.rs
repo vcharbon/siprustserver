@@ -129,6 +129,7 @@ fn the_refusal_of_a_second_copy_ends_no_ringing_call() {
     let SipMessage::Request(second) = second else { panic!("a request") };
     let merged = answer(&second, 482, "t2", "callee");
     uac.learn_response(&merged);
+    assert!(!uac.owes_ack(&merged), "the 482 answers no INVITE of the leg's own");
     let ack = uac.ack_for(&merged, &[], Vec::new(), None, None).expect("an ACK");
     assert_eq!(ack.top_via().branch(), second.top_via().branch());
 
@@ -159,7 +160,7 @@ fn an_ack_of_another_call_acknowledges_nothing_of_the_leg_s() {
     uac.learn_response(&ok);
     let ack = uac.clone().ack_for(&ok, &[], Vec::new(), None, None).expect("an ACK");
     uac.learn_sent(&altered(&ack, own.call_id().as_str(), FOREIGN));
-    assert_eq!(uac.outstanding_invites().count(), 1);
+    assert!(uac.owes_ack(&ok));
 }
 
 /// A number behind the dialog's, stated on purpose, takes the leg's own back

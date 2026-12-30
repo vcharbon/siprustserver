@@ -379,11 +379,7 @@ fn an_overridden_cseq_reaches_the_ack_without_moving_the_leg_s_own_state() {
         uac.ack_for(&re_ok, &[], Vec::new(), None, Some(1)).expect("the caller ACKs the re-INVITE");
     assert_eq!(stale.cseq().seq(), 1, "the wire carries the overridden number");
     assert_eq!(stale.method(), Method::Ack);
-    assert_eq!(
-        uac.outstanding_invites().collect::<Vec<_>>(),
-        Vec::<u32>::new(),
-        "the ACK still acknowledges the INVITE the 2xx answered"
-    );
+    assert!(!uac.owes_ack(&re_ok), "the ACK acknowledges the INVITE the 2xx answered");
     assert_eq!(uac.local_cseq(), Some(2), "an ACK numbers nothing: the counter stands");
     let bye = uac.in_dialog(Method::Bye, &[], Vec::new(), None, None).expect("the dialog ends");
     assert_eq!(bye.cseq().seq(), 3, "the leg continues from the re-INVITE, not the override");

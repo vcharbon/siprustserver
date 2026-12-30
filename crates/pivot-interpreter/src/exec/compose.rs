@@ -31,9 +31,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// The final an auto ACK step acknowledges: the newest one still answering an
-    /// un-ACKed INVITE this leg sent, its own before one stated beside its call,
-    /// else the newest the leg received, which may name a CSeq the leg never
-    /// sent ([`Self::foreign_final`]).
+    /// un-ACKed INVITE of the leg's own, else the newest the leg received: the
+    /// refusal of one stated beside its call (§11), or a final naming a CSeq the
+    /// leg never sent ([`Self::foreign_final`]).
     ///
     /// LEG STATE names the transaction, never the step's captured `cseq` (§6.3)
     /// — the same resolution `LegStack::ack_for` composes against, fallback
@@ -48,12 +48,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     pub(super) fn final_for(&self, step: &CompiledStep) -> Option<SipResponse> {
         let stack = self.stacks.get(&step.leg)?;
         let pool = self.finals.get(&step.leg)?;
-        let newest = || pool.iter().rev();
-        newest()
-            .find(|r| stack.owes_ack(r))
-            .or_else(|| newest().find(|r| stack.owes_stray_ack(r)))
-            .or_else(|| pool.last())
-            .cloned()
+        pool.iter().rev().find(|r| stack.owes_ack(r)).or_else(|| pool.last()).cloned()
     }
 
     /// The finding of an ACK step whose final names a CSeq no INVITE of its leg

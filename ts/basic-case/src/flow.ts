@@ -5,8 +5,9 @@
  *
  * A leg's 2xx to its INVITE confirms its dialog: every later step of the leg
  * is `in_dialog`, and the leg's first ACK after it is the one that
- * `confirms_dialog`. An ACK to a non-2xx final belongs to the INVITE's own
- * transaction (RFC 3261 §17.1.1.3) and is neither.
+ * `confirms_dialog`. An ACK to a non-2xx final and a CANCEL belong to the
+ * INVITE's own transaction (RFC 3261 §17.1.1.3, §9.1): the first confirms
+ * nothing, the second and its response are not even `in_dialog`.
  *
  * A message the stack would not write is one the author states, in lines of an
  * ordinary `send` (`lines`, `omit`) or whole (`sendRaw`); the deviations and
@@ -175,7 +176,7 @@ export class CallFlow {
       throw new Error("a step follows `silence`, which ends the flow: before the last step, the next one's `ms` is the watch")
     }
     const id = `s${this.next++}`
-    const inDialog = this.confirmed.has(leg)
+    const inDialog = this.confirmed.has(leg) && (msg["cseq-method"] ?? msg.method) !== "CANCEL"
     const confirms = inDialog && msg.method === "ACK" && this.ackOwed.delete(leg)
     const after = op === "send" ? this.awaited : []
     if (op === "send") this.awaited = []

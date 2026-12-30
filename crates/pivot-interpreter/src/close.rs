@@ -25,11 +25,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pivot_schema::bundle::{CloseOwed, Dir, RecordedMessage};
-use sip_message::{sniff, Method, SipMessage, SipParser, SipRequest, SipResponse};
+use sip_message::{Method, SipMessage, SipParser, SipRequest, SipResponse};
 
 use crate::recording::Recording;
 use crate::stack;
+use calls::{call, calls};
 
+mod calls;
 mod transactions;
 
 pub use transactions::{pending_invites, unacked_finals, PendingInvite, UnackedFinal};
@@ -120,16 +122,16 @@ pub fn obligations(
     let reader = recording.reader();
     let owes = |(leg, messages): (String, Vec<RecordedMessage>)| {
         let own = own(&leg);
-        let (held, beside): (Vec<_>, Vec<_>) = calls(&messages)
-            .into_iter()
-            .partition(|(call_id, _)| own.as_ref().is_none_or(|own| own == call_id));
-        let held = held.iter().map(|(_, call)| owed(reader, call)).next().unwrap_or(Owed::Nothing);
+        let mut calls = calls(&messages);
+        let held = calls.iter().position(|c| own.as_ref().is_none_or(|own| *own == c.call_id));
+        let held = held.map(|at| owed(reader, &calls.remove(at).messages));
+        let held = held.unwrap_or(Owed::Nothing);
         let transaction = |owed: &Owed| match owed {
             Owed::Answer { .. } => true,
             Owed::Ack(response) => response.status() >= 300,
             _ => false,
         };
-        let mut beside = beside.iter().map(|(_, call)| owed(reader, call)).filter(transaction);
+        let mut beside = calls.iter().map(|call| owed(reader, &call.messages)).filter(transaction);
         let owed = match held.act() {
             Some(_) => held,
             None => beside.next().unwrap_or(held),
@@ -137,25 +139,6 @@ pub fn obligations(
         (leg, owed)
     };
     recording.legs().into_iter().map(owes).collect()
-}
-
-/// A leg's ladder call by call, by Call-ID, in the order each first crossed it.
-fn calls(messages: &[RecordedMessage]) -> Vec<(String, Vec<&RecordedMessage>)> {
-    let mut calls: Vec<(String, Vec<&RecordedMessage>)> = Vec::new();
-    for recorded in messages {
-        let call_id = sniff::call_id(recorded.wire()).unwrap_or_default();
-        match calls.iter_mut().find(|(known, _)| *known == call_id) {
-            Some((_, call)) => call.push(recorded),
-            None => calls.push((call_id, vec![recorded])),
-        }
-    }
-    calls
-}
-
-/// The part of a leg's ladder under `call_id`.
-fn call<'m>(messages: &'m [RecordedMessage], call_id: &str) -> Vec<&'m RecordedMessage> {
-    let of_it = |m: &&RecordedMessage| sniff::call_id(m.wire()).as_deref() == Some(call_id);
-    messages.iter().filter(of_it).collect()
 }
 
 /// The recording note on a request a leg refused as naming no dialog it holds
@@ -447,7 +430,7 @@ impl LegView {
 /// ended is owed (§15.1.2, last paragraph). Anything else owes nothing:
 /// answering it would put a message on the wire nothing asked for.
 ///
-/// One act each time it is asked, off the ladder of the trigger's Call-ID — so the
+/// One act each time it is asked, off the ladder of the trigger's call — so the
 /// CANCEL pair and the BYE pair are two calls each, the second made once the
 /// first is on the recording.
 pub fn unscripted(
@@ -455,11 +438,11 @@ pub fn unscripted(
     messages: &[RecordedMessage],
     trigger: &SipMessage,
 ) -> Option<Owed> {
-    let call_id = match trigger {
-        SipMessage::Request(request) => request.call_id(),
-        SipMessage::Response(response) => response.call_id(),
+    let (call_id, via) = match trigger {
+        SipMessage::Request(request) => (request.call_id(), request.top_via()),
+        SipMessage::Response(response) => (response.call_id(), response.top_via()),
     };
-    let view = view(reader, &call(messages, call_id.as_str()));
+    let view = view(reader, &call(messages, call_id.as_str(), via.branch()));
     match trigger {
         // RFC 3261 §15.1.2: a BYE on a dialog this leg holds — established,
         // or early (§15 lets a BYE end one) — is answered 200; one matching
@@ -527,7 +510,7 @@ pub fn unscripted(
 /// answering the peer's BYE 2xx (RFC 3261 §15.1.2): the dialog is gone, so the
 /// BYE would draw a 481 and end nothing. `call_id` is the leg's own.
 pub fn bye_moot(reader: &dyn SipParser, messages: &[RecordedMessage], call_id: &str) -> bool {
-    let view = view(reader, &call(messages, call_id));
+    let view = view(reader, &call(messages, call_id, None));
     view.held_dialog.is_none() && view.last_held.is_some() && view.ended.contains(&view.last_held)
 }
 
