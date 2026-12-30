@@ -140,9 +140,12 @@ every lane. The first reason of an `error` is why nothing was judged.
 and the messages that one side alone has, and all that differs in the other messages: Request-URI, headers,
 session description, body. Two results are the same only where all of that is equal. What changes with each
 call or each lane is masked by a list that `help(compare)` prints, and nothing else is: a header that the
-system of one lane adds is shown. A hold is no address, so it is shown too. What the rig writes to reach a
-lane is no difference of the call: the headers that the case's run configuration (`run-config.json` of its
-bundle) stamps, and a Request-URI that names no user but the address such a header states.
+system of one lane adds is shown. A hold is no address, so it is shown too. A header that
+the case's run configuration (`run-config.json` of its bundle) stamps to reach a lane has its value masked,
+so a system that relays it differs from one that does not. Between two lanes, what each dial wrote is no
+difference of the call: such a header where the rig sent it, a relayed one that the other lane's dial does
+not write, and a Request-URI that names no user but the address such a header states, which compares as the
+user the case dialled.
 
 A job is read from the store and from the files it wrote, so any session reads any job. A fuzz job that was
 stopped lists no failure: a call cut short tells nothing of the system. A campaign asks each case for a

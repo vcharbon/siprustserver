@@ -205,7 +205,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
 
   /** The result of a run that a stop kept from its first call. */
   const neverRan = (id: string, { cells, directory, within }: Placed<C, L>, notes: ReadonlyArray<string> = []) =>
-    new LaneRun(id, within, cells.map((cell): CaseRun => notStarted(cell, bundleOf(directory, cell))), undefined, notes)
+    new LaneRun(id, within, cells.map((cell): CaseRun => notStarted(id, cell, bundleOf(directory, cell))), undefined, notes)
 
   /** One run on the lane of `keeper`, whose turn it is. */
   const ran = Effect.fn("RunLanes.ran")(function*(keeper: Keeper, placed: Placed<C, L>, stop: Stop, progress: (line: string) => Effect.Effect<void>) {
@@ -251,7 +251,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       const { cells, skipped } = yield* takenOn({ timerKeys: campaign.timerKeys, unrunnable: pack.unrunnable }, catalog, found, placed.cells, placed.declared)
       const read = { within, unanswered: unansweredOn(catalog.rig, found) }
       const resultOf = (result: CellResult<C>) =>
-        caseRunOf(campaign.own, placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result, bundleOf(directory, result.cell), read)
+        caseRunOf(campaign.own, id, placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result, bundleOf(directory, result.cell), read)
       if (cells.length === 0) return new LaneRun(id, within, yield* Effect.forEach(skipped.values(), resultOf), undefined, notes)
       const taken = Effect.andThen(Effect.mapError(hosting.ready([found], waits), unready(id)), found.kind === "simulated" ? Effect.succeed(undefined) : takes)
       const box = yield* Effect.raceFirst(taken, Effect.as(stop.wait, undefined))

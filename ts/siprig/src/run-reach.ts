@@ -6,6 +6,7 @@
  * alone. Both tell of the lane, not of the call.
  */
 import * as HeaderName from "@sip/contracts/header-name"
+import type { Message } from "./run-surface.ts"
 
 /** The headers a run stamped, by their canonical name, each with every value it stated. */
 export type Stamps = ReadonlyMap<string, ReadonlyArray<string>>
@@ -41,6 +42,49 @@ export const isStampedAddress = (stamps: Stamps, uri: string): boolean => {
   const [, host, port] = ADDRESS_ALONE.exec(uri) ?? []
   if (host === undefined || port === undefined) return false
   return [...stamps.values()].flat().some((value) => states(value, host) && states(value, port))
+}
+
+const USER = /^sips?:([^@\s<>?]*)@/i
+
+const userOf = (uri: string | undefined): string | undefined => (uri === undefined ? undefined : USER.exec(uri)?.[1])
+
+/** The users that the test's parties dial in `messages`: those of the Request-URI of each INVITE they send out of a dialog. */
+export const dialledUsersOf = (messages: ReadonlyArray<Message>): ReadonlyArray<string> => [
+  ...new Set(
+    messages
+      .filter(({ direction, method, status }) => direction === "sent" && method === "INVITE" && status === undefined)
+      .filter((message) => !/;\s*tag=/i.test(message.header("to") ?? ""))
+      .flatMap(({ uri }) => userOf(uri) ?? [])
+  )
+]
+
+/** A message of a call, with what the rig wrote to reach its lane and the users the call dialled. */
+interface Reaching {
+  readonly message: Message
+  readonly stamps: Stamps
+  readonly dialled: ReadonlyArray<string>
+}
+
+const isReached = ({ message, stamps }: Reaching): boolean => message.uri !== undefined && isStampedAddress(stamps, message.uri)
+
+/** The Request-URI of `one` with the dialled user in it, that of `other` where the call dialled it. */
+const dialledUri = ({ dialled, message }: Reaching, other: string | undefined): string | undefined => {
+  const user = dialled.find((name) => name === other) ?? dialled[0]
+  return user === undefined ? message.uri : message.uri?.replace(/^sips?:/i, (scheme) => `${scheme}${user}@`)
+}
+
+/**
+ * The Request-URIs of two messages of two lanes, as they compare: where one
+ * side alone holds no user but the address its rig states, it stands for the
+ * user its call dialled. A request within a dialog names the target its peer
+ * gave, which has no user where that of the other side has none either.
+ */
+export const urisReached = (a: Reaching, b: Reaching): readonly [string | undefined, string | undefined] => {
+  const [userA, userB] = [userOf(a.message.uri), userOf(b.message.uri)]
+  if (isReached(a) === isReached(b)) return [a.message.uri, b.message.uri]
+  const inDialog = /;\s*tag=/i.test(a.message.header("to") ?? "")
+  if (inDialog && userA === undefined && userB === undefined) return [a.message.uri, b.message.uri]
+  return isReached(a) ? [dialledUri(a, userB), b.message.uri] : [a.message.uri, dialledUri(b, userA)]
 }
 
 export * as RunReach from "./run-reach.ts"

@@ -23,7 +23,7 @@ const caseOf = (lane: Lane) => (stored: Result) => {
     ...(stored.skipped === null ? {} : { skipped: stored.skipped }),
     ...(bundle === undefined ? {} : { bundle })
   }
-  return readOf(stored.cell ?? stored.caseId, status === "error" && isStopped(message) ? "stopped" : status, result, bundle ?? lane.bundlePath, {
+  return readOf(lane.lane, stored.cell ?? stored.caseId, status === "error" && isStopped(message) ? "stopped" : status, result, bundle ?? lane.bundlePath, {
     within: undefined,
     unanswered: () => "not checked"
   })

@@ -57,7 +57,9 @@ export class CaseRun implements CaseResult {
     readonly failures: ReadonlyArray<Failure>,
     readonly leftOpen: ReadonlyArray<string>,
     readonly bundle: string,
-    calls: Evidenced
+    calls: Evidenced,
+    /** The lane it ran on. */
+    readonly lane: string
   ) {
     this.case = id
     this.directory = path.dirname(path.dirname(bundle))
@@ -153,12 +155,13 @@ export const recordsUnclaimed = <C extends Cell>(result: CellResult<C>): CellRes
     ? result
     : { ...result, collected: result.collected.filter(({ answer, name }) => name !== Postcondition.CALL_RECORDS || answer !== "not-checkable") }
 
-/** `result`, of a run whose waits are bounded by `within` seconds, with what its bundle holds; `unanswered` tells why nothing on its lane answers a claim. */
-export const caseRunOf = (own: CheckLines.Own, result: CellResult, bundle: string, read: Pick<Read, "within" | "unanswered">) =>
-  readOf(result.cell.id, statusOf(own, result), result, bundle, read)
+/** `result` on the lane `lane`, of a run whose waits are bounded by `within` seconds, with what its bundle holds; `unanswered` tells why nothing on its lane answers a claim. */
+export const caseRunOf = (own: CheckLines.Own, lane: string, result: CellResult, bundle: string, read: Pick<Read, "within" | "unanswered">) =>
+  readOf(lane, result.cell.id, statusOf(own, result), result, bundle, read)
 
-/** The case `id`, which ended `status` with `result`, with what its bundle holds. */
+/** The case `id` of the lane `lane`, which ended `status` with `result`, with what its bundle holds. */
 export const readOf = Effect.fn("RunResults.readOf")(function*(
+  lane: string,
   id: string,
   status: CaseResult["status"],
   result: Reasoned & Pick<CellResult, "bundle">,
@@ -169,11 +172,11 @@ export const readOf = Effect.fn("RunResults.readOf")(function*(
   const evidence = yield* evidenceOf(result.bundle)
   const failures = status === "pass" || status === "stopped" ? [] : reasonsOf(result, { document: evidence.pivot, verdict, within, unanswered })
   const leftOpen = STILL_OPEN.exec(result.message)?.[1]?.split("; ") ?? []
-  return new CaseRun(id, status, failures, leftOpen, bundle, new Evidenced(evidence, id))
+  return new CaseRun(id, status, failures, leftOpen, bundle, new Evidenced(evidence, id), lane)
 })
 
-/** `cell`, which a stop kept from its first call. */
-export const notStarted = (cell: Cell, bundle: string): CaseRun =>
-  new CaseRun(cell.id, "stopped", [], [], bundle, new Evidenced(NONE, cell.id))
+/** `cell` of the lane `lane`, which a stop kept from its first call. */
+export const notStarted = (lane: string, cell: Cell, bundle: string): CaseRun =>
+  new CaseRun(cell.id, "stopped", [], [], bundle, new Evidenced(NONE, cell.id), lane)
 
 export * as RunResults from "./run-results.ts"

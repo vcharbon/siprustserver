@@ -1,14 +1,15 @@
 /**
  * Two results side by side. The messages of each leg are aligned in their
  * order (`@sip/viewer-core` `align.ts`), then compared whole but for what
- * `run-mask.ts` masks and what the rig wrote to reach each lane
- * (`run-reach.ts`); so are the reasons of the two.
+ * `run-mask.ts` masks and, between two lanes, what the rig wrote to reach
+ * each (`run-reach.ts`); so are the reasons of the two.
  */
 import { compareLayouts } from "@sip/viewer-core/compare"
 import { buildRecordingLayout, recordedEventId } from "@sip/viewer-core/recording"
 import { inspect } from "node:util"
-import { isReached, maskedOf, REQUEST_URI, textMaskOf } from "./run-mask.ts"
+import { maskedOf, textMaskOf } from "./run-mask.ts"
 import { titleOf } from "./run-messages.ts"
+import { dialledUsersOf, urisReached } from "./run-reach.ts"
 import { CaseRun, failureText } from "./run-results.ts"
 import type { CaseComparison, CaseResult, Difference, FailureComparison, Message, MessageComparison, RunComparison, RunResult } from "./run-surface.ts"
 
@@ -106,13 +107,19 @@ const reasonsApart = (a: CaseRun, b: CaseRun): ReadonlyArray<FailureComparison> 
 const casesCompared = (a: CaseRun, b: CaseRun): ComparedCase => {
   const [left, right] = [byEvent(a), byEvent(b)]
   const [maskA, maskB] = [maskOf(a), maskOf(b)]
+  const across = a.lane !== b.lane
+  const [dialledA, dialledB] = [dialledUsersOf(a.messages), dialledUsersOf(b.messages)]
   const messages = compareLayouts(layoutOf(a), layoutOf(b)).rows.flatMap((row): ReadonlyArray<MessageComparison> => {
     const ofA = row.scenarioEventId === undefined ? undefined : left.get(row.scenarioEventId)
     const ofB = row.recordingEventId === undefined ? undefined : right.get(row.recordingEventId)
     if (ofA !== undefined && ofB !== undefined) {
-      const reached = isReached(ofA, a.stamps) || isReached(ofB, b.stamps)
-      const differences = differencesOf(maskedOf(ofA, maskA, a.stamps), maskedOf(ofB, maskB, b.stamps))
-        .filter(({ field }) => !reached || field !== REQUEST_URI)
+      const [uriA, uriB] = across
+        ? urisReached({ message: ofA, stamps: a.stamps, dialled: dialledA }, { message: ofB, stamps: b.stamps, dialled: dialledB })
+        : [ofA.uri, ofB.uri]
+      const differences = differencesOf(
+        maskedOf(ofA, uriA, maskA, a.stamps, across ? b.stamps : undefined),
+        maskedOf(ofB, uriB, maskB, b.stamps, across ? a.stamps : undefined)
+      )
       return differences.length === 0 ? [] : [{ leg: row.leg, message: titleOf(ofA), differences }]
     }
     const alone = ofA ?? ofB

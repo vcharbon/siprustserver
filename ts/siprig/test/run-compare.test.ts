@@ -31,14 +31,14 @@ interface Parts {
   readonly body?: string
 }
 
-/** A message of the call `made`, its own values those a stack makes for each call. */
+/** A message of the call `made`, its own values those a stack makes for each call; an INVITE opens its dialog. */
 const message = (made: Made, method: string, { body = "", headers = [], start, type = "application/sdp" }: Parts): string => {
   const { host, n, port } = made
   return lines(
     start,
     `Via: SIP/2.0/UDP ${host}:${port};branch=z9hG4bK${n}a;rport=${port};received=${host}`,
     `From: <sip:alice@atlanta.example.com>;tag=${n}f`,
-    `To: <sip:bob@biloxi.example.com>;tag=${n}t`,
+    `To: <sip:bob@biloxi.example.com>${start.startsWith("INVITE ") ? "" : `;tag=${n}t`}`,
     `Call-ID: ${n}-call@${host}`,
     `CSeq: ${n} ${method}`,
     `Date: Sat, 13 Nov 2010 23:29:${String(n).padStart(2, "0")} GMT`,
@@ -50,10 +50,10 @@ const message = (made: Made, method: string, { body = "", headers = [], start, t
   )
 }
 
-/** A result whose leg A holds `messages`, or that failed for `failures`. */
-const result = (messages: ReadonlyArray<string>, failures: ReadonlyArray<Failure> = [], config: unknown = null): CaseResult => {
+/** A result of the lane `lane` whose leg A holds `messages`, or that failed for `failures`. */
+const result = (messages: ReadonlyArray<string>, failures: ReadonlyArray<Failure> = [], config: unknown = null, lane = "lab"): CaseResult => {
   const recording = { A: messages.map((raw, at) => JSON.stringify({ dir: "out", at_us: at * 1000, seq: at + 1, leg: "A", raw })).join("\n") }
-  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, config }, "call"))
+  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, config }, "call"), lane)
 }
 
 const INVITE = "INVITE sip:bob@biloxi.example.com SIP/2.0"
@@ -105,7 +105,7 @@ describe("two calls compared", () => {
     const pin = JSON.stringify({ to: { host: "192.0.2.30", port: 5070 } })
     const config = { call_headers: { c1: { "X-Pin": pin } } }
     const pinned = (value: string, uri = "sip:192.0.2.30:5070") =>
-      result([invite(ONE, { headers: [`X-Pin: ${value}`] }), invite(ONE, { start: `INVITE ${uri} SIP/2.0` })], [], config)
+      result([invite(ONE, { headers: [`X-Pin: ${value}`] }), invite(ONE, { start: `INVITE ${uri} SIP/2.0` })], [], config, "other")
     const plain = result([invite(ONE), invite(ONE)])
     expect(inspect(compare(plain, pinned(pin)))).toBe("same call: a pass, b pass")
     expect(inspect(compare(plain, pinned("another")))).toContain("x-pin none | \"another\"")
