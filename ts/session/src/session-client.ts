@@ -1,0 +1,205 @@
+/**
+ * The client of the sessions under one root: it opens a session as a detached
+ * process, which outlives it, and calls or stops any session by its id.
+ */
+import { NodeHttpClient, Undici } from "@effect/platform-node"
+import { Detached } from "@sip/toolchain/detached"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+import * as RpcClient from "effect/unstable/rpc/RpcClient"
+import * as RpcSerialization from "effect/unstable/rpc/RpcSerialization"
+import { createRequire } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import type { Stopped } from "./answer.ts"
+import { DEFAULT_WAIT_S, MAX_WAIT_S, PATH, SessionRpc, StartLine } from "./protocol.ts"
+import { SessionDirectory, type SessionRecord } from "./session-directory.ts"
+import { SessionBlocked, SessionEnded, SessionNotOpened, SessionUnknown } from "./session-errors.ts"
+
+export interface OpenOptions {
+  /** The directory the code's relative imports resolve from. */
+  readonly workspace: string
+  /** The files of the modules the session serves beside the general functions, absolute, each exporting a `sessionModule`. */
+  readonly modules?: ReadonlyArray<string>
+  /** How long the session stays with no call and nothing running. */
+  readonly idle?: Duration.Input
+}
+
+export const DEFAULT_IDLE: Duration.Input = "8 hours"
+
+/** The bounds of a stop, and of the silence that tells a blocked process. */
+export interface Bounds {
+  /** The time a process that is not blocked takes to answer, at most. */
+  readonly answers: Duration.Input
+  /** The time a stop takes, at most: what the calls and the modules clean up. */
+  readonly stops: Duration.Input
+}
+
+export const BOUNDS: Bounds = { answers: "10 seconds", stops: "30 seconds" }
+
+/** The bytes a unix socket's path holds, its closing zero left out. */
+const SOCKET_PATH_MAX = 107
+
+const NEW_SESSION = "Open a new session: leave the session id out."
+
+/** One process: node with tsx's loader, no wrapper beside it. */
+const command = (start: string): ReadonlyArray<string> => [
+  process.execPath,
+  "--disable-warning=ExperimentalWarning",
+  "--import",
+  pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
+  fileURLToPath(new URL("./session-main.ts", import.meta.url)),
+  start
+]
+
+const notOpened = (detail: string, next = "Read the log it names, or the message, and open it again.") => new SessionNotOpened({ detail, next })
+
+/** The record of the session served from `directory`, once its process answers. */
+const served = Effect.fn("SessionClient.served")(function*(directory: string, log: string) {
+  const fs = yield* FileSystem.FileSystem
+  for (;;) {
+    const record = yield* SessionDirectory.recorded(directory)
+    if (record !== undefined) return record
+    if ((yield* Detached.exitOf(directory)) !== undefined) {
+      const text = yield* fs.readFileString(log).pipe(Effect.orElseSucceed(() => ""))
+      return yield* notOpened(`its process ended at once. ${log} ends with:\n${Detached.unstamped(text).trim().split("\n").slice(-15).join("\n")}`)
+    }
+    yield* Effect.sleep("20 millis")
+  }
+})
+
+/** Opens a session under `root` and answers its record. The directories of sessions ended for more than 7 days are removed. */
+export const open = Effect.fn("SessionClient.open")(function*(root: string, options: OpenOptions) {
+  const fs = yield* FileSystem.FileSystem
+  const workspace = yield* fs.realPath(options.workspace).pipe(
+    Effect.mapError((error) => notOpened(`the workspace ${options.workspace} does not read: ${error.message}`, "Name a directory that exists."))
+  )
+  const id = yield* SessionDirectory.freeId(root)
+  const directory = SessionDirectory.directoryOf(root, id)
+  const socket = SessionDirectory.socketOf(directory)
+  if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) {
+    return yield* notOpened(`${socket} is longer than the ${SOCKET_PATH_MAX} bytes a socket's path holds`, "Give the sessions a shorter root.")
+  }
+  yield* SessionDirectory.removeOld(root)
+  const start = yield* Schema.encodeEffect(StartLine)({
+    id,
+    directory,
+    workspace,
+    modules: options.modules ?? [],
+    idle: Duration.toMillis(options.idle ?? DEFAULT_IDLE)
+  }).pipe(Effect.orDie)
+  const launched = yield* Detached.launch(directory, command(start), { cwd: workspace }).pipe(Effect.mapError((error) => notOpened(error.message)))
+  return yield* served(directory, launched.log)
+})
+
+/** The sessions of `root`, the ended ones of the last days included. */
+export const list = SessionDirectory.list
+
+const endedOf = (record: SessionRecord): SessionEnded => {
+  const how = record.closed === undefined ? "its process died" : `it closed at ${record.closed.at} (${record.closed.why})`
+  const last = record.lastCall === undefined ? "It was never called." : `Its last call came at ${record.lastCall.at}: \`${record.lastCall.code}\`.`
+  return new SessionEnded({ id: record.id, detail: `${how}. ${last}`, next: NEW_SESSION })
+}
+
+const blockedOf = (id: string) => new SessionBlocked({ id, next: `Stop it: its process is killed if it is blocked, its variables lost. The target is "${id}".` })
+
+/** A client of the process that serves `directory`, for the length of its scope. */
+const clientOf = (directory: string) => {
+  const dispatcher = Layer.effect(NodeHttpClient.Dispatcher)(
+    Effect.acquireRelease(
+      Effect.sync(() => new Undici.Agent({ connect: { socketPath: SessionDirectory.socketOf(directory) } })),
+      (agent) => Effect.promise(() => agent.destroy())
+    )
+  )
+  const protocol = RpcClient.layerProtocolHttp({ url: `http://session${PATH}` }).pipe(
+    Layer.provide(NodeHttpClient.layerUndiciNoDispatcher),
+    Layer.provide([dispatcher, RpcSerialization.layerJson])
+  )
+  return Effect.flatMap(Layer.build(protocol), (context) => Effect.provideContext(RpcClient.make(SessionRpc, { disableTracing: true }), context))
+}
+
+type Client = Effect.Success<ReturnType<typeof clientOf>>
+
+/** The live session `id` of `root`, or why there is none. */
+const live = Effect.fn("SessionClient.live")(function*(root: string, id: string) {
+  const record = yield* SessionDirectory.recorded(SessionDirectory.directoryOf(root, id))
+  if (record === undefined) return yield* new SessionUnknown({ id, next: NEW_SESSION })
+  if (!(yield* SessionDirectory.alive(record))) return yield* endedOf(record)
+  return record
+})
+
+/** `ask` answered by the session `id`, `None` where `bound` passed first. A process that ended meanwhile is told as ended. */
+const asked = <A, E, R>(root: string, id: string, bound: Duration.Input, ask: (client: Client) => Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.gen(function*() {
+      yield* live(root, id)
+      const client = yield* clientOf(SessionDirectory.directoryOf(root, id))
+      return yield* ask(client).pipe(Effect.timeoutOption(bound))
+    })
+  )
+
+/** A request the connection lost: the session has ended, or it answers no one. */
+const lost = (root: string, id: string) => Effect.flatMap(live(root, id), () => Effect.fail(blockedOf(id)))
+
+/**
+ * The session's answer to `code`, within `wait` seconds and the time a
+ * process takes to answer. The code goes on whatever becomes of this client.
+ */
+export const evaluate = Effect.fn("SessionClient.evaluate")(function*(
+  root: string,
+  id: string,
+  code: string,
+  options: { readonly wait?: number; readonly answers?: Duration.Input } = {}
+) {
+  const wait = Math.min(options.wait ?? DEFAULT_WAIT_S, MAX_WAIT_S)
+  const bound = Duration.sum(Duration.seconds(wait), Duration.fromInputUnsafe(options.answers ?? "8 seconds"))
+  const answer = yield* asked(root, id, bound, (client) => client.Evaluate({ code, wait })).pipe(
+    Effect.catchTag("RpcClientError", () => lost(root, id))
+  )
+  return Option.isSome(answer) ? answer.value : yield* blockedOf(id)
+})
+
+/** Whether the process of `record` ends within `bound`. */
+const ends = (record: SessionRecord, bound: Duration.Input) =>
+  Effect.gen(function*() {
+    while (yield* SessionDirectory.alive(record)) yield* Effect.sleep("50 millis")
+  }).pipe(Effect.timeoutOption(bound), Effect.map(Option.isSome))
+
+const shownTime = (time: Duration.Input): string => Duration.format(Duration.fromInputUnsafe(time))
+
+/** The process of the session of `record` killed, and it alone: what it had started sees its end closed. */
+const killed = Effect.fn("SessionClient.killed")(function*(record: SessionRecord, target: string, why: string) {
+  yield* Effect.sync(() => process.kill(record.pid, "SIGKILL")).pipe(Effect.catchDefect(() => Effect.void))
+  yield* ends(record, "10 seconds")
+  const stopped: Stopped = {
+    session: record.id,
+    target,
+    said: `${record.id} ${why}: its process is killed and its variables are lost`,
+    names: [],
+    sessionEnded: true
+  }
+  return stopped
+})
+
+/**
+ * Stops `target`, a running call of the session `id` or the session itself.
+ * A process that does not answer is killed, and the answer says that the
+ * session ended with it.
+ */
+export const stop = Effect.fn("SessionClient.stop")(function*(root: string, id: string, target: string, bounds: Bounds = BOUNDS) {
+  const record = yield* live(root, id)
+  const answers = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(Effect.catchTag("RpcClientError", () => lost(root, id)))
+  if (Option.isNone(answers)) return yield* killed(record, target, `did not answer within ${shownTime(bounds.answers)}`)
+  const stopped = yield* asked(root, id, bounds.stops, (client) => client.Stop({ target })).pipe(
+    Effect.catchTag("RpcClientError", () => lost(root, id))
+  )
+  if (Option.isNone(stopped)) return yield* killed(record, target, `did not stop ${target} within ${shownTime(bounds.stops)}`)
+  if (!stopped.value.sessionEnded) return stopped.value
+  if (yield* ends(record, bounds.stops)) return { ...stopped.value, said: `${id} is closed` }
+  return yield* killed(record, target, `did not close within ${shownTime(bounds.stops)}`)
+})
+
+export * as SessionClient from "./session-client.ts"

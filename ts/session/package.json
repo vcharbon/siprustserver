@@ -1,0 +1,27 @@
+{
+  "name": "@sip/session",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "A session of typed TypeScript for an agent (ADR-0092): a detached process that checks and runs one snippet after the other, keeps their variables under their types, and answers over a unix socket; the client that opens, calls and stops one; and the seam a module gives its functions through.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.0.0-rc.111",
+    "@sip/toolchain": "workspace:*",
+    "@types/node": "24.10.1",
+    "effect": "4.0.0-rc.111",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  },
+  "devDependencies": {
+    "vitest": "4.1.12"
+  }
+}

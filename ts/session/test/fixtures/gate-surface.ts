@@ -1,0 +1,18 @@
+/** The functions of the tests' own module. */
+import type * as Effect from "effect/Effect"
+
+/** A job as it starts. */
+export interface Job {
+  readonly page: string
+}
+
+export interface Gates {
+  /** Waits until the gate opens. Many can wait. */
+  pass(gate: string): Effect.Effect<void>
+  /** Opens a gate. */
+  open(gate: string): Effect.Effect<void>
+  jobs: {
+    /** Starts a job. It answers its page. */
+    start(): Effect.Effect<Job>
+  }
+}

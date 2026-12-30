@@ -1,0 +1,50 @@
+/** The functions every session offers, as its code sees them. */
+import type * as Effect from "effect/Effect"
+import type { NoSuchCall } from "./no-such-call.ts"
+
+export type { NoSuchCall } from "./no-such-call.ts"
+
+/** One call of the session. */
+export interface CallInfo {
+  readonly id: string
+  readonly state: "running" | "done" | "failed" | "stopped"
+  /** When it began, ISO 8601. */
+  readonly since: string
+  /** The first line of its code. */
+  readonly code: string
+  /** The variables it set; empty while it runs. */
+  readonly names: ReadonlyArray<string>
+  /** How far it has come, where a function states it. */
+  readonly progress?: string
+}
+
+/** How a call that ended failed. */
+export interface CallError {
+  readonly tag: string
+  readonly message: string
+  /** Whether the code broke (a thrown exception), rather than failed with an error of its type. */
+  readonly defect: boolean
+  /** What to do about an expected error. */
+  readonly next?: string
+}
+
+/** A call waited for: how it ended with the values it set, or that it still runs. */
+export type Waited =
+  | { readonly _tag: "Done"; readonly id: string; readonly value: unknown; readonly names: Readonly<Record<string, unknown>> }
+  | { readonly _tag: "Failed"; readonly id: string; readonly error: CallError; readonly names: Readonly<Record<string, unknown>> }
+  | { readonly _tag: "Running"; readonly id: string; readonly since: string; readonly progress?: string }
+
+export interface General {
+  /** What the session offers and how its code is written; for one function, its declaration. Takes the function or its name. */
+  help(about?: unknown): string
+  /** Code to start from: the topics, or the examples of one. */
+  examples(topic?: string): string
+  /** The calls of this session, the ended ones included. */
+  calls(): ReadonlyArray<CallInfo>
+  /** All that a call has printed so far, whole: print a slice of it when it is long. */
+  output(id: string): string
+  /** Waits for a call that still runs, 40 s by default. Gives its value and every variable it set, also those a later call has declared again. */
+  wait(id: string, options?: { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
+  /** Shows values in the answer. A string is printed as it is. `console.log` and `Effect.log` do the same. */
+  print(...values: ReadonlyArray<unknown>): void
+}

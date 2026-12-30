@@ -6,11 +6,18 @@ Item numbers are the ADR's.
 
 ```ts
 run_code({ code: string, session?: string, wait?: number /* s, 45, at most 50 */ }): Answer
-stop({ target: string }): Stopped            // "r12", "job:812", "lane:reference", "s-7f3a"
+stop({ target: string, session?: string }): Stopped   // "r12" of `session`, "job:812", "lane:reference", "s-7f3a"
 bash({ command: string, session?: string, wait?: number }): Answer   // in the workspace's root
 ```
 
 `bash` answers as `run_code` does: `Done` with the exit code and the output, or `Running`.
+
+```ts
+type Stopped = { session: string; target: string; said: string; names: ReadonlyArray<string>; sessionEnded: boolean }
+```
+
+Call ids count from `r1` in each session, so a stop of one names its session. `names` are the variables that
+the stopped call had set. The stop waits 20 s at most for what the code cleans up.
 
 ## 3. The answers
 
@@ -27,20 +34,30 @@ type Answer = { session: string; printed: string; cut?: number } & (
 `Job` is the answer when the code's value is a started job. `next` says what to do about an
 expected error. `names` lists the variables the call set.
 
+A session that gives no answer is an error of the tool, not one of these: `SessionUnknown`,
+`SessionEnded` (how it ended, and its last call) or `SessionBlocked` (its process runs and is silent 8 s after
+the wait).
+
 ## 5. Calls that go on
 
-`calls()` lists them. `output(id)` is what one printed so far, `wait(id, { seconds })` its value
-once it ends, else that it still runs. Code that names a variable of a call still running is
-`Rejected`, and the error names that call.
+`calls()` lists them. `output(id)` is what one printed so far, `wait(id, { seconds })` its value and
+its variables once it ends, else that it still runs. Code that names a variable of a call still running is
+`Rejected`, and the error names that call, also when an earlier call had set the name.
 
-A script blocked in a synchronous loop answers nothing: `stop` then ends the session's process
-after its 10 s, and says that the session's variables are lost.
+A `let` that a later call assigns has the new value for every function that reads it. A function keeps
+the variables it was written with when a later call declares their names again. What a call acquires in
+its scope ends with the call.
+
+A script blocked in a synchronous loop answers nothing: `stop` then kills the session's process
+after 10 s without an answer, and says that the session's variables are lost.
 
 ## 6. The session's directory
 
-`<sessions root>/mcp/<id>/`: `socket`, `session.json` (pid, opened, last call, lanes held),
-`runs/<id>/` (the bundles of each `run`) and `log`. A new session removes the directories of
-sessions closed for more than 7 days.
+`<sessions root>/mcp/<id>/`: `socket`, `session.json` (pid and its start ticks, workspace, opened,
+last call, lanes held, and when and why it closed), `runs/<id>/` (the bundles of each `run`), `log`, and
+the record of a detached start (`cmd`, `started`, `pid`, `exit`). A process that died leaves no closing.
+A new session removes the directories of sessions that ended more than 7 days ago. The path of
+`socket` holds 107 bytes at most.
 
 ## 7. The functions
 
@@ -73,6 +90,9 @@ interface CallView {
 `RunError` is `LaneHeld` (by whom, since when), `LaneUnready` or `LaneUnknown`. A failing case is
 a result and never an error. A cell is answered when its call settled: a correlation window that
 follows holds its keys and not the result.
+
+A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
+TypeScript file, whose doc comments are the help, and an Effect that makes the functions.
 
 ## 9. Who holds what
 
