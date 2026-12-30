@@ -87,6 +87,7 @@ export const open = Effect.fn("SessionClient.open")(function*(root: string, opti
   )
   const id = options.id ?? (yield* SessionDirectory.freeId(root))
   const directory = SessionDirectory.directoryOf(root, id)
+  if (yield* Detached.running(directory)) return yield* notOpened(`a session ${id} already runs`, "Call that one, or stop it first.")
   yield* SessionDirectory.removeOld(root)
   yield* fs.remove(SessionDirectory.socketOf(directory), { force: true }).pipe(Effect.mapError((error) => notOpened(error.message)))
   const start = yield* Schema.encodeEffect(StartLine)({
@@ -100,18 +101,36 @@ export const open = Effect.fn("SessionClient.open")(function*(root: string, opti
   const launched = yield* Detached.launch(directory, command(start), { cwd: workspace }).pipe(Effect.mapError((error) => notOpened(error.message)))
   const record = yield* served(directory, launched.log).pipe(Effect.timeoutOption(OPENS))
   if (Option.isSome(record)) return record.value
-  yield* Detached.terminateGroup(launched.pid).pipe(Effect.ignore)
+  yield* SessionGroup.endAll(directory)
   return yield* notOpened(`its process was not ready within ${shownTime(OPENS)}. Its log: ${launched.log}`)
 })
 
-/** The running session `id` of `root`, opened with `options` where none runs, once what is left of an ended one has gone. */
+/** The record of the session that runs under `directory`, once it is open; undefined once nothing runs there. */
+const serving = Effect.fn("SessionClient.serving")(function*(directory: string) {
+  for (;;) {
+    const record = yield* SessionDirectory.recorded(directory)
+    if (record !== undefined && (yield* SessionDirectory.alive(record))) return record
+    if (!(yield* Detached.running(directory))) return undefined
+    yield* Effect.sleep("50 millis")
+  }
+})
+
+/** Ends what a session that died without closing left running; one that closed has ended it itself. */
+const endLeft = Effect.fn("SessionClient.endLeft")(function*(directory: string) {
+  if ((yield* SessionDirectory.recorded(directory))?.closed === undefined) yield* SessionGroup.endStarted(directory)
+})
+
+/**
+ * The running session `id` of `root`, one that another client is opening
+ * included. Where none runs it is opened with `options`, once what an earlier
+ * one left has ended.
+ */
 export const standing = Effect.fn("SessionClient.standing")(function*(root: string, id: string, options: OpenOptions) {
   const directory = SessionDirectory.directoryOf(root, id)
-  const record = yield* SessionDirectory.recorded(directory)
-  if (record !== undefined && (yield* SessionDirectory.alive(record))) return record
-  yield* Effect.gen(function*() {
-    while (yield* Detached.running(directory)) yield* Effect.sleep("50 millis")
-  }).pipe(Effect.timeoutOption("10 seconds"))
+  const found = yield* serving(directory).pipe(Effect.timeoutOption(OPENS))
+  if (Option.isNone(found)) yield* SessionGroup.endAll(directory)
+  else if (found.value !== undefined) return found.value
+  yield* endLeft(directory)
   return yield* open(root, { ...options, id })
 })
 
@@ -148,10 +167,17 @@ const clientOf = (directory: string) => {
 
 type Client = Effect.Success<ReturnType<typeof clientOf>>
 
+/** The sessions of `root` that run, a line each with its last call, the latest first. */
+const runningTold = Effect.fn("SessionClient.runningTold")(function*(root: string) {
+  const all = (yield* running(root)).toSorted((one, other) => (other.lastCall?.at ?? other.opened).localeCompare(one.lastCall?.at ?? one.opened))
+  if (all.length === 0) return "No session runs."
+  return ["The sessions that run:", ...all.map(({ id, lastCall }) => `${id}, ${lastCall === undefined ? "never called" : `last called at ${lastCall.at}: \`${lastCall.code}\``}`)].join("\n")
+})
+
 /** The live session `id` of `root`, or why there is none. */
 const live = Effect.fn("SessionClient.live")(function*(root: string, id: string) {
   const record = yield* SessionDirectory.recorded(SessionDirectory.directoryOf(root, id))
-  if (record === undefined) return yield* new SessionUnknown({ id, next: NEW_SESSION })
+  if (record === undefined) return yield* new SessionUnknown({ id, next: `${NEW_SESSION} ${yield* runningTold(root)}` })
   if (!(yield* SessionDirectory.alive(record))) return yield* endedOf(record)
   return record
 })
@@ -177,7 +203,7 @@ const lost = (root: string, id: string) => (error: RpcClientError) =>
   Effect.gen(function*() {
     const record = yield* live(root, id)
     if (yield* ends(record, "10 seconds")) return yield* endedOf((yield* SessionDirectory.recorded(SessionDirectory.directoryOf(root, id))) ?? record)
-    return yield* new SessionUnreached({ id, detail: error.message, next: "Call it again: `calls()` says whether the code ran." })
+    return yield* new SessionUnreached({ id, detail: error.message, next: `Call it again: \`calls()\` says whether the code ran. Where it stays unreached, stop it: the target is "${id}".` })
   })
 
 /**
@@ -198,30 +224,41 @@ export const evaluate = Effect.fn("SessionClient.evaluate")(function*(
   return Option.isSome(answer) ? answer.value : yield* blockedOf(id)
 })
 
+const killedOf = (id: string, target: string, why: string): Stopped => ({
+  session: id,
+  target,
+  said: `${id} ${why}: its process is killed and its variables are lost`,
+  names: [],
+  sessionEnded: true
+})
+
 /** The process of the session of `record` killed, then what its code had started and left in its group. */
 const killed = Effect.fn("SessionClient.killed")(function*(root: string, record: SessionRecord, target: string, why: string) {
   yield* Effect.sync(() => process.kill(record.pid, "SIGKILL")).pipe(Effect.catchDefect(() => Effect.void))
   yield* ends(record, "10 seconds")
   yield* SessionGroup.endStarted(SessionDirectory.directoryOf(root, record.id))
-  const stopped: Stopped = {
-    session: record.id,
-    target,
-    said: `${record.id} ${why}: its process is killed and its variables are lost`,
-    names: [],
-    sessionEnded: true
-  }
-  return stopped
+  return killedOf(record.id, target, why)
 })
 
 /**
  * Stops `target`, a running call of the session `id` or the session itself.
- * A process that does not answer is killed, and the answer says that the
- * session ended with it.
+ * A process that does not answer, or cannot be reached, is killed, and the
+ * answer says that the session ended with it. What a session that had died
+ * left running is ended too.
  */
 export const stop = Effect.fn("SessionClient.stop")(function*(root: string, id: string, target: string, bounds: Bounds = BOUNDS) {
-  const record = yield* live(root, id)
-  const answers = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(Effect.catchTag("RpcClientError", lost(root, id)))
-  if (Option.isNone(answers)) return yield* killed(root, record, target, `did not answer within ${shownTime(bounds.answers)}`)
+  const directory = SessionDirectory.directoryOf(root, id)
+  if ((yield* SessionDirectory.recorded(directory)) === undefined && (yield* Detached.running(directory))) {
+    yield* SessionGroup.endAll(directory)
+    return killedOf(id, target, "was not open yet")
+  }
+  const record = yield* live(root, id).pipe(Effect.tapErrorTag("SessionEnded", () => endLeft(directory)))
+  const unanswered = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(
+    Effect.map((answer) => (Option.isNone(answer) ? `did not answer within ${shownTime(bounds.answers)}` : undefined)),
+    Effect.catchTag("RpcClientError", lost(root, id)),
+    Effect.catchTag("SessionUnreached", () => Effect.succeed("could not be reached"))
+  )
+  if (unanswered !== undefined) return yield* killed(root, record, target, unanswered)
   const closed: Stopped = { session: id, target, said: `${id} is closed`, names: [], sessionEnded: true }
   const stopped = yield* asked(root, id, bounds.stops, (client) => client.Stop({ target })).pipe(
     Effect.catchTag("RpcClientError", lost(root, id)),

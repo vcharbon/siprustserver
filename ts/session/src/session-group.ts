@@ -29,11 +29,18 @@ const processes = Effect.fn("SessionGroup.processes")(function*() {
   return (yield* Effect.forEach(pids, processOf)).filter((one) => one !== undefined)
 })
 
-/** The processes the session of `directory` started that still run. */
-const started = Effect.fn("SessionGroup.started")(function*(directory: string) {
-  const supervisor = (yield* Liveness.recorded(path.join(directory, "pid")))?.pid
-  return (yield* processes()).filter((one) => one.group === supervisor && one.pid !== supervisor && one.parent !== supervisor)
+/** The processes of the group that the supervisor of `directory` leads, or led until it ended; none once its pid is another process's. */
+const groupOf = Effect.fn("SessionGroup.groupOf")(function*(directory: string) {
+  const supervisor = yield* Liveness.recorded(path.join(directory, "pid"))
+  if (supervisor === undefined) return []
+  const ticks = yield* Liveness.ticksOf(supervisor.pid)
+  if (ticks !== undefined && ticks !== supervisor.ticks) return []
+  return (yield* processes()).filter((one) => one.group === supervisor.pid)
 })
+
+/** The processes the session of `directory` started that still run. */
+const started = (directory: string) =>
+  Effect.map(groupOf(directory), (all) => all.filter(({ group, parent, pid }) => pid !== group && parent !== group))
 
 const signal = (pid: number, name: NodeJS.Signals) => Effect.ignore(Effect.try(() => process.kill(pid, name)))
 
@@ -53,6 +60,9 @@ const ended = Effect.fn("SessionGroup.ended")(function*<R>(running: Effect.Effec
 
 /** Ends every process that the session of `directory` started and that still runs in its group. */
 export const endStarted = (directory: string) => ended(started(directory))
+
+/** Ends the session of `directory`, its supervisor and all it started. */
+export const endAll = (directory: string) => ended(groupOf(directory))
 
 /** Ends the process `pid` with every process below it now, one whose parent ends meanwhile too. */
 export const endBelow = Effect.fn("SessionGroup.endBelow")(function*(pid: number) {

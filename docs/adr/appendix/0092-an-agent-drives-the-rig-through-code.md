@@ -40,8 +40,8 @@ expected error. `names` lists the variables the call set.
 The tools answer it as text only, the case first. They give no `structuredContent`: Claude Code shows an agent
 that object in place of the text.
 
-A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these: `SessionUnknown`,
-`SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
+A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these: `SessionUnknown`
+(with the sessions that run, each with its last call), `SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
 the wait) or `SessionUnreached` (the connection dropped and its process still runs).
 
 ## 5. Calls that go on
@@ -56,7 +56,8 @@ its scope ends with the call. A name imported from a workspace file keeps the ty
 it then, whatever becomes of the file. A new import reads the file again.
 
 A script blocked in a synchronous loop answers nothing: `stop` then kills the session's process
-after 10 s without an answer, and says that the session's variables are lost.
+after 10 s without an answer, and says that the session's variables are lost. It does the same to a session
+that runs and cannot be reached, and to one that is still opening.
 
 ## 6. The session's directory
 
@@ -69,7 +70,8 @@ path holds 107 bytes: under a deeper directory the socket is `session-<hash>.soc
 temporary directory.
 
 When a session closes or is killed, the processes that its code started in its process group get a SIGTERM,
-and a SIGKILL 2 s later. A job leads a group of its own and goes on.
+and a SIGKILL 2 s later. A job leads a group of its own and goes on. What a session that died by itself left
+running ends the same way, when `stop` names that session or when it opens again under its id.
 
 ## 7. The functions
 
