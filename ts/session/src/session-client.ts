@@ -134,6 +134,9 @@ export const standing = Effect.fn("SessionClient.standing")(function*(root: stri
   return yield* open(root, { ...options, id })
 })
 
+/** An id no session of `root` has. */
+export const freeId = SessionDirectory.freeId
+
 /** The sessions of `root`, the ended ones of the last days included. */
 export const list = SessionDirectory.list
 

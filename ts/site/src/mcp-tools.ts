@@ -14,11 +14,11 @@ The answer is one of:
 - Running: the wait passed first and the code goes on under the id it states. Read it later by that id.
 - Job: a job started, with its number and its page. It outlives the session.
 Every answer names its session. Give that id to the next call, or it opens a new session with none of your variables.
-Code goes on when the connection is lost. Only \`stop\` ends it.`
+Code goes on when the connection is lost. Only \`stop\` ends it. To find it again, call with the session \`?\`: the answer lists the sessions that run, each with its last call. In that session, \`calls()\` says how each call went and \`output("r1")\` what it printed.`
 
 const BASH = `Runs a shell command in the root of the workspace, a git repository: its cases, shapes and lanes are files there. A file is the only way to keep a case, so write it here, commit it, and load it with \`run_code\`.
-It answers Done with the exit code and the output, or Running with an id when the wait passes first: the command goes on, and \`run_code\` in the session it names reads it by that id.
-Without a session it runs in \`s-bash\`, which every such command shares. No directory and no shell variable stays from one command to the next.`
+It answers Done with the exit code and the output, cut at 20,000 characters, or Running with an id when the wait passes first: the command goes on, and \`run_code\` in the session it names reads it by that id.
+Without a session it runs in \`s-bash\`, which every such command shares: \`calls()\` there finds a command whose answer was lost. No directory and no shell variable stays from one command to the next.`
 
 const STOP = `Ends what still runs. The target is one of:
 - \`r12\`, a call of \`session\`: its code is interrupted, and the variables it had set stay

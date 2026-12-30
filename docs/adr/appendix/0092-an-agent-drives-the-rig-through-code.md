@@ -12,7 +12,9 @@ bash({ command: string, session?: string, wait?: number }): Answer   // in the w
 
 `bash` answers as `run_code` does: `Done` with the exit code and the output, or `Running`. It is a call of a
 session. The commands that name no session share one, `s-bash`, so that a command costs no new process of
-node. `run_code` without a session opens one, and the time that takes is part of its wait. A stop ends the
+node. `run_code` without a session opens one, and the time that takes is part of its wait. The site owns the
+opening and the call, so both go on when the request is lost, and the error on an unknown session id, `?` for one,
+lists the sessions that run with their last calls. A stop ends the
 command with every process below it. One that the command left in the background goes on until its session ends.
 
 ```ts
@@ -42,7 +44,8 @@ that object in place of the text.
 
 A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these: `SessionUnknown`
 (with the sessions that run, each with its last call), `SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
-the wait) or `SessionUnreached` (the connection dropped and its process still runs).
+the wait) `SessionUnreached` (the connection dropped and its process still runs) or `SessionOpening` (it is not open 50 s
+after the request; the code runs once it is).
 
 ## 5. Calls that go on
 

@@ -22,13 +22,17 @@ const ignored = Effect.fn("McpToken.ignored")(function*(root: string, file: stri
   yield* fs.writeFileString(list, `${held}${held === "" || held.endsWith("\n") ? "" : "\n"}${line}\n`)
 })
 
-/** The token `file` holds, made there where it does not exist, readable by its owner alone and ignored by the git of the workspace at `root`. */
+/** The token `file` holds, made there where it does not exist, readable by its owner alone and ignored by the git of the workspace at `root`; a file that others may use is told in the log. */
 export const tokenOf = Effect.fn("McpToken.tokenOf")(function*(root: string, file: string) {
   const fs = yield* FileSystem
   if (!(yield* fs.exists(file))) {
     yield* ignored(root, file)
     yield* fs.makeDirectory(path.dirname(file), { recursive: true })
     yield* fs.writeFileString(file, `${randomBytes(32).toString("base64url")}\n`, { flag: "wx", mode: 0o600 })
+  }
+  const mode = (yield* fs.stat(file)).mode & 0o777
+  if ((mode & 0o077) !== 0) {
+    yield* Effect.logWarning(`The MCP token file ${file} has mode ${mode.toString(8)}: another user of this machine who reads it has a shell as you. Run \`chmod 600 ${file}\``)
   }
   const token = (yield* fs.readFileString(file)).trim()
   return token === "" ? yield* new TokenUnread({ file, detail: "it is empty: remove it, and the next start of the site makes one" }) : token

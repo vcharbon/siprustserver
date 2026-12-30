@@ -9,7 +9,7 @@ const digestOf = (text: string): Buffer => createHash("sha256").update(text).dig
 export const guard = (token: string, file: string) => {
   const expected = digestOf(token)
   const refused = (what: string) =>
-    HttpServerResponse.text(`${what}: send "Authorization: Bearer <token>". The token is the content of ${file} on the machine of this site.\n`, {
+    HttpServerResponse.text(`${what}: send "Authorization: Bearer <token>". The token is the content of ${file} on the machine of this site, as it was when the site started.\n`, {
       status: 401,
       headers: { "www-authenticate": "Bearer" }
     })
