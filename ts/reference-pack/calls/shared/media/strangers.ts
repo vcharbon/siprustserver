@@ -4,12 +4,12 @@
  * must send it nothing (RFC 3550 §8, RFC 7362 §5: a relay that learns where to send from whoever
  * sends first can be made to send elsewhere).
  */
-import type { CompiledCell } from "@sip/rig"
+import type { Case } from "@sip/basic-case"
 import { MediaCall, numberOf, type System } from "./kit.ts"
 
 const TALK_MS = 2000
 
-const visited = (system: System, n: number, title: string, note: string, when: { readonly party: number; readonly stranger: number }): CompiledCell.CompiledCell => {
+const visited = (system: System, n: number, title: string, note: string, when: { readonly party: number; readonly stranger: number }): Case => {
   const call = new MediaCall(system, numberOf(n))
   const { answered, acked } = call.connect()
   call.says("A", answered, when.party).talk({ ms: TALK_MS })
@@ -19,7 +19,7 @@ const visited = (system: System, n: number, title: string, note: string, when: {
   return call.cell({ title, note, A: { strangers: ["stranger"] } })
 }
 
-export const strangerCases = (system: System): ReadonlyArray<CompiledCell.CompiledCell> => [
+export const strangerCases = (system: System): ReadonlyArray<Case> => [
   visited(system, 70, "a stranger amid the talk", "a second of another source's RTP from another port, the party already talking", { party: 20, stranger: 600 }),
   visited(system, 71, "a stranger before the party", "the stranger's RTP reaches the system's port before the party's first packet", { party: 400, stranger: 20 })
 ]

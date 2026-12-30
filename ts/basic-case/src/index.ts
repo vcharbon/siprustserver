@@ -11,6 +11,8 @@
  * code over the finished call: `export const checks: Checks` beside the cells.
  */
 export type { CallView, CaseCheck, Checks, Heard, Leg, Message } from "@sip/rig/call-view"
+/** The cell of a case: what `defineBasicCase` and `defineFlow` give and a case source exports. */
+export type { CompiledCell as Case } from "@sip/rig/compiled-cell"
 export { Address, BasicCase, DEFAULT_REJECT, type Ender, FinalCheck, idOf, REJECTS, Refused, type RejectStatus } from "./case.js"
 export { type Call, callDocumentOf, type CellFacts, compile, defineBasicCase, defineFlow, documentOf } from "./compile.js"
 export { CallFlow, type RawMsg, type SendOptions, type StatedLines } from "./flow.js"

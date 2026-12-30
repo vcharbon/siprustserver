@@ -77,6 +77,14 @@ const yieldedAt = (node: ts.Node, start: number): ts.Expression | undefined =>
     return argument?.getStart() === start ? argument : yieldedAt(child, start)
   })
 
+/** Whether `d` is of an import that brings types alone from a package not found: the file runs without it, its types unknown. */
+const isTypeOfUnknownPackage = (d: ts.Diagnostic): boolean => {
+  const { start = 0, file } = d
+  const statement = file?.statements.find((one) => one.pos <= start && start < one.end)
+  return d.code === UNKNOWN_MODULE && statement !== undefined && ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly === true &&
+    ts.isStringLiteral(statement.moduleSpecifier) && packageOf(statement.moduleSpecifier.text) !== undefined
+}
+
 /** The errors a rejected call answers at most. */
 const ERRORS_SHOWN = 20
 
@@ -163,15 +171,23 @@ export class Checker {
       .filter((d) => d.category === ts.DiagnosticCategory.Error)
   }
 
-  /** The errors of `snapshot` and of those it reaches, each at its place in its file. */
+  /** The errors of `snapshot` and of those it reaches, each at its place in its file; none for a type of a package not found. */
   #errorsReached(snapshot: Snapshot): ReadonlyArray<string> {
     return Snapshots.reachedFrom(snapshot).flatMap((one) =>
-      this.#errorsOf(this.#files.snapshots.nameOf(one)).map((d) => {
+      this.#errorsOf(this.#files.snapshots.nameOf(one)).filter((d) => !isTypeOfUnknownPackage(d)).map((d) => {
         const { character, line } = d.file!.getLineAndCharacterOfPosition(d.start ?? 0)
         const shown = path.relative(this.#files.workspace, one.file)
-        return `${shown}:${line + 1}:${character + 1}: ${messageIn(d)}`
+        return `${shown}:${line + 1}:${character + 1}: ${messageIn(d)}${this.#offerOf(d)}`
       })
     )
+  }
+
+  /** What a session offers, after the message of an import of a package that is not found; nothing after another. */
+  #offerOf(d: ts.Diagnostic): string {
+    const specifier = d.file?.text.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)).slice(1, -1)
+    return d.code === UNKNOWN_MODULE && specifier !== undefined && packageOf(specifier) !== undefined
+      ? ` A session offers ${this.#files.packages.map((one) => one.name).join(", ")} and node's own modules (\`node:fs\`).`
+      : ""
   }
 
   #messageOf(d: ts.Diagnostic, text: string, running: (name: string) => string | undefined): string {
@@ -182,9 +198,8 @@ export class Checker {
       const call = running(at)
       if (call !== undefined) return `\`${at}\` is a variable of ${call}, which still runs. It is set when ${call} ends: \`yield* wait("${call}")\`.`
     }
-    if (d.code === UNKNOWN_MODULE && packageOf(at.slice(1, -1)) !== undefined) {
-      return `${message} A session offers ${this.#files.packages.map((one) => one.name).join(", ")} and node's own modules (\`node:fs\`).`
-    }
+    const offer = this.#offerOf(d)
+    if (offer !== "") return `${message}${offer}`
     const yielded = d.code === UNASSIGNABLE_ARGUMENT ? yieldedAt(d.file!, start) : undefined
     if (yielded === undefined) return message
     const checker = this.#last!.getTypeChecker()

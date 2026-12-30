@@ -4,7 +4,7 @@
  * must then arrive at the new port. The variants keep the source or change it, refuse the move,
  * leave the old port talking, or move nothing at all.
  */
-import type { CompiledCell } from "@sip/rig"
+import type { Case } from "@sip/basic-case"
 import { type Leg, type Placed } from "../call.ts"
 import { MediaCall, type MediaCell, numberOf, type Stated, type System } from "./kit.ts"
 
@@ -31,7 +31,7 @@ const followed = (call: MediaCall, to: Leg, start: string, moved: string): void 
   call.says(to === "A" ? "B" : "A", start).talk({ ms: BEFORE_MS + 400 }).at(moved, SETTLES_MS).talk({ ms: AFTER_MS - SETTLES_MS, on: MOVED })
 }
 
-const move = (system: System, n: number, title: string, note: string, source?: string): CompiledCell.CompiledCell => {
+const move = (system: System, n: number, title: string, note: string, source?: string): Case => {
   const { call, answered, acked, again } = opened(system, n)
   const moved = call.reoffer(again, { socket: MOVED })
   call.says("A", answered).talk({ ms: BEFORE_MS + 400 }).at(moved).talk({ ms: AFTER_MS, socket: MOVED, ...(source === undefined ? {} : { source }) })
@@ -41,7 +41,7 @@ const move = (system: System, n: number, title: string, note: string, source?: s
 }
 
 /** A re-INVITE stating `offers` on the same port, the caller going on in `source` after it. */
-const reoffered = (system: System, n: number, cell: MediaCell, offers: Stated, source?: string): CompiledCell.CompiledCell => {
+const reoffered = (system: System, n: number, cell: MediaCell, offers: Stated, source?: string): Case => {
   const { call, answered, acked, again } = opened(system, n)
   const accepted = call.reoffer(again, offers)
   call.says("A", answered).talk({ ms: BEFORE_MS + 400 }).at(accepted).talk({ ms: AFTER_MS, ...(source === undefined ? {} : { source }) })
@@ -50,7 +50,7 @@ const reoffered = (system: System, n: number, cell: MediaCell, offers: Stated, s
   return call.cell(cell)
 }
 
-const oldPortGoesOn = (system: System, n: number): CompiledCell.CompiledCell => {
+const oldPortGoesOn = (system: System, n: number): Case => {
   const { call, answered, acked, again } = opened(system, n)
   const moved = call.reoffer(again, { socket: MOVED })
   call.says("A", answered).talk({ ms: BEFORE_MS + AFTER_MS, heard: "any" })
@@ -64,7 +64,7 @@ const oldPortGoesOn = (system: System, n: number): CompiledCell.CompiledCell => 
   })
 }
 
-const heldThenMoved = (system: System, n: number): CompiledCell.CompiledCell => {
+const heldThenMoved = (system: System, n: number): Case => {
   const { call, answered, acked, again } = opened(system, n)
   const held = call.reoffer(again, { direction: "inactive" }, { direction: "inactive" })
   const resumed = call.reoffer({ from: held, ms: 600 }, { socket: MOVED })
@@ -78,7 +78,7 @@ const heldThenMoved = (system: System, n: number): CompiledCell.CompiledCell => 
   })
 }
 
-const calledPartyMoves = (system: System, n: number): CompiledCell.CompiledCell => {
+const calledPartyMoves = (system: System, n: number): Case => {
   const { call, answered, acked } = opened(system, n)
   const moved = call.reoffer({ from: acked, ms: BEFORE_MS }, { socket: MOVED }, {}, "B")
   call.says("B", acked).talk({ ms: BEFORE_MS + 400 }).at(moved).talk({ ms: AFTER_MS, socket: MOVED })
@@ -87,7 +87,7 @@ const calledPartyMoves = (system: System, n: number): CompiledCell.CompiledCell 
   return call.cell({ title: "the called party moves to another port", note: "its re-INVITE states another port", B: { sockets: [MOVED] } })
 }
 
-const moveRefused = (system: System, n: number): CompiledCell.CompiledCell => {
+const moveRefused = (system: System, n: number): Case => {
   const { call, answered, acked, again } = opened(system, n)
   const refused = call.refused(again, { socket: MOVED })
   call.says("A", answered).talk({ ms: BEFORE_MS + AFTER_MS })
@@ -100,7 +100,7 @@ const moveRefused = (system: System, n: number): CompiledCell.CompiledCell => {
   })
 }
 
-export const moveCases = (system: System): ReadonlyArray<CompiledCell.CompiledCell> => [
+export const moveCases = (system: System): ReadonlyArray<Case> => [
   reoffered(system, 20, { title: "a refresh", note: "a re-INVITE restating the session, the talk going on across it" }, {}),
   reoffered(system, 21, { title: "a new source at a re-INVITE", note: "the same port, another SSRC once the re-INVITE is accepted" }, {}, "second"),
   move(system, 22, "a move to another port", "the caller goes on under its SSRC from another port"),

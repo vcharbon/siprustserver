@@ -9,8 +9,7 @@
  * addresses here are RFC 5737 documentation ones. A source of cells imports this module; it is no
  * case source itself.
  */
-import { callDocumentOf, CallFlow, idOf, REWRITE } from "@sip/basic-case"
-import type { CompiledCell } from "@sip/rig"
+import { callDocumentOf, CallFlow, type Case, idOf, REWRITE } from "@sip/basic-case"
 
 /** A message as the step builder states it. */
 export type MsgSpec = Parameters<CallFlow["send"]>[1]
@@ -347,7 +346,7 @@ const calleeOf = (flow: CallFlow): string => {
  * media where it talks (signalling and media asked for), else its signalling alone, claiming the
  * one call record the system writes of the call.
  */
-export const cellOf = (call: CallCell): CompiledCell.CompiledCell => {
+export const cellOf = (call: CallCell): Case => {
   const document = callDocumentOf({ title: call.title, caller: CALLER, callee: calleeOf(call.flow), note: call.note }, call.flow)
   const talks = call.talks.length > 0
   return {

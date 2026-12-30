@@ -4,7 +4,7 @@
  * party states a private address where nothing listens, so it hears only a system that sends to
  * where the party's media comes from (RFC 4961, RFC 7362).
  */
-import type { CompiledCell } from "@sip/rig"
+import type { Case } from "@sip/basic-case"
 import type { CasePath } from "../call.ts"
 import { MediaCall, type MediaCell, numberOf, type System } from "./kit.ts"
 
@@ -21,7 +21,7 @@ interface Steps {
   readonly acked: string
 }
 
-const over = (system: System, n: number, cell: MediaCell, legs: ReadonlyArray<"A" | "B">, hops: (steps: Steps) => Hops): CompiledCell.CompiledCell => {
+const over = (system: System, n: number, cell: MediaCell, legs: ReadonlyArray<"A" | "B">, hops: (steps: Steps) => Hops): Case => {
   const call = new MediaCall(system, numberOf(n))
   const { answered, acked } = call.connect()
   call.says("A", answered).talk({ ms: TALK_MS })
@@ -32,7 +32,7 @@ const over = (system: System, n: number, cell: MediaCell, legs: ReadonlyArray<"A
 
 const caller = ["A"] as const
 
-export const pathCases = (system: System): ReadonlyArray<CompiledCell.CompiledCell> => {
+export const pathCases = (system: System): ReadonlyArray<Case> => {
   const of = (n: number, title: string, note: string, hops: (steps: Steps) => Hops, legs: ReadonlyArray<"A" | "B"> = caller) =>
     over(system, n, { title, note }, legs, hops)
   const halfway = (step: string) => ({ step, after_us: 1_000_000 })

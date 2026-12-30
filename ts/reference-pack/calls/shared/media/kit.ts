@@ -11,8 +11,7 @@
  * A call's flow is written once for a {@link System} that relays a re-INVITE to the other party and
  * for one that answers it itself.
  */
-import { CallFlow } from "@sip/basic-case"
-import type { CompiledCell } from "@sip/rig"
+import { CallFlow, type Case } from "@sip/basic-case"
 import {
   type Answered,
   answer,
@@ -273,7 +272,7 @@ export class MediaCall {
   }
 
   /** The call as a cell. A case whose re-INVITE the system answers is another one than where it relays it, and says so in its title. */
-  cell(cell: MediaCell): CompiledCell.CompiledCell {
+  cell(cell: MediaCell): Case {
     const answered = this.reoffered && this.system.reinvites === "answered"
     const title = answered ? `${cell.title}, the system answering` : cell.title
     const call = cellOf({ title, note: cell.note, flow: this.flow, descriptions: this.descriptions, talks: [] })
