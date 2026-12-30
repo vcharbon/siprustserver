@@ -68,27 +68,27 @@ const parse = (code: string) => {
   return { statements, syntax, closed }
 }
 
-const namesOf = (name: ts.BindingName): ReadonlyArray<string> =>
+const namesOf = (name: ts.BindingName): ReadonlyArray<ts.Identifier> =>
   ts.isIdentifier(name)
-    ? [name.text]
+    ? [name]
     : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : namesOf(element.name))
 
-const importedNames = (statement: ts.ImportDeclaration): ReadonlyArray<string> => {
+const importedNames = (statement: ts.ImportDeclaration): ReadonlyArray<ts.Identifier> => {
   const clause = statement.importClause
   if (clause === undefined) return []
   const bindings = clause.namedBindings
   return [
-    ...(clause.name === undefined ? [] : [clause.name.text]),
+    ...(clause.name === undefined ? [] : [clause.name]),
     ...(bindings === undefined
       ? []
       : ts.isNamespaceImport(bindings)
-      ? [bindings.name.text]
-      : bindings.elements.map((element) => element.name.text))
+      ? [bindings.name]
+      : bindings.elements.map((element) => element.name))
   ]
 }
 
 /** The names one top-level statement declares, each with whether a later call may assign it. */
-const declaredBy = (statement: ts.Statement): ReadonlyArray<readonly [string, boolean]> => {
+const declaredBy = (statement: ts.Statement): ReadonlyArray<readonly [ts.Identifier, boolean]> => {
   if (ts.isVariableStatement(statement)) {
     const assignable = (statement.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) === 0
     return statement.declarationList.declarations.flatMap((one) => namesOf(one.name)).map((name) => [name, assignable] as const)
@@ -97,7 +97,7 @@ const declaredBy = (statement: ts.Statement): ReadonlyArray<readonly [string, bo
   if (
     ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement) ||
     ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement)
-  ) return statement.name === undefined ? [] : [[statement.name.text, false]]
+  ) return statement.name === undefined ? [] : [[statement.name, false]]
   return []
 }
 
@@ -175,8 +175,8 @@ export interface Read extends Snippet {
   readonly importText: string
 }
 
-/** `code` read, or every reason it is no body of a generator. */
-export const read = (code: string): Read | { readonly refusals: ReadonlyArray<Refusal> } => {
+/** `code` read, or every reason it is no body of a generator, one that it declares a name of `functions`, those the session offers. */
+export const read = (code: string, functions: ReadonlySet<string>): Read | { readonly refusals: ReadonlyArray<Refusal> } => {
   const { closed, statements, syntax } = parse(code)
   if (syntax.length > 0) {
     return { refusals: syntax.map((d) => ({ at: Math.min(offsetOf(d.start), code.length), message: ts.flattenDiagnosticMessageText(d.messageText, " ") })) }
@@ -188,19 +188,23 @@ export const read = (code: string): Read | { readonly refusals: ReadonlyArray<Re
     if (refused !== undefined) walked.refusals.push({ at: offsetOf(statement.getStart()), message: refused })
     walk(statement, false, walked)
   }
+  const declared = statements.flatMap(declaredBy)
+  for (const [name] of declared) {
+    if (functions.has(name.text)) walked.refusals.push({ at: offsetOf(name.getStart()), message: `\`${name.text}\` is a function of the session: give this another name.` })
+  }
   if (walked.refusals.length > 0) return { refusals: walked.refusals }
   const value = valueOf(statements)
   const imports = statements.filter(ts.isImportDeclaration)
   const bare = statements.flatMap(withoutExport)
   return {
     code,
-    declared: new Map(statements.flatMap(declaredBy)),
+    declared: new Map(declared.map(([name, assignable]) => [name.text, assignable])),
     mentioned: walked.mentioned,
     requires: walked.requires[0],
     imports: imports.map((one) => ({
       specifier: (one.moduleSpecifier as ts.StringLiteral).text,
       at: offsetOf(one.getStart()),
-      names: importedNames(one)
+      names: importedNames(one).map(({ text }) => text)
     })),
     importText: imports.map((one) => one.getText()).join("\n"),
     checkEdits: [

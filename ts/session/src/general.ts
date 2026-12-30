@@ -39,8 +39,8 @@ read`
     topic: "session",
     title: "Run a shell command and use what it wrote",
     code: `
-const { code, output } = yield* bash("git status --short")
-code === 0 ? output.split("\\n").length : 0`
+const status = yield* bash("git status --short")
+status.code === 0 ? status.output.split("\\n").length : 0`
   },
   {
     topic: "long calls",

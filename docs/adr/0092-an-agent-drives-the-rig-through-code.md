@@ -22,7 +22,7 @@ milliseconds, and nothing on the site writes a case.
 2. **`run_code` runs TypeScript in a session.** The code is the body of an Effect generator:
    `yield*` stands at its top level. Its top-level variables, functions and types stay for the
    next calls of the session, under their types. The code is type-checked first, and nothing runs
-   when the check fails. A name may be declared again with another type.
+   when the check fails. Such a name may be declared again with another type.
 3. **Every call answers one of five cases**: `Rejected` (the type check failed, nothing ran),
    `Failed` (the typed error, or the defect), `Done` (the value), `Running` (an id: the code goes
    on in the session) and `Job` (a job's number and page). A call answers within its wait, 45 s

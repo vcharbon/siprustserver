@@ -12,7 +12,7 @@ export interface Served {
 const LANGUAGE = `The code is the body of an Effect generator, checked by TypeScript before it runs.
 - \`yield* effect\` at the top level runs an Effect. There is no \`await\`: write \`yield* Effect.promise(() => ...)\`.
 - The value of the call is its last expression, or what it returns. Wrap an object: \`({ a, b })\`.
-- Top-level variables, functions, classes, types and imports stay for the next calls, under their types. A name can be declared again with another type.
+- Top-level variables, functions, classes, types and imports stay for the next calls, under their types. A name can be declared again with another type, except the name of a function below.
 - A \`let\` may be assigned by a later call, and every function that reads it sees the new value. A function keeps the variables it was written with: declaring a name again does not change what earlier functions read.
 - What a call acquires in its scope, and the fibers it forks as children, end with the call. A process it starts ends with the session, unless it is spawned detached.
 - \`import { x } from "./file.ts"\` reads a file of the workspace, from its root. Import it again after a change to read the new version: a name imported before keeps its value and its type.

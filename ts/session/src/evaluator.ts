@@ -65,6 +65,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   const { id: session, workspace } = options
   const cleanUp = Duration.fromInputUnsafe(options.cleanUp ?? CLEAN_UP)
   const known = served([general, ...options.modules])
+  const functions = new Set(known.flatMap(({ text }) => text.members.map(({ name }) => name)))
   const packages = known.flatMap(({ module }) => module.packages ?? [])
   const checker = new Checker(workspace, packages, known)
   const calls = new Calls(Checker.offered(known.map(({ text }) => text)), workspace)
@@ -173,7 +174,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   const evaluate = Effect.fn("Session.evaluate")(function*(code: string, wait: Duration.Input) {
     const now = yield* Clock.currentTimeMillis
     lastActivity = now
-    const snippet = read(code)
+    const snippet = read(code, functions)
     if ("refusals" in snippet) {
       return rejected(session, snippet.refusals.map(({ at, message }) => ({ ...positionOf(code, at), message })))
     }
