@@ -646,10 +646,54 @@ describe.skipIf(!served)("the replay phase", () => {
         return report.outcome._tag === "stopped" ? { ...ran, summary: { ...ran.summary, passed: false }, stopped: true } : ran
       })) as unknown as typeof runCell
     const { done, rows, batches } = await replay(BATCHED, { host, drive, stop })
-    expect(events).toEqual([`run ${ONE}-a`, "hangup", "killed"])
+    expect(events).toEqual([`run ${ONE}-a`, "hangup", "gate", "killed"])
     expect(done.interrupted).toBe(true)
     expect(rows.map((row) => row.status)).toEqual(["interrupted", "interrupted"])
     expect(batches.map((row) => row.detail)).toEqual(["2 cell(s) interrupted"])
+  })
+
+  /** A stop, given `grace` seconds, that comes once one cell landed pending and while another's call runs, whose line comes where `answers`; whether the end gate was read. */
+  const stoppedBesideALandedCell = async (grace: number, answers: boolean) => {
+    const stop: Stop = await Effect.runPromise(Deferred.make<number>())
+    const hungUp = await Effect.runPromise(Deferred.make<void>())
+    const landed = await Effect.runPromise(Deferred.make<void>())
+    let gateRead = false
+    const host: StandBatch = (lane, request) =>
+      Effect.map(answering("pass")(lane, request), (standing) => ({
+        ...standing!,
+        run: () =>
+          Effect.gen(function*() {
+            yield* Deferred.succeed(stop, grace)
+            yield* answers ? Deferred.await(hungUp) : Effect.never
+            return { outcome: { _tag: "stopped" as const }, exitCode: 5, stdout: "", stderr: "stopped: told to hang up; no call left open" }
+          }),
+        hangup: () => Effect.asVoid(Deferred.succeed(hungUp, undefined)),
+        end: Effect.andThen(Effect.sync(() => void (gateRead = true)), standing!.end)
+      }))
+    const drive = ((cell: Campaign.CampaignCell, context: { runDir: string }) =>
+      Effect.gen(function*() {
+        if (Campaign.cellCaseId(cell) === `${ONE}-a`) return yield* pendingDrive(cell, context as never)
+        yield* Deferred.await(landed)
+        yield* (yield* ReplayCli.Service).run(Campaign.cellCaseId(cell))
+        return { summary: { cell: Layout.cellIdOf(cell), passed: false, dir: Layout.cellDir(cell) }, detail: "", stopped: true }
+      })) as unknown as typeof runCell
+    const landing: typeof runCell = ((cell: Campaign.CampaignCell, context: { runDir: string }) =>
+      Effect.tap(drive(cell, context as never), () => Deferred.succeed(landed, undefined))) as unknown as typeof runCell
+    const { batches, lines } = await replay(BATCHED, { host, drive: landing, stop })
+    return { gateRead, details: batches.map((row) => row.detail), lines: lines.map((line) => `${line.name} ${line.answer}`) }
+  }
+
+  it("reads the end gate of a stopped batch whose every cell wrote its line, and passes the cell that landed pending", async () => {
+    expect(await stoppedBesideALandedCell(60, true)).toEqual({
+      gateRead: true,
+      details: ["1 cell(s) interrupted"],
+      lines: ["call pass", "cdr pass"]
+    })
+  })
+
+  it("reads no end gate where a stop cut a cell before its line", async () => {
+    const { gateRead, details } = await stoppedBesideALandedCell(0, false)
+    expect({ gateRead, details }).toEqual({ gateRead: false, details: ["1 cell(s) interrupted"] })
   })
 
   it("passes a batch process's cell that landed pending once its end answers the line it waited on", async () => {

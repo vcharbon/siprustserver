@@ -52,6 +52,19 @@ describe("a hangup", () => {
     expect(did.slice(2)).toEqual(["SIGTERM"])
   })
 
+  it("comes before the SIGTERM of a kill, which waits for the line of each cell still running", async () => {
+    const { host, did, say } = await batch()
+    const running = Effect.runPromise(host.run("/specs/a.json"))
+    await vi.waitFor(() => expect(did).toEqual(["/specs/a.json"]))
+    const killed = Effect.runPromise(host.kill)
+    await vi.waitFor(() => expect(did.length).toBeGreaterThan(1))
+    expect(did.slice(1)).toEqual([JSON.stringify({ hangup: {} })])
+    say({ cell: { spec: "/specs/a.json", exit: 5, summary: HUNG_UP } })
+    await killed
+    expect((await running).outcome._tag).toBe("stopped")
+    expect(did.slice(2)).toEqual(["SIGTERM"])
+  })
+
   it("hangs up every running cell, each run resolving on its own line as stopped", async () => {
     const { host, did, say } = await batch()
     const runs = ["/specs/a.json", "/specs/b.json"].map((spec) => Effect.runPromise(host.run(spec)))
