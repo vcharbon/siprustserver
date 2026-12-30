@@ -168,8 +168,11 @@ async fn a_worker_is_told_that_its_request_reached_nobody() {
         let from = (WORKER, Face::Internal);
         let sent = pop.proxy.takes(request(method, method, to_tag), from, of_worker(CARRIER)).await;
         assert_eq!((sent.0, sent.1.as_str()), (Face::External, "peer carrier.example.com"));
-        pop.proxy.core.answer_unreached(sent.3.image().clone()).await;
+        let missed = Missed { message: sent.3.image().clone(), elsewhere: None };
+        let counted = pop.proxy.core.metrics().messages_total();
+        pop.proxy.core.treat_missed(missed).await;
         let told = pop.proxy.left();
+        assert_eq!(pop.proxy.core.metrics().messages_total(), counted + 1, "{method}");
         if method == "ACK" {
             assert_eq!(told.len(), 0, "an ACK is not answered");
             continue;
@@ -226,8 +229,12 @@ async fn a_worker_is_told_that_a_name_led_to_nobody() {
         let on = Some(of_worker(peer));
         assert_eq!(proxy.sends(info, (WORKER, Face::Internal), on).await.len(), 0);
         let told = tokio::time::timeout(Duration::from_secs(3), unreached.recv()).await;
-        let message = told.expect("told in time").expect("told");
-        proxy.core.answer_unreached(message).await;
+        let missed = told.expect("told in time").expect("told");
+        let to_a_peer =
+            Handed { to: None, peer: PeerName::new("carrier.example.com").ok(), or_on: Vec::new() };
+        let elsewhere = missed.elsewhere.clone();
+        assert_eq!(elsewhere, peer.is_some().then_some(to_a_peer), "a name is one everywhere");
+        proxy.core.treat_missed(Missed { elsewhere: None, ..missed }).await;
         let told = proxy.left();
         let [(Face::Internal, whose, _, SipMessage::Response(resp))] = told.as_slice() else {
             panic!("one answer to the worker: {told:?}")
@@ -296,7 +303,11 @@ async fn what_the_link_gives_back_is_refused_to_its_sender() {
         };
         let given_back = |raw: &Bytes| UdpPacket {
             meant_for: peer.map(|name| {
-                Box::new(PeerAt { name: PeerName::new(name).expect("a name"), last_at: None })
+                Box::new(PeerAt {
+                    name: PeerName::new(name).expect("a name"),
+                    last_at: None,
+                    or_on: Vec::new(),
+                })
             }),
             unreached: true,
             ..UdpPacket::unparsed(raw.clone(), *worker, 0)
@@ -354,4 +365,82 @@ async fn a_message_for_a_worker_names_the_other_owner_of_its_call() {
     let (_, _, worker, _) = from(asks("INVITE", "", "")).await;
     let (_, whose, dst, _) = from(asks("CANCEL", "", "")).await;
     assert_eq!((dst, named(&whose)), (worker, Some(of(&worker.to_string()))));
+}
+
+fn handed_to_the_carrier() -> Handed {
+    let peer = PeerName::new("carrier.example.com").ok();
+    Handed { to: Some(at("203.0.113.20:5061")), peer, or_on: Vec::new() }
+}
+
+/// The request and the answer of a worker, as this proxy was to write them.
+fn written() -> [SipMessage; 2] {
+    let via = format!(
+        "Via: SIP/2.0/TLS {OUTSIDE};branch=z9hG4bKp\r\n\
+         Via: SIP/2.0/TCP {WORKER};branch=z9hG4bKw\r\n"
+    );
+    let rest = "From: <sip:svc@example.com>;tag=s\r\nTo: <sip:carol@example.com>;tag=c\r\n\
+                Call-ID: of-the-worker\r\nCSeq: 1 BYE\r\nContent-Length: 0\r\n\r\n";
+    let request = format!("BYE sip:carol@203.0.113.20 SIP/2.0\r\n{via}Max-Forwards: 69\r\n{rest}");
+    let caller = "Via: SIP/2.0/TLS 203.0.113.20;branch=z9hG4bKc\r\n";
+    [request, format!("SIP/2.0 200 OK\r\n{caller}{rest}")].map(|text| parsed(text.as_bytes()))
+}
+
+/// Another proxy is asked with the message as it was to leave: a request by the link of the
+/// worker it is of, an answer by any. Where no link takes it, that worker alone is told.
+#[tokio::test(start_paused = true)]
+async fn what_reached_nobody_is_given_to_the_worker_for_another_proxy() {
+    let pop = pop(FirstView::given());
+    let elsewhere = handed_to_the_carrier();
+    for (message, to) in written().into_iter().zip([WORKER, INSIDE]) {
+        let missed =
+            || Missed { message: message.image().clone(), elsewhere: Some(elsewhere.clone()) };
+        pop.proxy.core.treat_missed(missed()).await;
+        let told = pop.proxy.left();
+        let [(face, whose, dst, left)] = told.as_slice() else { panic!("one: {told:?}") };
+        assert_eq!((*face, *dst), (Face::Internal, at(to)));
+        assert_eq!(*whose, format!("elsewhere, {elsewhere:?}"));
+        assert_eq!(left.image(), message.image());
+
+        *pop.proxy.closed.lock().unwrap() = Some(Face::Internal);
+        pop.proxy.core.treat_missed(missed()).await;
+        assert_eq!(pop.proxy.left().len(), 0);
+        *pop.proxy.closed.lock().unwrap() = None;
+    }
+}
+
+/// What another proxy could not send leaves the outside face as it is, for the peer it is
+/// for alone, and is routed nowhere.
+#[tokio::test(start_paused = true)]
+async fn what_another_proxy_could_not_send_is_written_as_it_is() {
+    let handed = handed_to_the_carrier();
+    let packets = written().map(|message| UdpPacket {
+        handed: Some(Box::new(handed.clone())),
+        ..UdpPacket::unparsed(message.image().clone(), at(WORKER), 0)
+    });
+    let left = pop(FirstView::given()).proxy.reads_inside(packets.into()).await;
+    assert_eq!(left.len(), 2);
+    for ((face, whose, dst, left), message) in left.into_iter().zip(written()) {
+        assert_eq!((face, Some(dst)), (Face::External, handed.to));
+        assert_eq!(whose, format!("handed, {handed:?}"));
+        assert_eq!(left.image(), message.image());
+    }
+}
+
+/// An answer whose caller's connection is gone, and to whom none is opened from here, is
+/// for another proxy to send; what the peer does not read is not.
+#[tokio::test(start_paused = true)]
+async fn an_answer_with_no_connection_left_is_told_as_missed() {
+    let pop = pop(FirstView::given());
+    let mut missed = pop.proxy.core.watch_unreached();
+    let invite = asks("INVITE", "", "");
+    let on = on_connection(41, CARRIER);
+    let (_, _, _, forwarded) = pop.proxy.takes(invite, (CALLER, Face::External), on).await;
+    *pop.proxy.closed.lock().unwrap() = Some(Face::External);
+    let told = of_worker(CARRIER);
+    let from = (WORKER, Face::Internal);
+    assert_eq!(pop.proxy.sends(answer(&forwarded), from, Some(told)).await.len(), 0);
+    let missed = missed.try_recv().expect("told");
+    let elsewhere = missed.elsewhere.expect("another may reach the caller");
+    assert_eq!(elsewhere.peer, handed_to_the_carrier().peer);
+    assert!(missed.message.starts_with(b"SIP/2.0 486"));
 }

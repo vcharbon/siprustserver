@@ -1,5 +1,6 @@
-//! The response path. A response is relayed when its top Via names either face
-//! of this proxy (the egress face's advertise stamps each outbound Via) and it
+//! The response path. A response is relayed when its top Via names this proxy, by a
+//! face of this core or of another of its own (the egress face's advertise stamps each
+//! outbound Via, and a request may leave by another core's listener), and it
 //! carries at least two Vias (§16.7.3). It goes by the owner rule (ADR-0055 §8):
 //! to the owner holding its transaction, along the next Via (`received`/`rport`
 //! over sent-by, §18.2.2) or at the address that owner holds now, else to the
@@ -71,7 +72,7 @@ impl ProxyCore {
             return;
         };
         let (top_host, top_port) = ours.host_port();
-        if !self.is_self_addr(top_host, top_port) {
+        if !self.signs.is_own_addr(top_host, top_port) {
             self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
             return;
         }

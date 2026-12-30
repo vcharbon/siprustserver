@@ -464,6 +464,9 @@ impl Agent {
                 return None;
             }
         }
+        if let (SipMessage::Request(req), Some(connection)) = (&msg, pkt.connection) {
+            self.txn.came_on(req, connection, pkt.src);
+        }
         self.send_repeats().await;
         if matches!(sighting.owner, Owner::TxnDuplicate | Owner::TxnCompleted) {
             return None;

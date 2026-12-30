@@ -49,6 +49,7 @@ async fn a_message_nobody_receives_counts_as_unreached_for_the_peer_it_was_for()
         let to = NextHop {
             address: addr("192.0.2.8:49152"),
             peer: Some(PeerName::new(peer).unwrap().into()),
+            zone: None,
         };
         let asked = request_of(&inbound_request("OPTIONS", "z9hG4bK-asked", "asked", None));
         let sent = layer.txn.send_request_on(asked, to, TxnKind::NonInvite, HomeId::FIRST);
@@ -77,7 +78,7 @@ async fn a_message_refused_for_want_of_room_counts_as_unreached() {
         let (branch, call) = (format!("z9hG4bK-{n}"), format!("room-{n}"));
         let asked = request_of(&inbound_request("OPTIONS", &branch, &call, None));
         let name = PeerName::new("box8").expect("a peer name");
-        let to = NextHop { address: addr("192.0.2.8:5061"), peer: Some(name.into()) };
+        let to = NextHop { address: addr("192.0.2.8:5061"), peer: Some(name.into()), zone: None };
         let sent = txn.send_request_on(asked, to, TxnKind::NonInvite, HomeId::FIRST);
         let _ = sent.await;
     }

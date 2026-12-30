@@ -6,7 +6,7 @@
 //!     the simulated fabric's routing table and into recorded summaries.
 
 use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
 use crate::stream::PeerName;
-use crate::stream::{PeerIdentity, PeerKey, QueuePlace};
+use crate::stream::{PeerIdentity, PeerKey, QueuePlace, TrustZone};
 
 /// One connection of a stream endpoint, by a number no other connection of that
 /// endpoint ever has.
@@ -64,6 +64,9 @@ pub enum Recipient {
     Connection(ConnectionId),
     /// This authenticated peer, on any connection of its own, and nobody else.
     Peer(PeerAt),
+    /// Whom another proxy could not reach: where this one does not either, nobody else is
+    /// asked ([`Unsent::may_leave_elsewhere`]).
+    Handed(Handed),
 }
 
 /// Whose word a message is that a front proxy hands a worker.
@@ -71,10 +74,38 @@ pub enum Recipient {
 pub enum Origin<'a> {
     /// A peer nobody authenticated.
     Nobody,
+    /// Such a peer, of this trust zone.
+    InZone(&'a TrustZone),
     Peer(&'a Arc<PeerIdentity>),
     /// The proxy's own: the final of a request of the worker that no connection to its
     /// peer carried.
     Unreached,
+    /// A message for a peer, as this proxy was to write it, for another proxy that serves
+    /// the same outside address to write in its place. Any worker passes it on, where the
+    /// one it is sent to is not linked.
+    Elsewhere(&'a Handed),
+}
+
+impl Recipient {
+    /// The authenticated peer it names.
+    pub fn name(&self) -> Option<&PeerName> {
+        match self {
+            Self::Connection(_) => None,
+            Self::Peer(peer) => Some(&peer.name),
+            Self::Handed(handed) => handed.peer.as_ref(),
+        }
+    }
+}
+
+/// Where a message is to leave for as it is, one proxy having found nobody there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handed {
+    /// Unknown where only its peer's name says where it is.
+    pub to: Option<SocketAddr>,
+    /// The authenticated peer it is for: over TLS always, over TCP never.
+    pub peer: Option<PeerName>,
+    /// As [`PeerAt::or_on`], stated by the worker that passes it on.
+    pub or_on: Vec<SocketAddr>,
 }
 
 /// An authenticated peer, and which of the boxes that may prove its name is meant.
@@ -85,11 +116,26 @@ pub struct PeerAt {
     /// finds nobody at the address it goes to, this one is preferred to the others of
     /// that name.
     pub last_at: Option<SocketAddr>,
+    /// The other outside addresses of a front proxy it may be connected to, the door of
+    /// its call being theirs too: one it is open at is taken before one is opened to it.
+    pub or_on: Vec<SocketAddr>,
+}
+
+/// Which connections of a peer are meant, its name one several boxes may prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAt {
+    /// This one.
+    On(ConnectionId),
+    /// Those from this address and port.
+    Exactly(SocketAddr),
+    /// Those from this address, whatever the port.
+    From(IpAddr),
+    Anywhere,
 }
 
 impl From<PeerName> for PeerAt {
     fn from(name: PeerName) -> Self {
-        Self { name, last_at: None }
+        Self { name, last_at: None, or_on: Vec::new() }
     }
 }
 
@@ -121,6 +167,9 @@ pub struct UdpPacket {
     /// The authenticated peer that sent it; `None` where the endpoint
     /// authenticates nobody.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// The trust zone of its sender where nobody authenticates it and the host tells
+    /// zones apart; a front proxy's own word has none.
+    pub zone: Option<TrustZone>,
     /// The authenticated peer a front proxy is asked to hand it to, and nobody else.
     /// Stated on the link of the two alone ([`crate::link`]).
     pub meant_for: Option<Box<PeerAt>>,
@@ -129,10 +178,12 @@ pub struct UdpPacket {
     /// the link of a worker, now closed, did not carry, `meant_for` being the peer that
     /// sent it; or one of a worker for an outside address the proxy does not serve.
     pub unreached: bool,
-    /// How long before this message was taken its connection fell behind: the
+    /// To a front proxy, a message another could not send, to leave from here as it is.
+    pub handed: Option<Box<Handed>>,
+    /// How many milliseconds before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
-    pub behind: Duration,
+    pub behind_ms: u32,
     /// The place it keeps in its connection's queue, none over UDP and in a
     /// clone. Once dropped, the connection may send one more.
     pub queued: QueuePlace,
@@ -150,9 +201,11 @@ impl UdpPacket {
             place: None,
             connection: None,
             peer: None,
+            zone: None,
             meant_for: None,
             unreached: false,
-            behind: Duration::ZERO,
+            handed: None,
+            behind_ms: 0,
             queued: QueuePlace::default(),
         }
     }
@@ -262,9 +315,46 @@ pub enum SendNote {
 /// endpoint re-emits or its loss model drops, both below the recording.
 pub type SendTap = Arc<dyn Fn(&[u8], SocketAddr, SendNote) + Send + Sync>;
 
-/// Told of each message an endpoint took for a peer no connection could be
-/// opened to, and of that peer: the message never left.
-pub type UnreachedTap = Arc<dyn Fn(Bytes, SocketAddr) + Send + Sync>;
+/// A message an endpoint took, and that never left: no connection to its peer carried it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsent {
+    pub message: Bytes,
+    /// Where it was to go.
+    pub to: SocketAddr,
+    /// The authenticated peer it was for, if any.
+    pub peer: Option<PeerName>,
+    /// Nobody answered there, or nothing says where its peer is: another machine the
+    /// network leads this endpoint's address to may reach it.
+    pub may_leave_elsewhere: bool,
+}
+
+/// Told of each message an endpoint took and could not send.
+pub type UnreachedTap = Arc<dyn Fn(Unsent) + Send + Sync>;
+
+/// What shows whether the network leads the address of an endpoint to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    /// A connection opened, whoever opened it.
+    Opened,
+    /// Its peer wrote something on one, a message or not.
+    Heard,
+    /// This side closed those it had, its address being led elsewhere by then: told of the
+    /// endpoint's own address.
+    Left,
+}
+
+/// The connections of an endpoint closed at once, each in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// Those open now. Others open after.
+    OpenNow,
+    /// Every one, and none opens or is accepted any more. What waits on one being opened is
+    /// told unanswered.
+    ForGood,
+}
+
+/// Told of each [`Sign`], and of the address of the peer.
+pub type PeerTap = Arc<dyn Fn(SocketAddr, Sign) + Send + Sync>;
 
 /// Per-endpoint counters: the live atomics behind an endpoint, plus the
 /// kernel's own drop count for a real socket, read at snapshot time.

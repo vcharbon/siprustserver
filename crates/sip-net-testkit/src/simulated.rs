@@ -21,7 +21,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -127,12 +127,16 @@ struct SimShared {
     unnamed_peers: Option<&'static str>,
 }
 
+/// A stream endpoint and its address, for as long as its owner holds it.
+type Listening = (SocketAddr, Weak<dyn UdpEndpoint>);
+
 /// The simulated network. Clone shares the routing fabric.
 #[derive(Clone)]
 pub struct SimulatedSignalingNetwork {
     shared: Arc<SimShared>,
     streams: SimulatedStreams,
     stream_binds: Arc<Mutex<Vec<StreamWatch>>>,
+    listening: Arc<Mutex<Vec<Listening>>>,
 }
 
 impl SimulatedSignalingNetwork {
@@ -150,6 +154,7 @@ impl SimulatedSignalingNetwork {
         Self {
             streams: SimulatedStreams::new(Duration::from_millis(transit_delay_ms)),
             stream_binds: Arc::default(),
+            listening: Arc::default(),
             shared: Arc::new(SimShared {
                 routing: Mutex::new(HashMap::new()),
                 undeliverable: Mutex::new(Vec::new()),
@@ -167,6 +172,17 @@ impl SimulatedSignalingNetwork {
     /// to break. The datagram faults of the network do not touch them.
     pub fn streams(&self) -> &SimulatedStreams {
         &self.streams
+    }
+
+    /// The stream endpoint at `from` holds a connection to `to` once this is over: it pings
+    /// there (RFC 5626 §3.5.1), on one it opens where it has none. No layer above this
+    /// network sees the ping.
+    pub async fn connect(&self, from: SocketAddr, to: SocketAddr) {
+        let at_from =
+            |(at, endpoint): &Listening| (*at == from).then(|| endpoint.upgrade()).flatten();
+        let endpoint = self.listening.lock().unwrap().iter().rev().find_map(at_from);
+        let endpoint = endpoint.unwrap_or_else(|| panic!("no stream endpoint at {from}"));
+        endpoint.send_to(b"\r\n\r\n", to).await.expect("a ping leaves");
     }
 
     /// A run on this network never moves to connections, for `reason`: what a
@@ -301,9 +317,12 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
     }
 
     async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        let streams = Arc::new(self.streams.clone());
+        let streams = Arc::new(self.streams.of_one_endpoint());
         let endpoint = StreamEndpoint::bind(streams, opts).await?;
         self.stream_binds.lock().unwrap().push(endpoint.watch());
+        let at = endpoint.local_addr();
+        let endpoint: Arc<dyn UdpEndpoint> = Arc::new(endpoint);
+        self.listening.lock().unwrap().push((at, Arc::downgrade(&endpoint)));
         Ok(Box::new(endpoint))
     }
 

@@ -144,6 +144,7 @@ pub(super) fn event_of(
                 to_tag: peers.on("a").and_then(|alice| alice.shown_tag.clone()),
                 at_ms: now_ms,
                 peer: None,
+                zone: None,
             };
             Some((event, "a".to_string()))
         }

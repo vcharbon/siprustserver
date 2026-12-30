@@ -13,6 +13,11 @@
 //! what each end learns of it, is what a kernel's TCP gives: a reader takes all
 //! that arrived before it reads an error, and a writer may ask what was never
 //! acknowledged ([`SimulatedStreams::unacknowledged`]).
+//!
+//! Several machines may listen at one address, which the network leads to one of them
+//! ([`SimulatedStreams::share_address`], [`lead`](SimulatedStreams::lead)). Each is known by
+//! the handle it listens and dials with ([`SimulatedStreams::of_one_endpoint`]): one the
+//! address is not led to gets no answer to what it dials from there.
 
 mod end;
 mod pipe;
@@ -30,7 +35,7 @@ use tokio::sync::mpsc;
 
 use crate::simulated::FlowPick;
 use end::SimStream;
-use pipe::Pipe;
+use pipe::{Pipe, Unread};
 
 /// Where a dialled connection leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,19 +69,99 @@ pub enum Dial {
     Unanswered,
 }
 
-type Accepted = (ByteStream, Ends);
+type Accepted = (Box<dyn CountedStream>, Ends);
+
+/// Who listens and dials with one handle; 0 is every handle nobody told apart.
+type Holder = u32;
+
+/// One listener of an address.
+#[derive(Clone)]
+struct Listens {
+    accepted: mpsc::UnboundedSender<Accepted>,
+    holder: Holder,
+    /// How long its ends wait for an acknowledgement, where it is not the network's.
+    within: Option<Duration>,
+}
+
+/// One connection: the end that dialled, then the one that accepted.
+struct Joined {
+    ends: [SocketAddr; 2],
+    holders: [Holder; 2],
+    /// What each end writes.
+    writes: [Weak<Pipe>; 2],
+}
+
+impl Joined {
+    fn joins(&self, a: SocketAddr, b: SocketAddr) -> bool {
+        self.ends == [a, b] || self.ends == [b, a]
+    }
+
+    fn pipes(&self) -> impl Iterator<Item = Arc<Pipe>> + '_ {
+        self.writes.iter().filter_map(Weak::upgrade)
+    }
+
+    /// Nothing crosses it any more. The peer of its end in place `own` reads a reset, and
+    /// that end learns nothing but by its probes, `idle_dead_within` later.
+    fn cut_off(&self, own: usize, idle_dead_within: Option<Duration>) {
+        self.pipes().for_each(|pipe| pipe.stall());
+        self.writes[own].upgrade().into_iter().for_each(|pipe| pipe.reset());
+        self.is_found_dead(own, idle_dead_within);
+    }
+
+    /// What the peer of its end in place `own` sends, acknowledgements included, reaches a
+    /// machine that knows nothing of it and answers with a reset. What that end sends still
+    /// arrives. Answers the way its peer reads.
+    fn led_away(&self, own: usize, idle_dead_within: Option<Duration>) -> Option<Arc<Pipe>> {
+        let [writes, reads] = [own, 1 - own].map(|way| self.writes[way].upgrade());
+        let (writes, reads) = (writes?, reads?);
+        writes.is_answered_elsewhere_from_now();
+        if let Unread { in_flight: Some(due), .. } = reads.leave() {
+            writes.abort(due, &reads);
+        }
+        self.is_found_dead(own, idle_dead_within);
+        Some(writes)
+    }
+
+    /// Its end in place `own` learns nothing but by its probes, `idle_dead_within` later.
+    fn is_found_dead(&self, own: usize, idle_dead_within: Option<Duration>) {
+        let Some(within) = idle_dead_within else { return };
+        let [writes, reads] = [own, 1 - own].map(|way| self.writes[way].clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(within).await;
+            let (Some(writes), Some(reads)) = (writes.upgrade(), reads.upgrade()) else { return };
+            if writes.unacknowledged() == 0 {
+                writes.give_up_writing();
+                reads.give_up_reading();
+            }
+        });
+    }
+}
+
+/// The far end of a connection whose holder no longer has its address.
+pub struct LedAway {
+    pub peer: SocketAddr,
+    reads: Arc<Pipe>,
+}
+
+impl LedAway {
+    /// Waits until that end was told that its connection is over.
+    pub async fn is_told(self) {
+        self.reads.until_over().await;
+    }
+}
 
 #[derive(Default)]
 struct Fabric {
     /// The listeners of an address, by place: one, but where it is shared.
-    listeners: HashMap<SocketAddr, Vec<Option<mpsc::UnboundedSender<Accepted>>>>,
+    listeners: HashMap<SocketAddr, Vec<Option<Listens>>>,
     shared: HashMap<SocketAddr, FlowPick>,
     /// The transit between two addresses, where it is not the network's.
     delays: HashMap<(SocketAddr, SocketAddr), Duration>,
     unacknowledged_within: Option<Duration>,
+    idle_dead_within: Option<Duration>,
     dials: HashMap<SocketAddr, Dial>,
-    /// Both ways of each connection, by its two addresses.
-    connections: Vec<(SocketAddr, SocketAddr, [Weak<Pipe>; 2])>,
+    connections: Vec<Joined>,
+    holders: Holder,
     dialling: Dialling,
     cutting: Option<Cutting>,
     timed_as_datagrams: bool,
@@ -86,12 +171,28 @@ struct Fabric {
     opened: u16,
 }
 
+impl Fabric {
+    /// The listener a dial of `to` from `from` reaches.
+    fn listener(&self, from: SocketAddr, to: SocketAddr) -> Option<Listens> {
+        let place = self.shared.get(&to).map_or(0, |pick| pick(from));
+        self.listeners.get(&to)?.get(place)?.clone()
+    }
+
+    /// Whether what `to` answers to `holder`, which dials it from `from`, reaches another.
+    fn answers_another(&self, holder: Holder, from: SocketAddr, to: SocketAddr) -> bool {
+        let led_to = |listens: Listens| listens.holder;
+        self.shared.contains_key(&from) && self.listener(to, from).map(led_to) != Some(holder)
+    }
+}
+
 /// The connections of a simulated network. A clone shares them.
 #[derive(Clone)]
 pub struct SimulatedStreams {
     fabric: Arc<Mutex<Fabric>>,
     transit: Duration,
     awaited: Arc<AtomicI64>,
+    holder: Holder,
+    within: Option<Duration>,
 }
 
 /// A connection being opened, counted among what is in flight. Its first bytes
@@ -122,7 +223,21 @@ impl Drop for Opening {
 impl SimulatedStreams {
     /// Streams whose bytes arrive `transit` after they are written.
     pub fn new(transit: Duration) -> Self {
-        Self { fabric: Arc::default(), transit, awaited: Arc::default() }
+        let (fabric, awaited) = (Arc::default(), Arc::default());
+        Self { fabric, transit, awaited, holder: 0, within: None }
+    }
+
+    /// A handle for one endpoint, told apart from every other at an address they share.
+    pub fn of_one_endpoint(&self) -> Self {
+        let mut fabric = self.lock();
+        fabric.holders += 1;
+        Self { holder: fabric.holders, ..self.clone() }
+    }
+
+    /// A handle whose own ends give a connection up at `within`, whatever
+    /// [`unacknowledged_within`](Self::unacknowledged_within) says.
+    pub fn giving_up_after(&self, within: Duration) -> Self {
+        Self { within: Some(within), ..self.clone() }
     }
 
     /// How many pieces and connections are on their way: 0 once every byte
@@ -174,10 +289,8 @@ impl SimulatedStreams {
     }
 
     fn pipes(&self, a: SocketAddr, b: SocketAddr) -> Vec<Arc<Pipe>> {
-        let joins = |x: &SocketAddr, y: &SocketAddr| (*x, *y) == (a, b) || (*x, *y) == (b, a);
         let fabric = self.lock();
-        let between = fabric.connections.iter().filter(|(x, y, _)| joins(x, y));
-        between.flat_map(|(_, _, pipes)| pipes.iter().filter_map(Weak::upgrade)).collect()
+        fabric.connections.iter().filter(|c| c.joins(a, b)).flat_map(Joined::pipes).collect()
     }
 
     /// Every later connection is given up by the end whose bytes stay
@@ -187,18 +300,19 @@ impl SimulatedStreams {
         self.lock().unacknowledged_within = Some(within);
     }
 
+    /// An end whose connection is cut off by [`lead`](Self::lead) gives it up after
+    /// `within` with nothing of its own on the way: its kernel's probes go unanswered.
+    /// None does by default.
+    pub fn idle_dead_within(&self, within: Duration) {
+        self.lock().idle_dead_within = Some(within);
+    }
+
     /// The bytes `from` wrote to `to` on their newest connection that nothing
     /// acknowledged, for as long as either end holds it, failed or not.
     pub fn unacknowledged(&self, from: SocketAddr, to: SocketAddr) -> usize {
-        let written = |(x, y, [out, back]): &(SocketAddr, SocketAddr, [Weak<Pipe>; 2])| {
-            let pipe = if (*x, *y) == (from, to) {
-                out
-            } else if (*y, *x) == (from, to) {
-                back
-            } else {
-                return None;
-            };
-            pipe.upgrade()
+        let written = |joined: &Joined| {
+            let own = usize::from(joined.ends != [from, to]);
+            joined.joins(from, to).then(|| joined.writes[own].upgrade()).flatten()
         };
         let newest = self.lock().connections.iter().rev().find_map(written);
         newest.map_or(0, |pipe| pipe.unacknowledged())
@@ -217,6 +331,53 @@ impl SimulatedStreams {
     /// with the listener that took it.
     pub fn share_address(&self, addr: SocketAddr, pick: FlowPick) {
         self.lock().shared.insert(addr, pick);
+    }
+
+    /// Lead `addr`, a shared address, to its listener in `place` from now on, as routers do
+    /// once another machine takes it: a later dial reaches that one. The connections any
+    /// other holds at `addr` are cut off: their far ends read a reset, as from a machine
+    /// that knows nothing of them, and their holders learn nothing but by
+    /// [`idle_dead_within`](Self::idle_dead_within). Answers those far ends.
+    pub fn lead(&self, addr: SocketAddr, place: usize) -> Vec<SocketAddr> {
+        self.lead_with(addr, place, |joined, own, within| {
+            joined.cut_off(own, within);
+            Some(joined.ends[1 - own])
+        })
+    }
+
+    /// [`lead`](Self::lead), told to nobody: the far end of a connection there reads the end
+    /// or a reset once it wrote something, or once something its holder wrote or closed with
+    /// arrives, what arrived being read first. Answers those far ends.
+    pub fn lead_unannounced(&self, addr: SocketAddr, place: usize) -> Vec<LedAway> {
+        self.lead_with(addr, place, |joined, own, within| {
+            let reads = joined.led_away(own, within)?;
+            Some(LedAway { peer: joined.ends[1 - own], reads })
+        })
+    }
+
+    /// Leads `addr` to `place`, and `cuts` the end, by its place, of each live connection
+    /// another holds there.
+    fn lead_with<T>(
+        &self,
+        addr: SocketAddr,
+        place: usize,
+        cuts: impl Fn(&Joined, usize, Option<Duration>) -> Option<T>,
+    ) -> Vec<T> {
+        let mut fabric = self.lock();
+        assert!(fabric.shared.contains_key(&addr), "{addr} is one listener's");
+        fabric.shared.insert(addr, Arc::new(move |_| place));
+        let holder = fabric.listener(addr, addr).map(|listens| listens.holder);
+        let mut cut_off = Vec::new();
+        for joined in &fabric.connections {
+            let is_cut = |own: &usize| {
+                let lives = joined.pipes().next().is_some();
+                lives && joined.ends[*own] == addr && Some(joined.holders[*own]) != holder
+            };
+            for own in [0, 1].into_iter().filter(is_cut) {
+                cut_off.extend(cuts(joined, own, fabric.idle_dead_within));
+            }
+        }
+        cut_off
     }
 
     /// Break every connection between `a` and `b`: what was in flight is lost,
@@ -250,7 +411,7 @@ impl ByteStreams for SimulatedStreams {
             return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("{addr} is taken")));
         }
         places.resize(places.len().max(free + 1), None);
-        places[free] = Some(accepted);
+        places[free] = Some(Listens { accepted, holder: self.holder, within: self.within });
         let arrivals = tokio::sync::Mutex::new(arrivals);
         Ok(Box::new(SimListener { addr, place: free, arrivals, fabric: self.fabric.clone() }))
     }
@@ -271,7 +432,7 @@ impl ByteStreams for SimulatedStreams {
 impl SimulatedStreams {
     async fn dial(&self, from: SocketAddr, to: SocketAddr) -> io::Result<SimStream> {
         let dial = self.lock().dials.get(&to).copied().unwrap_or_default();
-        if dial == Dial::Unanswered {
+        if dial == Dial::Unanswered || self.lock().answers_another(self.holder, from, to) {
             std::future::pending::<()>().await;
         }
         let _opening = Opening::new(self.awaited.clone());
@@ -295,9 +456,7 @@ impl SimulatedStreams {
     fn open(&self, from: SocketAddr, to: SocketAddr) -> Option<SimStream> {
         let transit = self.transit_between(from, to);
         let mut fabric = self.lock();
-        let place = fabric.shared.get(&to).map_or(0, |pick| pick(from));
-        let listener = fabric.listeners.get(&to).and_then(|places| places.get(place)?.clone());
-        let Some(accepted) = listener else {
+        let Some(listens) = fabric.listener(from, to) else {
             fabric.unserved.push((from, to));
             return None;
         };
@@ -316,13 +475,17 @@ impl SimulatedStreams {
         let out = Arc::new(way(0));
         let back = Arc::new(way(1));
         [&out, &back].iter().for_each(|pipe| pipe.arrive_at_once(fabric.handshakes_at_once));
-        fabric.connections.retain(|(_, _, pipes)| pipes.iter().any(|p| p.strong_count() > 0));
-        fabric.connections.push((from, to, [Arc::downgrade(&out), Arc::downgrade(&back)]));
+        fabric.connections.retain(|joined| joined.pipes().next().is_some());
+        fabric.connections.push(Joined {
+            ends: [from, to],
+            holders: [self.holder, listens.holder],
+            writes: [Arc::downgrade(&out), Arc::downgrade(&back)],
+        });
         let ends = Ends { local: to, peer: from };
-        let within = fabric.unacknowledged_within;
-        let theirs = SimStream::new(out.clone(), back.clone(), within);
-        accepted.send((Box::new(theirs), ends)).ok()?;
-        Some(SimStream::new(back, out, within))
+        let of_all = fabric.unacknowledged_within;
+        let theirs = SimStream::new(out.clone(), back.clone(), listens.within.or(of_all));
+        listens.accepted.send((Box::new(theirs), ends)).ok()?;
+        Some(SimStream::new(back, out, self.within.or(of_all)))
     }
 }
 

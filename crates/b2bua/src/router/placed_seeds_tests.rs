@@ -17,6 +17,7 @@ fn two_homes() -> B2buaConfig {
         transport,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),

@@ -131,7 +131,7 @@ fn said(leg: &str, nth: u32, said: &Said, announced: Option<Announced>) -> Vec<M
         streams.push(stream(leg, ssrc, (ANNOUNCED, 0, TALK_MS), &[], play));
     }
     for (at, talk) in said.talks.iter().enumerate() {
-        let Talk { from_ms, until_ms, source, continues, marker, digits } = talk;
+        let Talk { from_ms, until_ms, source, continues, marker, digits, .. } = talk;
         let continues = continues.or((at == 0 && same).then(Default::default));
         let play = StreamPlay { continues, marker: *marker, ..StreamPlay::default() };
         let lasts_ms = until_ms.map_or(TALK_MS, |until_ms| until_ms - from_ms);

@@ -17,10 +17,11 @@ use super::idle::Carried;
 use super::inbound::{Behind, Lane, Place};
 use super::secure::{Insecure, PeerIdentity, Secured, Unfit};
 use super::table::Connection;
+use super::zone::TrustZone;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
 use crate::traffic::{Direction, MessageKind, OpenedBy, Row};
-use crate::types::PreIngressAction;
+use crate::types::{PreIngressAction, Sign};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 8_192;
@@ -34,46 +35,59 @@ pub(super) struct Held {
     stream: ByteStream,
     /// `None` where the listener authenticates nobody.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// Its trust zone where the listener secures nothing and tells them apart.
+    zone: Option<TrustZone>,
     unfit: Unfit,
 }
 
 impl Held {
-    pub fn plain(stream: ByteStream) -> Self {
-        Self { stream, peer: None, unfit: Box::pin(std::future::pending()) }
+    pub fn plain(stream: ByteStream, zone: Option<TrustZone>) -> Self {
+        Self { stream, peer: None, zone, unfit: Box::pin(std::future::pending()) }
     }
 
     pub fn secured(secured: Secured) -> Self {
         let Secured { stream, peer, unfit } = secured;
-        Self { stream, peer: Some(Arc::new(peer)), unfit }
+        Self { stream, peer: Some(Arc::new(peer)), zone: None, unfit }
     }
 }
 
 /// Serves `connection` over `held` until it ends, and says why. Asked to end,
 /// it has [`write_within`](super::StreamLimits::write_within) for all that
-/// waits, and as long again for its peer to close.
+/// waits, and as long again for its peer to close: what that one writes until it reads
+/// the end is read and handed up.
 pub(super) async fn serve(
     shared: &Shared,
     connection: &Connection,
     held: Held,
     opened_by: OpenedBy,
 ) -> CloseReason {
-    let Held { stream, peer, unfit } = held;
+    let Held { stream, peer, zone, mut unfit } = held;
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
+    shared.tell_sign(connection, Sign::Opened);
     let carried = Carried::new(matches!(opened_by, OpenedBy::ThisSide));
-    let reason = tokio::select! {
-        biased;
-        () = unfit => CloseReason::PeerUnfit,
-        reason = connection.outbox.until_cut() => reason,
-        reason = write(connection, within, (writer, &carried)) => reason,
-        () = overdue(connection, within) => CloseReason::NotReading,
-        () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
-        reason = read(shared, connection, (peer.clone(), &carried), &mut reader) => reason,
+    let reason = {
+        let whose = ((peer.clone(), zone), &carried);
+        let mut read = std::pin::pin!(read(shared, connection, whose, &mut reader));
+        let reason = tokio::select! {
+            biased;
+            () = &mut unfit => CloseReason::PeerUnfit,
+            reason = connection.outbox.until_cut() => reason,
+            reason = write(connection, within, (writer, &carried)) => reason,
+            () = overdue(connection, within) => CloseReason::NotReading,
+            () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
+            reason = &mut read => reason,
+        };
+        if reason == CloseReason::Released {
+            tokio::select! {
+                biased;
+                () = unfit => {}
+                _ = timeout(within, read) => {}
+            }
+        }
+        reason
     };
-    if reason == CloseReason::Released {
-        let _ = timeout(within, discard(&mut reader)).await;
-    }
     told_by_peer(connection, reason, &mut reader).await
 }
 
@@ -116,13 +130,6 @@ async fn overdue(connection: &Connection, within: Duration) {
     tokio::time::sleep(within).await;
 }
 
-/// Reads to the end of the stream: a socket closed on bytes unread is reset,
-/// and its peer loses what it had not read yet.
-async fn discard(reader: &mut (impl AsyncRead + Unpin)) {
-    let mut buf = vec![0_u8; READ_BYTES];
-    while reader.read(&mut buf).await.is_ok_and(|n| n > 0) {}
-}
-
 /// Writes `message` to its last byte: a secured stream keeps some until it is
 /// flushed.
 async fn write_out(writer: &mut (impl AsyncWrite + Unpin), message: &[u8]) -> std::io::Result<()> {
@@ -157,6 +164,7 @@ struct Reading<'a> {
     turn: usize,
     behind: Option<Behind<'a>>,
     peer: Option<Arc<PeerIdentity>>,
+    zone: Option<TrustZone>,
 }
 
 impl Reading<'_> {
@@ -183,10 +191,13 @@ impl Reading<'_> {
     }
 }
 
+/// Reads messages to the end of the stream, on past the end of what this side writes: a
+/// socket closed on bytes unread is reset, and its peer loses what it had not read yet. What
+/// comes then tells nothing of where the network leads the address now.
 async fn read(
     shared: &Shared,
     connection: &Connection,
-    (peer, carried): (Option<Arc<PeerIdentity>>, &Carried),
+    ((peer, zone), carried): ((Option<Arc<PeerIdentity>>, Option<TrustZone>), &Carried),
     reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
     let mut reading = Reading {
@@ -195,6 +206,7 @@ async fn read(
         turn: 0,
         behind: None,
         peer,
+        zone,
     };
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
@@ -217,6 +229,9 @@ async fn read(
         };
         if !std::mem::replace(&mut heard, true) {
             connection.outbox.heard();
+        }
+        if !connection.outbox.is_ending() {
+            shared.tell_sign(connection, Sign::Heard);
         }
         carried.bytes();
         reading.splitter.push(bytes);
@@ -307,7 +322,7 @@ async fn deliver<'a>(
     reading: &mut Reading<'a>,
     message: Bytes,
 ) -> Result<(), CloseReason> {
-    if shared.table.is_released() {
+    if shared.inbound.is_closed() {
         return Ok(());
     }
     let counters = &shared.datagrams;
@@ -331,7 +346,7 @@ async fn deliver<'a>(
         PreIngressAction::Reply { datagram, .. } => {
             bump(&counters.pre_ingress_replies);
             let kind = MessageKind::of_written(&datagram);
-            if connection.outbox.push(Bytes::from(datagram)).is_err() {
+            if connection.outbox.push(Bytes::from(datagram).into()).is_err() {
                 bump(&counters.pre_ingress_reply_failures);
             } else {
                 reading.row(shared).message(shared.transport(), Direction::Out, kind);
@@ -342,6 +357,7 @@ async fn deliver<'a>(
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
+            packet.zone.clone_from(&reading.zone);
             let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {
                 shared.inbound.refused(&packet);
                 bump(&counters.tail_dropped);

@@ -1,8 +1,16 @@
 //! The families of an end of the links between a front proxy and its workers.
 
-use metric_catalogue::{Family, Labels};
+use std::net::IpAddr;
+
+use metric_catalogue::{Dim, Family, Labels};
 
 use super::end::LinkCounters;
+use super::Outside;
+
+/// The outside address, as the link states it, and where the links of the proxy that holds
+/// it leave from: as many as the host sets.
+const OUTSIDE: Dim = Dim::new("outside", &[]);
+const PROXY: Dim = Dim::new("proxy", &[]);
 
 const OPEN: Family = Family::gauge(
     "sip_net_link_open",
@@ -48,8 +56,21 @@ const RESUMED: Family = Family::counter(
 const TO_THE_OTHER: Family = Family::counter(
     "sip_net_link_to_the_other_total",
     Labels::None,
-    "Messages of a peer for a worker out of reach, given to the other worker that holds their call.",
+    "Messages of a link that was lost, or had none, given to another. On a proxy: those of a peer, to the other worker that holds their call. On a worker: its own, to the other proxy.",
 );
+
+const HANDED: Family = Family::counter(
+    "sip_net_link_handed_total",
+    Labels::None,
+    "Messages for a peer nobody answered at, given to the other proxy, which may hold the address. On a proxy: those it gave back. On a worker: those it passed on.",
+);
+
+const HOLDER: Family = Family::gauge(
+    "sip_net_link_holder",
+    Labels::Product(&[OUTSIDE, PROXY]),
+    "1 for the proxy a worker writes to for each outside address: the one at which a peer last connected. On a worker alone.",
+)
+.semi_open();
 
 const LEFT: Family = Family::counter(
     "sip_net_link_left_total",
@@ -58,11 +79,24 @@ const LEFT: Family = Family::counter(
 );
 
 /// The families of the links, in exposition order.
-pub const FAMILIES: &[Family] =
-    &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT, RESUMED, TO_THE_OTHER, LEFT];
+pub const FAMILIES: &[Family] = &[
+    OPEN,
+    OPENED,
+    UNOPENED,
+    MISREAD,
+    TURNED_AWAY,
+    UNSERVED,
+    UNSENT,
+    RESUMED,
+    TO_THE_OTHER,
+    HANDED,
+    LEFT,
+    HOLDER,
+];
 
-/// The exposition of [`FAMILIES`], all zero where this side holds no link.
-pub fn prometheus_text(counted: LinkCounters) -> String {
+/// The exposition of [`FAMILIES`], all zero where this side holds no link; `holders` are
+/// those a worker heard of.
+pub fn prometheus_text(counted: LinkCounters, holders: &[(Outside, IpAddr)]) -> String {
     let LinkCounters { open, opened, unopened, misread, turned_away, unserved, unsent, .. } =
         counted;
     let mut text = String::new();
@@ -75,6 +109,12 @@ pub fn prometheus_text(counted: LinkCounters) -> String {
     UNSENT.render_value(&mut text, unsent);
     RESUMED.render_value(&mut text, counted.resumed);
     TO_THE_OTHER.render_value(&mut text, counted.to_the_other);
+    HANDED.render_value(&mut text, counted.handed);
     LEFT.render_value(&mut text, counted.left);
+    let held = |(outside, proxy): &(Outside, IpAddr)| {
+        let on = outside.transport.in_via().to_ascii_lowercase();
+        (vec![format!("{on}/{}", outside.address), proxy.to_string()], 1)
+    };
+    HOLDER.render_rows(&mut text, holders.iter().map(held).collect::<Vec<_>>());
     text
 }

@@ -21,6 +21,7 @@ mod aside;
 mod by_peer;
 mod late;
 mod seeds;
+mod zones;
 
 const PEER_BOX: &str = "192.0.2.7:49152";
 
@@ -236,6 +237,7 @@ async fn a_request_for_a_peer_goes_to_it_or_to_nobody() {
     let to = |name: &str| NextHop {
         address: "192.0.2.8:49152".parse().unwrap(),
         peer: Some(PeerName::new(name).unwrap().into()),
+        zone: None,
     };
     let request = |call: &str| {
         request_of(&inbound_request("OPTIONS", &format!("z9hG4bK-{call}"), call, None))
@@ -291,6 +293,7 @@ async fn the_ack_of_a_refusal_goes_to_the_box_that_refused() {
     let nowhere = NextHop {
         address: "203.0.113.1:5061".parse().unwrap(),
         peer: Some(PeerName::new("box7").unwrap().into()),
+        zone: None,
     };
     let invite = request_of(&inbound_request("INVITE", "z9hG4bK-boxes", "boxes", None));
     layer.txn.send_request_on(invite, nowhere, TxnKind::Invite, HomeId::FIRST).await.expect("sent");

@@ -42,6 +42,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sip_clock::Clock;
+use sip_net::stream::PeerName;
 use sip_net::{SendErrorKind, UdpEndpoint};
 
 use crate::addr::ProxyAddr;
@@ -60,8 +61,9 @@ pub(crate) use outcomes::{outcome, refresh_outcome};
 /// it.
 pub type OnSent = Arc<dyn Fn(SocketAddr) + Send + Sync>;
 
-/// Told each packet that leaves for nowhere ([`NamedForwarder::tell_unsent`]).
-type Unsent = Box<dyn Fn(&[u8]) + Send + Sync>;
+/// Told each packet that leaves for nowhere, and the authenticated peer it was for, if any
+/// ([`NamedForwarder::tell_unsent`]).
+type Unsent = Box<dyn Fn(&[u8], Option<&PeerName>) + Send + Sync>;
 
 /// A packet waiting on its name's resolve.
 struct Waiting {
@@ -170,7 +172,7 @@ impl Inner {
     fn give_up(&self, why: &'static str, bytes: &[u8]) {
         self.metrics.record_named_send(why);
         if let Some(told) = self.unsent.get() {
-            told(bytes);
+            told(bytes, None);
         }
     }
 
@@ -402,7 +404,7 @@ impl NamedForwarder {
 
     /// Tell `told` from now on of each packet no address was found for in time. One the
     /// endpoint refuses is its own to tell. The first installed stays.
-    pub fn tell_unsent(&self, told: impl Fn(&[u8]) + Send + Sync + 'static) {
+    pub fn tell_unsent(&self, told: impl Fn(&[u8], Option<&PeerName>) + Send + Sync + 'static) {
         let _ = self.0.unsent.set(Box::new(told));
     }
 
@@ -426,12 +428,12 @@ impl NamedForwarder {
         }
     }
 
-    /// Count `bytes`, a packet that no lookup may be made for, as one the socket refused,
-    /// and tell it unsent.
-    pub(crate) fn refuse(&self, bytes: &[u8]) -> SendErrorKind {
+    /// Count `bytes`, a packet for `peer` that no lookup may be made for, as one the socket
+    /// refused, and tell it unsent.
+    pub(crate) fn refuse(&self, bytes: &[u8], peer: &PeerName) -> SendErrorKind {
         self.0.metrics.record_send_failure();
         if let Some(told) = self.0.unsent.get() {
-            told(bytes);
+            told(bytes, Some(peer));
         }
         SendErrorKind::NotConnected
     }

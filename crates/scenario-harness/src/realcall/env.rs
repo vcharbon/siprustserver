@@ -79,6 +79,7 @@ impl CoreIdentity {
 /// one call: the agents (bound on the mux or a functional harness) + the
 /// correlation/routing knobs + the realistic-timing dwells. Built fresh per call
 /// (so the per-call token is unique).
+#[derive(Clone)]
 pub struct CallEnv<'a> {
     /// The UAC originating the call (routes through [`via`](Self::via)).
     pub alice: &'a Agent,

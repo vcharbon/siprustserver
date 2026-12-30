@@ -38,13 +38,14 @@ mod undelivered;
 mod worker_ack_tests;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
-use sip_message::{SipMessage, SipParser};
+use sip_message::{Bytes, SipMessage, SipParser};
 use sip_net::{framing_of, parse_datagram, ParserPanicked, Recipient, UdpEndpoint, UdpPacket};
+use tokio::sync::mpsc;
 
 use crate::addr::ProxyAddr;
 use crate::cancel_lru::CancelBranchLru;
@@ -64,6 +65,7 @@ use crate::worker_signs::WorkerSigns;
 pub use builder::ProxyCoreBuilder;
 use connections::{OnConnection, Whose};
 use request::Arrival;
+use undelivered::Missed;
 
 /// The per-peer bucket a failed send belongs in: an oversize datagram accuses
 /// the message, everything else the peer or the socket.
@@ -149,6 +151,8 @@ pub(crate) struct ProxyCoreParts {
     pub run: u64,
     /// See [`ProxyCoreBuilder::also_at`].
     pub also_at: Vec<ProxyAddr>,
+    /// See [`ProxyCoreBuilder::beside`].
+    pub beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
 }
 
 pub struct ProxyCore {
@@ -183,6 +187,10 @@ pub struct ProxyCore {
     /// Drawn as the core is built, where its outside face carries connections: a Via that
     /// names one of another run names none of this one.
     run: u64,
+    /// The listeners of the other cores of this proxy, by the address peers reach each at.
+    beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
+    /// Where each message no connection of the outside face carried is told.
+    missed: OnceLock<mpsc::UnboundedSender<Missed>>,
 }
 
 impl ProxyCore {
@@ -234,6 +242,8 @@ impl ProxyCore {
             first_view: parts.first_view,
             supervision: parts.supervision,
             run: parts.run,
+            beside: parts.beside,
+            missed: OnceLock::new(),
         }
     }
 
@@ -275,9 +285,8 @@ impl ProxyCore {
         }
     }
 
-    /// Does `host:port` name THIS proxy — either face's advertise? The
-    /// self-identity check for Route popping (§16.4), the response top-Via
-    /// ownership check (§16.7.3), and Record-Route cookie recovery: in
+    /// Does `host:port` name THIS core — either face's advertise? The
+    /// self-identity check of a request it sent and is given back: in
     /// dual-face mode the proxy's Via/Record-Route entries legitimately carry
     /// EITHER face's advertise. Hosts compare as what they name
     /// ([`same_host`](sip_message::ip_literal::same_host)): another spelling
@@ -338,20 +347,28 @@ impl ProxyCore {
     ) -> Option<sip_net::SendErrorKind> {
         self.metrics.record_face_egress(face);
         let endpoint = self.endpoint_of(face);
-        let where_it_is = || match whose {
-            Whose::For(Recipient::Peer(peer)) => endpoint.address_of(&peer.name),
-            _ => None,
+        let to = target.to_socket_addr();
+        let (endpoint, to) = match whose {
+            Whose::For(Recipient::Peer(peer)) if face == Face::External => {
+                self.listener_for(peer, to)
+            }
+            _ => (endpoint, to),
         };
-        let Some(dst) = target.to_socket_addr().or_else(where_it_is) else {
+        let Some(dst) = to else {
             let named = self.named_of(face);
             return match whose {
-                Whose::For(Recipient::Peer(_)) => Some(named.refuse(bytes)),
+                Whose::For(Recipient::Peer(peer)) => Some(named.refuse(bytes, &peer.name)),
                 _ => named.send(bytes, target, on_sent).await,
             };
         };
         let e = whose.send(&**endpoint, bytes, dst).await.err()?;
         self.metrics.record_send_failure();
         self.metrics.record_peer_failure(&dst, self.classify_peer(target), peer_failure_kind(&e));
+        if let (Whose::Back(_, peer), sip_net::SendErrorKind::NotConnected) = (whose, e.kind) {
+            let elsewhere =
+                Some(sip_net::Handed { to: Some(dst), peer: peer.clone(), or_on: Vec::new() });
+            self.miss(Missed { message: Bytes::copy_from_slice(bytes), elsewhere });
+        }
         Some(e.kind)
     }
 
@@ -422,8 +439,8 @@ impl ProxyCore {
                 Some(ext) => tokio::select! {
                     p = self.endpoint.recv() => (p, Face::Internal),
                     p = ext.endpoint.recv() => (p, Face::External),
-                    Some(message) = unreached.recv() => {
-                        self.answer_unreached(message).await;
+                    Some(missed) = unreached.recv() => {
+                        Box::pin(self.treat_missed(missed)).await;
                         continue;
                     }
                 },
@@ -437,7 +454,16 @@ impl ProxyCore {
             let is_over_connections = self.endpoint_of(face).transport().is_reliable();
             let on =
                 (is_over_connections && self.external.is_some()).then(|| OnConnection::of(&pkt));
-            let UdpPacket { raw, src, parsed, unreached: is_given_back, .. } = pkt;
+            let UdpPacket { raw, src, parsed, unreached: is_given_back, handed, .. } = pkt;
+            if let Some(handed) = handed {
+                if is_given_back {
+                    self.miss(Missed { message: raw, elsewhere: None });
+                } else {
+                    Box::pin(self.write_handed(raw, *handed)).await;
+                }
+                self.pulse.waiting(self.shard);
+                continue;
+            }
             let arrival = Arrival { src, face, on: on.as_ref() };
             let framing = framing_of(is_over_connections);
             let parsed = match parsed {

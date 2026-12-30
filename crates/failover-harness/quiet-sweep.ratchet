@@ -79,15 +79,17 @@ slow-refusal-over-tcp/quiet/primary-killed-unannounced/t1-logged ADR-0070 §4 # 
 slow-refusal-over-tcp/quiet/primary-vanished/q1-1ms ADR-0070 §4 # 503 for the backend's 403
 slow-refusal-over-tcp/quiet/primary-vanished/q1-700ms ADR-0070 §4 # 503 for the backend's 403
 slow-refusal-over-tcp/quiet/primary-vanished/t1-logged ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-killed-unannounced/q1-1ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-killed-unannounced/q1-700ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-killed-unannounced/t1-logged ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-vanished/q1-1ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-vanished/q1-700ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal-over-tls/quiet/primary-vanished/t1-logged ADR-0070 §4 # 503 for the backend's 403
 
 guaranteed basic-over-tcp/quiet/link-reset 6
 guaranteed basic-over-tcp/quiet/primary-killed-unannounced 6
 guaranteed basic-over-tcp/quiet/primary-restarted 6
 guaranteed basic-over-tcp/quiet/primary-vanished 6
-guaranteed basic-over-tls/quiet/link-reset 6
-guaranteed basic-over-tls/quiet/primary-killed-unannounced 6
-guaranteed basic-over-tls/quiet/primary-restarted 6
-guaranteed basic-over-tls/quiet/primary-vanished 6
 guaranteed forked-over-tcp/quiet/link-reset 6
 guaranteed forked-over-tcp/quiet/primary-killed-unannounced 6
 guaranteed forked-over-tcp/quiet/primary-restarted 6
@@ -150,8 +152,6 @@ guaranteed update-x-bye-over-tcp/quiet/primary-restarted 6
 guaranteed update-x-bye-over-tcp/quiet/primary-vanished 6
 guaranteed basic-over-tcp/quiet/primary-stopped 24
 guaranteed basic-over-tcp/quiet/primary-stopped-at-once 58
-guaranteed basic-over-tls/quiet/primary-stopped 24
-guaranteed basic-over-tls/quiet/primary-stopped-at-once 58
 guaranteed forked-over-tcp/quiet/primary-stopped 30
 guaranteed forked-over-tcp/quiet/primary-stopped-at-once 64
 guaranteed info-over-tcp/quiet/primary-stopped 30
@@ -182,3 +182,99 @@ guaranteed update-over-tcp/quiet/primary-stopped 30
 guaranteed update-over-tcp/quiet/primary-stopped-at-once 76
 guaranteed update-x-bye-over-tcp/quiet/primary-stopped 24
 guaranteed update-x-bye-over-tcp/quiet/primary-stopped-at-once 58
+guaranteed basic-over-tls/quiet/link-reset 6
+guaranteed basic-over-tls/quiet/primary-killed-unannounced 6
+guaranteed basic-over-tls/quiet/primary-restarted 6
+guaranteed basic-over-tls/quiet/primary-vanished 6
+guaranteed forked-over-tls/quiet/link-reset 6
+guaranteed forked-over-tls/quiet/primary-killed-unannounced 6
+guaranteed forked-over-tls/quiet/primary-restarted 6
+guaranteed forked-over-tls/quiet/primary-vanished 6
+guaranteed info-over-tls/quiet/link-reset 6
+guaranteed info-over-tls/quiet/primary-killed-unannounced 6
+guaranteed info-over-tls/quiet/primary-restarted 6
+guaranteed info-over-tls/quiet/primary-vanished 6
+guaranteed info-x-bye-over-tls/quiet/link-reset 6
+guaranteed info-x-bye-over-tls/quiet/primary-killed-unannounced 6
+guaranteed info-x-bye-over-tls/quiet/primary-restarted 6
+guaranteed info-x-bye-over-tls/quiet/primary-vanished 6
+guaranteed keepalive-over-tls/quiet/link-reset 11
+guaranteed keepalive-over-tls/quiet/primary-killed-unannounced 11
+guaranteed keepalive-over-tls/quiet/primary-restarted 11
+guaranteed keepalive-over-tls/quiet/primary-vanished 11
+guaranteed late-cancel-over-tls/quiet/link-reset 3
+guaranteed late-cancel-over-tls/quiet/primary-killed-unannounced 3
+guaranteed late-cancel-over-tls/quiet/primary-restarted 3
+guaranteed late-cancel-over-tls/quiet/primary-vanished 3
+guaranteed late-reject-over-tls/quiet/link-reset 3
+guaranteed late-reject-over-tls/quiet/primary-killed-unannounced 3
+guaranteed late-reject-over-tls/quiet/primary-restarted 3
+guaranteed late-reject-over-tls/quiet/primary-vanished 3
+guaranteed media-leg-over-tls/quiet/link-reset 6
+guaranteed media-leg-over-tls/quiet/primary-killed-unannounced 6
+guaranteed media-leg-over-tls/quiet/primary-restarted 6
+guaranteed media-leg-over-tls/quiet/primary-vanished 6
+guaranteed prack-over-tls/quiet/link-reset 3
+guaranteed prack-over-tls/quiet/primary-killed-unannounced 3
+guaranteed prack-over-tls/quiet/primary-restarted 3
+guaranteed prack-over-tls/quiet/primary-vanished 3
+guaranteed refer-over-tls/quiet/link-reset 6
+guaranteed refer-over-tls/quiet/primary-killed-unannounced 6
+guaranteed refer-over-tls/quiet/primary-restarted 6
+guaranteed refer-over-tls/quiet/primary-vanished 6
+guaranteed refer-x-bye-over-tls/quiet/link-reset 6
+guaranteed refer-x-bye-over-tls/quiet/primary-killed-unannounced 6
+guaranteed refer-x-bye-over-tls/quiet/primary-restarted 6
+guaranteed refer-x-bye-over-tls/quiet/primary-vanished 6
+guaranteed reinvite-over-tls/quiet/link-reset 9
+guaranteed reinvite-over-tls/quiet/primary-killed-unannounced 9
+guaranteed reinvite-over-tls/quiet/primary-restarted 9
+guaranteed reinvite-over-tls/quiet/primary-vanished 9
+guaranteed reinvite-x-bye-over-tls/quiet/link-reset 7
+guaranteed reinvite-x-bye-over-tls/quiet/primary-killed-unannounced 7
+guaranteed reinvite-x-bye-over-tls/quiet/primary-restarted 7
+guaranteed reinvite-x-bye-over-tls/quiet/primary-vanished 7
+guaranteed slow-refusal-over-tls/quiet/link-reset 4
+guaranteed slow-refusal-over-tls/quiet/primary-killed-unannounced 4
+guaranteed slow-refusal-over-tls/quiet/primary-restarted 4
+guaranteed slow-refusal-over-tls/quiet/primary-vanished 4
+guaranteed update-over-tls/quiet/link-reset 6
+guaranteed update-over-tls/quiet/primary-killed-unannounced 6
+guaranteed update-over-tls/quiet/primary-restarted 6
+guaranteed update-over-tls/quiet/primary-vanished 6
+guaranteed update-x-bye-over-tls/quiet/link-reset 6
+guaranteed update-x-bye-over-tls/quiet/primary-killed-unannounced 6
+guaranteed update-x-bye-over-tls/quiet/primary-restarted 6
+guaranteed update-x-bye-over-tls/quiet/primary-vanished 6
+guaranteed basic-over-tls/quiet/primary-stopped 24
+guaranteed basic-over-tls/quiet/primary-stopped-at-once 58
+guaranteed forked-over-tls/quiet/primary-stopped 30
+guaranteed forked-over-tls/quiet/primary-stopped-at-once 64
+guaranteed info-over-tls/quiet/primary-stopped 30
+guaranteed info-over-tls/quiet/primary-stopped-at-once 76
+guaranteed info-x-bye-over-tls/quiet/primary-stopped 24
+guaranteed info-x-bye-over-tls/quiet/primary-stopped-at-once 58
+guaranteed keepalive-over-tls/quiet/primary-stopped 66
+guaranteed keepalive-over-tls/quiet/primary-stopped-at-once 123
+guaranteed late-cancel-over-tls/quiet/primary-stopped 18
+guaranteed late-cancel-over-tls/quiet/primary-stopped-at-once 37
+guaranteed late-reject-over-tls/quiet/primary-stopped 12
+guaranteed late-reject-over-tls/quiet/primary-stopped-at-once 27
+guaranteed media-leg-over-tls/quiet/primary-stopped 33
+guaranteed media-leg-over-tls/quiet/primary-stopped-at-once 73
+guaranteed prack-over-tls/quiet/primary-stopped 27
+guaranteed prack-over-tls/quiet/primary-stopped-at-once 42
+guaranteed refer-over-tls/quiet/primary-stopped 51
+guaranteed refer-over-tls/quiet/primary-stopped-at-once 111
+guaranteed refer-x-bye-over-tls/quiet/primary-stopped 24
+guaranteed refer-x-bye-over-tls/quiet/primary-stopped-at-once 58
+guaranteed reinvite-over-tls/quiet/primary-stopped 36
+guaranteed reinvite-over-tls/quiet/primary-stopped-at-once 95
+guaranteed reinvite-x-bye-over-tls/quiet/primary-stopped 25
+guaranteed reinvite-x-bye-over-tls/quiet/primary-stopped-at-once 68
+guaranteed slow-refusal-over-tls/quiet/primary-stopped 5
+guaranteed slow-refusal-over-tls/quiet/primary-stopped-at-once 16
+guaranteed update-over-tls/quiet/primary-stopped 30
+guaranteed update-over-tls/quiet/primary-stopped-at-once 76
+guaranteed update-x-bye-over-tls/quiet/primary-stopped 24
+guaranteed update-x-bye-over-tls/quiet/primary-stopped-at-once 58

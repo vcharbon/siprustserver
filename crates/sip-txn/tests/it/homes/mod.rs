@@ -104,11 +104,13 @@ impl Node {
                 endpoint: first,
                 advertised: Some("first.example.com".to_string()),
                 peers_over: None,
+                realm: None,
             },
             Home {
                 endpoint: second,
                 advertised: Some("second.example.com".to_string()),
                 peers_over: None,
+                realm: None,
             },
         ];
         let parser = Arc::new(CustomParser::new());

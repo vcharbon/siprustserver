@@ -103,6 +103,8 @@ use call::{Call, CallModelState, QueuedRequest, TimerEntry, TimerType};
 use sip_message::{Method, SipMessage};
 use sip_txn::{HomeId, Reoffer};
 
+use sip_net::stream::TrustZone;
+
 use super::dialled_peer::sender_of;
 use super::placed_seeds;
 use super::reclaim::format_pb;
@@ -446,7 +448,7 @@ pub(super) async fn reoffer_trigger(
     event: &CallEvent,
     matched_client_txn: bool,
 ) -> Offered {
-    let CallEvent::Sip { message, src, home, .. } = event else {
+    let CallEvent::Sip { message, src, home, zone, .. } = event else {
         return Offered::Turn(Box::new(call));
     };
     let offer = match message.as_ref() {
@@ -476,8 +478,9 @@ pub(super) async fn reoffer_trigger(
     if !offer {
         return Offered::Turn(Box::new(call));
     }
-    let offered =
-        ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home), sender_of(event)).await;
+    let zone = zone.as_deref().and_then(|zone| TrustZone::new(zone).ok());
+    let whose = (sender_of(event), zone);
+    let offered = ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home), whose).await;
     match offered.unwrap_or(Reoffer::Unmatched) {
         Reoffer::Matched | Reoffer::Muted => Offered::Absorbed,
         Reoffer::Unmatched => Offered::Turn(Box::new(call)),

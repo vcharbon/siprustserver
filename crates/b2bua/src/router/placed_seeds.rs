@@ -1,11 +1,11 @@
 //! Where the transactions rebuilt from a call's record live and whom they are with
-//! ([`seed`]): on the home of their leg and with its peer (ADR-0080, ADR-0087), as the
-//! node that opened them had them, and what the BYE of a late 2xx to one states. One that
-//! is of no leg here is not opened.
+//! ([`seed`]): on the home of their leg, or the one of its realm their request came in on,
+//! and with its peer (ADR-0080, ADR-0087), as the node that opened them had them, and what
+//! the BYE of a late 2xx to one states. One that is of no leg here is not opened.
 
 use b2bua_core::rules::crossed_cancel;
 use call::{Call, Leg};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::PeerAt;
 use sip_txn::{HomeId, HomedSeed, SeededBye, ServerTxnKey, TxnSeed};
 
@@ -37,19 +37,29 @@ pub(super) async fn seed_over(
     ctx.txn.seed_over(&call.call_ref, seeds, over).await.ok()
 }
 
-/// `txn` on the home its leg of `call` lives on under `config`, with that leg's peer.
-/// `None` when `config` serves no such home, when the peer's name is none, or when no
+/// `txn` on the home its leg of `call` lives on under `config`, a server one on that its
+/// request came in on, with that leg's peer or
+/// zone. `None` when `config` serves no such home, when the name of either is none, or when no
 /// leg is its on a node of several homes.
 fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> {
     let Some(leg) = leg_of(call, &txn) else {
         return (config.home_count() == 1).then(|| txn.into());
     };
-    let home = config.home_index(leg.home.as_deref()).map(HomeId::new)?;
+    let name = match txn.server_branch() {
+        Some(branch) => leg.home_of(Some(branch)),
+        None => leg.home.as_deref(),
+    };
+    let home = config.home_index(name).map(HomeId::new)?;
     let peer = match leg.peer.as_deref() {
         None => None,
-        Some(peer) => Some(PeerAt { name: PeerName::new(&peer.name).ok()?, last_at: peer.last_at }),
+        Some(peer) => Some(PeerAt {
+            name: PeerName::new(&peer.name).ok()?,
+            last_at: peer.last_at,
+            or_on: Vec::new(),
+        }),
     };
-    Some(HomedSeed { txn, home, peer, bye: SeededBye::default() })
+    let zone = leg.zone.as_deref().map(TrustZone::new).transpose().ok()?;
+    Some(HomedSeed { txn, home, peer, zone, bye: SeededBye::default() })
 }
 
 /// What the BYE of a dialog a late 2xx to `txn` opens states, `txn` the INVITE that

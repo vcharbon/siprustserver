@@ -9,6 +9,7 @@ use scenario_harness::absorption::GivenUp;
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Agent, Inbound};
 
+use crate::cluster::{OTHER_OUTSIDE, OUTSIDE};
 use crate::FailoverHarness;
 
 /// The caller.
@@ -36,6 +37,15 @@ pub fn addresses() -> [(&'static str, SocketAddr); 5] {
         (MEDIA_ROLE, at(MEDIA)),
         ("charlie", at(CHARLIE)),
     ]
+}
+
+/// Charlie opens a connection to each outside address before the call, as the customers of a
+/// platform that runs have: each address is known to be led where it is.
+pub async fn connect_a_neighbour(fh: &FailoverHarness) {
+    for outside in [OUTSIDE, OTHER_OUTSIDE] {
+        let at = |a: &str| a.parse().expect("an address");
+        fh.connects(at(CHARLIE), at(outside)).await;
+    }
 }
 
 /// Every party's address but the caller's.

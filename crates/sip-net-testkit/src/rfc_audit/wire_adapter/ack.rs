@@ -11,8 +11,12 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::AckPreservesInviteRoute, ack_preserves_invite_route)
         .skip(Skip::RelayLanes),
-    Live::taker_else_emitter(RuleId::UnackedInviteNon2xxFinal, unacked_invite_non_2xx_final)
-        .informative_inside_sut(),
+    Live::taker_else_emitter_unless(
+        RuleId::UnackedInviteNon2xxFinal,
+        ack_lost,
+        unacked_invite_non_2xx_final,
+    )
+    .informative_inside_sut(),
 ];
 
 /// The To tag a violated ACK-family finding names, off its evidence.
@@ -27,14 +31,19 @@ fn evidence_to_tag(f: &rfc_rules::Finding) -> &str {
 }
 
 /// A missing ACK the loss facts explain ([`rfc_rules::loss::ack_missing`]),
-/// off the 2xx the lane sent.
+/// off the final the lane sent.
 fn ack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
-    let Decision::Violated(rfc_rules::Evidence::NoAck(NoAck { final_msg, .. })) = &f.decision
-    else {
-        return Explanation::NotExplained;
+    let final_msg = match &f.decision {
+        Decision::Violated(rfc_rules::Evidence::NoAck(NoAck { final_msg, .. })) => *final_msg,
+        Decision::Violated(rfc_rules::Evidence::UnackedReject(UnackedReject {
+            reject_msg,
+            ack_sent_to: None,
+            ..
+        })) => *reject_msg,
+        _ => return Explanation::NotExplained,
     };
-    let Some(ok) = view.ident(*final_msg) else { return Explanation::NotExplained };
-    rfc_rules::loss::ack_missing(facts, &ok)
+    let Some(sent) = view.ident(final_msg) else { return Explanation::NotExplained };
+    rfc_rules::loss::ack_missing(facts, &sent)
 }
 
 fn no_ack_to_dialog_creating_2xx(f: &rfc_rules::Finding, cid: &str) -> String {

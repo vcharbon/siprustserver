@@ -9,20 +9,20 @@
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::{Method, SipMessage, SipRequest};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use tokio::time::Instant;
 
 use crate::event::{CallIdBudgetTrip, TransactionEvent};
 
-use super::call_id_budget::{counted_as, Admission};
+use super::call_id_budget::{counted_as, Admission, Whom};
 use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::reliable::{send_request_over, Toward};
 
-/// What a datagram is counted under: its Call-ID, the authenticated peer it comes from
-/// or goes to, if any, and its home.
-pub(super) type Under<'a> = (&'a str, Option<&'a PeerName>, HomeId);
+/// What a datagram is counted under: its Call-ID, whom it comes from or goes to, and its
+/// home.
+pub(super) type Under<'a> = (&'a str, Whom<'a>, HomeId);
 
 /// The way a datagram crosses the layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,8 @@ impl Owner {
         };
         let sender = self.sender.clone();
         let peer = sender.as_ref().map(|sender| &sender.name);
-        let under = (message.call_id().as_str(), peer, home);
+        let zone = self.zone.clone().filter(|_| matches!(message, SipMessage::Request(_)));
+        let under = (message.call_id().as_str(), Whom::of(peer, zone.as_ref()), home);
         if counted {
             self.within_budget(under, Direction::In)
         } else {
@@ -87,7 +88,7 @@ impl Owner {
         dest: impl Into<Toward>,
     ) {
         let dest = dest.into();
-        if self.within_budget((call_id, dest.peer(), home), Direction::Out) {
+        if self.within_budget((call_id, dest.whom(), home), Direction::Out) {
             self.send_uncounted((homes, home), buf, dest).await;
         }
     }
@@ -124,8 +125,8 @@ impl Owner {
     /// Count one datagram under `call_id` on `home` going `direction`;
     /// `false` when a mute drops it, the one that trips the budget included.
     fn within_budget(&mut self, under: Under<'_>, direction: Direction) -> bool {
-        let (call_id, peer, home) = under;
-        match self.budgets.of(home).admit(&counted_as(call_id, peer), Instant::now()) {
+        let (call_id, whom, home) = under;
+        match self.budgets.of(home).admit(&counted_as(call_id, whom), Instant::now()) {
             Admission::Counted => true,
             Admission::Uncounted => {
                 self.metrics.message_budget_uncounted.fetch_add(1, Relaxed);
@@ -136,13 +137,19 @@ impl Owner {
                 false
             }
             Admission::Tripped(trip) => {
-                let of = (call_id.to_string(), peer.cloned());
-                let trip = CallIdBudgetTrip { call_id: of.0, peer: of.1, ..trip };
+                let (peer, zone) = match whom {
+                    Whom::Peer(peer) => (Some(peer.clone()), None),
+                    Whom::In(zone) => (None, Some(zone.clone())),
+                    Whom::Unknown => (None, None),
+                };
+                let call_id = call_id.to_string();
+                let trip = CallIdBudgetTrip { call_id, peer, zone, ..trip };
                 self.metrics.message_budget_trips.fetch_add(1, Relaxed);
                 self.count_muted(direction);
                 tracing::warn!(
                     call_id = %trip.call_id,
                     peer = trip.peer.as_ref().map(PeerName::as_str),
+                    zone = trip.zone.as_ref().map(TrustZone::as_str),
                     home = trip.home.index(),
                     ?direction,
                     calls = ?trip.call_refs,
@@ -159,8 +166,8 @@ impl Owner {
     /// outside the count, passes: `false` under a mute there, which it
     /// extends.
     pub(super) fn not_muted(&mut self, under: Under<'_>, direction: Direction) -> bool {
-        let (call_id, peer, home) = under;
-        if self.budgets.of(home).drops(&counted_as(call_id, peer), Instant::now()) {
+        let (call_id, whom, home) = under;
+        if self.budgets.of(home).drops(&counted_as(call_id, whom), Instant::now()) {
             self.count_muted(direction);
             return false;
         }

@@ -117,6 +117,8 @@ pub fn dialled_leg(leg_id: &str, our_tag: &str) -> Leg {
         sdp_facts: Default::default(),
         home: None,
         peer: None,
+        zone: None,
+        came_elsewhere: Vec::new(),
     }
 }
 

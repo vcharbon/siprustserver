@@ -434,6 +434,7 @@ async fn cancel_taken_in(s: &Scene) {
         to_tag: Some("t".into()),
         at_ms: 0,
         peer: None,
+        zone: None,
     };
     let ctx = s.n.core.router_ctx();
     crate::router::ingress::on_event(ctx, cancelled, Default::default(), Some(&parks)).await;

@@ -13,6 +13,8 @@ use observe::NodeScope;
 
 use super::{FailoverHarness, ProxySut};
 
+mod crossed;
+
 /// One instance of a [`ProxyPair`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Instance {
@@ -30,7 +32,7 @@ impl Instance {
     }
 
     /// The instance's lane and node name.
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Instance::A => "proxy-a",
             Instance::B => "proxy-b",
@@ -38,7 +40,7 @@ impl Instance {
     }
 
     /// The instance's Via-branch seed: two instances never mint one branch.
-    fn id_seed(self) -> u64 {
+    pub(super) fn id_seed(self) -> u64 {
         match self {
             Instance::A => 0xA0_C0FFEE,
             Instance::B => 0xB0_C0FFEE,
@@ -112,8 +114,8 @@ impl FailoverHarness {
     ) -> ProxyPair {
         let mut pair = self.spawn_proxy_pair(addr, workers).await;
         let inside_a = pair.addr();
-        self.hold_connections_at(&mut pair.a, inside_a, 0..1).await;
-        self.hold_connections_at(&mut pair.b, inside_b, 1..2).await;
+        self.hold_connections_at(&mut pair.a, inside_a, 0..1, None).await;
+        self.hold_connections_at(&mut pair.b, inside_b, 1..2, None).await;
         pair
     }
 
@@ -164,7 +166,7 @@ impl FailoverHarness {
 impl super::HarnessHandle {
     /// [`bind_sut_with_roles`](Self::bind_sut_with_roles) on the lane
     /// `addr#label`, for one of several SUT endpoints serving one address.
-    async fn bind_sut_on_lane(
+    pub(super) async fn bind_sut_on_lane(
         &self,
         name: &str,
         addr: &str,

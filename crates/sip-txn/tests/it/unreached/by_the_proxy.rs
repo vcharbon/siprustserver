@@ -39,6 +39,7 @@ impl Linked {
             may_be_proxy: Arc::new(|_| true),
             limits,
             clock: clock.clone(),
+            doors: Vec::new(),
         };
         let worker = WorkerLinks::listen(streams.clone(), opts).await.expect("listens");
         let (told, workers) = watch::channel(Arc::from([addr(B2BUA)]));
@@ -54,7 +55,7 @@ impl Linked {
 
     async fn asks(&self, request: sip_message::SipRequest, kind: TxnKind) {
         let peer = Some(PeerAt::from(PeerName::new("box20").unwrap()));
-        let hop = NextHop { address: addr(CALLEE), peer };
+        let hop = NextHop { address: addr(CALLEE), peer, zone: None };
         self.txn.send_request_on(request, hop, kind, HomeId::FIRST).await.expect("sent");
         elapse_ms(10).await;
     }

@@ -2,7 +2,7 @@
 //! else learned its identifiers is no party to it (RFC 3261 §26.3.2.2), and what
 //! is for it goes to that peer, wherever it connects from, or to nobody.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Agent, Dialog, Harness, WaiverScope};
 use sip_message::header::HeaderName;
 use sip_message::Transport;
-use sip_net::stream::{ByteStreams, PeerName};
+use sip_net::stream::{ByteStreams, PeerName, TrustZone};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::sync::watch;
 
@@ -29,12 +29,29 @@ use crate::common::spawn_lb_proxy;
 mod failures;
 mod forged;
 mod shared_identity;
+mod unheard_callee;
 
 const NODE: &str = "192.0.2.10:5060";
 const BOB: &str = "192.0.2.2:5060";
 const ALICE: &str = "192.0.2.1:49152";
 const MALLORY: &str = "192.0.2.7:49152";
 const SOMEONE: &str = "sip:bob@192.0.2.10:5060";
+
+/// How the node tells a peer from another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    /// Each proves its name.
+    ByName,
+    /// Over plain TCP, each address being of a trust zone of its own.
+    ByZone,
+}
+
+const EITHER_WAY: [Told; 2] = [Told::ByName, Told::ByZone];
+
+/// The zone of `address`, that of no other.
+fn a_zone_each(address: IpAddr) -> TrustZone {
+    TrustZone::new(&format!("zone-{}", address.to_string().replace(':', "-"))).expect("a name")
+}
 
 struct Scene {
     h: Harness,
@@ -69,13 +86,35 @@ impl Scene {
         Self::with(name, decision.build(), |_| {}).await
     }
 
+    /// [`new`](Self::new), its peers told apart as `told` says.
+    async fn told(told: Told, name: &str) -> Self {
+        let decision = ScriptedDecisionEngine::builder()
+            .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
+        Self::told_with(told, name, decision.build(), |_| {}).await
+    }
+
     async fn with(
         name: &str,
         decision: impl CallDecisionEngine + 'static,
         tune: impl FnOnce(&mut B2buaConfig) + Send + 'static,
     ) -> Self {
+        Self::told_with(Told::ByName, name, decision, tune).await
+    }
+
+    async fn told_with(
+        told: Told,
+        name: &str,
+        decision: impl CallDecisionEngine + 'static,
+        tune: impl FnOnce(&mut B2buaConfig) + Send + 'static,
+    ) -> Self {
         let net = SimulatedSignalingNetwork::new(20);
-        let h = Harness::over_connections_of_known_peers(name, net.clone());
+        let name = format!("{name}-{told:?}").to_lowercase();
+        let h = match told {
+            Told::ByName => Harness::over_connections_of_known_peers(name, net.clone()),
+            Told::ByZone => {
+                Harness::over_connections_of_zones(name, net.clone(), Arc::new(a_zone_each), None)
+            }
+        };
         let bob = h.agent("bob", BOB).await;
         let sut = B2buaSut::builder(Arc::new(decision)).tune(tune).start(&h, "b2bua", NODE).await;
         h.name_connection("alice", ALICE.parse().unwrap());
@@ -134,7 +173,13 @@ impl Scene {
 
 #[tokio::test(start_paused = true)]
 async fn whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it() {
-    let mut s = Scene::new("known-peers-no-party").await;
+    for told in EITHER_WAY {
+        whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it_told(told).await;
+    }
+}
+
+async fn whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it_told(told: Told) {
+    let mut s = Scene::told(told, "known-peers-no-party").await;
     s.mallory_breaks(&["cseq-in-dialog-order"]);
     let (hers, _his) = s.established().await;
     for (n, method) in ["BYE", "INVITE", "OPTIONS", "INFO", "UPDATE"].into_iter().enumerate() {
@@ -147,7 +192,9 @@ async fn whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it() {
     s.mallory.send(hers.sent("ACK", 10, "ack")).await;
     assert_eq!(s.mallory.heard().await, Vec::<String>::new());
     assert_eq!(s.of_others(), (6, 0));
-    assert_eq!(s.strays_of("box7"), 6);
+    if told == Told::ByName {
+        assert_eq!(s.strays_of("box7"), 6);
+    }
     assert_eq!(s.alice.heard().await, Vec::<String>::new());
     assert!(s.bob.take_queued().await.is_none(), "nothing of it was relayed");
     s.hangs_up(&hers).await;
@@ -158,7 +205,13 @@ async fn whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it() {
 /// party, or of the caller, do nothing.
 #[tokio::test(start_paused = true)]
 async fn the_callees_dialog_is_the_callees_alone() {
-    let mut s = Scene::new("known-peers-callee").await;
+    for told in EITHER_WAY {
+        the_callees_dialog_is_the_callees_alone_told(told).await;
+    }
+}
+
+async fn the_callees_dialog_is_the_callees_alone_told(told: Told) {
+    let mut s = Scene::told(told, "known-peers-callee").await;
     s.alice.send(invite("up", SOMEONE, "1")).await;
     let mut ringing = s.bob.receive("INVITE").await;
     let his = {
@@ -197,10 +250,20 @@ async fn the_callees_dialog_is_the_callees_alone() {
 /// A response no transaction asked for ends or answers nothing of the callee's.
 #[tokio::test(start_paused = true)]
 async fn an_answer_of_another_peer_answers_nothing() {
-    let mut s = Scene::new("known-peers-answer").await;
+    for told in EITHER_WAY {
+        an_answer_of_another_peer_answers_nothing_told(told).await;
+    }
+}
+
+async fn an_answer_of_another_peer_answers_nothing_told(told: Told) {
+    let mut s = Scene::told(told, "known-peers-answer").await;
     s.mallory_breaks(&["response-echoes-request-via", "unacked-2xx-not-cleared"]);
     s.alice.send(invite("up", SOMEONE, "1")).await;
     let mut ringing = s.bob.receive("INVITE").await;
+    if told == Told::ByZone {
+        ringing.respond(180, "Ringing").await;
+        s.alice.answered(180, "INVITE").await;
+    }
     let answer = |branch: Option<&str>| {
         let invite = ringing.request();
         let stated = |name: HeaderName| invite.raw_text(name).next().expect("stated").to_string();
@@ -224,7 +287,8 @@ async fn an_answer_of_another_peer_answers_nothing() {
     s.mallory.write(&unknown).await;
     assert_eq!(s.mallory.heard().await, Vec::<String>::new(), "not even an ACK");
     assert_eq!(s.alice.heard().await, Vec::<String>::new());
-    assert_eq!(s.of_others(), (0, 0), "the layer dropped one, the other names no call of its");
+    let found = u64::from(told == Told::ByZone);
+    assert_eq!(s.of_others(), (0, found), "the layer dropped one, the other is of no call of its");
 
     ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     let ok = s.alice.answered(200, "INVITE").await;

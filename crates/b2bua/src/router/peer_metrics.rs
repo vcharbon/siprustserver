@@ -276,6 +276,8 @@ mod tests {
             sdp_facts: Default::default(),
             home: None,
             peer: None,
+            zone: None,
+            came_elsewhere: Vec::new(),
         }
     }
 

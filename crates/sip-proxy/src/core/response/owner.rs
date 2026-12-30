@@ -139,7 +139,7 @@ impl ProxyCore {
     }
 
     /// The cookie of the bottommost of the proxy's own Record-Route entries
-    /// (either face) whose cookie names `worker` as primary (why the
+    /// (whichever its core) whose cookie names `worker` as primary (why the
     /// bottommost: ADR-0009 X1). The strategy verifies it when it places the
     /// response on it.
     fn record_route_cookie(&self, msg: &SipMessage, worker: &str) -> Option<RouteParams> {
@@ -150,7 +150,7 @@ impl ProxyCore {
             .rev()
             .filter(|entry| {
                 let (host, port) = entry.uri().host_port();
-                self.is_self_addr(host, port)
+                self.signs.is_own_addr(host, port)
             })
             .map(|entry| cookie_params(entry.uri()))
             .find(|params| self.strategy.stickiness_primary(params) == Some(worker))

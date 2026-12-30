@@ -25,11 +25,12 @@ use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
 use sip_message::header::HeaderName;
 use sip_message::outside::X_SIPRUST_OUTSIDE;
 use sip_message::Transport;
+use sip_net::StreamLimits;
 use sip_proxy::registry::WorkerHealth;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
-fn at(addr: &str) -> SocketAddr {
+pub(crate) fn at(addr: &str) -> SocketAddr {
     addr.parse().expect("an address")
 }
 
@@ -44,7 +45,7 @@ fn to_route(callee: &str, transport: &str) -> NewCallResponse {
     NewCallResponse::Route(route)
 }
 
-fn to(callee: &str, transport: &str) -> ClusterRecipe {
+pub(crate) fn to(callee: &str, transport: &str) -> ClusterRecipe {
     let route = to_route(callee, transport);
     ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {
         let route = route.clone();
@@ -69,11 +70,11 @@ fn told_of_failures(
 }
 
 /// Alice and bob over TLS, each at an address of its own, which names it.
-const TLS_ALICE: &str = "203.0.113.10:5061";
-const TLS_BOB: &str = "203.0.113.20:5061";
+pub(crate) const TLS_ALICE: &str = "203.0.113.10:5061";
+pub(crate) const TLS_BOB: &str = "203.0.113.20:5061";
 
 /// Each transport the proxy holds connections over, its two parties, and its name in a URI.
-const OVER: [(Transport, [&str; 2], &str); 2] =
+pub(crate) const OVER: [(Transport, [&str; 2], &str); 2] =
     [(Transport::Tcp, [ALICE, BOB], "tcp"), (Transport::Tls, [TLS_ALICE, TLS_BOB], "tls")];
 
 #[tokio::test(start_paused = true)]
@@ -280,6 +281,81 @@ async fn the_proxy_that_does_not_hold_the_address_says_so_at_once() {
         assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{named}");
         let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// The first call to an address nobody was heard on may be given to the proxy the network
+/// does not lead it to: the callee rings after the one dial nobody answers there, once, and
+/// the next call goes by the proxy it answered.
+#[tokio::test(start_paused = true)]
+async fn the_first_call_from_an_address_reaches_its_callee_by_either_proxy() {
+    for (transport, [_, bobs], named) in OVER {
+        let name = format!("first-call-to-{named}-crossed-proxies");
+        let level = b2bua::repl::SyncLevel::default();
+        let recipe = to(bobs, named);
+        let cluster =
+            Cluster::start_over_crossed_proxies(transport, &name, &recipe, &[bobs], level).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", bobs).await;
+        let mut took = Vec::new();
+        for _ in 0..2 {
+            let from = tokio::time::Instant::now();
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+            let mut uas = bob.receive("INVITE").await;
+            took.push(from.elapsed());
+            uas.respond(200, "OK").with_sdp(ANSWER).await;
+            call.expect(200).await;
+            let mut dialog = call.ack().await;
+            bob.receive("ACK").await;
+            let mut bye = dialog.bye().await;
+            bob.receive("BYE").await.respond(200, "OK").await;
+            bye.expect(200).await;
+        }
+        let (one, around) = (StreamLimits::DEFAULT.connect_within, Duration::from_millis(100));
+        assert!(took[0] < one + around && took[1] < around, "{name}: {took:?}");
+        let invites = cluster.fh.sip_entries().into_iter().filter(|e| {
+            e.to == at(bobs) && e.received_ms.is_some() && e.raw.starts_with(b"INVITE ")
+        });
+        assert_eq!(invites.count(), 2, "{name}: each rings bob once");
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// A callee nobody reaches, with nothing lost: the call fails after one dial of the proxy
+/// that heard a peer at the address lately, and after one of each where none did.
+#[tokio::test(start_paused = true)]
+async fn a_callee_that_never_answers_a_connect_fails_the_call_in_one_dial_or_two() {
+    let one = StreamLimits::DEFAULT.connect_within;
+    let around = Duration::from_millis(100);
+    for (transport, [_, bobs], named) in OVER {
+        for (is_heard, dials) in [(true, 1), (false, 2)] {
+            let name = format!("call-to-silent-{named}-callee-{dials}");
+            let failures = Arc::new(Mutex::new(Vec::new()));
+            let recipe = told_of_failures(to_route(bobs, named), failures.clone());
+            let level = b2bua::repl::SyncLevel::default();
+            let cluster =
+                Cluster::start_over_crossed_proxies(transport, &name, &recipe, &[bobs], level)
+                    .await;
+            let alice = cluster.fh.agent("alice", ALICE).await;
+            let bob = cluster.fh.agent("bob", bobs).await;
+            if is_heard {
+                for front in [OUTSIDE, OTHER_OUTSIDE] {
+                    cluster.fh.connects(at(bobs), at(front)).await;
+                }
+                cluster.fh.is_lost_to(at(bobs), at(OUTSIDE));
+                cluster.fh.is_lost_to(at(bobs), at(OTHER_OUTSIDE));
+            }
+            cluster.fh.is_silent(at(bobs));
+            let from = tokio::time::Instant::now();
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+            call.expect(503).await;
+            let took = from.elapsed();
+            assert!(took >= one * dials && took < one * dials + around, "{name}: {took:?}");
+            assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{name}");
+            let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+            ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+        }
     }
 }
 
@@ -700,7 +776,7 @@ async fn a_probe_that_reaches_nobody_ends_the_call() {
 }
 
 /// The call is forgotten by the whole cluster, and everybody kept to the RFCs.
-async fn ends_clean(cluster: Cluster, name: &str, call_ref: &str, parties: &[&Agent]) {
+pub(crate) async fn ends_clean(cluster: Cluster, name: &str, call_ref: &str, parties: &[&Agent]) {
     let over = cluster.fh.settle_terminal(async || cluster.is_clear_of(call_ref).await).await;
     assert!(over, "the cluster forgets the call");
     cluster.fh.linger_peers(parties, Duration::from_secs(3)).await;

@@ -247,14 +247,24 @@ does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cf
   second for each peer, and twice as many at once: raise it for a peer that sends more. `unlimited`
   removes it.
   A new call past the limit gets a 503, a request in a dialog a 500 with a `Retry-After`.
+- `OutsideFace::zoned_by` sets a function that gives the trust zone of an IP address over TCP. What
+  one zone sends then acts on no call of another zone. Without it, all TCP peers are one zone. Give
+  the same function to the two proxies. The zone of a peer that you call is the zone of its first
+  answer. Two zones cannot use the same Call-ID and tag at the same time: the second INVITE gets a 500.
+- `closed_by` sets when a proxy that stops closes its connections: 5 s after the SIGTERM, then again
+  1 s before its exit. See [Two proxies](#two-proxies).
 - `counted_in` sets which peers the metrics show apart.
 
 Give each worker one home for each of these addresses (`outside_homes`, see
-[services.md](services.md)). The addresses must be the same on the two sides.
+[services.md](services.md)). The addresses must be the same on the two sides. When a peer can use
+several addresses for the same trunk, set the same `realm` on their homes: a request of a call can then
+come at any of them, and a request to the peer leaves from one where it is connected. Without a realm, a
+request at a different address than its call gets a 481. A CANCEL, and the ACK of a refusal, always go to
+the address of their INVITE.
 
 The proxy refuses to start when an address is set twice, is a wildcard or has port 0, when a bound is
 0, when the link cannot carry the longest message of a peer, when the connections may need more files
-than the process may open, when the links cannot leave from their address, or when `PROXY_WORKERS`
+than the process may open, when the drain is too short to close the connections, when the links cannot leave from their address, or when `PROXY_WORKERS`
 lists a worker by a name. If one address does not
 bind, the proxy does not start.
 
@@ -274,9 +284,22 @@ the proxy nodes reach the SIP port of a worker on TCP.
 | `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
 | `max_lines` | 64 | The links a worker accepts. |
 
-A proxy on two nodes needs one address of this kind for each proxy: a connection does not move to
-the other proxy. The loss and the planned exit of a worker are covered ([ha.md](ha.md)). A proxy that
-stops can end calls of these peers.
+### Two proxies
+
+Give the same addresses to the two proxies. The network leads each address to one of them, and to the
+other one when the first is out. Use two addresses, each led to a different proxy, and one realm for the
+two: a peer that connects to both keeps one connection when a proxy is lost. The links of the two proxies
+must leave from different IP addresses: a worker tells the proxies apart by it.
+
+A connection does not move to the other proxy: the peer must open a new one, and quickly. Ask the peer to
+connect again at once when its connection ends, and to send a keepalive (RFC 5626) when it is silent. The
+connection of one peer is enough: the workers then know which proxy has the address. When no peer connects
+again, the proxy that lost the address needs up to 27 s to see it.
+
+A proxy that stops closes its connections itself. Set `routes_gone_after` longer than your network takes to
+lead the addresses to the other proxy. If it is too short, the peers connect to the same proxy again, and
+only the second close sends them to the other one. What a loss does to a call is in
+[ha.md](ha.md#a-call-over-tcp-or-tls).
 
 ## What to monitor
 
@@ -295,6 +318,9 @@ stops can end calls of these peers.
 | `sip_net_link_resumed_total` | Links that broke and were opened again in time. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
 | `sip_net_link_left_total` | Links whose worker stopped on purpose and asked for no more: one for each worker of a rollout. |
 | `sip_net_link_to_the_other_total` | Messages given to the other worker of their call, because the first was out of reach. It climbs when a worker is lost, and stops when it is back. |
+| `sip_net_link_holder{outside,proxy}` | On a worker: the proxy it writes to for each address, the one at which a peer last connected. It changes when an address moves. If it does not, the peers did not connect again. |
+| `sip_net_link_handed_total` | Messages that the proxy could not connect for, given to the other proxy. If it climbs with no address moved, peers do not connect again, or are down. |
+| `sip_net_dials_total{peer,result}` | The connections that this side opened to a peer, and their result. |
 | `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |
 | `sip_proxy_worker_health{worker,state}` | The state the proxy reads for each worker: `alive`, `slow`, `unknown` or `dead`. |

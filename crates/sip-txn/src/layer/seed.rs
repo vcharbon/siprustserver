@@ -14,6 +14,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_retransmit::{Class, Ladder, Schedule};
 
 use super::budget_gate::Direction;
+use super::call_id_budget::Whom;
 use super::client_give_up::left_past_a_repeat;
 use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
@@ -57,12 +58,12 @@ impl Owner {
     ) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
         let mut seeded = 0usize;
-        for HomedSeed { txn, home, peer, bye } in seeds {
+        for HomedSeed { txn, home, peer, zone, bye } in seeds {
             if homes.get(home).is_none() {
                 self.metrics.txn_seed_skipped.fetch_add(1, Relaxed);
                 continue;
             }
-            let on = &Place { homes, home, peer, bye };
+            let on = &Place { homes, home, peer, zone, bye };
             let went_in = match txn {
                 TxnSeed::ClientInvite {
                     invite,
@@ -169,6 +170,7 @@ impl Owner {
         };
         self.open_txn_with(head, |txn| {
             txn.back = back;
+            txn.zone.clone_from(&on.zone);
             txn.uas_to_tag = to_tag.filter(|t| !t.is_empty());
             txn.seeded = true;
         });
@@ -235,7 +237,7 @@ impl Owner {
             destination: response_destination(response.top_via()),
             home: on.home,
         };
-        self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
+        self.open_txn_with(head, |txn| on.is_with(txn, response.top_via()));
         self.hold_seeded_identity(TxnRef::Server(key.id()));
         self.accept(key.id(), &response);
         self.owe_seeded_2xx(key.id());
@@ -301,7 +303,7 @@ impl Owner {
                     destination: Some(dest),
                     home: on.home,
                 };
-                self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
+                self.open_txn_with(head, |txn| on.is_with(txn, response.top_via()));
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
                 self.is_reliable(on.home).then(|| on.toward(response.top_via(), dest))
             }
@@ -401,6 +403,7 @@ impl Owner {
         let head = client_invite_head((call_ref, on), &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
             txn.peer = on.peer.clone();
+            txn.zone.clone_from(&on.zone);
             txn.timeout_kind = kind;
             txn.timeout_key = Some(bound);
             txn.ladder = ladder;
@@ -432,6 +435,7 @@ impl Owner {
         let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Completed);
         self.open_txn_with(head, |txn| {
             txn.peer = on.peer.clone();
+            txn.zone.clone_from(&on.zone);
             txn.take_seeded_bye(&on.bye);
         });
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
@@ -457,6 +461,7 @@ impl Owner {
         let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Trying);
         self.open_txn_with(head, |txn| {
             txn.peer = on.peer.clone();
+            txn.zone.clone_from(&on.zone);
             txn.take_seeded_bye(&on.bye);
             if takes_2xx {
                 txn.timeout_kind = TxnTimeoutKind::Transaction;
@@ -531,7 +536,7 @@ impl Owner {
         message: SipMessage,
         arrival: Arrival,
     ) -> Reoffer {
-        if !self.not_muted((message.call_id().as_str(), None, arrival.1), Direction::In) {
+        if !self.not_muted((message.call_id().as_str(), Whom::Unknown, arrival.1), Direction::In) {
             return Reoffer::Muted;
         }
         if self.is_answer_of_another_peer(&message) {

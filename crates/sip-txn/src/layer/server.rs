@@ -30,7 +30,7 @@ use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
 use super::reliable::{Back, Toward};
-use super::txn::{NewTransaction, Timer, TxnId, TxnRef, TxnState};
+use super::txn::{NewTransaction, Timer, Transaction, TxnId, TxnRef, TxnState};
 use super::unattributed_lane::Lane;
 use super::unrepeated::Dropped;
 
@@ -365,9 +365,11 @@ impl Owner {
             destination: Some(destination),
             home,
         };
+        let zone = self.zone.clone();
         self.open_txn_with(head, |txn| {
             txn.held = held;
             txn.back = toward.back();
+            txn.zone = zone;
             txn.copies = Some(copies);
             txn.arrived_at = arrived;
         });
@@ -391,6 +393,7 @@ impl Owner {
             sent_for: None,
             datagram,
             peer: self.sender.clone(),
+            zone: self.zone.clone(),
             opened_at: Some(arrived),
         };
         self.hand_up_opened(event, lane, forgettable, continued);
@@ -455,30 +458,42 @@ impl Owner {
             sent_for: None,
             datagram,
             peer: self.sender.clone(),
+            zone: self.zone.clone(),
             opened_at: None,
         }
     }
 
     /// The call the Request-URI of `req` states, `None` where an authenticated peer
-    /// states it: the consumer attributes the transaction once it judged that word.
+    /// or one of a trust zone states it: the consumer attributes the transaction once it
+    /// judged that word.
     fn believed_call_ref(&self, req: &SipRequest) -> Option<String> {
-        self.sender.is_none().then(|| extract_ruri_call_ref(req)).flatten()
+        let is_unjudged = self.sender.is_none() && self.zone.is_none();
+        is_unjudged.then(|| extract_ruri_call_ref(req)).flatten()
     }
 
     /// Whether the transaction `req` names, or for a CANCEL that of the INVITE it
     /// names, is here, opened on `home` by another authenticated peer than `asker`'s.
     /// What names no peer, a datagram or a transaction rebuilt from a record, is
-    /// nobody's; the peers of two homes are not told apart.
+    /// nobody's; the peers of two homes are not told apart. Neither is a transaction of a
+    /// trust zone anybody's but that zone's, a sender of no known zone included.
     fn is_held_by_another_peer(
         &self,
         req: &SipRequest,
         asker: Option<&Back>,
         home: HomeId,
     ) -> bool {
-        let Some(asker) = asker.filter(|asker| asker.is_of_a_known_peer()) else { return false };
+        let asker = asker.filter(|asker| asker.is_of_a_known_peer());
+        if asker.is_none() && !self.is_reliable(home) {
+            return false;
+        }
+        let is_elsewhere = |txn: &Transaction| txn.zone.is_some() && txn.zone != self.zone;
+        let is_anothers = |txn: &Transaction| {
+            let both = txn.back.as_deref().zip(asker);
+            both.is_some_and(|(own, by)| own.is_of_a_known_peer() && !own.is_of_the_peer_of(by))
+        };
         let holds = |id: ServerTxnId<'_>| {
-            let holder = self.server_on(id, home).and_then(|txn| txn.back.as_deref());
-            holder.is_some_and(|own| own.is_of_a_known_peer() && !own.is_of_the_peer_of(asker))
+            let holder = self.server_on(id, home);
+            holder.is_some_and(|txn| is_anothers(txn) || is_elsewhere(txn))
         };
         let is_cancel = req.method() == Method::Cancel;
         let cancelled = ServerTxnId::cancelled_invite(req.top_via()).filter(|_| is_cancel);

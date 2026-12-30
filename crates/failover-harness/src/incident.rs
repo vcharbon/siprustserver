@@ -61,6 +61,20 @@ pub enum Incident {
     /// A [`PrimaryStopped`](Self::PrimaryStopped) with no window to wait for: it exits as
     /// soon as its backup holds its calls.
     PrimaryStoppedAtOnce,
+    /// Of two proxies that share their addresses, the one that holds the first is killed:
+    /// that address is led to the other.
+    ProxyKilled,
+    /// A [`ProxyKilled`](Self::ProxyKilled) whose machine vanishes: its links stay open and
+    /// acknowledge nothing.
+    ProxyVanished,
+    /// That proxy stops on purpose: its address leaves it, then it exits.
+    ProxyStopped,
+    /// That address is led to the other proxy, both alive: one that was lost is back and
+    /// takes its address again.
+    AddressMoved,
+    /// An [`AddressMoved`](Self::AddressMoved) whose peers open no other connection: nobody
+    /// at the new proxy tells that it holds the address.
+    AddressMovedUnnoticed,
 }
 
 impl Incident {
@@ -98,6 +112,11 @@ impl Incident {
             Incident::LinkReset => "link-reset",
             Incident::PrimaryStopped => "primary-stopped",
             Incident::PrimaryStoppedAtOnce => "primary-stopped-at-once",
+            Incident::ProxyKilled => "proxy-killed",
+            Incident::ProxyVanished => "proxy-vanished",
+            Incident::ProxyStopped => "proxy-stopped",
+            Incident::AddressMoved => "address-moved",
+            Incident::AddressMovedUnnoticed => "address-moved-unnoticed",
         }
     }
 
@@ -133,6 +152,18 @@ impl Incident {
     /// Whether the primary stops on purpose: a call its backup holds sees nothing of it (R5).
     pub fn is_planned(self) -> bool {
         matches!(self, Incident::PrimaryStopped | Incident::PrimaryStoppedAtOnce)
+    }
+
+    /// Whether the incident befalls one of two proxies, and no worker.
+    pub fn strikes_a_proxy(self) -> bool {
+        matches!(
+            self,
+            Incident::ProxyKilled
+                | Incident::ProxyVanished
+                | Incident::ProxyStopped
+                | Incident::AddressMoved
+                | Incident::AddressMovedUnnoticed
+        )
     }
 
     /// Whether the incident kills the primary and nobody is told.
@@ -173,6 +204,7 @@ impl Incident {
     pub fn loses_no_worker(self) -> bool {
         self.spares_the_call()
             || self.is_planned()
+            || self.strikes_a_proxy()
             || matches!(self, Incident::ProxiesDisagree | Incident::LinkReset)
     }
 

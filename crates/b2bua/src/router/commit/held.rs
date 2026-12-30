@@ -9,11 +9,13 @@ use call::Call;
 use sip_message::{Method, SipMessage, SipRequest};
 use sip_txn::{CancelledInvite, HomeId};
 
+use crate::router::sender::name_kept;
 use crate::router::RouterCtx;
 
 /// The CANCEL of the INVITE named by its Call-ID, From-tag and CSeq number,
 /// whose answers the layer holds on the home that INVITE's transaction lives
-/// on, the authenticated peer that cancelled it, if any, and whether that INVITE
+/// on, the authenticated peer that cancelled it, or its trust zone, if either is known,
+/// and whether that INVITE
 /// is a re-INVITE.
 pub struct HeldCancel {
     pub call_id: String,
@@ -79,8 +81,7 @@ fn held_ack_branch(trigger: &SipMessage) -> Option<String> {
 /// The CANCEL `trigger` reports: the layer holds the 200 to it and the 487
 /// to the INVITE until the turn's entry releases them.
 fn held_cancel_answers(trigger: &CallEvent) -> Option<HeldCancel> {
-    let CallEvent::Cancelled { call_id, from_tag, invite_cseq, in_dialog, home, peer, .. } =
-        trigger
+    let CallEvent::Cancelled { call_id, from_tag, invite_cseq, in_dialog, home, .. } = trigger
     else {
         return None;
     };
@@ -91,7 +92,7 @@ fn held_cancel_answers(trigger: &CallEvent) -> Option<HeldCancel> {
         cseq: (*invite_cseq)?,
         in_dialog: *in_dialog,
         home,
-        peer: peer.clone(),
+        peer: name_kept(trigger).cloned(),
     })
 }
 

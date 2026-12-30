@@ -28,12 +28,15 @@ pub struct OutsideHome {
     /// The host the Contact of a leg on it states, where it is not `address`'s: what the
     /// proxy advertises there.
     pub contact_host: Option<String>,
+    /// The realm of the outside addresses that are one door to a peer
+    /// ([`Home::realm`]). `None`: the address is alone.
+    pub realm: Option<String>,
 }
 
 impl OutsideHome {
     /// The home `name` of the legs the proxy holds at `address` over `transport`.
     pub fn new(name: &str, address: SocketAddr, transport: Transport) -> Self {
-        Self { name: name.to_string(), address, transport, contact_host: None }
+        Self { name: name.to_string(), address, transport, contact_host: None, realm: None }
     }
 
     /// The home on a worker at `own`, as its configuration states it.
@@ -56,6 +59,7 @@ impl OutsideHome {
             transport: self.transport,
             contact_host: Some(host),
             contact_port: Some(self.address.port()),
+            realm: self.realm.clone(),
         })
     }
 
@@ -136,9 +140,11 @@ pub(crate) async fn serve(
     clock: Clock,
 ) -> Result<(WorkerLinks, Vec<BoundHome>), String> {
     let own = homes_env::canonical(env.addresses.advertise);
+    let by_realm = env.outside_homes.iter().map(|home| (home.address, home.realm.as_deref()));
     let opts = WorkerLinksOpts {
         local: own,
         outsides: env.outside_homes.iter().map(OutsideHome::outside).collect(),
+        doors: sip_net::link::doors(by_realm),
         may_be_proxy: links.may_be_proxy.clone(),
         limits: links.limits,
         clock,

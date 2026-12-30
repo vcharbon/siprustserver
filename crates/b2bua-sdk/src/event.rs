@@ -19,7 +19,8 @@ pub enum CallEvent {
     /// byte for byte, what a trace records (ADR-0026); `home` the place among
     /// the node's homes of the one it arrived on, 0 the first (ADR-0079); `peer`
     /// the name of the authenticated peer that sent it, `None` where peers are
-    /// not authenticated; `wrote_from` where its sender wrote from, `src` but
+    /// not authenticated; `zone` the trust zone of its sender there, where the host tells
+    /// zones apart; `wrote_from` where its sender wrote from, `src` but
     /// where a front proxy hands over what it took for its peers; `caller` all that is known of that peer, stated on a
     /// request that may open a call alone.
     Sip {
@@ -28,6 +29,7 @@ pub enum CallEvent {
         datagram: Bytes,
         home: u8,
         peer: Option<Arc<str>>,
+        zone: Option<Arc<str>>,
         wrote_from: SocketAddr,
         caller: Option<Box<call::AuthenticatedPeer>>,
     },
@@ -67,6 +69,8 @@ pub enum CallEvent {
         /// The name of the authenticated peer that sent it, as
         /// [`CallEvent::Sip`] states it.
         peer: Option<Arc<str>>,
+        /// The trust zone it came from, as [`CallEvent::Sip`] states it.
+        zone: Option<Arc<str>>,
     },
     /// A client transaction (b-leg INVITE, BYE, …) timed out with no final.
     Timeout {
@@ -137,6 +141,7 @@ impl CallEvent {
             datagram,
             home,
             peer: None,
+            zone: None,
             wrote_from: src,
             caller: None,
         }

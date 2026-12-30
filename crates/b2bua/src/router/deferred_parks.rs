@@ -76,16 +76,16 @@ impl DeferredParks {
         self.calls.values().filter(|deferred| !deferred.arm_queued).map(|deferred| &deferred.call)
     }
 
-    /// Whether `req` copies the initial INVITE of a deferred call: its CSeq,
-    /// and its server transaction ([`names_caller_invite`]).
-    pub(super) fn copies(&self, req: &SipRequest) -> bool {
+    /// Whether `req` of the authenticated `peer`, if any, copies the initial INVITE of a deferred
+    /// call: its CSeq, and its server transaction ([`names_caller_invite`]).
+    pub(super) fn copies(&self, req: &SipRequest, peer: Option<&str>) -> bool {
         if self.calls.is_empty() {
             return false;
         }
         let call_id = req.call_id().as_str();
         let from_tag = req.from().tag().unwrap_or("");
         let lookup = IndexLookup::Invite { call_id, from_tag };
-        let Some(hit) = resolve_in(&self.index, (&lookup, None), &mut lookup.key_buffer(None))
+        let Some(hit) = resolve_in(&self.index, (&lookup, peer), &mut lookup.key_buffer(peer))
         else {
             return false;
         };

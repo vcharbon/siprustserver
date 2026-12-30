@@ -46,7 +46,7 @@ pub trait ByteStreams: Send + Sync {
 pub trait ByteListener: Send + Sync {
     /// The next connection and its two addresses: the local one is the one its peer
     /// reached, whatever is listened on.
-    async fn accept(&self) -> io::Result<(ByteStream, Ends)>;
+    async fn accept(&self) -> io::Result<(Box<dyn CountedStream>, Ends)>;
 
     /// The address listened on.
     fn local_addr(&self) -> SocketAddr;

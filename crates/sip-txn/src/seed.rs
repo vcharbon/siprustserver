@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 
 use sip_message::{SipHeader, SipRequest, SipResponse};
+use sip_net::stream::TrustZone;
 use sip_net::PeerAt;
 
 use crate::layer::via_marks::extract_via_custom_params;
@@ -21,6 +22,8 @@ pub struct HomedSeed {
     /// authenticated. On a home whose peers are, a transaction that names none is
     /// nobody's.
     pub peer: Option<PeerAt>,
+    /// The trust zone it is with, and no other, where the host tells zones apart.
+    pub zone: Option<TrustZone>,
     /// On a client INVITE that dialled its leg: the BYE its late 2xx may draw.
     pub bye: SeededBye,
 }
@@ -41,7 +44,7 @@ pub struct SeededBye {
 impl From<TxnSeed> for HomedSeed {
     /// On the first home, with no authenticated peer, its BYE stated nothing.
     fn from(txn: TxnSeed) -> Self {
-        Self { txn, home: HomeId::FIRST, peer: None, bye: SeededBye::default() }
+        Self { txn, home: HomeId::FIRST, peer: None, zone: None, bye: SeededBye::default() }
     }
 }
 
@@ -212,6 +215,16 @@ impl TxnSeed {
             Self::ServerAccepted { response, .. }
             | Self::ServerRejected { response, .. }
             | Self::ServerNonInviteAnswered { response, .. } => (Stated::Response(response), false),
+        }
+    }
+
+    /// The top-Via branch of the request a server transaction answers; `None` for a client
+    /// one.
+    pub fn server_branch(&self) -> Option<&str> {
+        match self.stated() {
+            (_, true) => None,
+            (Stated::Request(req), false) => req.top_via().branch(),
+            (Stated::Response(resp), false) => resp.top_via().branch(),
         }
     }
 

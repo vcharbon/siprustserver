@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
-use sip_net::stream::{PeerIdentity, PeerName};
+use sip_net::stream::{PeerIdentity, PeerName, TrustZone};
 use tokio::time::Instant;
 
 use crate::layer::HomeId;
@@ -47,6 +47,9 @@ pub enum TransactionEvent {
         /// The authenticated peer that sent it, or that sent the one handed back;
         /// `None` where peers are not authenticated.
         peer: Option<Arc<PeerIdentity>>,
+        /// The trust zone of its sender, where nobody authenticates peers and the host tells
+        /// zones apart.
+        zone: Option<TrustZone>,
         /// A request that opened a server transaction: its receipt, the
         /// instant its datagram arrived at the endpoint's reader, however long
         /// it then waited in the inbound queue and its event in this one. The
@@ -89,6 +92,8 @@ pub enum TransactionEvent {
         /// The authenticated peer that sent the CANCEL, the one its INVITE came
         /// from; `None` where peers are not authenticated.
         peer: Option<Arc<PeerIdentity>>,
+        /// Its trust zone, that of its INVITE, as [`Self::Message`] states it.
+        zone: Option<TrustZone>,
     },
     /// A client transaction's Timer B/F (or the configured out-of-dialog
     /// INVITE bound, default 158 s) fired with no final response — the
@@ -159,6 +164,9 @@ pub struct CallIdBudgetTrip {
     /// The authenticated peer it is muted with, and with no other; `None` where peers
     /// are not authenticated.
     pub peer: Option<PeerName>,
+    /// The trust zone whose requests, with their answers, spent it, if the host tells
+    /// zones apart.
+    pub zone: Option<TrustZone>,
     /// The home whose budget of the Call-ID tripped (ADR-0079): the Call-ID
     /// is muted there alone, its calls of another home untouched.
     pub home: HomeId,
@@ -181,12 +189,13 @@ pub struct SentFor {
 }
 
 impl TransactionEvent {
-    /// The response `resp` received from `src` on `home`, sent by `peer`, its
+    /// The response `resp` received from `src` on `home`, sent by `peer` or from `zone`, its
     /// datagram its own image; whether it matched a client transaction, and the call
     /// of the request it answers.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
-        ((src, home), peer): ((SocketAddr, HomeId), Option<Arc<PeerIdentity>>),
+        (src, home): (SocketAddr, HomeId),
+        (peer, zone): (Option<Arc<PeerIdentity>>, Option<TrustZone>),
         (matched_client_txn, sent_for): (bool, Option<SentFor>),
     ) -> Self {
         let datagram = resp.image().clone();
@@ -198,6 +207,7 @@ impl TransactionEvent {
             sent_for: sent_for.map(Box::new),
             datagram,
             peer,
+            zone,
             opened_at: None,
         }
     }

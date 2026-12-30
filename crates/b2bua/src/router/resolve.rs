@@ -304,12 +304,12 @@ pub(super) async fn replica_takeover(
     ctx: &RouterCtx,
     event: &CallEvent,
 ) -> Result<Option<IndexHit>, StoreError> {
-    let CallEvent::Sip { message, .. } = event else { return Ok(None) };
+    let CallEvent::Sip { message, peer, .. } = event else { return Ok(None) };
     let SipMessage::Request(req) = message.as_ref() else { return Ok(None) };
     if !names_a_dialog(req) {
         return Ok(None);
     }
-    ctx.state.resolve_from_replica_index(request_lookup(req)).await
+    ctx.state.resolve_from_replica_index(request_lookup(req), peer.as_deref()).await
 }
 
 /// Whether `req` names a dialog of a call: it carries a To-tag, or it is a
@@ -371,19 +371,20 @@ pub(super) async fn initial_invite_copy(
     let (true, Some(derived)) = (res.initial_invite, res.call_ref.as_deref()) else {
         return InitialInvite::Own;
     };
-    let CallEvent::Sip { message, .. } = event else { return InitialInvite::Own };
+    let CallEvent::Sip { message, peer, .. } = event else { return InitialInvite::Own };
     let SipMessage::Request(req) = message.as_ref() else { return InitialInvite::Own };
+    let peer = peer.as_deref();
     let cseq = req.cseq().seq();
     if !ctx.state.replicates() || ctx.unborn.holds(derived, cseq) {
         return InitialInvite::Own;
     }
-    if parks.is_some_and(|parks| parks.copies(req)) || copies_parked(ctx, derived, req) {
+    if parks.is_some_and(|parks| parks.copies(req, peer)) || copies_parked(ctx, derived, req) {
         return InitialInvite::Unrestored;
     }
     if ctx.state.contains(derived) {
         return InitialInvite::Own;
     }
-    if let Some((hit, unanswered)) = replicated_call_copied(ctx, req).await {
+    if let Some((hit, unanswered)) = replicated_call_copied(ctx, req, peer).await {
         ctx.state.note_takeover_resolved(&hit);
         return InitialInvite::CopyOf { hit, unanswered };
     }
@@ -393,21 +394,21 @@ pub(super) async fn initial_invite_copy(
     }
 }
 
-/// The replicated call `req` is a copy of the initial INVITE of: its
-/// incoming leg is `req`'s, its INVITE CSeq `req`'s, and `req`'s top-Via
-/// branch names its own server transaction; with whether that transaction is
-/// the caller's unanswered initial INVITE. An undecided call is no copy's: its
-/// decision may still be in flight at a live primary; the proxy's dead
-/// verdict, the departure or a reclaim takes it over and asks its decision
-/// again (ADR-0047 D4).
+/// The replicated call `req`, of the authenticated `peer` if any, is a copy of the initial INVITE
+/// of: its incoming leg is `req`'s, its INVITE CSeq `req`'s, and `req`'s top-Via branch names its
+/// own server transaction; with whether that transaction is the caller's unanswered initial INVITE.
+/// An undecided call is no copy's: its decision may still be in flight at a live primary; the
+/// proxy's dead verdict, the departure or a reclaim takes it over and asks its decision again
+/// (ADR-0047 D4).
 async fn replicated_call_copied(
     ctx: &RouterCtx,
     req: &sip_message::SipRequest,
+    peer: Option<&str>,
 ) -> Option<(IndexHit, bool)> {
     let call_id = req.call_id().as_str();
     let from_tag = req.from().tag().unwrap_or("");
     let lookup = IndexLookup::Invite { call_id, from_tag };
-    let hit = ctx.state.replica_index_hit(lookup).await.ok()??;
+    let hit = ctx.state.replica_index_hit(lookup, peer).await.ok()??;
     let (copy, _) = ctx.state.peek_replica(&hit.call_ref).await.ok()?;
     let call = copy.call;
     let branch = req.top_via().branch().unwrap_or_default();
@@ -423,15 +424,14 @@ fn stated_call_ref(req: &sip_message::SipRequest) -> Option<String> {
         .map(crate::stack_identity::decode_param)
 }
 
-/// Whether the router attributes the server transaction of `req` to the call
-/// it resolves `req` to: `req` states no `callRef` (an element rewrote its
-/// Request-URI, so the call is found by dialog identity), or an authenticated peer
-/// sent it, whose word on it is judged first (`is_of_a_peer`); and it opens a
-/// transaction the transaction layer attributes by the Request-URI when nobody is
-/// authenticated and it states one. An ACK opens none and a CANCEL's transaction is attributed to
-/// no call. An out-of-dialog INVITE's is not attributed here: one that opens
-/// a call is attributed to none, and one that copies a call's INVITE is
-/// relinquished or takes the attribution of the seed whose final it takes.
+/// Whether the router attributes the server transaction of `req` to the call it resolves `req` to:
+/// `req` states no `callRef` (an element rewrote its Request-URI, so the call is found by dialog
+/// identity), or an authenticated peer or one of a trust zone sent it, whose word on it is judged
+/// first (`is_of_a_peer`); and it opens a transaction the transaction layer attributes by the
+/// Request-URI when nobody is authenticated and it states one. An ACK opens none and a CANCEL's
+/// transaction is attributed to no call. An out-of-dialog INVITE's is not attributed here: one that
+/// opens a call is attributed to none, and one that copies a call's INVITE is relinquished or takes
+/// the attribution of the seed whose final it takes.
 pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest, is_of_a_peer: bool) -> bool {
     let method = req.method();
     let opens_call = method == Method::Invite && req.to().tag().is_none();

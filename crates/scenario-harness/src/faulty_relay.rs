@@ -144,6 +144,13 @@ impl UdpEndpoint for FaultyEndpoint {
     fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
         self.inner.install_unreached_tap(tap)
     }
+
+    fn install_peer_tap(&self, tap: sip_net::PeerTap) -> bool {
+        self.inner.install_peer_tap(tap)
+    }
+    fn close_connections(&self, which: sip_net::Closed) {
+        self.inner.close_connections(which)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
@@ -182,6 +189,9 @@ impl UdpEndpoint for FaultyEndpoint {
     }
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.inner.address_of(name)
+    }
+    fn is_open_to(&self, name: &sip_net::stream::PeerName, at: sip_net::types::OpenAt) -> bool {
+        self.inner.is_open_to(name, at)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

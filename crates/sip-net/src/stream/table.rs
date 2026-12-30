@@ -179,6 +179,12 @@ impl Table {
         held.by_id.get(&id).filter(|c| c.serves(None)).cloned()
     }
 
+    /// The address of a connection that is open, if any.
+    pub fn any_open(&self) -> Option<SocketAddr> {
+        let held = poison::table(&self.held);
+        held.by_id.values().find(|c| c.outbox.is_open()).map(|c| c.peer)
+    }
+
     pub fn remove(&self, connection: &Connection) {
         poison::table(&self.held).unlist(connection);
     }
@@ -190,14 +196,21 @@ impl Table {
         held.by_id.values().for_each(|c| c.outbox.finish());
     }
 
+    /// Give up each connection being opened.
+    pub fn cut_unopened(&self) {
+        poison::table(&self.held).by_id.values().for_each(|c| c.outbox.cut_unopened());
+    }
+
+    /// End each connection open now once it is drained; others open after.
+    pub fn finish_open(&self) {
+        let held = poison::table(&self.held);
+        held.by_id.values().filter(|c| c.outbox.is_open()).for_each(|c| c.outbox.finish());
+    }
+
     /// The messages that wait on every connection.
     pub fn unwritten(&self) -> usize {
         let held: Vec<_> = poison::table(&self.held).by_id.values().cloned().collect();
         held.iter().map(|connection| connection.outbox.unwritten()).sum()
-    }
-
-    pub fn is_released(&self) -> bool {
-        poison::table(&self.held).released
     }
 }
 

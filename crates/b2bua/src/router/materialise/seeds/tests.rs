@@ -123,6 +123,8 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         sdp_facts: Default::default(),
         home: None,
         peer: None,
+        zone: None,
+        came_elsewhere: Vec::new(),
     };
     let dialog_state = match state {
         LegState::Confirmed => DialogState::Confirmed,

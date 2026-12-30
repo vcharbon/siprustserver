@@ -203,7 +203,10 @@ impl Owner {
             destination: Some(dest),
             home,
         };
-        self.open_txn_with(head, |txn| txn.peer = hop.peer);
+        self.open_txn_with(head, |txn| {
+            txn.peer = hop.peer;
+            txn.zone = hop.zone;
+        });
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
         if txn_type == TxnKind::Invite {
@@ -555,13 +558,14 @@ impl Owner {
         matched_client_txn
     }
 
-    /// Whether `message` is a response that arrived on `home`, another home
+    /// Whether `message` is a response that arrived on `home`, a home of another realm
     /// than its client transaction's, counted when it is; asked only of a
     /// layer of several homes, so one of a single home looks nothing up. Such
     /// a response is dropped before it counts under its Call-ID: its request
     /// left from that transaction's home, the address its top Via names (RFC
     /// 3261 §18.1.1), so one arriving elsewhere does not match the sent-by it
-    /// would carry (§18.1.2). The front proxy's word that a request reached nobody
+    /// would carry (§18.1.2). One from a home of the same realm is taken: a front proxy
+    /// reached the peer on the connection it has there. The front proxy's word that a request reached nobody
     /// is taken on any home: the proxy asked may hold another address.
     pub(super) fn response_off_home(
         &self,
@@ -574,7 +578,7 @@ impl Owner {
             return false;
         }
         let branch = resp.top_via().branch().unwrap_or_default();
-        let off = self.clients.get(branch).is_some_and(|t| t.home != home);
+        let off = self.clients.get(branch).is_some_and(|t| !homes.are_of_one_realm(t.home, home));
         if off {
             self.metrics.responses_off_home.fetch_add(1, Relaxed);
         }

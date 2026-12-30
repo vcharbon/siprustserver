@@ -8,7 +8,7 @@ use b2bua::admission::Refusals;
 use b2bua::config::Home;
 use b2bua::message_limit::limited;
 use sip_message::{CustomParser, Transport};
-use sip_net::stream::Securing;
+use sip_net::stream::{Securing, TrustZoneOf};
 use sip_net::types::{BindUdpOpts, PreIngressHook};
 use sip_net::{BindStreamOpts, MessageLimit, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint};
 
@@ -21,6 +21,7 @@ pub struct Connections {
     securing: Vec<(String, Arc<dyn Securing>)>,
     traffic: Arc<Traffic>,
     limit: Option<Arc<dyn MessageLimit>>,
+    zone_of: Option<TrustZoneOf>,
     links: Option<Links>,
 }
 
@@ -43,6 +44,14 @@ impl Connections {
     /// is held to any but the bounds of its connections.
     pub fn limited_by(mut self, limit: Arc<dyn MessageLimit>) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// The peers of its homes over TCP told apart by the trust zone `zone_of` gives their
+    /// address: what one zone sends is of no call of another. Without it all are of one.
+    /// Behind front proxies that hold the connections, those tell the zones.
+    pub fn zoned_by(mut self, zone_of: TrustZoneOf) -> Self {
+        self.zone_of = Some(zone_of);
         self
     }
 
@@ -149,7 +158,13 @@ impl Connections {
             let securing_on = securing.as_ref().map(|_| threads::securing()).transpose()?;
             let opts =
                 BindStreamOpts::new(opts).with_limits(limits).counted_in(self.traffic.clone());
-            net.bind_stream(BindStreamOpts { securing, securing_on, ..opts }).await
+            net.bind_stream(BindStreamOpts {
+                securing,
+                zone_of: self.zone_of.clone(),
+                securing_on,
+                ..opts
+            })
+            .await
         };
         let endpoint: Arc<dyn UdpEndpoint> =
             bound.map_err(|e| crate::unbound_socket(addr, &e))?.into();

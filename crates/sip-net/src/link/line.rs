@@ -15,10 +15,10 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::limits::LinkLimits;
-use super::outbox::Outbox;
+use super::outbox::{About, Outbox};
 use super::told::Told;
 use crate::poison;
-use crate::stream::{ByteStream, CloseReason};
+use crate::stream::{is_silence, CloseReason, CountedStream};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 65_536;
@@ -34,7 +34,7 @@ pub(super) struct Line {
     pub far: SocketAddr,
     pub outbox: Outbox,
     /// Where an end that opens none takes the next connection of a line whose own broke.
-    next: Mutex<Option<oneshot::Sender<ByteStream>>>,
+    next: Mutex<Option<oneshot::Sender<Box<dyn CountedStream>>>>,
     /// Whether the far end was asked to send no more.
     asked: AtomicBool,
     /// Whether it then ended, all it sent being taken.
@@ -56,9 +56,7 @@ impl Ended {
     }
 
     fn by(error: &io::Error) -> Self {
-        use io::ErrorKind::{HostUnreachable, NetworkUnreachable, TimedOut};
-        let is_silent = matches!(error.kind(), TimedOut | HostUnreachable | NetworkUnreachable);
-        Self { reason: CloseReason::Broken, may_resume: !is_silent }
+        Self { reason: CloseReason::Broken, may_resume: !is_silence(error) }
     }
 }
 
@@ -77,7 +75,7 @@ impl Line {
     /// Asks the far end, by `message`, to send no more; once only.
     pub fn ask_for_no_more(&self, message: Bytes) {
         if !self.asked.swap(true, Relaxed) {
-            self.outbox.say(message);
+            self.outbox.say(About::Leaving, Box::new(|| Some(message)));
         }
     }
 
@@ -137,14 +135,14 @@ impl Line {
 
     /// The connection that takes the line over, handed by [`resume`](Self::resume) from
     /// here on.
-    pub fn next_connection(&self) -> oneshot::Receiver<ByteStream> {
+    pub fn next_connection(&self) -> oneshot::Receiver<Box<dyn CountedStream>> {
         let (hand, handed) = oneshot::channel();
         *poison::link(&self.next) = Some(hand);
         handed
     }
 
     /// Has the line go on over `stream`; gives it back where it waits for none.
-    pub fn resume(&self, stream: ByteStream) -> Result<(), ByteStream> {
+    pub fn resume(&self, stream: Box<dyn CountedStream>) -> Result<(), Box<dyn CountedStream>> {
         match poison::link(&self.next).take() {
             Some(hand) => hand.send(stream),
             None => Err(stream),

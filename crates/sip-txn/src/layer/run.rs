@@ -94,13 +94,16 @@ pub(super) async fn run(
             Work::Sweep => owner.sweep(),
             Work::Packet(mut p, home) => {
                 let place = std::mem::take(&mut p.queued);
-                let carried = OnStream { connection: p.connection, behind: p.behind, place };
+                let behind = std::time::Duration::from_millis(p.behind_ms.into());
+                let carried = OnStream { connection: p.connection, behind, place };
                 owner.on_stream = owner.is_reliable(home).then_some(carried);
                 owner.sender = p.peer.take();
+                owner.zone = p.zone.take();
                 owner.is_told_unreached = p.unreached;
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = None;
                 owner.sender = None;
+                owner.zone = None;
                 owner.is_told_unreached = false;
             }
         }

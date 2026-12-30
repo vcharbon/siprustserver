@@ -173,7 +173,7 @@ async fn a_peer_being_dialled_has_its_label_and_one_expected_nowhere_has_none() 
     let guarded = Guarded::new(&[(5, "trunk")], StreamLimits::default()).await;
     let _listening = guarded.net.streams().listen(at(5)).await.expect("listens");
     let send = |who: &str, to: SocketAddr| {
-        let to_peer = Recipient::Peer(PeerAt { name: name(who), last_at: None });
+        let to_peer = Recipient::Peer(PeerAt { name: name(who), last_at: None, or_on: Vec::new() });
         let listener = &guarded.listener;
         async move { listener.send_on(message(1).as_bytes(), to, &to_peer).await }
     };

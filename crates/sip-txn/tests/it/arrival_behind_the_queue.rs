@@ -48,7 +48,7 @@ async fn queued(request: &[u8], clock: Clock) -> Queued {
     elapse_ms(QUEUED).await;
     assert_eq!(endpoint.queue_depth(), 1, "the request waits in the queue");
     let config = TransactionConfig::new(Arc::new(IdGen::seeded(0xC0FFEE)));
-    let home = Home { endpoint, advertised: None, peers_over: None };
+    let home = Home { endpoint, advertised: None, peers_over: None, realm: None };
     let (txn, events) = TransactionLayer::spawn_on(home, Arc::new(CustomParser::new()), config);
     Queued { txn, events, peer, arrival, taken: Instant::now() }
 }

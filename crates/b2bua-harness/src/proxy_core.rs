@@ -23,9 +23,12 @@ use sip_clock::Clock;
 use sip_message::{CustomParser, SipParserLimits};
 use sip_net::UdpEndpoint;
 use sip_proxy::load_observer::{LoadObserverConfig, WorkerLoadObserver};
+use sip_proxy::parse_refusals::ParseRefusals;
+use sip_proxy::refusals::{Refusals, REFUSED_MEMO_MAX};
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerEntry, WorkerRegistry};
 use sip_proxy::security::hmac::{HmacKey, StaticHmacKeyProvider};
+use sip_proxy::security::own_final_tag::own_final_tagger;
 use sip_proxy::{
     IsLinked, LoadBalancerStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy,
 };
@@ -85,6 +88,8 @@ pub struct ExternalProxyFace {
     pub addr: SocketAddr,
     /// Where else peers reach this proxy, each address another core's.
     pub also_at: Vec<SocketAddr>,
+    /// The listeners there that hold connections.
+    pub beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
     /// What carries the calls of a worker to it, where that is not the socket all share.
     pub is_linked: Option<IsLinked>,
 }
@@ -113,6 +118,10 @@ pub fn spawn_proxy_reading(
     spawn_proxy_over(registry, (endpoint, addr), external, clock, id_seed, limits)
 }
 
+/// The key every proxy of a harness shares, as those of one deployment do: each knows the
+/// cookies, and the ACK of a refusal, of another.
+const COOKIE_KEY: [u8; 32] = [7; 32];
+
 /// [`spawn_proxy_reading`] over the workers of `registry`, which another core of the same
 /// proxy may route on too.
 pub fn spawn_proxy_over(
@@ -124,8 +133,9 @@ pub fn spawn_proxy_over(
     limits: SipParserLimits,
 ) -> ProxyCoreParts {
     let registry_dyn: Arc<dyn WorkerRegistry> = Arc::new(registry.clone());
-    let hmac =
-        Arc::new(StaticHmacKeyProvider::new(HmacKey::new("k1", vec![7u8; 32]), None).unwrap());
+    let hmac = Arc::new(
+        StaticHmacKeyProvider::new(HmacKey::new("k1", COOKIE_KEY.to_vec()), None).unwrap(),
+    );
     let observer = Arc::new(WorkerLoadObserver::new(LoadObserverConfig::default()));
     let mut strategy = LoadBalancerStrategy::new(
         registry_dyn.clone(),
@@ -142,17 +152,20 @@ pub fn spawn_proxy_over(
     let metrics = Arc::new(ProxyMetrics::new());
     let id_gen = Arc::new(IdGen::seeded(id_seed));
     let parser = CustomParser::ingress(limits);
+    let tagger = own_final_tagger(&COOKIE_KEY, &id_gen);
     let mut builder =
         ProxyCoreBuilder::new(ProxyAddr::from(addr), strategy, registry_dyn, id_gen, parser)
             .clock(clock)
-            .metrics(metrics.clone());
+            .metrics(metrics.clone())
+            .refusals(Arc::new(Refusals::keyed(tagger.clone(), REFUSED_MEMO_MAX)))
+            .parse_refusals(Arc::new(ParseRefusals::keyed(tagger)));
     if let Some(ext) = external {
         let face = sip_proxy::ExternalFaceParts {
             endpoint: ext.endpoint,
             advertised: ProxyAddr::from(ext.addr),
         };
         let also_at = ext.also_at.into_iter().map(ProxyAddr::from).collect();
-        builder = builder.external_face(face).also_at(also_at);
+        builder = builder.external_face(face).also_at(also_at).beside(ext.beside);
         if let Some(is_linked) = ext.is_linked {
             builder = builder.linked_by(is_linked);
         }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::{PeerAt, UdpEndpoint};
 use tokio::sync::{mpsc, oneshot};
 
@@ -86,7 +86,11 @@ impl TransactionLayer {
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
-        Self::spawn_on(Home { endpoint, advertised: None, peers_over: None }, parser, config)
+        Self::spawn_on(
+            Home { endpoint, advertised: None, peers_over: None, realm: None },
+            parser,
+            config,
+        )
     }
 
     /// [`spawn`](Self::spawn) over the one home `home`, advertised as
@@ -485,23 +489,23 @@ impl TransactionLayer {
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.reoffer_from(message, (src, HomeId::FIRST), None).await
+        self.reoffer_from(message, (src, HomeId::FIRST), (None, None)).await
     }
 
     /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
     /// the one the event that carried it named; refused with nothing taken
     /// when the layer does not serve `home`. `peer` is the authenticated peer that sent
-    /// it, and where from, as that event named it: with none, a transaction whose peer
-    /// is known does not take it.
+    /// it, and where from, and `zone` its trust zone, as that event named them: with none, a
+    /// transaction whose peer or zone is known does not take it.
     pub async fn reoffer_on(
         &self,
         message: SipMessage,
         src: SocketAddr,
         home: HomeId,
-        peer: Option<PeerAt>,
+        (peer, zone): (Option<PeerAt>, Option<TrustZone>),
     ) -> Result<Reoffer, HomeSendError> {
         self.serving(home)?;
-        Ok(self.reoffer_from(message, (src, home), peer).await?)
+        Ok(self.reoffer_from(message, (src, home), (peer, zone)).await?)
     }
 
     /// The reoffer's roundtrip, `message` boxed before the future is built.
@@ -509,10 +513,10 @@ impl TransactionLayer {
         &self,
         message: SipMessage,
         (src, home): (SocketAddr, HomeId),
-        peer: Option<PeerAt>,
+        whose: (Option<PeerAt>, Option<TrustZone>),
     ) -> impl Future<Output = Result<Reoffer, TransactionLayerClosed>> + '_ {
         let message = Box::new(message);
-        self.roundtrip(move |reply| Command::Reoffer { message, src, home, peer, reply })
+        self.roundtrip(move |reply| Command::Reoffer { message, src, home, whose, reply })
     }
 
     /// Release every client transaction of `call_ref`, Accepted ones included:
@@ -717,7 +721,8 @@ impl TransactionLayer {
     }
 
     /// [`release_cancel`](Self::release_cancel) of the INVITE of `home` that `peer`
-    /// cancelled, as its `Cancelled` event names both; refused with nothing
+    /// cancelled, an authenticated one or else its trust zone, as its `Cancelled` event
+    /// names both; refused with nothing
     /// released when the layer does not serve `home`.
     pub async fn release_cancel_from(
         &self,

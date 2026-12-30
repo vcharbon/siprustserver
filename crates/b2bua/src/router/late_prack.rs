@@ -6,7 +6,7 @@
 //!
 //! A released call leaves here the `RAck` tokens a PRACK draws 200 for
 //! ([`call::helpers::answerable_shown`]), keyed by the shown dialog's
-//! `Call-ID`, this stack's tag in it and the authenticated peer it is with, for
+//! `Call-ID`, this stack's tag in it and the authenticated peer or trust zone it is with, for
 //! 64·T1 — the §3 bound past which no UAS waits for a PRACK. The first PRACK
 //! naming one takes it, as it takes it off the unacknowledged list in-call: that PRACK's copies (its server
 //! transaction, RFC 3261 §17.2.3) draw the same 200 until the window ends, and

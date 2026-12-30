@@ -102,7 +102,7 @@ pub use invite_exchange::{
     EarlierAck, InviteExchange, ReAckedCopy, Unacked2xx, EARLIER_ACKS_PER_CALL,
     EARLIER_ACKS_PER_DIALOG,
 };
-pub use leg::{Leg, LegKind, LegPeer, RemoteInfo, Ring};
+pub use leg::{CameElsewhere, Leg, LegKind, LegPeer, RemoteInfo, Ring, CAME_ELSEWHERE};
 pub use leg_space::LegSpace;
 pub use leg_state::{ByeDisposition, LegDisposition, LegState};
 pub use limiter::{

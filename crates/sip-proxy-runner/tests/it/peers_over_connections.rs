@@ -24,7 +24,7 @@ use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use sip_net::{
     BindStreamOpts, BindUdpOpts, RealSignalingNetwork, SignalingNetwork, Traffic, UdpEndpoint,
 };
-use sip_proxy::ProxyAddr;
+use sip_proxy::{Closing, ProxyAddr};
 use sip_proxy_runner::config::ProxyConfig;
 use sip_proxy_runner::outside::{Links, OutsideFace, OutsideFaces};
 use sip_tls::{Authority, Destination, NamedPeers, OwnCertificate, PeerEntry, Tls, TlsSettings};
@@ -38,6 +38,8 @@ const PROXY_NAME: &str = "sip1.example";
 const TRUNK: &str = "trunk.example";
 const INSIDE: &str = "127.0.0.60";
 const SOON: Duration = Duration::from_secs(8);
+/// How far apart the instants of the proxy's drain are.
+const BRIEFLY: Duration = Duration::from_millis(100);
 const SDP: &str =
     "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
@@ -143,7 +145,8 @@ impl Places {
             .with(OutsideFace::over_tcp(self.over_tcp))
             .with(secured)
             .counted_in(Arc::new(Traffic::of_at_most(4)))
-            .limited_by(limit);
+            .limited_by(limit)
+            .closed_by(Closing { routes_gone_after: BRIEFLY, before_exit: BRIEFLY });
         tokio::spawn(sip_proxy_runner::serve::run(self.config(), faces))
     }
 
@@ -153,6 +156,7 @@ impl Places {
             "PROXY_METRICS" => Some(self.proxy_probes.to_string()),
             "PROXY_DEBUG" => Some("127.0.0.1:0".to_string()),
             "PROXY_WORKERS" => Some(format!("w0@{}", self.worker)),
+            "PROXY_DRAIN_GRACE_MS" => Some((BRIEFLY * 3).as_millis().to_string()),
             "PROXY_HMAC_KEY" => Some("0123456789abcdef0123456789abcdef".to_string()),
             _ => None,
         };
@@ -362,9 +366,29 @@ async fn serves(places: &Places) {
     }
 }
 
+/// The process told to stop, `proxy` closes twice what a peer that says nothing opens at
+/// `outside`, and exits.
+async fn stops(proxy: JoinHandle<Result<i32, String>>, outside: SocketAddr) {
+    let mut silent = TcpStream::connect(outside).await.expect("accepted");
+    let own = std::process::id().to_string();
+    let told = std::process::Command::new("kill").args(["-TERM", &own]).status();
+    assert!(told.expect("runs").success());
+    for _ in 0..2 {
+        let ended = timeout(SOON, silent.read(&mut [0; 16])).await.expect("closed");
+        assert!(matches!(ended, Ok(0)), "in order: {ended:?}");
+        assert!(!proxy.is_finished());
+        if let Ok(again) = TcpStream::connect(outside).await {
+            silent = again;
+        }
+    }
+    let exited = timeout(SOON, proxy).await.expect("exits").expect("no panic");
+    assert_eq!(exited, Ok(0));
+}
+
 /// With no worker each call is refused, not left unanswered. The worker started, calls over
 /// TCP and TLS go through, each peer reading the proxy's outside address alone. The proxy
-/// started again serves the call that was up.
+/// started again serves the call that was up. Told to stop, it closes the connection of a peer
+/// that says nothing, and the next one, before it exits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_proxy_and_its_worker_serve_peers_over_connections() {
     let carriers = TestAuthority::new("carriers");
@@ -418,6 +442,12 @@ async fn a_proxy_and_its_worker_serve_peers_over_connections() {
     }
     tells(places.worker_probes, "sip_net_link_open 1").await;
     tells(places.worker_probes, "sip_net_link_turned_away_total 0").await;
+    let held = format!(
+        "sip_net_link_holder{{outside=\"tls/{}\",proxy=\"{}\"}} 1",
+        places.over_tls,
+        places.proxy.ip()
+    );
+    tells(places.worker_probes, &held).await;
     let mut stranger = TcpStream::connect(places.worker).await.expect("accepted");
     let ended = timeout(SOON, stranger.read(&mut [0; 16])).await.expect("closed");
     assert!(!matches!(ended, Ok(1..)), "a stranger is told nothing: {ended:?}");
@@ -425,10 +455,11 @@ async fn a_proxy_and_its_worker_serve_peers_over_connections() {
 
     proxy.abort();
     tells(places.worker_probes, "sip_net_link_open 0").await;
-    let _proxy = places.proxy(own.clone(), limit);
+    let proxy = places.proxy(own.clone(), limit);
     serves(&places).await;
     tells(places.worker_probes, "sip_net_link_opened_total 2").await;
     trunk.hangs_up(&callee, &by_trunk).await;
+    stops(proxy, places.over_tcp).await;
     let on = own.1.lock().expect("notes").clone();
     assert_eq!(on, ["securing"; 2], "a flood of handshakes takes no time of a call");
 }

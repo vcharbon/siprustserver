@@ -11,6 +11,7 @@ use super::dials::DialLimits;
 use super::door::DoorLimits;
 use super::rate::Rate;
 use super::secure::Securing;
+use super::zone::TrustZoneOf;
 use crate::traffic::Traffic;
 use crate::types::BindUdpOpts;
 
@@ -62,6 +63,9 @@ pub struct StreamLimits {
     /// The longest time such a connection, or one dialled to nobody authenticated,
     /// carries nothing either way.
     pub idle_within: Duration,
+    /// The longest wait before a connection kept open that nobody answered is tried again:
+    /// a machine led its address late has the connection by then.
+    pub redialled_within: Duration,
     /// How many connections peers may open.
     pub door: DoorLimits,
     /// How many this side may.
@@ -85,6 +89,7 @@ impl StreamLimits {
         max_securing_dialled: 256,
         first_message_within: Duration::from_secs(32),
         idle_within: Duration::from_secs(600),
+        redialled_within: Duration::from_secs(5),
         door: DoorLimits::DEFAULT,
         dials: DialLimits::DEFAULT,
     };
@@ -119,6 +124,7 @@ impl StreamLimits {
             ("secured_within", self.secured_within),
             ("first_message_within", self.first_message_within),
             ("idle_within", self.idle_within),
+            ("redialled_within", self.redialled_within),
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
@@ -168,6 +174,10 @@ pub struct BindStreamOpts {
     pub limits: StreamLimits,
     /// How its connections are secured; `None` serves plain TCP.
     pub securing: Option<Arc<dyn Securing>>,
+    /// Which addresses the host trusts alike, asked of each connection, whichever side
+    /// opened it. Read where connections are plain: elsewhere a peer proves who it is.
+    /// `None` tells none apart.
+    pub zone_of: Option<TrustZoneOf>,
     /// The runtime connections are secured on, with its timers on, so that a
     /// flood of them leaves the listener's own its time. `None`: the listener's.
     pub securing_on: Option<Handle>,
@@ -182,6 +192,7 @@ impl BindStreamOpts {
             bind,
             limits: StreamLimits::default(),
             securing: None,
+            zone_of: None,
             securing_on: None,
             traffic: Arc::default(),
         }
@@ -190,6 +201,12 @@ impl BindStreamOpts {
     /// Every connection secured by `securing`.
     pub fn secured_by(mut self, securing: Arc<dyn Securing>) -> Self {
         self.securing = Some(securing);
+        self
+    }
+
+    /// Its plain connections told apart by the zones `zone_of` gives.
+    pub fn zoned_by(mut self, zone_of: TrustZoneOf) -> Self {
+        self.zone_of = Some(zone_of);
         self
     }
 

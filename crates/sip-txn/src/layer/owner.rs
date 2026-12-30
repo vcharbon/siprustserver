@@ -14,7 +14,7 @@ use call::TxnKind;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
-use sip_net::stream::PeerIdentity;
+use sip_net::stream::{PeerIdentity, TrustZone};
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
 
@@ -79,6 +79,9 @@ pub(super) struct Owner {
     /// The authenticated peer that sent the message of this turn; `None` where
     /// peers are not authenticated, and out of such a turn.
     pub(super) sender: Option<Arc<PeerIdentity>>,
+    /// The trust zone that message came from, where nobody authenticates its sender and
+    /// the host tells zones apart; `None` for a front proxy's own word.
+    pub(super) zone: Option<TrustZone>,
     /// The front proxy says in what this turn reads that a request of this node reached
     /// nobody.
     pub(super) is_told_unreached: bool,
@@ -228,6 +231,7 @@ impl Owner {
             reliable,
             on_stream: None,
             sender: None,
+            zone: None,
             is_told_unreached: false,
             event_ages,
             keepalive_tx,
@@ -306,7 +310,7 @@ impl Owner {
         let id = txn.id.clone();
         let now = tokio::time::Instant::now();
         let budgets = self.budgets.of(txn.home);
-        let under = counted_as(&txn.call_id, txn.with_peer());
+        let under = counted_as(&txn.call_id, txn.counted_with());
         budgets.opened(&under, txn.call_ref.as_deref(), txn.caller_tag(), now);
         // A re-insert of the same identity (a client send reusing a live
         // branch) must not double-count: drop the displaced txn's contribution
@@ -319,7 +323,7 @@ impl Owner {
             // A request matching a server transaction is absorbed by it, and a
             // seed skips an occupied identity: only a client is displaced.
             debug_assert!(old.role() == TxnRole::Client, "a server transaction was displaced");
-            self.budgets.of(old.home).closed(&counted_as(&old.call_id, old.with_peer()));
+            self.budgets.of(old.home).closed(&counted_as(&old.call_id, old.counted_with()));
             // The displaced txn's queue entries are keyed by the SAME identity
             // the replacement now owns; left in the wheel they would fire
             // against the new txn (spurious retransmit/timeout/cleanup) and their
@@ -425,7 +429,7 @@ impl Owner {
                 if trace == Trace::Records {
                     self.retire_copies(&mut t);
                 }
-                self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.with_peer()));
+                self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.counted_with()));
                 if t.role() == TxnRole::Server && t.kind == TxnKind::Invite {
                     if let Some(tag) = t.bound_to_tag() {
                         self.keep_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
