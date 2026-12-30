@@ -2,7 +2,7 @@
 //! told to have reached.
 
 use sip_net::stream::{StreamEndpoint, TcpStreams};
-use sip_net::PeerAt;
+use sip_net::{Closed, OpenAt, PeerAt};
 
 use super::*;
 
@@ -17,7 +17,7 @@ async fn a_message_for_a_peer_goes_to_the_box_it_was_last_heard_from() {
     elapse(50).await;
     let heard_at = |last: u8| {
         let last_at = Some(at(last));
-        Recipient::Peer(PeerAt { name: name("alice"), last_at })
+        Recipient::Peer(PeerAt { name: name("alice"), last_at, or_on: Vec::new() })
     };
     let send = |n: usize, whom: Recipient, to: u8| {
         let (listener, text) = (&guarded.listener, message(n));
@@ -49,8 +49,48 @@ async fn two_boxes_at_one_address_are_told_apart_by_where_each_was_heard() {
         elapse(50).await;
     }
     for port in [40_001, 40_002] {
-        let whom = Recipient::Peer(PeerAt { name: name("alice"), last_at: Some(near(port)) });
+        let whom = Recipient::Peer(PeerAt {
+            name: name("alice"),
+            last_at: Some(near(port)),
+            or_on: Vec::new(),
+        });
         assert_eq!(guarded.listener.reached_on(&whom, near(5_061)), near(port));
+    }
+}
+
+/// Whether a box is connected here is told by its name with its address, its IP address, its
+/// connection or none; a connection that ends is none, though a request of its peer comes
+/// on it still.
+#[tokio::test(start_paused = true)]
+async fn a_box_is_open_here_by_the_connection_it_has() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let mut first = guarded.peer(7, "alice\n").await;
+    let _second = guarded.peer(8, "alice\n").await;
+    elapse(50).await;
+    let is_open = |who: &str, at: OpenAt| guarded.listener.is_open_to(&name(who), at);
+    let other_port = SocketAddr::new(at(7).ip(), 40_001);
+    for (at, expected) in [
+        (OpenAt::Exactly(at(7)), true),
+        (OpenAt::Exactly(at(8)), true),
+        (OpenAt::Exactly(other_port), false),
+        (OpenAt::From(at(7).ip()), true),
+        (OpenAt::From(at(77).ip()), false),
+        (OpenAt::Anywhere, true),
+    ] {
+        assert_eq!(is_open("alice", at), expected, "{at:?}");
+        assert!(!is_open("bob", at), "{at:?}");
+    }
+
+    first.write_all(message(1).as_bytes()).await.expect("writes");
+    let on = guarded.received().await.connection.expect("a connection");
+    assert!(is_open("alice", OpenAt::On(on)));
+    assert!(!is_open("bob", OpenAt::On(on)), "it is not bob's");
+    first.write_all(message(2).as_bytes()).await.expect("writes");
+    guarded.listener.close_connections(Closed::OpenNow);
+    let crossed = guarded.received().await;
+    assert_eq!((crossed.raw.as_ref(), crossed.connection), (message(2).as_bytes(), Some(on)));
+    for at in [OpenAt::On(on), OpenAt::Exactly(at(7)), OpenAt::Anywhere] {
+        assert!(!is_open("alice", at), "{at:?}");
     }
 }
 

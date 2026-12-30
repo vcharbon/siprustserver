@@ -38,12 +38,11 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{PeerLink, Readiness, ReplicationSupervisor};
 use layer_harness::EventSequencer;
 use sip_clock::Clock;
-use sip_net::link::ProxyLinks;
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerHealth, WorkerRegistry};
 use topology::SimulatedMembership;
 
-use crate::proxy_reads::{ProxyReads, WatchedProxies, WorkerAddrs};
+use crate::proxy_reads::{HasLink, ProxyReads, WatchedProxies, WorkerAddrs};
 use crate::rfc_acceptance::OwnerFacts;
 
 /// What one observer holds true about one subject. The variants are the four
@@ -238,7 +237,7 @@ impl ViewLedger {
         &self,
         lanes: impl IntoIterator<Item = String>,
         registry: SimulatedWorkerRegistry,
-        links: Option<ProxyLinks>,
+        links: Option<HasLink>,
     ) {
         self.proxies.lock().unwrap().watch(lanes, registry, links);
         self.read_proxies();

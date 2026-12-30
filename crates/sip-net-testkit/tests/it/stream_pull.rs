@@ -186,13 +186,13 @@ async fn a_message_tells_how_long_its_connection_has_been_behind() {
         let message = pulled.listener.recv().await.expect("a message");
         let entered_behind = taken as usize >= LIMITS.max_queued;
         let behind = if entered_behind { 10 * MS * taken } else { Duration::ZERO };
-        assert_eq!(message.behind, behind, "message {taken}");
+        assert_eq!(Duration::from_millis(message.behind_ms.into()), behind, "message {taken}");
         advance_settled(10 * MS).await;
     }
     assert_eq!(pulled.listener.queue_wait(), Duration::ZERO);
     send(&mut peer, &["later"]).await;
     let caught_up = pulled.listener.recv().await.expect("a message");
-    assert_eq!(caught_up.behind, Duration::ZERO);
+    assert_eq!(caught_up.behind_ms, 0);
 }
 
 /// A message keeps its place while its taker holds it, and a copy of it does not.

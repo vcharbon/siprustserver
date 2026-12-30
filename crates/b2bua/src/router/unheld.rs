@@ -80,7 +80,7 @@ pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) -> boo
 /// what the response names is no IP address. `None` where that leads nowhere.
 fn hop_of(stated: &(String, u16), peer: Option<&PeerAt>) -> Option<NextHop> {
     let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer?.last_at)?;
-    Some(NextHop { address, peer: peer.cloned() })
+    Some(NextHop { address, peer: peer.cloned(), zone: None })
 }
 
 /// Send what `event` is owed when it is a final to an INVITE that matched
@@ -116,7 +116,11 @@ mod tests {
         let elsewhere = ("192.0.2.8".to_string(), 5061);
         let named = ("callee.example.com".to_string(), 5061);
         let toward = |stated, named: Option<&str>| {
-            let peer = |name| PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(src) };
+            let peer = |name| PeerAt {
+                name: PeerName::new(name).unwrap(),
+                last_at: Some(src),
+                or_on: Vec::new(),
+            };
             let peer = named.map(peer);
             hop_of(stated, peer.as_ref())
                 .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))

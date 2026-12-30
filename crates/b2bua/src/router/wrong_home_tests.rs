@@ -29,6 +29,7 @@ fn config() -> B2buaConfig {
         port: 5060,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
@@ -144,6 +145,11 @@ fn a_call_id_held_on_both_homes_is_either_homes() {
     assert!(holds_on_home(&config, &call, "alice-1555", SOUTH));
 }
 
+/// The authenticated peer `name`, or nobody known.
+fn of(name: Option<&str>) -> Sender<'_> {
+    Sender::of(name, None)
+}
+
 /// The call of [`call`], the caller's leg with `box7` and the dialled one with
 /// `box8`.
 fn call_of_peers() -> Call {
@@ -158,19 +164,83 @@ fn call_of_peers() -> Call {
 fn a_message_of_a_known_peer_is_of_the_leg_it_has_on_that_home() {
     let (config, mut call) = (config(), call_of_peers());
     let strays = |call: &Call, id: &str, marked: Option<&str>, whence: Whence<'_>| {
-        is_of_another_peer(&config, call, id, marked, whence)
+        is_of_another_peer(&config, call, id, (Wrote::Request, marked), whence)
     };
     for marked in [None, Some("a")] {
-        assert!(!strays(&call, "alice-1555", marked, (NORTH, Some("box7"))));
-        assert!(strays(&call, "alice-1555", marked, (SOUTH, Some("box7"))));
-        assert!(strays(&call, "alice-1555", marked, (NORTH, Some("box8"))));
-        assert!(strays(&call, "alice-1555", marked, (NORTH, None)));
+        assert!(!strays(&call, "alice-1555", marked, (NORTH, of(Some("box7")))));
+        assert!(strays(&call, "alice-1555", marked, (SOUTH, of(Some("box7")))));
+        assert!(strays(&call, "alice-1555", marked, (NORTH, of(Some("box8")))));
+        assert!(strays(&call, "alice-1555", marked, (NORTH, of(None))));
     }
-    assert!(strays(&call, "alice-1555", Some("b-1"), (NORTH, Some("box7"))));
+    assert!(strays(&call, "alice-1555", Some("b-1"), (NORTH, of(Some("box7")))));
     call.a_leg.peer = None;
-    assert!(strays(&call, "alice-1555", None, (NORTH, Some("box7"))), "nobody's");
-    assert!(!strays(&call, "alice-1555", None, (NORTH, None)));
+    assert!(strays(&call, "alice-1555", None, (NORTH, of(Some("box7")))), "nobody's");
+    assert!(!strays(&call, "alice-1555", None, (NORTH, of(None))));
     call.b_legs[0].peer = None;
-    assert!(!strays(&call, "alice-1555", None, (SOUTH, None)), "homes alone are judged");
-    assert!(strays(&call, "alice-1555", None, (NORTH, Some("box7"))), "nobody's");
+    assert!(!strays(&call, "alice-1555", None, (SOUTH, of(None))), "homes alone are judged");
+    assert!(strays(&call, "alice-1555", None, (NORTH, of(Some("box7")))), "nobody's");
+}
+
+/// Homes of one realm are one home to the peer of a leg, whose messages come on either; to
+/// another peer, and on a home of another realm or of none, the leg is out of reach.
+#[test]
+fn a_leg_lives_on_every_home_of_its_realm_with_its_own_peer_alone() {
+    let (mut config, mut call) = (config(), call());
+    let named = |home: &Home, name: &str, realm: Option<&str>| Home {
+        name: name.into(),
+        realm: realm.map(str::to_string),
+        ..home.clone()
+    };
+    let south = config.homes[1].clone();
+    config.homes[1] = named(&south, "south", Some("outside"));
+    config.homes.push(named(&south, "beside", Some("outside")));
+    config.homes.push(named(&south, "elsewhere", Some("other")));
+    config.homes.push(named(&south, "alone", None));
+    call.b_legs[0].peer = Some(Box::new(call::LegPeer::named("carrier")));
+    for (home, whose, expected) in [
+        (SOUTH, "carrier", None),
+        (2, "carrier", None),
+        (2, "another", Some(Stray::OfAnotherPeer)),
+        (3, "carrier", Some(Stray::OffHome)),
+        (4, "carrier", Some(Stray::OffHome)),
+        (NORTH, "carrier", Some(Stray::OffHome)),
+    ] {
+        let found = stray(
+            &config,
+            &call,
+            "1-alice-1555",
+            (Wrote::Request, Some("b-1")),
+            (home, Sender::Peer(whose)),
+        );
+        assert_eq!(found, expected, "from {whose} on home {home}");
+        assert_eq!(holds_on_home(&config, &call, "1-alice-1555", home), home == 1 || home == 2);
+    }
+}
+
+/// Where nobody is authenticated a zone stands for a peer; a dialled leg nothing of whose
+/// callee came is with no zone, and may take an answer of any.
+#[test]
+fn a_message_of_another_zone_is_of_no_leg_with_its_own() {
+    let (config, mut call) = (config(), call());
+    let judged = |call: &Call, id: &str, wrote: Wrote, whence: Whence<'_>| {
+        is_of_another_peer(&config, call, id, (wrote, None), whence)
+    };
+    let strays = |call: &Call, id: &str, whence: Whence<'_>| {
+        let [asks, answers] =
+            [Wrote::Request, Wrote::Answer].map(|wrote| judged(call, id, wrote, whence));
+        assert_eq!(asks, answers, "{id} {whence:?}");
+        asks
+    };
+    assert!(!strays(&call, "alice-1555", (NORTH, Sender::Unknown)), "no zone is told");
+    call.a_leg.zone = Some("core".into());
+    assert!(!strays(&call, "alice-1555", (NORTH, Sender::In("core"))));
+    assert!(strays(&call, "alice-1555", (NORTH, Sender::In("edge"))));
+    assert!(strays(&call, "alice-1555", (NORTH, Sender::Peer("core"))), "a name is no zone");
+    assert!(strays(&call, "alice-1555", (NORTH, Sender::Unknown)));
+    assert!(strays(&call, "alice-1555", (SOUTH, Sender::In("core"))));
+    let edge = (SOUTH, Sender::In("edge"));
+    assert!(judged(&call, "1-alice-1555", Wrote::Request, edge), "not heard yet");
+    assert!(!judged(&call, "1-alice-1555", Wrote::Answer, edge), "a transaction tells");
+    call.b_legs[0].zone = Some("core".into());
+    assert!(strays(&call, "1-alice-1555", (SOUTH, Sender::In("edge"))));
 }

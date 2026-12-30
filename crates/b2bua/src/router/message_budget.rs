@@ -7,6 +7,7 @@
 use sip_net::stream::PeerName;
 use sip_txn::CallIdBudgetTrip;
 
+use super::sender::Sender;
 use super::RouterCtx;
 
 /// End every resident call holding the Call-ID `trip` muted: the incoming leg
@@ -18,7 +19,7 @@ pub(super) fn end_calls_holding(ctx: &RouterCtx, trip: &CallIdBudgetTrip) {
     let under = (trip.call_id.as_str(), trip.peer.as_ref().map(PeerName::as_str));
     let calls = ctx.state.calls_holding(under, &trip.caller_tags, &trip.call_refs);
     let calls: Vec<String> =
-        calls.into_iter().filter(|call_ref| held_on_trip_home(ctx, call_ref, trip)).collect();
+        calls.into_iter().filter(|call_ref| is_of_the_spender(ctx, call_ref, trip)).collect();
     tracing::warn!(
         node = observe::node(),
         call_id = %trip.call_id,
@@ -30,6 +31,17 @@ pub(super) fn end_calls_holding(ctx: &RouterCtx, trip: &CallIdBudgetTrip) {
         ctx.metrics.record_message_budget_trip();
         ctx.reaper.on_message_budget(&call_ref);
     }
+}
+
+/// Whether the call `call_ref` holds the Call-ID `trip` muted with who spent its budget:
+/// on the home it tripped on, and with its trust zone where the trip names one.
+fn is_of_the_spender(ctx: &RouterCtx, call_ref: &str, trip: &CallIdBudgetTrip) -> bool {
+    let is_in_zone = trip.zone.as_ref().is_none_or(|zone| {
+        let call = ctx.state.resident(call_ref);
+        let sender = Sender::In(zone.as_str());
+        call.is_some_and(|call| super::wrong_home::holds_with(&call, &trip.call_id, sender))
+    });
+    is_in_zone && held_on_trip_home(ctx, call_ref, trip)
 }
 
 /// Whether the call `call_ref` holds the Call-ID `trip` muted on the home it

@@ -102,8 +102,9 @@ enum Vantage {
     EitherEnd,
     /// Once, at the taker where its lane is in the view and at the emitter
     /// otherwise: an omission the taker is OWED, whose lane is where the missing
-    /// message had to arrive.
-    TakerElseEmitter,
+    /// message had to arrive. Not reported where the row's [`Explained`], if it has one,
+    /// excuses it.
+    TakerElseEmitter(Option<Explained>),
 }
 
 /// The lanes a rule leaves unjudged.
@@ -193,7 +194,11 @@ impl Live {
     }
 
     const fn taker_else_emitter(id: RuleId, detail: Detail) -> Live {
-        Live::at(Vantage::TakerElseEmitter, id, detail)
+        Live::at(Vantage::TakerElseEmitter(None), id, detail)
+    }
+
+    const fn taker_else_emitter_unless(id: RuleId, explained: Explained, detail: Detail) -> Live {
+        Live::at(Vantage::TakerElseEmitter(Some(explained)), id, detail)
     }
 
     const fn at(vantage: Vantage, id: RuleId, detail: Detail) -> Live {

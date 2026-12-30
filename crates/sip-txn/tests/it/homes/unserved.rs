@@ -29,7 +29,7 @@ async fn a_send_on_a_home_the_layer_does_not_serve_is_refused_and_opens_nothing(
     let raw = node.txn.send_raw_on(call.1, b"\r\n\r\n".to_vec(), addr(PEER), UNSERVED).await;
     assert_eq!(raw.err(), refused, "a raw send is refused");
     let invite = sip_message::SipMessage::Request(node_request("INVITE", call));
-    let reoffered = node.txn.reoffer_on(invite, addr(PEER), UNSERVED, None).await;
+    let reoffered = node.txn.reoffer_on(invite, addr(PEER), UNSERVED, (None, None)).await;
     assert_eq!(reoffered.err(), refused, "a re-offer is refused");
     let end = sip_txn::CancelledInvite::End;
     let released = node.txn.release_cancel_from(call.1, "peer", 1, end, UNSERVED, None).await;

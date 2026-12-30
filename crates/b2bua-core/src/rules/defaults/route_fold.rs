@@ -56,7 +56,7 @@ pub struct RouteFold {
     pub features: Option<call::features::FeatureActivations>,
     pub service_ext: call::ExtMap,
     /// `Some` (possibly empty) = the route owns the call's registry; the
-    /// emitter (`callouts::route_result_payload`) always writes the list.
+    /// emitter (`decision::route_payload::route_result_payload`) always writes the list.
     /// `None` = the value does not read as a list of events, a malformed fold
     /// that leaves the registry untouched rather than clearing it.
     pub subscriptions: Option<Vec<call::ReleaseEventKind>>,
@@ -76,19 +76,16 @@ pub fn stated_home(payload: &serde_json::Value) -> StatedHome<'_> {
     StatedHome { name: text("home"), transport: text("transport"), peer: text("peer") }
 }
 
-/// Parse a route-shaped payload. `None` only when the mandatory
-/// `destination.host` is missing (a malformed fold).
+/// Parse a route-shaped payload. `None` for a malformed fold, which
+/// `decision::route_payload` never emits: no `destination.host`, or a
+/// `destination.port` stated that is no port, so a reroute never dials 5060 on
+/// a host the decision did not name. An absent port is RFC 3261 §19.1.2's 5060.
 pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
     let host = payload
         .get("destination")
         .and_then(|d| d.get("host"))
         .and_then(|v| v.as_str())?
         .to_string();
-    // Absent ⇒ RFC 3261 §19.1.2's 5060; stated-but-no-port ⇒ no fold, so the
-    // reroute never dials 5060 on a host the decision did not name. The
-    // payload is this stack's own round-trip of a typed `Option<u16>`
-    // (`callouts::route_payload`), so the refusal is unreachable by
-    // construction — it is the reader's contract, not a live branch.
     let port =
         crate::decision::read_stated_port(payload.get("destination").and_then(|d| d.get("port")))?;
     let features: Option<call::features::FeatureActivations> =

@@ -120,6 +120,34 @@ async fn two_callers_under_one_identity_are_in_two_calls() {
     s.finish().await;
 }
 
+/// A zone tells no identity apart: whoever of another calls under the Call-ID and tag of
+/// her call, be it a copy of her INVITE, is refused, and her call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_caller_of_another_zone_under_her_identity_is_refused() {
+    let mut s = Scene::told(Told::ByZone, "shared-identity-zones").await;
+    s.mallory_breaks(&["cseq-in-dialog-order"]);
+    let why = "one of its calls copies hers, branch and all, and is refused under it";
+    s.h.waive(WaiverScope::rule("single-final-per-server-txn", why).on_party("b2bua"));
+    s.alice.send(invite("up", SOMEONE, "1")).await;
+    let mut ringing = s.bob.receive("INVITE").await;
+    ringing.respond(180, "Ringing").await;
+    s.alice.answered(180, "INVITE").await;
+    for branch in ["1", "m1"] {
+        s.mallory.send(invite("up", SOMEONE, branch)).await;
+        let to = header(&s.mallory.answered(500, "INVITE").await, "To");
+        s.mallory.send(Sent { method: "ACK", to: &to, ..invite("up", SOMEONE, branch) }).await;
+    }
+    assert_eq!(s.alice.heard().await, Vec::<String>::new());
+    assert!(s.bob.take_queued().await.is_none(), "nobody else rings him");
+    ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let (target, to) = target_and_to(&s.alice.answered(200, "INVITE").await);
+    let hers = Names { target, to };
+    s.alice.send(hers.sent("ACK", 1, "2")).await;
+    s.bob.receive("ACK").await;
+    s.hangs_up(&hers).await;
+    s.finish().await;
+}
+
 /// A caller tries again under its Call-ID and tag (RFC 3261 §8.1.3.5) while another
 /// peer is in a call under them: its call is placed.
 #[tokio::test(start_paused = true)]
@@ -151,13 +179,19 @@ async fn a_retry_is_placed_whoever_took_its_identity_meanwhile() {
 /// under the marks of a call it is no party to, is muted alone: the call goes on.
 #[tokio::test(start_paused = true)]
 async fn a_budget_another_peer_spends_ends_nothing_of_the_call_it_marks() {
+    for told in EITHER_WAY {
+        a_budget_another_spends_ends_nothing(told).await;
+    }
+}
+
+async fn a_budget_another_spends_ends_nothing(told: Told) {
     let rules = ["no-to-tag-on-initial-request", "mid-dialog-tags", "cseq-in-dialog-order"];
     for (name, call) in [("own", "mallorys-own"), ("the-victims", "up")] {
         let decision = ScriptedDecisionEngine::builder()
             .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
         let tune = |config: &mut B2buaConfig| config.max_messages_per_call_id = 60;
         let name = format!("shared-identity-budget-{name}");
-        let mut s = Scene::with(&name, decision.build(), tune).await;
+        let mut s = Scene::told_with(told, &name, decision.build(), tune).await;
         let why = "it writes in a dialog that is none of its own";
         for rule in rules {
             s.h.waive(WaiverScope::rule(rule, why).on_party("mallory").conditional());
@@ -217,10 +251,16 @@ async fn a_known_caller_that_cancels_is_answered_at_once() {
 /// it end.
 #[tokio::test(start_paused = true)]
 async fn the_budget_a_known_caller_spends_ends_its_own_call() {
+    for told in EITHER_WAY {
+        the_budget_a_caller_spends_ends_its_own_call(told).await;
+    }
+}
+
+async fn the_budget_a_caller_spends_ends_its_own_call(told: Told) {
     let decision = ScriptedDecisionEngine::builder()
         .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
     let tune = |config: &mut B2buaConfig| config.max_messages_per_call_id = 60;
-    let mut s = Scene::with("shared-identity-own-budget", decision.build(), tune).await;
+    let mut s = Scene::told_with(told, "shared-identity-own-budget", decision.build(), tune).await;
     let broken = [
         ("mid-dialog-tags", "alice"),
         ("no-to-tag-on-initial-request", "alice"),

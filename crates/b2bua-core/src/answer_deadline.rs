@@ -65,7 +65,7 @@ pub const CONSULT_CHANGE: &str = "consult_change";
 pub const NO_ANSWER: &str = "no_answer";
 
 /// The topic of an adaptation HTTP request's result.
-const SERVICE_HTTP_RESULT: &str = "service-http-result";
+pub(crate) const SERVICE_HTTP_RESULT: &str = "service-http-result";
 
 /// The topic of a release event's consult fold.
 const RELEASE_TOPIC: &str = "call-release-result";

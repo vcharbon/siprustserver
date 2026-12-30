@@ -1,9 +1,11 @@
 //! What a home whose messages come on connections changes for a transaction
 //! (RFC 3261 §17, §18.2.2): no message is sent twice hop by hop (Timers A, E
 //! and G), and an answer goes on the connection its request came in on, never on
-//! another found by an address, which may be another peer's by then. Every hold keeps its length, Timers D, I and J included:
-//! each also keeps a second final off the wire and an ACK its consumer has yet
-//! to release.
+//! another found by an address, which may be another peer's by then. Every hold
+//! keeps its length, Timers D, I, J and K included: D, I and J each also keep a
+//! second final off the wire and an ACK its consumer has yet to release, and K
+//! absorbs the second final of a request that the node taking its call over sent
+//! again.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,11 +15,12 @@ use sip_message::received::{
     observed_source, reopened_destination, stamp_received, stamped_destination, Received,
 };
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::types::{Recipient, SendErrorKind};
 use sip_net::{PeerAt, SendError, UdpEndpoint};
 use sip_retransmit::{Ladder, Schedule};
 
+use super::call_id_budget::Whom;
 use super::home::{HomeId, Homes, Served};
 use super::key::ServerTxnId;
 use super::next_hop::NextHop;
@@ -93,6 +96,8 @@ pub(super) enum Toward {
     Answer {
         address: SocketAddr,
         back: Option<Arc<Back>>,
+        /// The trust zone its request came from, if the host tells zones apart.
+        zone: Option<TrustZone>,
     },
 }
 
@@ -111,7 +116,7 @@ impl From<NextHop> for Toward {
 impl Toward {
     /// The answer to a request of which nothing is held but its `address`.
     pub(super) fn answer(address: SocketAddr) -> Self {
-        Self::Answer { address, back: None }
+        Self::Answer { address, back: None, zone: None }
     }
 
     pub(super) fn address(&self) -> SocketAddr {
@@ -127,6 +132,15 @@ impl Toward {
             Self::Request(hop) => hop.peer.as_ref().map(|peer| &peer.name),
             Self::Answer { back, .. } => back.as_ref()?.peer(),
         }
+    }
+
+    /// Whom its Call-ID is counted with.
+    pub(super) fn whom(&self) -> Whom<'_> {
+        let zone = match self {
+            Self::Request(_) => None,
+            Self::Answer { zone, .. } => zone.as_ref(),
+        };
+        Whom::of(self.peer(), zone)
     }
 
     pub(super) fn back(&self) -> Option<Arc<Back>> {
@@ -181,16 +195,17 @@ impl Owner {
             let peer = self.sender.as_ref().map(|sender| sender.name.clone());
             Arc::new(Back { to: Recipient::Connection(connection), listening, peer })
         });
-        Toward::Answer { address, back }
+        Toward::Answer { address, back, zone: self.zone.clone() }
     }
 
     /// [`back_to_sender`](Self::back_to_sender) for `req`, which its consumer may
     /// have handed back: then on the connection its transaction was opened on.
     pub(super) fn answered_at(&self, req: &SipRequest, src: SocketAddr, home: HomeId) -> Toward {
         match self.back_to_sender(req.top_via(), src, home) {
-            Toward::Answer { address, back: None } => {
+            Toward::Answer { address, back: None, zone } => {
                 let held = ServerTxnId::of_request(req).and_then(|id| self.server_on(id, home));
-                Toward::Answer { address, back: held.and_then(|txn| txn.back.clone()) }
+                let zone = zone.or_else(|| held?.zone.clone());
+                Toward::Answer { address, back: held.and_then(|txn| txn.back.clone()), zone }
             }
             back => back,
         }
@@ -239,7 +254,7 @@ impl Owner {
                 let message = "no transaction says which peer the answer is for".to_string();
                 Err(SendError { message, kind: SendErrorKind::NotConnected })
             }
-            Toward::Answer { address, back: None } => {
+            Toward::Answer { address, back: None, .. } => {
                 let answer = self.answer_of(buf);
                 let listening = answer.and_then(|a| reopened_destination(a.top_via()));
                 endpoint.send_to(buf, listening.unwrap_or(*address)).await

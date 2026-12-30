@@ -195,7 +195,8 @@ impl Guarded {
         let listener = net.bind_stream(opts).await.expect("binds");
         let unreached = Arc::new(Mutex::new(Vec::new()));
         let told = unreached.clone();
-        listener.install_unreached_tap(Arc::new(move |_, to| told.lock().unwrap().push(to)));
+        listener
+            .install_unreached_tap(Arc::new(move |unsent| told.lock().unwrap().push(unsent.to)));
         Self { net, listener, dismissed, unreached, traffic }
     }
 

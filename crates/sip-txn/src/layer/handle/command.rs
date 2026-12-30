@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_net::stream::TrustZone;
 use sip_net::PeerAt;
 use tokio::sync::oneshot;
 
@@ -70,7 +71,7 @@ pub(in crate::layer) enum Command {
         message: Box<SipMessage>,
         src: SocketAddr,
         home: HomeId,
-        peer: Option<PeerAt>,
+        whose: (Option<PeerAt>, Option<TrustZone>),
         reply: oneshot::Sender<Reoffer>,
     },
     /// Take back a 2xx this layer handed up, its call released since. The reply
@@ -135,7 +136,8 @@ pub(in crate::layer) enum Command {
     /// would strand the ACK relay. A txn that lives on past its obligation (an
     /// INVITE server txn whose ACK it saw, in Confirmed for Timer I or
     /// Accepted for Timer L; an INVITE client txn Accepted for Timer M once
-    /// its 2xx is handed up) is no longer counted.
+    /// its 2xx is handed up; a non-INVITE client txn Completed for Timer K once
+    /// its final is) is no longer counted.
     ActiveTxnCount {
         call_ref: String,
         call_ids: Vec<String>,

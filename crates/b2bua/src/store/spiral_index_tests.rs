@@ -154,7 +154,7 @@ async fn every_hit_names_the_side_that_owns_the_identity() {
     ] {
         assert_eq!(s.resolve_from_sip_key_sync(lookup), expected, "{lookup:?}");
         assert_eq!(
-            backup.resolve_from_replica_index(lookup).await.unwrap(),
+            backup.resolve_from_replica_index(lookup, None).await.unwrap(),
             expected,
             "{lookup:?}"
         );
@@ -253,8 +253,9 @@ async fn the_replicated_index_answers_every_lookup_like_the_live_one() {
     for last in [1, 2] {
         let (s, repl, one, two) = backup_with_replicas(last).await;
         let s = &s;
-        let at =
-            |l| async move { s.resolve_from_replica_index(l).await.map(|h| h.map(|h| h.call_ref)) };
+        let at = |l| async move {
+            s.resolve_from_replica_index(l, None).await.map(|h| h.map(|h| h.call_ref))
+        };
         assert_eq!(at(cancel(X, F1)).await.unwrap(), Some(two.call_ref.clone()), "{last} last");
         assert_eq!(at(peer(X, F1)).await.unwrap(), Some(two.call_ref.clone()), "{last} last");
         assert_eq!(at(peer(X, T2)).await.unwrap(), Some(one.call_ref.clone()), "{last} last");
@@ -265,12 +266,35 @@ async fn the_replicated_index_answers_every_lookup_like_the_live_one() {
 
         let (s, repl, one, two) = backup_with_replicas(last).await;
         let s = &s;
-        let at =
-            |l| async move { s.resolve_from_replica_index(l).await.map(|h| h.map(|h| h.call_ref)) };
+        let at = |l| async move {
+            s.resolve_from_replica_index(l, None).await.map(|h| h.map(|h| h.call_ref))
+        };
         delete_replica(&repl, &two).await;
         assert_eq!(at(peer(X, T2)).await.unwrap(), Some(one.call_ref.clone()));
         assert_eq!(at(peer(X, F1)).await.unwrap(), None, "call 2 gone: never call 1's");
         assert_eq!(at(cancel(X, F1)).await.unwrap(), None, "call 2 gone: never call 1's");
+    }
+}
+
+/// Two peers each hold a call under one identity: the replicated index gives each its own,
+/// and whoever names no peer neither.
+#[tokio::test]
+async fn the_replicated_index_tells_two_authenticated_peers_apart() {
+    let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
+    let s = CallState::new("w1", B2buaMetrics::new()).with_replication(repl.clone());
+    for (name, call_ref) in [("box10", "w0|ten"), ("box20", "w0|twenty")] {
+        let mut call = call_2();
+        call.call_ref = call_ref.to_string();
+        call.a_leg.peer = Some(Box::new(call::LegPeer::named(name)));
+        put_replica(&repl, &call).await;
+    }
+    for lookup in [cancel(X, F1), peer(X, F1), IndexLookup::Invite { call_id: X, from_tag: F1 }] {
+        for (name, expected) in
+            [(Some("box10"), Some("w0|ten")), (Some("box20"), Some("w0|twenty")), (None, None)]
+        {
+            let hit = s.resolve_from_replica_index(lookup, name).await.unwrap();
+            assert_eq!(hit.map(|hit| hit.call_ref).as_deref(), expected, "{lookup:?}, {name:?}");
+        }
     }
 }
 

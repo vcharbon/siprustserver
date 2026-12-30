@@ -1,7 +1,8 @@
 //! A failover consult's reject is held to the initial consult's guard: a code
 //! that is no non-2xx final (RFC 3261 §21.3–§21.6) rejects nothing, and the
 //! caller is answered the plain server error instead. A refused reject or
-//! redirect keeps the decision's headers on that 500.
+//! redirect keeps the decision's headers on that 500. A decided reject states a
+//! capability advertisement as the initial consult's does.
 
 use std::sync::Arc;
 
@@ -27,6 +28,17 @@ fn plan(on_exhausted: serde_json::Value) -> String {
 
 /// The final alice gets once bob refuses the call `plan` routes to him.
 async fn refused_final(name: &str, plan: &str, status: u16) -> sip_message::SipResponse {
+    final_after_refusal(name, plan, status, "INVITE, ACK, CANCEL, BYE").await
+}
+
+/// The final alice gets once bob, stating `allow`, refuses the call `plan`
+/// routes to him.
+async fn final_after_refusal(
+    name: &str,
+    plan: &str,
+    status: u16,
+    allow: &str,
+) -> sip_message::SipResponse {
     let s = B2buaScene::with_b2bua(name, |_bob_port| {
         B2buaSut::builder(Arc::new(ScriptedDecisionEngine::numbering_plan()))
     })
@@ -39,7 +51,7 @@ async fn refused_final(name: &str, plan: &str, status: u16) -> sip_message::SipR
         .through(s.b2bua.addr)
         .send()
         .await;
-    s.bob.receive("INVITE").await.respond(486, "Busy Here").await;
+    s.bob.receive("INVITE").await.respond(486, "Busy Here").with_header("Allow", allow).await;
     s.bob.receive("ACK").await;
     let resp = call.expect(status).await;
     let _report = s.finish().await;
@@ -87,4 +99,19 @@ async fn a_refused_failover_decision_keeps_its_headers_on_the_plain_server_error
         assert!(lines("X-Every").is_empty(), "{name}: the route's set ended");
         assert!(lines("X-Final").is_empty(), "{name}: the route's finals set ended");
     }
+}
+
+/// An advertisement a failover reject adds (RFC 3261 §20.1, §20.5) is written on
+/// its final where the refusal the final restates carries none, and yields to
+/// the line the refusal carries.
+#[tokio::test(start_paused = true)]
+async fn a_failover_rejects_added_advertisement_rides_a_final_that_carries_none() {
+    let reject = serde_json::json!({"action": "reject", "code": 486,
+        "update_headers": {"Allow": {"add": ["INVITE"]}, "Accept": {"add": ["text/plain"]}}});
+    let resp =
+        final_after_refusal("failover-reject-advertises", &plan(reject), 486, "INVITE, BYE").await;
+    let lines =
+        |n: &str| -> Vec<String> { resp.raw(HeaderName::from(n)).map(str::to_string).collect() };
+    assert_eq!(lines("Allow"), ["INVITE, BYE"], "the refusal's own line stands");
+    assert_eq!(lines("Accept"), ["text/plain"], "the reject's add is written");
 }

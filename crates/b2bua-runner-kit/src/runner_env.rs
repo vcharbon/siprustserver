@@ -238,8 +238,8 @@ pub struct RunnerEnv {
     /// stated; the grammar and the boot checks are in `caps_env`.
     pub caps: b2bua::config::CallCaps,
     /// How long one turn of the transaction owner or router may run before
-    /// the loop reads stalled; the grammar, its default and the boot check
-    /// against the call-control timeout in `liveness_env`.
+    /// the loop reads stalled; the grammar, its default and the boot check in
+    /// `liveness_env`.
     pub loop_stall: Duration,
     /// How long one such turn may run before the worker exits non-zero; the
     /// grammar, its default and the boot check in `liveness_env`.
@@ -397,10 +397,8 @@ impl RunnerEnv {
             "B2BUA_CALL_CONTROL_TIMEOUT_MS",
             &B2buaConfig::DEFAULT_CALL_CONTROL_TIMEOUT_MS.to_string(),
         )?;
-        let call_control = B2buaConfig::call_control_timeout_of(call_control_timeout_ms);
         let or = |key: &str, default: &str| lookup(key).unwrap_or_else(|| default.to_string());
-        let loop_stall =
-            liveness_env::loop_stall_from_lookup(lookup, call_control).map_err(invalid)?;
+        let loop_stall = liveness_env::loop_stall_from_lookup(lookup).map_err(invalid)?;
         let addresses = addresses_from_lookup(lookup)?;
         Ok(Self {
             listen: or("B2BUA_LISTEN", "0.0.0.0:5060"),

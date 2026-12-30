@@ -2,7 +2,11 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <!-- Acknowledges with a 100, rings and never answers; answers the CANCEL 200 and the INVITE 487. -->
 <scenario name="peer-ring-no-answer">
-  <recv request="INVITE" crlf="true"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
+    </action>
+  </recv>
   <send>
     <![CDATA[
       SIP/2.0 100 Trying
@@ -56,5 +60,21 @@
       Content-Length: 0
     ]]>
   </send>
-  <recv request="ACK" crlf="true"/>
+  <recv request="ACK" crlf="true" next="done"/>
+  <!-- Absorbs a copy of the caller's INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
+  <label id="_unexp.main"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="copy_via"/>
+      <strcmp variable="copy_via" variable2="inv_via" check_it="true"/>
+    </action>
+  </recv>
+  <nop>
+    <action>
+      <jump variable="_unexp.retaddr"/>
+      <pauserestore variable="_unexp.pausedaddr"/>
+      <assign assign_to="_unexp.retaddr" value="0"/>
+    </action>
+  </nop>
+  <label id="done"/>
 </scenario>

@@ -53,8 +53,9 @@ pub(super) async fn take(
     primary: &str,
     received: Instant,
 ) {
-    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
+    let peer = peer.as_deref();
     if super::discharged::refuses(ctx, req) {
         super::discharged::refuse(ctx, req, (*src, *home)).await;
         return;
@@ -63,7 +64,7 @@ pub(super) async fn take(
     if owner == Owner::Held {
         return;
     }
-    if owner != Owner::Here || !reads_gone(ctx, primary) || holds_record_of(ctx, req).await {
+    if owner != Owner::Here || !reads_gone(ctx, primary) || holds_record_of(ctx, req, peer).await {
         drop_copy(ctx, event).await;
         return;
     }
@@ -101,13 +102,13 @@ fn take_again_at(ctx: &Arc<RouterCtx>, event: &CallEvent, received: Instant, at:
 }
 
 /// Whether this node holds a record of the call `req`'s Call-ID, From-tag
-/// and CSeq opened, or cannot tell for a store fault. A record of another
+/// and CSeq opened with `peer`, or cannot tell for a store fault. A record of another
 /// CSeq on the identity is another call's.
-async fn holds_record_of(ctx: &RouterCtx, req: &SipRequest) -> bool {
+async fn holds_record_of(ctx: &RouterCtx, req: &SipRequest, peer: Option<&str>) -> bool {
     let call_id = req.call_id().as_str();
     let from_tag = req.from().tag().unwrap_or("");
     let lookup = IndexLookup::Invite { call_id, from_tag };
-    let hit = match ctx.state.replica_index_hit(lookup).await {
+    let hit = match ctx.state.replica_index_hit(lookup, peer).await {
         Ok(Some(hit)) => hit,
         Ok(None) => return false,
         Err(_) => return true,

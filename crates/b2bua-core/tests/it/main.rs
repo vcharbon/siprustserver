@@ -12,6 +12,7 @@ mod evidence_rules;
 mod evidence_triggers;
 mod fork_straggler_rules;
 mod homes;
+mod http_answers;
 mod lifecycle_transition_trace;
 mod media_leg_advertisement;
 mod rewrite_past_the_head;

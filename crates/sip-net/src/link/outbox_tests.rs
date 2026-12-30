@@ -65,6 +65,29 @@ async fn a_new_connection_is_written_what_the_last_one_may_have_lost_first_and_o
 }
 
 #[tokio::test]
+async fn the_last_word_about_each_thing_is_written_first_and_kept_for_nobody() {
+    let at = |last| Outside {
+        transport: sip_message::Transport::Tcp,
+        address: SocketAddr::from(([198, 51, 100, last], 5060)),
+    };
+    let outbox = Outbox::new(8);
+    outbox.push(given("message")).expect("has room");
+    let word = |text: &'static str| -> Word {
+        Box::new(move || Some(Bytes::from_static(text.as_bytes())))
+    };
+    outbox.say(About::Holding(at(1)), word("one, stale"));
+    outbox.say(About::Holding(at(2)), word("two"));
+    outbox.say(About::Holding(at(1)), word("one"));
+    outbox.say(About::Leaving, Box::new(|| None));
+    for written in ["two", "one", "message"] {
+        let turn = outbox.next().await.expect("something waits");
+        assert_eq!(turn.bytes(), written.as_bytes());
+        outbox.written(&turn);
+    }
+    assert_eq!(left(&outbox), [given("message")]);
+}
+
+#[tokio::test]
 async fn only_what_is_not_written_takes_up_the_room() {
     let outbox = Outbox::new(8);
     outbox.push(given("first")).expect("has room");

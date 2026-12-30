@@ -120,8 +120,8 @@ async fn a_message_to_a_server_that_refuses_this_sides_certificate_is_told_unrea
     let (tls, here) = &pair.here;
     let told = Arc::new(Mutex::new(Vec::new()));
     let tap = told.clone();
-    pair.there.install_unreached_tap(Arc::new(move |message, to| {
-        tap.lock().unwrap().push((message, to));
+    pair.there.install_unreached_tap(Arc::new(move |unsent| {
+        tap.lock().unwrap().push((unsent.message, unsent.to));
     }));
     pair.there.send_to(&message(0), at(1)).await.expect("sends");
     received(&**here).await;

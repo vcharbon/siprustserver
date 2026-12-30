@@ -51,6 +51,8 @@ pub struct Dialog {
     /// re-consumes an op the live dialog already did (ADR-0024 §6, the
     /// documented clone hazard).
     cseq_dev: Option<SharedCseqDev>,
+    /// Where its messages go in place of its next hop; boxed, an actor holding many dialogs.
+    way: Option<Box<SocketAddr>>,
 }
 
 /// A CSeq deviation whose step counter is shared across a dialog's scope-refresh
@@ -81,7 +83,13 @@ impl Drop for Dialog {
 
 impl Dialog {
     pub(super) fn new(agent: Agent, fallback_addr: SocketAddr, dialog: StackDialog) -> Self {
-        Dialog { agent, fallback_addr, dialog, cseq_dev: None }
+        Dialog { agent, fallback_addr, dialog, cseq_dev: None, way: None }
+    }
+
+    /// Every later request of this dialog goes to `address`, its Route as it was: this side's
+    /// policy (RFC 3261 §8.1.2), its next hop being one of several addresses of the peer.
+    pub fn goes_by(&mut self, address: SocketAddr) {
+        self.way = Some(Box::new(address));
     }
 
     /// Declare a CSeq relative-pattern deviation for this dialog's outbound in-dialog requests
@@ -233,7 +241,9 @@ impl Dialog {
         // The CSeq deviation counter is a shared handle (cheap Arc clone), so the
         // request builder borrows only the dialog state — no field-borrow clash.
         let dev = self.cseq_dev.clone();
-        InDialogRequest::new(agent, &mut self.dialog, fallback, method).with_cseq_dev(dev)
+        let way = self.way.as_deref().copied();
+        InDialogRequest { way, ..InDialogRequest::new(agent, &mut self.dialog, fallback, method) }
+            .with_cseq_dev(dev)
     }
 
     /// Emit an in-dialog request from a captured [`MessageTemplate`] on this
@@ -365,6 +375,8 @@ pub struct InDialogRequest<'a> {
     /// The hop count this request states; `None` states the RFC 3261 §8.1.1.6
     /// default. A test drives it to reach a receiver's §16.6 hop gate.
     max_forwards: Option<u32>,
+    /// See [`Dialog::goes_by`].
+    way: Option<SocketAddr>,
 }
 
 impl<'a> InDialogRequest<'a> {
@@ -390,6 +402,7 @@ impl<'a> InDialogRequest<'a> {
             fork_cseq: None,
             cseq_dev: None,
             max_forwards: None,
+            way: None,
         }
     }
 
@@ -519,7 +532,7 @@ impl<'a> InDialogRequest<'a> {
              not {:?}",
             self.method,
         );
-        let wire_dst = next_hop(self.dialog, self.fallback);
+        let wire_dst = self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback));
         let agent = self.agent.clone();
         let (_txn, request) = unwrap_step(self.try_send_inner().await);
         ClientReinvite { agent, wire_dst, original_invite: request }
@@ -584,7 +597,7 @@ impl<'a> InDialogRequest<'a> {
         if !forked {
             self.dialog.local_cseq = res.dialog.local_cseq;
         }
-        let dst = next_hop(self.dialog, self.fallback);
+        let dst = self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback));
         // Send a WIRE copy carrying the captured compact names (Via/From/…);
         // the canonical `request` is retained/returned as the message the
         // §17.1.1.3 ACK is built from.

@@ -8,7 +8,7 @@ use crate::common;
 use call::TxnKind;
 use common::*;
 use sip_message::{SipMessage, SipRequest};
-use sip_txn::timers::{TIMER_B, TIMER_D, TIMER_M};
+use sip_txn::timers::{TIMER_B, TIMER_D, TIMER_K, TIMER_M};
 use sip_txn::TransactionEvent;
 
 /// The ACKs among `msgs`, in wire order.
@@ -158,7 +158,8 @@ async fn t7_an_orphaned_invite_acks_its_2xx_and_is_purged_at_timer_m() {
     let again = acks(stack.drain_peer());
     assert_eq!(again.len(), 1, "the repeat is re-ACKed");
     assert_eq!(again[0].top_via().branch().unwrap(), ack_branch, "the same ACK, re-passed");
-    assert_eq!(stack.txn.metrics().orphaned_transactions(), 1);
+    elapse_ms(TIMER_K).await;
+    assert_eq!(stack.txn.metrics().orphaned_transactions(), 1, "the BYE's left at Timer K");
 
     elapse_ms(TIMER_M + 100).await;
     assert_eq!(stack.txn.metrics().orphaned_transactions(), 0, "purged at Timer M");

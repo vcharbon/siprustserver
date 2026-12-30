@@ -58,12 +58,6 @@ impl HarnessHandle {
         res
     }
 
-    /// The network every bind of the run is made on.
-    pub(super) fn network(&self) -> std::sync::Arc<dyn sip_net::SignalingNetwork> {
-        let h = self.inner.lock().unwrap();
-        h.as_ref().expect("harness taken (already finished?)").signalling()
-    }
-
     /// `endpoint`, a SUT's not bound here, recorded on the lane `addr#label`.
     pub(super) fn adopt_sut(
         &self,

@@ -50,11 +50,13 @@ impl Relayed {
 /// Empty for a timer or a failure: those state a release of OURS, and nothing
 /// is put in the peer's mouth. A minted request of another method than the
 /// peer's (a CANCEL for an early BYE, §9.1, or a BYE for a CANCEL) relays
-/// nothing of it but `Reason`, every line as it came. A `Timestamp` the peer
-/// stated is restated with this turn's clock (RFC 3261 §20.38). A BYE minted
-/// from the peer's BYE carries its body verbatim with every header describing it
-/// (§20.11); any other minted request carries no body, so the source's body
-/// metadata is withheld. `situation` names the minted request for the relay policy.
+/// nothing of it but `Reason`, every line as it came. An advertisement header
+/// RFC 3261 §20 Tables 2 and 3 mark not applicable to the method stays behind
+/// ([`generators::admitted_on`]). A `Timestamp` the peer stated is restated with
+/// this turn's clock (RFC 3261 §20.38). A BYE minted from the peer's BYE carries
+/// its body verbatim with every header describing it (§20.11); any other minted
+/// request carries no body, so the source's body metadata is withheld.
+/// `situation` names the minted request for the relay policy.
 pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>) -> Relayed {
     let bye = ctx.request().filter(|request| request.method() == Method::Bye);
     let (received, method) = match bye {
@@ -70,9 +72,10 @@ pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>)
     let stamp = generators::timestamp_value(ctx.now_ms);
     let scope = ctx.config.relay_scope(source_body, situation).stamped(Some(&stamp));
     let mut headers = generators::relayable_headers(received, scope);
-    if !same_method {
-        headers.retain(|h| HeaderName::Reason.matches(&h.name));
-    }
+    headers.retain(|h| {
+        let rides = same_method || HeaderName::Reason.matches(&h.name);
+        rides && generators::admitted_on(&h.name, &method)
+    });
     let asked = bye.is_some() || matches!(ctx.event, b2bua_sdk::event::CallEvent::Cancelled { .. });
     let from = asked.then(|| ctx.source_leg_id.to_string());
     match carried {

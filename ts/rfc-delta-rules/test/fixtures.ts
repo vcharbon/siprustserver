@@ -376,6 +376,7 @@ const mintedOrigin = (minted: boolean): Probe.Probe =>
   })
 
 const onAck = inDialog("ACK")
+const onCancel: Probe.MsgScope = { kind: "request", method: "CANCEL", inDialog: false }
 
 /** An in-dialog ACK's `session:o=` row whose captured origin carries sess-id 222. */
 const restatedOrigin = (replayed: string): Probe.Probe =>
@@ -1239,12 +1240,22 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "capability-set-inert-on-transaction-derived",
-    named: [{ probe: dropped("Allow", "INVITE, ACK, BYE", onAck) }],
-    visible: [{
-      defect: "an Allow-Events handed in on an ACK and dropped: outside RFC 3261 §20 Tables 2 and 3",
-      leftTo: undefined,
-      probe: dropped("Allow-Events", "presence", onAck)
-    }]
+    named: [
+      { probe: dropped("Allow", "INVITE, ACK, BYE", onAck) },
+      { probe: dropped("Accept", "application/sdp", onCancel) }
+    ],
+    visible: [
+      {
+        defect: "an Allow-Events handed in on an ACK and dropped: outside RFC 3261 §20 Tables 2 and 3",
+        leftTo: undefined,
+        probe: dropped("Allow-Events", "presence", onAck)
+      },
+      {
+        defect: "a Supported handed in on a CANCEL and dropped, where RFC 3261 §20 Table 3 lets it stand",
+        leftTo: undefined,
+        probe: dropped("Supported", "timer", onCancel)
+      }
+    ]
   },
   {
     id: "capability-set-not-generated",

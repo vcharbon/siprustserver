@@ -12,6 +12,7 @@ use std::time::Duration;
 use sip_proxy::health::HealthProbeConfig;
 use tokio::time::Instant;
 
+use super::around::DRAINS_ON_FOR;
 use super::stopping::Stopping;
 use crate::cluster::Cluster;
 use crate::incident::Incident;
@@ -58,6 +59,7 @@ enum Step {
     Depart,
     Reboot,
     Restart,
+    ProxyExits,
 }
 
 /// The steps an incident still owes the call, in the order they come.
@@ -112,7 +114,12 @@ impl Aftermath {
             | Incident::ProxiesDisagree
             | Incident::LinkReset
             | Incident::PrimaryStopped
-            | Incident::PrimaryStoppedAtOnce => vec![],
+            | Incident::PrimaryStoppedAtOnce
+            | Incident::ProxyKilled
+            | Incident::ProxyVanished
+            | Incident::AddressMoved
+            | Incident::AddressMovedUnnoticed => vec![],
+            Incident::ProxyStopped => vec![(DRAINS_ON_FOR, Step::ProxyExits)],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),
@@ -188,6 +195,7 @@ impl Aftermath {
                 }
                 Step::NotReady => cluster.fh.flap_not_ready(primary),
                 Step::Depart => cluster.fh.depart(primary),
+                Step::ProxyExits => cluster.end_the_first_proxy(),
                 Step::Restart => {
                     let taken = cluster.fh.turn_points().first_call().map(|(_, t)| t);
                     self.dead_turns = Some(taken.unwrap_or_default());

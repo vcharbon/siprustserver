@@ -201,6 +201,20 @@ const CASES: &[Case] = &[
     case("extract_codec_profile", "SDP KiB, sections", ops::sdp_codec_profile_kib, KIB, LINEAR_KIB),
     case("answer_from_own", "SDP KiB, sections", ops::sdp_answer_sections_kib, KIB, LINEAR_KIB),
     case("answer_from_own", "SDP KiB, attributes", ops::sdp_answer_attributes_kib, KIB, LINEAR_KIB),
+    case(
+        "answer_from_own",
+        "SDP KiB, formats of one name",
+        ops::sdp_answer_same_name_formats_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
+    case(
+        "answer_from_own",
+        "SDP KiB, encoding name",
+        ops::sdp_answer_long_encoding_name_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
     case("multipart decompose", "body KiB", ops::multipart_decompose_kib, KIB, LINEAR_KIB),
     case(
         "Multipart::read",

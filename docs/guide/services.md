@@ -179,6 +179,13 @@ list that can apply to a message, in their order. It removes these entries:
   engine does not read (see below);
 - each entry after the first 16.
 
+It also removes from every scope each statement of a header that it cannot change on a message
+it already built: `Allow`, `Supported`, `Accept` and the headers that the call engine, the
+transaction or a negotiation owns. The other statements of the scope stay. One report gives the
+names of these headers. A reject or a redirect that answers a failed route is different: the
+call engine writes an `Allow`, `Supported` or `Accept` that the decision adds. It writes it on
+the final of that decision only, and only where the final carries no line of that name.
+
 Each time the call engine takes the features of a decision into the call, it sends one report
 for each reason of removal, with the number of entries that it removed for that reason. The
 statements of all the sets give one report for each reason, and the advertisements give
@@ -353,6 +360,10 @@ of your own to give each customer its own. The default `PeerRates` allows 100 ne
 messages a second, and twice as many at once. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
 a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
 rate of `limits.refused`, so to refuse it costs little.
+
+`zoned_by` gives the trust zone of each IP address over TCP, on a worker that holds the connections
+itself. What one zone sends acts on no call of another zone. A call that the worker makes is in the zone of
+the first answer to its INVITE. Give the same function to all the workers.
 
 Set a limit when you do not trust each peer to send a sensible rate. A worker that holds the
 connections itself has none by default: one peer can then use all the new calls that the worker

@@ -3,7 +3,8 @@
 
 use lookup_map::LookupMap;
 
-use crate::sdp_doc::{canonical_rtpmap, extract_fmtps, extract_rtpmaps, MediaLine};
+use super::exclusion::Allowed;
+use crate::sdp_doc::{canonical_rtpmap, extract_fmtps, extract_rtpmaps, repeated_fmtps, MediaLine};
 
 /// The payload format a format of a media line names: its encoding, lower-cased
 /// and canonical (RFC 4566 §6), and for AMR / AMR-WB the `octet-align` mode,
@@ -14,27 +15,91 @@ struct PayloadFormat {
     alignment: Option<String>,
 }
 
+/// The payload formats the lines of one comparison name, numbered: a format is
+/// compared by its number, whatever the length of its encoding.
+#[derive(Default)]
+pub(super) struct PayloadIds(LookupMap<PayloadFormat, usize>);
+
+impl PayloadIds {
+    fn of(&mut self, payload: PayloadFormat) -> usize {
+        let next = self.0.len();
+        *self.0.entry(payload).or_insert(next)
+    }
+}
+
+/// One format as its line describes it.
+struct Described {
+    encoding: String,
+    telephone_event: bool,
+    /// Its number in the comparison's [`PayloadIds`].
+    payload: usize,
+    allowed: Allowed,
+}
+
+impl Described {
+    fn is_same(&self, other: &Self) -> bool {
+        self.payload == other.payload && self.allowed.meets(other.allowed)
+    }
+}
+
+/// The formats of one line naming one payload format, by the first position
+/// allowing each mode: at most one entry per bit of [`Allowed`], whatever the
+/// number of formats.
+struct FirstAllowing {
+    covered: Allowed,
+    entries: Vec<(Allowed, usize)>,
+}
+
+impl FirstAllowing {
+    fn new() -> Self {
+        Self { covered: Allowed::NONE, entries: Vec::new() }
+    }
+
+    /// Adds the format at `position`, past every position added.
+    fn add(&mut self, allowed: Allowed, position: usize) {
+        let first_here = allowed.without(self.covered);
+        if first_here.meets(Allowed::ALL) {
+            self.entries.push((first_here, position));
+            self.covered = self.covered.with(allowed);
+        }
+    }
+
+    /// Whether the first format of all is before `position` and excluded by
+    /// `allowed`.
+    fn starts_excluded_before(&self, position: usize, allowed: Allowed) -> bool {
+        self.entries.first().is_some_and(|(first, at)| *at < position && !first.meets(allowed))
+    }
+
+    /// The first position whose format `allowed` does not exclude.
+    fn meeting(&self, allowed: Allowed) -> Option<usize> {
+        self.entries.iter().find(|(first, _)| first.meets(allowed)).map(|(_, at)| *at)
+    }
+}
+
 /// The formats of one media line, each read once into the payload format it
 /// names and indexed for matching, so pairing two lines costs O(formats +
 /// attributes) whatever their counts.
 pub(super) struct FormatTable<'a> {
     media: &'a MediaLine,
-    payload: LookupMap<&'a str, PayloadFormat>,
-    /// The first format naming each payload format.
-    first: LookupMap<PayloadFormat, usize>,
-    /// The first dynamic format naming each payload format.
-    first_dynamic: LookupMap<PayloadFormat, usize>,
+    described: LookupMap<&'a str, Described>,
+    /// The first formats naming each payload format.
+    first: LookupMap<usize, FirstAllowing>,
+    /// The first dynamic formats naming each payload format.
+    first_dynamic: LookupMap<usize, FirstAllowing>,
     /// The first position of each static format.
     first_static: LookupMap<&'a str, usize>,
 }
 
 impl<'a> FormatTable<'a> {
-    pub(super) fn of(media: &'a MediaLine) -> Self {
+    /// The formats of `media`, compared with those of the tables built under
+    /// the same `ids`.
+    pub(super) fn of(media: &'a MediaLine, ids: &mut PayloadIds) -> Self {
         let rtpmaps: LookupMap<String, String> = extract_rtpmaps(media).into_iter().collect();
         let fmtps: LookupMap<String, String> = extract_fmtps(media).into_iter().collect();
+        let repeated = repeated_fmtps(media);
         let mut table = Self {
             media,
-            payload: LookupMap::new(),
+            described: LookupMap::new(),
             first: LookupMap::new(),
             first_dynamic: LookupMap::new(),
             first_static: LookupMap::new(),
@@ -44,41 +109,86 @@ impl<'a> FormatTable<'a> {
             if !is_dynamic(format) {
                 table.first_static.entry(format).or_insert(i);
             }
-            if !table.payload.contains_key(format) {
-                let Some(named) = payload_format(format, media, &rtpmaps, &fmtps) else {
+            if !table.described.contains_key(format) {
+                let Some(payload) = payload_format(format, media, &rtpmaps, &fmtps) else {
                     continue;
                 };
-                table.payload.insert(format, named);
+                let params = fmtps.get(format).map(String::as_str).unwrap_or_default();
+                let allowed = if repeated.contains(format) {
+                    Allowed::ALL
+                } else {
+                    Allowed::by(&payload.encoding, params)
+                };
+                let encoding = payload.encoding.clone();
+                let described = Described {
+                    telephone_event: encoding.split('/').next() == Some("telephone-event"),
+                    encoding,
+                    payload: ids.of(payload),
+                    allowed,
+                };
+                table.described.insert(format, described);
             }
-            let Some(named) = table.payload.get(format) else {
+            let Some(Described { payload, allowed, .. }) = table.described.get(format) else {
                 continue;
             };
-            table.first.entry(named.clone()).or_insert(i);
+            let first = table.first.entry(*payload);
+            first.or_insert_with(FirstAllowing::new).add(*allowed, i);
             if is_dynamic(format) {
-                table.first_dynamic.entry(named.clone()).or_insert(i);
+                let first = table.first_dynamic.entry(*payload);
+                first.or_insert_with(FirstAllowing::new).add(*allowed, i);
             }
         }
         table
     }
 
     /// The encoding `format` names on this line, if any.
-    pub(super) fn encoding(&self, format: &str) -> Option<&str> {
-        self.payload.get(format).map(|p| p.encoding.as_str())
+    fn encoding(&self, format: &str) -> Option<&str> {
+        self.described.get(format).map(|d| d.encoding.as_str())
+    }
+
+    pub(super) fn is_telephone_event(&self, format: &str) -> bool {
+        self.described.get(format).is_some_and(|d| d.telephone_event)
     }
 
     /// The format of this line that is the same payload format as `format` of
-    /// `from`: a dynamic format on either side matches by payload format, two
-    /// static formats by number.
-    pub(super) fn counterpart(&self, format: &str, from: &FormatTable) -> Option<String> {
-        let named = from.payload.get(format);
-        let at = if is_dynamic(format) {
-            named.and_then(|p| self.first.get(p)).copied()
-        } else {
-            let dynamic = named.and_then(|p| self.first_dynamic.get(p)).copied();
-            let same = self.first_static.get(format).copied();
-            dynamic.into_iter().chain(same).min()
+    /// `from`: a dynamic format on either side matches the first naming its
+    /// payload format that it does not exclude ([`Allowed`]), two static
+    /// formats match by number ([`FormatTable::common_by_number`]).
+    pub(super) fn counterpart(&self, format: &str, from: &FormatTable) -> Option<&'a str> {
+        let described = from.described.get(format);
+        let among = |first: &LookupMap<usize, FirstAllowing>| {
+            described.and_then(|d| first.get(&d.payload)?.meeting(d.allowed))
         };
-        at.and_then(|i| self.media.formats.get(i)).cloned()
+        let at = if is_dynamic(format) {
+            among(&self.first)
+        } else {
+            let same = self.common_by_number(format, from);
+            among(&self.first_dynamic).into_iter().chain(same).min()
+        };
+        at.and_then(|i| self.media.formats.get(i)).map(String::as_str)
+    }
+
+    /// The position of the static `format` where both lines list it. Bound to
+    /// another payload format on each side, it does not stand in for a dynamic
+    /// format an exclusion took out before it, on either line.
+    fn common_by_number(&self, format: &str, from: &FormatTable) -> Option<usize> {
+        let (here, there) = (self.first_static.get(format)?, from.first_static.get(format)?);
+        let one_format = match (self.described.get(format), from.described.get(format)) {
+            (Some(mine), Some(theirs)) => mine.is_same(theirs),
+            _ => false,
+        };
+        let stands_in = self.took_out_before(*here, from.described.get(format))
+            || from.took_out_before(*there, self.described.get(format));
+        (one_format || !stands_in).then_some(*here)
+    }
+
+    /// Whether the first dynamic format of this line naming the payload format
+    /// of `other`'s is before `position` and excluded by it.
+    fn took_out_before(&self, position: usize, other: Option<&Described>) -> bool {
+        other.is_some_and(|d| {
+            let named = self.first_dynamic.get(&d.payload);
+            named.is_some_and(|first| first.starts_excluded_before(position, d.allowed))
+        })
     }
 }
 
@@ -87,7 +197,7 @@ impl<'a> FormatTable<'a> {
 /// format token itself, lower-cased (a non-RTP format such as `t38` names
 /// itself).
 pub fn payload_formats(media: &MediaLine) -> Vec<String> {
-    let table = FormatTable::of(media);
+    let table = FormatTable::of(media, &mut PayloadIds::default());
     media
         .formats
         .iter()

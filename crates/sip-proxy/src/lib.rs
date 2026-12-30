@@ -50,6 +50,7 @@
 pub mod addr;
 mod branch;
 pub mod cancel_lru;
+pub mod closing;
 pub mod core;
 pub(crate) mod face;
 pub mod headers;
@@ -74,6 +75,7 @@ pub mod trace;
 pub mod worker_signs;
 
 pub use addr::ProxyAddr;
+pub use closing::Closing;
 pub use core::{ExternalFaceParts, ProxyCore, ProxyCoreBuilder};
 pub use observability::ProxyMetrics;
 pub use strategies::{ForwardAllStrategy, IsLinked, LoadBalancerStrategy};

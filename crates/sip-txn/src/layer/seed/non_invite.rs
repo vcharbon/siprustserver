@@ -62,7 +62,10 @@ impl Owner {
             destination: Some(dest),
             home: on.home,
         };
-        self.open_txn_with(head, |txn| txn.peer = on.peer.clone());
+        self.open_txn_with(head, |txn| {
+            txn.peer = on.peer.clone();
+            txn.zone.clone_from(&on.zone);
+        });
         self.start_client_retransmit(&branch, buf.clone(), dest, max_ms, timeout_kind);
         let homed = (on.homes, on.home);
         self.send_buffer(homed, request.call_id().as_str(), &buf, on.hop(dest)).await;
@@ -100,7 +103,7 @@ impl Owner {
             destination: response_destination(request.top_via()),
             home: on.home,
         };
-        self.open_txn_with(head, |txn| txn.back = on.back(request.top_via()));
+        self.open_txn_with(head, |txn| on.is_with(txn, request.top_via()));
         true
     }
 
@@ -151,7 +154,7 @@ impl Owner {
                     destination: Some(destination),
                     home: on.home,
                 };
-                self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
+                self.open_txn_with(head, |txn| on.is_with(txn, response.top_via()));
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
                 on.toward(response.top_via(), destination)
             }

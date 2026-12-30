@@ -33,6 +33,7 @@ use super::resolve::{
     InitialInvite,
 };
 use super::responses::{build_420, build_options_health_response};
+use super::sender::{name_kept, Sender};
 use super::turn::Turn;
 use super::txn_event::Arrival;
 use super::unroutable::Lookup;
@@ -227,9 +228,9 @@ pub(super) async fn judge(
     // whose arming settles it — so the setup window always marks, while the CANCEL
     // of an INVITE refused or discarded, or one reaching a queue whose call
     // was released, marks nothing no release would clear.
-    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), peer, .. } = event {
+    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), .. } = event {
         let deferred = parks.is_some_and(|parks| parks.invite_here(&call_ref, *cseq));
-        if deferred || admit::cancelled_here(ctx, &call_ref, *cseq, peer.as_deref()) {
+        if deferred || admit::cancelled_here(ctx, &call_ref, *cseq, Sender::of_event(event)) {
             ctx.state.mark_setup_cancelled(&call_ref, *cseq);
         }
     }
@@ -253,14 +254,14 @@ pub(super) async fn judge(
     // run with no await between them.
     let mut unborn = None;
     if class.is_new_call() {
-        if let CallEvent::Sip { message, src, home, peer, .. } = event {
+        if let CallEvent::Sip { message, src, home, .. } = event {
             if let SipMessage::Request(req) = message.as_ref() {
                 let unjudged = res.unrestored_copy;
                 if !unjudged && admit::absorbs_retransmission(ctx, &call_ref, req).await {
                     return;
                 }
                 if !unjudged && !admit::is_copy(ctx, &call_ref, req) {
-                    let from = (*src, *home, peer.as_ref());
+                    let from = (*src, *home, name_kept(event));
                     match admit::admit(ctx, &call_ref, req, from, class).await {
                         Some(hold) => unborn = Some(hold),
                         None => return,
@@ -324,9 +325,9 @@ pub(super) async fn judge(
 /// transaction by its Call-ID until it is attributed; the watch the turn
 /// re-arms holds on it the same way.
 async fn attach_arrival(ctx: &RouterCtx, event: &CallEvent, call_ref: &str) {
-    let CallEvent::Sip { message, peer, .. } = event else { return };
+    let CallEvent::Sip { message, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
-    if !attributed_on_resolution(req, peer.is_some()) {
+    if !attributed_on_resolution(req, !Sender::of_event(event).is_unknown()) {
         return;
     }
     if let Some(key) = sip_txn::ServerTxnKey::of(req) {

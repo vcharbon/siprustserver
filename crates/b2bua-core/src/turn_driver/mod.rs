@@ -108,12 +108,14 @@ impl Driver {
         self
     }
 
-    /// `self` with the service `def`: its rules lead the chain and its
-    /// `init` seeds the call once routed, as the shell composes and seeds them
-    /// (ADR-0016).
+    /// `self` with the service `def` ahead of the ones it has: its rules lead
+    /// the chain and its `init` seeds the call first once routed, as the shell
+    /// composes and seeds a list `def` heads (ADR-0016).
     pub fn with_service(mut self, def: ServiceDef) -> Self {
         self.rules = compose_rules(std::slice::from_ref(&def), std::mem::take(&mut self.rules));
-        self.services.push(def);
+        let mut services = vec![def];
+        services.append(&mut self.services);
+        self.services = services;
         self
     }
 

@@ -11,10 +11,11 @@ use sip_message::{Method, SipHeader, SipRequest};
 use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
-use sip_net::stream::PeerName;
+use sip_net::stream::{PeerName, TrustZone};
 use sip_net::PeerAt;
 use sip_retransmit::Ladder;
 
+use super::call_id_budget::Whom;
 use super::copies::{Copies, FinalCopies};
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
@@ -31,7 +32,7 @@ pub(super) enum TxnRole {
 }
 
 /// Transaction lifecycle. There is no `Terminated` state: the hold that
-/// follows a final (Timer D/H/J/L/M, or Timer I after the ACK) ends by
+/// follows a final (Timer D/H/J/K/L/M, or Timer I after the ACK) ends by
 /// deleting the transaction from the map ([`Lifetime`]). A resident txn that
 /// has sent or received its final is `Completed`, `Confirmed` or `Accepted`;
 /// each refuses a second final.
@@ -39,7 +40,8 @@ pub(super) enum TxnRole {
 pub(super) enum TxnState {
     Trying,
     Proceeding,
-    /// A final sent or received; held for Timer D/H/J. An INVITE client txn
+    /// A final sent or received; held for Timer D/H/J/K. A non-INVITE client
+    /// txn here absorbs every response (RFC 3261 §17.1.2.2). An INVITE client txn
     /// here took a non-2xx: it re-ACKs each copy of that final and absorbs
     /// every 1xx (RFC 3261 §17.1.1.2); a re-INVITE's absorbs a later 2xx (RFC
     /// 6026 §8.4), a dialling INVITE's hands it up.
@@ -257,9 +259,23 @@ impl Transaction {
         self.peer.as_ref().map(|peer| &peer.name).or_else(opened_by)
     }
 
-    /// Whether another authenticated peer than `asker`'s opened it, or may have:
-    /// only the peer that sent an INVITE cancels it.
-    pub(super) fn is_of_another_peer(&self, asker: Option<&Back>) -> bool {
+    /// Whom its Call-ID is counted with, the same from its opening to its end: a client
+    /// transaction's zone is learned meanwhile, so it counts under none.
+    pub(super) fn counted_with(&self) -> Whom<'_> {
+        let zone = self.zone.as_ref().filter(|_| self.role() == TxnRole::Server);
+        Whom::of(self.with_peer(), zone)
+    }
+
+    /// Whether another authenticated peer than `asker`'s opened it, or may have, or
+    /// another trust zone than `zone`: only the peer that sent an INVITE cancels it.
+    pub(super) fn is_of_another_peer(
+        &self,
+        asker: Option<&Back>,
+        zone: Option<&TrustZone>,
+    ) -> bool {
+        if self.zone.as_ref() != zone {
+            return true;
+        }
         match (self.back.as_deref(), asker) {
             (Some(own), Some(asker)) => !own.is_of_the_peer_of(asker),
             (Some(one), None) | (None, Some(one)) => one.is_of_a_known_peer(),
@@ -269,8 +285,8 @@ impl Transaction {
 
     /// Where a server transaction's answers go.
     pub(super) fn toward(&self) -> Option<Toward> {
-        let back = self.back.clone();
-        self.destination.map(|address| Toward::Answer { address, back })
+        let (back, zone) = (self.back.clone(), self.zone.clone());
+        self.destination.map(|address| Toward::Answer { address, back, zone })
     }
 
     /// The one constructor every path that puts a transaction in the map uses
@@ -296,6 +312,7 @@ impl Transaction {
             destination: head.destination,
             peer: None,
             back: None,
+            zone: None,
             home: head.home,
             created_at: now,
             arrived_at: now,
@@ -340,6 +357,13 @@ impl Transaction {
 
     pub(super) fn role(&self) -> TxnRole {
         self.id.as_ref().role()
+    }
+
+    /// Whether this client transaction is a non-INVITE Completed on its final:
+    /// it sends nothing and hands nothing up any more, whoever holds its call
+    /// (RFC 3261 §17.1.2.2).
+    pub(super) fn owes_nothing(&self) -> bool {
+        self.kind == TxnKind::NonInvite && self.state == TxnState::Completed
     }
 
     /// Whether this client re-INVITE transaction owes a 2xx nothing, neither
@@ -454,6 +478,10 @@ pub(super) struct Transaction {
     /// The connection a request opened this server transaction on; `None` over
     /// UDP and on a seed.
     pub(super) back: Option<Arc<Back>>,
+    /// The trust zone it is with, where nobody authenticates peers and the host tells
+    /// zones apart: that of the request a server transaction is for, a client
+    /// transaction's as its request states it, else that of its first answer.
+    pub(super) zone: Option<TrustZone>,
     /// The home everything it sends leaves from: a server transaction's, the
     /// one its request arrived on; a client transaction's, the one its request
     /// was sent on (ADR-0079). It does not key the transaction.
@@ -493,7 +521,8 @@ pub(super) struct Transaction {
     // Retransmit progression.
     /// The request datagram Timer A/E re-sends — refcounted for the same reason
     /// as [`last_response`](Self::last_response). On an Accepted INVITE client
-    /// txn, the INVITE's image, which stands in for `original_request`.
+    /// txn, the INVITE's image, which stands in for `original_request`; `None`
+    /// on a Completed non-INVITE client txn, which re-sends nothing.
     pub(super) retransmit_buf: Option<Bytes>,
     /// On a client INVITE seeded `Trying` (ADR-0014): its INVITE, re-sent
     /// at the seed (ADR-0058 X1), taken at that send.

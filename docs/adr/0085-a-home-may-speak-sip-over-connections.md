@@ -75,6 +75,7 @@ PRACK waits past the bound of its call's queue. Departures:
 
 - **Timers D, I and J keep their UDP length** (§17 has them zero): the transactions they hold
   also keep an ACK the consumer has yet to release, and a second final, off the wire.
+  Timer K too: a request a takeover sends again draws two finals.
 - **A muted Call-ID stays silent** (ADR-0063), as over UDP: an answer would be the traffic the
   mute stops.
 - **A copy on another home than its transaction's stays silent** (ADR-0079 §3): the transaction

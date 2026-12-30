@@ -73,7 +73,8 @@ pub(crate) struct MetricsInner {
     /// Client transactions still resident when their call was released —
     /// orphaned (see `Transaction::orphaned`), never cut short: the open ones
     /// and the INVITEs held Accepted, so every answered INVITE whose call
-    /// ends within Timer M of its 2xx counts (counter).
+    /// ends within Timer M of its 2xx counts, and a non-INVITE waiting out
+    /// Timer K does not (counter).
     pub txn_orphaned_on_call_evict: AtomicU64,
     /// Orphaned transactions resident right now, each closing its own
     /// obligations until its timer purges it (gauge).

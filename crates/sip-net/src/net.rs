@@ -41,30 +41,34 @@ pub trait UdpEndpoint: Send + Sync {
     /// message goes on one of the same authenticated peer at `dst` or at its IP
     /// address, else on one opened to `dst` where that peer is expected there,
     /// else on any other of that peer, else on one opened where this side connects
-    /// to it: a message meant for one peer reaches no other. Where nobody is authenticated, a connection that is gone, and any
-    /// over UDP, is as [`send_to`](Self::send_to), and a peer is refused
-    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). An endpoint
-    /// that wraps another forwards it.
+    /// to it: a message meant for one peer reaches no other. Where nobody is
+    /// authenticated, a connection that is gone, and any over UDP, is as
+    /// [`send_to`](Self::send_to), and a peer is refused
+    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). So is what another
+    /// proxy could not send, by an endpoint that would not know to ask nobody else. An
+    /// endpoint that wraps another forwards it.
     async fn send_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
-        match recipient {
-            Recipient::Connection(_) => self.send_to(buf, dst).await,
-            Recipient::Peer(peer) => Err(SendError {
-                message: format!("no peer is authenticated here, {} neither", peer.name),
-                kind: SendErrorKind::NotConnected,
-            }),
-        }
+        let message = match recipient {
+            Recipient::Connection(_) => return self.send_to(buf, dst).await,
+            Recipient::Peer(peer) => {
+                format!("no peer is authenticated here, {} neither", peer.name)
+            }
+            Recipient::Handed(_) => "nothing another could not send leaves from here".to_string(),
+        };
+        Err(SendError { message, kind: SendErrorKind::NotConnected })
     }
 
     /// Sends to `dst`, a worker, what `origin` sent this side or this side answers in
     /// its place: on a link it says whose it is ([`crate::link`]), and goes to `other`,
     /// the worker that holds the call too, where `dst` is lost before it has the message.
-    /// Elsewhere it is as [`send_to`](Self::send_to). An endpoint that wraps another
-    /// forwards it.
+    /// Elsewhere it is as [`send_to`](Self::send_to), but a message for another proxy is
+    /// refused ([`NotConnected`](crate::types::SendErrorKind::NotConnected)): no link takes
+    /// it there. An endpoint that wraps another forwards it.
     async fn pass_on(
         &self,
         buf: &[u8],
@@ -72,7 +76,11 @@ pub trait UdpEndpoint: Send + Sync {
         origin: Origin<'_>,
         other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
-        let _ = (origin, other);
+        let _ = other;
+        if matches!(origin, Origin::Elsewhere(_)) {
+            let message = "no link leads to another proxy".to_string();
+            return Err(SendError { message, kind: SendErrorKind::NotConnected });
+        }
         self.send_to(buf, dst).await
     }
 
@@ -108,6 +116,13 @@ pub trait UdpEndpoint: Send + Sync {
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         let _ = name;
         None
+    }
+
+    /// Whether a connection of the authenticated peer `name` is open here, as `at` says. An
+    /// endpoint that wraps another forwards it.
+    fn is_open_to(&self, name: &PeerName, at: crate::types::OpenAt) -> bool {
+        let _ = (name, at);
+        false
     }
 
     /// Asks whoever sends here on a link ([`crate::link`]) to send no more, and resolves
@@ -150,7 +165,7 @@ pub trait UdpEndpoint: Send + Sync {
     /// How long the oldest datagram of the inbound queue has waited, read
     /// now; zero when none waits, and for an endpoint that stamps no arrival
     /// (a test double). Over connections the messages of one that is behind are
-    /// left out: they tell it themselves ([`UdpPacket::behind`]).
+    /// left out: they tell it themselves ([`UdpPacket::behind_ms`]).
     fn queue_wait(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
@@ -220,6 +235,20 @@ pub trait UdpEndpoint: Send + Sync {
         false
     }
 
+    /// Install the tap told of each connection that opens here, at once of one open
+    /// already, and of what each peer writes. Returns `false` where none does (UDP). An
+    /// endpoint that wraps another forwards it.
+    fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
+        let _ = tap;
+        false
+    }
+
+    /// End the connections `which` says, each in order: what waits on it is written, then it
+    /// is closed. Nothing over UDP. An endpoint that wraps another forwards it.
+    fn close_connections(&self, which: crate::types::Closed) {
+        let _ = which;
+    }
+
     /// Once released, keep answering an in-dialog `OPTIONS` on this
     /// endpoint's dialogs with `200` for `hold`, where RFC 3261 §12.2.2 asks
     /// for a `481`: it models a UA that answers any `OPTIONS` without matching
@@ -275,6 +304,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         (**self).address_of(name)
     }
+    fn is_open_to(&self, name: &PeerName, at: crate::types::OpenAt) -> bool {
+        (**self).is_open_to(name, at)
+    }
     async fn leave(&self) -> bool {
         (**self).leave().await
     }
@@ -325,6 +357,12 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
         (**self).install_unreached_tap(tap)
+    }
+    fn install_peer_tap(&self, tap: crate::types::PeerTap) -> bool {
+        (**self).install_peer_tap(tap)
+    }
+    fn close_connections(&self, which: crate::types::Closed) {
+        (**self).close_connections(which)
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         (**self).answer_options_after_release(hold)

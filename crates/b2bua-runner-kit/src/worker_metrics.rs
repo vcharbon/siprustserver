@@ -125,7 +125,8 @@ impl WorkerMetrics {
         text.push_str(&self.core.traffic().prometheus_text());
         text.push_str(&listeners::prometheus_text(&self.listeners));
         let counted = self.links.as_ref().map(WorkerLinks::counters).unwrap_or_default();
-        text.push_str(&link::families::prometheus_text(counted));
+        let holders = self.links.as_ref().map(WorkerLinks::holders).unwrap_or_default();
+        text.push_str(&link::families::prometheus_text(counted, &holders));
         text.push_str(&self.overload.prometheus_text());
         text.push_str(&self.capacity.prometheus_text());
         text.push_str(&self.loops.prometheus_text(self.loop_stall));

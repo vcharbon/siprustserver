@@ -2,7 +2,8 @@
 //! later turn (ADR-0055 §2). The held request is a request record: the
 //! service answers it with `AnswerHeld`; one it never answers is answered
 //! `500` by the platform before its sender's Timer F (RFC 4320 §4.2), and one
-//! still held when the call ends draws 487 (RFC 3261 §15.1.2).
+//! still held when the call ends draws 487 (RFC 3261 §15.1.2). An INVITE is
+//! never held.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,6 +124,48 @@ mod holdforever {
     }
 }
 
+/// The caller's re-INVITE is held and answered 200 in the same turn.
+mod holdinvite {
+    use b2bua::rules::{
+        Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
+        ServiceSeed, SERVICE_LAYER,
+    };
+    use call::Direction;
+
+    fn hold_and_answer(ctx: &RuleContext) -> Option<RuleHandleResult> {
+        let cseq = i64::from(ctx.request()?.cseq().seq());
+        Some(RuleHandleResult::new(vec![
+            RuleAction::HoldRequest,
+            RuleAction::AnswerHeld {
+                leg_id: ctx.source_leg_id.to_string(),
+                cseq,
+                status: 200,
+                reason: "OK".into(),
+                body: super::ANSWER.as_bytes().to_vec(),
+                content_type: Some("application/sdp".into()),
+            },
+        ]))
+    }
+
+    fn rules() -> Vec<RuleDefinition> {
+        vec![RuleDefinition::core(
+            "holdinvite-hold",
+            SERVICE_LAYER,
+            &[],
+            Match::request().method("INVITE").direction(Direction::FromA),
+            hold_and_answer,
+        )]
+    }
+
+    fn init(_call: &RuleCall) -> Option<ServiceSeed> {
+        None
+    }
+
+    pub fn service_def() -> ServiceDef {
+        ServiceDef { id: "holdinvite", init, rules }
+    }
+}
+
 fn decision() -> Arc<ScriptedDecisionEngine> {
     Arc::new(
         ScriptedDecisionEngine::builder()
@@ -231,6 +274,43 @@ async fn a_request_still_held_when_the_call_ends_draws_487() {
     bob_bye.expect(200).await;
     info.expect(487).await;
     alice.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    h.finish().await;
+}
+
+/// A service holding a re-INVITE holds nothing: the caller draws `500` at once
+/// and the service's 200 to the held request is never sent, so no 2xx to an
+/// INVITE is written from a held request. The call stays up.
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_a_service_holds_is_refused_at_once_and_draws_no_2xx() {
+    let h = Harness::new("held-reinvite-refused");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let b2bua = B2buaSut::builder(decision())
+        .services(vec![holdinvite::service_def()])
+        .tune(|c| c.keepalive_interval_sec = 300)
+        .start(&h, "b2bua", "127.0.0.1:5080")
+        .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut b_inv = bob.receive("INVITE").await;
+    b_inv.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+    bob.receive("ACK").await;
+
+    let reoffer = OFFER.replacen("alice 1 1", "alice 1 2", 1);
+    let mut reinvite = alice_dialog.request(InDialogMethod::Invite, Some(&reoffer)).await;
+    reinvite.expect(500).await;
+    h.advance(Duration::from_secs(1)).await;
+    assert_eq!(alice.drain_tu().await, 0, "no second final");
+    assert_eq!(bob.drain_tu().await, 0, "nothing reaches the callee");
+    assert_eq!(b2bua.active_calls(), 1, "the call stays up");
+
+    let mut alice_bye = alice_dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     h.finish().await;

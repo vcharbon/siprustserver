@@ -32,6 +32,7 @@ fn config() -> B2buaConfig {
         port,
         contact_host: None,
         contact_port: None,
+        realm: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),

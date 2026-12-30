@@ -101,7 +101,7 @@ fn forwarder(
 fn unsent(fwd: &NamedForwarder) -> Arc<Mutex<Vec<String>>> {
     let told = Arc::<Mutex<Vec<String>>>::default();
     let tell = told.clone();
-    fwd.tell_unsent(move |bytes| {
+    fwd.tell_unsent(move |bytes, _| {
         tell.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
     });
     told

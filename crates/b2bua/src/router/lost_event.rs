@@ -4,7 +4,8 @@
 //!   of it, and no other node answers it. So is one the judging of which
 //!   panicked too, read from the request alone;
 //! - any other request is a datagram the network lost: its server transaction
-//!   goes with nothing sent, so the peer's next copy is a first arrival. So is
+//!   goes with nothing sent, so the peer's next copy is a first arrival; on a
+//!   connection, which brings no copy, it is refused ([`let_go`]). Lost too is
 //!   a provisional, and the 2xx of an INVITE, which its UAS repeats until its
 //!   ACK (RFC 3261 §13.3.1.4);
 //! - a notice of the router's own for the turn that sheds, drops or meets a
@@ -28,11 +29,11 @@ use b2bua_core::rule_chain::timer_screen;
 use b2bua_sdk::event::CallEvent;
 use futures_util::FutureExt;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
-use sip_txn::ServerTxnKey;
 
 use super::commit::{release_untaken, Steps};
 use super::deferred_parks::DeferredParks;
 use super::incarnation_gate::of_another_incarnation;
+use super::one_owner::let_go;
 use super::panicked::{refuse_the_unwritten, settle_held, Failed};
 use super::resolve::{resolve, Resolution};
 use super::responses::build_unborn_503;
@@ -51,10 +52,10 @@ const LOST: &&str = &"the safepoint of a call whose event was lost";
 enum Debt {
     /// The bare 503 to the INVITE of the new call on this `callRef`.
     Refusal(String),
-    /// The debt is not known: the bare 503 to an initial INVITE, the forget
-    /// of any other request's server transaction.
+    /// The debt is not known: the bare 503 to an initial INVITE, any other
+    /// request let go.
     Unjudged,
-    /// The forget of the request's server transaction.
+    /// The request let go ([`let_go`]).
     Forget,
     /// Its own turn, on its call's queue.
     Turn,
@@ -91,7 +92,7 @@ async fn pay(ctx: &Arc<RouterCtx>, event: CallEvent, owed: Debt) {
             refuse_the_unwritten(ctx, failed).await;
         }
         Debt::Unjudged if opens_a_dialog(&event) => refuse_unjudged(ctx, &event).await,
-        Debt::Unjudged | Debt::Forget => forget_its_transaction(ctx, &event).await,
+        Debt::Unjudged | Debt::Forget => let_go(ctx, &event).await,
         Debt::Turn => {
             if !ingress::queue_notice(ctx, event.clone()) {
                 release_untaken(ctx, &event).await;
@@ -117,11 +118,13 @@ fn debt(
     let res = resolve(ctx, event, arrival.sent_for());
     let call_ref = res.call_ref.clone();
     tracing::error!(call_ref, "the intake of an event panicked: the event is lost");
-    if let CallEvent::Sip { message, .. } = event {
+    if let CallEvent::Sip { message, peer, .. } = event {
         match message.as_ref() {
             SipMessage::Request(req) => {
                 return match call_ref {
-                    Some(call_ref) if opens_a_call(ctx, &call_ref, req, parks) => {
+                    Some(call_ref)
+                        if opens_a_call(ctx, &call_ref, (req, peer.as_deref()), parks) =>
+                    {
                         Debt::Refusal(call_ref)
                     }
                     _ => Debt::Forget,
@@ -170,13 +173,13 @@ fn comes_again(event: &CallEvent) -> bool {
 fn opens_a_call(
     ctx: &RouterCtx,
     call_ref: &str,
-    req: &SipRequest,
+    (req, peer): (&SipRequest, Option<&str>),
     parks: Option<&DeferredParks>,
 ) -> bool {
     *req.method() == Method::Invite
         && req.to().tag().is_none()
         && !admit::is_copy(ctx, call_ref, req)
-        && !parks.is_some_and(|parks| parks.copies(req))
+        && !parks.is_some_and(|parks| parks.copies(req, peer))
         && foreign_primary(req, &ctx.config.self_ordinal).is_none()
 }
 
@@ -195,16 +198,6 @@ async fn refuse_unjudged(ctx: &RouterCtx, event: &CallEvent) {
     let advertised = &ctx.config.minted_final_advertisement;
     let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };
     admit::send(&ctx.txn, resp, req, (*src, *home)).await;
-}
-
-/// Forget the server transaction of the request `event` while it has sent no
-/// final, so the request's next copy is taken in as a first arrival.
-async fn forget_its_transaction(ctx: &RouterCtx, event: &CallEvent) {
-    let CallEvent::Sip { message, .. } = event else { return };
-    let SipMessage::Request(req) = message.as_ref() else { return };
-    if let Some(key) = ServerTxnKey::of(req) {
-        let _ = ctx.txn.relinquish_unanswered_server(key).await;
-    }
 }
 
 /// Whether the peer sends `resp` again, or the call does without it: any

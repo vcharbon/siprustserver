@@ -4,6 +4,8 @@
 //! call. Steering never bypasses the proxy: it changes what the proxy or the
 //! network sees, and the proxy routes.
 
+mod proxies;
+
 use scenario_harness::Agent;
 
 use crate::cluster::Cluster;

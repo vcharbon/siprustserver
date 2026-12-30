@@ -516,12 +516,7 @@ impl B2buaConfig {
     /// zero: a non-positive value reads the 5 s default, so no consult runs
     /// unbounded.
     pub fn call_control_timeout(&self) -> std::time::Duration {
-        Self::call_control_timeout_of(self.call_control_timeout_ms)
-    }
-
-    /// [`call_control_timeout`](Self::call_control_timeout) of a stated `ms`,
-    /// for a reader that runs before the configuration holds it.
-    pub fn call_control_timeout_of(ms: i64) -> std::time::Duration {
+        let ms = self.call_control_timeout_ms;
         let ms = if ms > 0 { ms } else { Self::DEFAULT_CALL_CONTROL_TIMEOUT_MS };
         std::time::Duration::from_millis(ms.unsigned_abs())
     }

@@ -169,10 +169,9 @@ pub(super) async fn process(
             answer_no_call(ctx, (event, matched_client_txn), &mut turn.ids).await;
             return false;
         }
-        if super::wrong_home::refused_in_turn(ctx, (event, matched_client_txn), res, &call).await {
+        if !super::dialled_peer::is_heard(ctx, &mut call, (event, matched_client_txn), res).await {
             return false;
         }
-        super::dialled_peer::note_heard(&mut call, event, &res.source_leg_id);
         // A timer fire reaches the call only while its ledger holds the fired
         // instance, which leaves the ledger as it is delivered.
         let screened =
@@ -226,16 +225,11 @@ pub(super) async fn process(
         // no INVITE for it; the re-offer above was the seeded INVITE's chance.
         // Otherwise RFC 3261 §9.2: 481, and no effect on the call. The rules
         // never see a CANCEL request.
-        let own_tag = own_tag_of(&call, &res.source_leg_id);
-        if let Some(answer) =
-            reject_stray_cancel(ctx, &call, &res.source_leg_id, own_tag.as_deref(), event)
-        {
-            let refused = Refused {
-                event,
-                leg_id: &res.source_leg_id,
-                answer: Some(Box::new(answer)),
-                in_order: false,
-            };
+        let leg_id = res.source_leg_id.as_str();
+        let own_tag = own_tag_of(&call, leg_id);
+        let stray = reject_stray_cancel(ctx, &call, leg_id, own_tag.as_deref(), event);
+        if let Some(answer) = stray.map(Box::new) {
+            let refused = Refused { event, leg_id, answer: Some(answer), in_order: false };
             Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn)).await;
             return false;
         }

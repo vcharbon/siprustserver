@@ -71,7 +71,8 @@ its own obligations with no consumer:
   configured INVITE bound past a provisional) gives the transaction up with a
   `Timeout` naming no call, which the router drops, and 64·T1 later (the
   §9.1 wait for the final its CANCEL provokes, ADR-0058) it is purged.
-- **Non-INVITE**: Timer E to its final or Timer F.
+- **Non-INVITE**: Timer E to its final, then Timer K; or Timer F. One whose final came before the
+  release owes nothing: it is no orphan, and waits out Timer K.
 
 Server transactions are not touched: their Timer H / J / L holds are the
 retransmit-absorption windows of §17.2.1 / §17.2.2 and the UAS-side mirror of this decision
@@ -100,6 +101,7 @@ safety-net sweep only re-reads:
 | no final, no provisional | Timer B = 64·T1 (§17.1.1.2), then 64·T1 (§9.1) | the INVITE |
 | no final, a provisional | the configured INVITE bound (`invite_initial_timeout_ms`; §17.1.1.2 has no client timer in Proceeding, so the bound is deployment policy; armed at the first provisional), then 64·T1 (§9.1) | the INVITE |
 | non-INVITE, no final | Timer F = 64·T1 (§17.1.2.2) | the request |
+| non-INVITE, final taken | Timer K = T4 (§17.1.2.2) | the final |
 | CANCEL that draws nothing | its INVITE transaction's bound above; the CANCEL's own Timer E ladder stops at 64·T1 (§17.1.2.2) | the CANCEL |
 
 ## Consequences
@@ -107,7 +109,8 @@ safety-net sweep only re-reads:
 - A call torn down mid-transaction leaves no peer laddering a final to Timer H, and no
   dead-dialog BYE from a callee whose 2xx was never ACKed.
 - Every answered INVITE holds a client transaction for 64·T1 past its 2xx, counted by the
-  transaction table and a transaction ceiling (ADR-0037).
+  transaction table and a transaction ceiling (ADR-0037). Every answered non-INVITE holds one for
+  T4 past its final, counted there too.
 - A takeover (ADR-0014) seeds no Accepted client transaction.
 - An orphaned INVITE in Calling keeps repeating on Timer A after the call is gone, stopped at
   Timer B.

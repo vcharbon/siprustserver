@@ -95,6 +95,32 @@ fn dormant_service_leaves_call_untouched() {
     assert_eq!(composed.len(), default_rules().len());
 }
 
+/// The service added last heads the list: its rules lead the chain and it
+/// seeds first, so a service added before it writes over its data.
+#[test]
+fn the_service_added_last_leads_the_rules_and_the_seeding() {
+    fn writes(text: &'static str) -> Option<ServiceSeed> {
+        Some(
+            ServiceSeed::new(StateLabel::new("S0"))
+                .with_data(move |c| c.callback_context = Some(text.into())),
+        )
+    }
+    fn claims(id: &'static str) -> Vec<RuleDefinition> {
+        let claim = |_: &RuleContext| Some(RuleHandleResult::new(Vec::new()));
+        let any = Match::internal_event();
+        vec![RuleDefinition::core(id, b2bua_sdk::rules::SERVICE_LAYER, &[], any, claim)]
+    }
+    let second =
+        ServiceDef { id: "second", init: |_| writes("second"), rules: || claims("second") };
+    let first = ServiceDef { id: "first", init: |_| writes("first"), rules: || claims("first") };
+    let driver = Driver::new().with_service(second).with_service(first);
+    let mut call = driver.dial();
+    assert_eq!(call.call().callback_context.as_deref(), Some("second"), "seeded last");
+    let asked =
+        Step::Internal { leg: "a", topic: "any", outcome: "ok", payload: serde_json::json!({}) };
+    assert_eq!(call.turned(asked).rule, Some("first"));
+}
+
 /// A seed's configured part reads the worker's service parameters: its data
 /// write and its actions follow what the composition inserted.
 #[test]

@@ -1,5 +1,6 @@
 //! What becomes of a message on a link whose worker is lost: its machine has it, or the
-//! other owner of the call is given it, or it comes back; never two of them.
+//! other owner of the call is given it, or it comes back; never two of them. The same goes
+//! for a message on the link of a proxy that is lost, and the other proxy.
 
 use std::time::Duration;
 
@@ -9,7 +10,8 @@ use sip_net::{Origin, UdpEndpoint};
 use sip_net_testkit::{Dial, SimulatedStreams};
 
 use crate::link::{
-    asks, at, proxy_to, received, worker_at, Proxy, Worker, OTHER_WORKER, PROXY, TRANSIT, WORKER,
+    asks, at, proxy_to, received, worker_at, Proxy, Worker, OTHER_PROXY, OTHER_WORKER, PROXY,
+    TRANSIT, WORKER,
 };
 
 /// Long enough for a connection to be given up and none to follow it.
@@ -137,11 +139,38 @@ async fn a_message_with_no_other_owner_comes_back() {
     assert!(lengths(&*other.tcp).is_empty());
 }
 
-/// A link that breaks between two living ends is resumed: the worker has each message of
-/// the proxy, in order, and again at most those the break left unacknowledged; the proxy
-/// has no message of the worker twice, and the other owner nothing.
+/// The machine of a proxy is gone: what it never acknowledged goes to the other proxy, in
+/// order and once, and what it had does not. The messages of a worker are kept as those of
+/// a proxy are, on connections it accepted.
 #[tokio::test(start_paused = true)]
-async fn a_link_that_breaks_loses_nothing_for_the_worker_and_repeats_nothing_to_the_proxy() {
+async fn what_a_proxy_s_machine_never_had_goes_to_the_other_proxy() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let limits = LinkLimits::DEFAULT;
+    streams.unacknowledged_within(limits.unacknowledged);
+    let worker = worker_at(&streams, WORKER, limits).await;
+    let other = proxy_to(&streams, OTHER_PROXY, &[WORKER], limits);
+    advance_settled(Duration::from_millis(20)).await;
+    let its = proxy_to(&streams, PROXY, &[WORKER], limits);
+    advance_settled(Duration::from_millis(20)).await;
+    worker.tcp.send_to(&asks(1), at(9)).await.expect("sends");
+    advance_settled(Duration::from_millis(20)).await;
+    assert_eq!(lengths(&*its.tcp), [asks(1).len()], "the most recent");
+
+    assert_eq!(streams.stall(at(PROXY), at(WORKER)), 1);
+    for len in [2, 3, 4] {
+        worker.tcp.send_to(&asks(len), at(9)).await.expect("sends");
+    }
+    advance_settled(GIVEN_UP).await;
+    assert_eq!(lengths(&*other.tcp), [2, 3, 4].map(|len| asks(len).len()));
+    assert!(lengths(&*its.tcp).is_empty());
+    assert_eq!(worker.links.counters().to_the_other, 3);
+}
+
+/// A link that breaks between two living ends is resumed: each has every message of the
+/// other, in order, and again at most those the break left unacknowledged; the other owner
+/// has nothing.
+#[tokio::test(start_paused = true)]
+async fn a_link_that_breaks_loses_nothing_either_way() {
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, its, other) = two_owners(&streams).await;
     sends(&proxy, 1).await;
@@ -154,16 +183,14 @@ async fn a_link_that_breaks_loses_nothing_for_the_worker_and_repeats_nothing_to_
     tokio::task::yield_now().await;
     assert_eq!(streams.reset(at(PROXY), at(WORKER)), 1);
     advance_settled(GIVEN_UP).await;
-    let had = lengths(&*its.tcp);
     let [first, second, third] = [1, 2, 3].map(|len| asks(len).len());
-    let resent = had.strip_prefix(&[first]).expect("the first, acknowledged, once");
-    assert!(resent.ends_with(&[second, third]), "in order: {had:?}");
-    assert!([second, third].iter().all(|len| resent.iter().filter(|r| *r == len).count() <= 2));
-    let told = lengths(&*proxy.tcp);
-    let mut once = told.clone();
-    once.dedup();
-    assert_eq!(told, once, "none twice");
-    assert_eq!(told.first(), Some(&asks(1).len()));
+    for end in [&*its.tcp, &*proxy.tcp] {
+        let had = lengths(end);
+        let resent = had.strip_prefix(&[first]).expect("the first, acknowledged, once");
+        assert!(resent.ends_with(&[second, third]), "in order: {had:?}");
+        let copies = |len| resent.iter().filter(|r| *r == len).count();
+        assert!([second, third].iter().all(|len| copies(len) <= 2));
+    }
     assert!(lengths(&*other.tcp).is_empty());
     let resumed = (proxy.links.counters().resumed, its.links.counters().resumed);
     assert_eq!(resumed, (1, 1));

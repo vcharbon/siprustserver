@@ -23,6 +23,7 @@ use sip_clock::Clock;
 
 use crate::harness::WorkerGenerations;
 use sip_message::Transport;
+use sip_net::stream::TrustZoneOf;
 
 use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 
@@ -32,8 +33,9 @@ pub const PROXY: &str = "127.0.0.1:5080";
 pub const OUTSIDE: &str = "127.0.0.1:5081";
 /// Where else it does: a peer has one connection to each.
 pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
-/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`].
-pub const OTHER_INSIDE: &str = "127.0.0.1:5083";
+/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`]. A
+/// worker tells the two apart by their IP addresses.
+pub const OTHER_INSIDE: &str = "127.0.0.2:5080";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
@@ -50,6 +52,8 @@ enum Behind<'a> {
     ProxyWithConnections(Transport, &'a [&'a str]),
     /// Two such instances, the first at [`OUTSIDE`] and the second at [`OTHER_OUTSIDE`].
     TwoProxiesWithConnections(Transport, &'a [&'a str]),
+    /// Two that both listen at both addresses, each address led to one of them.
+    CrossedProxies(Transport, &'a [&'a str]),
 }
 
 fn addr(s: &str) -> SocketAddr {
@@ -92,6 +96,10 @@ pub struct ClusterRecipe {
     pub inbound_paces: HashMap<String, InboundPace>,
     /// The workers' replication tunables (a backup ceiling, the reboot budget).
     pub replica: b2bua::ReplicaConfig,
+    /// Whether the outside addresses of its proxies are of one realm.
+    pub is_one_realm: bool,
+    /// The trust zone of each address its proxies hold a connection to over TCP.
+    pub zone_of: Option<TrustZoneOf>,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
     pub http: Vec<(SocketAddr, Arc<dyn HttpService>)>,
 }
@@ -117,6 +125,8 @@ impl ClusterRecipe {
             rewrite_notes: None,
             inbound_paces: HashMap::new(),
             replica: b2bua::ReplicaConfig::default(),
+            is_one_realm: false,
+            zone_of: None,
             http: Vec::new(),
         }
     }
@@ -217,6 +227,18 @@ impl Cluster {
         Self::start_with(name, recipe, level, behind).await
     }
 
+    /// [`start_over_at`](Self::start_over_at) behind two proxies that both listen at both
+    /// outside addresses: [`OUTSIDE`] is led to the first, [`OTHER_OUTSIDE`] to the second.
+    pub async fn start_over_crossed_proxies(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+        level: SyncLevel,
+    ) -> Cluster {
+        Self::start_with(name, recipe, level, Behind::CrossedProxies(transport, parties)).await
+    }
+
     async fn start_with(
         name: &str,
         recipe: &ClusterRecipe,
@@ -238,12 +260,20 @@ impl Cluster {
         let tune = recipe.tune.clone();
         let harness = match behind {
             Behind::ProxyWithConnections(transport, parties)
-            | Behind::TwoProxiesWithConnections(transport, parties) => {
+            | Behind::TwoProxiesWithConnections(transport, parties)
+            | Behind::CrossedProxies(transport, parties) => {
                 let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
-                FailoverHarness::over_connections(name, &ordinals, at, parties)
+                FailoverHarness::over_connections(
+                    name,
+                    &ordinals,
+                    at,
+                    parties,
+                    recipe.zone_of.clone(),
+                )
             }
             _ => FailoverHarness::new(name, &ordinals),
         };
+        let harness = if recipe.is_one_realm { harness.of_one_realm() } else { harness };
         let mut fh = harness
             .with_worker_services(recipe.services)
             .with_worker_compose(recipe.compose.clone())
@@ -269,6 +299,11 @@ impl Cluster {
                 let inside_b = addr(OTHER_INSIDE);
                 let pair = fh.spawn_proxy_pair_with_connections(PROXY, inside_b, &pool).await;
                 let ProxyPair { a, b, .. } = pair;
+                (a, Some(b))
+            }
+            Behind::CrossedProxies(..) => {
+                let ProxyPair { a, b, .. } =
+                    fh.spawn_crossed_proxies(PROXY, addr(OTHER_INSIDE), &pool).await;
                 (a, Some(b))
             }
             Behind::TwoProxies(senders) => {

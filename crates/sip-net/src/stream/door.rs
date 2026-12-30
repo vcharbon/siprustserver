@@ -82,16 +82,19 @@ pub enum TurnedAway {
     PeerFull,
     /// Past [`new_per_peer`](DoorLimits::new_per_peer).
     PeerRate,
+    /// The host's reading of its address, for its [`TrustZone`](super::TrustZone), failed.
+    Unplaced,
 }
 
 impl TurnedAway {
     /// Every reason, in counter order.
-    pub const ALL: [TurnedAway; 5] = [
+    pub const ALL: [TurnedAway; 6] = [
         TurnedAway::Full,
         TurnedAway::AddressFull,
         TurnedAway::AddressRate,
         TurnedAway::PeerFull,
         TurnedAway::PeerRate,
+        TurnedAway::Unplaced,
     ];
 
     /// The metric-label spelling.
@@ -102,6 +105,7 @@ impl TurnedAway {
             TurnedAway::AddressRate => "address_rate",
             TurnedAway::PeerFull => "peer_full",
             TurnedAway::PeerRate => "peer_rate",
+            TurnedAway::Unplaced => "unplaced",
         }
     }
 }

@@ -90,7 +90,13 @@ fn answer_naming(victim: &str, own: &str, status: &str, body: &str) -> String {
 /// own call alone.
 #[tokio::test(start_paused = true)]
 async fn an_answer_marking_another_call_answers_its_own() {
-    let mut s = Scene::with("known-peers-marks", to_mallory_or_to_bob(), |_| {}).await;
+    for told in EITHER_WAY {
+        an_answer_marking_another_call_answers_its_own_told(told).await;
+    }
+}
+
+async fn an_answer_marking_another_call_answers_its_own_told(told: Told) {
+    let mut s = Scene::told_with(told, "known-peers-marks", to_mallory_or_to_bob(), |_| {}).await;
     s.mallory_breaks(&["response-echoes-request-via", "unacked-2xx-not-cleared"]);
     let why = "the 2xx names a dialog that is not the one its INVITE opens";
     s.h.waive(WaiverScope::rule("no-ack-to-dialog-creating-2xx", why).on_party("b2bua"));
@@ -161,8 +167,14 @@ async fn a_481_marking_another_call_ends_nothing_of_it() {
 /// message cap, on what another peer sends it.
 #[tokio::test(start_paused = true)]
 async fn what_another_peer_sends_a_call_that_waits_costs_it_nothing() {
+    for told in EITHER_WAY {
+        what_another_peer_sends_a_call_that_waits_costs_it_nothing_told(told).await;
+    }
+}
+
+async fn what_another_peer_sends_a_call_that_waits_costs_it_nothing_told(told: Told) {
     let (release, released) = watch::channel(false);
-    let mut s = Scene::with("known-peers-flood", Held { released }, |c| {
+    let mut s = Scene::told_with(told, "known-peers-flood", Held { released }, |c| {
         c.event_dispatch_concurrency = 4;
         c.new_call_permit_share_percent = 50;
         c.call_control_timeout_ms = 60_000;
@@ -254,7 +266,13 @@ async fn a_call_under_the_callees_identity_takes_nothing_of_the_callees() {
 /// provisional to.
 #[tokio::test(start_paused = true)]
 async fn a_late_prack_of_another_peer_takes_nothing_of_the_callers() {
-    let mut s = Scene::new("known-peers-late-prack").await;
+    for told in EITHER_WAY {
+        a_late_prack_of_another_peer_takes_nothing_of_the_callers_told(told).await;
+    }
+}
+
+async fn a_late_prack_of_another_peer_takes_nothing_of_the_callers_told(told: Told) {
+    let mut s = Scene::told(told, "known-peers-late-prack").await;
     s.mallory_breaks(&["cseq-in-dialog-order"]);
     let why = "a PRACK that crossed the final of its INVITE is late by design";
     s.h.waive(WaiverScope::rule("prack-after-invite-failure", why).on_party("alice"));

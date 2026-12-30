@@ -140,8 +140,19 @@ the whole call under it.
 - A busier call has no promise on how it goes on or ends, but R3 and R4 hold.
 
 This holds when one worker is lost, or when its link to the proxy is reset. It does not hold when that
-link goes silent with the two ends alive: what the worker sent on it in the last second is lost. The loss
-of a proxy is not covered yet: it can end these calls. A planned exit is [R5](#r5-a-planned-exit-and-the-loss-of-a-backup).
+link goes silent with the two ends alive: what the worker sent on it in the last second is lost. A planned
+exit of a worker is [R5](#r5-a-planned-exit-and-the-loss-of-a-backup).
+
+When a proxy is lost, its connections are lost too, and the call needs a silence before and after:
+
+| What is lost | Silent before | Silent after | The next message is late by |
+|---|---|---|---|
+| A proxy that stops, from the time its address moves until it closes its connections (1 s) | 100 ms | 100 ms | 0 |
+| An address that goes back to a proxy that returns | 100 ms | 100 ms | 0 |
+| A proxy killed, or its machine silent | 100 ms | 30 s | 1.5 s at most |
+
+The first two rows need peers that connect again at once
+([Two proxies](proxy-integration.md#two-proxies)). When no peer does, the last row applies.
 
 ### R2. When protection fails, a call is never worse off than without HA
 
@@ -409,7 +420,7 @@ All values are the defaults.
 | Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing (R5). |
 | Replication link cut, then restored or not | A stream with no data for 2 s reads down. | The puller connects again and continues from its position (ADR-0045). The backup's stale copy lives out its lifetime. | Nothing (R2: with no worker lost, the parties see what they see with no cut). |
 | The proxies disagree: one reads the primary dead, the other alive | The backup's own stream still hears the primary. | The backup relays what it is routed to the primary (ADR-0047 D1). | Nothing (R2). |
-| One proxy lost | The routers remove its routes. | The other proxy routes with the cookie. | Retransmissions. |
+| One proxy lost | The routers remove its routes. | The other proxy routes with the cookie. | Retransmissions over UDP. Over TCP and TLS, see [A call over TCP or TLS](#a-call-over-tcp-or-tls). |
 | The POP returns after a total outage | Its proxies read fit again. | It takes its full share at once. The workers' admission refuses the excess with fast 503s. | The SBC retries the refused calls elsewhere. |
 | A backend answers slowly, inside its budget | The request has a deadline (ADR-0039). | The call waits for the answer. | A longer setup. |
 | A turn of a call never returns: a poll stays on the CPU (a query of death) | The watchdog of the worker reads the poll stuck after 10 s of CPU (ADR-0057). | The worker ends that call with its CDR, deletes the copy on the backup, and exits. The backup takes over the other calls. For 212 s after it deletes the copy (a proxy's Timer C of 3 min, plus 64·T1), the backup answers 503 with no `Retry-After` to each new INVITE with the Call-ID and From tag of that call, before it asks the decision backend. It serves all other calls. | Nothing more for the parties of that call. A retry of that call that reaches the backup within 212 s gets 503. When the backup deleted the copy before the exit, and every retry comes within 212 s, the incident costs one worker, not two. A later retry, from a hop whose timeout is longer, is routed and stops the backup the same way. |

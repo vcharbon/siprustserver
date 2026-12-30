@@ -86,9 +86,9 @@ pub mod wire_faults;
 pub(crate) mod test_call;
 pub use ::b2bua_core::{
     answer_deadline, attempts, caps, config, config_generation, consult_budget, decision_log,
-    destination_allowlist, effects, failure_terminate, failure_unavailable, initial_invite,
-    landing, message_ring, obligations, off_turn, owners, reaper_verdict, rewrite, ring_deadline,
-    rule_chain, rules, stack_identity, timer_arm, turn_notes, turn_scope, undecided,
+    destination_allowlist, effects, failure_terminate, failure_unavailable, fold_payload,
+    initial_invite, landing, message_ring, obligations, off_turn, owners, reaper_verdict, rewrite,
+    ring_deadline, rule_chain, rules, stack_identity, timer_arm, turn_notes, turn_scope, undecided,
     wire_fault_set,
 };
 

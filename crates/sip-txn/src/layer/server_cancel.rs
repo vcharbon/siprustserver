@@ -204,7 +204,7 @@ impl Owner {
                 from_tag.to_string(),
                 invite_cseq.unwrap_or_default(),
                 home,
-                self.sender.as_ref().map(|sender| sender.name.shared()),
+                self.sender_name(),
             );
             let answers = UnsentCancel { cancel_ok, terminated: held_487, held_as, invite_open };
             self.hold_cancel_answers(&key, answers);
@@ -221,6 +221,7 @@ impl Owner {
             to_tag: uas_to_tag,
             home,
             peer: self.sender.clone(),
+            zone: self.zone.clone(),
         };
         self.emit_critical_on(lane, cancelled);
         true
@@ -324,9 +325,11 @@ impl Owner {
         };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(&Method::Cancel, retired);
+        let zone = self.zone.clone();
         self.open_txn_with(head, |txn| {
             txn.copies = Some(copies);
             txn.back = toward.back();
+            txn.zone = zone;
         });
         let event = TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
@@ -336,6 +339,7 @@ impl Owner {
             sent_for: None,
             datagram,
             peer: self.sender.clone(),
+            zone: self.zone.clone(),
             opened_at: None,
         };
         if !self.emit(event) {
@@ -392,7 +396,7 @@ impl Owner {
     ) -> Option<ServerTxnKey> {
         ServerTxnId::cancelled_invite(via)
             .and_then(|id| self.server_on(id, home))
-            .filter(|t| !t.is_of_another_peer(asker) && pick(t))
+            .filter(|t| !t.is_of_another_peer(asker, self.zone.as_ref()) && pick(t))
             .and_then(Transaction::server_key)
     }
 }

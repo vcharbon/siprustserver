@@ -848,49 +848,6 @@ async fn the_wider_scope_applies_first_and_the_narrower_against_its_result() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Headers bound to the transaction, a negotiation or the body are never
-// restated; capability advertisements only at the mint.
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[tokio::test(start_paused = true)]
-async fn bound_headers_and_advertisements_are_never_stamped() {
-    let mut stated = StatedHeaders::default();
-    for (name, value) in [
-        ("Require", "zz-require"),
-        ("Session-Expires", "4242"),
-        ("Event", "zz-event"),
-        ("Content-Disposition", "zz-disposition"),
-        ("Supported", "zz-supported"),
-        ("Allow", "zz-allow"),
-    ] {
-        stated.every_message.insert(name.into(), set(&[value]));
-        stated.launched_invite.insert(name.into(), add(&[value]));
-        stated.originator_finals.insert(name.into(), set(&[value]));
-    }
-    let s = scene("stated-headers-refused", stated).await;
-    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
-    let mut uas = s.bob.receive("INVITE").await;
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    s.bob.receive("ACK").await;
-    let mut bye = dialog.bye().await;
-    s.bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
-
-    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
-    let report = s.finish().await;
-    for m in sent(&report, b2bua, alice).iter().chain(&sent(&report, b2bua, bob)) {
-        let raw = String::from_utf8_lossy(&m.raw);
-        assert!(
-            !raw.contains("zz-") && !raw.contains("4242"),
-            "{} carries no restated bound header: {raw}",
-            m.what()
-        );
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // A reject's own sets: its adds yield to a line its final already carries.
 // ─────────────────────────────────────────────────────────────────────────────
 

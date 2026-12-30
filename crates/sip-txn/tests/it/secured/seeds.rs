@@ -13,7 +13,11 @@ const CALL_REF: &str = "w0|rebuilt|atag";
 
 /// `txn` with `box7`, the peer at [`HIS`].
 fn his(txn: TxnSeed) -> HomedSeed {
-    let peer = PeerAt { name: PeerName::new("box7").unwrap(), last_at: HIS.parse().ok() };
+    let peer = PeerAt {
+        name: PeerName::new("box7").unwrap(),
+        last_at: HIS.parse().ok(),
+        or_on: Vec::new(),
+    };
     HomedSeed { peer: Some(peer), ..txn.into() }
 }
 
@@ -144,8 +148,10 @@ async fn a_response_handed_back_is_of_the_peer_that_sent_it() {
     let busy = sip_message::SipMessage::Response(parse_response(&busy));
     for (name, from, taken) in [("box8", THEIRS, 0), ("box7", HIS, 1)] {
         let at: std::net::SocketAddr = from.parse().unwrap();
-        let sender = PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(at) };
-        let back = layer.txn.reoffer_on(busy.clone(), at, HomeId::FIRST, Some(sender)).await;
+        let sender =
+            PeerAt { name: PeerName::new(name).unwrap(), last_at: Some(at), or_on: Vec::new() };
+        let back =
+            layer.txn.reoffer_on(busy.clone(), at, HomeId::FIRST, (Some(sender), None)).await;
         let as_expected = if taken == 1 { Reoffer::Matched } else { Reoffer::Unmatched };
         assert_eq!((back, layer.taken()), (Ok(as_expected), taken), "{name}");
     }

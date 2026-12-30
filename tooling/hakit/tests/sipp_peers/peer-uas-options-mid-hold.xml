@@ -6,6 +6,7 @@
 <scenario name="peer uas: two OPTIONS mid-hold; BYE due on the hold deadline">
   <recv request="INVITE" crlf="true">
     <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
       <ereg regexp=".*" search_in="hdr" header="From:" assign_to="caller"/>
       <ereg regexp="sip:[^>;]*" search_in="hdr" header="Contact:" assign_to="caller_contact"/>
     </action>
@@ -74,7 +75,7 @@
   <recv response="200" timeout="2000"/>
   <!-- Due 0.7 s from here; 1 s is the caller's deadline step. -->
   <recv request="BYE" crlf="true" timeout="1200"/>
-  <send>
+  <send next="done">
     <![CDATA[
       SIP/2.0 200 OK
       [last_Via:]
@@ -85,4 +86,20 @@
       Content-Length: 0
     ]]>
   </send>
+  <!-- Absorbs a copy of the caller's INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
+  <label id="_unexp.main"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="copy_via"/>
+      <strcmp variable="copy_via" variable2="inv_via" check_it="true"/>
+    </action>
+  </recv>
+  <nop>
+    <action>
+      <jump variable="_unexp.retaddr"/>
+      <pauserestore variable="_unexp.pausedaddr"/>
+      <assign assign_to="_unexp.retaddr" value="0"/>
+    </action>
+  </nop>
+  <label id="done"/>
 </scenario>

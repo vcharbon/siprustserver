@@ -34,6 +34,10 @@ pub struct Home {
     /// The port the Contact of a leg on this home states, where it is not
     /// [`port`](Self::port): behind the front proxy, that of the same outside address.
     pub contact_port: Option<u16>,
+    /// The realm of the homes that are one door to a peer: a request inside a dialog is
+    /// taken on any home of the realm of its leg, from the leg's own peer all the same. The
+    /// leg keeps its home, and what it states. `None`: the home is alone.
+    pub realm: Option<String>,
 }
 
 /// The host of a Contact: a domain name, or an IP address a peer reaches one node
@@ -144,6 +148,13 @@ impl B2buaConfig {
         let Some(name) = name else { return Some(0) };
         let index = self.homes.iter().position(|home| home.name == name)?;
         u8::try_from(index).ok()
+    }
+
+    /// Whether the home `name` names is the one at `index`, or of its realm.
+    pub fn is_of_the_realm(&self, name: Option<&str>, index: u8) -> bool {
+        let Some(own) = self.home_index(name) else { return false };
+        let realm = |index: u8| self.homes.get(usize::from(index))?.realm.as_ref();
+        own == index || realm(own).is_some_and(|realm_of_own| Some(realm_of_own) == realm(index))
     }
 
     /// The name a record states for a leg on the home at `index`: `None` for
@@ -315,6 +326,14 @@ impl B2buaConfig {
             let at_home = |other: &&Home| {
                 (other.port, &other.ip, other.transport) == (home.port, &home.ip, home.transport)
             };
+            let is_of_its_realm = |other: &&Home| home.realm.is_some() && other.realm == home.realm;
+            let mut of_its_realm = earlier.clone().filter(is_of_its_realm);
+            if let Some(other) = of_its_realm.find(|other| other.transport != home.transport) {
+                out.push(format!(
+                    "homes {:?} and {:?} are of one realm over {} and {}: a leg keeps its transport",
+                    other.name, home.name, other.transport, home.transport
+                ));
+            }
             let alone = self.front == Front::Standalone;
             if let Some(twin) = earlier.clone().find(at_home).filter(|_| alone) {
                 out.push(format!(

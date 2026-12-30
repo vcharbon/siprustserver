@@ -7,16 +7,15 @@
 //! call the fence rechecks once caught up reads the stored record the same
 //! way: the copies met at its start ([`super::super::reclaim::meet_ahead`]),
 //! and the backup may have written since. The request a turn landing
-//! nothing took leaves its server transaction unanswered and relinquished,
-//! so its next copy reaches the router and the met call serves it; the timer
+//! nothing took is let go ([`let_go`]): the met call serves its next copy; the timer
 //! whose fire it took stays on the live copy's ledger, which that meeting arms
 //! ([`super::super::reclaim::meet_live`]). The
 //! discharge of a call a stuck poll holds is never held: it is the process's
 //! bounded exit (ADR-0057 §6).
 
 use b2bua_sdk::event::CallEvent;
-use sip_message::{Method, SipMessage};
 
+use super::super::one_owner::let_go;
 use super::super::RouterCtx;
 
 /// Whether a turn of `call_ref` reads the call's stored record before it
@@ -57,16 +56,10 @@ pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
     wrote
 }
 
-/// Relinquish, unanswered, the server transaction the request `trigger`
-/// carries opened here, as a message left to another worker does
-/// ([`super::super::one_owner::leave`]); an ACK opened none.
+/// Let go of the request `trigger` carries, as of a message left to another worker
+/// ([`let_go`]).
 pub(super) async fn relinquish(ctx: &RouterCtx, trigger: Option<&CallEvent>) {
-    let Some(CallEvent::Sip { message, .. }) = trigger else { return };
-    let SipMessage::Request(req) = message.as_ref() else { return };
-    if req.method() == Method::Ack {
-        return;
-    }
-    if let Some(key) = sip_txn::ServerTxnKey::of(req) {
-        let _ = ctx.txn.relinquish_unanswered_server(key).await;
+    if let Some(event) = trigger {
+        let_go(ctx, event).await;
     }
 }

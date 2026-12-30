@@ -27,6 +27,9 @@ use crate::common::failover_scene::{assert_bare_503, ANSWERED_WITHIN};
 /// §17.1.2.2).
 const TIMER_F: Duration = Duration::from_secs(32);
 const T1: Duration = Duration::from_millis(500);
+/// Past the hold of an answered non-INVITE request (Timer K, RFC 3261
+/// §17.1.2.2).
+const PAST_TIMER_K: Duration = Duration::from_secs(6);
 const AHEAD_OF_THE_KEEPALIVE: Duration = Duration::from_secs(25);
 /// Past the second copy of a message sent again on T1 (RFC 3261 §17.1.2.2).
 const PAST_A_COPY: Duration = Duration::from_secs(1);
@@ -506,8 +509,8 @@ async fn the_copies_of_a_message_that_always_panics_leave_its_call_up() {
     let _ = s.finish().await;
 }
 
-/// bob sends his 200 to alice's relayed MESSAGE a second time, and that copy
-/// is lost: no transaction awaits it, so the call stays up.
+/// bob sends his 200 to alice's relayed MESSAGE a second time past Timer K, and
+/// that copy is lost: no transaction awaits it, so the call stays up.
 #[tokio::test(start_paused = true)]
 async fn a_final_no_transaction_awaits_ends_nothing() {
     let (s, probe) =
@@ -517,6 +520,7 @@ async fn a_final_no_transaction_awaits_ends_nothing() {
     let mut at_bob = s.bob.receive("MESSAGE").await;
     at_bob.respond(200, "OK").await;
     message.expect(200).await;
+    s.h.advance(PAST_TIMER_K).await;
     probe.arm(1);
     at_bob.respond(200, "OK").await;
     s.h.advance(PAST_A_COPY).await;

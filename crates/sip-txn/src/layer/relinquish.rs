@@ -12,7 +12,7 @@ use super::txn::{TxnRef, TxnState};
 
 impl Owner {
     /// Delete every client and server transaction attributed to `call_ref`,
-    /// Accepted client ones included, their timers with them, owing nothing:
+    /// settled client ones included, their timers with them, owing nothing:
     /// no CANCEL, no final, no retransmission. The things sent are those held
     /// for a message already taken: the ACK a client INVITE holds for its
     /// non-2xx (`layer::held_ack`), and the 200 a server INVITE holds for the
@@ -46,13 +46,16 @@ impl Owner {
     /// Delete the Accepted client transactions of `call_ref`, sending
     /// nothing: a release that does not end the call leaves their dialogs to
     /// the node that still serves it, so none may draw the layer's ACK or BYE.
-    /// Returns how many went.
+    /// A Completed non-INVITE draws neither and stays, absorbing what repeats
+    /// its final. Returns how many went.
     pub(super) fn relinquish_accepted_of_call(&mut self, call_ref: &str) -> usize {
         let accepted: Vec<String> = self
             .txn_index
             .get(call_ref)
             .into_iter()
-            .flat_map(|t| t.accepted.iter().map(str::to_string))
+            .flat_map(|t| t.settled.iter())
+            .filter(|b| self.clients.get(b).is_some_and(|t| t.state == TxnState::Accepted))
+            .map(str::to_string)
             .collect();
         accepted.iter().filter(|b| self.delete_txn(TxnRef::Client(b))).count()
     }

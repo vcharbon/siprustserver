@@ -120,6 +120,7 @@ impl FailoverHarness {
             addr: ext_sock,
             also_at: Vec::new(),
             is_linked: None,
+            beside: Vec::new(),
         };
         let node = NodeScope::named(name);
         let parts = node.enter(|| {

@@ -368,7 +368,7 @@ async fn an_unheard_seed_is_repeated_as_its_home_repeats() {
         let mut homes = Vec::new();
         for over in [first, second] {
             let endpoint = bound(over, B2BUA).await;
-            homes.push(Home { endpoint, advertised: None, peers_over: None });
+            homes.push(Home { endpoint, advertised: None, peers_over: None, realm: None });
         }
         let parser = Arc::new(CustomParser::new());
         let (txn, _events) =

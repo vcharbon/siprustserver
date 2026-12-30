@@ -74,6 +74,7 @@ pub(crate) async fn worker_at(streams: &SimulatedStreams, own: u8, limits: LinkL
         may_be_proxy: Arc::new(|ip| [at(PROXY).ip(), at(OTHER_PROXY).ip()].contains(&ip)),
         limits,
         clock: Clock::test_at(0),
+        doors: Vec::new(),
     };
     let links = WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens");
     let [tcp, tls] = links.endpoints().try_into().ok().expect("two endpoints");
@@ -175,7 +176,11 @@ async fn the_customers_of_one_link_are_told_apart_and_answered_each_by_name() {
     let [one, two, again] = connections[..] else { panic!("three") };
     assert!(!one.is_of_the_peer_of(two), "another customer");
     assert!(one.is_of_the_peer_of(again));
-    let peer = PeerAt { name: PeerName::new("two.example").unwrap(), last_at: Some(at(7)) };
+    let peer = PeerAt {
+        name: PeerName::new("two.example").unwrap(),
+        last_at: Some(at(7)),
+        or_on: Vec::new(),
+    };
     let to = Recipient::Peer(peer.clone());
     worker.tls.send_on(&asks(4), at(9), &to).await.expect("sends");
     assert_eq!(received(&*proxy.tls).await.meant_for.as_deref(), Some(&peer));
@@ -248,7 +253,9 @@ async fn a_worker_is_told_of_what_no_link_takes() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let tap = {
         let told = told.clone();
-        move |message: sip_message::Bytes, to| told.lock().unwrap().push((message.len(), to))
+        move |unsent: sip_net::Unsent| {
+            told.lock().unwrap().push((unsent.message.len(), unsent.to));
+        }
     };
     assert!(worker.tcp.install_unreached_tap(Arc::new(tap)));
     worker.tcp.send_to(&asks(3), at(9)).await.expect_err("no link is open");
@@ -389,7 +396,7 @@ async fn a_worker_is_told_of_what_its_lost_link_did_not_write() {
     let worker = worker(&streams).await;
     let told = Arc::new(Mutex::new(0));
     let count = told.clone();
-    worker.tcp.install_unreached_tap(Arc::new(move |_, _| *count.lock().unwrap() += 1));
+    worker.tcp.install_unreached_tap(Arc::new(move |_| *count.lock().unwrap() += 1));
     let proxy = proxy_within(&streams, LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT });
     advance_settled(Duration::from_millis(20)).await;
     for nth in 0..40 {
@@ -540,6 +547,7 @@ async fn a_proxy_links_to_every_worker_and_counts_those_it_cannot_reach() {
             may_be_proxy: Arc::new(|_| true),
             limits: one,
             clock: Clock::test_at(0),
+            doors: Vec::new(),
         };
         kept.push(WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens"));
     }

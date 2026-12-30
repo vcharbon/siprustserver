@@ -8,7 +8,8 @@
 //! dialog-creating INVITE where it is sent on the originator's leg in the
 //! CSeq of her initial INVITE. A header the stack,
 //! the transaction or a negotiation binds is never restated, nor a capability
-//! advertisement past its mint ([`sip_message::header::Restatement`]).
+//! advertisement past its mint ([`sip_message::header::Restatement`]); such a
+//! statement is reported where the call takes it in ([`super::kinds_held`]).
 //! A leg with a set of its own takes it in place of the call's. `100 Trying`
 //! and every message the transaction layer builds on its own (a CANCEL's
 //! `200`, the `487` answering the cancelled INVITE, the release-time answer to
@@ -367,7 +368,7 @@ fn applied(update: &HeaderUpdate, lines: Vec<String>) -> Vec<String> {
 
 /// Whether a message already built takes a statement of `name`: only a
 /// [`Restatement::Free`] header is restated on one.
-fn restatable(name: &str) -> bool {
+pub(crate) fn restatable(name: &str) -> bool {
     HeaderName::restatement_of(name) == Restatement::Free
 }
 
@@ -375,11 +376,12 @@ fn restatable(name: &str) -> bool {
 /// a name resolved against what the sets before it left — or `None` where the
 /// message already carries the result. Names compare case-insensitively;
 /// `takes` names what the message takes a statement of, any other name
-/// keeping its lines whatever is stated, `carried` reads the message's lines
-/// of a name, `thaw` opens its draft, `first_ingress` the bound of a new
-/// request. A name whose resolved lines the wire cannot carry whole, or that
-/// resolves to a second line of a single-valued header, keeps its carried
-/// lines, its refusal pushed onto `skipped`.
+/// keeping its lines whatever is stated and drawing no refusal here,
+/// `carried` reads the message's lines of a name, `thaw` opens its draft,
+/// `first_ingress` the bound of a new request. A name whose resolved lines the
+/// wire cannot carry whole, or that resolves to a second line of a
+/// single-valued header, keeps its carried lines, its refusal pushed onto
+/// `skipped`.
 fn restated<D: Draft>(
     sets: &[&SipHeaderUpdates],
     takes: impl Fn(&str) -> bool,
@@ -482,13 +484,19 @@ pub fn add_to_minted(
 /// `req`, a new request, with every add of `adds` whose name it carries no
 /// line of: the lines a builder states only where the built message lacks
 /// the name, held to `first_ingress`. An add skipped is pushed onto
-/// `skipped`.
+/// `skipped`, one of a header a built message does not take (any but a
+/// [`Restatement::Free`] one) included.
 pub fn with_adds(
     req: SipRequest,
     adds: &[(String, Vec<String>)],
     first_ingress: &FirstIngressBound,
     skipped: &mut Vec<WriteRefusal>,
 ) -> SipRequest {
+    let untaken = |name: &str| !restatable(name) && !req.has(&HeaderName::from(name));
+    skipped.extend(adds.iter().filter(|(name, _)| untaken(name)).map(|(name, _)| WriteRefusal {
+        position: write_check::Position::HeaderName,
+        reason: format!("{name} is added to no INVITE already built"),
+    }));
     let set = as_adds(adds.iter());
     let bound = Some(first_ingress);
     restated(&[&set], restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)

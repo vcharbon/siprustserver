@@ -106,6 +106,18 @@ impl Harness {
         Self::on_streams(scenario_name, net, Some(StreamBinds::all().secured(securing)))
     }
 
+    /// [`over_connections`](Self::over_connections), at `addrs` alone where it names any,
+    /// the peers of each listener told apart by the trust zones `zone_of` gives.
+    pub fn over_connections_of_zones(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        zone_of: sip_net::stream::TrustZoneOf,
+        addrs: Option<&[&str]>,
+    ) -> Self {
+        let binds = addrs.map_or_else(StreamBinds::all, |addrs| StreamBinds::at(parsed(addrs)));
+        Self::on_streams(scenario_name, net, Some(binds.zoned_by(zone_of)))
+    }
+
     fn on_simulated(
         scenario_name: impl Into<String>,
         net: sip_net_testkit::SimulatedSignalingNetwork,

@@ -24,6 +24,7 @@ use sip_txn::TransactionLayer;
 
 use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
+use super::sender::Sender;
 use super::RouterCtx;
 use crate::admission::{class_of, first_refusal, Refusals, RouterReadings};
 use crate::capacity::{CapacityReading, Occupancy};
@@ -50,7 +51,7 @@ type ByCall = HashMap<Arc<str>, Vec<HeldInvite>>;
 #[derive(Debug)]
 struct HeldInvite {
     cseq: u32,
-    /// The authenticated peer that sent it, if any.
+    /// The authenticated peer that sent it, or its trust zone, if either is known.
     peer: Option<Arc<str>>,
     holds: u32,
 }
@@ -153,16 +154,16 @@ pub(super) fn is_copy(ctx: &RouterCtx, call_ref: &str, req: &SipRequest) -> bool
     invite_here(ctx, call_ref, req.cseq().seq())
 }
 
-/// Whether the INVITE of `call_ref` carrying CSeq `cseq` that `peer` cancels is
-/// here, as [`invite_here`] tells, and no other peer's.
+/// Whether the INVITE of `call_ref` carrying CSeq `cseq` that `sender` cancels is
+/// here, as [`invite_here`] tells, and nobody else's.
 pub(super) fn cancelled_here(
     ctx: &RouterCtx,
     call_ref: &str,
     cseq: u32,
-    peer: Option<&str>,
+    sender: Sender<'_>,
 ) -> bool {
-    let its_own = |call: &Call| copies(call, cseq) && call.a_leg.peer_name() == peer;
-    ctx.unborn.holds_of(call_ref, cseq, peer)
+    let its_own = |call: &Call| copies(call, cseq) && Sender::with(&call.a_leg) == sender;
+    ctx.unborn.holds_of(call_ref, cseq, sender.name())
         || ctx.state.resident(call_ref).is_some_and(|call| its_own(&call))
 }
 

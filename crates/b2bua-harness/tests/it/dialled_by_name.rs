@@ -268,6 +268,7 @@ async fn a_leg_states_the_host_its_home_names_in_its_contact() {
             transport: config.sip_transport,
             contact_host: Some("sbc1.example.com".parse().unwrap()),
             contact_port: None,
+            realm: None,
         }];
     })
     .await;

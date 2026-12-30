@@ -11,8 +11,8 @@ use std::sync::Arc;
 use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
-use sip_net::stream::{Ends, PeerIdentity};
-use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
+use sip_net::stream::{Ends, PeerIdentity, PeerName, TrustZone};
+use sip_net::{ConnectionId, OpenAt, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::addr::ProxyAddr;
 use crate::headers::via_cookie_params;
@@ -30,6 +30,8 @@ const CONNECTION: &str = "cn";
 pub(in crate::core) struct OnConnection {
     connection: Option<ConnectionId>,
     peer: Option<Arc<PeerIdentity>>,
+    /// The trust zone of its sender, where nobody authenticates it.
+    zone: Option<TrustZone>,
     /// The authenticated peer a worker's message is for.
     meant_for: Option<Box<PeerAt>>,
 }
@@ -39,7 +41,35 @@ impl OnConnection {
         Self {
             connection: packet.connection,
             peer: packet.peer.clone(),
+            zone: packet.zone.clone(),
             meant_for: packet.meant_for.clone(),
+        }
+    }
+}
+
+/// Who a worker is told a message came from.
+#[derive(Debug, Clone)]
+pub(in crate::core) enum Sender {
+    /// Nobody authenticated, on a face whose zones are not told apart; this proxy's own
+    /// word over TCP too.
+    Unknown,
+    Peer(Arc<PeerIdentity>),
+    In(TrustZone),
+}
+
+impl Sender {
+    /// Who sent `msg`, which came as `on` says.
+    fn of(on: &OnConnection, msg: &SipMessage) -> Self {
+        let zone = || on.zone.clone().map(Self::In);
+        let peer = on.peer.as_ref().map(|peer| Self::Peer(as_told(peer, msg)));
+        peer.or_else(zone).unwrap_or(Self::Unknown)
+    }
+
+    fn origin(&self) -> Origin<'_> {
+        match self {
+            Self::Unknown => Origin::Nobody,
+            Self::Peer(peer) => Origin::Peer(peer),
+            Self::In(zone) => Origin::InZone(zone),
         }
     }
 }
@@ -49,12 +79,14 @@ impl OnConnection {
 pub(in crate::core) enum Whose {
     /// Whoever is at the address.
     Address,
-    /// For a worker, in the name of the peer that sent it, if any is authenticated, and
-    /// the other worker that holds the call, for when that one is lost.
-    From(Option<Arc<PeerIdentity>>, Option<SocketAddr>),
+    /// For a worker, in the name of who sent it, and the other worker that holds the call,
+    /// for when that one is lost.
+    From(Sender, Option<SocketAddr>),
     /// For a worker, this proxy's own word that its request reached nobody.
     Unreached,
     For(Recipient),
+    /// For whoever is on this connection, or else for the authenticated peer it was of.
+    Back(ConnectionId, Option<PeerName>),
 }
 
 impl Whose {
@@ -67,12 +99,14 @@ impl Whose {
     ) -> Result<(), SendError> {
         match self {
             Self::Address => endpoint.send_to(bytes, dst).await,
-            Self::From(peer, other) => {
-                let origin = peer.as_ref().map_or(Origin::Nobody, Origin::Peer);
-                endpoint.pass_on(bytes, dst, origin, *other).await
+            Self::From(sender, other) => {
+                endpoint.pass_on(bytes, dst, sender.origin(), *other).await
             }
             Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached, None).await,
             Self::For(recipient) => endpoint.send_on(bytes, dst, recipient).await,
+            Self::Back(connection, _) => {
+                endpoint.send_on(bytes, dst, &Recipient::Connection(*connection)).await
+            }
         }
     }
 }
@@ -93,13 +127,43 @@ impl ProxyCore {
             Face::Internal => {
                 let stated = stated.filter(|_| !opens_a_call(msg));
                 let other = stated.and_then(|stated| self.other_owner(msg, stated, target));
-                Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other)
+                Whose::From(Sender::of(on, msg), other)
             }
             Face::External => match &on.meant_for {
                 Some(peer) => Whose::For(Recipient::Peer((**peer).clone())),
                 None => Whose::Address,
             },
         }
+    }
+
+    /// The listener a message to `peer` at `to`, unknown where a name leads there, leaves by,
+    /// and the address it goes to: that of the outside face, or of another core of this
+    /// proxy at one of the addresses `peer` may be connected to. Several boxes may prove its
+    /// name, and one alone knows the call: a listener the box at `to` is connected to comes
+    /// first, then one the box last heard is, and only then one any of them is. The addresses
+    /// of one realm prove names alike: a name proven at one is believed at the others.
+    pub(in crate::core) fn listener_for(
+        &self,
+        peer: &PeerAt,
+        to: Option<SocketAddr>,
+    ) -> (&Arc<dyn UdpEndpoint>, Option<SocketAddr>) {
+        let own = self.endpoint_of(Face::External);
+        let beside = self.beside.iter().filter(|(at, _)| peer.or_on.contains(at));
+        let listeners: Vec<_> = std::iter::once(own).chain(beside.map(|(_, it)| it)).collect();
+        let last = peer.last_at.filter(|last| to.is_none_or(|to| to.ip() == last.ip()));
+        let sought = [
+            to.map(OpenAt::Exactly),
+            last.map(OpenAt::Exactly),
+            to.map(|to| OpenAt::From(to.ip())),
+            peer.last_at.map(OpenAt::Exactly),
+            peer.last_at.map(|last| OpenAt::From(last.ip())),
+            Some(OpenAt::Anywhere),
+        ];
+        let open = |at| listeners.iter().find(|it| it.is_open_to(&peer.name, at)).copied();
+        let listener = sought.into_iter().flatten().find_map(open).unwrap_or(own);
+        let is_there = |last: &SocketAddr| listener.is_open_to(&peer.name, OpenAt::Exactly(*last));
+        let to = to.or_else(|| peer.last_at.filter(is_there));
+        (listener, to.or_else(|| listener.address_of(&peer.name)))
     }
 
     /// Where the worker is that holds the call of `msg` beside the one at `target`, by
@@ -136,7 +200,7 @@ impl ProxyCore {
         let Some(on) = arrival.on else { return (Whose::Address, None) };
         if egress == Face::Internal {
             let other = self.other_owner(msg, &via_cookie_params(ours), target);
-            return (Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other), None);
+            return (Whose::From(Sender::of(on, msg), other), None);
         }
         if arrival.face == Face::External {
             return (Whose::Address, None);
@@ -146,8 +210,12 @@ impl ProxyCore {
             let name = peer.map(|peer| &peer.name);
             self.endpoint_of(egress).connection_of(number, name)
         });
-        let whose = match (connection, peer) {
-            (Some(connection), _) => Whose::For(Recipient::Connection(connection)),
+        let is_open = |connection| {
+            let own = self.endpoint_of(egress);
+            peer.is_none_or(|peer| own.is_open_to(&peer.name, OpenAt::On(connection)))
+        };
+        let whose = match (connection.filter(|it| is_open(*it)), peer) {
+            (Some(connection), peer) => Whose::Back(connection, peer.map(|peer| peer.name.clone())),
             (None, Some(peer)) => Whose::For(Recipient::Peer(peer.clone())),
             (None, None) => Whose::Address,
         };
@@ -168,8 +236,9 @@ impl ProxyCore {
             }
             (Face::External, None) => (Whose::Address, None),
             (Face::Internal, _) => {
-                let in_its_place = |peer: &PeerAt| self.standing_for(peer);
-                (Whose::From(on.meant_for.as_deref().map(in_its_place), None), Some(arrival.src))
+                let in_its_place = |peer: &PeerAt| Sender::Peer(self.standing_for(peer));
+                let sender = on.meant_for.as_deref().map_or(Sender::Unknown, in_its_place);
+                (Whose::From(sender, None), Some(arrival.src))
             }
         }
     }
@@ -197,7 +266,7 @@ impl ProxyCore {
 
     /// The peer `peer` names, for what this proxy answers a worker in its place: it was
     /// heard nowhere else than the worker says.
-    fn standing_for(&self, PeerAt { name, last_at }: &PeerAt) -> Arc<PeerIdentity> {
+    fn standing_for(&self, PeerAt { name, last_at, .. }: &PeerAt) -> Arc<PeerIdentity> {
         let outside = self.endpoint_of(Face::External).local_addr();
         Arc::new(PeerIdentity::told(
             name.clone(),

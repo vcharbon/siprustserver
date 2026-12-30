@@ -436,8 +436,8 @@ pub struct FailoverHarness {
     /// judged at the Drop only by the rules decided at one node: each carries
     /// part of a dialog.
     relay_lanes: Vec<String>,
-    /// The outside addresses the proxy holds connections at; none by default.
-    outsides: Vec<sip_net::link::Outside>,
+    /// The outside addresses the proxies hold connections at; none by default.
+    doors: connections::Doors,
     /// The SIP fabric under the recording, kept to share an address.
     sip_net: sip_net_testkit::SimulatedSignalingNetwork,
     /// Injected timeline markers (crash/reboot/failover/partition/…).
@@ -628,7 +628,7 @@ impl FailoverHarness {
             repl_addrs,
             all_worker_sip_addrs: Vec::new(),
             relay_lanes: Vec::new(),
-            outsides: Vec::new(),
+            doors: connections::Doors::default(),
             sip_net,
             markers: Vec::new(),
             event_seq,
@@ -891,7 +891,7 @@ impl FailoverHarness {
             // Placeholder; replaced by the real handle setup() builds, just below.
             membership: Arc::new(SimulatedMembership::new(vec![])),
             harness: self.harness.clone(),
-            linked: connections::Linked::at(&self.outsides),
+            linked: connections::Linked::to(self),
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),

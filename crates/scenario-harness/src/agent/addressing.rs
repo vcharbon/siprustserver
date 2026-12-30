@@ -75,7 +75,7 @@ pub(super) fn via_addr(via: &Via) -> Option<SocketAddr> {
 /// The address a response to `req` must be sent to: the topmost Via's sent-by
 /// (RFC 3261 §18.2.2). (`received=`/`rport=` are not stamped by this harness's
 /// `generate_response`, so the sent-by host:port is authoritative here.)
-pub(super) fn top_via_addr(req: &SipRequest) -> Option<SocketAddr> {
+pub(crate) fn top_via_addr(req: &SipRequest) -> Option<SocketAddr> {
     via_addr(req.top_via())
 }
 

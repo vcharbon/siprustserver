@@ -43,7 +43,7 @@ impl Owner {
     /// counted dropped only if it never left), the 2xx's dialog is recorded
     /// with its first arrival (ADR-0063 §1),
     /// Timer M holds it from this 2xx, and it leaves its call's books
-    /// ([`Owner::settle_accepted`]). The parsed INVITE, several times the size
+    /// ([`Owner::settle`]). The parsed INVITE, several times the size
     /// of its image, gives way to that image, all an Accepted txn reads of it
     /// beside its CSeq number; the orphan path parses the image again
     /// ([`Owner::accepted_invite`]).
@@ -75,7 +75,7 @@ impl Owner {
         self.cancel_timer(keys.1);
         self.cancel_timer(keys.2);
         self.hold(TxnRef::Client(branch), Hold::TimerM);
-        self.settle_accepted(branch);
+        self.settle(branch);
     }
 
     /// The branch and home of the Accepted INVITE client txn the TU's `ack`
@@ -87,7 +87,7 @@ impl Owner {
         let txns = call_ref.as_deref().and_then(|cr| self.txn_index.get(cr))?;
         let (call_id, from_tag) = (ack.call_id().as_str(), ack.from().tag().unwrap_or_default());
         let seq = ack.cseq().seq();
-        txns.accepted.iter().find_map(|b| {
+        txns.settled.iter().find_map(|b| {
             self.clients
                 .get(b)
                 .filter(|t| {

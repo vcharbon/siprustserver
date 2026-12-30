@@ -7,6 +7,7 @@
 <scenario name="peer uas: OPTIONS crosses the BYE">
   <recv request="INVITE" crlf="true">
     <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="inv_via"/>
       <ereg regexp=".*" search_in="hdr" header="From:" assign_to="caller"/>
       <ereg regexp="sip:[^>;]*" search_in="hdr" header="Contact:" assign_to="caller_contact"/>
     </action>
@@ -71,12 +72,28 @@
       Content-Length: 0
     ]]>
   </send>
-  <recv response="200" timeout="5000">
+  <recv response="200" timeout="5000" next="done">
     <action>
       <ereg regexp="CSeq: *1 OPTIONS" search_in="msg" check_it="true" assign_to="answer_cseq"/>
       <ereg regexp="SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-origin-" search_in="msg" check_it="true" assign_to="answer_via"/>
       <ereg regexp="Record-Route: .sip:192.0.2.1:5060;lr." search_in="msg" check_it="true" assign_to="answer_rr"/>
     </action>
   </recv>
+  <!-- Absorbs a copy of the caller's INVITE, which a stall over T1 draws (sipp_pairing.py, PEERS). -->
+  <label id="_unexp.main"/>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp=".*" search_in="hdr" header="Via:" start_line="true" assign_to="copy_via"/>
+      <strcmp variable="copy_via" variable2="inv_via" check_it="true"/>
+    </action>
+  </recv>
+  <nop>
+    <action>
+      <jump variable="_unexp.retaddr"/>
+      <pauserestore variable="_unexp.pausedaddr"/>
+      <assign assign_to="_unexp.retaddr" value="0"/>
+    </action>
+  </nop>
+  <label id="done"/>
   <Reference variables="answer_cseq,answer_via,answer_rr"/>
 </scenario>

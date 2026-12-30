@@ -43,7 +43,7 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Message budget**: a Call-ID's datagram cap, then mute. ADR-0063.
 - **Home**: a local address a transaction layer serves. ADR-0079, 0085.
 - **Leg's home**: the home a leg's messages leave from. ADR-0080.
-- **Leg's peer**: the authenticated peer it is with. ADR-0087.
+- **Leg's peer**: the authenticated peer it is with, else its trust zone. ADR-0087.
 - **Snooze**: a timer fire a rule puts off one step, counted per key.
 - **Admission ladder**: ordered rungs that may refuse a new INVITE, CPS last. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID.
@@ -76,9 +76,9 @@ Definitions: [ha-replication.md](docs/glossary/ha-replication.md).
 - **Replication sync level** (`B2BUA_REPL_SYNC`): `off` or `applied`, when a turn's outbox entries leave relative to their write. ADR-0055.
 - **Turn commit**: the one tail of a call's turn: persist, queue sends on the outbox, end the call. ADR-0055.
 - **Rider**: what the router sends behind a call's latest write outside a turn's commit.
-- **Silent stream**: a replication stream silent for the 15 s idle bound. ADR-0045.
+- **Silent stream**: a replication stream silent for the idle bound. ADR-0045.
 - **Settled membership**: the membership view readiness reads. ADR-0045.
-- **Failure domain** (informally **zone**): the blast radius a primary and its backup would be split across. ADR-0015.
+- **Failure domain**: the blast radius a primary and its backup would be split across. ADR-0015.
 - **Distinct-zone backup**: a call's backup in another failure domain. ADR-0015.
 - **Unwired node**: a b2bua with no replication store, building no replication part.
 - **Reclaim stream** vs **Backup stream**: the two pull flows. ADR-0014.

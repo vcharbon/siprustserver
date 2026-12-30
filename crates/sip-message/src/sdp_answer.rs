@@ -19,6 +19,7 @@ use crate::sdp_doc::{
 };
 use crate::sdp_layout::rejected_m_value;
 
+mod exclusion;
 mod formats;
 mod reject;
 
@@ -27,7 +28,7 @@ pub use reject::reject_offer;
 
 use lookup_map::LookupMap;
 
-use formats::{is_dynamic, FormatTable};
+use formats::{is_dynamic, FormatTable, PayloadIds};
 
 /// Whose order of preference picks the one format an answered stream keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,11 +77,18 @@ pub enum FormatPreference {
 ///
 /// A static format (below 96) is common by number; a dynamic one by encoding
 /// (name, clock rate, channels, RFC 4566 §6), whatever number each side gives
-/// it; any other format token by equality. AMR and AMR-WB formats are common
-/// only in the same `octet-align` mode (RFC 4867 §8.3.1); other `fmtp`
-/// parameters are not compared. A rejected m-line carries no attribute, and
-/// `own`'s first media-level `c=` line where `own` states no session-level one
-/// (RFC 4566 §5.7).
+/// it; any other format token by equality. Formats matched by encoding are not
+/// common where their `fmtp` parameters exclude each other: AMR and AMR-WB in
+/// another `octet-align` mode (0 where left out) or, both stated, under
+/// disjoint `mode-set`s (RFC 4867 §8.3.1); H.264, both stated, under another
+/// `packetization-mode` (RFC 6184 §8.2.2). No other parameter is compared.
+/// A static number each side binds to another encoding does not stand in for a
+/// format so excluded before it.
+/// Departure from RFC 4867 §8.3.1 and RFC 6184 §8.2.2: the answer states `own`'s
+/// `mode-set`, H.264 profile and `packetization-mode`, not the offer's.
+///
+/// A rejected m-line carries no attribute, and `own`'s first media-level `c=`
+/// line where `own` states no session-level one (RFC 4566 §5.7).
 pub fn answer_from_own(
     offer: &[u8],
     own: &[u8],
@@ -253,30 +261,23 @@ fn kept_formats(
     own: &MediaLine,
     preference: FormatPreference,
 ) -> Option<Vec<Kept>> {
-    let offered_table = FormatTable::of(offered);
-    let own_table = FormatTable::of(own);
-    let common: Vec<Kept> = match preference {
+    let mut ids = PayloadIds::default();
+    let offered_table = FormatTable::of(offered, &mut ids);
+    let own_table = FormatTable::of(own, &mut ids);
+    let common: Vec<(&str, &str)> = match preference {
         FormatPreference::Offerer => offered
             .formats
             .iter()
-            .filter_map(|f| {
-                Some(Kept { own: own_table.counterpart(f, &offered_table)?, offered: f.clone() })
-            })
+            .filter_map(|f| Some((f.as_str(), own_table.counterpart(f, &offered_table)?)))
             .collect(),
         FormatPreference::Answerer => own
             .formats
             .iter()
-            .filter_map(|f| {
-                Some(Kept { offered: offered_table.counterpart(f, &own_table)?, own: f.clone() })
-            })
+            .filter_map(|f| Some((offered_table.counterpart(f, &own_table)?, f.as_str())))
             .collect(),
     };
-    let events = |k: &Kept| {
-        offered_table
-            .encoding(&k.offered)
-            .is_some_and(|enc| enc.split('/').next() == Some("telephone-event"))
-    };
-    let codec = common.iter().position(|k| !events(k))?;
+    let events = |(offered, _): &(&str, &str)| offered_table.is_telephone_event(offered);
+    let codec = common.iter().position(|pair| !events(pair))?;
     let te = offered
         .r#type
         .eq_ignore_ascii_case("audio")
@@ -287,7 +288,7 @@ fn kept_formats(
             .into_iter()
             .enumerate()
             .filter(|(i, _)| *i == codec || Some(*i) == te)
-            .map(|(_, k)| k)
+            .map(|(_, (offered, own))| Kept { offered: offered.to_string(), own: own.to_string() })
             .collect(),
     )
 }

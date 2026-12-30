@@ -56,6 +56,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     let pool = worker_pool(&cfg.workers, clock.clone()).map_err(|e| refusal(&[e]))?;
     let registry = pool.registry.clone();
     outside.check(&*registry).map_err(|wrong| refusal(&wrong))?;
+    let closing = outside.closing_within(cfg.drain_grace).map_err(|wrong| refusal(&[wrong]))?;
     let Sockets { metrics: metrics_listener, shards, probe: probe_ep, notice: notice_ep } =
         bind_sockets(&cfg, &clock, &metrics, &registry).await?;
 
@@ -137,6 +138,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     let net = RealSignalingNetwork::new();
     let over_connections = outside.serve(&net, (&cfg, &shared), placing, recv_shards).await?;
     let shown = over_connections.shown;
+    let held: Vec<_> = shown.listeners.iter().map(|(_, listener)| listener.clone()).collect();
     cores.extend(over_connections.cores);
     if !prewarm_targets.is_empty() {
         for core in &cores {
@@ -234,7 +236,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
         _ = sigterm => {
             tracing::info!(signal = "SIGTERM", drain_grace_ms, "draining");
             draining.store(true, Ordering::Relaxed);
-            tokio::time::sleep(drain_grace).await;
+            closing.drain(&held, drain_grace).await;
             tracing::info!("drain grace elapsed — exiting");
             0
         }

@@ -143,7 +143,7 @@ pub struct ActorState<'c> {
     /// CSeq, so a non-2xx final (a 491 glare reject) is hop-ACKed (§17.1.1.3).
     /// Cleared with its [`Round::Reinvite`](super::offer_rounds::Round) on the
     /// 2xx or the 491; boxed, as the table outlives its entries.
-    pub(super) sent_reinvite_txns: HashMap<u32, Box<crate::InDialogTxn>>,
+    pub(super) sent_reinvite_txns: SentReinvites,
     /// A pending §14.1 re-INVITE glare RETRY (C4/S5): set when our re-INVITE
     /// drew a 491, fires after the owner/non-owner dwell to re-originate it.
     pub(super) reinvite_retry: Option<Instant>,
@@ -325,7 +325,7 @@ impl<'c> ActorState<'c> {
             holds: Box::new(super::answers::Holds::new(spec.answers)),
             reinvite_retries: 0,
             fork_answer: None,
-            sent_reinvite_txns: HashMap::new(),
+            sent_reinvite_txns: SentReinvites::default(),
             reinvite_retry: None,
             reinvite_retry_offers: false,
             update_retry: None,
@@ -447,6 +447,31 @@ impl<'c> ActorState<'c> {
     pub(super) fn reoffer(&mut self, dialog: DialogKey, fallback: &'static str) -> String {
         let own = self.media.reoffer_sdp().unwrap_or(fallback);
         self.sessions.reoffer(dialog, own)
+    }
+}
+
+/// The client transactions of an actor's re-INVITEs by CSeq. Those left as the actor ends, a
+/// call it gave up on among them, stay its endpoint's, which ACKs their non-2xx final
+/// (RFC 3261 §17.1.1.3).
+#[derive(Default)]
+pub(super) struct SentReinvites(HashMap<u32, Box<crate::InDialogTxn>>);
+
+impl std::ops::Deref for SentReinvites {
+    type Target = HashMap<u32, Box<crate::InDialogTxn>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SentReinvites {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for SentReinvites {
+    fn drop(&mut self) {
+        self.0.values().for_each(|txn| txn.abandon());
     }
 }
 

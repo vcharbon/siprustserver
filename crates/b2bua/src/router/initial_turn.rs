@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use call::{Call, LegPeer, TerminationCause};
+use call::{Call, TerminationCause};
 use sip_message::{SipMessage, SipRequest};
 use sip_txn::HomeId;
 
@@ -14,6 +14,7 @@ use super::commit::{behind_the_write, Rider};
 use super::pinned::{Missing, TurnConfig};
 use super::reply_to::reply_to;
 use super::responses::{build_merged_482, build_unborn_500};
+use super::sender::Sender;
 use super::topology_cookie::topology_from_cookie;
 use super::unrestored::{judge, Judged};
 use super::RouterCtx;
@@ -62,18 +63,20 @@ pub(super) async fn arrived(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
-    let CallEvent::Sip { message, src, datagram, home, peer, caller, .. } = event else {
+    let CallEvent::Sip { message, src, datagram, home, caller, .. } = event else {
         return Turn::Consumed;
     };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
     if admitted.is_none() || ctx.state.contains(call_ref) {
-        match judge(ctx, call_ref, (req, (*home, peer.as_deref())), unrestored, event, turn).await {
+        match judge(ctx, call_ref, (req, (*home, Sender::of_event(event))), unrestored, event, turn)
+            .await
+        {
             Judged::Left => return Turn::Consumed,
             Judged::Gone => return Turn::Shed,
             Judged::Merged => {}
         }
     }
-    let from = (*src, *home, peer.as_deref());
+    let from = (*src, *home, Sender::of_event(event));
     let arrived = (datagram, caller.as_deref());
     initial_invite_turn(ctx, call_ref, req, from, arrived, now_ms, admitted, turn).await
 }
@@ -104,7 +107,7 @@ pub(super) async fn arrived(
 /// call, `None` for a copy, whose budget only ends its wait for its permits: it
 /// asks nothing and answers at once. Every identifier the turn mints is drawn
 /// from `turn`; `datagram` is the INVITE as it arrived on the home at place
-/// `home`, where the caller's leg lives (ADR-0080), from `peer`, whom that leg
+/// `home`, where the caller's leg lives (ADR-0080), from `sender`, whom that leg
 /// is with and of whom `caller` is what the decision is told, `datagram` being what a
 /// trace activation backfills its `sip.in` from. The turn closes at the clock's
 /// reading after its consult, so a lifecycle handler's deadline runs from the
@@ -114,7 +117,7 @@ async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     req: &sip_message::SipRequest,
-    (src, home, peer): (SocketAddr, u8, Option<&str>),
+    (src, home, sender): (SocketAddr, u8, Sender<'_>),
     (datagram, caller): (&sip_message::Bytes, Option<&call::AuthenticatedPeer>),
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
@@ -131,7 +134,7 @@ async fn initial_invite_turn(
     if let Some(waited) = budget.elapsed() {
         ctx.metrics.observe_new_call_turn_wait(waited);
     }
-    if super::wrong_home::falls_on_a_call_of_others(ctx, call_ref, req, (home, peer)) {
+    if super::wrong_home::falls_on_a_call_of_others(ctx, call_ref, req, (home, sender)) {
         refuse_identity_in_use(ctx, None, req, (src, home), &mut turn.ids).await;
         return Turn::Consumed;
     }
@@ -180,10 +183,10 @@ async fn initial_invite_turn(
     }
 
     let wrote_from = caller.map_or(src, |caller| caller.from);
-    let peer = peer.map(|name| LegPeer { name: name.into(), last_at: Some(wrote_from) });
-    let named = (call_ref.to_string(), peer);
+    let named = (call_ref.to_string(), sender.peer_of_a_leg(wrote_from));
     let mut call =
         build_initial_call_as(req, src, (&ctx.config, home), named, &mut turn.ids, now_ms);
+    call.a_leg.zone = sender.zone_of_a_leg();
     call.caller_peer = caller.cloned().map(Box::new);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);

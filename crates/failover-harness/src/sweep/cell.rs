@@ -36,14 +36,15 @@ use super::end_known::{self, Survival};
 use super::parties::{self, Parties, ALICE};
 use super::quiet::{self, Silence};
 use super::stopping::MetByTheExit;
+use super::striking::strike;
 use super::uncut::Observed;
 use super::window::{self, Windows};
-use super::SweepShape;
 use super::{new_call, service_deadline, taken};
+use super::{Front, SweepShape};
 use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
-use crate::turn_points::{HeldTurn, Released, Turn, TurnPoint};
+use crate::turn_points::{Released, Turn, TurnPoint};
 use crate::windows::{self, CutFacts, Kind, Row, Strike, Tier};
 use crate::OwnedLapses;
 
@@ -85,6 +86,13 @@ pub struct CellReport {
     /// How long no message of the call had been on any hop when the incident
     /// struck.
     pub silent_for: Duration,
+    /// How long after the strike the next one was sent; `None` where none was.
+    pub next_after: Option<Duration>,
+    /// The first message after the strike between a proxy and a party of the lost side went
+    /// to that party.
+    pub written_first: bool,
+    /// Its parties may each have missed a message lost with a connection.
+    pub excused: bool,
     /// The nodes whose transaction layer sent held messages at their bound
     /// in the run, before the strike or after it, once each.
     pub bound_passed_on: Vec<String>,
@@ -159,6 +167,57 @@ fn measure_uncut(
     cell.windows = window::measure(points, call_ref, turns, &entries, primary);
 }
 
+/// The parties of `ctx` accept what `strike` may cost them.
+fn accept_what_it_costs(ctx: &CallCtx, strike: Strike, level: SyncLevel, cut: Cut) {
+    if goal_drop_row(strike, level).is_some() {
+        ctx.accept_clean_ends();
+    }
+    if cut.incident.kills_the_primary() {
+        ctx.accept_lost_provisionals();
+    }
+}
+
+/// The call as the incident struck it.
+#[derive(Default)]
+struct AtTheStrike {
+    /// When the last message before it was sent.
+    last_ms: u64,
+    /// The instant, and the capture place of that message; `None` with no strike.
+    at: Option<(u64, Option<u64>)>,
+    silent_for: Duration,
+    /// See [`CellReport::unaccepted`].
+    unaccepted: bool,
+    /// See [`CellReport::excused`].
+    excused: bool,
+}
+
+impl AtTheStrike {
+    /// The call of `shape` in `cluster` just before `cut`, its parties excused what they may
+    /// miss.
+    fn of(shape: &dyn SweepShape, cluster: &Cluster, cut: Cut) -> Self {
+        let entries = cluster.fh.sip_entries();
+        let now_ms = now_ms(cluster);
+        let silent_for = quiet::silent_for(&entries, now_ms);
+        let alice = ALICE.parse().expect("alice's address");
+        Self {
+            last_ms: entries.iter().map(|e| e.sent_ms).max().unwrap_or(0),
+            at: Some((now_ms, entries.iter().map(|e| e.seq).max())),
+            silent_for,
+            unaccepted: !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice),
+            excused: quiet::excuse_what_dies_unread(shape, cut, silent_for, &cluster.fh),
+        }
+    }
+
+    /// Notes in `cell` how it was, and what `entries`, the run's messages, tell came next.
+    fn note_in(&self, cell: &mut CellReport, front: Front, entries: &[RecordedSipEntry]) {
+        cell.unaccepted = self.unaccepted;
+        cell.silent_for = self.silent_for;
+        cell.excused = self.excused;
+        cell.next_after = self.at.and_then(|at| quiet::next_after(entries, at));
+        cell.written_first = self.at.is_some_and(|(_, last)| front.is_written_first(entries, last));
+    }
+}
+
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
 /// `report` keeps the cell's unified report under `target/seq-reports/`, and
 /// its capture in what it measured. `owned` holds the cell's lease to a
@@ -185,6 +244,9 @@ pub async fn run_cell(
         cluster.fh.lapses_owned_by(owned);
     }
     let parties = Parties::bind(&cluster.fh, &shape.shared_callees()).await;
+    if shape.front() != Front::OneProxy {
+        parties::connect_a_neighbour(&cluster.fh).await;
+    }
     let placement = cluster.place_next_call(&parties.alice, PRIMARY);
     let primary_addr = cluster.node(&placement.primary).sip_addr();
     let delay = shape.replication_delay_ms();
@@ -205,12 +267,11 @@ pub async fn run_cell(
 
     let mut verdict = None;
     let mut struck = None;
-    let mut unaccepted = false;
-    let mut struck_ms = 0;
-    let mut silent_for = Duration::ZERO;
+    let mut before = AtTheStrike::default();
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
+    let mut settles_at = tokio::time::Instant::now();
     let mut was_clear = false;
     let mut lease_freed_while_up = 0;
     loop {
@@ -219,22 +280,9 @@ pub async fn run_cell(
             held = async { awaited.as_mut().expect("guarded").reached().await }, if awaited.is_some() => {
                 awaited = None;
                 let cut = cut.expect("armed");
-                let alice = ALICE.parse().expect("alice's address");
-                let entries = cluster.fh.sip_entries();
-                struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
-                silent_for = quiet::silent_for(&entries, now_ms(&cluster));
-                unaccepted =
-                    !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
-                if !cut.incident.is_planned() {
-                    quiet::excuse_what_dies_unread(shape, silent_for, &cluster.fh);
-                }
+                before = AtTheStrike::of(shape, &cluster, cut);
                 let strike = strike(&mut cluster, &placement, cut, held);
-                if goal_drop_row(strike, level).is_some() {
-                    ctx.accept_clean_ends();
-                }
-                if cut.incident.kills_the_primary() {
-                    ctx.accept_lost_provisionals();
-                }
+                accept_what_it_costs(&ctx, strike, level, cut);
                 struck = Some(strike);
                 aftermath = Aftermath::of(cut.incident, &mut cluster, &placement.primary);
             }
@@ -243,9 +291,10 @@ pub async fn run_cell(
             }
             v = &mut run, if verdict.is_none() => {
                 verdict = Some(v);
+                settles_at = tokio::time::Instant::now() + SETTLE_STEP;
                 lease_freed_while_up = cluster.limiter.stats().lease_expired_calls;
             }
-            () = tokio::time::sleep(SETTLE_STEP), if verdict.is_some() => {
+            () = tokio::time::sleep_until(settles_at), if verdict.is_some() => {
                 let answered = parties.answer_strays().await;
                 let awaiting_ack = parties.repeat_unacked_finals().await;
                 let awaiting_answer = parties.repeat_unanswered_requests().await;
@@ -263,6 +312,7 @@ pub async fn run_cell(
                     break;
                 }
                 was_clear = quiet;
+                settles_at = tokio::time::Instant::now() + SETTLE_STEP;
             }
         }
     }
@@ -285,12 +335,12 @@ pub async fn run_cell(
     let mut cell = CellReport {
         tier: cluster.fh.tier(),
         observed,
-        unaccepted,
-        silent_for,
         lease_freed: cluster.limiter.stats().lease_expired_calls,
         lease_freed_while_up,
         ..CellReport::default()
     };
+    let AtTheStrike { last_ms: struck_ms, unaccepted, .. } = before;
+    before.note_in(&mut cell, shape.front(), &cluster.fh.sip_entries());
     if unaccepted {
         let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
         let silence =
@@ -393,6 +443,10 @@ async fn start_cluster(
     let recipe = shape.recipe();
     if let Some(transport) = shape.connections() {
         let parties = [ALICE, parties::BOB, parties::BOB2, parties::CHARLIE, parties::MEDIA];
+        if shape.front() != Front::OneProxy {
+            let of_two = Cluster::start_over_crossed_proxies;
+            return of_two(transport, name, &recipe, &parties, level).await;
+        }
         return Cluster::start_over_at(transport, name, &recipe, &parties, level).await;
     }
     match cut.map(|c| c.incident) {
@@ -589,89 +643,6 @@ fn first_call(cluster: &Cluster, name: &str) -> String {
         .first_call()
         .map(|(call_ref, _)| call_ref)
         .unwrap_or_else(|| panic!("[{name}] no call took a turn"))
-}
-
-/// Befall the call's owners with `cut`'s incident while `held`, if a turn runs,
-/// stands at its turn point, and strike it on the harness. A node the incident
-/// kills stays frozen there; any other goes on. Returns the strike.
-fn strike(
-    cluster: &mut Cluster,
-    placement: &Placement,
-    cut: Cut,
-    held: Option<HeldTurn>,
-) -> Strike {
-    let strike = strike_of(cluster, held.as_ref(), cut);
-    cluster.fh.strike(strike);
-    let victim = match cut.incident {
-        Incident::PrimaryKilled | Incident::UnbackedKilled => {
-            cluster.kill(&placement.primary, &placement.backup);
-            Some(placement.primary.as_str())
-        }
-        Incident::PrimaryRebooted => {
-            cluster.kill_and_depart(&placement.primary);
-            Some(placement.primary.as_str())
-        }
-        Incident::PrimaryKilledUnannounced => {
-            cluster.kill_unannounced(&placement.primary);
-            Some(placement.primary.as_str())
-        }
-        Incident::PrimaryRestarted => {
-            cluster.kill_unannounced(&placement.primary);
-            Some(placement.primary.as_str())
-        }
-        Incident::PrimaryVanished => {
-            cluster.vanish(placement);
-            Some(placement.primary.as_str())
-        }
-        Incident::LinkReset => {
-            cluster
-                .fh
-                .reset_link(cluster.node(&placement.primary).sip_addr(), cluster.proxy.addr());
-            None
-        }
-        Incident::StalledKilled => {
-            cluster.fh.stall(&placement.primary, &placement.backup);
-            None
-        }
-        Incident::BackupKilled => {
-            cluster.kill(&placement.backup, &placement.primary);
-            Some(placement.backup.as_str())
-        }
-        Incident::Split | Incident::SplitHealed => {
-            cluster.split(placement);
-            None
-        }
-        Incident::ReplicationCut | Incident::ReplicationCutHealed => {
-            cluster.fh.partition(&placement.primary, &placement.backup);
-            None
-        }
-        Incident::ProxiesDisagree => {
-            cluster.misread(&placement.primary);
-            None
-        }
-        Incident::PrimaryStopped | Incident::PrimaryStoppedAtOnce => None,
-    };
-    if let Some(held) = held.filter(|held| victim != Some(held.node.as_str())) {
-        held.release();
-    }
-    strike
-}
-
-/// The strike of `cut`: inside the replication window, but for a kill of the
-/// primary, announced or not, at an applied sub-point past which the primary
-/// wrote no later turn, or in a silence with every write applied: the backup
-/// then holds everything the dead primary did.
-fn strike_of(cluster: &Cluster, held: Option<&HeldTurn>, cut: Cut) -> Strike {
-    let points = cluster.fh.turn_points();
-    let all_applied = match (cut.at, held) {
-        (At::Turn(at), Some(held)) => {
-            let turns = points.turns(&held.call_ref);
-            at.point == TurnPoint::Applied && !turns.iter().skip(at.turn).any(|t| t.wrote)
-        }
-        _ => points.first_call().is_some_and(|(_, t)| t.iter().all(|t| !t.wrote || t.applied)),
-    };
-    let in_window = !(cut.incident.kills_the_primary() && all_applied);
-    Strike::Incident { incident: cut.incident, in_window }
 }
 
 /// The first outcome row `strike` opens at `level` that accepts the parties'

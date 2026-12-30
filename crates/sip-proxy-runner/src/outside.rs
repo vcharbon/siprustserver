@@ -9,11 +9,12 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use sip_message::Transport;
 use sip_net::link::{self, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts};
 use sip_net::listeners::{self, Listener};
-use sip_net::stream::{open_files, Securing};
+use sip_net::stream::{open_files, Securing, TrustZoneOf};
 use sip_net::types::{BindUdpOpts, PreIngressAction, PreIngressHook};
 use sip_net::{
     BindError, BindStreamOpts, MessageLimit, PeerRates, SignalingNetwork, StreamLimits, Traffic,
@@ -21,7 +22,7 @@ use sip_net::{
 };
 use sip_proxy::message_limit::limited;
 use sip_proxy::registry::WorkerRegistry;
-use sip_proxy::{ExternalFaceParts, IsLinked, ProxyAddr, ProxyCore, RoutingStrategy};
+use sip_proxy::{Closing, ExternalFaceParts, IsLinked, ProxyAddr, ProxyCore, RoutingStrategy};
 use tokio::runtime::Handle;
 
 use crate::binds::bind_with_retry;
@@ -41,6 +42,7 @@ pub struct OutsideFace {
     queue_max: usize,
     /// What secures its connections: those of TCP alone have none.
     securing: Option<Arc<dyn Securing>>,
+    zone_of: Option<TrustZoneOf>,
 }
 
 impl OutsideFace {
@@ -52,7 +54,15 @@ impl OutsideFace {
             limits: StreamLimits::default(),
             queue_max: DEFAULT_QUEUE_MAX,
             securing: None,
+            zone_of: None,
         }
+    }
+
+    /// Its peers, over TCP, told apart by the trust zone `zone_of` gives their address: what
+    /// one zone sends is of no call of another. The proxies of a deployment tell alike.
+    /// Over TLS a peer proves its name and no zone is read.
+    pub fn zoned_by(self, zone_of: TrustZoneOf) -> Self {
+        Self { zone_of: Some(zone_of), ..self }
     }
 
     /// TLS at `address`, secured by `securing`: a `sip_tls::Tls`, whose certificates and
@@ -137,12 +147,19 @@ pub struct OutsideFaces {
     links: Option<Links>,
     traffic: Arc<Traffic>,
     limit: Option<Arc<dyn MessageLimit>>,
+    closing: Closing,
 }
 
 impl OutsideFaces {
     /// None: the proxy serves UDP alone.
     pub fn none() -> Self {
-        Self { faces: Vec::new(), links: None, traffic: Arc::default(), limit: None }
+        Self {
+            faces: Vec::new(),
+            links: None,
+            traffic: Arc::default(),
+            limit: None,
+            closing: Closing::DEFAULT,
+        }
     }
 
     /// None yet, the workers linked to as `links` says, each peer held to the default
@@ -171,6 +188,21 @@ impl OutsideFaces {
     /// of a worker, which then drops the datagrams of others.
     pub fn unlimited(self) -> Self {
         Self { limit: None, ..self }
+    }
+
+    /// Told to stop, the proxy closes its connections as `closing` says, within its drain
+    /// (`PROXY_DRAIN_GRACE_MS`): once its addresses are led to another proxy, or its peers
+    /// connect to it again and not to that one until its exit.
+    pub fn closed_by(self, closing: Closing) -> Self {
+        Self { closing, ..self }
+    }
+
+    /// How a proxy whose drain lasts `grace` closes its connections; `Err` where it cannot.
+    pub(crate) fn closing_within(&self, grace: Duration) -> Result<Closing, String> {
+        if !self.is_empty() {
+            self.closing.fits(grace)?;
+        }
+        Ok(self.closing)
     }
 
     pub fn len(&self) -> usize {
@@ -238,7 +270,7 @@ impl Shown {
         let counted = self.links.as_ref().map(ProxyLinks::counters).unwrap_or_default();
         let mut text = self.traffic.prometheus_text();
         text.push_str(&listeners::prometheus_text(&self.listeners));
-        text.push_str(&link::families::prometheus_text(counted));
+        text.push_str(&link::families::prometheus_text(counted, &[]));
         text
     }
 }
@@ -269,6 +301,11 @@ impl OutsideFaces {
             clock: shared.clock.clone(),
         };
         let links = ProxyLinks::open(Arc::new(links.limits.sockets()), opts);
+        for (face, (name, listener)) in self.faces.iter().zip(&listeners) {
+            if !links.tell_of(face.outside(), listener) {
+                return Err(format!("{name} tells of no connection opened there"));
+            }
+        }
         let of_links = links.clone();
         let is_linked: IsLinked =
             Arc::new(move |worker| worker.to_socket_addr().is_some_and(|at| of_links.serves(at)));
@@ -281,6 +318,7 @@ impl OutsideFaces {
                 .external_face(face_parts)
                 .linked_by(is_linked.clone())
                 .also_at(self.elsewhere(cfg, face))
+                .beside(self.listeners_beside(face, &listeners))
                 .build(link)
         });
         let cores = cores.collect();
@@ -314,13 +352,26 @@ impl OutsideFaces {
         let opts =
             BindStreamOpts::new(bind).with_limits(face.limits).counted_in(self.traffic.clone());
         let securing_on = face.securing.as_ref().map(|_| securing_thread()).transpose()?;
-        let opts = BindStreamOpts { securing: face.securing.clone(), securing_on, ..opts };
+        let (securing, zone_of) = (face.securing.clone(), face.zone_of.clone());
+        let opts = BindStreamOpts { securing, zone_of, securing_on, ..opts };
         let (interval, deadline) = (cfg.bind_retry_interval, cfg.bind_retry_deadline);
         let is_in_use = |e: &BindError| e.is_addr_in_use();
         let name = face.name();
         let bind = || net.bind_stream(opts.clone());
         let bound = bind_with_retry(&name, face.address, interval, deadline, is_in_use, bind);
         Ok(bound.await?.into())
+    }
+
+    /// The `listeners`, in the order of the faces, but `face`'s own, by the address each is
+    /// stated to the workers by.
+    fn listeners_beside(
+        &self,
+        face: &OutsideFace,
+        listeners: &[Listener],
+    ) -> Vec<(SocketAddr, Arc<dyn UdpEndpoint>)> {
+        let others = self.faces.iter().zip(listeners);
+        let others = others.filter(|(other, _)| other.address != face.address);
+        others.map(|(other, (_, listener))| (other.outside().address, listener.clone())).collect()
     }
 
     /// The addresses peers may know this proxy by, stated or bound, but `face`'s own.

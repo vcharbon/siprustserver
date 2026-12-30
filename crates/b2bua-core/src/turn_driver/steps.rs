@@ -9,7 +9,7 @@ use super::peers::{
     address_of, callee_tag, contact_of, line, method_body, method_lines, parsed, reliable, request,
     request_on, response, Peers, ALICE, ALICE_TAG, BOB, CALL_ID,
 };
-use crate::answer_deadline::CONSULT_CHANGE;
+use crate::answer_deadline::{CONSULT_CHANGE, SERVICE_HTTP_RESULT};
 
 /// One step of a script, from a peer or the call's own clock. A leg names
 /// its peer: `a` is alice, `b-1` bob, any other b-leg the callee it dialled.
@@ -63,6 +63,9 @@ pub enum Step {
     FailureAnswers { outcome: &'static str, payload: serde_json::Value },
     /// The `/call/refer` consult's answer, `outcome` with `payload`.
     ReferAnswers { outcome: &'static str, payload: serde_json::Value },
+    /// The answer to the HTTP request of a service the call has awaited
+    /// longest: `status`, its entity `body`.
+    HttpAnswers { status: u16, body: Vec<u8> },
     /// The reaper's verdict on the call, of this outcome
     /// ([`crate::reaper_verdict`]).
     Reaper(&'static str),
@@ -141,6 +144,7 @@ pub(super) fn event_of(
                 to_tag: peers.on("a").and_then(|alice| alice.shown_tag.clone()),
                 at_ms: now_ms,
                 peer: None,
+                zone: None,
             };
             Some((event, "a".to_string()))
         }
@@ -158,18 +162,30 @@ pub(super) fn event_of(
             if let Some(map) = payload.as_object_mut() {
                 map.insert(CONSULT_CHANGE.into(), change.into());
             }
-            Some((internal(call, "call-failure-result", outcome, payload), "a".to_string()))
+            Some((internal(call, "call-failure-result", outcome, payload, &[]), "a".to_string()))
         }
         Step::ReferAnswers { outcome, payload } => {
-            let event = internal(call, "refer-http-result", outcome, payload.clone());
+            let event = internal(call, "refer-http-result", outcome, payload.clone(), &[]);
             Some((event, "b-1".to_string()))
+        }
+        Step::HttpAnswers { status, body } => {
+            let correlation_id = call.timers.iter().find_map(|t| match t.timer_type() {
+                TimerType::ServiceHttpAnswer { correlation_id } => Some(correlation_id),
+                _ => None,
+            })?;
+            let payload = serde_json::json!({
+                "correlation_id": correlation_id,
+                "status": status,
+                "headers": [],
+            });
+            Some((internal(call, SERVICE_HTTP_RESULT, "ok", payload, body), "a".to_string()))
         }
         Step::Reaper(outcome) => {
             let topic = crate::reaper_verdict::REAPER_TOPIC;
-            Some((internal(call, topic, outcome, serde_json::json!({})), "a".to_string()))
+            Some((internal(call, topic, outcome, serde_json::json!({}), &[]), "a".to_string()))
         }
         Step::Internal { leg, topic, outcome, payload } => {
-            Some((internal(call, topic, outcome, payload.clone()), leg.to_string()))
+            Some((internal(call, topic, outcome, payload.clone(), &[]), leg.to_string()))
         }
         Step::TimesOut(leg, method) => {
             let req = peers.on(leg)?.last_of(method)?;
@@ -262,14 +278,20 @@ fn sip(raw: Vec<u8>, leg: &str) -> Option<Arrival> {
     Some((CallEvent::sip(parsed(&raw)?, address_of(leg)?), leg.to_string()))
 }
 
-/// An internal event of `topic` for `call`.
-fn internal(call: &Call, topic: &str, outcome: &str, payload: serde_json::Value) -> CallEvent {
+/// An internal event of `topic` for `call`, carrying `body`.
+fn internal(
+    call: &Call,
+    topic: &str,
+    outcome: &str,
+    payload: serde_json::Value,
+    body: &[u8],
+) -> CallEvent {
     CallEvent::InternalEvent {
         call_ref: call.call_ref.clone(),
         topic: topic.into(),
         outcome: outcome.into(),
         payload,
-        body: Vec::new(),
+        body: body.to_vec(),
         incarnation: None,
     }
 }

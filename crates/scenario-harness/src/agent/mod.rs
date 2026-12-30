@@ -77,7 +77,7 @@
 //!   parsing does NOT live here — the values come from `sip_message::header`.
 
 mod addr_alloc;
-mod addressing;
+pub(crate) mod addressing;
 mod answering;
 mod artifact_dump;
 mod call_trace;

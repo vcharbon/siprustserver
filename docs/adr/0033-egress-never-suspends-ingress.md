@@ -40,7 +40,9 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    `/ready` and `/healthz` answer 503 and `b2bua_loop_stalled{loop}` rises (`/healthz` counts
    only the time the control thread ran, so a process frozen whole reads live at its thaw); past
    `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, the process exits non-zero. No router turn
-   waits on a call's lock.
+   waits on a call's lock or a decision, so neither threshold depends on the call-control timeout;
+   a CPU-starved worker's turns run long, so they stand at 10 s, for it to stay ready, and at
+   15 s, for it to keep its calls.
    Detail: [appendix §4](appendix/0033-egress-never-suspends-ingress.md#4-a-recv-shard-states-its-liveness).
 5. **The invariant, stated:** an ingress loop awaits nothing whose completion a third party
    controls. `RoutingStrategy` is synchronous: a strategy that needs a network answer resolves
@@ -76,8 +78,8 @@ Detail: [appendix, alternatives](appendix/0033-egress-never-suspends-ingress.md#
 
 - A pinned send buffer costs egress for the pinned window (counted drops), never ingress; with
   2 and 3 the window does not occur for a single dead neighbour.
-- The transaction owner's `send_errors` and the proxy's per-peer `send_failure` include
-  `WouldBlock`. A rising `*_send_would_block_total` means the kernel holds this socket's
+- The proxy's per-peer `send_failure` includes `WouldBlock`; the transaction owner's
+  `send_errors` leaves it out. A rising `*_send_would_block_total` means the kernel holds this socket's
   datagrams somewhere.
 - `sip-net`'s slow lane reproduces the neighbour case in a network namespace: 62 of 64 sends
   refused in under 100 µs.

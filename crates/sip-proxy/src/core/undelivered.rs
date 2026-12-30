@@ -2,21 +2,24 @@
 //! sends it again there, so its sender would wait for its own timer.
 //!
 //! - A request no worker takes, or that no link carries to its worker, draws a 503, and a
-//!   CANCEL a 481; so does one the link had taken and gives back. A datagram is dropped all the same, for its next copy (ADR-0050 §5).
+//!   CANCEL a 481; so does one the link had taken and gives back. A datagram is dropped all
+//!   the same, for its next copy (ADR-0050 §5).
 //! - A request of a worker that no connection to its peer carried draws the 503 of RFC
 //!   3261 §16.9, which says that nobody was reached
 //!   ([`Origin::Unreached`](sip_net::Origin::Unreached)): the worker tells it from a 503
-//!   of the peer.
+//!   of the peer. Where nobody answered, and the network may lead the outside address to
+//!   another proxy, that one is given the message first, once ([`Origin::Elsewhere`]).
 //!
 //! An ACK and a response are counted and gone (ADR-0090 §4, §5).
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
 use sip_message::received::response_destination;
 use sip_message::{Bytes, Method, SipMessage, SipParser, SipRequest};
-use sip_net::{framing_of, parse_datagram};
+use sip_net::{framing_of, parse_datagram, Handed, Origin, PeerAt, Recipient, Unsent};
 use tokio::sync::mpsc;
 
 use crate::addr::ProxyAddr;
@@ -27,34 +30,111 @@ use super::connections::Whose;
 use super::request::{Arrival, RouteOutcome};
 use super::ProxyCore;
 
+/// A message for the outside face that no connection carried.
+pub(super) struct Missed {
+    pub message: Bytes,
+    /// Whom another proxy would send it to, where one may reach them.
+    pub elsewhere: Option<Handed>,
+}
+
 impl ProxyCore {
     /// Each message for the outside face from now on that no connection carries, or that
     /// is for a name with no address, where that face holds connections.
-    pub(super) fn watch_unreached(&self) -> mpsc::UnboundedReceiver<Bytes> {
+    pub(super) fn watch_unreached(&self) -> mpsc::UnboundedReceiver<Missed> {
         let (told, unreached) = mpsc::unbounded_channel();
+        let _ = self.missed.set(told.clone());
         let held = self.external.as_ref().filter(|face| face.endpoint.transport().is_reliable());
         if let Some(face) = held {
             let by_name = told.clone();
-            face.named.tell_unsent(move |message| {
-                let _ = by_name.send(Bytes::copy_from_slice(message));
+            face.named.tell_unsent(move |message, peer| {
+                let elsewhere = peer.map(|peer| Handed {
+                    to: None,
+                    peer: Some(peer.clone()),
+                    or_on: Vec::new(),
+                });
+                let _ =
+                    by_name.send(Missed { message: Bytes::copy_from_slice(message), elsewhere });
             });
-            face.endpoint.install_unreached_tap(Arc::new(move |message, _| {
-                let _ = told.send(message);
+            face.endpoint.install_unreached_tap(Arc::new(move |unsent| {
+                let Unsent { message, to, peer, may_leave_elsewhere } = unsent;
+                let elsewhere =
+                    may_leave_elsewhere.then_some(Handed { to: Some(to), peer, or_on: Vec::new() });
+                let _ = told.send(Missed { message, elsewhere });
             }));
         }
         unreached
     }
 
-    /// Answer the worker whose request `message`, forwarded by this proxy, reached nobody.
-    pub(in crate::core) async fn answer_unreached(&self, message: Bytes) {
-        let parsed = parse_datagram(message, |raw| self.parser.parse_framed(raw, framing_of(true)));
-        let Ok(Ok(SipMessage::Request(forwarded))) = parsed else { return };
-        if *forwarded.method() == Method::Ack {
-            return;
+    /// Leaves `missed` to be treated in its turn ([`treat_missed`](Self::treat_missed)).
+    pub(in crate::core) fn miss(&self, missed: Missed) {
+        if let Some(told) = self.missed.get() {
+            let _ = told.send(missed);
         }
-        let as_sent = forwarded.thaw().pop_top::<Via>().ok().and_then(|draft| draft.freeze().ok());
-        let Some(req) = as_sent else { return };
-        self.tell_unreached(&req).await;
+    }
+
+    /// Have another proxy send the message of a worker that `missed` tells of, once, or
+    /// answer that worker that its request reached nobody; an ACK and an answer are
+    /// counted and gone.
+    pub(in crate::core) async fn treat_missed(&self, missed: Missed) {
+        let Missed { message, elsewhere } = missed;
+        let parsed =
+            parse_datagram(message.clone(), |raw| self.parser.parse_framed(raw, framing_of(true)));
+        let asked = match parsed {
+            Ok(Ok(SipMessage::Request(forwarded))) => {
+                let as_sent = forwarded.thaw().pop_top::<Via>().ok();
+                as_sent.and_then(|draft| draft.freeze().ok())
+            }
+            _ => None,
+        };
+        if let Some(elsewhere) = elsewhere {
+            let worker = asked.as_ref().and_then(|req| response_destination(req.top_via()));
+            if self.hand_over(&message, worker, &elsewhere).await {
+                return;
+            }
+        }
+        match asked.filter(|req| *req.method() != Method::Ack) {
+            Some(req) => self.tell_unreached(&req).await,
+            None => self.metrics.record_message(Direction::Outbound, MessageResult::Dropped),
+        }
+    }
+
+    /// Give `message`, as this proxy was to write it, to `worker`, or to any for an answer,
+    /// for another proxy to write as it is: the network may lead the outside address there.
+    /// `false` where the address was led here lately, or no link takes it.
+    async fn hand_over(
+        &self,
+        message: &Bytes,
+        worker: Option<SocketAddr>,
+        elsewhere: &Handed,
+    ) -> bool {
+        let endpoint = self.endpoint_of(Face::Internal);
+        let to = worker.unwrap_or_else(|| endpoint.local_addr());
+        let origin = Origin::Elsewhere(elsewhere);
+        if endpoint.pass_on(message, to, origin, None).await.is_err() {
+            return false;
+        }
+        self.metrics.record_face_egress(Face::Internal);
+        self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
+        true
+    }
+
+    /// Write `message`, which another proxy could not send, where `handed` says, as it is: its
+    /// Via names the outside address the two share, so the answer comes to whoever has it.
+    pub(in crate::core) async fn write_handed(&self, message: Bytes, handed: Handed) {
+        let peer = handed.peer.clone();
+        let peer = peer.map(|name| PeerAt { name, last_at: None, or_on: handed.or_on.clone() });
+        let (endpoint, to) = match &peer {
+            Some(peer) => self.listener_for(peer, handed.to),
+            None => (self.endpoint_of(Face::External), handed.to),
+        };
+        let Some(to) = to else {
+            return self.miss(Missed { message, elsewhere: None });
+        };
+        let whose = Whose::For(Recipient::Handed(handed));
+        self.metrics.record_face_egress(Face::External);
+        if whose.send(&**endpoint, &message, to).await.is_ok() {
+            self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
+        }
     }
 
     /// Answer the worker that sent `req`, which reached nobody.

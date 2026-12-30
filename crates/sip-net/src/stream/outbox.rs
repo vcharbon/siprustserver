@@ -22,11 +22,25 @@ enum Ending {
     Cut(CloseReason),
 }
 
+/// One message to write.
+#[derive(Debug, Clone)]
+pub(super) struct Given {
+    pub message: Bytes,
+    /// Whether another proxy could not send it: nobody else is asked then.
+    pub is_handed: bool,
+}
+
+impl From<Bytes> for Given {
+    fn from(message: Bytes) -> Self {
+        Self { message, is_handed: false }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Waiting {
-    messages: VecDeque<Bytes>,
+    messages: VecDeque<Given>,
     /// The message the writer holds, not wholly written.
-    in_hand: Option<Bytes>,
+    in_hand: Option<Given>,
     /// Whether a keepalive waits for its answer: one answers them all.
     pong: bool,
     /// The bytes of `messages`, of the answer and of what the writer holds.
@@ -39,20 +53,22 @@ struct Waiting {
     unheard: Option<Unheard>,
     ending: Option<Ending>,
     is_gone: bool,
+    /// It never opened, no place having answered.
+    is_unanswered: bool,
 }
 
 #[derive(Debug, Default)]
 struct Unheard {
-    messages: Vec<Bytes>,
+    messages: Vec<Given>,
     bytes: usize,
 }
 
 impl Unheard {
-    fn keep(&mut self, message: &Bytes, max_bytes: usize) {
-        let bytes = self.bytes.saturating_add(message.len());
+    fn keep(&mut self, given: &Given, max_bytes: usize) {
+        let bytes = self.bytes.saturating_add(given.message.len());
         if bytes <= max_bytes {
             self.bytes = bytes;
-            self.messages.push(message.clone());
+            self.messages.push(given.clone());
         }
     }
 }
@@ -94,8 +110,22 @@ impl Outbox {
         }
     }
 
-    pub fn open(&self) {
-        poison::outbox(&self.waiting).opened = true;
+    /// Opens it, unless it was [cut](Self::cut_unopened) before: `false` then.
+    pub fn open(&self) -> bool {
+        let mut waiting = poison::outbox(&self.waiting);
+        waiting.opened |= !matches!(waiting.ending, Some(Ending::Cut(_)));
+        waiting.opened
+    }
+
+    /// Ends one that is not open yet, at once: what waits stays to be [taken](Self::take_waiting).
+    pub fn cut_unopened(&self) {
+        let mut waiting = poison::outbox(&self.waiting);
+        if waiting.opened {
+            return;
+        }
+        waiting.ending = Some(Ending::Cut(CloseReason::Released));
+        drop(waiting);
+        self.cut.notify_one();
     }
 
     pub fn is_open(&self) -> bool {
@@ -117,7 +147,7 @@ impl Outbox {
 
     /// Every message its peer, never heard, had no part of: written or not, the
     /// oldest first. None where it was heard.
-    pub fn take_unheard(&self) -> Vec<Bytes> {
+    pub fn take_unheard(&self) -> Vec<Given> {
         let mut waiting = poison::outbox(&self.waiting);
         let Some(unheard) = waiting.unheard.take() else { return Vec::new() };
         waiting.in_hand = None;
@@ -126,12 +156,12 @@ impl Outbox {
         unheard.messages.into_iter().chain(rest).collect()
     }
 
-    pub fn push(&self, message: Bytes) -> Result<(), Refused> {
+    pub fn push(&self, given: Given) -> Result<(), Refused> {
         let mut waiting = poison::outbox(&self.waiting);
         if waiting.ending.is_some() {
             return Err(Refused::Ending);
         }
-        let bytes = waiting.bytes.saturating_add(message.len());
+        let bytes = waiting.bytes.saturating_add(given.message.len());
         if bytes > self.max_bytes && !waiting.opened {
             return Err(Refused::Full);
         }
@@ -142,22 +172,22 @@ impl Outbox {
             return Err(Refused::Full);
         }
         waiting.bytes = bytes;
-        waiting.messages.push_back(message);
+        waiting.messages.push_back(given);
         drop(waiting);
         self.changed.notify_one();
         Ok(())
     }
 
-    /// Takes `message` where an open connection has room for it, and gives it back
+    /// Takes `given` where an open connection has room for it, and gives it back
     /// where not: the connection goes on either way.
-    pub fn push_within(&self, message: Bytes) -> Result<(), Bytes> {
+    pub fn push_within(&self, given: Given) -> Result<(), Given> {
         let mut waiting = poison::outbox(&self.waiting);
-        let bytes = waiting.bytes.saturating_add(message.len());
+        let bytes = waiting.bytes.saturating_add(given.message.len());
         if waiting.ending.is_some() || bytes > self.max_bytes {
-            return Err(message);
+            return Err(given);
         }
         waiting.bytes = bytes;
-        waiting.messages.push_back(message);
+        waiting.messages.push_back(given);
         drop(waiting);
         self.changed.notify_one();
         Ok(())
@@ -182,6 +212,17 @@ impl Outbox {
         self.ended.notify_one();
     }
 
+    /// [`finish`](Self::finish) one that never opened, `is_unanswered` where nobody answered.
+    pub fn give_up(&self, is_unanswered: bool) {
+        poison::outbox(&self.waiting).is_unanswered = is_unanswered;
+        self.finish();
+    }
+
+    /// Whether it never opened, nobody having answered.
+    pub fn is_unanswered(&self) -> bool {
+        poison::outbox(&self.waiting).is_unanswered
+    }
+
     pub fn is_ending(&self) -> bool {
         poison::outbox(&self.waiting).ending.is_some()
     }
@@ -193,7 +234,7 @@ impl Outbox {
     }
 
     /// Every message that waits, the oldest first; none waits after.
-    pub fn take_waiting(&self) -> VecDeque<Bytes> {
+    pub fn take_waiting(&self) -> VecDeque<Given> {
         let mut waiting = poison::outbox(&self.waiting);
         waiting.bytes = 0;
         std::mem::take(&mut waiting.messages)
@@ -208,12 +249,12 @@ impl Outbox {
                 if std::mem::take(&mut waiting.pong) {
                     return Some(PONG);
                 }
-                if let Some(message) = waiting.messages.pop_front() {
-                    waiting.in_hand = Some(message.clone());
+                if let Some(given) = waiting.messages.pop_front() {
+                    waiting.in_hand = Some(given.clone());
                     if let Some(unheard) = waiting.unheard.as_mut() {
-                        unheard.keep(&message, self.max_bytes);
+                        unheard.keep(&given, self.max_bytes);
                     }
-                    return Some(message);
+                    return Some(given.message);
                 }
                 if waiting.ending.is_some() {
                     return None;

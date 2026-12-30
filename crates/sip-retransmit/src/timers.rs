@@ -13,7 +13,8 @@ pub const T1: u64 = 500;
 pub const T2: u64 = 4000;
 
 /// Maximum time a message stays in the network (ms, RFC 3261 §17.1.2.2) — the
-/// bound on how late a retransmitted ACK can still arrive (Timer I).
+/// bound on how late a retransmitted ACK (Timer I) or a repeated non-INVITE
+/// final (Timer K) can still arrive.
 pub const T4: u64 = 5000;
 
 /// INVITE client transaction timeout (Timer B = 64·T1 = 32 s): the bound of an
@@ -55,6 +56,11 @@ pub const TIMER_J: u64 = 64 * T1;
 /// long enough to absorb the ACK's retransmissions and to refuse a second
 /// final on the branch.
 pub const TIMER_I: u64 = T4;
+
+/// Non-INVITE *client* txn Completed-state hold after its final (Timer K, RFC
+/// 3261 §17.1.2.2): T4 on UDP, long enough to absorb the final the UAS repeats
+/// for each copy of the request (§17.2.2).
+pub const TIMER_K: u64 = T4;
 
 /// INVITE *client* txn Completed-state hold after ACKing a non-2xx final (Timer D,
 /// §17.1.1.2). ≥ 32 s for unreliable transports — long enough to re-ACK + absorb
