@@ -6,7 +6,7 @@ export const flowExampleOn = (lane: string): Example => ({
   topic: "flow",
   title: "Write a call that defineBasicCase cannot hold with CallFlow, a message at a time: two forks ring reliably, an UPDATE goes before the answer, the later fork answers",
   code: `
-import { ANSWER, callDocumentOf, CallFlow, idOf, OFFER, RESOURCES, REWRITE } from "@sip/basic-case"
+import { ANSWER, CallFlow, defineFlow, OFFER, REWRITE } from "@sip/basic-case"
 type Msg = Parameters<CallFlow["send"]>[1]
 const call = { title: "a later fork answers", caller: "sip:alice@atlanta.example.com", callee: "sip:bob@biloxi.example.com", note: "reliable rings, an early UPDATE" }
 const flow = new CallFlow()
@@ -34,7 +34,7 @@ const answered = pass("B", reply(200, "OK", "INVITE", { headers: [allow], body: 
 const up = pass("A", { method: "ACK" }, answered)
 pass("B", reply(200, "OK", "BYE"), pass("A", { method: "BYE" }, up))
 
-const fork = { id: idOf(call.title), case: call.title, title: call.title, document: callDocumentOf(call, flow.steps), resources: RESOURCES, claims: { "call-records": { count: 1 } } }
+const fork = defineFlow(call, flow, { claims: { "call-records": { count: 1 } } })
 const tried = yield* run(fork, { lane: "${lane}" })
 print(tried, tried.results[0]?.ladder())
 // To keep it, put all but the run in a file of the workspace, with: export default [fork]`
