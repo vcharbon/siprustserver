@@ -1,7 +1,7 @@
 /**
  * Messages no stack writes, sent to the system as a case writes them (`@sip/basic-case`
  * `README.md`; `near-raw.ts` and `raw-invite.ts` hold two more), and what the upstream B2BUA does
- * with each: an INVITE without the Max-Forwards RFC 3261 §8.1.1 requires; one without a Call-ID,
+ * with each: an OPTIONS without the Max-Forwards RFC 3261 §8.1.1 requires; one without a Call-ID,
  * which no response can answer (§8.2.6.2); a BYE of a dialog the system does not hold, answered
  * 481 (§12.2.2); bytes that are no SIP; and two raw messages inside a call the stack plays, the
  * caller's CANCEL (§9.1) and the called party's 486.
