@@ -1,10 +1,13 @@
 /** What a session runs calls with, as its code sees it. */
+import type { CallView } from "@sip/rig/call-view"
 import type { CompiledCell } from "@sip/rig/compiled-cell"
 import type * as Effect from "effect/Effect"
 import type { CaseBroken, LaneHeld, LaneUnknown, LaneUnready } from "./run-errors.ts"
 
-/** One case, as `defineBasicCase` and `load` give it: a call or several, what each party sends, what it expects. */
+/** One case, as `defineBasicCase` and `load` give it: a call or several, what each party sends, what it expects, and in `check` what its own code finds wrong with the finished call. */
 export type Case = CompiledCell
+
+export type { CallView, CaseCheck, Checks, Heard, Leg, Message } from "@sip/rig/call-view"
 
 export type { CaseBroken, LaneHeld, LaneUnknown, LaneUnready } from "./run-errors.ts"
 
@@ -58,7 +61,7 @@ export interface RunResult {
 
 /** One thing that failed. */
 export interface Failure {
-  /** What was checked, and on which message or claim: `A final status`, `B1 INVITE header(P-Asserted-Identity)`, `claim media`. */
+  /** What was checked, and on which message or claim: `A final status`, `B1 INVITE header(P-Asserted-Identity)`, `claim media`; `case-check` for the case's own code. */
   readonly check: string
   readonly expected?: string
   readonly seen?: string
@@ -75,58 +78,6 @@ export interface CaseResult extends CallView {
   readonly leftOpen: ReadonlyArray<string>
   /** The directory of the run's files: recording, verdict, logs. */
   readonly bundle: string
-}
-
-export interface CallView {
-  readonly legs: ReadonlyArray<Leg>
-  /** Every SIP message of every leg, in the order of their time. */
-  readonly messages: ReadonlyArray<Message>
-  /** What each party heard; empty where no audio was judged. */
-  readonly heard: ReadonlyArray<Heard>
-  /** The call as a text diagram. */
-  ladder(): string
-}
-
-export interface Leg {
-  readonly id: string
-  /** Whether the test calls the system on it, or is called. */
-  readonly side: "caller" | "called"
-  readonly callId?: string
-}
-
-/** A SIP message as it crossed the wire. */
-export interface Message {
-  readonly leg: string
-  /** `sent` by the test's party of the leg, or `received` by it. */
-  readonly direction: "sent" | "received"
-  /** Seconds from the start of the case. */
-  readonly at: number
-  /** The method of a request; of a response, that of its CSeq. */
-  readonly method: string
-  /** The Request-URI, of a request. */
-  readonly uri?: string
-  /** Of a response. */
-  readonly status?: number
-  readonly reason?: string
-  readonly headerNames: ReadonlyArray<string>
-  /** The first value of a header, its name in any case or in its compact form. */
-  header(name: string): string | undefined
-  headers(name: string): ReadonlyArray<string>
-  readonly body: string
-  /** The session description, that of a multipart body too. */
-  readonly sdp?: string
-  /** The whole message as text. */
-  readonly raw: string
-}
-
-export interface Heard {
-  /** The leg that heard. */
-  readonly listener: string
-  /** The leg whose audio it was. */
-  readonly speaker: string
-  /** Seconds from the start of the case. */
-  readonly from: number
-  readonly to: number
 }
 
 /** One part of a message that differs, with its value on each side, masked as `compare` states: `request-uri`, a header by its name, `sdp`, `body`. Of a text of several lines, those from the first that differs to the last. */
@@ -174,9 +125,9 @@ export interface RunComparison {
 export interface Runs {
   /** The lanes cases run on: the clock of each, its system, who holds it, and the last result this session had there. */
   lanes(): Effect.Effect<ReadonlyArray<LaneInfo>>
-  /** The cases of a file of the workspace, its default export. The file is read again each time. */
+  /** The cases of a file of the workspace, its default export, each with its check in code where the file exports `checks: Checks`, by the `case` of its cells. The file is read again each time, and its types are checked. An `import` of its default export brings no check. */
   load(file: string): Effect.Effect<ReadonlyArray<Case>, CaseBroken>
-  /** Runs cases on a lane and gives a result for each: a case that fails is a result, not an error. The lane's system stays up for the next run, until `stop` of `lane:<id>`, another run that needs it, or a long idle time. Runs on different lanes go side by side, runs on one lane one after the other. When its call is stopped, the result so far is `last` in `lanes()`. */
+  /** Runs cases on a lane and gives a result for each: a case that fails is a result, not an error. What no expectation of a case can say, its check in code says: `examples("check")`. The lane's system stays up for the next run, until `stop` of `lane:<id>`, another run that needs it, or a long idle time. Runs on different lanes go side by side, runs on one lane one after the other. When its call is stopped, the result so far is `last` in `lanes()`. */
   run(cases: Case | ReadonlyArray<Case>, options: RunOptions): Effect.Effect<RunResult, RunError>
   /**
    * Two results side by side, of one case each or of whole runs: the status on each side, the reasons and the messages that one side alone has, and all that differs in the other messages.

@@ -31,6 +31,17 @@ it("loads a file of the workspace as it stands", () =>
       expect(yield* session.run("yield* defaultOf(\"two.ts\")")).toMatchObject({ value: "the workspace holds no such file" })
     }), { modules: [sessionModule] }))
 
+it("refuses a file whose types do not hold, in it or in what it imports, at the place of each", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const written = (file: string, text: string) => fs.writeFileSync(path.join(session.workspace, file), text)
+      written("held.ts", "export const held: number = \"no number\"\n")
+      written("one.ts", "import { held } from \"./held.ts\"\nexport default held.toFixed()\n")
+      expect(yield* session.run("yield* defaultOf(\"one.ts\")")).toMatchObject({ value: expect.stringMatching(/^held\.ts:1:14: .*not assignable/) })
+      written("held.ts", "export const held: number = 1\n")
+      expect(yield* session.run("yield* defaultOf(\"one.ts\")")).toMatchObject({ value: "1" })
+    }), { modules: [sessionModule] }))
+
 it("gives a lane back to whoever asks its process, and prints what no call printed in its log", () =>
   underRoot((root) =>
     Effect.gen(function*() {

@@ -4,11 +4,11 @@
  * `run-mask.ts` masks and, between two lanes, what the rig wrote to reach
  * each (`run-reach.ts`); so are the reasons of the two.
  */
+import { titleOf } from "@sip/corpus/report/recorded-call"
 import { compareLayouts } from "@sip/viewer-core/compare"
 import { buildRecordingLayout, recordedEventId } from "@sip/viewer-core/recording"
 import { inspect } from "node:util"
 import { maskedOf, textMaskOf } from "./run-mask.ts"
-import { titleOf } from "./run-messages.ts"
 import { dialledUsersOf, urisReached } from "./run-reach.ts"
 import { CaseRun, failureText } from "./run-results.ts"
 import type { CaseComparison, CaseResult, Difference, FailureComparison, Message, MessageComparison, RunComparison, RunResult } from "./run-surface.ts"

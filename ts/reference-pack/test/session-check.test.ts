@@ -89,7 +89,7 @@ describe.skipIf(!served || skipping)("a case's check in code", () => {
       Effect.gen(function*() {
         written(place)
         const { id } = yield* opened(place)
-        const SOUND = `const [sound] = yield* load("checked.ts")\nconst one = yield* run(sound!, { lane: "simulated" })`
+        const SOUND = `const sound = (yield* load("checked.ts")).filter((one) => one.case === "sound")\nconst one = yield* run(sound, { lane: "simulated" })`
         expect(yield* valued(place, id, SOUND, "one.results[0]?.status")).toBe("pass")
         written(place, (text) => text.replace(`includes("alice@`, `includes("carol@`))
         expect(yield* valued(place, id, SOUND, "one.results[0]?.failures")).toEqual([{ check: "case-check", seen: "the called party does not see who calls" }])

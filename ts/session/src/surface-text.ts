@@ -14,7 +14,7 @@ export interface Member {
 
 export interface SurfaceText {
   readonly members: ReadonlyArray<Member>
-  /** Each type the file exports beside the functions' interface: its text, empty where another file states it. */
+  /** Each type the file exports beside the functions' interface: its text, empty where a file that the surface does not name states it. */
   readonly types: ReadonlyMap<string, string>
 }
 
@@ -43,13 +43,17 @@ const typesOf = (statement: ts.Statement): ReadonlyArray<readonly [string, strin
   return []
 }
 
+const parsed = (file: string): ts.SourceFile => ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.ESNext, true)
+
 /** The declarations of `surface`; throws where its file does not declare its interface. */
 export const surfaceText = (surface: Surface): SurfaceText => {
-  const file = ts.createSourceFile(surface.file, fs.readFileSync(surface.file, "utf8"), ts.ScriptTarget.ESNext, true)
+  const file = parsed(surface.file)
   const functions = file.statements.find((one): one is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(one) && one.name.text === surface.interface)
   if (functions === undefined) throw new Error(`${surface.file} declares no interface ${surface.interface}`)
+  const beside = new Map(surface.types === undefined ? [] : parsed(surface.types).statements.flatMap(typesOf))
+  const types = file.statements.flatMap(typesOf).filter(([name]) => name !== surface.interface)
   return {
     members: membersOf(functions.members, ""),
-    types: new Map(file.statements.flatMap(typesOf).filter(([name]) => name !== surface.interface))
+    types: new Map(types.map(([name, text]) => [name, text === "" ? beside.get(name) ?? "" : text]))
   }
 }

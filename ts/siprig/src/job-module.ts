@@ -8,7 +8,7 @@
  */
 import { catalogLane, laneNamed } from "@sip/campaign-runner/lanes"
 import { type Identity, JobStart, LaneHosting, Launcher, Locks, type Roots } from "@sip/corpus"
-import { LaneCatalog, type LaneView } from "@sip/rig"
+import { CaseSource, LaneCatalog, type LaneView } from "@sip/rig"
 import type { Example, SessionHost, SessionModule } from "@sip/session"
 import { StartedJob } from "@sip/session/session-module"
 import type { CampaignRuns, Jobs as StoreJobs } from "@sip/store"
@@ -198,11 +198,15 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
       return yield* refuse(`there is no campaign ${nameOrFiles}`, `${there}. Give case files as a list: \`campaign.start(["cases.ts"])\`.`)
     })
 
+  /** The case file `file` of the workspace, absolute; one whose cells, checks or types do not hold is refused before a job starts. */
   const fileOf = (file: string) =>
     Effect.gen(function*() {
       const absolute = path.resolve(host.workspace, file)
-      const there = yield* (yield* FileSystem.FileSystem).exists(absolute).pipe(Effect.orElseSucceed(() => false))
-      return there ? absolute : yield* refuse(`there is no file ${file} in the workspace`)
+      const there = yield* (yield* FileSystem.FileSystem).stat(absolute).pipe(Effect.orElseSucceed(() => undefined))
+      if (there === undefined) return yield* refuse(`there is no file ${file} in the workspace`)
+      if (there.type !== "File" || path.relative(host.workspace, absolute).startsWith("..")) return absolute
+      const exported = yield* Effect.mapError(host.load(file), (why) => refuse(`${file} does not load: ${why}`))
+      return yield* Effect.fromResult(Result.mapBoth(CaseSource.cellsOf(file, exported), { onFailure: ({ message }) => refuse(message), onSuccess: () => absolute }))
     })
 
   const functions: Jobs = {

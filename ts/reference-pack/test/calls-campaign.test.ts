@@ -37,7 +37,7 @@ for (const [variable, file] of [["REPLAY_BIN", REPLAY], ["PIVOT_SCHEMA_BIN", PIV
 }
 
 /** Every source of `calls/`, by its absolute path. */
-const SOURCES = ["alice-calls-bob", "called-party-hangs-up", "caller-cancels", "early-media", "forked-early-dialogs", "hold-and-resume", "media-matrix", "near-raw", "raw-invite", "raw-messages", "telephone-events"]
+const SOURCES = ["alice-calls-bob", "called-party-hangs-up", "caller-cancels", "early-media", "forked-early-dialogs", "hold-and-resume", "media-matrix", "near-raw", "raw-invite", "raw-messages", "ring-in-time", "telephone-events"]
   .map((name) => path.join(PACK, "calls", `${name}.ts`))
 
 /** The cases stating a message no stack writes. */
@@ -53,7 +53,7 @@ const STATED: ReadonlyArray<string> = [
 ]
 
 /** The cases that ask for their signalling alone: no party talks. */
-const SILENT: ReadonlyArray<string> = ["alice calls bob, who is busy", "caller cancels while it rings", ...STATED]
+const SILENT: ReadonlyArray<string> = ["alice calls bob, who is busy", "caller cancels while it rings", "ring in time", ...STATED]
 
 const SCRATCH = await scratch("calls_campaign_test")
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "calls-campaign-"))
@@ -121,6 +121,7 @@ describe.skipIf(!served || skipping)("the calls on the simulated lane", () => {
       ["early media, bob talks before he answers", true],
       ["forked early dialogs, the ringing fork answers", true],
       ["hold and resume", true],
+      ["ring in time", true],
       ["telephone events both ways", true]
     ])
     for (const result of results) {

@@ -108,6 +108,8 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
         try: () => {
           const snapshot = checker.standing(path.resolve(workspace, file), path.join(workspace, "code.ts"))
           if (snapshot === undefined) throw new Error("the workspace holds no such file")
+          const errors = checker.errorsIn(snapshot)
+          if (errors.length > 0) throw new Error(errors.join("\n"))
           return ModuleLoads.loaded(loads, file, snapshot)
         },
         catch: (error) => error instanceof Error ? error.message : String(error)

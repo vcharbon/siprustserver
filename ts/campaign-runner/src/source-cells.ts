@@ -2,7 +2,8 @@
  * The cells a case source the pack names yields (`@sip/rig` `CaseSource`), as
  * the runner runs them: such a cell holds no lock, needs no capability, is
  * replayed once and holds nothing after it; its checks are its document's,
- * and the operations it asks for are its document's steps'.
+ * then its case's check in code where it has one, and the operations it asks
+ * for are its document's steps'.
  *
  * Its `call-records` claim is stated in the document it runs
  * (`postconditions.claims`), which the judge answers over the records the
@@ -16,7 +17,7 @@ import { Postcondition } from "@sip/contracts"
 import { type CompiledCell, OperationStep, Planes } from "@sip/rig"
 import * as Result from "effect/Result"
 import type { Cell, Checked } from "./cell.js"
-import { checkedOf } from "./checked.js"
+import { CASE_CHECK_GATE, checkedOf } from "./checked.js"
 import { unansweredOf } from "./claims.js"
 import { shapesOf } from "./shapes.js"
 
@@ -76,7 +77,7 @@ export interface Placing {
 /**
  * The runner's cell for the source cell `answered`, placed as `placing` says,
  * asking for the operations its document's steps inject, with the shapes its
- * document has (`shapes.ts`); a pack's cell adds
+ * document has (`shapes.ts`) and its case's check in code; a pack's cell adds
  * its own fields beside it.
  */
 export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Placing): Cell => {
@@ -91,7 +92,7 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     alone: placing.alone,
     heal: { healMs: 0, healRealClockOnSimulatedMs: 0 },
     source: placing.source,
-    checked: checkedOf(compiled.document, placing.gates),
+    checked: checkedOf(compiled.document, compiled.check === undefined ? placing.gates : [...placing.gates, CASE_CHECK_GATE]),
     locks: [],
     needs: [],
     dir: placing.dir,
@@ -101,6 +102,7 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     planes: Planes.askedOf(compiled.planes),
     egress: placing.egress,
     notRequested,
+    ...(compiled.check === undefined ? {} : { check: compiled.check }),
     ...(operations.length === 0 ? {} : { operations }),
     ...(shapes.length === 0 ? {} : { shapes })
   }

@@ -126,12 +126,19 @@ export class Checker {
       const snapshot = this.#files.importedBy(file, specifier)
       return snapshot === undefined ? [] : [{ specifier, snapshot, at }]
     })
-    const errors = [...this.#requireRefused(snippet, carried), ...own, ...read.flatMap(({ at, snapshot }) => this.#errorsIn(snapshot, positionOf(snippet.code, at)))]
+    const imported = read.flatMap(({ at, snapshot }) => this.#errorsReached(snapshot).map((message) => ({ ...positionOf(snippet.code, at), message })))
+    const errors = [...this.#requireRefused(snippet, carried), ...own, ...imported]
     if (errors.length > 0) {
       this.#files.drop(number)
       return { errors: errors.slice(0, ERRORS_SHOWN) }
     }
     return { ...this.#namesOf(file, snippet), files: new Map(read.map(({ snapshot, specifier }) => [specifier, snapshot])) }
+  }
+
+  /** The errors of `snapshot`, a workspace file read by itself, and of those it reaches, each at its place. */
+  errorsIn(snapshot: Snapshot): ReadonlyArray<string> {
+    this.#diagnosticsOf(this.#files.snapshots.nameOf(snapshot))
+    return this.#errorsReached(snapshot).slice(0, ERRORS_SHOWN)
   }
 
   /** The refusal of node's `require`, which no session has; a variable of that name is the agent's. */
@@ -156,13 +163,13 @@ export class Checker {
       .filter((d) => d.category === ts.DiagnosticCategory.Error)
   }
 
-  /** The errors of `snapshot` and of those it reaches, at the import that reads it. */
-  #errorsIn(snapshot: Snapshot, at: { readonly line: number; readonly column: number }): ReadonlyArray<RejectedError> {
+  /** The errors of `snapshot` and of those it reaches, each at its place in its file. */
+  #errorsReached(snapshot: Snapshot): ReadonlyArray<string> {
     return Snapshots.reachedFrom(snapshot).flatMap((one) =>
       this.#errorsOf(this.#files.snapshots.nameOf(one)).map((d) => {
         const { character, line } = d.file!.getLineAndCharacterOfPosition(d.start ?? 0)
         const shown = path.relative(this.#files.workspace, one.file)
-        return { ...at, message: `${shown}:${line + 1}:${character + 1}: ${messageIn(d)}` }
+        return `${shown}:${line + 1}:${character + 1}: ${messageIn(d)}`
       })
     )
   }

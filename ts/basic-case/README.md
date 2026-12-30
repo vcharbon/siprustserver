@@ -119,6 +119,43 @@ In a `sip` template:
 `lines` may be a function too: `lines: (own) => ({ Via: ... own.branch ... })`. A line cannot hold
 a literal `${`: write that message whole.
 
+## What no `expect` says
+
+A relation between two messages, a delay, a call seen whole: a check in code. The module exports
+`checks` beside its cells, by their `case` (the title). Each is a function over the finished call:
+its `legs`, its `messages`, what each party `heard`, its `ladder()`, never its status. It answers a
+text for each thing wrong, and none is a pass.
+
+```ts
+import { type Checks, defineBasicCase } from "@sip/basic-case"
+
+export default [
+  defineBasicCase({
+    title: "ring in time",
+    shape: "basic_call",
+    caller: "sip:alice@atlanta.example.com",
+    callee: "sip:bob@biloxi.example.com",
+    final: [{ field: "status", eq: 200 }],
+    claims: { "call-records": { count: 1 } }
+  })
+]
+
+export const checks: Checks = {
+  "ring in time": (call) => {
+    const [rung, heard] = call.messages.filter(({ status }) => status === 180)
+    if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
+    const ms = Math.round((heard.at - rung.at) * 1000)
+    return ms <= 500 ? [] : [`the ring reaches the caller after ${ms} ms`]
+  }
+}
+```
+
+- Its line, `case-check`, stands beside the others and replaces none: a call that fails otherwise
+  still fails. It runs on every lane, and never on a call that did not run.
+- One that throws, or answers no list of strings, fails its line. It waits for nothing: no promise.
+- A name that is no case of the module refuses the module.
+- Nothing bounds it: one that never returns holds its run, or its session, until you kill the process.
+
 ## The run's values
 
 Each is put in a template or a string with `${…}`; the run fills it in when the message leaves.

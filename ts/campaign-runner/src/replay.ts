@@ -61,6 +61,7 @@ import * as path from "node:path"
 import type { BatchHost, SutHandle } from "@sip/corpus/replay/batch-protocol"
 import { batchDirOf, batchHolderOf, batchNameOf, bundleNameOf } from "./attempts.js"
 import { inBatch, unjudgedOf } from "./batch.js"
+import * as CaseCheck from "./case-check.js"
 import { type Cell, type CellResult, type Lane, withCollected } from "./cell.js"
 import * as PlanesLine from "./planes.js"
 import { leftChangedOf as stepsLeftChangedOf, stepsOf } from "./cell-steps.js"
@@ -385,7 +386,8 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
  * differences `found` states and the classification the pack states of the
  * lane (`judge.ts`), the pack's
  * additions to its bundle written first (`LaneHosting.bundled`), what the
- * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
+ * rig's collectors answered of it joined (`cell.ts` `withCollected`) with what
+ * its case's check in code finds (`case-check.ts`), then the
  * planes it exercised on `found`, and handed to `landed`; every one an error
  * where the batch's end did not run to its end (`batch.ts` `unjudgedOf`).
  * Each line of a check the lane does not make whose lines stand on a cell
@@ -405,15 +407,13 @@ export const judgeAll = <C extends Cell>(
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
     const judgedAs = judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences, pack.deltasOf?.(lane), notChecked)
-    const judged = Effect.flatMap(judgedAs, (result) =>
-      withPlanes(
-        withCollected(
-          unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
-          batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
-        ),
-        found,
-        p.bundle
-      )).pipe(Effect.map((result) => redInBox(result, batch.box)))
+    const collected = batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
+    const judged = judgedAs.pipe(
+      Effect.map((result) => (unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result)),
+      Effect.flatMap((result) => Effect.map(CaseCheck.linesOf(result, p.bundle), (found) => withCollected(result, [...collected, ...found]))),
+      Effect.flatMap((result) => withPlanes(result, found, p.bundle)),
+      Effect.map((result) => redInBox(result, batch.box))
+    )
     return Effect.tap(Effect.andThen(hosting.bundled(p.cell, p.bundle), judged), (result) => context.landed(result, startedAt))
   })
 }

@@ -820,7 +820,7 @@ on the lane's cells and batches (§8). A name is one a collector or judge of the
 or one the pack's lanes answer in process that its replay neither runs nor charges on such a
 lane (the pack's lane reading states them; the plain replay binary runs its `cleanup` on every
 lane and states none); any other name says nothing. The lane is refused for `call`,
-`rfc-audit` and the base's own lines (`run`, `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
+`rfc-audit` and the base's own lines (`case-check`, `run`, `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
 collector or pre-check: the lane says so, and the details show it.
 
 ## 13. The registration seam
@@ -935,7 +935,8 @@ A case source is a module whose default export is an array of compiled cells
 its resources by path, its claims, its tags, its planes). `CaseSource.load` refuses, naming the
 module, one that does not load, an export that is no such array, a cell that
 does not decode, a body naming a resource the cell does not carry, and two
-cells of one id. A module, not a glob: a pack keeps its own case form and
+cells of one id. The module may export `checks` beside them, a check in code by case (ADR-0092
+item 13). A module, not a glob: a pack keeps its own case form and
 compiler behind the module, and the runner reads compiled cells alone.
 
 ## 17. The reference pack

@@ -6,8 +6,8 @@
 import { anchorOf } from "@sip/campaign-runner/anchors"
 import { type CellResult, failedChecksOf } from "@sip/campaign-runner/cell"
 import { Verification } from "@sip/contracts"
+import { titleOf } from "@sip/corpus/report/recorded-call"
 import { ranUnchecked } from "@sip/store/campaign-results"
-import { titleOf } from "./run-messages.ts"
 import type { Failure } from "./run-surface.ts"
 
 type Json = Readonly<Record<string, unknown>>

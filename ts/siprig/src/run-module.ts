@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Result from "effect/Result"
+import { createRequire } from "node:module"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { broken, RunCells, type SourceCompiler } from "./run-cells.ts"
@@ -93,6 +94,32 @@ const all = yield* run(cases, { lane: "${lane}", concurrency: 4 })
 const red = all.results.filter((one) => one.status !== "pass")
 print(all, red[0]?.failures, red[0]?.ladder())`
   },
+  {
+    topic: "check",
+    title: "Check in code what no expectation of a case can say, over the finished call",
+    code: `
+import { defineBasicCase } from "@sip/basic-case"
+const ringing = defineBasicCase({
+  title: "ring in time",
+  shape: "basic_call",
+  caller: "sip:alice@atlanta.example.com",
+  callee: "sip:bob@biloxi.example.com",
+  final: [{ field: "status", eq: 200 }],
+  claims: { "call-records": { count: 1 } }
+})
+// One text for each thing wrong; none is a pass
+const inTime: CaseCheck = (call) => {
+  const [rung, heard] = call.messages.filter(({ status }) => status === 180)
+  if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
+  const ms = Math.round((heard.at - rung.at) * 1000)
+  return ms <= 500 ? [] : [\`the ring reaches the caller after \${ms} ms\`]
+}
+const timed = yield* run({ ...ringing, check: inTime }, { lane: "${lane}" })
+print(timed, timed.results[0]?.failures)
+// To keep it, put both in a file of the workspace, the check by the title of its case; load, run and campaign.start use it:
+//   export default [ringing]
+//   export const checks: Checks = { "ring in time": inTime }`
+  },
   compared(lane, other)
 ]
 
@@ -168,7 +195,7 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
       host.load(file).pipe(
         Effect.mapError((why) => broken(`${file} does not load: ${why}`, "Correct the file and load it again.")),
         Effect.flatMap((exported) =>
-          Effect.fromResult(Result.mapError(CaseSource.cellsOf(file, exported["default"]), ({ message }) => broken(message, "Correct the file and load it again.")))
+          Effect.fromResult(Result.mapError(CaseSource.cellsOf(file, exported), ({ message }) => broken(message, "Correct the file and load it again.")))
         )
       ),
     run: (cases, options) =>
@@ -198,7 +225,11 @@ export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
 ): SessionModule => ({
   name: "runs",
   summary: "run calls against the system of a lane, read what crossed the wire, compare two runs",
-  surface: { file: fileURLToPath(new URL("./run-surface.ts", import.meta.url)), interface: "Runs" },
+  surface: {
+    file: fileURLToPath(new URL("./run-surface.ts", import.meta.url)),
+    interface: "Runs",
+    types: createRequire(import.meta.url).resolve("@sip/rig/call-view")
+  },
   examples: examplesOn(lane, other),
   packages: [{ name: "@sip/basic-case", from: SELF }],
   make: (host) => functionsOf(pack, host)

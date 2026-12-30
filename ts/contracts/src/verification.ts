@@ -59,6 +59,9 @@ export const BASE_SOURCES = { interpreter: "interpreter", rfcAudit: "rfc audit",
 /** Every source of {@link BASE_SOURCES}. */
 export const baseSources: ReadonlyArray<string> = Object.values(BASE_SOURCES)
 
+/** The rig's line of what a case's check in code found, on a cell whose case has one. */
+export const CASE_CHECK = "case-check"
+
 /** The rig's line naming the runs beside this one. */
 export const RUNS_BESIDE = "runs-beside"
 
@@ -191,10 +194,11 @@ export const CHECKS_ALL: NotChecked = new Map()
 
 /**
  * The lines no lane may declare it does not make: the call's, the RFC
- * audit's, and those the base answers of a cell (`run`, `reclassifier`), of
+ * audit's, a case's check in code ({@link CASE_CHECK}), and those the base
+ * answers of a cell (`run`, `reclassifier`), of
  * a batch's end (`end-gate`) and of a scope's input (`input`).
  */
-export const ALWAYS_CHECKED: ReadonlyArray<string> = ["call", "rfc-audit", "run", "reclassifier", "end-gate", "input"]
+export const ALWAYS_CHECKED: ReadonlyArray<string> = ["call", "rfc-audit", CASE_CHECK, "run", "reclassifier", "end-gate", "input"]
 
 /**
  * `lines` as a lane that does not make the checks `notChecked` names leaves

@@ -17,6 +17,8 @@ export interface Surface {
   readonly file: string
   /** The interface of that file whose members are the functions, each with its doc comment. */
   readonly interface: string
+  /** The file, absolute, of types that the surface's file exports again and `help` prints as if they stood there. */
+  readonly types?: string
 }
 
 export interface Example {
@@ -63,7 +65,7 @@ export interface SessionHost {
   readonly holds: (lanes: ReadonlyArray<string>) => Effect.Effect<void>
   /** Has `stop` asked of each target that is no call of the session, `lane:<name>` for one, as every module's is: each stops its own part. */
   readonly stops: (stop: StopOf) => void
-  /** What the file at `file`, a path from the workspace's root, exports as it stands now; fails with why it does not load. */
+  /** What the file at `file`, a path from the workspace's root, exports as it stands now; fails with why it does not load, a type that does not hold in it or in what it imports included. */
   readonly load: (file: string) => Effect.Effect<Readonly<Record<string, unknown>>, string>
   readonly calls: () => ReadonlyArray<CallInfo>
   readonly output: (id: string) => string

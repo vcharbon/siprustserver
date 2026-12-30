@@ -27,7 +27,7 @@ import * as FileSystem from "effect/FileSystem"
 import type { SqlError } from "effect/unstable/sql/SqlError"
 import * as path from "node:path"
 import { type JunitPack, junitXml } from "./junit.js"
-import { labelOf, sideOf, typeOf, valuesOf } from "./line-text.js"
+import { labelOf, sideOf, statedOf, typeOf } from "./line-text.js"
 import type { CampaignPack } from "./pack.js"
 import { QUICK_LOG } from "./quick.js"
 import { close, type Record, type RunStore } from "./record.js"
@@ -81,8 +81,7 @@ export const lines = (
         out.push(`        attempt ${i + 1} of ${r.attempts!.length}: ${said.join("  ")}`)
       }
       for (const line of Verification.failing(r.verifications)) {
-        const { expected, seen } = valuesOf(line)
-        out.push(`        [${sideOf(line) ?? "untyped"}] ${labelOf(line)}: expected ${expected ?? "(no value)"}, seen ${seen ?? "(absent)"}`)
+        out.push(`        [${sideOf(line) ?? "untyped"}] ${statedOf(line)}`)
       }
       for (const line of r.verifications.filter((one) => one.waived === true)) out.push(`        waived: ${labelOf(line)}`)
       for (const line of r.verifications.filter(Verification.isStated)) out.push(`        stated: ${labelOf(line)}`)

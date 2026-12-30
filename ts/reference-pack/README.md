@@ -59,6 +59,7 @@ name.
 | `called-party-hangs-up.ts` | answered; Bob hangs up (and a call where Bob first sends a re-INVITE of his own, `sendrecv` both ways, then hangs up) (RFC 3261 §15) | each 600 ms from its leg's answer |
 | `media-matrix.ts` | 37 calls, one per media corner case, on numbers of their own: an SSRC, a timestamp or a sequence number that changes with and without a re-INVITE, a port that moves, digits across each, early media and two forks under 100rel, a stranger's RTP, lossy and translated paths | each case's timelines (`calls/shared/media/`, `docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3) |
 | `near-raw.ts`, `raw-invite.ts`, `raw-messages.ts` | messages no stack writes, one cell per mechanism (`basic-case/README.md`): a stated line, a line left out, a whole INVITE, BYE, CANCEL and 486, bytes that are no SIP | nobody |
+| `ring-in-time.ts` | Bob rings and answers; Alice hangs up; a check in code reads how long the 180 took to cross (`basic-case/README.md`) | nobody |
 
 `calls/shared/media/kit.ts` is what a media case is written with: `MediaCall` tells the call,
 `says` a party's talks one after another, and `cell` the network each crosses and what each leg
