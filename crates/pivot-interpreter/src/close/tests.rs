@@ -5,6 +5,7 @@ use sip_message::CustomParser;
 mod cancel_final;
 mod each_leg;
 mod messages;
+mod refused_reinvite;
 mod transactions;
 
 use messages::{reply, request, response, taken};

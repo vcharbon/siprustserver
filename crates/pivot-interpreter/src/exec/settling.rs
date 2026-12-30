@@ -63,6 +63,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             );
             return;
         }
+        let leg = self.claims_late(actor, &inbound).unwrap_or(leg);
         // A declared ladder's tail legitimately lands in the settle window: it is
         // counted and recorded there exactly as it is mid-flow, and it is not the
         // late arrival that fails a completed flow.

@@ -163,9 +163,9 @@ pub async fn run_recording_into(
     let mut hung_up = None;
     let (timing, wire_view) = if instance.verdict().passed() {
         let mut runner = Runner::new(&mut instance, lane);
-        let timing = runner.drive(sut).await;
+        let timing;
+        (timing, hung_up) = runner.drive(sut).await;
         let wire_view = runner.absorption.wire_view();
-        hung_up = runner.left_open();
         call_records = state_call_records(&instance);
         (timing, wire_view)
     } else {
@@ -373,8 +373,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         )
     }
 
-    /// Drive the flow, then settle. Returns the run's timing whatever happened.
-    async fn drive(&mut self, sut: &dyn Sut) -> RunTiming {
+    /// Drive the flow, then settle. Returns the run's timing whatever happened,
+    /// and what a run told to hang up left open ([`Self::left_open`]).
+    async fn drive(&mut self, sut: &dyn Sut) -> (RunTiming, Option<Vec<String>>) {
         let settle_budget = self.instance.plan().document().timing.settle_budget_ms;
         let flow_ok = self.run_flow().await;
         // Whatever the flow did, nothing is still HELD when the settle begins:
@@ -399,14 +400,16 @@ impl<'a, 'p> Runner<'a, 'p> {
         // window, so counting before it would report a short ladder that is
         // still arriving.
         self.reconcile_retransmits();
+        let left_open = self.left_open();
         self.state_abandonment();
-        RunTiming {
+        let timing = RunTiming {
             started_at_ms: 0,
             settled_at_ms: settled_at,
             settle_budget_ms: settle_budget,
             wall_started_at_ms: Some(self.wall_started_ms),
             wall_ended_at_ms: Some(wall::now_ms()),
-        }
+        };
+        (timing, left_open)
     }
 
     /// Record one ARRIVING datagram, with the §17.2 seam deciding whether it is

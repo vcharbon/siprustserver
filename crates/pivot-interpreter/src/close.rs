@@ -201,9 +201,9 @@ struct LegView {
     /// (§12.1.2): the tag of each tagged provisional it took, until the 2xx
     /// under it, any non-2xx (§12.3), or the 200 this leg sends to a BYE on it.
     peer_rang: BTreeSet<String>,
-    /// Whether this leg TOOK an INVITE, and the final it answered it with.
-    took_invite: bool,
-    answered_invite: Option<u16>,
+    /// Whether a 2xx answered an INVITE this leg SENT: the dialog it holds is
+    /// its own to close.
+    accepted: bool,
     /// The CSeq of the last INVITE this leg answered 2xx, until its ACK: the
     /// dialog is confirmed on this side only then (RFC 3261 §15).
     unacked_answer: Option<u32>,
@@ -244,8 +244,11 @@ type Transaction = (u32, Option<String>);
 type Reliable = (Option<String>, u32, u32);
 
 /// What one leg owes, read off its recorded ladder, its call torn down by
-/// `teardown`. Under [`Teardown::EachLeg`] a dialog this leg answered is its
-/// own to end once the ACK confirmed it, never before (RFC 3261 §15).
+/// `teardown`. The dialog is the one the leg HOLDS: a refused re-INVITE leaves
+/// it as it was (RFC 3261 §14.1). A final is acknowledged as it arrives
+/// (§17.1.1.3), whatever else the leg waits for. Under [`Teardown::EachLeg`] a
+/// dialog this leg answered is its own to end once the ACK confirmed it, never
+/// before (§15).
 fn owed(reader: &dyn SipParser, messages: &[RecordedMessage], teardown: Teardown) -> Owed {
     let view = view(reader, messages);
 
@@ -254,35 +257,29 @@ fn owed(reader: &dyn SipParser, messages: &[RecordedMessage], teardown: Teardown
     if let Some(answer) = view.to_answer() {
         return answer;
     }
+    if let Some(unacked) = view.to_ack() {
+        return Owed::Ack(Box::new(unacked.clone()));
+    }
     if teardown == Teardown::EachLeg && !view.pending_byes.is_empty() {
         return Owed::AwaitByeFinal;
     }
-    // The dialog this leg OPENED.
-    if view.sent_invite.is_some() {
-        if let Some(final_response) = &view.took_final {
-            if let Some(unacked) = view.to_ack() {
-                return Owed::Ack(Box::new(unacked.clone()));
-            }
-            let established = (200..300).contains(&final_response.status());
-            return if established && !view.bye_seen { Owed::Bye } else { Owed::Nothing };
-        }
-        // No final yet: cancel what has already been answered provisionally, and
-        // otherwise wait — for the response §9.1 requires before a CANCEL may be
-        // sent at all, or for the final a CANCEL already out will draw. The
-        // waiting leg is not DONE: that final still owes an ACK (§17.1.1.3).
+    let holds_dialog = view.held_dialog.is_some() && !view.bye_seen;
+    let confirmed = view.unacked_answer.is_none();
+    if holds_dialog && (view.accepted || (teardown == Teardown::EachLeg && confirmed)) {
+        return Owed::Bye;
+    }
+    // No final yet: cancel what has already been answered provisionally, and
+    // otherwise wait — for the response §9.1 requires before a CANCEL may be
+    // sent at all, or for the final a CANCEL already out will draw. The
+    // waiting leg is not DONE: that final still owes an ACK (§17.1.1.3).
+    if view.sent_invite.is_some() && view.took_final.is_none() {
         return match (view.sent_cancel, view.heard_response) {
             (false, true) => Owed::Cancel,
             (true, _) | (false, false) => Owed::AwaitFinal,
         };
     }
-    // The dialog this leg ANSWERED: the far side closes it.
-    if view.took_invite {
-        let established = view.answered_invite.is_some_and(|status| (200..300).contains(&status));
-        if established && !view.bye_seen {
-            let confirmed = view.unacked_answer.is_none();
-            let own = teardown == Teardown::EachLeg && confirmed;
-            return if own { Owed::Bye } else { Owed::AwaitTeardown };
-        }
+    if holds_dialog {
+        return Owed::AwaitTeardown;
     }
     Owed::Nothing
 }
@@ -577,7 +574,6 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
             (Dir::In, SipMessage::Request(request)) => {
                 let transaction = transaction_of(&request);
                 match request.method() {
-                    Method::Invite => view.took_invite = true,
                     Method::Cancel => view.took_cancel = true,
                     Method::Bye => view.bye_seen = true,
                     Method::Prack => {
@@ -641,7 +637,6 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
                     // a transaction already ended answers nothing and is
                     // owed nothing.
                     Method::Invite => {
-                        view.answered_invite = Some(response.status());
                         if (200..300).contains(&response.status()) {
                             if let Some(tag) = &to_tag {
                                 view.rang.remove(tag);
@@ -715,6 +710,7 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
                     }
                     view.held_dialog = view.own_tag.clone();
                     view.last_held = view.own_tag.clone();
+                    view.accepted = true;
                 } else {
                     view.peer_rang.clear();
                 }

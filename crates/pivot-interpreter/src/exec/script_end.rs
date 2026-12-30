@@ -45,6 +45,14 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// terminal. An INVITE awaiting its final is the settle floor's to hold
     /// ([`settle::floor`](crate::settle::floor)), bounded by its own timers.
     pub(super) fn close_obligations(&self) -> BTreeMap<String, Owed> {
+        let mut owed = self.open_obligations();
+        owed.retain(|leg, _| self.agent_of_leg(leg).is_some());
+        owed
+    }
+
+    /// [`close_obligations`](Self::close_obligations), those of a ladder no
+    /// agent plays included.
+    pub(super) fn open_obligations(&self) -> BTreeMap<String, Owed> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
@@ -54,9 +62,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         };
         close::obligations(&self.instance.recording(), teardown)
             .into_iter()
-            .filter(|(leg, owed)| {
-                owed.open() && *owed != Owed::AwaitFinal && self.agent_of_leg(leg).is_some()
-            })
+            .filter(|(_, owed)| owed.open() && *owed != Owed::AwaitFinal)
             .collect()
     }
 
