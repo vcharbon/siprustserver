@@ -7,7 +7,7 @@ use super::*;
 /// What the leg of `entries` owes, its call torn down by `teardown`.
 fn owes(teardown: Teardown, entries: &[(Dir, String)]) -> Owed {
     let entries: Vec<_> = entries.iter().map(|(d, r)| (*d, r.clone(), false)).collect();
-    obligations(&record(&entries), teardown).remove("A").expect("the leg was recorded")
+    obligations(&record(&entries), |_| None, teardown).remove("A").expect("the leg was recorded")
 }
 
 /// A leg that dialled, was answered, and had its own re-INVITE refused 488.

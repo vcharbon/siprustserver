@@ -16,7 +16,12 @@ impl LegStack {
     /// as it is; a non-2xx final to an INVITE ends the early dialogs its
     /// provisionals opened (§12.3); once a 2xx confirmed the dialog, a
     /// response under another fork's tag changes nothing of it (§13.2.2.4).
+    /// A response to a stray, or under another Call-ID than the leg's,
+    /// teaches nothing.
     pub fn learn_response(&mut self, response: &SipResponse) {
+        if response.call_id().as_str() != self.dialog.call_id || self.answers_a_stray(response) {
+            return;
+        }
         let status = response.status();
         let other_dialog =
             self.confirmed && response.to().tag() != Some(self.dialog.remote_tag.as_str());
@@ -114,8 +119,16 @@ impl LegStack {
     /// Learn the dialog facts an inbound request carries, and keep it so a
     /// later response can answer it. The remote tag is learned only until a
     /// 2xx confirms the dialog, which fixes it (RFC 3261 §12.1.2); a request
-    /// under another fork's tag then teaches the confirmed dialog nothing.
+    /// under another fork's tag then teaches the confirmed dialog nothing, and
+    /// neither does one that opens none, under another Call-ID than that of the
+    /// call the leg has.
     pub fn learn_request(&mut self, request: &SipRequest) {
+        let opens = request.to().tag().is_none() && creates_dialog(request.method());
+        let foreign = request.call_id().as_str() != self.dialog.call_id;
+        if foreign && !opens && !self.holds_nothing() {
+            self.received.push(request.clone());
+            return;
+        }
         let tag = request.from().tag().map(|t| t.to_string()).unwrap_or_default();
         if self.confirmed && !tag.is_empty() && tag != self.dialog.remote_tag {
             self.received.push(request.clone());

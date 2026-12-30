@@ -1,6 +1,6 @@
 //! The requests a leg composes: dialog-opening, in-dialog, UPDATE, PRACK, ACK and CANCEL.
 
-use super::{frozen, media_type, Addresses, LegStack, StackError};
+use super::{echoed_key, frozen, media_type, sent_key, Addresses, LegStack, StackError};
 use sip_message::generators::{
     generate_ack_for_2xx, generate_ack_for_non_2xx, generate_cancel, generate_in_dialog_request,
     generate_out_of_dialog_request, GenerateAckFor2xxOpts, GenerateInDialogRequestOpts,
@@ -268,7 +268,8 @@ impl LegStack {
     /// to state, so an override there is refused rather than dropped.
     ///
     /// A response under a CSeq this leg never sent acknowledges the newest
-    /// INVITE; reporting it is the caller's.
+    /// INVITE; reporting it is the caller's. A 2xx to a stray opens a dialog
+    /// that is not the leg's, whose ACK the leg refuses to compose.
     ///
     /// The 2xx arm is addressed to the dialog's remote target (RFC 3261
     /// §13.2.2.4), and a dialog with none refuses it.
@@ -280,12 +281,25 @@ impl LegStack {
         content_type: Option<String>,
         cseq: Option<u32>,
     ) -> Result<SipRequest, StackError> {
+        let stray = self.answers_a_stray(response);
+        if stray && response.status() < 300 {
+            return Err(StackError::StrayDialog {
+                leg: self.leg.clone(),
+                status: response.status(),
+            });
+        }
+        let answered = |invite: &&SipRequest| match stray {
+            true => sent_key(invite) == echoed_key(response),
+            false => {
+                invite.cseq().seq() == response.cseq().seq() && !self.is_stray(&sent_key(invite))
+            }
+        };
         let invite = self
             .sent_invites
             .iter()
             .rev()
-            .find(|invite| invite.cseq().seq() == response.cseq().seq())
-            .or_else(|| self.sent_invites.last())
+            .find(answered)
+            .or_else(|| self.sent_invite())
             .cloned()
             .ok_or_else(|| StackError::NoInvite { leg: self.leg.clone(), method: "ACK".into() })?;
         let (hops, headers) = stated_hops(&self.leg, headers)?;
@@ -298,7 +312,7 @@ impl LegStack {
                 None => self.dialog.clone(),
             };
             self.addressable(&dialog, &Method::Ack)?;
-            self.acked_invites.insert(invite.cseq().seq());
+            self.acked_invites.insert(sent_key(&invite));
             let txn = InviteClientTransactionHandle { original_invite: invite };
             let via = self.via();
             let opts = GenerateAckFor2xxOpts {
@@ -312,7 +326,7 @@ impl LegStack {
             generate_ack_for_2xx(Some(&txn), &dialog, &opts)
                 .map_err(|e| StackError::unbuilt(&self.leg, e))?
         } else {
-            self.acked_invites.insert(invite.cseq().seq());
+            self.acked_invites.insert(sent_key(&invite));
             if cseq.is_some() {
                 return Err(StackError::CseqOverrideOnAbsorbedAck { leg: self.leg.clone() });
             }

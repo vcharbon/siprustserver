@@ -35,6 +35,7 @@ mod transactions;
 mod violation_rules;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -159,6 +160,16 @@ pub fn lint(pivot: &PivotV3) -> Report {
     media_authored::check(&index, &mut report);
     path_rules::check(&index, &mut report);
     subset::check(&index, &mut report);
+    report
+}
+
+/// Parse and lint a document from its text, and with it the raw datagrams its
+/// deviations name under `base_dir`, the case directory.
+pub fn lint_case(text: &str, base_dir: &Path) -> Report {
+    let mut report = lint_str(text);
+    if let Ok(pivot) = PivotV3::from_json(text) {
+        accessors::check_raw(&Index::of(&pivot), &mut report, base_dir);
+    }
     report
 }
 

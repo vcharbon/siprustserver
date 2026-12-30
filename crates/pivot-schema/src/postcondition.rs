@@ -19,6 +19,7 @@
 //! invisible.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,12 @@ pub struct Postconditions {
     /// settle and never mid-flow. Open field vocabulary.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<Check>,
+    /// Nothing arrives on any leg for this long after the last flow node, but
+    /// what a `background` policy answers. An INVITE an as-sent deviation put
+    /// on the wire (`stated-lines`, `raw-message`) and nothing answers is then
+    /// no `invite-unanswered`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_ms: Option<NonZeroU64>,
 }
 
 /// What the run must have billed, or why nothing can be said about it.

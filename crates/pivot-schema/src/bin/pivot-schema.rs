@@ -11,7 +11,7 @@
 //! `rule-copies` rewrites the non-Rust copies of the RFC rule list.
 
 use std::io::{BufRead, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -149,7 +149,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Lint { file: Some(file), json, .. } => {
             let text =
                 std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let report = lint::lint_str(&text);
+            let report = lint::lint_case(&text, file.parent().unwrap_or(Path::new("")));
             if json {
                 println!("{}", canonical::format(&report).map_err(|e| e.to_string())?);
             } else {

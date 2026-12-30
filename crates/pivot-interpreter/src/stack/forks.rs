@@ -85,6 +85,24 @@ impl LegStack {
         self.early.iter().find(|(known, _)| known == tag).map(|(_, early)| early)
     }
 
+    /// The CSeq the leg's next request takes, in each dialog that request may
+    /// ride: the one a 2xx opened, else each early dialog still ringing. Where
+    /// there is none, the number past every one the leg used, an ended early
+    /// dialog's included.
+    pub fn next_cseqs(&self) -> Vec<u32> {
+        let own = self.dialog.local_cseq;
+        let of = |ended: bool| {
+            let rang = self.early.iter().map(|(_, early)| early);
+            rang.filter(move |e| e.ended == ended).map(|e| e.dialog.local_cseq)
+        };
+        let ringing: Vec<u32> = of(false).map(|used| used.saturating_add(1)).collect();
+        if self.has_dialog || ringing.is_empty() {
+            let used = if self.has_dialog { own } else { of(true).fold(own, u32::max) };
+            return vec![used.saturating_add(1)];
+        }
+        ringing
+    }
+
     /// The RSeq of the last reliable provisional that rode ONE fork — what
     /// `${early:<id>.rseq}` publishes, where `${leg:<id>.rseq}` has room for
     /// only the newest of them.

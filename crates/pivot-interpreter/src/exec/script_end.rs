@@ -60,7 +60,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             Some(_) => Teardown::EachLeg,
             None => Teardown::Opener,
         };
-        close::obligations(&self.instance.recording(), teardown)
+        let own = |leg: &str| self.stacks.get(leg).map(|stack| stack.call_id().to_string());
+        close::obligations(&self.instance.recording(), own, teardown)
             .into_iter()
             .filter(|(_, owed)| owed.open() && *owed != Owed::AwaitFinal)
             .collect()

@@ -371,6 +371,21 @@ fn a_branch_accessor_on_something_that_is_not_an_alt_is_refused() {
 }
 
 #[test]
+fn an_as_sent_deviation_stating_nothing_to_send_is_refused() {
+    let flow =
+        format!(r#"[{{"id":"s1","leg":"A","op":"send","msg":{{"method":"INVITE"}},"delay":{D}}}]"#);
+    let found = refusals_with(
+        &flow,
+        r#""postconditions": { "cdr": { "absent": "unit test" } },"#,
+        r#""deviations": [ { "id": "d1", "kind": "raw-message", "step": "s1" } ],"#,
+    );
+    assert!(
+        matches!(found.as_slice(), [PlanError::DeviationMisused { deviation, .. }] if deviation == "d1"),
+        "{found:#?}"
+    );
+}
+
+#[test]
 fn a_deviation_missing_its_payload_or_naming_a_scripted_step_is_refused() {
     let flow =
         format!(r#"[{{"id":"s1","leg":"A","op":"send","msg":{{"method":"INVITE"}},"delay":{D}}}]"#);

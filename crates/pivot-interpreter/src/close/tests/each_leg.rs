@@ -6,7 +6,9 @@ use super::*;
 /// What the leg of `entries` owes once told to hang up.
 fn told(entries: &[(Dir, String)]) -> Owed {
     let entries: Vec<_> = entries.iter().map(|(d, r)| (*d, r.clone(), false)).collect();
-    obligations(&record(&entries), Teardown::EachLeg).remove("A").expect("the leg was recorded")
+    obligations(&record(&entries), |_| None, Teardown::EachLeg)
+        .remove("A")
+        .expect("the leg was recorded")
 }
 
 /// A leg that answered sends its own BYE, never before the ACK that confirms

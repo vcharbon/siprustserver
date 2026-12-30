@@ -46,10 +46,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             SipMessage::Request(r) => r.image().to_vec(),
             SipMessage::Response(r) => r.image().to_vec(),
         };
-        let leg = self
-            .leg_by_call_id(actor, &inbound.call_id)
-            .unwrap_or_else(|| "unattributed".to_string());
+        let leg = self.leg_carrying(actor, &inbound).unwrap_or_else(|| "unattributed".to_string());
 
+        self.break_silence(actor, &leg, &inbound);
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
         if sighting.owner == Owner::TxnDuplicate {
@@ -81,7 +80,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.draw_for_repeat(&message).await;
             return;
         }
-        if let Some((leg, verdict)) = self.dialog_verdict(actor, &message) {
+        if let Some((leg, verdict)) = self.dialog_verdict(actor, &inbound, &message) {
             if refuses(&verdict) {
                 self.refuse_foreign_dialog(actor, &leg, &message, &verdict, bytes, repeat).await;
                 return;
@@ -89,11 +88,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.report_dialog_verdict(&leg, &message, &verdict);
         }
         if let Some(method) = &inbound.method {
-            if let Some((index, policy)) = self.background_policy(
-                actor,
-                method,
-                self.leg_by_call_id(actor, &inbound.call_id).as_deref(),
-            ) {
+            if let Some((index, policy)) =
+                self.background_policy(actor, method, self.leg_carrying(actor, &inbound).as_deref())
+            {
                 self.record_arrival(
                     &leg,
                     bytes,
@@ -138,12 +135,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             }),
             repeat,
         );
-        // One diagnosis, not one per datagram: a system tearing down after a
-        // completed flow can send several, and they are all the same finding.
-        if flow_ok && !self.late_datagram_reported {
-            self.late_datagram_reported = true;
-            self.instance
-                .fail(Failure::DatagramAfterFlow { leg: leg.clone(), arrived: inbound.arrived() });
+        if flow_ok {
+            self.report_late(&leg, &inbound);
         }
         // The transaction obligation the arrival leaves is discharged where it
         // is mid-flow; an abandoned script's is the generic close's next turn,
@@ -152,6 +145,50 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.abandoned.is_none() {
             self.answer_unscripted(&leg, &message).await;
         }
+    }
+
+    /// Fail the run on a datagram arriving after a flow that completed: one
+    /// diagnosis, not one per datagram.
+    fn report_late(&mut self, leg: &str, inbound: &Inbound) {
+        if !self.late_datagram_reported {
+            self.late_datagram_reported = true;
+            self.instance.fail(Failure::DatagramAfterFlow {
+                leg: leg.to_string(),
+                arrived: inbound.arrived(),
+            });
+        }
+    }
+
+    /// Fail the run on any datagram arriving in the silence the document
+    /// states, one the settle would absorb included, but a `background`
+    /// policy's. A run told to hang up states no silence any more.
+    fn break_silence(&mut self, actor: &str, leg: &str, inbound: &Inbound) {
+        let over = self.silent_until.is_none_or(|until| Instant::now() >= until);
+        if over || self.hung_up.is_some() {
+            return;
+        }
+        let policy = inbound
+            .method
+            .as_deref()
+            .and_then(|method| self.background_policy(actor, method, Some(leg)));
+        if policy.is_none() {
+            self.report_late(leg, inbound);
+        }
+    }
+
+    /// The settle floor, but for the INVITEs the document states itself and
+    /// states silence after: nothing is awaited for one still in Calling.
+    fn floor(&self, silent: bool) -> settle::Floor {
+        let mut floor = settle::floor(&self.instance.recording(), self.now_us());
+        if silent {
+            let awaited = |of: &settle::AwaitedFinal| {
+                let (call_id, cseq) = (&of.invite.call_id, of.invite.cseq);
+                of.invite.proceeding || !self.stated.holds_invite(&of.leg, call_id, cseq)
+            };
+            floor.awaiting.retain(awaited);
+            floor.unanswered.retain(awaited);
+        }
+        floor
     }
 
     /// The settle phase (§10). Failing to settle is always run failure.
@@ -166,8 +203,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// stacking a second diagnosis on the first says nothing new.
     ///
     /// Once settled, the run keeps pumping until the lane's window
-    /// ([`Lane::window`](crate::Lane)) from the settle's start has passed,
-    /// each arrival judged as above; it is settled at the first instant it
+    /// ([`Lane::window`](crate::Lane)) and the silence the document states,
+    /// both from the settle's start, have passed, each arrival judged as above; it is settled at the first instant it
     /// settled, the window's `opened` told then, and the budget bounds only
     /// the time until it does.
     ///
@@ -182,24 +219,24 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) -> Option<u64> {
         let post = self.instance.plan().document().postconditions.clone();
         let started = Instant::now();
+        let silent = post.as_ref().and_then(|post| post.silent_ms).filter(|_| flow_ok);
+        let silence = Duration::from_millis(silent.map_or(0, |ms| ms.get()));
+        self.silent_until = silent.map(|_| started + silence);
+        let hold = self.lane.window.span.max(silence);
         let mut settled_at = None;
         let mut timed_out = false;
-        let mut stall = Stall::new(self.wall_ceiling() + self.lane.window.span);
+        let mut stall = Stall::new(self.wall_ceiling() + hold);
         loop {
             let flow_ok = !self.hanging_up() && flow_ok;
             let (budget_ms, deadline, held_until) = match self.hung_up {
                 Some(told) => (HANG_UP_WITHIN.as_millis() as u64, told + HANG_UP_WITHIN, told),
-                None => (
-                    budget_ms,
-                    started + Duration::from_millis(budget_ms),
-                    started + self.lane.window.span,
-                ),
+                None => (budget_ms, started + Duration::from_millis(budget_ms), started + hold),
             };
             if let Some(failure) = stall.check("settle", || {
                 let done = self.instance.cursor().is_done() || self.abandoned.is_some();
                 let mut open = settle::open_reasons(done, sut);
                 open.extend(close_reasons(&self.close_obligations()));
-                open.extend(settle::floor(&self.instance.recording(), self.now_us()).reasons());
+                open.extend(self.floor(silent.is_some()).reasons());
                 open
             }) {
                 self.instance.fail(failure);
@@ -214,7 +251,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             // a client transaction the system's final ends (§17.1.1.2). Past
             // Timer H, or Timer B in Calling, the transaction is gone and what
             // it awaited never came: the system's failure to state, once.
-            let floor = settle::floor(&self.instance.recording(), self.now_us());
+            let floor = self.floor(silent.is_some());
             for expired in &floor.expired {
                 if self.timer_h_reported.insert((expired.leg.clone(), expired.owed.cseq)) {
                     self.instance.fail(Failure::FinalUnacknowledged {

@@ -10,6 +10,7 @@
 //! Arithmetic is structural: `{ from, delta }` and nothing else is computable.
 
 use pivot_schema::accessor::{Accessor, Computed, EarlyField, LegField, StepField};
+use pivot_schema::as_sent::{self, Piece};
 use pivot_schema::bundle::{BindingError, IdentityBindings};
 
 use crate::state::RunState;
@@ -19,10 +20,14 @@ use crate::state::RunState;
 pub enum ResolveError {
     /// The text carries a `${…}` that is not an accessor.
     Malformed { text: String, detail: String },
+    /// A raw resource carries a `${…}` that is not an accessor.
+    NoAccessor { detail: String },
     /// The run has not touched this leg.
     LegUnknown { accessor: String, leg: String },
     /// The leg exists, but has not learned this field yet.
     LegFieldUnset { accessor: String, leg: String, field: &'static str },
+    /// The leg rings several early dialogs, each with a next CSeq of its own.
+    LegForked { accessor: String, leg: String, dialogs: usize },
     /// No step of this run declares that `early` id.
     EarlyUnknown { accessor: String, early: String },
     /// Two legs declare the id, so it names two dialogs.
@@ -47,12 +52,17 @@ impl std::fmt::Display for ResolveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ResolveError::Malformed { text, detail } => write!(f, "{text:?}: {detail}"),
+            ResolveError::NoAccessor { detail } => f.write_str(detail),
             ResolveError::LegUnknown { accessor, leg } => {
                 write!(f, "{accessor}: the run has not touched leg {leg:?}")
             }
             ResolveError::LegFieldUnset { accessor, leg, field } => {
                 write!(f, "{accessor}: leg {leg:?} has not learned its {field}")
             }
+            ResolveError::LegForked { accessor, leg, dialogs } => write!(
+                f,
+                "{accessor}: leg {leg:?} rings {dialogs} early dialogs, each with its own next CSeq"
+            ),
             ResolveError::EarlyUnknown { accessor, early } => {
                 write!(f, "{accessor}: no step declares early dialog {early:?}")
             }
@@ -89,11 +99,44 @@ impl std::error::Error for ResolveError {}
 pub struct Resolver<'a> {
     state: &'a RunState,
     bindings: &'a IdentityBindings,
+    sending: Option<Sending<'a>>,
+}
+
+/// The message an as-sent deviation is stating, as its own step reads it
+/// before it leaves.
+#[derive(Debug, Clone, Copy)]
+pub struct Sending<'a> {
+    pub step: &'a str,
+    /// The branch its leg's stack gives it.
+    pub via_branch: &'a str,
+    /// The length of its body; `None` while the body itself is resolved.
+    pub body_length: Option<usize>,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(state: &'a RunState, bindings: &'a IdentityBindings) -> Self {
-        Resolver { state, bindings }
+        Resolver { state, bindings, sending: None }
+    }
+
+    /// The resolver of the lines `sending` states.
+    pub fn while_sending(self, sending: Sending<'a>) -> Self {
+        Resolver { sending: Some(sending), ..self }
+    }
+
+    /// The bytes the raw resource `raw` puts on the wire: every `${…}`
+    /// substituted, every other byte kept.
+    pub fn bytes(&self, raw: &[u8]) -> Result<Vec<u8>, ResolveError> {
+        let mut out = Vec::with_capacity(raw.len());
+        for piece in as_sent::pieces(raw) {
+            match piece {
+                Piece::Bytes(bytes) => out.extend_from_slice(bytes),
+                Piece::Accessor(Ok(accessor)) => {
+                    out.extend_from_slice(self.accessor(&accessor)?.as_bytes());
+                }
+                Piece::Accessor(Err(detail)) => return Err(ResolveError::NoAccessor { detail }),
+            }
+        }
+        Ok(out)
     }
 
     /// Substitute every `${…}` in `text`. A text with no accessor comes back
@@ -177,9 +220,21 @@ impl<'a> Resolver<'a> {
             LegField::CseqRemote => {
                 state.cseq_remote.map(|n| n.to_string()).ok_or_else(|| unset("remote CSeq"))
             }
+            LegField::CseqNext => match state.cseq_next.as_slice() {
+                [] => Ok("1".into()),
+                [only] => Ok(only.to_string()),
+                several => Err(ResolveError::LegForked {
+                    accessor: name.to_string(),
+                    leg: leg.to_string(),
+                    dialogs: several.len(),
+                }),
+            },
             LegField::Rseq => state.rseq.map(|n| n.to_string()).ok_or_else(|| unset("RSeq")),
             LegField::LocalHostport => {
                 state.local_hostport.clone().ok_or_else(|| unset("bound address"))
+            }
+            LegField::RemoteHostport => {
+                state.remote_hostport.clone().ok_or_else(|| unset("system's address"))
             }
         }
     }
@@ -229,6 +284,16 @@ impl<'a> Resolver<'a> {
                 }
             });
         }
+        if let Some(sending) = self.sending.filter(|sending| sending.step == step) {
+            let own = match field {
+                StepField::ViaBranch => Some(sending.via_branch.to_string()),
+                StepField::BodyLength => sending.body_length.map(|n| n.to_string()),
+                _ => None,
+            };
+            if let Some(own) = own {
+                return Ok(own);
+            }
+        }
         let outcome = self.state.step(step).ok_or_else(|| ResolveError::StepNotRun {
             accessor: name.to_string(),
             step: step.to_string(),
@@ -247,6 +312,8 @@ impl<'a> Resolver<'a> {
             StepField::Status => {
                 outcome.status.map(|n| n.to_string()).ok_or_else(|| unset("status"))
             }
+            StepField::ViaBranch => outcome.via_branch.clone().ok_or_else(|| unset("Via branch")),
+            StepField::BodyLength => Err(unset("body length to read: its own step reads it")),
             StepField::Branch => unreachable!("handled above"),
         }
     }

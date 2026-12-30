@@ -3,12 +3,11 @@
 use pivot_schema::bundle::{Dir, Failure, LadderSide};
 use sip_message::{Method, SipMessage};
 
-use super::completion::outcome_of;
+use super::as_sent;
 use super::ladders::drawn_key;
 use super::Runner;
 use crate::close;
 use crate::deviation::StepEffects;
-use crate::gate::Inbound;
 use crate::plan::{CompiledStep, Discriminator};
 use crate::retransmit::{self, DrawnAck};
 use crate::scripted_final;
@@ -28,11 +27,13 @@ impl<'a, 'p> Runner<'a, 'p> {
             .iter()
             .take_while(|s| s.id != step.id)
             .any(|s| s.leg == step.leg && s.is_expect() && is_bye(s));
+        let call_id = self.stacks.get(&step.leg).map(|stack| stack.call_id()).unwrap_or_default();
         is_bye(step)
             && !scripted_behind
             && close::bye_moot(
                 self.instance.recording().reader(),
                 &self.instance.recording().legs().remove(&step.leg).unwrap_or_default(),
+                call_id,
             )
     }
 
@@ -99,11 +100,12 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.complete(step);
             return true;
         }
+        let as_sent = effects.as_sent.is_some();
         // RFC 3261 §15.1.2: a BYE on a dialog this leg already ended by
         // answering the peer's BYE names nothing and would draw a 481. It is
         // moot: never put on the wire, and the final it would have drawn is
         // retired with it.
-        if self.bye_moot(step) {
+        if !as_sent && self.bye_moot(step) {
             self.instance.recording().push(
                 &step.leg,
                 Dir::Out,
@@ -119,7 +121,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // RFC 3261 §17.2.1: a server transaction sends one final. A scripted
         // final to an INVITE this leg already answered is moot: never sent, so
         // its ladder never starts.
-        if self.final_moot(step) {
+        if !as_sent && self.final_moot(step) {
             self.instance.recording().push(
                 &step.leg,
                 Dir::Out,
@@ -132,7 +134,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             return true;
         }
         // §6.5: an answer to a request that never came is never put on the wire.
-        if self.answer_moot(step) {
+        if !as_sent && self.answer_moot(step) {
             self.instance.recording().push(
                 &step.leg,
                 Dir::Out,
@@ -145,24 +147,24 @@ impl<'a, 'p> Runner<'a, 'p> {
             return true;
         }
         let answering = answering.as_ref().map(|(cseq, tag)| (*cseq, tag.as_deref()));
-        let message = match self.compose(step, &effects, answering) {
-            Ok(message) => message,
+        let emission = match self.emission(step, &effects, answering) {
+            Ok(emission) => emission,
             Err(failure) => {
                 self.instance.fail(*failure);
                 return false;
             }
         };
-        let wire = sip_message::serialize(&message);
+        let (wire, message) = (&emission.wire, emission.message.as_ref());
         // An auto ACK's count is DRAWN by the wire, not paced (§6.3): one copy
         // per repeat of the final its transaction drew.
-        let draws = drawn_key(step, &message);
+        let draws = message.and_then(|message| drawn_key(step, message));
         // A ladder this peer cannot pace refuses BEFORE the wire: emitting the
         // first copy and then discovering the repeats have no interval would
         // leave a half-reproduced ladder on the wire (§14).
         let ladder = match step.retransmits.filter(|n| *n > 0) {
             Some(_) if draws.is_some() => None,
             None => None,
-            Some(count) => match retransmit::schedule_of(&wire, &step.retransmit_intervals_ms) {
+            Some(count) => match retransmit::schedule_of(wire, &step.retransmit_intervals_ms) {
                 Ok(schedule) => Some((schedule, count)),
                 Err(detail) => {
                     self.instance.fail(Failure::RetransmitLadderRefused {
@@ -208,7 +210,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
             Some(stack) => stack.next_hop(),
         };
-        if let Err(e) = agent.try_send_datagram(&wire, dst).await {
+        if let Err(e) = agent.try_send_datagram(wire, dst).await {
             self.instance.fail(Failure::SendFailed {
                 step: step.id.clone(),
                 leg: step.leg.clone(),
@@ -222,30 +224,32 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.now_us(),
             wire.clone(),
             Some(&step.id),
-            fallback.as_deref(),
+            message.map_or(Some(as_sent::UNREAD), |_| fallback.as_deref()),
         );
         // §15.1.2 owes this BYE a final response, and it arrives whether or not
         // the capture's vantage lasted long enough for the document to script
         // an expect for it.
-        if let SipMessage::Request(request) = &message {
+        if let Some(SipMessage::Request(request)) = message {
             if *request.method() == Method::Bye {
                 self.byes_sent.insert((step.leg.clone(), request.cseq().seq()));
             }
         }
         // An expect-side ladder on this leg ends here where this is its answer:
         // the SUT stops on it, so a rung emitted just before it was a race.
-        self.repeats.answered(&step.leg, &wire, self.now_us());
+        if message.is_some() {
+            self.repeats.answered(&step.leg, wire, self.now_us());
+        }
         self.repeats.claim(
             &step.id,
             &step.leg,
             LadderSide::Send,
             step.retransmits,
             &step.retransmit_intervals_ms,
-            &wire,
+            wire,
             self.now_us(),
         );
         if let Some((schedule, count)) = ladder {
-            self.schedule_ladder(step, &agent, &wire, dst, schedule, count);
+            self.schedule_ladder(step, &agent, wire, dst, schedule, count);
         }
         if let Some(key) = draws {
             let ack =
@@ -259,7 +263,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 }
             }
         }
-        self.instance.record_step(&step.id, outcome_of(&Inbound::of(&message)));
+        self.instance.record_step(&step.id, emission.outcome());
         self.sync_leg_state(&step.leg);
         self.complete(step);
         true

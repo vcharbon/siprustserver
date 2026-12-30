@@ -16,6 +16,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::accessor::Computed;
 
+/// The kind that states a composed message's own lines, tier 1 included, in
+/// place of the stack's ([`Deviation::lines`], [`Deviation::omit`]).
+pub const STATED_LINES: &str = "stated-lines";
+
+/// The kind that sends a resource of the case as the whole datagram
+/// ([`Deviation::reference`]).
+pub const RAW_MESSAGE: &str = "raw-message";
+
+/// The [`StatedLine::name`] of the request or status line.
+pub const START_LINE: &str = "start-line";
+
 /// One reproduced non-compliance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +35,8 @@ pub struct Deviation {
     pub id: String,
     /// Open token naming the non-compliance. The kinds with a stated payload:
     /// `cseq-override` (`value`), `suppress-auto` (`step`, an auto step),
-    /// `raw-order` and `verbatim-emission` (`preserve`).
+    /// `raw-order` and `verbatim-emission` (`preserve`), `stated-lines`
+    /// (`step`, `lines`, `omit`), `raw-message` (`step`, `ref`).
     pub kind: String,
     /// The leg the deviation applies to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +69,29 @@ pub struct Deviation {
     /// number, or an offset from a CSeq the run already saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<CseqValue>,
+    /// The lines a `stated-lines` send carries in place of the stack's: every
+    /// line the stack writes of a name goes, and the stated ones of that name
+    /// stand where the first was, else at the end of the header block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<StatedLine>,
+    /// The header names a `stated-lines` send leaves out, which the stack
+    /// would write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omit: Vec<String>,
+    /// The resource a `raw-message` send puts on the wire: the whole datagram,
+    /// any bytes, its `${…}` resolved and nothing else touched.
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+/// One line of a `stated-lines` deviation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatedLine {
+    /// The header's name as the line spells it, or [`START_LINE`].
+    pub name: String,
+    /// What follows `name: `, or the whole start line.
+    pub value: String,
 }
 
 /// A `cseq-override`'s value.

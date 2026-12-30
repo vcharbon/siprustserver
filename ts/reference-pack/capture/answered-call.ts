@@ -158,7 +158,7 @@ export const cellOf = (variant: Variant): CompiledCell.CompiledCell => ({
   id: idOf(variant.title),
   case: variant.title,
   title: variant.title,
-  document: callDocumentOf({ title: variant.title, caller: CALLER.uri, callee: CALLEE.uri, note: variant.note }, flowOf(variant).steps),
+  document: callDocumentOf({ title: variant.title, caller: CALLER.uri, callee: CALLEE.uri, note: variant.note }, flowOf(variant)),
   resources: CALL_RESOURCES,
   claims: {
     "call-records": {

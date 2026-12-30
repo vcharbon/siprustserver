@@ -107,7 +107,7 @@ const cell: CompiledCell.CompiledCell = {
   title: TITLE,
   document: callDocumentOf(
     { title: TITLE, caller: CALLER, callee: CALLEE, note: "a forking callee side, reliable provisionals" },
-    flowOf().steps
+    flowOf()
   ),
   resources: RESOURCES,
   claims: { "call-records": { count: 1 } }

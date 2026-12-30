@@ -27,7 +27,8 @@
 //! that step's message rides, named in the run by the datagrams the interpreter
 //! attributed to that step or to the request that opened its transaction. The
 //! finding's offending datagram names its own by Call-ID, top-Via branch and
-//! CSeq (RFC 3261 §17.1.3), and the two must meet on the statement's leg.
+//! CSeq (RFC 3261 §17.1.3), and the two must meet on the statement's leg; one
+//! that states them not all is met as the very datagram its step sent.
 
 use std::collections::BTreeMap;
 
@@ -206,20 +207,24 @@ impl Statements {
     }
 
     /// The first statement `admits` of `rule` on the transaction `offending`
-    /// rides, met on the statement's leg through the steps it names.
+    /// rides, met on the statement's leg through the steps it names. An
+    /// offending datagram that names no transaction is met as itself.
     fn stated_on(
         &self,
         rule: &str,
         offending: &[u8],
         admits: impl Fn(&Statement) -> bool,
     ) -> Option<&Statement> {
-        let key = transaction(offending)?;
+        let key = transaction(offending);
+        let met = |wire: &[u8]| match &key {
+            Some(key) => transaction(wire).as_ref() == Some(key),
+            None => wire == offending,
+        };
         self.statements.iter().filter(|s| s.rules.iter().any(|r| r == rule) && admits(s)).find(
             |s| {
                 self.legs.get(&s.leg).is_some_and(|recorded| {
                     recorded.iter().any(|m| {
-                        m.step.as_ref().is_some_and(|step| s.steps.contains(step))
-                            && transaction(m.wire()).as_ref() == Some(&key)
+                        m.step.as_ref().is_some_and(|step| s.steps.contains(step)) && met(m.wire())
                     })
                 })
             },

@@ -111,12 +111,18 @@ pub(super) fn deviation_strings(deviation: &Deviation) -> Vec<Text<'_>> {
         ("step", &deviation.step),
         ("header", &deviation.header),
         ("races", &deviation.races),
+        ("ref", &deviation.reference),
     ] {
         if let Some(value) = value {
             out.push(one(field, value.as_str()));
         }
     }
     out.extend(deviation.preserve.iter().map(|p| one("preserve[]", p.as_str())));
+    for line in &deviation.lines {
+        out.push(one("lines[].name", line.name.as_str()));
+        out.push(one("lines[].value", line.value.as_str()));
+    }
+    out.extend(deviation.omit.iter().map(|name| one("omit[]", name.as_str())));
     out
 }
 

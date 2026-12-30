@@ -243,7 +243,7 @@ impl Case {
             .ok_or_else(|| Failure::Environment(format!("{} has no parent dir", path.display())))?;
         let text = std::fs::read_to_string(&path)
             .map_err(|e| Failure::Environment(format!("read {}: {e}", path.display())))?;
-        lint_gate(&text, strict)?;
+        lint_gate(&text, &base_dir, strict)?;
         let document = PivotV3::from_json(&text)
             .map_err(|e| Failure::Refused(format!("{} does not parse: {e}", path.display())))?;
         let plan = pivot_interpreter::Plan::compile(document.clone()).map_err(|errors| {
@@ -350,10 +350,11 @@ pub fn egress_target(
     Err(Failure::Refused(format!("egress_endpoint {endpoint:?} names no endpoint in the document")))
 }
 
-/// The v3 lint gate, before any wire traffic: errors refuse a strict lane; a
+/// The v3 lint gate over a document and the raw datagrams beside it under
+/// `base_dir`, before any wire traffic: errors refuse a strict lane; a
 /// lane that is not strict reports everything as advisory and proceeds.
-pub fn lint_gate(text: &str, strict: bool) -> Result<(), Failure> {
-    let report = pivot_schema::lint::lint_str(text);
+pub fn lint_gate(text: &str, base_dir: &Path, strict: bool) -> Result<(), Failure> {
+    let report = pivot_schema::lint::lint_case(text, base_dir);
     if report.diagnostics.is_empty() {
         return Ok(());
     }

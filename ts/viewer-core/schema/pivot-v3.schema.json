@@ -1002,7 +1002,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "Open token naming the non-compliance. The kinds with a stated payload:\n`cseq-override` (`value`), `suppress-auto` (`step`, an auto step),\n`raw-order` and `verbatim-emission` (`preserve`).",
+          "description": "Open token naming the non-compliance. The kinds with a stated payload:\n`cseq-override` (`value`), `suppress-auto` (`step`, an auto step),\n`raw-order` and `verbatim-emission` (`preserve`), `stated-lines`\n(`step`, `lines`, `omit`), `raw-message` (`step`, `ref`).",
           "type": "string"
         },
         "leg": {
@@ -1011,6 +1011,20 @@
             "string",
             "null"
           ]
+        },
+        "lines": {
+          "description": "The lines a `stated-lines` send carries in place of the stack's: every\nline the stack writes of a name goes, and the stated ones of that name\nstand where the first was, else at the end of the header block.",
+          "items": {
+            "$ref": "#/$defs/StatedLine"
+          },
+          "type": "array"
+        },
+        "omit": {
+          "description": "The header names a `stated-lines` send leaves out, which the stack\nwould write.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "preserve": {
           "description": "What must survive emission byte-for-byte (e.g. `header-order`,\n`casing`).",
@@ -1021,6 +1035,13 @@
         },
         "races": {
           "description": "The other step this one races with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "description": "The resource a `raw-message` send puts on the wire: the whole datagram,\nany bytes, its `${…}` resolved and nothing else touched.",
           "type": [
             "string",
             "null"
@@ -2168,6 +2189,15 @@
           "additionalProperties": true,
           "description": "What the case expects of each collector, by collector name, opaque to\nthe runner. A [`CALL_RECORDS`] claim has the shape of [`CdrCheck`].",
           "type": "object"
+        },
+        "silent_ms": {
+          "description": "Nothing arrives on any leg for this long after the last flow node, but\nwhat a `background` policy answers. An INVITE an as-sent deviation put\non the wire (`stated-lines`, `raw-message`) and nothing answers is then\nno `invite-unanswered`.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2515,6 +2545,25 @@
         "capture",
         "call_groups",
         "anonymized"
+      ],
+      "type": "object"
+    },
+    "StatedLine": {
+      "additionalProperties": false,
+      "description": "One line of a `stated-lines` deviation.",
+      "properties": {
+        "name": {
+          "description": "The header's name as the line spells it, or [`START_LINE`].",
+          "type": "string"
+        },
+        "value": {
+          "description": "What follows `name: `, or the whole start line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
       ],
       "type": "object"
     },

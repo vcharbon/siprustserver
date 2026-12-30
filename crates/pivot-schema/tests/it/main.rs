@@ -8,6 +8,7 @@
 mod bundle;
 mod conformance;
 mod lint;
+mod lint_as_sent;
 mod lint_claims;
 mod lint_events;
 mod lint_media;

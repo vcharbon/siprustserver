@@ -121,7 +121,8 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
         let steps = self.instance.plan().steps();
         let cursor = self.instance.cursor();
-        !scripted_final::scripts_final_ack(&steps, leg, took, |id| cursor.node_complete(id))
+        let stray = self.stacks.get(leg).is_some_and(|stack| stack.answers_a_stray(response));
+        !scripted_final::scripts_final_ack(&steps, leg, took, stray, |id| cursor.node_complete(id))
     }
 
     /// Whether `message`, recorded on `leg`, is a PRACK the leg answers 2xx (its
@@ -171,10 +172,11 @@ impl<'a, 'p> Runner<'a, 'p> {
     pub(super) fn dialog_verdict(
         &self,
         actor: &str,
+        inbound: &Inbound,
         message: &SipMessage,
     ) -> Option<(String, DialogVerdict)> {
         let SipMessage::Request(request) = message else { return None };
-        let leg = self.leg_by_call_id(actor, request.call_id().as_str())?;
+        let leg = self.leg_carrying(actor, inbound)?;
         let verdict = self.lane.agents.get(actor)?.dialog_verdict(request)?;
         Some((leg, verdict))
     }

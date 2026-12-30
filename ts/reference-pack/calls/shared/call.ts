@@ -348,14 +348,14 @@ const calleeOf = (flow: CallFlow): string => {
  * one call record the system writes of the call.
  */
 export const cellOf = (call: CallCell): CompiledCell.CompiledCell => {
-  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: calleeOf(call.flow), note: call.note }, call.flow.steps)
+  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: calleeOf(call.flow), note: call.note }, call.flow)
   const talks = call.talks.length > 0
   return {
     id: idOf(call.title),
     case: call.title,
     title: call.title,
     document: talks ? { ...document, media: { streams: call.talks.map(streamOf) } } : document,
-    resources: call.descriptions.resources,
+    resources: { ...call.descriptions.resources, ...call.flow.resources },
     claims: { "call-records": { count: 1 } },
     planes: talks ? ["signalling", "media"] : ["signalling"]
   }
