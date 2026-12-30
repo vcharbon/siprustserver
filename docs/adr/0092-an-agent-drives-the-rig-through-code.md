@@ -43,20 +43,20 @@ milliseconds, and nothing on the site writes a case.
    bounded by the run's `within`, 10 s by default, so that a missing message costs seconds, and
    the result states the bound. `campaign.start` and `fuzz.start` open jobs, which outlive the
    session and a restart of the site.
-8. **A session keeps its lane standing.** The lane's system and its batch process stand at the
-   first run and stay for the next ones. They are given back after 4 hours without a run
-   (`[mcp] lane_idle` in `rig.toml`), when the session closes, or on `stop`. The stand is sized
-   by the lane's concurrency. A run that finds its lane dead, miswired, or left with an open call
-   by an earlier run gives a managed system back and stands it again.
-9. **A standing lane holds its own lock and not the box.** The session holds the lane's exclusive
-   lock while the lane stands, and takes the box's quiet lock for the length of each run only.
-   The lock names the session and the processes that the lane stands: whoever breaks the lock of
-   a dead session ends them first. A job that wants the lane is refused at once with the
-   session's name, and `stop` gives the lane back from any session.
+8. **A session keeps its lanes standing.** A lane's system and its batch process stand at the
+   first run on it and stay for the next ones. A session may keep several, and runs on different
+   lanes go side by side. A lane is given back after 4 hours without a run (`[mcp] lane_idle` in
+   `rig.toml`), when the session closes, or on `stop`. It is apart from the session's variables:
+   giving it back touches no result. The stand is sized by the lane's concurrency. A run that
+   finds its lane dead, miswired, or left with an open call by an earlier run gives a managed
+   system back and stands it again.
+9. **A lane's lock is held while calls run on it.** It covers the addresses that the lane's file
+   states. A lane that stands idle holds none: it is given back to whoever asks, another session
+   or a job. The lock names the session and the processes that the lane stands: whoever breaks
+   the lock of a dead session ends them first. A session's runs take only this lock, never the
+   load limit of large replays.
 10. **A session does not block itself.** Its runs on one lane queue. A job, or another lane that
-    shares an address, gets a lane that the session holds idle: the session gives it back first.
-    When a run of the session is on the lane, the start fails and names the run. A run waits for
-    a busy box, and its progress names who holds it.
+    shares an address, waits for a run in progress, and its progress names the run.
 11. **A run is a batch on a borrowed stand.** It goes through the one batch driver (ADR-0060 item
     3): the collectors open before its cells and close after them, and the batch's end gates are
     read after each run, without ending the batch process. They judge the cells of that run
@@ -104,7 +104,6 @@ milliseconds, and nothing on the site writes a case.
 
 ## Consequences
 
-- A forgotten session takes a lane for up to 4 hours.
 - A run in progress is lost when its session's process dies. The batch process ends its calls.
 - The batch process gains two input lines, to end calls and to read its gates, and its SIGTERM is
   no longer immediate. The interpreter's close gains the called party's BYE.

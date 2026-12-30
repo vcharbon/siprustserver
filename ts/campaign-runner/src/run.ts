@@ -1,11 +1,15 @@
 /**
  * The phases of one campaign run, in their order: the compile of the case files
  * into cells (a case asked for that no file compiles fails here, before the
- * database is touched), one provisioning phase before any call, the setup
+ * database is touched), what the run shares held ({@link Phases.hold}, waiting
+ * for whoever has it), one provisioning phase before any call, the setup
  * operations injected, a replay batch per lane inside the job's collectors
  * (opened before the first, the database's dump among them; collected and
  * closed after the last, their answers folded into the cells), the report,
  * then the setup healed, whatever ended the run (`setup-phase.ts`).
+ * What it shares is given back once the job's collectors closed, before the
+ * report; a run with a setup keeps it until its heal, which touches the lab
+ * after the report.
  * The exit code is 2 when anything errored (a phase, a cell no call was
  * judged in, a report that was not written, a setup operation or a job
  * collector that left the lab changed, or a line of the job's collectors that
@@ -13,8 +17,8 @@
  * A setup whose inject fails heals, then reports the error: no call ran.
  *
  * A case file the compile phase names broken is an error of the run, the
- * other files' cells still running. A compile or provisioning phase that
- * fails ends the run there. A lane whose
+ * other files' cells still running. A compile, a hold or a provisioning phase
+ * that fails ends the run there. A lane whose
  * replay could not run errors each of its cells and the next lane runs; a
  * batch whose own end gate found the SUT dirty is an error of the run.
  *
@@ -30,6 +34,7 @@
  */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
 import { storedOutcomeOf } from "./case-result.js"
 import { type Cell, type CellResult, errored, failedChecksOf, type Lane } from "./cell.js"
 import type * as CheckLines from "./check-lines.js"
@@ -77,7 +82,15 @@ export interface LaneOutcome<C extends Cell = Cell> {
   readonly leftChanged?: string
 }
 
+/** What a run holds of what it shares. */
+export interface Hold {
+  /** Gives back, once the last call and the collectors that read the environment ended, what nothing after them uses. */
+  readonly afterCalls: Effect.Effect<void>
+}
+
 export interface Phases<R, C extends Cell = Cell> {
+  /** What the run of `cells` shares with others held for the caller's scope: the load limit where it is large, then the environment it provisions. */
+  readonly hold: (cells: ReadonlyArray<C>) => Effect.Effect<Hold, PhaseFailed, R | Scope.Scope>
   readonly provision: Effect.Effect<void, PhaseFailed, R>
   /** `body`, the rest of the run, inside the setup operations: injected before it, healed after it however it ends. */
   readonly setup: <A, RB>(body: Effect.Effect<A, never, RB>) => Effect.Effect<{ readonly value: A; readonly labLeftChanged: boolean }, PhaseFailed, R | RB>
@@ -222,6 +235,17 @@ export const run = <R, C extends Cell>(
         onSuccess: () => exitCode(own, outcome)
       })
     })
+    /** The calls of `cells`, `hold` given back once they ended, then the report. */
+    const called = (hold: Hold, cells: ReadonlyArray<C>) =>
+      Effect.gen(function*() {
+        const collected = yield* phases.collectors(cells, replayLanes(lanes, cells, phases, errors))
+        yield* hold.afterCalls
+        results.push(...collected.results)
+        for (const lane of lanes) yield* phases.laneKept(lane, collected.results.filter((result) => result.lane === lane))
+        for (const label of collected.leftChanged) errors.push({ phase: "collectors", message: `the collector ${label} left the lab changed` })
+        for (const line of collected.unanswered) errors.push({ phase: "collectors", message: line })
+        return yield* finish
+      })
     const compiled = yield* Effect.result(phases.compile)
     if (compiled._tag === "Failure") {
       errors.push(errorOf(compiled.failure))
@@ -233,18 +257,10 @@ export const run = <R, C extends Cell>(
       errors.push({ phase: "compile", message: "no case file compiled to a cell" })
       return yield* finish
     }
-    const provisioned = yield* Effect.result(phases.provision)
-    if (provisioned._tag === "Failure") {
-      errors.push(errorOf(provisioned.failure))
-      return yield* finish
-    }
-    const healed = yield* Effect.result(phases.setup(Effect.gen(function*() {
-      const collected = yield* phases.collectors(cells, replayLanes(lanes, cells, phases, errors))
-      results.push(...collected.results)
-      for (const lane of lanes) yield* phases.laneKept(lane, collected.results.filter((result) => result.lane === lane))
-      for (const label of collected.leftChanged) errors.push({ phase: "collectors", message: `the collector ${label} left the lab changed` })
-      for (const line of collected.unanswered) errors.push({ phase: "collectors", message: line })
-      return yield* finish
+    const healed = yield* Effect.result(Effect.scoped(Effect.gen(function*() {
+      const hold = yield* phases.hold(cells)
+      yield* phases.provision
+      return yield* phases.setup(called(hold, cells))
     })))
     if (healed._tag === "Failure") {
       errors.push(errorOf(healed.failure))

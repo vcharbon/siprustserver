@@ -6,14 +6,15 @@
  * lanes`, else the `lanes/` of its directory) ({@link catalogOf}), the
  * built-in simulated lane always among them, through the runner's phases
  * (`@sip/campaign-runner`) under the base's campaign pack and lane hosting.
- * It runs as a campaign job (the row it was launched as, else its own) under
- * the environment's run lock, recorded in the store as the campaign it names
+ * It runs as a campaign job (the row it was launched as, else its own),
+ * recorded in the store as the campaign it names
  * (`base-campaigns.ts`), else the one named after the pack, one case's
  * cells alone where it names one, recorded under that scope, its collectors those the pack's rig path wires on each
  * lane, at the collection level the run names, its cells selected and
  * scheduled by the tags the workspace's `rig.toml` declares (a cell carrying
  * one stating alone runs with nothing else on its lane), none without a
- * workspace or its `rig.toml`. Nothing is provisioned. The
+ * workspace or its `rig.toml`. Nothing is provisioned, so the environment is
+ * held (`@sip/campaign-runner` `exclusive.ts`) only by a run with a setup. The
  * operations the run names as its setup are planned over its lanes
  * (`@sip/rig` `Setup.planOf`), a plan the rig refuses refusing the run
  * before its job opens, injected before its cells and healed at its end,
@@ -40,7 +41,7 @@ import { run as runPhases, PhaseFailed } from "@sip/campaign-runner/run"
 import { type Only, scopeOf } from "@sip/campaign-runner/scope"
 import { recordOf, type Tagging } from "@sip/campaign-runner/selection"
 import { sinkOf } from "@sip/campaign-runner/setup-phase"
-import { Collectors, LaneHosting, Provenance, ReplayIdentity } from "@sip/corpus"
+import { Collectors, LaneHosting, Locks, Provenance, ReplayIdentity } from "@sip/corpus"
 import { LaneCatalog, type LaneView, ManifestFile, Setup } from "@sip/rig"
 import * as Pack from "@sip/rig/pack"
 import { CampaignRuns, JobEvents, Jobs, Sessions } from "@sip/store"
@@ -49,6 +50,7 @@ import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
+import { SqlClient } from "effect/unstable/sql/SqlClient"
 import * as path from "node:path"
 import { compile, selectionOf } from "./base-campaign-cells.ts"
 import { CAMPAIGN, REPORT } from "./base-campaign-pack.ts"
@@ -70,7 +72,7 @@ export interface Options {
   readonly junit: string | undefined
   /** The campaign job row the run closes; its own where undefined. */
   readonly job: number | undefined
-  /** The environment the run is recorded and locked under. */
+  /** The environment the run is recorded under, and held under its name where the run changes it. */
   readonly env: string
   /** The site the report's links point at; no link where undefined. */
   readonly site: string | undefined
@@ -209,6 +211,7 @@ export const run = (options: Options) =>
     const events = yield* JobEvents.Service
     const store = yield* CampaignRuns.Service
     const sessions = yield* Sessions.Service
+    const sql = yield* SqlClient
     yield* Console.log(`${CAMPAIGN.verb} of ${capture} in ${options.env} on ${lanes.join(", ")}: ${root}`)
     const launch = { capture, lanes, case: only?.ref ?? null, subcase: only?.subcase ?? null, rebuild: false, allow }
     const body = (job: number | undefined) =>
@@ -245,6 +248,11 @@ export const run = (options: Options) =>
           audio: options.audio,
           ...(job === undefined ? {} : { progress: progressOf(jobs, job) })
         }, {
+          environment: (watch) =>
+            setup.success.length === 0 ? Effect.void : exclusively(CAMPAIGN, options.env, { patience: { waitMs: Locks.DEFAULT_WAIT_MS }, ...(watch === undefined ? {} : { watch }) }).pipe(
+              Effect.provideService(SqlClient, sql),
+              Effect.mapError((e) => new PhaseFailed({ phase: "environment", reason: e.message }))
+            ),
           provision: Effect.void,
           compile: Effect.tap(
             compile(selection.success, path.join(root, "cells"), options.pivotSchema, declared.success, only),
@@ -259,7 +267,7 @@ export const run = (options: Options) =>
         })
         return yield* closedOnExit(store, record, runPhases(lanes, ran, CAMPAIGN.own))
       })
-    const program = asJob(CAMPAIGN.verb, options.job, { launch, createdBy: options.env }, exclusively(CAMPAIGN, options.env), body)
+    const program = asJob(CAMPAIGN.verb, options.job, { launch, createdBy: options.env }, body)
     return yield* exitCodeOf(CAMPAIGN.verb, program).pipe(
       Effect.provide(Collectors.layerOf(catalog.success.rig, catalog.success.lanes.map((lane) => lane.loaded))),
       Effect.provide(LaneHosting.layerWith(deploymentOf(catalog.success, { replay: options.replay, runner: options.runner }))),

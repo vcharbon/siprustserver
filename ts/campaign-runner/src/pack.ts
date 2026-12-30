@@ -26,7 +26,7 @@ export interface CampaignPack<C extends Cell = Cell> {
   readonly claimsOf: (cell: C) => Readonly<Record<string, unknown>>
   /** The job pre-checks a run asks for by name, beside those the deployment wires. */
   readonly preChecks: ReadonlyArray<string>
-  /** The run lock's name beside the environment's (`exclusive.ts`). */
+  /** The environment lock's name beside the environment's (`exclusive.ts`). */
   readonly lock: string
   /** The collector whose last line of a cell is the log the run keeps of its backend (`record.ts` `logOf`). */
   readonly logCollector: string

@@ -7,14 +7,16 @@
  * its batch process and its SUT are stood, and what must hold on the box
  * before it is driven.
  *
- * A real-clock lane holds the box quiet while it runs — a neighbour's load
- * would time its cells out — and its runs cost a lab and their calls' wall
- * time to remake, so their bundles are kept. An exclusive lane is driven by
- * one invocation at a time. A lane with a batch process runs every cell of a
+ * A real-clock lane's runs cost a lab and their calls' wall time to remake, so
+ * their bundles are kept. An exclusive lane is driven by one run at a time,
+ * and so is each address it states: two lanes stating one wait for each other
+ * (`session.ts`). An address no lane file states, one taken from an ephemeral
+ * port or left to the lab, is locked by nothing; a lane stating none is locked
+ * by its name. A lane with a batch process runs every cell of a
  * batch inside it; one without runs each cell as its own interpreter process.
  *
  * The clock a lane runs on is stated here and nowhere else in the
- * orchestration: the session it takes, the settle after a build, the bundles
+ * orchestration: the locks it takes, the settle after a build, the bundles
  * retention keeps and the names a run settles all read it off this seam.
  *
  * The default declares no lane, and refuses by name every lane a replay
@@ -54,10 +56,12 @@ export interface LaneDefaults {
 
 /** What a lane states about itself. */
 export interface Lane {
-  /** `real`: wall-clock deadlines, the box held quiet, bundles kept. `paused`: none of that. */
+  /** `real`: wall-clock deadlines, bundles kept. `paused`: none of that, and no lock taken. */
   readonly clock: "real" | "paused"
-  /** Whether one invocation at a time may drive it. */
+  /** Whether one run at a time may drive it. */
   readonly exclusive: boolean
+  /** The addresses its file states it binds or drives, the system's, its endpoints' and its backend's, which a run holds while it uses them; none where it states none. */
+  readonly addresses?: ReadonlyArray<string>
   /** How many cells it takes at once, where it takes fewer than a caller asks for. */
   readonly cellCeiling?: number
   /** How many cells may start per second, where the lane bounds it. */
@@ -134,7 +138,7 @@ export interface Interface {
       readonly params?: Readonly<Record<string, string>>
     }
   ) => Effect.Effect<Readonly<Record<string, string>> | undefined, LaneUnready | LaneUnstated>
-  /** Why the lane cannot be driven on this box now, naming what fixes it; `null` where it can. */
+  /** Why the lane cannot be driven on this box now, naming what fixes it; `null` where it can. It asks whether the lane's addresses are free, so it is asked by whoever holds the lane. */
   readonly preflight: (lane: string) => Effect.Effect<string | null, LaneUnstated>
 }
 

@@ -13,8 +13,9 @@
  * on the job (`Collectors.notCheckedOn`), its pre-checks' and its
  * collectors' then, each listed once.
  *
- * A capture replay runs them once its lane is held ({@link forReplay}, from
- * `build.ts` `session`), so nothing it checked changes before its first call.
+ * A capture replay runs them once its tools are built ({@link forReplay}, from
+ * `build.ts` `ready`), before it takes any lock of its own: one that must have
+ * something to itself names a lock of its own.
  * A batch's own pre-checks run in the batch driver (`lane-batch.ts`).
  */
 import { type Attachment, Verification } from "@sip/contracts"
@@ -122,7 +123,7 @@ const unfiledDir = (sessions: string) =>
   Effect.map(Clock.currentTimeMillis, (ms) => path.join(sessions, CollectedCells.COLLECTORS_DIR, `pre-checks-${ms}-${process.pid}`))
 
 /**
- * The pre-checks of a capture replay on `lane`, run once its lane is held:
+ * The pre-checks of a capture replay on `lane`:
  * those of job `filed`, its directory holding theirs; of work no job row files
  * (a sweep, a campaign's or an evidence run's replay), under `sessions`'
  * collectors, in a directory removed once they let the work through. Fails

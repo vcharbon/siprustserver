@@ -94,7 +94,7 @@ const startFlags = {
     Flag.withDescription("Run the retention pass after the replay; --no-cleanup keeps the tree as it left it"),
     Flag.withDefault(DEFAULT_CLEANUP)
   ),
-  wait: Flag.float("wait").pipe(Flag.withDescription("Seconds to wait for a held lane or box"), Flag.optional),
+  wait: Flag.float("wait").pipe(Flag.withDescription("Seconds to wait for a held lane, or for memory beside another large replay"), Flag.optional),
   collection: collectionFlag,
   // An ingest's paths or a cut's captures, and the words of each.
   items: Argument.string("item").pipe(

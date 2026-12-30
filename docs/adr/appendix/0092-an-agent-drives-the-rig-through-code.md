@@ -122,15 +122,24 @@ TypeScript file, whose doc comments are the help, and an Effect that makes the f
 
 ## 9. Who holds what
 
-| Holder | The lane's lock | The box's quiet |
-|---|---|---|
-| a session, its lane standing, no run | yes | no |
-| a session's run on a real-clock lane | yes | yes |
-| a session's fuzz replay or reduction | yes | yes |
-| a campaign or a fuzz job | yes | yes, on a real-clock lane |
+| Who | Holds the lane's lock |
+|---|---|
+| a session's run, fuzz replay or reduction | from its first call to the end of its last |
+| a session's lane that stands idle | never: it is given back to whoever asks |
+| a campaign, a replay or a fuzz job | from just before its system stands until it is down |
+| any run on a simulated lane, or on one stating `exclusive = false` | never |
 
-A job waits for a lane that another job holds, and is refused at once by one that a session of
-another agent holds. A session's `run` on a lane that another holds fails at once with `LaneHeld`.
+The lock is one per address that the lane's file states: its system's, its endpoints' and its
+routing backend's. A lane that states none is locked by its name. Two jobs on lanes that share an
+address wait for each other, and a wait says for whom. A session's `run` on a lane where another's
+calls run fails at once with `LaneHeld`.
+
+The load limit is another lock, for the memory of the box. A replay or a campaign of more than 100
+cells takes it: alone on a real clock, with the other large ones on a simulated clock. A session's
+runs take only the lane's lock.
+
+Runs side by side may slow each other. A run on a real clock names the runs that were beside it, and
+the box's CPU pressure where it was high, in its result and on each red cell.
 
 ## 11. The batch process's new input lines
 

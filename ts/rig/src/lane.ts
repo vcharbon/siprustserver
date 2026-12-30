@@ -81,7 +81,11 @@ const TimerName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/, { ti
 
 const Sip = Schema.Struct({
   lifecycle: Schema.Literals(LIFECYCLES),
-  /** Whether one invocation at a time may drive it; default true. */
+  /**
+   * Whether one run at a time may drive it; default true. On a real clock the
+   * run then locks each address the file states, so a lane sharing one waits
+   * too; a lane stating no address is locked by its name.
+   */
   exclusive: Schema.optionalKey(Schema.Boolean),
   /** What brings a standing system up, said where nothing takes SIP at its address. */
   up: Schema.optionalKey(Text)
@@ -319,7 +323,7 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
 /**
  * The rules of a real lane's `[target]`: an address per side of each
  * element, both ends stated, fixed called addresses distinct, bindable, and
- * held by one invocation at a time, and by one cell at a time unless the
+ * held by one run at a time, and by one cell at a time unless the
  * lane states a `[correlation]`.
  */
 const realTargetOf = (lane: LaneFile): string | undefined => {

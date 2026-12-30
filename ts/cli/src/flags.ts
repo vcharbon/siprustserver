@@ -45,9 +45,9 @@ export const laneFlag = (facts: CliFacts) =>
     Flag.withDefault(facts.defaultLane)
   )
 
-/** Seconds to queue for a held lane or box; absent is the locks' own patience. */
+/** Seconds to queue for a held lane or for the load limit; absent is the locks' own patience. */
 export const waitFlag = Flag.float("wait").pipe(
-  Flag.withDescription("Seconds to wait for a held lane or box"),
+  Flag.withDescription("Seconds to wait for a held lane, or for memory beside another large replay"),
   Flag.optional
 )
 

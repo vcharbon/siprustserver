@@ -1,7 +1,7 @@
 /**
  * The campaign job row a run answers for: the one it was launched as
- * (`--job`, a campaign job), else its own, made once the run holds its
- * environment's run lock and running under the run's process; a quick run
+ * (`--job`, a campaign job), else its own, running under the run's process,
+ * so a run that waits for a lock says so on its row; a quick run
  * (`quick.ts`) is no job. The run closes it however it ends —
  * `done` when every cell was judged (pass or fail), `failed` when the run
  * errored or its job holds the mark of a lab left changed (`@sip/store`
@@ -26,10 +26,11 @@ export const refusalOf = (id: number) =>
       ? `job ${id} is a ${row.job.kind} job, not a campaign job`
       : undefined)
 
-/** The counts a campaign job's row shows: its planned cells, the judged ones (`settled`), neither failing the run. */
+/** What a campaign job's row shows: its planned cells, the judged ones (`settled`), whom the run waits for; none failing the run. */
 export const progressOf = (jobs: Jobs.Interface, id: number) => ({
   planned: (cells: number) => Effect.ignore(jobs.planned(id, cells)),
-  judged: (cells: number) => Effect.ignore(jobs.settle(id, cells))
+  judged: (cells: number) => Effect.ignore(jobs.settle(id, cells)),
+  waiting: (who: string | undefined) => Effect.ignore(jobs.waiting(id, who ?? null))
 })
 
 /** How a run that ended `exit` closes its job row, `labLeftChanged` where the job holds that mark. */
@@ -88,19 +89,16 @@ const closing = <E, R>(verb: string, idOf: () => number | undefined, body: Effec
   )
 
 /**
- * `body` run as the run's job, under the run lock `hold`, in a scope of its
- * own: the job it was launched as (`launched`), closed however the run ends,
- * a refused lock included; else, where `own` states the run, a row of its own
- * made only once `hold` holds, so a refused run leaves none, and closed
- * likewise; else (a quick run) no job. A row closes once the scope released
- * the lock and every resource of `body`. What it cannot close is said on a
- * line starting with the pack's `verb`.
+ * `body` run as the run's job, in a scope of its own: the job it was launched
+ * as (`launched`), closed however the run ends; else, where `own` states the
+ * run, a row of its own, closed likewise; else (a quick run) no job. A row
+ * closes once the scope released every resource of `body`. What it cannot
+ * close is said on a line starting with the pack's `verb`.
  */
-export const asJob = <E, R, EH, RH>(
+export const asJob = <E, R>(
   verb: string,
   launched: number | undefined,
   own: { readonly launch: Launch; readonly createdBy: string } | undefined,
-  hold: Effect.Effect<void, EH, RH>,
   body: (job: number | undefined) => Effect.Effect<ExitCode, E, R>
 ) =>
   Effect.suspend(() => {
@@ -111,6 +109,6 @@ export const asJob = <E, R, EH, RH>(
     return closing(
       verb,
       () => made,
-      Effect.scoped(Effect.andThen(hold, Effect.flatMap(jobOf, body)))
+      Effect.scoped(Effect.flatMap(jobOf, body))
     )
   })

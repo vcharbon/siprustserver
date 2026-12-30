@@ -35,6 +35,7 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner"
+import { stripVTControlCharacters } from "node:util"
 
 /** How long a managed worker gets to announce itself. */
 const READY_WITHIN = Duration.seconds(20)
@@ -102,9 +103,25 @@ const named = (file: string, pid: number) =>
     yield* fs.writeFileString(file, `${pid}\n`)
   }).pipe(Effect.mapError((cause) => new Error(`the worker's pid file ${file} not written: ${String(cause)}`)))
 
+/** The most of a worker's output kept to state its last line. */
+const TAIL_CHARS = 4_096
+
+/** Reads a worker's output chunk by chunk; the last line of it that is not blank, its terminal colours off. */
+const lastLine = () => {
+  const decoder = new TextDecoder()
+  let tail = ""
+  return {
+    read: (chunk: Uint8Array) => {
+      tail = (tail + decoder.decode(chunk, { stream: true })).slice(-TAIL_CHARS)
+    },
+    said: (): string | undefined => stripVTControlCharacters(tail).split("\n").map((line) => line.trim()).filter((line) => line !== "").at(-1)
+  }
+}
+
 /**
  * `command` started with its output appended to `log`, handed over once it
- * printed {@link READY}. It fails when the worker exits first or stays silent
+ * printed {@link READY}. It fails when the worker exits first, with the last
+ * line it printed (an address it could not bind), or stays silent
  * past `readyWithin`, and the worker is gone by the time it does. Where
  * `pidFile` is named, the worker's pid is written there once it is ready, and
  * the file is removed once it exited or was stopped.
@@ -130,8 +147,12 @@ export const worker = Effect.fn("ReplaySut.worker")(function*(
     const handle = yield* spawner.spawn(command).pipe(Scope.provide(scope))
     const ready = yield* Deferred.make<void, Error>()
     const seen = readiness()
+    const last = lastLine()
     const logged = yield* handle.all.pipe(
-      Stream.tap((chunk) => (seen(chunk) ? Deferred.succeed(ready, undefined) : Effect.void)),
+      Stream.tap((chunk) => {
+        last.read(chunk)
+        return seen(chunk) ? Deferred.succeed(ready, undefined) : Effect.void
+      }),
       Stream.run(fs.sink(log, { flag: "a" })),
       Effect.ignore,
       Effect.forkIn(scope)
@@ -143,7 +164,8 @@ export const worker = Effect.fn("ReplaySut.worker")(function*(
       Effect.tap(() => Effect.andThen(drained, unnamed)),
       Effect.flatMap((ended) => {
         died = said(ended)
-        return Deferred.fail(ready, new Error(`the ${name} worker exited ${endedBy(ended)} before it was ready`))
+        const line = last.said()
+        return Deferred.fail(ready, new Error(`the ${name} worker exited ${endedBy(ended)} before it was ready${line === undefined ? "" : `: ${line}`}`))
       }),
       Effect.forkIn(scope)
     )

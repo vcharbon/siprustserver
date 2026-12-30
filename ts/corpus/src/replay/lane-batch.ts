@@ -32,6 +32,11 @@
  * before the lane stands anything: a `fail` closes the row with their lines
  * and refuses the batch before any call (`LaneUnready`, the message theirs).
  *
+ * What the lane needs to itself is held ({@link Request.hold}) from just before
+ * the batch process stands until what stood is given back, so neither the
+ * pre-checks nor the caller's judging hold it. What the box was like meanwhile
+ * ends in the batch's lines, and in the refusal of a lane that did not stand.
+ *
  * Its cell-scope collectors (`@sip/rig` `CellCollectors`) bracket each cell's
  * call as the driver runs it through `Stood.cells`, and are joined once every
  * cell was driven, before the end gate reads: the lane still stands for the
@@ -52,6 +57,7 @@ import * as Exit from "effect/Exit"
 import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/unstable/sql/SqlError"
 import * as LaneHosting from "../deployment/lane-hosting.js"
+import * as LaneUse from "../lane-use.js"
 import type { BatchHost, ContextsReport, Gate, SutHandle } from "./batch-protocol.js"
 
 /** Who stands the batch process of a lane; `undefined` where its cells run on their own. */
@@ -146,6 +152,12 @@ export const failedAtEnd = (over: CollectorRun.Over, end: End): CollectorRun.Ove
 /** What one batch is asked to do: its cells driven under `E`/`R`, its collectors opened under `EC`/`RO`, closed under `RC`. */
 export interface Request<A, E, R, EC = never, RO = never, RC = never> {
   readonly lane: string
+  /**
+   * What the batch holds while it uses the lane, taken into its scope before
+   * the lane stands anything (`lane-use.ts` `taken`); it answers how to read
+   * what the box was like since. Nothing is held where absent.
+   */
+  readonly hold?: Effect.Effect<Effect.Effect<ReadonlyArray<Verification.Verification>>, EC, RO>
   /** The batch's row: its owner, its attempt, its cells by name; none is written where absent. */
   readonly row?: Batches.OpenRequest
   /** What the lane stands; `undefined` stands nothing (a batch left with no cell to run). */
@@ -183,6 +195,8 @@ export interface Ended<A> {
   readonly judged: boolean
   /** What the gate read of the SUT's call contexts, where it read any. */
   readonly contexts: ContextsReport | undefined
+  /** What the box was like while the lane was held, as informative lines ({@link Request.hold}); none where nothing was worth saying. */
+  readonly box: ReadonlyArray<Verification.Verification>
   /** How many cells a stop interrupted mid-run. */
   readonly interrupted: number
   /** Whether a batch process ran the cells. */
@@ -305,7 +319,7 @@ export const run = <A, E, R, EC = never, RO = never, RC = never>(
         }
         const ended = outcome.ended
         const answered = scopeAnswersOf(ended.collected)
-        yield* batches.close(id, detailOf(ended), stated([...linesOf(ended), ...answered.verifications]))
+        yield* batches.close(id, detailOf(ended), stated([...linesOf(ended), ...answered.verifications, ...ended.box]))
         yield* attach(request.collectors, id, answered.attachments)
         return ended
       })
@@ -388,24 +402,33 @@ const joinedOf = (cells: CellCollectors.CellCollectors, driven: Driven<unknown>)
     : Effect.flatMap(Clock.currentTimeMillis, (now) => cells.joinedWithin(graceEnd - now, GRACE_OVER))
 }
 
+/** `error`, a lane that did not stand, with what the box was like then: a run beside it may hold what it lacks. */
+const unreadyBeside = (error: LaneHosting.LaneUnready, box: ReadonlyArray<Verification.Verification>): LaneHosting.LaneUnready => {
+  const said = LaneUse.said(box)
+  return said === undefined ? error : new LaneHosting.LaneUnready({ lane: error.lane, detail: `${error.detail}; ${said}` })
+}
+
 const stood = <A, E, R, EC, RO, RC>(request: Request<A, E, R, EC, RO, RC>) =>
   Effect.gen(function*() {
     const hosting = yield* LaneHosting.Service
     const standHost: StandBatch = request.host ?? ((lane, ask) => hosting.standBatch(lane, ask))
     const standSut: StandSut = request.sut ?? ((lane, under, variables) => hosting.standSut(lane, under, variables))
     const stand = request.stand
+    const boxOf = request.hold === undefined ? Effect.succeed<ReadonlyArray<Verification.Verification>>([]) : yield* request.hold
+    const besideRefusal = <X>(standing: Effect.Effect<X, LaneHosting.LaneUnready | LaneHosting.LaneUnstated>) =>
+      Effect.catchTag(standing, "Corpus.LaneUnready", (error) => Effect.flatMap(boxOf, (box) => Effect.fail(unreadyBeside(error, box))))
     const host: BatchHost | undefined = stand === undefined ? undefined : yield* Effect.acquireRelease(
-      standHost(request.lane, {
+      besideRefusal(standHost(request.lane, {
         under: stand.under,
         ...(stand.rowsDir === undefined ? {} : { rowsDir: stand.rowsDir }),
         memoryMax: stand.memoryMax,
         cells: stand.cells,
         ...(stand.provisioned === undefined ? {} : { provisioned: stand.provisioned })
-      }),
+      })),
       (held) => held?.kill ?? Effect.void
     )
     const sut: SutHandle | undefined = stand === undefined ? undefined : yield* Effect.acquireRelease(
-      standSut(request.lane, stand.under, stand.sutVariables),
+      besideRefusal(standSut(request.lane, stand.under, stand.sutVariables)),
       (held) => held?.stop ?? Effect.void
     )
     const rig = request.collectors
@@ -438,6 +461,7 @@ const stood = <A, E, R, EC, RO, RC>(request: Request<A, E, R, EC, RO, RC>) =>
       deadHost,
       judged,
       contexts,
+      box: yield* boxOf,
       interrupted: driven.interrupted,
       hosted: host !== undefined,
       collected

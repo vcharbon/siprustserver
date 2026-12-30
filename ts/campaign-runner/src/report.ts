@@ -6,7 +6,7 @@
  * campaign reports them, then reads the run back from the store and writes
  * from it: one line per cell on the console (its outcome, lane, case, bundle;
  * the lines failing it indented under it, each with its side, and its waived
- * and stated ones; the status of a cell its lines leave unverified; a cell replayed more
+ * and stated ones; what the box was like while a red one ran; the status of a cell its lines leave unverified; a cell replayed more
  * than once, each attempt with its bundle and the kept one marked; what a
  * quick run did not judge), the counts per lane (the passes with stated
  * differences among the passes, then each stated difference by the cells
@@ -19,6 +19,7 @@
  * line that did not pass or a dirty batch end leaves them their cells.
  */
 import { Verification } from "@sip/contracts"
+import { LaneUse } from "@sip/corpus"
 import { Attachments } from "@sip/store"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -85,6 +86,7 @@ export const lines = (
       }
       for (const line of r.verifications.filter((one) => one.waived === true)) out.push(`        waived: ${labelOf(line)}`)
       for (const line of r.verifications.filter(Verification.isStated)) out.push(`        stated: ${labelOf(line)}`)
+      for (const line of r.verifications.filter(LaneUse.isOfBox)) out.push(`        the box: ${line.message ?? line.name}`)
       if (status === "error") out.push(`        ${(r.errorDetail ?? "").split("\n")[0]}`)
       else if (outcome === "error") out.push(`        ${status}`)
       if (outcome === "skipped" || (r.skipped !== null && Results.ranUnchecked(r.skipped))) {

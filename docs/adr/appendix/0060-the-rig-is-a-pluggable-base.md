@@ -529,7 +529,7 @@ clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
-exclusive = true               # whether one invocation at a time may drive it; true where absent
+exclusive = true               # whether one run at a time may drive its addresses; true where absent
 up = "…"                       # how the system is brought up, said when nothing is bound at it
 [[target.chain]]               # the target's elements in order, the caller's side first
 name = "b2bua"

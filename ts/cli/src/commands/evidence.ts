@@ -45,7 +45,8 @@ import { errorsFail } from "@sip/corpus/options"
 import * as Population from "@sip/corpus/population"
 import * as ReplayBuild from "@sip/corpus/replay/build"
 import { prepOf, workAsOf } from "@sip/corpus/replay/evidence-prep"
-import { planWork } from "@sip/corpus/replay/plan"
+import { cellsOf, planWork } from "@sip/corpus/replay/plan"
+import * as Session from "@sip/corpus/session"
 import { phase as replay, report } from "@sip/corpus/replay/replay"
 import * as ReplaySummary from "@sip/corpus/report/replay-summary"
 import { label, type Selection, workList } from "@sip/corpus/universe"
@@ -137,18 +138,17 @@ const main = Effect.fn("Evidence.main")(function*(facts: CliFacts, input: Input)
     return 0
   }
   const what = `${captures.length} capture(s) on ${options.lane}`
-  // The lane is taken around BOTH phases: the cut needs nothing, but a command
-  // that cut and then queued for its lane would replay a cut the wait aged.
   const replayed = yield* Effect.scoped(Effect.gen(function*() {
-    yield* ReplayBuild.session(options, `cutting and replaying ${what}`)
+    yield* ReplayBuild.ready(options)
     const prep = yield* prepOf(captures.map((work) => work.capture), options)
     if (prep._tag === "refused") return prep.why
     const work = yield* workAsOf(captures, options, prep.prep)
     if (work.length === 0) return `the cut under prep${prep.prep} left no call under the span bound`
     const plans = yield* planWork(work, prep.prep, options.concurrency)
+    yield* Session.forLoad({ lanes: [options.lane], patience: options.patience }, cellsOf(plans).length, `cutting and replaying ${what}`)
     return yield* replay({ captures: plans, options, prepId: prep.prep })
   })).pipe(
-    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.held)),
+    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.message)),
     Effect.catchTag("PreChecks.Refused", (refused) => Effect.succeed(refused.reason)),
     Effect.catchTag("ReplayDb.UnknownCases", (unknown) => Effect.succeed(unknown.message))
   )
@@ -160,8 +160,8 @@ const main = Effect.fn("Evidence.main")(function*(facts: CliFacts, input: Input)
   if (input.summary) {
     for (const line of yield* ReplaySummary.read(`@sweep:${replayed.sweep}`, options.lane)) yield* Console.log(line)
   }
-  // After the lane is given back, never under it: a sweep must not be what the
-  // next one queues behind while it tidies.
+  // After the locks are given back, never under them: a sweep must not be what
+  // the next one queues behind while it tidies.
   yield* afterSweep(options, replayed.outcomes.length)
   return code
 })

@@ -87,7 +87,7 @@ siprig/node_modules/.bin/tsx siprig/src/campaign-cli.ts run --lanes freeswitch -
 
 With no workspace, `migrate` creates and migrates a missing or empty store and refuses one
 that holds data and has a pending migration, since its dump goes into a workspace's
-`backups/`. `SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are
+`backups/`. `SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the runs' locks) are
 under the checkout's `rig-work/` where unset. The run prints its `summary:` link only to a site
 something states: `SIPRIG_SITE_URL` or `SIPRIG_SITE_PORT`, or a named workspace's `[site]`. With the
 container stopped, the run warns that nothing takes SIP at `127.0.0.1:5380`, with the lane's

@@ -45,9 +45,13 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import * as zlib from "node:zlib"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { Boxing, CaseLayout, CellHost, Collectors, Identity, LaneHosting, Roots, Tools } from "../../src/deployment/index.js"
+import * as Beside from "../../src/beside.js"
+import * as LaneUse from "../../src/lane-use.js"
 import type { Options } from "../../src/options.js"
+import * as Pressure from "../../src/pressure.js"
+import * as Session from "../../src/session.js"
 import { TERMINATED } from "../../src/replay/cell-trim.js"
 import * as Content from "../../src/content/content.js"
 import { cellsOf, planWork } from "../../src/replay/plan.js"
@@ -116,7 +120,17 @@ const cellHost = CellHost.layerWith({
   hitsOf: () => []
 })
 
-const seams = Layer.mergeAll(layout, boxing, hosting, tools, cellHost, Identity.layer, Roots.layer)
+const roots = Roots.layerWith({
+  paths: () => Effect.die("unused"),
+  pcapRoots: Effect.succeed([]),
+  locks: Effect.succeed(path.join(ROOT, "locks")),
+  bench: Effect.die("unused")
+})
+
+/** No pressure file: what else loads the box is no line of a cell of these runs. */
+const calm = Layer.succeed(Pressure.File, path.join(ROOT, "no-pressure"))
+
+const seams = Layer.mergeAll(layout, boxing, hosting, tools, cellHost, Identity.layer, roots, calm)
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, any>): Promise<A> =>
   Effect.runPromise(
@@ -319,12 +333,14 @@ const replay = (
     readonly breaking?: string
     /** The deployment's collectors, none where absent. */
     readonly collectors?: Layer.Layer<Collectors.Service>
+    /** How long it waits for its lane; not at all where absent. */
+    readonly waitMs?: number
     readonly stop?: Stop
   } = {}
 ) =>
   withStore(
     Effect.gen(function*() {
-      const opts = options(lane, extra.concurrency, extra.batchSize)
+      const opts = { ...options(lane, extra.concurrency, extra.batchSize), patience: { waitMs: extra.waitMs ?? 0 } }
       const captures = yield* planWork([{ capture: ONE, set: { kind: "full" } }, { capture: TWO, set: { kind: "full" } }], prep, 2)
       for (const ref of cellsOf(captures)) {
         if (ref.capture === extra.breaking) fs.mkdirSync(Content.caseDir(sessions, ref.caseHash), { recursive: true })
@@ -886,5 +902,59 @@ for (const cell of context.cells) {
     const { rows, batches } = await replay(PAUSED, { batchSize: 2, breaking: ONE })
     expect(rows.map((row) => [row.capture, row.status])).toEqual([[ONE, "error"], [TWO, "done"]])
     expect(batches.map((row) => row.cells)).toEqual([[`${TWO}#${TWO}-a@key`]])
+  })
+})
+
+/** The run rows of the newest sweep, by capture. */
+const newestRows = () =>
+  withStore(Effect.flatMap(SqlClient, (sql) =>
+    sql<{ capture: string; status: string; detail: string | null }>`
+      SELECT capture, status, detail FROM runs WHERE sweep_id = (SELECT max(id) FROM sweeps) ORDER BY capture`))
+
+/** `work` run while another run holds the lane {@link BATCHED}. */
+const whileHeld = <A>(work: () => Promise<A>): Promise<A> =>
+  withStore(Effect.scoped(Effect.andThen(
+    Session.forLane({ lane: BATCHED, patience: { waitMs: 0 } }, "the neighbour"),
+    Effect.promise(work)
+  )))
+
+describe.skipIf(!served)("the replay phase beside other runs", () => {
+  it("names the run beside it on its batch, and repeats it on each red cell and no green one", async () => {
+    const { batches, lines } = await withStore(Effect.scoped(Effect.andThen(
+      Beside.stated("the neighbour", "elsewhere"),
+      Effect.promise(() => replay(BATCHED))
+    )))
+    const said = expect.stringMatching(/^ran at the same time: the neighbour on elsewhere, pid /)
+    const ofBatch = await withStore(Effect.flatMap(SqlClient, (sql) =>
+      sql<{ name: string; informative: boolean; message: string }>`
+        SELECT name, informative, message FROM verifications WHERE batch_id = ${batches[0]!.id}`))
+    expect(batches[0]!.detail).toBeNull()
+    expect(ofBatch).toEqual([{ name: LaneUse.RUNS_BESIDE, informative: true, message: said }])
+    expect(lines.filter((line) => line.name === LaneUse.RUNS_BESIDE).map((line) => [line.caseId, line.message])).toEqual([[`${ONE}-b`, said]])
+  })
+
+  it("on a simulated clock starts at once while a large real-clock replay runs", async () => {
+    const large = Session.forLoad({ lanes: [BATCHED], patience: { waitMs: 0 } }, Session.SMALL_RUN_CELLS + 1, "the neighbour")
+    const { done } = await withStore(Effect.scoped(Effect.andThen(large, Effect.promise(() => whileHeld(() => replay(PAUSED))))))
+    expect(done.interrupted).toBe(false)
+  })
+
+  it("refused its lane closes its rows with who holds it", async () => {
+    const outcome = await whileHeld(() => replay(BATCHED).then(() => "ran", (refused: unknown) => String(refused)))
+    expect(outcome).toMatch(/lane batched, held by pid \d+ \(the neighbour, /)
+    const detail = expect.stringMatching(/^lane batched, held by .+: stop it, or run again once it ended$/)
+    expect(await newestRows()).toEqual([{ capture: ONE, status: "error", detail }, { capture: TWO, status: "error", detail }])
+  })
+
+  it("stopped while it waits for its lane ends at once, no cell run", async () => {
+    const stop: Stop = await Effect.runPromise(Deferred.make<number>())
+    driven = []
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      if (String(line).startsWith("[lock] waiting for lane batched, held by")) Effect.runSync(Deferred.succeed(stop, 1))
+    })
+    const { done, rows } = await whileHeld(() => replay(BATCHED, { waitMs: 600_000, stop })).finally(() => log.mockRestore())
+    expect(done.interrupted).toBe(true)
+    expect(driven).toEqual([])
+    expect(rows.map((row) => row.status)).toEqual(["interrupted", "interrupted"])
   })
 })

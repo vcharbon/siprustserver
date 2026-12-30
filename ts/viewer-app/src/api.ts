@@ -652,7 +652,7 @@ export interface LaneDefaults {
 /** One lane the deployment runs, its own knob defaults, and the ceilings it clamps a request's knobs to (§5 R9). */
 export interface LaneView {
   readonly lane: string
-  /** A box-wide singleton SUT: one replay at a time, the next waits by name. */
+  /** One run at a time drives its addresses; the next waits, saying for whom. */
   readonly exclusive: boolean
   /** Cells at once the lane tolerates; null = no ceiling of its own. */
   readonly cellCeiling: number | null
