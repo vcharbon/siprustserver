@@ -87,6 +87,21 @@ fn stop_on_term(rate: RateHandle, stop: RunStop) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What the signals do to the run: [`drain_on_usr1`], [`stop_on_term`].
+fn on_signals(rate: &RateHandle, stop: &RunStop) -> std::io::Result<()> {
+    drain_on_usr1(rate.clone())?;
+    stop_on_term(rate.clone(), stop.clone())
+}
+
+/// Keep the sockets open for `seconds` after the run, or until it is stopped.
+async fn linger(name: &str, seconds: u64, stop: &RunStop) {
+    eprintln!("[{name}] lingering {seconds} s, the sockets open");
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_secs(seconds)) => {}
+        _ = stop.stopped() => {}
+    }
+}
+
 /// Run the complete loadgen application for `product`: its `flags` and the
 /// loadgen `args` parsed (and configured) by [`main`]. The registry is the
 /// product's, built once the endpoint layout is resolved; a registry the
@@ -240,9 +255,8 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     // re-targets it and the governor re-anchors its grid; exported as the
     // `loadgen_target_cps` gauge.
     let rate = driver.rate_handle();
-    drain_on_usr1(rate.clone())?;
     let stop = driver.stop_handle();
-    stop_on_term(rate.clone(), stop.clone())?;
+    on_signals(&rate, &stop)?;
 
     // The run as its report states it: the index every report page renders
     // from, built from the reporter, the mux, the rate and the outcome sink.
@@ -342,11 +356,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     println!("{}", reporter.render_prometheus());
     println!("{}", core.render_prometheus());
     if args.linger_s > 0 {
-        eprintln!("[{name}] lingering {} s, the sockets open", args.linger_s);
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(args.linger_s)) => {}
-            _ = stop.stopped() => {}
-        }
+        linger(name, args.linger_s, &stop).await;
     }
     Ok(())
 }
