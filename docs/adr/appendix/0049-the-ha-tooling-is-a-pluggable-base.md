@@ -216,7 +216,9 @@ tolerated (§3).
     worker's calls alone, each call ended at both parties, with no protocol
     anomaly, no stranded call and no CDR mismatch, and traffic back within
     60 s of the heal. A profile that starves a worker states which of the two
-    its `quota_us` makes.
+    its `quota_us` makes. The loss of a worker (docs/guide/ha.md, R6), of a
+    plane (ADR-0056 §3) and, over connections, of a front proxy (ADR-0090)
+    allow it too.
 
 ## 3. The impact-budget contract
 

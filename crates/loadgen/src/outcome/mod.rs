@@ -24,6 +24,9 @@ use serde_json::json;
 
 use crate::class::CallOutcome;
 
+/// The role that places the call.
+const CALLER: &str = "alice";
+
 /// Write the record of a call that ran into `sink`, and return it; a call
 /// whose scenario sent no INVITE wrote none, a generator failure.
 pub fn write_call(
@@ -36,10 +39,11 @@ pub fn write_call(
 ) -> Option<serde_json::Value> {
     let meta = RecordMeta { run: &sink.run, source: &sink.source, stream: &sink.stream, shape };
     let mut record = build(&meta, wire, outcome, ended_at_ms, produced);
-    if let (Some(record), Some(log)) = (record.as_mut(), &sink.connections) {
+    if let (Some(record), Some(connections)) = (record.as_mut(), &sink.connections) {
+        let took_part = |role: &str| role == CALLER || wire.legs.iter().any(|leg| leg.role == role);
+        let since = wire.started_at_ms.unwrap_or(ended_at_ms);
         record["messages_at_ms"] = json!(wire.crossed_at_ms);
-        record["connections_ended"] =
-            json!(log.ended(wire.started_at_ms.unwrap_or(ended_at_ms), ended_at_ms));
+        record["connections_ended"] = json!(connections.ended(took_part, since, ended_at_ms));
     }
     match &record {
         Some(record) => sink.write(record.clone()),

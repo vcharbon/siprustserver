@@ -35,7 +35,7 @@ from .classes import read_counts
 from .jsonl import read_jsonl, stream_counts
 from .classify import FINAL_LATE, SETUP_FAILED, SILENT_AFTER_PROVISIONAL, Classified, Impact, SetupLatency, classify
 from .established import established_row, hurts, until_next
-from .quiet import quiet_rows
+from .quiet import late_reconnections, quiet_rows
 from .judge import ALL_CALL_IDS, budget_of, excused_in_window, judge
 from .limiters import judge_limiters
 from .jsonval import Json, as_obj
@@ -384,6 +384,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         quiet = budget_of(w, budgets).quiet
         if quiet is not None and run.skipped is None:
             rows += quiet_rows(w, quiet, (r for r, _ in calls.valid), hurt, until_next(windows, w))
+            found += late_reconnections(w, rows)
         tier = None if profile.tier is None or w.event not in tier_reads else tier_label(profile.tier, tier_reads[w.event])
         row = None if tier is None else tier_row(tier)
         if row is not None:

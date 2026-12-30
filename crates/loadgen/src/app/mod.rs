@@ -225,7 +225,8 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     };
 
     reporter.declare_scenarios(scenarios.iter().map(|entry| entry.id));
-    let outcomes = outcome_sink(&args, name, clock.now_ms())?.with_connections(fabric.log());
+    let outcomes =
+        outcome_sink(&args, name, clock.now_ms())?.with_connections(fabric.parties(&roles));
     let outcomes = Arc::new(outcomes);
     let driver =
         Driver::new(cfg, scenarios, reporter.clone(), transport).with_outcomes(outcomes.clone());

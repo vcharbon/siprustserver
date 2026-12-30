@@ -32,11 +32,10 @@ pub fn write(dir: &Path, names: &[String], clock: &Clock) -> Result<(), String> 
 
 /// `path`, made or emptied, for its owner alone.
 fn private(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    let file = std::fs::File::create(path)?;
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
 }
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -44,4 +43,25 @@ fn pem(label: &str, der: &[u8]) -> String {
     let lines: Vec<_> =
         text.as_bytes().chunks(64).map(|line| String::from_utf8_lossy(line)).collect();
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn what_is_written_is_for_its_owner_alone() {
+        let dir = std::env::temp_dir().join(format!("lab-certificates-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        std::fs::write(dir.join("alice.key"), "an older one, for anybody").expect("written");
+        write(&dir, &["alice".to_string()], &Clock::test_at(1_800_000_000_000)).expect("drawn");
+        let mode = |name: &str| {
+            let file = std::fs::metadata(dir.join(name)).expect("there");
+            file.permissions().mode() & 0o777
+        };
+        let modes = ["alice.key", "alice.pem", "ca.pem"].map(mode);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        assert_eq!(modes, [0o600; 3]);
+    }
 }

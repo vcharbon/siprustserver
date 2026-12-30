@@ -13,8 +13,12 @@ silent around all of them. The `strike` lies between its `inject` and its own
 `injected`. A `connection_end` is each end, past the strike's silence, of a
 connection of the generator's parties: a proxy that stops, or an address a proxy
 takes back. A budget that names it judges only the calls that met such an end,
-those of a proxy that held nothing prove nothing, and leaves unjudged, counted
-in `reconnected_late`, those whose parties had no connection back in time.
+those of a proxy that held nothing prove nothing. A call still up whose parties
+had no connection back in time is not judged but counted in `reconnected_late`:
+the guarantee supposes peers that connect again at once, so the run is invalid.
+
+After a worker's loss the silent calls of the workers that stayed count too:
+nothing in a record says which worker held a call.
 
 A call the system under test cuts inside the silence was silent until then: the
 messages of its cut do not excuse it.
@@ -30,6 +34,7 @@ from . import jsonval as jv
 from .established import whole_row
 from .jsonval import Json
 from .model import QuietRule, Silence
+from .reconcile import integrity
 from .windows import Window
 
 QUIET = "quiet"
@@ -72,7 +77,8 @@ def _spans(w: Window, rule: QuietRule, record: Json, until_ms: float) -> list[_S
     ends = [e for e in jv.objs(record, "connections_ended") if strike <= jv.number(e, "at_ms") < until_ms]
     for end in ends:
         at, again = jv.number(end, "at_ms"), jv.opt_number(end, "again_after_ms")
-        if at >= past and (again is None or again > silence.after_ms):
+        owed = at + silence.after_ms
+        if at >= past and (jv.number(record, "ended_at_ms") > owed if again is None else at + again > owed):
             return None
         if at + silence.after_ms > past:
             spans.append(_span(silence, at, at))
@@ -105,6 +111,20 @@ def _is_late(record: Json, spans: list[_Span]) -> bool:
     last = max(spans, key=lambda s: s.until)
     after = sorted(at for at in jv.numbers(record, "messages_at_ms") if at > last.until)
     return len(after) > 1 and after[1] - after[0] > last.late_ms
+
+
+def late_reconnections(w: Window, rows: Iterable[Json]) -> list[Json]:
+    """The integrity findings of the window's `quiet` rows."""
+    return [
+        integrity(
+            "late_reconnection",
+            f"{late} calls not judged: a party had no connection back in time",
+            event=w.event,
+            stream=jv.string(r, "stream"),
+        )
+        for r in rows
+        if r["class"] == QUIET and (late := jv.opt_int(r, "reconnected_late"))
+    ]
 
 
 def quiet_rows(

@@ -19,7 +19,7 @@ use crate::catalogue::{
     CALLS_OFFERED, GENERATOR_FAILURES, MESSAGE_RECORDS_DROPPED, NOT_PLACED, OUTCOME_RECORDS,
     RECORDS_DROPPED, RECORDS_PUSH_FAILED,
 };
-use crate::connections::ConnectionLog;
+use crate::connections::PartyConnections;
 
 /// The bound on each step of a push (connect, write, read the answer).
 const POST_TIMEOUT: Duration = Duration::from_secs(2);
@@ -61,7 +61,7 @@ pub struct OutcomeSink {
     pub messages: Option<Arc<MessageLog>>,
     /// The connections the calls' parties are on: each record then says when its messages
     /// crossed and when one of those connections ended; `None` over UDP.
-    pub connections: Option<Arc<ConnectionLog>>,
+    pub connections: Option<PartyConnections>,
     records: Records,
     writers: Mutex<Vec<JoinHandle<()>>>,
     counts: Arc<Counts>,
@@ -209,9 +209,9 @@ impl OutcomeSink {
         self
     }
 
-    /// The sink of calls whose parties are on the connections `log` notes, if any.
-    pub fn with_connections(mut self, log: Option<Arc<ConnectionLog>>) -> Self {
-        self.connections = log;
+    /// The sink of calls whose parties are on `connections`, if on any.
+    pub fn with_connections(mut self, connections: Option<PartyConnections>) -> Self {
+        self.connections = connections;
         self
     }
 

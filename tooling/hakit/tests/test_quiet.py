@@ -150,6 +150,22 @@ def test_each_stream_holds_its_own_floor(tmp_path: Path) -> None:
     assert rows == {"basic": (1, 0, False), "burst": (0, 0, True)}
 
 
+def test_a_party_late_to_connect_again_makes_the_run_invalid(tmp_path: Path) -> None:
+    records = [call("up", []), call("late", [], again_after_ms=None)]
+    budgets = [rule({"strike": 0, "connection_end": 100})]
+    d = run_dir(tmp_path, records, calls=2, events=kill(1, INJECT, budget="silent"), budgets=budgets)
+    v = compute(d, SCHEMAS)
+    assert SCHEMAS.errors("verdict.v1", v) == []
+    assert v["status"] == "invalid"
+    assert [(f["kind"], f["stream"]) for f in jv.objs(v, "integrity")] == [("late_reconnection", "basic")]
+
+
+def test_a_call_cut_before_its_party_could_connect_again_is_judged(tmp_path: Path) -> None:
+    cut = {**call("cut", [], again_after_ms=None, ended=CLOSED + 50 - (INJECT - 10_000)), "ending": "cut"}
+    row = quiet(tmp_path, [call("up", []), cut], strike=0, connection_end=100)
+    assert (row["reconnected_late"], row["call_ids"]) == (0, ["cut"])
+
+
 def test_a_proxy_that_held_no_connection_proves_nothing(tmp_path: Path) -> None:
     untouched: Json = {**call("up", []), "connections_ended": []}
     assert judged(quiet(tmp_path, [untouched], strike=0, connection_end=100)) == (0, 0, True)

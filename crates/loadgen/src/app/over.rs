@@ -12,7 +12,7 @@ use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
 
 use crate::connections::{
-    ByAddress, ConnectionLog, Outside, OverConnections, SecuringOf, TlsParties,
+    ByAddress, Outside, OverConnections, PartyConnections, SecuringOf, TlsParties,
 };
 use crate::MuxCore;
 
@@ -129,8 +129,9 @@ impl Fabric {
         Ok(())
     }
 
-    pub fn log(&self) -> Option<Arc<ConnectionLog>> {
-        self.connections.as_ref().map(|over| over.log())
+    /// The connections of `roles`, bound on it; none over UDP.
+    pub fn parties(&self, roles: &[(&str, SocketAddr)]) -> Option<PartyConnections> {
+        self.connections.as_ref().map(|over| PartyConnections::new(over.log(), roles))
     }
 
     /// Writes what the connections went through to [`CONNECTIONS_FILE`] of `dir`.

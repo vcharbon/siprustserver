@@ -95,3 +95,42 @@ async fn a_silent_call_over_tcp_outlives_its_proxy() {
 async fn a_silent_call_over_tls_outlives_its_proxy() {
     a_silent_call_outlives_its_proxy("tls", 74).await;
 }
+
+/// The proxy that holds every connection is stopped, and another takes both addresses once
+/// it is gone: it closes each connection cleanly, and a call silent from 100 ms before the
+/// first of them ends to 1 s after the other proxy starts goes on. Here the addresses move
+/// after the close, not before it as in a cluster.
+async fn a_silent_call_outlives_a_proxy_that_stops(transport: &'static str, net: u8) {
+    let lab = Lab::over(transport, net);
+    let (_worker, mut first) = (lab.worker(), lab.proxy(0));
+    served(&lab).await;
+    let flags =
+        ["--scenario", "long_call=1", "--cps", "10", "--duration", "8", "--long-hold-secs", "12"];
+    let loss = async {
+        sleep(Duration::from_secs(3)).await;
+        first.stop().await;
+        let second = lab.proxy(1);
+        (clock().now_ms(), second)
+    };
+    let (report, (after, _second)) = tokio::join!(lab.generated(&flags), loss);
+    let ends = report.own_ends();
+    assert!(ends.iter().all(|(_, how)| *how == "closed"), "over {transport}: {ends:?}");
+    let before = ends.iter().map(|(at, _)| *at).min().expect("the proxy closes them");
+    let silence = before - 100..=after + 1_000;
+    let silent: Vec<_> = report.calls.iter().filter(|call| was_silent(call, &silence)).collect();
+    assert!(silent.len() >= 20, "{} silent of {}", silent.len(), report.calls.len());
+    let hurt: Vec<_> = silent.iter().filter(|call| !is_whole(call)).collect();
+    assert!(hurt.is_empty(), "over {transport}: {hurt:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn a_silent_call_over_tcp_outlives_a_proxy_that_stops() {
+    a_silent_call_outlives_a_proxy_that_stops("tcp", 75).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn a_silent_call_over_tls_outlives_a_proxy_that_stops() {
+    a_silent_call_outlives_a_proxy_that_stops("tls", 76).await;
+}

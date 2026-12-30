@@ -8,7 +8,8 @@ description: >-
   lost with the worker and no transport repeats it: a call that spoke then may
   fail its setup or its request, within 2 s of the offered rate, the time the
   proxies need to read the worker dead. Each such call leaves nothing behind, which
-  the end check of the profile reads.
+  the end check of the profile reads. The silent calls counted are those of every
+  worker: that the lost one held some is read from its gauge before the loss.
 quiet:
   strike: { before_ms: 100, after_ms: 0, late_ms: 800 }
   min_calls: 20

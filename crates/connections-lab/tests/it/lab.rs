@@ -44,6 +44,19 @@ impl Process {
         self.0.wait().expect("gone");
     }
 
+    /// Asks it to stop, as a pod is asked, and waits until it has.
+    pub async fn stop(&mut self) {
+        let pid = self.0.id().to_string();
+        let asked = Command::new("kill").args(["-TERM", &pid]).status().expect("kill runs");
+        assert!(asked.success());
+        let gone = async {
+            while self.is_up() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), gone).await.expect("it stops");
+    }
+
     pub fn is_up(&mut self) -> bool {
         matches!(self.0.try_wait(), Ok(None))
     }
@@ -172,6 +185,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// When and how each connection the parties opened ended.
+    pub fn own_ends(&self) -> Vec<(i64, &str)> {
+        let own = self.connections.iter().filter(|event| event["isOwn"] == true);
+        own.filter_map(|event| Some((event["atMs"].as_i64()?, event["happened"].as_str()?)))
+            .filter(|(_, happened)| *happened != "opened")
+            .collect()
+    }
+
     /// The connections the parties opened within `span`, and how many of theirs ended.
     pub fn own_connections(&self, span: RangeInclusive<i64>) -> (usize, usize) {
         let is_in = |event: &&Value| event["atMs"].as_i64().is_some_and(|at| span.contains(&at));

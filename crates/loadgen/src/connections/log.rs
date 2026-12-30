@@ -94,12 +94,14 @@ impl ConnectionLog {
         (events.kept.clone(), events.left_out)
     }
 
-    /// Each end, from `since` to `until`, of a connection a party opened.
-    pub fn ended(&self, since: i64, until: i64) -> Vec<ConnectionEnd> {
+    /// Each end, from `since` to `until`, of a connection one of `parties` opened.
+    fn ended(&self, parties: &[SocketAddr], since: i64, until: i64) -> Vec<ConnectionEnd> {
         let events = self.events.lock().expect("the events");
         let own = || events.kept.iter().enumerate().filter(|(_, event)| event.is_own);
         let ended = own().filter(|(_, event)| {
-            event.happened != Happened::Opened && (since..=until).contains(&event.at_ms)
+            event.happened != Happened::Opened
+                && (since..=until).contains(&event.at_ms)
+                && parties.contains(&event.party)
         });
         let again = |place: usize, end: &ConnectionEvent| {
             let mut later = own().filter(|(at, _)| *at > place).map(|(_, event)| event);
@@ -132,6 +134,33 @@ impl ConnectionLog {
             lines.push(format!("{{\"leftOut\":{left_out}}}"));
         }
         lines.into_iter().map(|line| line + "\n").collect()
+    }
+}
+
+/// The connections of the parties a call may have.
+#[derive(Clone)]
+pub struct PartyConnections {
+    log: Arc<ConnectionLog>,
+    /// Each role, and where it is bound.
+    roles: Vec<(String, SocketAddr)>,
+}
+
+impl PartyConnections {
+    pub fn new(log: Arc<ConnectionLog>, roles: &[(&str, SocketAddr)]) -> Self {
+        let roles = roles.iter().map(|(role, at)| (role.to_string(), *at)).collect();
+        Self { log, roles }
+    }
+
+    /// Each end, from `since` to `until`, of a connection opened by a role that `took_part`.
+    pub fn ended(
+        &self,
+        took_part: impl Fn(&str) -> bool,
+        since: i64,
+        until: i64,
+    ) -> Vec<ConnectionEnd> {
+        let of_call = self.roles.iter().filter(|(role, _)| took_part(role));
+        let parties: Vec<SocketAddr> = of_call.map(|(_, at)| *at).collect();
+        self.log.ended(&parties, since, until)
     }
 }
 
@@ -269,5 +298,31 @@ impl AsyncWrite for Noted {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_met_the_ends_of_its_own_parties_alone() {
+        let at = |port: u16| SocketAddr::from(([192, 0, 2, 1], port));
+        let (alice, bob, charlie, outside) = (at(6000), at(6001), at(6002), at(5060));
+        let log = Arc::new(ConnectionLog::new(Clock::test_at(1_000)));
+        for party in [alice, bob, charlie] {
+            log.note(Whose { party, to: outside, is_own: true }, Happened::Opened);
+            log.note(Whose { party, to: outside, is_own: true }, Happened::Closed);
+        }
+        log.note(Whose { party: alice, to: outside, is_own: true }, Happened::Opened);
+        let roles = [("alice", alice), ("bob", bob), ("charlie", charlie)];
+        let parties = PartyConnections::new(log, &roles);
+        let again: Vec<_> = parties
+            .ended(|role| role != "charlie", 1_000, 1_000)
+            .into_iter()
+            .map(|end| end.again_after_ms)
+            .collect();
+        assert_eq!(again, [Some(0), None]);
+        assert!(parties.ended(|_| true, 1_001, 2_000).is_empty());
     }
 }
