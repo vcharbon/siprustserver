@@ -1,14 +1,12 @@
 /**
  * A lane that a session keeps standing between two runs, met by whoever takes
  * a lane or asks which stand: its own session leaves it, a session that died
- * has what it left ended, whatever the lane. What a live session does is tested with its runs (the
- * reference pack's `session-lanes.test.ts`).
+ * has what it left ended, whatever the lane. What a live session does is
+ * tested with its runs (the reference pack's `session-lanes.test.ts`).
  */
 import { NodeServices } from "@effect/platform-node"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
-import * as Scope from "effect/Scope"
 import { type ChildProcess, spawn } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -49,14 +47,12 @@ const recorded = () => fs.readdirSync(path.join(ROOT, "locks", "standing"))
 const leftBehind = <A, E>(met: (system: ChildProcess) => Effect.Effect<A, E, Layer.Success<typeof services>>) =>
   Effect.gen(function*() {
     const [batch, system] = [yield* process, yield* process]
-    const stated = yield* Scope.make()
-    yield* StandingLanes.recorded(OWNER, [batch.pid!, system.pid!]).pipe(Scope.provide(stated))
+    yield* StandingLanes.recorded(OWNER, [batch.pid!, system.pid!])
     batch.kill("SIGTERM")
     yield* met(system)
+    expect(recorded()).toEqual([])
     yield* ended(system)
     expect(system.signalCode).toBe("SIGTERM")
-    expect(recorded()).toEqual([])
-    yield* Scope.close(stated, Exit.void)
   }).pipe(Effect.scoped, Effect.provide(services), Effect.runPromise)
 
 it("is ended where its session died, once any lane is taken, but by its own session", () =>
