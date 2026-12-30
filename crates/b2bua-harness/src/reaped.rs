@@ -1,6 +1,6 @@
 //! The calls-reaped oracle of a [`B2buaSut`]: every call created was reaped,
 //! no per-call state survives, and the shell met no fault the test did not
-//! declare.
+//! declare; and the conditions a test settles on before it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,6 +46,33 @@ impl ShellFaults {
 }
 
 impl B2buaSut {
+    /// Every call created has been removed, the timer service holds nothing
+    /// and every limiter release the worker queued has been answered or
+    /// dropped: the condition to settle on before
+    /// [`assert_fully_reaped`](Self::assert_fully_reaped). A call leaves the
+    /// map ([`active_calls`](Self::active_calls)) before its removal is
+    /// counted, so `active_calls() == 0` alone can hold while a removal is
+    /// still pending; a call is removed before its release leaves the
+    /// worker's release queue; and the timer service forgets a call's timers
+    /// on a task of its own.
+    pub fn is_reaped(&self) -> bool {
+        self.calls_reaped() && self.timers_cleared() && self.limiter_releases_waiting() == 0
+    }
+
+    /// The timer service holds no live timer and no tombstone, as it last
+    /// published.
+    pub(crate) fn timers_cleared(&self) -> bool {
+        self.metrics.timer_queue_len() == 0 && self.metrics.timer_live() == 0
+    }
+
+    /// Every call created has been removed and no admitted new call is left
+    /// unborn, whatever the limiter releases they owe.
+    pub fn calls_reaped(&self) -> bool {
+        self.metrics.removals_total() == self.metrics.creations_total()
+            && self.live.now().active_calls() == 0
+            && self.live.now().unborn_calls() == 0
+    }
+
     /// Declare that this test makes a turn of the SUT panic on purpose: the
     /// calls-reaped oracle no longer asserts check 11.
     pub fn expect_handler_panics(&self) {
