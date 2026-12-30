@@ -3,7 +3,8 @@
  * tooling's own, but the postgres cluster's, which its own `initdb` makes,
  * the seeds' private; a file the tooling places in a directory this init
  * makes ({@link Seed.placed}); the configuration file from the tooling's
- * template; and, where the census root holds no run, an EMPTY census run.
+ * template; the list of what git leaves out, the directories a run writes
+ * ({@link IGNORED}); and, where the census root holds no run, an EMPTY census run.
  * Nothing that exists is overwritten.
  *
  * The cut refuses to run without a census run to state its source violations
@@ -48,6 +49,11 @@ export const emptyCensus = (): Census.CensusReport => ({
   failures: []
 })
 
+/** The directories a run, a capture or the store writes, by role: no commit of the workspace takes them. */
+const IGNORED = ["artifacts", "backups", "census", "inbox", "locks", "logs", "pcaps", "pgdata", "runs", "seeds", "state"] as const satisfies ReadonlyArray<
+  keyof typeof Layout.DIRECTORIES
+>
+
 /** The dated name of a census run taken on the UTC day of `millis`. */
 export const censusName = (millis: number): string => `${new Date(millis).toISOString().slice(0, 10)}.census.json`
 
@@ -56,6 +62,7 @@ export interface Made<D extends string> {
   readonly layout: Layout.Layout<D>
   readonly directories: ReadonlyArray<string>
   readonly config: string | undefined
+  readonly ignore: string | undefined
   readonly census: string | undefined
 }
 
@@ -78,6 +85,10 @@ export const prepare = <D extends string>(pack: WorkspacePack<D>, seed: Seed<D>,
     const config = (yield* fs.exists(layout.config))
       ? undefined
       : yield* Effect.as(fs.writeFileString(layout.config, seed.template), layout.config)
+    const listed = path.join(layout.root, ".gitignore")
+    const ignore = (yield* fs.exists(listed))
+      ? undefined
+      : yield* Effect.as(fs.writeFileString(listed, IGNORED.map((role) => `/${Layout.DIRECTORIES[role]}/\n`).join("")), listed)
     const runs = yield* fs.readDirectory(layout.census)
     const census = runs.some((name) => name.endsWith(".census.json"))
       ? undefined
@@ -86,5 +97,5 @@ export const prepare = <D extends string>(pack: WorkspacePack<D>, seed: Seed<D>,
         yield* fs.writeFileString(file, `${JSON.stringify(emptyCensus(), null, 2)}\n`)
         return file
       })
-    return { layout, directories, config, census } satisfies Made<D>
+    return { layout, directories, config, ignore, census } satisfies Made<D>
   })

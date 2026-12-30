@@ -105,5 +105,6 @@ export const madeLines = <D extends string>(made: Init.Made<D>): ReadonlyArray<s
   `workspace ${made.layout.root}`,
   ...made.directories.map((dir) => `  made   ${dir}`),
   ...(made.config === undefined ? [] : [`  wrote  ${made.config}`]),
+  ...(made.ignore === undefined ? [] : [`  wrote  ${made.ignore} (what git leaves out: the directories a run writes)`]),
   ...(made.census === undefined ? [] : [`  wrote  ${made.census} (an empty census run: nothing swept yet)`])
 ]
