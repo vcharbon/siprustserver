@@ -4,6 +4,7 @@ use sip_message::CustomParser;
 
 mod calls;
 mod cancel_final;
+mod copies;
 mod messages;
 mod transactions;
 
