@@ -72,5 +72,19 @@ it("is ended where its session died, once any lane is taken, but by its own sess
     })
   ))
 
+it("is left where the record of its session does not read", () =>
+  leftBehind((system) =>
+    Effect.gen(function*() {
+      const session = path.join(OWNER.root, "mcp", OWNER.session)
+      fs.mkdirSync(session, { recursive: true })
+      fs.writeFileSync(path.join(session, "session.json"), "{}")
+      yield* StandingLanes.on(OWNER.locks)
+      expect(recorded()).toHaveLength(1)
+      expect(system.signalCode).toBeNull()
+      fs.rmSync(session, { recursive: true })
+      yield* StandingLanes.on(OWNER.locks)
+    })
+  ))
+
 it("is ended where its session died, once somebody asks which lanes stand", () =>
   leftBehind(() => Effect.map(StandingLanes.on(["127.0.0.1:5161"]), (standing) => expect(standing).toEqual([]))))

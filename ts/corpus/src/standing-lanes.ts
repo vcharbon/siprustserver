@@ -112,9 +112,7 @@ const isOf = ({ lane, session }: Standing, owner: Owner | undefined): boolean =>
 const cleared = Effect.fn("StandingLanes.cleared")(function*(mine: Owner | undefined, told: Locks.Watch) {
   const fs = yield* FileSystem.FileSystem
   const left = yield* Effect.filter(yield* read(), ({ standing }) =>
-    isOf(standing, mine)
-      ? Effect.succeed(false)
-      : Effect.map(SessionClient.running(standing.root), (running) => running.every(({ id }) => id !== standing.session)))
+    isOf(standing, mine) ? Effect.succeed(false) : SessionClient.gone(standing.root, standing.session))
   if (left.length === 0) return
   yield* told(`the end of what a dead session left: ${left.map(({ standing }) => `the lane ${standing.lane} of ${standing.session}`).join(", ")}`)
   yield* Effect.forEach(left, ({ file, standing }) => Effect.andThen(ended(standing), Effect.ignore(fs.remove(file, { force: true }))), {

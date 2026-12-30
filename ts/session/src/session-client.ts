@@ -145,6 +145,15 @@ export const running = Effect.fn("SessionClient.running")(function*(root: string
   return yield* Effect.filter(yield* list(root), SessionDirectory.alive)
 })
 
+/** Whether the session `id` of `root` runs no more: its process is gone, or its directory. One whose record does not read may run. */
+export const gone = Effect.fn("SessionClient.gone")(function*(root: string, id: string) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = SessionDirectory.directoryOf(root, id)
+  const record = yield* SessionDirectory.recorded(directory)
+  if (record !== undefined) return !(yield* SessionDirectory.alive(record))
+  return !(yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => true)))
+})
+
 const endedOf = (record: SessionRecord): SessionEnded => {
   const how = record.closed === undefined ? "its process died" : `it closed at ${record.closed.at} (${record.closed.why})`
   const last = record.lastCall === undefined ? "It was never called." : `Its last call came at ${record.lastCall.at}: \`${record.lastCall.code}\`.`

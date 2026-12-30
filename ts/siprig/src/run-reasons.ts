@@ -99,7 +99,10 @@ const checksOf = (result: CellResult, read: Read): ReadonlyArray<Failure> => {
   return failedChecksOf(result).map((check): Failure => {
     if (check.anchor === RFC) return { ...reason(RFC, undefined, check.seen), rfc: check.field }
     const failure = check.failure === undefined || !Array.isArray(failures) ? undefined : failures[check.failure]
-    return failure === undefined ? reason(`${check.anchor} ${check.field}`, check.expected, check.seen) : worded(object(failure), read)
+    if (failure !== undefined) return worded(object(failure), read)
+    const own = `${check.anchor}: `
+    const seen = check.seen?.startsWith(own) ? check.seen.slice(own.length) : check.seen
+    return reason(check.field === "*" ? check.anchor : `${check.anchor} ${check.field}`, check.expected, seen)
   })
 }
 
