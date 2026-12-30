@@ -5,16 +5,19 @@
 //! binary's own, its lane block `hosted`.
 //!
 //! Where the batch-spec states `metrics`, its end answers the plain system's
-//! `cleanup` gate for every cell of the batch: each of [`HELD`] there reads 0
-//! within its `metrics_reap_ms`; one left above 0 fails every cell's
-//! `cleanup` line, a set that cannot be read leaves them not checkable. A
-//! batch-spec stating none asks the system for nothing: its end waits for no
-//! gauge and states no gate, and its cells have no `cleanup` line (ADR-0060
-//! appendix §8, a verification the lane does not ask for).
+//! `cleanup` gate: each of [`HELD`] there reads 0 within its
+//! `metrics_reap_ms`. One left above 0 fails the gate, and fails the cells'
+//! `cleanup` line where it reads above what the last ask of the gates left:
+//! the calls one ask read are never charged to the cells after it. A set that
+//! cannot be read leaves the line not checkable. A batch-spec stating no
+//! `metrics` asks the system for nothing: its end waits for no gauge and
+//! states no gate, and its cells have no `cleanup` line (ADR-0060 appendix
+//! §8, a verification the lane does not ask for).
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use pivot_interpreter::DialogIdentity;
@@ -116,6 +119,9 @@ pub struct PlainBatch {
     metrics: Option<SocketAddr>,
     reap_within: Duration,
     multiplexed: Option<Multiplexed>,
+    /// What [`HELD`] read when the last ask of the gates read it, in its
+    /// order: the calls the cells placed since did not leave.
+    held_before: Mutex<[u64; HELD.len()]>,
 }
 
 impl PlainBatch {
@@ -123,6 +129,12 @@ impl PlainBatch {
     /// `cleanup` line pending until it does.
     pub fn reads_gauges(&self) -> bool {
         self.metrics.is_some()
+    }
+
+    /// What the last ask left held, `read` in its place for the next.
+    fn replace_held(&self, read: [u64; HELD.len()]) -> [u64; HELD.len()] {
+        let mut held = self.held_before.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut held, read)
     }
 }
 
@@ -147,7 +159,8 @@ impl Registered for PlainBatch {
             Some(correlation) => Some(Multiplexed::stand(correlation, hosted::PENDING).await?),
             None => None,
         };
-        Ok((PlainBatch { metrics, reap_within, multiplexed }, Unserved))
+        let held_before = Mutex::default();
+        Ok((PlainBatch { metrics, reap_within, multiplexed, held_before }, Unserved))
     }
 
     fn cell(host: &Host<PlainBatch>, path: &Path, ordinal: u64) -> Result<RunSummary, Failure> {
@@ -215,16 +228,30 @@ impl Registered for PlainBatch {
             "the system to hold no call (at most {} ms)",
             host.reap_within.as_millis()
         ));
+        let mut charged = Vec::new();
         let (gate, standing) = match reaped(metrics, host.reap_within).await {
-            Reaped::Clean => (Gate::over(CLEANUP, None), Standing::Judged),
-            Reaped::Held(why) => (Gate::over(CLEANUP, Some(why)), Standing::Judged),
+            Reaped::Clean => {
+                host.replace_held([0; HELD.len()]);
+                (Gate::over(CLEANUP, None), Standing::Judged)
+            }
+            Reaped::Held(read) => {
+                let before = host.replace_held(read);
+                let mut why = format!(
+                    "the system still held {} {} ms after the batch's last cell, at {metrics}",
+                    above_zero(&read),
+                    host.reap_within.as_millis()
+                );
+                if before.iter().any(|&n| n > 0) {
+                    why.push_str(&format!("; held before these cells: {}", above_zero(&before)));
+                }
+                if read.iter().zip(&before).any(|(now, before)| now > before) {
+                    charged = charge(placed, &why);
+                }
+                (Gate::over(CLEANUP, Some(why)), Standing::Judged)
+            }
             Reaped::Unread(why) => {
                 (Gate::unchecked(CLEANUP, why.clone()), Standing::Unchecked(why))
             }
-        };
-        let charged = match &gate.message {
-            Some(why) if gate.answer == crate::verifications::Answer::Fail => charge(placed, why),
-            _ => Vec::new(),
         };
         Ended {
             gates: vec![gate],
@@ -259,9 +286,8 @@ fn charge(placed: &[Placed], why: &str) -> Vec<PathBuf> {
 pub enum Reaped {
     /// Each of [`HELD`] read 0 on one scrape.
     Clean,
-    /// They never all read 0 within the bound: those the last scrape read
-    /// above 0.
-    Held(String),
+    /// They never all read 0 within the bound: what the last scrape read.
+    Held([u64; HELD.len()]),
     /// They were never read.
     Unread(String),
 }
@@ -278,17 +304,13 @@ pub async fn reaped(metrics: SocketAddr, within: Duration) -> Reaped {
             .flatten();
         match read {
             Some(read) if read.iter().all(|&n| n == 0) => return Reaped::Clean,
-            Some(read) => last = Some(read),
+            Some(read) => last = <[u64; HELD.len()]>::try_from(read).ok(),
             None => {}
         }
         let now = tokio::time::Instant::now();
         if now >= deadline {
             return match last {
-                Some(read) => Reaped::Held(format!(
-                    "the system still held {} {} ms after the batch's last cell, at {metrics}",
-                    above_zero(&read),
-                    within.as_millis()
-                )),
+                Some(read) => Reaped::Held(read),
                 None => Reaped::Unread(format!("{} at {metrics} never answered", HELD.join(", "))),
             };
         }

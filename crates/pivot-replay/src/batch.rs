@@ -27,8 +27,8 @@
 //!   since they last ran, answered by `{"gates":{"ask":n,…}}` in the form of
 //!   the `end` line, whose own gates then cover only the cells no ask did.
 //!
-//! A SIGTERM or SIGINT, or the death of the process that started the batch,
-//! hangs up every cell, then ends the process with no `end` line (`stop`).
+//! A SIGTERM, SIGINT or SIGHUP, or the death of the process that started the
+//! batch, hangs up every cell, then ends the process with no `end` line (`stop`).
 //!
 //! Every wait of the batch's end is bounded, the bound beside it; a wait
 //! that lasts is stated on stderr every 30 s (`waiting`), the harness's stdin
@@ -311,8 +311,8 @@ fn read_spec<P: Registered>(spec_path: &Path) -> Result<P::Spec, Failure> {
 pub struct Process {
     /// The descriptor limit, as `nofile::raise` stated it.
     pub nofile: String,
-    /// Whether SIGTERM, SIGINT and the harness's death stop the batch and end
-    /// the process.
+    /// Whether SIGTERM, SIGINT, SIGHUP and the harness's death stop the batch
+    /// and end the process.
     pub signals: bool,
 }
 

@@ -27,7 +27,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pivot_interpreter::{Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, Window};
+use pivot_interpreter::{
+    Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, Outcome, Window,
+};
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
@@ -349,7 +351,8 @@ fn body(
             lane.out_dir,
         ))
     }));
-    bound.release(matches!(&ran, Ok(Ok(outcome)) if outcome.verdict.passed()));
+    let clean = |outcome: &Outcome| outcome.verdict.passed() && outcome.hung_up.is_none();
+    bound.release(matches!(&ran, Ok(Ok(outcome)) if clean(outcome)));
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {

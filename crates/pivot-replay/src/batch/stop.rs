@@ -1,7 +1,7 @@
-//! What ends the batch process from outside: SIGTERM or SIGINT, and the death
-//! of the process that started it, the harness that writes its lines. Either
-//! hangs up every running cell and lets each write its line; the process then
-//! ends, its end gates not read and no `end` line written. The harness's stdin
+//! What ends the batch process from outside: SIGTERM, SIGINT or SIGHUP, and
+//! the death of the process that started it, the harness that writes its lines.
+//! Either hangs up every running cell and lets each write its line; the process
+//! then ends, its end gates not read and no `end` line written. The harness's stdin
 //! closing while it lives is no stop: the cells in flight run to their ends.
 
 use std::io::Write;
@@ -28,22 +28,27 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "replay batch: {line}");
 }
 
-/// SIGTERM and SIGINT, as either comes.
+/// SIGTERM, SIGINT and SIGHUP, as any comes.
 struct Signals {
     term: Signal,
     int: Signal,
+    hup: Signal,
 }
 
 impl Signals {
     fn listen() -> std::io::Result<Signals> {
-        let term = signal(SignalKind::terminate())?;
-        Ok(Signals { term, int: signal(SignalKind::interrupt())? })
+        Ok(Signals {
+            term: signal(SignalKind::terminate())?,
+            int: signal(SignalKind::interrupt())?,
+            hup: signal(SignalKind::hangup())?,
+        })
     }
 
     async fn next(&mut self) {
         tokio::select! {
             _ = self.term.recv() => {}
             _ = self.int.recv() => {}
+            _ = self.hup.recv() => {}
         }
     }
 }
@@ -94,8 +99,8 @@ async fn harness_died() {
     }
 }
 
-/// Ends the process at the first SIGTERM or SIGINT, its cell's call left as it
-/// stands: a process that runs one cell and serves no lines.
+/// Ends the process at the first SIGTERM, SIGINT or SIGHUP, its cell's call
+/// left as it stands: a process that runs one cell and serves no lines.
 pub async fn on_signal() {
     let Ok(mut signals) = Signals::listen() else { return };
     signals.next().await;
