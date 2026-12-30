@@ -1,0 +1,140 @@
+# Test with an AI agent
+
+The test rig has a site. An AI agent can connect to that site, write test calls, run them on
+your system and read what each party sent and heard. The agent can be on another machine than
+the rig. This page tells you how to start it, what to ask, and how to stop it.
+
+The page uses the image of the reference pack: its wrapper is `reference-rig`, and its system is
+the reference B2BUA. With your own pack, use the name of your wrapper.
+
+## Before you start
+
+You need:
+
+- the image of your pack and its wrapper ([Image kit](../../tooling/siprig/README.md)). In a
+  checkout, `just reference-image` builds the image of the reference pack;
+- a lane: a file that says where your system listens and where the called party answers
+  ([an example with FreeSWITCH](../../ts/foreign-system-example/README.md));
+- [Claude Code](https://code.claude.com), or another client that speaks MCP over HTTP.
+
+Write in the `description` of the lane which numbers your system accepts. The agent reads it. If
+it is not there, the agent loses time on calls that your system answers with 404.
+
+## Turn it on
+
+1. Make a workspace, and make it a git repository. The agent keeps its work as commits.
+
+   ```
+   reference-rig init ~/rig
+   cd ~/rig
+   git init
+   git add .gitignore rig.toml
+   git commit -m "the workspace"
+   ```
+
+2. In `rig.toml`, remove the `#` before `[mcp]`. An empty table is sufficient.
+3. Start the site.
+
+   ```
+   reference-rig up
+   ```
+
+   If the site was already on, use `reference-rig restart`.
+
+The first start writes a token in `.siprig/mcp-token`. Only your user can read the file, and git
+ignores it.
+
+**The token is a shell.** The holder of the token can run any command as the user of the site,
+with no sandbox. Keep the token private. To change it, delete the file and restart the site.
+
+`up --lab` gives the site access to docker. The holder of the token then controls docker, thus
+the machine. Use `--lab` only when a lane must start its system in a container.
+
+## Reach it from another machine
+
+Leave the site on `127.0.0.1`, its default. From the machine of the agent, open a tunnel. SSH
+encrypts the token.
+
+```
+ssh -N -L 5175:127.0.0.1:5175 <user>@<machine>
+```
+
+## Connect Claude Code
+
+```
+claude mcp add --transport http siprig http://127.0.0.1:5175/mcp \
+  --header "Authorization: Bearer $(ssh <user>@<machine> cat <workspace>/.siprig/mcp-token)"
+```
+
+On the machine of the rig, use `$(cat <workspace>/.siprig/mcp-token)`. Claude Code keeps the token
+in its own configuration file.
+
+Then type `/mcp` in Claude Code. `siprig` must show as connected.
+
+## Ask
+
+Ask for the result, in your own words. The agent finds the functions with its own help. Say which
+system you test and what you want at the end.
+
+**Find a failure and keep it.**
+
+> Try unusual calls on the system until some fail. Take one failure, find the shortest call that
+> still shows it, and save it as a test case. Commit it.
+
+**A call with audio.**
+
+> Make a call where the caller puts the callee on hold and then resumes. Tell me who heard what,
+> and when.
+
+**Many runs, and a stop in the middle.**
+
+> I want to know if the length of a call matters. Make calls of 1, 5, 15 and 40 seconds, a few of
+> each. Stop the calls of 40 seconds while they are up, and tell me how they ended.
+
+Then check the answer. Ask for the case file, and for the directory of the run: it holds the
+messages of each call, and the audio as WAV files. Run the new case on a system without the fault
+too. A case that fails on each system shows nothing. Read the reason that the agent gives as an
+opinion: the messages are the evidence.
+
+A lane whose target states `media = false` has a system that relays no audio. A case there can
+still say what each party must hear, and the check then says that the lane does not make it.
+
+## What the agent can do
+
+| The agent can | Where the result stays |
+|---|---|
+| Write and run calls, a few or a hundred, on one lane or several | In the session, and in `runs/` |
+| Read each message, and measure what each party heard | In the session |
+| Start a fuzz job or a campaign | On the site, as a job |
+| Read and write files, and commit them | In the workspace |
+| Run any command as the user of the site | Where the command writes |
+
+A session keeps the system of a lane on between two runs, for 4 hours. A session with no call for
+8 hours closes. `lane_idle` and `session_idle` in `rig.toml` change these times. If the
+agent loses its connection, the session goes on, and the agent finds it again by its name. `restart`
+and `down` end each session.
+
+## Stop
+
+| To stop | Do |
+|---|---|
+| One run, one job, one lane or one session | Ask the agent. |
+| A job, without the agent | Use the page of the job on the site. |
+| All | `reference-rig down`. It ends each session and each job. |
+| The access of the agent | Delete `.siprig/mcp-token`, and restart the site. |
+
+Stop the runs before `down` or `restart`, so that each call can end. When the agent stops a run, the calls in progress end in less than 10 seconds, with the CANCEL or
+the BYE that each party must send. A call that your system did not answer at all stays open: SIP does
+not permit a CANCEL before the first response. The result names it.
+
+## What it cannot do
+
+- An answer comes in 50 seconds at most. The agent asks again for a longer run, thus a long job
+  costs it some calls.
+- On a lane that finds its calls by the number dialled, two calls to the same number go one after
+  the other. A failed call keeps its number for 32 seconds. Give each call its own number.
+- The agent sees your system from the outside: the messages, the audio, and what the lane collects,
+  such as a log. It can state a wrong cause for a true failure.
+- What is not in a file is lost when the session closes. Tell the agent to save and commit what
+  you want to keep.
+- The rig is for tests. Do not connect it to a network that carries real calls.

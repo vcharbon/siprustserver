@@ -72,6 +72,16 @@ image of the base). A source resolves `@sip/basic-case` through this package's d
 the simulated lane each cell passes, its signalling replayed and the media it asks for not
 exercised there (`test/calls-campaign.test.ts`).
 
+## The image
+
+`just reference-image` builds the base image and this pack's, `reference-rig:<sha>`, which holds the
+B2BUA runner (`image/build/`, build output git ignores). Its wrapper is `reference-rig`.
+
+The reference lane states `media = false`, so a case's parties are not asked to talk: the runner
+relays no RTP, and six cases of `calls/media-matrix.ts` need a system that does. A workspace whose
+own copy of the lane states `media = true` has the parties send their RTP to each other, which is
+enough for a call with audio.
+
 ## The reference capture
 
 `capture/forked-reliable.pcapng` is one call recorded through the upstream B2BUA. The case
