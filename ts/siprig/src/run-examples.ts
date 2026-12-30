@@ -23,6 +23,9 @@ const call = defineBasicCase({
   final: [{ field: "status", eq: 200 }]
 })`
 
+/** What builds a call with audio part by part. */
+const KIT = at("../../reference-pack/calls/shared/media/kit.ts")
+
 /** Two runs compared: of the lanes `lane` and `other`, or one after the other where there is no other. */
 const compared = (lane: string, other: string | undefined): Example =>
   other === undefined
@@ -44,8 +47,58 @@ const [before, after] = yield* Effect.all([run(cases, { lane: "${lane}" }), run(
 compare(before, after)`
     }
 
-/** The examples, run on `lane`, two runs compared with `other` where there is one. */
-export const examplesOn = (lane: string, other: string | undefined): ReadonlyArray<Example> => [
+/** The lanes the examples run on. */
+export interface On {
+  readonly lane: string
+  /** A second one, that two runs are compared with. */
+  readonly other?: string | undefined
+  /** One that carries media: without it no example has audio. */
+  readonly audio?: string | undefined
+}
+
+/** A call both parties talk in, then one held and resumed, on `lane`, which carries media. */
+const heardOn = (lane: string): ReadonlyArray<Example> => [
+  {
+    topic: "audio",
+    title: "Have both parties talk, and read who heard whom",
+    code: `
+import { defineBasicCase } from "@sip/basic-case"
+const talk = defineBasicCase({
+  title: "both talk",
+  shape: "basic_call",
+  planes: ["signalling", "media"],
+  params: { holdsMs: 3_000 },
+  caller: "sip:alice@atlanta.example.com",
+  callee: "sip:5550101@biloxi.example.com",
+  final: [{ field: "status", eq: 200 }]
+})
+const spoken = yield* run(talk, { lane: "${lane}", audio: "all" })
+print(spoken, spoken.notes, spoken.results[0]?.heard)
+// media/ of this directory holds a WAV file for each stretch of talk, media.json who heard it
+print(spoken.results[0]?.bundle)
+// For digits or audio before the answer, start from the calls written in
+// ${CALLS}: telephone-events.ts, early-media.ts`
+  },
+  {
+    topic: "audio",
+    title: "Hold a call and resume it, on a system that answers the hold itself, as FreeSWITCH does",
+    code: `
+// Where the system passes the hold on to the other party, start from ${CALLS}/hold-and-resume.ts
+import { MediaCall } from "${KIT}"
+const call = new MediaCall({ reinvites: "answered" }, "sip:5550102@biloxi.example.com")
+const { answered, acked } = call.connect()
+const onHold = call.reoffer({ from: answered, ms: 1200 }, { direction: "sendonly" }, { direction: "recvonly" })
+const resumed = call.reoffer({ from: onHold, ms: 2000 })
+call.says("A", answered).talk({ ms: 1160 }).at(resumed).talk({ ms: 1000 })
+call.says("B", acked).talk({ ms: 1140 }).at(onHold).talk({ ms: 1940, heard: "nothing" }).at(resumed).talk({ ms: 1000 })
+call.hangUp(resumed, 1200)
+const paused = yield* run(call.cell({ title: "hold and resume", note: "Bob talks on while Alice holds him" }), { lane: "${lane}", audio: "all" })
+print(paused, paused.results[0]?.heard)`
+  }
+]
+
+/** The examples on the lanes `on`. */
+export const examplesOn = ({ audio, lane, other }: On): ReadonlyArray<Example> => [
   {
     topic: "run",
     title: "Write a case, run it and read its call",
@@ -72,6 +125,7 @@ print(all, red[0]?.failures, red[0]?.ladder())`
     topic: "run",
     title: "Run calls of several lengths: how long each rings, stays up, and who hangs up",
     code: `
+import { defineBasicCase } from "@sip/basic-case"
 const lasting = [1, 5, 15].map((seconds) =>
   defineBasicCase({
     title: \`up \${seconds} s\`,
@@ -84,27 +138,6 @@ const lasting = [1, 5, 15].map((seconds) =>
 )
 const swept = yield* run(lasting, { lane: "${lane}" })
 print(swept)`
-  },
-  {
-    topic: "audio",
-    title: "Have both parties talk, and read who heard whom",
-    code: `
-import { defineBasicCase } from "@sip/basic-case"
-const talk = defineBasicCase({
-  title: "both talk",
-  shape: "basic_call",
-  planes: ["signalling", "media"],
-  params: { holdsMs: 3_000 },
-  caller: "sip:alice@atlanta.example.com",
-  callee: "sip:bob@biloxi.example.com",
-  final: [{ field: "status", eq: 200 }]
-})
-const spoken = yield* run(talk, { lane: "${other ?? lane}", audio: "all" })
-print(spoken, spoken.notes, spoken.results[0]?.heard)
-// media/ of this directory holds a WAV file of what each party heard
-print(spoken.results[0]?.bundle)
-// For a hold and a resume, digits or audio before the answer, start from the calls written in
-// ${CALLS}: hold-and-resume.ts, telephone-events.ts, early-media.ts`
   },
   {
     topic: "check",
@@ -134,6 +167,7 @@ print(timed, timed.results[0]?.failures)
 //   export default [ringing]
 //   export const checks: Checks = { "ring in time": inTime }`
   },
+  ...(audio === undefined ? [] : heardOn(audio)),
   compared(lane, other)
 ]
 

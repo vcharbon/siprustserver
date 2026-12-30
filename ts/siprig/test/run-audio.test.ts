@@ -2,13 +2,17 @@
 import { describe, expect, it } from "vitest"
 import { RunAudio } from "../src/run-audio.ts"
 
-const lane = (media: boolean) => ({ id: "lab", chain: { media } })
+const lane = (media: boolean, kind: "hosted" | "simulated" = "hosted") => ({ id: "lab", kind, chain: { media } })
 const TALKING = { planes: ["signalling", "media"] as const }
 const MUTE = { planes: ["signalling"] as const }
 
 describe("a run asked for audio", () => {
   it("names the lane whose system no media crosses", () => {
     expect(RunAudio.silentOf("all", lane(false), [TALKING])).toMatch(/no media crosses the system of lab.*media = false/)
+  })
+
+  it("says of a simulated lane that it plays none, and nothing of its file", () => {
+    expect(RunAudio.silentOf("all", lane(false, "simulated"), [TALKING])).toMatch(/^nobody talked: a simulated lane plays no audio/)
   })
 
   it("says how a case asks its parties to talk where none does", () => {

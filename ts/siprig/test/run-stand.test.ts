@@ -56,7 +56,7 @@ const over = <A>(host: Partial<BatchHost>, managed: boolean, test: (stand: Stand
 /** One cell of a run on `stand`, and the end of the run. */
 const oneRun = (stand: Stand) =>
   Effect.gen(function*() {
-    const host = (yield* stand.lend(1, () => {}).host("", { under: ROOT, memoryMax: "", cells: 1 }))!
+    const host = (yield* stand.lend(1, { ended: () => {}, failed: () => {} }).host("", { under: ROOT, memoryMax: "", cells: 1 }))!
     const report = yield* host.run("a", undefined, () => {})
     const dirty = yield* host.end
     yield* host.kill

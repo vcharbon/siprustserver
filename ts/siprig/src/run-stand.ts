@@ -25,14 +25,22 @@ export interface Ask {
 /** What a run borrows of a stand. */
 export type Lent = Omit<Borrowed, "box">
 
+/** What a run is told of the cells it placed on a stand, each by its run-spec. */
+export interface Hears {
+  /** The calls of the cell of `spec` are over. */
+  readonly ended: (spec: string) => void
+  /** That cell ended and did not pass. */
+  readonly failed: (spec: string) => void
+}
+
 export interface Stand {
   /** Its batch process; a hangup of every cell cuts short the run that borrows it. */
   readonly host: BatchHost
   readonly sut: SutHandle | undefined
   /** Why the next run stands the lane again; undefined where it takes it as it is. */
   readonly renewal: () => string | undefined
-  /** Lends it to a run of `cells` cells; `ended` hears how many of them have. */
-  readonly lend: (cells: number, ended: (count: number) => void) => Lent
+  /** Lends it to a run of `cells` cells, which `hears` follows. */
+  readonly lend: (cells: number, hears: Hears) => Lent
   /** Resolves once its processes ended. */
   readonly close: Effect.Effect<void>
 }
@@ -78,25 +86,25 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
   const renewal = () =>
     why ?? host.died() ?? sut?.died() ?? (sut?.pid?.() === pid ? undefined : "a step of an earlier case started its system again")
 
-  const lend = (cells: number, ended: (count: number) => void): Lent => {
+  const lend = (cells: number, hears: Hears): Lent => {
     let read: GatesRead | undefined
     let count = 0
     cutShort = false
     /** The cells whose calls ended while they still hold their keys for what may come late. */
     const windows = new Set<string>()
-    const counted = () => {
+    const counted = (spec: string) => {
       let done = false
       return () => {
         if (done) return
         done = true
         count += 1
-        ended(count)
+        hears.ended(spec)
         if (count === cells && windows.size > 0) void Effect.runFork(host.hangup([...windows]))
       }
     }
     const run: BatchHost["run"] = (spec, injector, onSettled) =>
       Effect.suspend(() => {
-        const over = counted()
+        const over = counted(spec)
         const settled = () => {
           if (!cutShort) windows.add(spec)
           onSettled?.()
@@ -106,7 +114,9 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
           const settledBefore = windows.delete(spec)
           over()
           if (report.stderr.startsWith(MISWIRED) || report.stdout.startsWith(MISWIRED)) renew("its wiring did not hold in an earlier run")
-          return settledBefore && report.exitCode === HUNG_UP ? { ...report, exitCode: 0 } : report
+          const exitCode = settledBefore && report.exitCode === HUNG_UP ? 0 : report.exitCode
+          if (exitCode !== 0) hears.failed(spec)
+          return { ...report, exitCode }
         })
       })
     const end = Effect.match(host.gates(), {

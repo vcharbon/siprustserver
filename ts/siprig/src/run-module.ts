@@ -22,7 +22,6 @@ import { LaneUnknown } from "./run-errors.ts"
 import { RunExamples } from "./run-examples.ts"
 import { type LanePack, RunLanes, type Services } from "./run-lanes.ts"
 import type { Case, LaneInfo, RunOptions, Runs } from "./run-surface.ts"
-import { RunTurns } from "./run-turns.ts"
 
 /** What a pack gives a session to run cases with. */
 export interface RunPack<C extends Cell, L extends LaneView.View, R> extends LanePack<C, L, R> {
@@ -130,20 +129,18 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
         count += 1
         const directory = path.join(runsDirectory, `${count}-${found.id}`)
         const declared = yield* Effect.mapError(pack.declared, (why) => broken(why, "Correct the workspace's configuration file."))
-        const { cells, unclaimed } = yield* RunCells.cellsOf(asked, { compiler: pack.compiler, declared, lint, directory, times: options.times ?? 1, within })
-        const numbers = asked.flatMap(({ document }) => Array.from({ length: options.times ?? 1 }, () => RunTurns.dialledIn(document)))
-        return yield* lanes.run(found.id, { catalog, cells, unclaimed, declared, directory, within, concurrency: options.concurrency, audio: options.audio, numbers })
+        const { cells, dials, unclaimed } = yield* RunCells.cellsOf(asked, { compiler: pack.compiler, declared, lint, directory, times: options.times ?? 1, within })
+        return yield* lanes.run(found.id, { catalog, cells, unclaimed, declared, directory, within, concurrency: options.concurrency, audio: options.audio, dials })
       }).pipe(Effect.provideContext(context)),
     compare
   }
   return { ...functions }
 })
 
-/** The module over `pack`; its examples run on `lane`, and compare it with `other` where the pack has a second one. */
+/** The module over `pack`, its examples on the lanes `on`. */
 export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
   pack: RunPack<C, L, R>,
-  lane: string,
-  other?: string
+  on: RunExamples.On
 ): SessionModule => ({
   name: "runs",
   summary: "run calls against the system of a lane, read what crossed the wire, compare two runs",
@@ -152,7 +149,7 @@ export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
     interface: "Runs",
     types: createRequire(import.meta.url).resolve("@sip/rig/call-view")
   },
-  examples: RunExamples.examplesOn(lane, other),
+  examples: RunExamples.examplesOn(on),
   packages: [{ name: "@sip/basic-case", from: SELF }],
   make: (host) => functionsOf(pack, host)
 })

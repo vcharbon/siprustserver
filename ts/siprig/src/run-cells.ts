@@ -22,6 +22,7 @@ import { createHash } from "node:crypto"
 import * as path from "node:path"
 import { CaseBroken } from "./run-errors.ts"
 import type { Case } from "./run-surface.ts"
+import { RunTurns } from "./run-turns.ts"
 
 /** What the pack writes a case's cell with. */
 export type SourceCompiler<C extends Cell, R> = Pick<CaseCompiler<C, never, never, R>, "gates" | "writeSource" | "cellOfSource">
@@ -113,7 +114,7 @@ export interface Asked<C extends Cell, R> {
   readonly within: number
 }
 
-/** The cells of `cases` for one run, written, and the ids of those that claim nothing of their call records. */
+/** The cells of `cases` for one run, written; the ids of those that claim nothing of their call records; and what each dials, by id. */
 export const cellsOf = Effect.fn("RunCells.cellsOf")(function*<C extends Cell, R>(cases: ReadonlyArray<Case>, asked: Asked<C, R>) {
   const { compiler, declared } = asked
   const reasons: Array<string> = []
@@ -153,7 +154,11 @@ export const cellsOf = Effect.fn("RunCells.cellsOf")(function*<C extends Cell, R
         gates: compiler.gates
       })
     }), { concurrency: AT_ONCE })
-  return { cells, unclaimed: new Set(runs.filter(({ claims }) => claims[Postcondition.CALL_RECORDS] === undefined).map(({ id }) => id)) }
+  return {
+    cells,
+    unclaimed: new Set(runs.filter(({ claims }) => claims[Postcondition.CALL_RECORDS] === undefined).map(({ id }) => id)),
+    dials: new Map(runs.map(({ document, id }) => [id, RunTurns.dialOf(document)]))
+  }
 })
 
 export * as RunCells from "./run-cells.ts"

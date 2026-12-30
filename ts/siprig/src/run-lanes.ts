@@ -30,11 +30,13 @@ import * as Semaphore from "effect/Semaphore"
 import type * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner"
 import * as path from "node:path"
 import { RunAudio } from "./run-audio.ts"
-import { RunTurns } from "./run-turns.ts"
 import { LaneHeld, LaneUnready } from "./run-errors.ts"
+import { RunNumbers } from "./run-numbers.ts"
+import { followed } from "./run-progress.ts"
 import { type CaseRun, caseRunOf, LaneRun, notStarted, recordsUnclaimed } from "./run-results.ts"
 import { takenOn, unansweredOn } from "./run-selection.ts"
 import { type Stand, stood } from "./run-stand.ts"
+import { RunTurns } from "./run-turns.ts"
 
 /** What a run on a lane needs of the pack beside its cases. */
 export interface LanePack<C extends Cell, L extends LaneView.View, R> {
@@ -66,8 +68,8 @@ export interface Placed<C extends Cell, L extends LaneView.View> {
   readonly within: number
   readonly concurrency: number | undefined
   readonly audio: Level | undefined
-  /** The number each cell dials, where its case states it. */
-  readonly numbers: ReadonlyArray<string | undefined>
+  /** What each cell dials, by its id. */
+  readonly dials: ReadonlyMap<string, RunTurns.Dial>
 }
 
 /** A stand with the lane it stands as, which its file may no longer state. */
@@ -110,6 +112,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     readonly turn: Semaphore.Semaphore
     readonly runs: Set<Running>
     stand?: Standing<L> | undefined
+    /** Those its batch process keeps for calls that failed. */
+    readonly numbers: RunNumbers
     /** Why the lane went down since its last run. */
     wentDown?: string | undefined
     idling?: Fiber.Fiber<unknown> | undefined
@@ -119,7 +123,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
   const keeperOf = (id: string): Keeper => {
     const known = keepers.get(id)
     if (known !== undefined) return known
-    const made: Keeper = { id, turn: Semaphore.makeUnsafe(1), runs: new Set() }
+    const made: Keeper = { id, turn: Semaphore.makeUnsafe(1), runs: new Set(), numbers: new RunNumbers() }
     keepers.set(id, made)
     return made
   }
@@ -133,6 +137,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       const { stand } = keeper
       keeper.stand = undefined
       keeper.wentDown = why
+      keeper.numbers.clear()
       return stand === undefined ? Effect.void : Effect.andThen(stand.close, tellHeld)
     }).pipe(Effect.uninterruptible)
 
@@ -223,10 +228,13 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     const found = laneIn(catalog, id)
     const silent = RunAudio.silentOf(placed.audio, found, placed.cells)
     if (silent !== undefined) notes.push(silent)
-    const inTurn = found.kind === "hosted" ? RunTurns.inTurnOf(found.loaded.lane.correlation?.strategy, placed.numbers) : undefined
-    if (inTurn !== undefined) notes.push(inTurn)
     const locked = yield* Scope.make()
-    const over = (count: number, total: number) => progress(`${count} of ${total} cases over on ${id}${inTurn === undefined || count === total ? "" : `; ${inTurn}`}`)
+    const byNumber = found.kind === "hosted" && RunTurns.isByNumber(found.loaded.lane.correlation?.strategy)
+    const follow = followed(id, {
+      concurrency: Math.min(pacingOf(found).concurrency, placed.concurrency ?? Infinity),
+      dials: byNumber ? placed.dials : new Map(),
+      numbers: keeper.numbers
+    }, progress)
 
     const waits = (whom: string | undefined) => whom === undefined ? Effect.void : progress(`waits for ${whom}`)
 
@@ -247,11 +255,11 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       })
     )
 
-    const hosted = (total: number, box: Effect.Success<typeof takes>) => Effect.gen(function*() {
+    const hosted = (cells: ReadonlyArray<C>, box: Effect.Success<typeof takes>) => Effect.gen(function*() {
       const stand = keeper.stand ?? (yield* standing(keeper, found as Extract<L, { readonly kind: "hosted" }>, catalog, hosting))
       const { note, open } = yield* openBefore(stand, waits)
       if (note !== undefined) notes.push(note)
-      return { stand, open, box, lent: stand.lend(total, (count) => void Effect.runFork(over(count, total))) }
+      return { stand, open, box, lent: stand.lend(cells.length, follow.hears) }
     })
 
     return yield* Effect.gen(function*() {
@@ -264,8 +272,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       const taken = Effect.andThen(Effect.mapError(hosting.ready([found], waits), unready(id)), found.kind === "simulated" ? Effect.succeed(undefined) : takes)
       const box = yield* Effect.raceFirst(taken, Effect.as(stop.wait, undefined))
       if (stop.asked()) return neverRan(id, placed, notes)
-      const ready = box === undefined ? undefined : yield* hosted(cells.length, box)
-      yield* over(0, cells.length)
+      const ready = box === undefined ? undefined : yield* hosted(cells, box)
+      yield* follow.begins(cells.map((cell) => cell.id))
       const hangUp = ready === undefined
         ? undefined
         : yield* Effect.forkChild(Effect.andThen(stop.wait, ready.stand.host.hangup()))
@@ -285,6 +293,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       }).pipe(Effect.mapError(unready(id)))
       if (hangUp !== undefined) yield* Fiber.interrupt(hangUp)
       if (outcome.dirty !== undefined) notes.push(outcome.dirty)
+      notes.push(...follow.notes())
       const landed = new Map([...skipped, ...outcome.results.map((result) => [result.cell.id, result] as const)])
       const results = yield* Effect.forEach(placed.cells, (cell) => resultOf(landed.get(cell.id)!), { concurrency: 8 })
       return new LaneRun(id, within, results, ready?.open, notes)

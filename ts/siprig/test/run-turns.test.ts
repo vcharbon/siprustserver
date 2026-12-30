@@ -1,27 +1,63 @@
-/** Which runs are told that their calls go one after another. */
+/** Which runs are told that their calls go one after another, or wait for a number that a failed call keeps. */
 import { CallFlow, defineBasicCase, defineFlow } from "@sip/basic-case"
+import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
-import { dialledIn, inTurnOf } from "../src/run-turns.ts"
+import { RunNumbers } from "../src/run-numbers.ts"
+import { followed } from "../src/run-progress.ts"
+import { dialOf, inTurnOf } from "../src/run-turns.ts"
 
 const PARTIES = { caller: "sip:alice@atlanta.example.com", callee: "sip:5550101@biloxi.example.com" }
 
+/** The dial of a case of its own to `number`. */
+const dialling = (number: string) =>
+  dialOf(defineBasicCase({ title: "one", shape: "basic_call", ...PARTIES, callee: `sip:${number}@biloxi.example.com`, final: [] }).document)
+
 describe("the calls of a run that go one after another", () => {
-  it("dial one number on a lane that tells its calls apart by it", () => {
-    expect(inTurnOf("ruri-user", ["5550101", "5550102", "5550101"])).toContain("the calls to 5550101 go one after another")
-    expect(inTurnOf("to-user", ["5550101", "5550101"])).toBeDefined()
+  const [one, other, again] = [dialling("5550101"), dialling("5550102"), dialling("5550101")]
+
+  it("are those of several cases that dial one number, or of one case that runs several times", () => {
+    expect(inTurnOf(4, [one, other, again])).toMatch(/^the calls to 5550101 go one after another.*give each case its own/)
+    expect(inTurnOf(4, [other, one, one, one])).toMatch(/^the 3 calls of one case go one after another/)
   })
 
-  it("are none where each dials its own, where a number is unknown, or on a lane that tells them apart otherwise", () => {
-    expect(inTurnOf("ruri-user", ["5550101", "5550102", undefined, undefined])).toBeUndefined()
-    expect(inTurnOf("header", ["5550101", "5550101"])).toBeUndefined()
-    expect(inTurnOf(undefined, ["5550101", "5550101"])).toBeUndefined()
-  })
-
-  it("dial what the caller's INVITE states", () => {
-    const basic = defineBasicCase({ title: "one", shape: "basic_call", ...PARTIES, final: [] })
-    expect(dialledIn(basic.document)).toBe("5550101")
+  it("are none where each dials its own, where a number is unknown, or where the run takes one at a time", () => {
     const flow = new CallFlow()
     flow.send("A", { method: "OPTIONS", ruri: { frozen: PARTIES.callee } })
-    expect(dialledIn(defineFlow({ title: "none", ...PARTIES, note: "no call" }, flow).document)).toBeUndefined()
+    const unknown = dialOf(defineFlow({ title: "none", ...PARTIES, note: "no call" }, flow).document)
+    expect(inTurnOf(4, [one, other, unknown, unknown])).toBeUndefined()
+    expect(inTurnOf(1, [one, one, again])).toBeUndefined()
+  })
+})
+
+describe("a number that a failed call keeps", () => {
+  const numbers = new RunNumbers()
+  /** The run of `cells`, each dialling its number, and what it said. */
+  const run = (cells: Readonly<Record<string, string>>) => {
+    const said: Array<string> = []
+    const dials = new Map(Object.entries(cells).map(([id, number]) => [id, dialling(number)]))
+    const follow = followed("lab", { concurrency: 1, dials, numbers }, (line) => Effect.sync(() => void said.push(line)))
+    return { ...follow, said, begun: Effect.runPromise(follow.begins([...dials.keys()])) }
+  }
+
+  it("is waited for by the next call to it, in its run or in a later one, and by no other call", async () => {
+    const waits = /a failed call keeps its number for 32 s, so the next one to 5550101 may wait until \d\d:\d\d:\d\dZ$/
+    const first = run({ a: "5550101", b: "5550102", c: "5550101" })
+    await first.begun
+    first.hears.ended("/specs/a.json")
+    expect(first.said.at(-1)).toBe("1 of 3 cases over on lab")
+    first.hears.failed("/specs/a.json")
+    await expect.poll(() => first.said.at(-1)).toMatch(waits)
+    expect(first.notes()).toEqual([expect.stringMatching(/^a failed call keeps its number for 32 s: a call to 5550101 may have waited/)])
+
+    const later = run({ a: "5550101" })
+    await later.begun
+    expect(later.said).toEqual([expect.stringMatching(waits)])
+    const elsewhere = run({ a: "5550102" })
+    await elsewhere.begun
+    expect([elsewhere.said, elsewhere.notes()]).toEqual([["0 of 1 cases over on lab"], []])
+    numbers.clear()
+    const restood = run({ a: "5550101" })
+    await restood.begun
+    expect(restood.notes()).toEqual([])
   })
 })

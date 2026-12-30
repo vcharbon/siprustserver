@@ -57,12 +57,15 @@ export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   services: Layer.merge(NodeServices.layer, Roots.layer(LAB))
 }
 
-/** The lane the examples name: the first of the pack's or the workspace's on the real clock, the reference pack's where none reads. */
-export const exampleLane = await PACK.catalog.pipe(
-  Effect.map(({ lanes }) => lanes.find(({ kind }) => kind === "hosted")?.id),
-  Effect.orElseSucceed(() => undefined),
+/** The lanes on the real clock, the pack's or the workspace's; none where none reads. */
+const hosted = await PACK.catalog.pipe(
+  Effect.map(({ lanes }) => lanes.filter(({ kind }) => kind === "hosted")),
+  Effect.orElseSucceed((): ReadonlyArray<LaneView.View> => []),
   Effect.provide(NodeServices.layer),
   Effect.runPromise
-) ?? "reference"
+)
 
-export const sessionModule = sessionModuleOf(PACK, "simulated", exampleLane)
+/** The lane the examples name: the first on the real clock, the reference pack's where there is none. */
+export const exampleLane = hosted[0]?.id ?? "reference"
+
+export const sessionModule = sessionModuleOf(PACK, { lane: "simulated", other: exampleLane, audio: hosted.find(({ chain }) => chain.media)?.id })
