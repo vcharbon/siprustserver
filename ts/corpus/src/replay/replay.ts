@@ -41,12 +41,13 @@
  * box's quiet where its clock is real (`session.ts`).
  *
  * A phase STOPS on request, never by being cut: once its `Stop` is done it
- * admits no cell, gives the cells in flight the grace the stop carries, then
- * interrupts them (the driver's cell SIGTERMs its interpreter, SIGKILL after
- * the toolchain's grace; a batch process is ended with its cells in flight,
- * and takes no cleanup gate), and every run row still open closes
- * `interrupted` over the cells that landed. A cell that never landed stays
- * `planned` on the job, which is what a resume replays.
+ * admits no cell and places no call, and has a batch process hang up the calls
+ * of its running cells (ADR-0092 item 12). It gives the cells in flight the
+ * grace the stop carries, then interrupts them (the driver's cell SIGTERMs its
+ * interpreter, SIGKILL after the toolchain's grace; a batch process takes no
+ * cleanup gate), and every run row still open closes `interrupted` over the
+ * cells that landed. A cell told to hang up never lands, and one that never
+ * landed stays `planned` on the job, which is what a resume replays.
  */
 import { E2e, type Verification } from "@sip/contracts"
 import { CellCollectors, type CollectorRun } from "@sip/rig"
@@ -101,6 +102,14 @@ export type Stop = Deferred.Deferred<number>
  * main fiber, so the exit file and the job row read alike.
  */
 export const INTERRUPTED_EXIT = 130
+
+/** What a cell a stop overtook before its call answers: nothing of it reached the lane. */
+const NOT_PLACED: ReplayCli.RunReport = {
+  outcome: { _tag: "stopped" },
+  exitCode: 5,
+  stdout: "",
+  stderr: "stopped: told to hang up before it placed a call"
+}
 
 /** One line per capture off the run's own records, so the phase reads as a table. */
 export const summarise = (capture: string, name: string, bundle: Bundle.BundleReading): string => {
@@ -356,8 +365,9 @@ const interpreterEnv = (memoryMax: string, rowsDir: string | undefined) =>
  * collectors, once they answered.
  * A capture a batch cannot materialise breaks: its cells here and in every
  * batch after it are landed unrun, and its row closes `error`. A stop asked
- * for mid-batch admits no further cell, waits the stop's grace for the cells
- * in flight, then interrupts them; the batch's end runs as on any other.
+ * for mid-batch admits no further cell, has a batch process hang up its calls,
+ * waits the stop's grace for the cells in flight, then interrupts them; the
+ * batch's end runs as on any other where every admitted cell landed.
  * A batch that fails still closes, where no batch process ran it, each row of
  * its collectors whose every cell landed, its cells settled on what its
  * cell-scope collectors answered, and merges those answers into the landed
@@ -440,12 +450,13 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
        * or once its collectors answered where the batch runs any.
        * The landing is uninterruptible, so a cell whose result is in hand is
        * never half-recorded. The cell as the rig's collectors read it, where
-       * it ran to a bundle.
+       * it ran to a bundle. A cell the phase's stop had hung up does not land.
        */
       const call = (planned: PlannedCell) =>
         Effect.gen(function*() {
           const tally = tallyOf(planned.capture)
           const finished = yield* drive(planned.cell, { runDir: tally.run.bundlePath, tests, mode: "record" })
+          if (finished.stopped === true && (yield* stopping)) return undefined
           yield* trimTerminated(path.join(tally.run.bundlePath, finished.summary.dir), finished.summary.passed)
           return yield* Effect.uninterruptible(Effect.suspend(() => {
             tally.summaries.push(finished.summary)
@@ -488,7 +499,10 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         }))
 
       const inHost = <A, E, R>(self: Effect.Effect<A, E, R>) =>
-        host === undefined ? self : Effect.updateService(self, ReplayCli.Service, (cli) => ({ ...cli, run: host.run }))
+        host === undefined ? self : Effect.updateService(self, ReplayCli.Service, (cli) => ({
+          ...cli,
+          run: (spec: string) => Effect.flatMap(stopping, (is) => (is ? Effect.succeed(NOT_PLACED) : host.run(spec)))
+        }))
       const running = yield* Effect.forkChild(
         Effect.forEach(cells, one, { concurrency: "unbounded", discard: true }).pipe(
           Effect.provideService(ReplayCli.Environment, env),
@@ -506,6 +520,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         yield* Console.log(
           `[replay] stop requested: admitting no new cell; ${inFlight()} cell(s) in flight, waiting up to ${grace} s`
         )
+        if (host !== undefined) yield* Effect.forkChild(host.hangup())
         const finished = yield* Fiber.await(running).pipe(Effect.timeoutOption(Duration.seconds(grace)))
         if (Option.isNone(finished)) {
           yield* Console.log(`[replay] grace over: interrupting ${inFlight()} cell(s)`)

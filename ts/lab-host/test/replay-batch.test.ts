@@ -63,14 +63,21 @@ describe("a hangup", () => {
     expect((await Promise.all(runs)).map((report) => report.outcome._tag)).toEqual(["stopped", "stopped"])
   })
 
-  it("waits no longer than its bound for a line that never comes, nor past the process's death", async () => {
-    const silent = await batch({ hangUpWithin: 20 })
-    void Effect.runPromise(silent.host.run("/specs/a.json"))
-    await Effect.runPromise(silent.host.hangup())
-    const dying = await batch()
-    void Effect.runPromise(dying.host.run("/specs/a.json"))
-    const told = Effect.runPromise(dying.host.hangup(["/specs/a.json"]))
-    dying.child.emit("close", 143, null)
+  it("waits no longer than its bound for a line that never comes", async () => {
+    const { host, did } = await batch({ hangUpWithin: 20 })
+    void Effect.runPromise(host.run("/specs/a.json"))
+    await vi.waitFor(() => expect(did).toEqual(["/specs/a.json"]))
+    await Effect.runPromise(host.hangup())
+    expect(did.at(-1)).toBe(JSON.stringify({ hangup: {} }))
+  })
+
+  it("waits no longer than the process lives", { timeout: 5_000 }, async () => {
+    const { child, host, did } = await batch()
+    void Effect.runPromise(host.run("/specs/a.json"))
+    await vi.waitFor(() => expect(did).toEqual(["/specs/a.json"]))
+    const told = Effect.runPromise(host.hangup(["/specs/a.json"]))
+    await vi.waitFor(() => expect(did).toHaveLength(2))
+    child.emit("close", 143, null)
     await told
   })
 })

@@ -29,8 +29,8 @@
  * says, its open runs with it.
  *
  * `stop` writes the stop and its grace on the row, then TERMs the job's
- * process group: the replay admits no new cell, waits the grace for the cells
- * in flight, closes its rows `interrupted` and exits 130. `restart` is a NEW
+ * process group: the replay admits no new cell, hangs up the calls a batch
+ * process runs, waits the grace for the cells in flight, closes its rows `interrupted` and exits 130. `restart` is a NEW
  * job over the same request with the old job's knobs: `--resume` replays the
  * request's cells no job of it ran, every capture as a `cases` set;
  * `--again` replays every cell as the request resolves. Both re-resolve

@@ -658,7 +658,8 @@ census hit on a hop the case does not carry is stated on the carried hop's copy 
 **A failure does not end a run; being unable to go on does**, and the generic close then ends what
 the scripted legs still hold (§14). Where a replaying SUT answers a source's non-compliance
 differently from the source's own platform, the run fails on that difference and a lane's delta
-rule may accept it; the document states only what the capture holds.
+rule may accept it; the document states only what the capture holds. A run told from outside to
+hang up (§14) fails the steps it never reached.
 
 ## 12. media
 

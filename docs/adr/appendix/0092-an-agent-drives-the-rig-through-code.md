@@ -127,8 +127,9 @@ another agent holds. A session's `run` on a lane that another holds fails at onc
   runs. The end's own gates cover only the cells no ask did, and no later ask judges or writes a
   cell again.
 
-A stop writes `hangup` and reads the cell lines before it interrupts anything. The process's kill
-grace is 15 s.
+A stop writes `hangup` and reads the cell lines before it interrupts anything, whatever grace the
+stop carries. A replay job told to stop places no call after it, and a cell it hung up stays
+`planned` on the job, for a resume to replay. The process's kill grace is 15 s.
 
 SIGTERM does as `hangup` without `specs`: the process waits 12 s at most for the cell lines, then
 exits 143. It reads no end gate and writes no `end` line, since the gates' own waits are longer

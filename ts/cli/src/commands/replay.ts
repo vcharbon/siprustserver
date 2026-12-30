@@ -45,7 +45,8 @@
  * once the lane is held (`@sip/corpus` `job-collectors.ts`), its lock waits
  * show on the row, and the row closes with the exit code on the way out.
  *
- * A job STOPS on SIGTERM (`job stop`): the phase admits no new cell, waits the
+ * A job STOPS on SIGTERM (`job stop`): the phase admits no new cell, has the
+ * lane's batch process hang up its running calls, waits the
  * grace the stop wrote on the row (else `DEFAULT_GRACE`) for the cells in
  * flight, interrupts what is left, closes its open run rows `interrupted`,
  * gives the SUT and the lane's batch process back; the locks release with the

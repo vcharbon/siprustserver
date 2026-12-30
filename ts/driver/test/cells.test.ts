@@ -76,7 +76,9 @@ describe("a red cell", () => {
   it("reads interrupted where its interpreter was told to hang up", async () => {
     const cases = runDir("cases")
     dirs.push(cases)
-    const { dir, cell } = await one(replayCell({ case: caseNamed(cases, "stopped.v3.json") }))
+    const { dir, runs } = await cells([replayCell({ case: caseNamed(cases, "stopped.v3.json") })])
+    const cell = runs[0]!.summary
+    expect(runs[0]!.stopped).toBe(true)
     const said = "interrupted: stopped: told to hang up; no call left open"
     expect(cell).toMatchObject({ passed: false, error: said })
     expect(fs.readFileSync(path.join(dir, cell.dir, "error.txt"), "utf8").split("\n")[0]).toBe(said)
