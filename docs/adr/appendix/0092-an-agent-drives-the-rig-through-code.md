@@ -12,10 +12,11 @@ bash({ command: string, session?: string, wait?: number }): Answer   // in the w
 
 `bash` answers as `run_code` does: `Done` with the exit code and the output, or `Running`. It is a call of a
 session. The commands that name no session share one, `s-bash`, so that a command costs no new process of
-node. `run_code` without a session opens one, and the time that takes is part of its wait. The site owns the
-opening and the call, so both go on when the request is lost, and the error on an unknown session id, `?` for one,
-lists the sessions that run with their last calls. A stop ends the
+node. `run_code` without a session opens one, and the time that takes is part of its wait. A stop ends the
 command with every process below it. One that the command left in the background goes on until its session ends.
+
+The site owns the opening of a session and its calls, so they go on when the request is lost. To find such a call,
+an agent names a session that does not exist, `?`: the error lists the sessions that run, each with its last call.
 
 ```ts
 type Stopped = { session: string; target: string; said: string; names: ReadonlyArray<string>; sessionEnded: boolean }
@@ -42,19 +43,24 @@ expected error. `names` lists the variables the call set.
 The tools answer it as text only, the case first. They give no `structuredContent`: Claude Code shows an agent
 that object in place of the text.
 
-A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these: `SessionUnknown`
-(with the sessions that run, each with its last call), `SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
-the wait) `SessionUnreached` (the connection dropped and its process still runs) or `SessionOpening` (it is not open 50 s
-after the request; the code runs once it is).
+A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these:
+
+- `SessionUnknown`: with the sessions that run, each with its last call;
+- `SessionEnded`: how it ended, and its last call;
+- `SessionBlocked`: its process runs and is silent 8 s after the wait;
+- `SessionUnreached`: the connection dropped and its process still runs;
+- `SessionOpening`: it is not open 50 s after the request. The code runs once it is.
 
 ## 5. Calls that go on
 
 `calls()` lists them. `output(id)` is what one printed so far, `wait(id, { seconds })` its value and
-its variables once it ends, else that it still runs. A session keeps the first and the last 1,000,000 characters
-of what a call prints, and as much of what a shell command writes, with a line between them that says how many
-it left out. A redirection to a file keeps all that a command writes. Code that declares the name of a function of the session, a module's
-too, is `Rejected`. Code that names a variable of a call still running is
-`Rejected`, and the error names that call, also when an earlier call had set the name.
+its variables once it ends, else that it still runs. Code that names a variable of a call still running is
+`Rejected`, and the error names that call, also when an earlier call had set the name. Code that declares the name
+of a function of the session, a module's too, is `Rejected`.
+
+A session keeps the first and the last 1,000,000 characters of what a call prints, and as much of what a shell
+command writes, with a line between them that says how many it left out. A redirection to a file keeps all that a
+command writes.
 
 A `let` that a later call assigns has the new value for every function that reads it. A function keeps
 the variables it was written with when a later call declares their names again. What a call acquires in
