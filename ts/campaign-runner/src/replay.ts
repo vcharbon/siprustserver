@@ -266,11 +266,22 @@ const describedOf = <C extends Cell>(
   claims: pack.claimsOf(p.cell)
 })
 
+/** What the check in code of a placed cell's case found, kept with the cell: the check runs once for each attempt. */
+const checkedCells = new WeakMap<Placed, ReadonlyArray<Verification.Verification>>()
+
+/** The lines of the check in code of `p`'s case, its cell judged `result` (`case-check.ts`). */
+const caseCheckOf = <C extends Cell>(p: Placed<C>, result: CellResult<C>) =>
+  Effect.suspend(() => {
+    const known = checkedCells.get(p)
+    if (known !== undefined && result.status !== "error") return Effect.succeed(known)
+    return Effect.tap(CaseCheck.linesOf(result, p.bundle), (lines) => Effect.sync(() => void checkedCells.set(p, lines)))
+  })
+
 /**
  * Whether `p`'s cell, its replay ended `exited`, failed or errored as its
  * batch's collectors see it: its judgement as it stands, the differences
- * `found` states held as the result's are, the rig's collectors still to come
- * (`judge.ts`).
+ * `found` states held as the result's are, its case's check in code with it,
+ * the rig's collectors still to come (`judge.ts`).
  */
 const failedOwn = <C extends Cell>(
   pack: Pick<CampaignPack<C>, "typer" | "deltasOf">,
@@ -279,9 +290,12 @@ const failedOwn = <C extends Cell>(
   p: Placed<C>,
   exited: Exited
 ) =>
-  Effect.map(
+  Effect.flatMap(
     judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle, found.differences, pack.deltasOf?.(lane)),
-    (result) => result.status === "failure" || result.status === "error"
+    (result) =>
+      result.status === "failure" || result.status === "error"
+        ? Effect.succeed(true)
+        : Effect.map(caseCheckOf(p, result), (lines) => Verification.failing(lines).length > 0)
   )
 
 /**
@@ -410,7 +424,7 @@ export const judgeAll = <C extends Cell>(
     const collected = batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
     const judged = judgedAs.pipe(
       Effect.map((result) => (unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result)),
-      Effect.flatMap((result) => Effect.map(CaseCheck.linesOf(result, p.bundle), (found) => withCollected(result, [...collected, ...found]))),
+      Effect.flatMap((result) => Effect.map(caseCheckOf(p, result), (found) => withCollected(result, [...collected, ...found]))),
       Effect.flatMap((result) => withPlanes(result, found, p.bundle)),
       Effect.map((result) => redInBox(result, batch.box))
     )
