@@ -81,7 +81,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use b2bua_harness::{model_gate, B2buaScene, B2BUA_PORT};
+use b2bua_harness::{model_gate, settle_until, B2buaScene, B2BUA_PORT};
 use callfuzz::out::{seed_text, Call, Datagram, Finding, Keep, Output, Run, Section};
 use callfuzz::switched::{self, SWITCHED};
 use callfuzz::{Dim, FuzzConfig, Rng};
@@ -283,10 +283,11 @@ async fn run_call(config: FuzzConfig, token: &str, cell: Drawn, net: Harness, re
     }
     reached.stage.set(Stage::Reaped);
     let given_up = Instant::now() + cell.gives_up_after();
-    scene.h.serve_parties_until(|| scene.b2bua.is_reaped()).await;
-    while !scene.b2bua.is_reaped() && Instant::now() < given_up {
-        scene.h.serve_parties_until(|| scene.b2bua.is_reaped()).await;
+    scene.h.serve_parties_until(|| scene.b2bua.is_released()).await;
+    while !scene.b2bua.is_released() && Instant::now() < given_up {
+        scene.h.serve_parties_until(|| scene.b2bua.is_released()).await;
     }
+    settle_until(|| scene.b2bua.is_reaped()).await;
     scene.b2bua.assert_fully_reaped();
     reached.stage.set(Stage::Audit);
     let report = scene.h.finish().await;

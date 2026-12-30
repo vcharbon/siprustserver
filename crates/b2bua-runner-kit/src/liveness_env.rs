@@ -121,7 +121,8 @@ pub(crate) fn check_idle_stall(loop_stall: Duration) -> Result<(), String> {
 }
 
 /// `Err` when `loop_stall` is not above the longest wait of a router turn on a
-/// replicating worker, twice the catch-up of `thaw` then `sync_cap`, and
+/// replicating worker (ADR-0033 §4, a stored call that ends as the bulk park
+/// reads it), twice the catch-up of `thaw` then `sync_cap`, and
 /// [`TURN_MARGIN`].
 pub(crate) fn check_turn_stall(
     loop_stall: Duration,

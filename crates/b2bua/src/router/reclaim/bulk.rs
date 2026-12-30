@@ -16,7 +16,7 @@ use super::super::materialise::{
     Reason,
 };
 use super::super::restore_hygiene::{reanchor, Smoothing};
-use super::super::undecided::{is_undecided, settle_undecided};
+use super::super::undecided::{is_undecided, settle_off_the_loop, settle_undecided};
 use super::super::unrecoverable::record_reads;
 use super::super::RouterCtx;
 use super::deferred;
@@ -325,12 +325,12 @@ impl Arming {
     }
 }
 
-/// Arm the parked `call_ref`, its lock held, and settle it while undecided;
-/// `false` when it is not parked.
+/// Arm the parked `call_ref`, its lock held, and have it settled on a turn of
+/// its own while undecided; `false` when it is not parked.
 async fn arm_one(ctx: &Arc<RouterCtx>, call_ref: &str, smoothing: Option<Smoothing>) -> bool {
     let Some((call, seeded)) = arm(ctx, call_ref, smoothing).await else { return false };
     if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-        settle_undecided(ctx, call_ref, call, seeded).await;
+        settle_off_the_loop(ctx, call_ref, call, seeded);
     }
     true
 }
@@ -460,6 +460,8 @@ mod park_ahead_tests;
 mod parked_admit_number_tests;
 #[cfg(test)]
 mod parked_copy_tests;
+#[cfg(test)]
+mod settled_behind_the_thaw_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

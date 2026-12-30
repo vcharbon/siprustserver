@@ -2,7 +2,7 @@
 
 use scenario_harness::{callflow, Agent, Dialog, Harness, RunReport};
 
-use crate::{B2buaSut, B2buaSutBuilder, LimiterLeak};
+use crate::{settle_until, B2buaSut, B2buaSutBuilder, LimiterLeak};
 
 /// The port of `alice` in a [`B2buaScene`]: the first address a fresh
 /// harness allocates ([`Harness::next_addr`]).
@@ -122,7 +122,8 @@ impl B2buaScene {
     /// [`finish`](Self::finish) for a scenario that leaves limiter holds
     /// behind on purpose: the reaped check requires exactly `leak`.
     pub async fn finish_leaving(self, leak: LimiterLeak) -> RunReport {
-        self.h.serve_parties_until(|| self.b2bua.is_reaped_leaving(&leak)).await;
+        self.h.serve_parties_until(|| self.b2bua.is_released_leaving(&leak)).await;
+        settle_until(|| self.b2bua.is_reaped_leaving(&leak)).await;
         self.b2bua.assert_fully_reaped_leaving(leak);
         self.h.finish().await
     }

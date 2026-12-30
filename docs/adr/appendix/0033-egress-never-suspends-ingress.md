@@ -94,11 +94,13 @@ a drain whose grace ends first returns by its own bound, which reads nothing
 of the router. No router turn waits on a call's lock, whose holder may hold
 it across its decision round trip (`B2BUA_CALL_CONTROL_TIMEOUT_MS`): a bulk
 reclaim defers a call whose lock a turn holds to that call's own queue
-(ADR-0010 X2), so neither threshold depends on that timeout. The longest wait
-of a router turn is on the node's own clock: arming a reclaimed call that ends
-undecided while its backup owes a thaw catch-up (ADR-0045 item 12) waits at
-most that bound twice, before the write and before the effects leave, and the
-sync cap: 4.1 s at the defaults, of the time the node ran. Boot refuses a stall
+(ADR-0010 X2), so neither threshold depends on that timeout. No router turn
+but one waits for a backup's thaw catch-up (ADR-0045 item 12), whose answer the
+router itself reads: a reclaimed call that ends undecided, and a stored one read
+ended, end on turns of their own queue. A stored call that ends between the bulk
+park's two reads of it is discharged on the router's: that waits at most the bound
+twice, before the write and before the effects leave, and the sync cap, 4.1 s at
+the defaults, of the time the node ran. Boot refuses a stall
 threshold not above that wait by 500 ms, for late wakes and the turn's own
 work, and, with or without replication, one not above four ticks of an idle
 router, 1 s. The stall threshold defaults to 10 s: a lower one would read a

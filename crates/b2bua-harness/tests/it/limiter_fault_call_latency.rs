@@ -29,7 +29,7 @@ use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDec
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::CallLimiter;
 use b2bua::metrics::{LimiterFailure, LimiterOp};
-use b2bua_harness::B2buaSut;
+use b2bua_harness::{settle_until, B2buaSut};
 use call_limiter::{CallStore, LimiterConfig, LimiterMetrics, LimiterServer};
 use http_net::{
     BindError, HttpError, HttpRequest, HttpResponse, HttpServerHandle, HttpService, HttpTransport,
@@ -306,7 +306,7 @@ impl Scene {
     async fn back_and_drained_releasing(&self, extra: usize) {
         self.net.apply_fault(Fault::Resume { dst: laddr() });
         let deadline = Instant::now() + DRAIN_BOUND;
-        while !(self.b2bua.is_reaped() && self.store.stats().current_total == 0) {
+        while !(self.b2bua.is_released() && self.store.stats().current_total == 0) {
             assert!(Instant::now() < deadline, "not drained within {DRAIN_BOUND:?}");
             self.h.advance(Duration::from_millis(100)).await;
         }
@@ -322,6 +322,7 @@ impl Scene {
             assert_eq!(released.len(), admitted.len() + extra, "and the calls owing it");
         }
         assert_eq!(self.store.stats().lease_expired_calls, 0, "released, not lapsed");
+        settle_until(|| self.b2bua.is_reaped()).await;
         self.b2bua.assert_fully_reaped();
     }
 }
