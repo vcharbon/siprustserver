@@ -387,14 +387,15 @@ async fn the_system_ends_the_call_a_raw_invite_opened() {
     bench.h.finish().await;
 }
 
-/// Alice's INVITE without a From, on a branch of its own.
+/// Alice's INVITE without a From, on a branch and under a Call-ID of its own.
 fn unread_invite() -> Value {
     let via = "SIP/2.0/UDP ${leg:A.local-hostport};branch=z9hG4bK-unread";
     json!({ "id": "d1", "kind": "stated-lines", "step": "s1", "omit": ["From"],
-            "lines": [{ "name": "Via", "value": via }] })
+            "lines": [{ "name": "Via", "value": via },
+                      { "name": "Call-ID", "value": "unread@pivot.invalid" }] })
 }
 
-/// A bench whose system refuses [`unread_invite`], under a Call-ID of its own.
+/// A bench whose system refuses [`unread_invite`].
 async fn unread_bench(name: &str) -> Bench {
     let bench = Bench::new(name).await;
     let why = "the caller's INVITE without a From is the deviation under test";
@@ -407,9 +408,9 @@ async fn refuse_unread(bench: &Bench) {
     let refusal = format!(
         "SIP/2.0 400 Missing From\r\n\
          Via: SIP/2.0/UDP {};branch=z9hG4bK-unread\r\n\
-         From: <sip:unknown@pivot.invalid>;tag=none\r\n\
+         From: <sip:unknown@pivot.invalid>\r\n\
          To: <sip:callee@pivot.invalid>;tag=refused\r\n\
-         Call-ID: unknown@pivot.invalid\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n",
+         Call-ID: unread@pivot.invalid\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n",
         bench.alice.addr()
     );
     let to = bench.alice.addr();
@@ -454,6 +455,8 @@ async fn the_refusal_of_an_invite_the_leg_cannot_read_is_taken_and_acknowledged_
 #[tokio::test(start_paused = true)]
 async fn an_unscripted_refusal_of_an_unread_invite_fails_the_run() {
     let bench = unread_bench("unread-late").await;
+    let why = "the caller's stack cannot read the INVITE it would acknowledge the refusal of";
+    bench.h.waive(WaiverScope::rule("unacked-invite-non-2xx-final", why).on_party("alice"));
     let flow = vec![step("s1", "A", "send", ("trigger", 0), to_callee("INVITE", &bench.sys))];
     let extra = json!({ "deviations": [unread_invite()], "postconditions": { "silent_ms": 1000 } });
     let run = bench.run(&["A"], flow, extra);

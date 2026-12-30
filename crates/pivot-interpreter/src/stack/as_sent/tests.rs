@@ -78,6 +78,7 @@ fn a_request_on_another_dialog_moves_none_of_the_leg_s() {
     let stray = sip_message::CustomParser::new().parse(stray).expect("a BYE");
     let before = format!("{uac:#?}");
     uac.learn_sent(&stray);
+    uac.strays.clear();
     assert_eq!(format!("{uac:#?}"), before);
 
     let books = uac.clone();

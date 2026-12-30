@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pivot_schema::bundle::{CloseOwed, Dir, RecordedMessage};
-use sip_message::{Method, SipMessage, SipParser, SipRequest, SipResponse};
+use sip_message::{sniff, Method, SipMessage, SipParser, SipRequest, SipResponse};
 
 use crate::recording::Recording;
 use crate::stack;
@@ -109,10 +109,53 @@ impl std::fmt::Display for Owed {
     }
 }
 
-/// What every leg the run recorded still owes.
-pub fn obligations(recording: &Recording) -> BTreeMap<String, Owed> {
+/// What every leg the run recorded still owes. `own` names the Call-ID of the
+/// call a leg holds, its only one where absent. On any other, which a deviation
+/// stated beside it (§11), the leg owes no act of a dialog, only the answer or
+/// the ACK a transaction draws.
+pub fn obligations(
+    recording: &Recording,
+    own: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, Owed> {
     let reader = recording.reader();
-    recording.legs().iter().map(|(leg, messages)| (leg.clone(), owed(reader, messages))).collect()
+    let owes = |(leg, messages): (String, Vec<RecordedMessage>)| {
+        let own = own(&leg);
+        let (held, beside): (Vec<_>, Vec<_>) = calls(&messages)
+            .into_iter()
+            .partition(|(call_id, _)| own.as_ref().is_none_or(|own| own == call_id));
+        let held = held.iter().map(|(_, call)| owed(reader, call)).next().unwrap_or(Owed::Nothing);
+        let transaction = |owed: &Owed| match owed {
+            Owed::Answer { .. } => true,
+            Owed::Ack(response) => response.status() >= 300,
+            _ => false,
+        };
+        let mut beside = beside.iter().map(|(_, call)| owed(reader, call)).filter(transaction);
+        let owed = match held.act() {
+            Some(_) => held,
+            None => beside.next().unwrap_or(held),
+        };
+        (leg, owed)
+    };
+    recording.legs().into_iter().map(owes).collect()
+}
+
+/// A leg's ladder call by call, by Call-ID, in the order each first crossed it.
+fn calls(messages: &[RecordedMessage]) -> Vec<(String, Vec<&RecordedMessage>)> {
+    let mut calls: Vec<(String, Vec<&RecordedMessage>)> = Vec::new();
+    for recorded in messages {
+        let call_id = sniff::call_id(recorded.wire()).unwrap_or_default();
+        match calls.iter_mut().find(|(known, _)| *known == call_id) {
+            Some((_, call)) => call.push(recorded),
+            None => calls.push((call_id, vec![recorded])),
+        }
+    }
+    calls
+}
+
+/// The part of a leg's ladder under `call_id`.
+fn call<'m>(messages: &'m [RecordedMessage], call_id: &str) -> Vec<&'m RecordedMessage> {
+    let of_it = |m: &&RecordedMessage| sniff::call_id(m.wire()).as_deref() == Some(call_id);
+    messages.iter().filter(of_it).collect()
 }
 
 /// The recording note on a request a leg refused as naming no dialog it holds
@@ -123,7 +166,8 @@ pub(crate) const FOREIGN_DIALOG: &str =
 /// The recording note on the 481 that refuses it.
 pub(crate) const FOREIGN_DIALOG_481: &str = "481: the request names no dialog this leg holds";
 
-/// One leg's dialog and transaction state, as its own ladder states it.
+/// One leg's dialog and transaction state on one call, as its own ladder
+/// states it.
 #[derive(Default)]
 struct LegView {
     /// The CSeq of the INVITE this leg SENT, where it sent one.
@@ -213,8 +257,8 @@ type Transaction = (u32, Option<String>);
 /// early dialog's To-tag, its RSeq and the INVITE CSeq it answers.
 type Reliable = (Option<String>, u32, u32);
 
-/// What one leg owes, read off its recorded ladder.
-fn owed(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Owed {
+/// What one leg owes on one call, read off its recorded ladder.
+fn owed(reader: &dyn SipParser, messages: &[&RecordedMessage]) -> Owed {
     let view = view(reader, messages);
 
     // A request the peer is still waiting on comes first: an unanswered server
@@ -403,7 +447,7 @@ impl LegView {
 /// ended is owed (§15.1.2, last paragraph). Anything else owes nothing:
 /// answering it would put a message on the wire nothing asked for.
 ///
-/// One act per call, off the same ladder the generic close reads — so the
+/// One act each time it is asked, off the ladder of the trigger's Call-ID — so the
 /// CANCEL pair and the BYE pair are two calls each, the second made once the
 /// first is on the recording.
 pub fn unscripted(
@@ -411,7 +455,11 @@ pub fn unscripted(
     messages: &[RecordedMessage],
     trigger: &SipMessage,
 ) -> Option<Owed> {
-    let view = view(reader, messages);
+    let call_id = match trigger {
+        SipMessage::Request(request) => request.call_id(),
+        SipMessage::Response(response) => response.call_id(),
+    };
+    let view = view(reader, &call(messages, call_id.as_str()));
     match trigger {
         // RFC 3261 §15.1.2: a BYE on a dialog this leg holds — established,
         // or early (§15 lets a BYE end one) — is answered 200; one matching
@@ -477,9 +525,9 @@ pub fn unscripted(
 
 /// Whether a BYE this leg would send now names a dialog it already ended by
 /// answering the peer's BYE 2xx (RFC 3261 §15.1.2): the dialog is gone, so the
-/// BYE would draw a 481 and end nothing.
-pub fn bye_moot(reader: &dyn SipParser, messages: &[RecordedMessage]) -> bool {
-    let view = view(reader, messages);
+/// BYE would draw a 481 and end nothing. `call_id` is the leg's own.
+pub fn bye_moot(reader: &dyn SipParser, messages: &[RecordedMessage], call_id: &str) -> bool {
+    let view = view(reader, &call(messages, call_id));
     view.held_dialog.is_none() && view.last_held.is_some() && view.ended.contains(&view.last_held)
 }
 
@@ -498,11 +546,11 @@ fn answer_status(method: &Method, cancelled: bool) -> Option<u16> {
     }
 }
 
-/// One leg's state, folded over its ladder in wire order. A recorded repeat
+/// One leg's state on one call, folded over its ladder in wire order. A recorded repeat
 /// (`repeat_of`) is the same transaction retransmitting, not a second one: it
 /// re-opens nothing a final already ended (RFC 3261 §17.2.2, §17.2.1 answer a
 /// repeat with the last response or silence).
-fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
+fn view(reader: &dyn SipParser, messages: &[&RecordedMessage]) -> LegView {
     let mut view = LegView::default();
     for recorded in messages {
         if recorded.repeat_of.is_some() {

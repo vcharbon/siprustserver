@@ -179,7 +179,8 @@ impl<'a, 'p> Runner<'a, 'p> {
         let mut floor = settle::floor(&self.instance.recording(), self.now_us());
         if silent {
             let awaited = |of: &settle::AwaitedFinal| {
-                of.invite.proceeding || !self.stated.holds_invite(&of.leg, of.invite.cseq)
+                let (call_id, cseq) = (&of.invite.call_id, of.invite.cseq);
+                of.invite.proceeding || !self.stated.holds_invite(&of.leg, call_id, cseq)
             };
             floor.awaiting.retain(awaited);
             floor.unanswered.retain(awaited);

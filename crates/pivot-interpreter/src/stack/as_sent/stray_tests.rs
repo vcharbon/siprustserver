@@ -8,12 +8,12 @@ use super::super::*;
 
 const FOREIGN: &str = "other@pivot.invalid";
 
-fn read(text: &str) -> SipMessage {
+pub fn read(text: &str) -> SipMessage {
     sip_message::CustomParser::new().parse(text.as_bytes()).expect("a SIP message")
 }
 
 /// An INVITE under a Call-ID, a tag and a CSeq that are not the leg's.
-fn foreign_invite(leg: &mut LegStack) -> SipRequest {
+pub fn foreign_invite(leg: &mut LegStack) -> SipRequest {
     let invite = format!(
         "INVITE sip:callee@pivot.invalid SIP/2.0\r\n\
          Via: SIP/2.0/UDP 127.0.0.1:5060;branch={}\r\nMax-Forwards: 70\r\n\
@@ -29,7 +29,7 @@ fn foreign_invite(leg: &mut LegStack) -> SipRequest {
 }
 
 /// The response `status` to `request`, its UAS answering as `user` under `tag`.
-fn answer(request: &SipRequest, status: u16, tag: &str, user: &str) -> SipResponse {
+pub fn answer(request: &SipRequest, status: u16, tag: &str, user: &str) -> SipResponse {
     let row = |name: &str| sip_message::sniff::header_value(request.image(), name).unwrap();
     let response = format!(
         "SIP/2.0 {status} R\r\nVia: {}\r\nFrom: {}\r\nTo: {};tag={tag}\r\nCall-ID: {}\r\n\
@@ -192,8 +192,11 @@ fn a_second_final_moves_nothing() {
         let sent = uas.respond(&status, &[], Vec::new(), None).expect("a final");
         let tag = sent.to().tag().expect("a tag").to_string();
         let text = String::from_utf8(sent.image().to_vec()).expect("text");
-        let second =
-            text.replace(&tag, "elsewhere").replace(&format!("SIP/2.0 {first}"), "SIP/2.0 200");
+        let contact = "Contact: <sip:elsewhere@127.0.0.1:5060>\r\nContent-Length: 0";
+        let second = text
+            .replace(&tag, "elsewhere")
+            .replace(&format!("SIP/2.0 {first}"), "SIP/2.0 200")
+            .replace("Content-Length: 0", if holds { "Content-Length: 0" } else { contact });
         uas.learn_sent(&read(&second));
         assert_eq!((uas.has_dialog(), uas.local_tag()), (holds, tag.as_str()), "after a {first}");
     }

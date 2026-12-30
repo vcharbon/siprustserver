@@ -100,11 +100,12 @@ fn an_invite_this_leg_sent_awaits_its_final_on_its_own_cseq() {
     let ladder = |entries: &[(Dir, String, bool)]| {
         pending_invites(&record(entries).legs().remove("A").expect("the leg was recorded"))
     };
-    let awaited = |proceeding| PendingInvite { cseq: 2, sent_at_us: 3, proceeding };
+    let awaited =
+        |proceeding| PendingInvite { call_id: "call-a".into(), cseq: 2, sent_at_us: 3, proceeding };
 
     assert_eq!(
         ladder(std::slice::from_ref(&invite)),
-        [PendingInvite { cseq: 1, sent_at_us: 0, proceeding: false }]
+        [PendingInvite { call_id: "call-a".into(), cseq: 1, sent_at_us: 0, proceeding: false }]
     );
     assert_eq!(ladder(&[invite.clone(), ok.clone(), ack.clone()]), [], "the 2xx answered it");
     let calling = [invite.clone(), ok.clone(), ack.clone(), reinvite.clone()];

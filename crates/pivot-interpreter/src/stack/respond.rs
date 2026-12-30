@@ -72,7 +72,7 @@ impl LegStack {
         // the first already ended, leaving the older one unanswered for the
         // whole run.
         let request = matching()
-            .find(|r| !self.finalled.contains(&r.cseq().seq()))
+            .find(|r| !self.finalled.iter().any(|((_, seq), _)| *seq == r.cseq().seq()))
             .or_else(|| matching().next())
             .cloned()
             .ok_or(StackError::NoRequest { leg: self.leg.clone(), status })?;
@@ -128,7 +128,7 @@ impl LegStack {
             self.ring_early(&to_tag, key.clone(), fork, rseq);
         }
         if status >= 200 {
-            self.finalled.insert(response.cseq().seq());
+            self.finalled.insert((key.clone(), response.cseq().method().to_string()));
         }
         if status >= 300 && invite {
             self.end_early(&key);

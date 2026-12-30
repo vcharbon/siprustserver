@@ -24,6 +24,10 @@ pub struct LegState {
     pub route_set: Vec<String>,
     /// The highest CSeq this side has SENT on the leg.
     pub cseq_local: Option<u32>,
+    /// The CSeq the leg's next request takes, in each dialog it may ride: one
+    /// number, but for a leg ringing several early dialogs. None before the leg
+    /// has spoken.
+    pub cseq_next: Vec<u32>,
     /// The highest CSeq the peer has sent on the leg.
     pub cseq_remote: Option<u32>,
     /// The last RSeq seen on a reliable provisional of this leg.

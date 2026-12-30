@@ -119,7 +119,7 @@ fn the_floor_holds_a_sent_invite_until_its_final_and_bounds_calling_by_timer_b()
     let sent_at_us = 1_000_000;
     let calling = AwaitedFinal {
         leg: "A".into(),
-        invite: PendingInvite { cseq: 1, sent_at_us, proceeding: false },
+        invite: PendingInvite { call_id: "call-a".into(), cseq: 1, sent_at_us, proceeding: false },
     };
 
     let recording = Recording::new(std::sync::Arc::new(sip_message::CustomParser::built()));
@@ -139,7 +139,7 @@ fn the_floor_holds_a_sent_invite_until_its_final_and_bounds_calling_by_timer_b()
     let proceeding = floor(&recording, sent_at_us + 10 * timer_b_us);
     let awaited = AwaitedFinal {
         leg: "A".into(),
-        invite: PendingInvite { cseq: 1, sent_at_us, proceeding: true },
+        invite: PendingInvite { call_id: "call-a".into(), cseq: 1, sent_at_us, proceeding: true },
     };
     assert_eq!(proceeding, Floor { awaiting: vec![awaited], ..Floor::default() });
     assert_eq!(proceeding.reasons(), ["leg A: INVITE CSeq 1 awaits its final"]);

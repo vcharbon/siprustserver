@@ -29,8 +29,8 @@ pub(super) const UNREAD: &str =
 pub(super) struct Stated {
     /// Leg → each Call-ID it wrote in one.
     call_ids: BTreeMap<String, BTreeSet<String>>,
-    /// `(leg, CSeq)` of each INVITE one put on the wire.
-    invites: BTreeSet<(String, u32)>,
+    /// `(leg, Call-ID, CSeq)` of each INVITE one put on the wire.
+    invites: BTreeSet<(String, String, u32)>,
 }
 
 impl Stated {
@@ -44,9 +44,9 @@ impl Stated {
         self.call_ids.get(leg).is_some_and(|ids| ids.contains(call_id))
     }
 
-    /// Whether the INVITE `cseq` of `leg` is one.
-    pub fn holds_invite(&self, leg: &str, cseq: u32) -> bool {
-        self.invites.contains(&(leg.to_string(), cseq))
+    /// Whether the INVITE `cseq` of `leg` under `call_id` is one.
+    pub fn holds_invite(&self, leg: &str, call_id: &str, cseq: u32) -> bool {
+        self.invites.contains(&(leg.to_string(), call_id.to_string(), cseq))
     }
 }
 
@@ -116,7 +116,8 @@ impl<'a, 'p> Runner<'a, 'p> {
         call_ids.extend(sniff::call_id(&emission.wire));
         if let Some(SipMessage::Request(request)) = &emission.message {
             if *request.method() == Method::Invite {
-                self.stated.invites.insert((leg.to_string(), request.cseq().seq()));
+                let (call_id, cseq) = (request.call_id().to_string(), request.cseq().seq());
+                self.stated.invites.insert((leg.to_string(), call_id, cseq));
             }
         }
     }

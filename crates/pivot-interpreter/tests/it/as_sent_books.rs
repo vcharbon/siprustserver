@@ -36,7 +36,7 @@ async fn an_answer_under_another_call_id_is_no_answer() {
     for wrong in [1, 2] {
         let bench = Bench::new(&format!("wrong-call-id-{wrong}")).await;
         let system = async {
-            for nth in [1, 2] {
+            for nth in 1..=wrong {
                 let mut options = bench.sys.receive("OPTIONS").await;
                 if nth == wrong {
                     let answer = answered_under(options.request(), "200 OK", "other@pivot.invalid");
@@ -68,6 +68,34 @@ async fn an_answer_under_another_call_id_is_no_answer() {
         );
         bench.h.finish().await;
     }
+}
+
+/// A request with no Call-ID to echo takes its answer by the branch alone,
+/// under whatever Call-ID the system gives it.
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_request_with_no_call_id_is_told_by_its_branch() {
+    let bench = Bench::new("no-call-id").await;
+    let system = async {
+        assert!(bench.sys.recv_any().await.is_err(), "no SIP message this side reads");
+        let answer = format!(
+            "SIP/2.0 400 Missing Call-ID\r\nVia: SIP/2.0/UDP {alice};branch=z9hG4bK-bare\r\n\
+             From: <sip:caller@pivot.invalid>;tag=a\r\nTo: <sip:callee@pivot.invalid>;tag=b\r\n\
+             Call-ID: given@pivot.invalid\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n",
+            alice = bench.alice.addr()
+        );
+        bench.sys.try_send_datagram(answer.as_bytes(), bench.alice.addr()).await.expect("sent");
+    };
+    let flow = vec![
+        step("s1", "A", "send", ("trigger", 0), to_callee("OPTIONS", &bench.sys)),
+        step("s2", "A", "expect", ("step:s1", 0), status(400, "OPTIONS")),
+    ];
+    let via = "SIP/2.0/UDP ${leg:A.local-hostport};branch=z9hG4bK-bare";
+    let stated = json!([{ "id": "d1", "kind": "stated-lines", "step": "s1", "omit": ["Call-ID"],
+                          "lines": [{ "name": "Via", "value": via }] }]);
+    let run = bench.run(&["A"], flow, json!({ "deviations": stated }));
+    let (outcome, ()) = tokio::join!(run, system);
+    assert_ok(&outcome);
+    bench.h.finish().await;
 }
 
 /// A request of leg A inside the dialog of `s2`'s response, numbered as the

@@ -66,14 +66,14 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// Every leg `inbound` may be for, on a run whose deviations stated a
-    /// message. A response is for the leg that sent the request whose branch
-    /// its top Via carries (RFC 3261 §17.1.3). Any other datagram is for each
-    /// leg whose dialog has its Call-ID or that wrote it, those on `actor`'s
-    /// endpoint before the others.
+    /// message. A response on the branch of a request a leg sent is for that
+    /// leg (RFC 3261 §17.1.3), and for none where it carries another Call-ID
+    /// than the request's (§8.2.6.2). Any other datagram is for each leg whose
+    /// dialog has its Call-ID or that wrote it, those on `actor`'s endpoint
+    /// before the others.
     fn legs_fitting(&self, actor: &str, inbound: &Inbound) -> Vec<String> {
         if inbound.status.is_some() {
-            let sent = self.legs_that_sent(inbound.via_branch.as_deref());
-            if !sent.is_empty() {
+            if let Some(sent) = self.legs_answered(inbound) {
                 return sent;
             }
         }
@@ -92,19 +92,30 @@ impl<'a, 'p> Runner<'a, 'p> {
         fitting
     }
 
-    /// The legs whose recording holds a request sent on `branch`.
-    fn legs_that_sent(&self, branch: Option<&str>) -> Vec<String> {
-        let Some(branch) = branch else { return Vec::new() };
-        let on_branch = |sent: &RecordedMessage| {
+    /// The legs that sent a request on the branch of `response` under its
+    /// Call-ID, or with none to read; `None` where no leg sent one on that
+    /// branch.
+    fn legs_answered(&self, response: &Inbound) -> Option<Vec<String>> {
+        let branch = response.via_branch.as_deref()?;
+        let on_branch = |sent: &&RecordedMessage| {
             sent.dir == Dir::Out
                 && !sniff::is_response(sent.wire())
                 && sniff::via_branch(sent.wire()).as_deref() == Some(branch)
         };
-        let legs = self.instance.recording().legs();
-        legs.into_iter()
-            .filter(|(_, sent)| sent.iter().any(on_branch))
-            .map(|(leg, _)| leg)
-            .collect()
+        let echoes = |sent: &RecordedMessage| {
+            let call_id = sniff::call_id(sent.wire()).filter(|id| !id.is_empty());
+            call_id.is_none_or(|id| id == response.call_id)
+        };
+        let mut sent_on_it = false;
+        let mut answered = Vec::new();
+        for (leg, messages) in self.instance.recording().legs() {
+            let mut sent = messages.iter().filter(on_branch).map(echoes).peekable();
+            sent_on_it |= sent.peek().is_some();
+            if sent.any(|echoed| echoed) {
+                answered.push(leg);
+            }
+        }
+        sent_on_it.then_some(answered)
     }
 
     fn on_endpoint_of(&self, actor: &str, leg: &str) -> bool {
@@ -183,18 +194,21 @@ impl<'a, 'p> Runner<'a, 'p> {
         let call_id = stack.call_id().to_string();
         let local_tag = stack.local_tag().to_string();
         let remote_tag = stack.remote_tag().map(str::to_string);
-        let remote_target = stack.remote_target().to_string();
+        let remote_target =
+            Some(stack.remote_target()).filter(|target| !target.is_empty()).map(str::to_string);
         let route_set = stack.route_set().to_vec();
         let cseq_local = stack.local_cseq();
+        let cseq_next = stack.next_cseqs();
         let cseq_remote = stack.remote_cseq();
         let rseq = stack.rseq();
         let state = self.instance.leg_mut(leg);
         state.call_id = Some(call_id);
         state.local_tag = Some(local_tag);
         state.remote_tag = remote_tag;
-        state.remote_target = Some(remote_target);
+        state.remote_target = remote_target;
         state.route_set = route_set;
         state.cseq_local = cseq_local;
+        state.cseq_next = cseq_next;
         state.cseq_remote = cseq_remote;
         state.rseq = rseq;
         for (id, rseq) in forks {

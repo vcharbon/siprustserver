@@ -48,7 +48,8 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
-        close::obligations(&self.instance.recording())
+        let own = |leg: &str| self.stacks.get(leg).map(|stack| stack.call_id().to_string());
+        close::obligations(&self.instance.recording(), own)
             .into_iter()
             .filter(|(leg, owed)| {
                 owed.open() && *owed != Owed::AwaitFinal && self.agent_of_leg(leg).is_some()

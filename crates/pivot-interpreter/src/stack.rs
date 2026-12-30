@@ -89,6 +89,9 @@ impl ReliableProvisional {
 /// number alone names no transaction across two calls on one leg.
 type InviteKey = (String, u32);
 
+/// A request as its responses echo it: its Via branch, Call-ID and CSeq number.
+type StrayKey = (String, InviteKey);
+
 /// ONE early dialog of a leg (RFC 3261 §12.1.2), keyed everywhere by the To-tag
 /// the UAS side minted for it.
 ///
@@ -131,19 +134,23 @@ pub struct LegStack {
     confirmed: bool,
     /// The INVITEs this side sent, in send order, for their ACK and CANCEL.
     sent_invites: Vec<SipRequest>,
-    /// The CSeqs among them this leg has already ACKed. RFC 3261 §14.1 leaves
+    /// The requests a deviation stated outside whatever this leg already has:
+    /// no response to one teaches it anything.
+    strays: Vec<StrayKey>,
+    /// Those among `sent_invites` this leg has already ACKed. RFC 3261 §14.1 leaves
     /// one INVITE outstanding per dialog, so a compliant peer's leg has at most
     /// one un-ACKed entry; a capture of a peer that pipelined a second
     /// re-INVITE before ACKing the first's 2xx has two, and each ACK discharges
     /// the transaction its own RESPONSE names.
-    acked_invites: BTreeSet<u32>,
+    acked_invites: BTreeSet<InviteKey>,
     /// Requests received on this leg, newest last: a response answers one.
     received: Vec<SipRequest>,
-    /// The CSeqs among them this leg has already answered with a FINAL. RFC
+    /// Those among them this leg has already answered with a FINAL, by the key
+    /// and the method of each. RFC
     /// 3261 §17.2.1 ends a server transaction at its final, so a response
     /// composed against one of these would be a duplicate the far side
     /// discards (§17.1.3) while the transaction it was owed stays open.
-    finalled: BTreeSet<u32>,
+    finalled: BTreeSet<(InviteKey, String)>,
     /// Reliable provisionals this leg RECEIVED and has not PRACKed, oldest
     /// first: what an `RAck` is built out of (RFC 3262 §7.2). Each one once,
     /// however many copies of it arrive.
@@ -224,6 +231,7 @@ impl LegStack {
             has_dialog: false,
             confirmed: false,
             sent_invites: Vec::new(),
+            strays: Vec::new(),
             acked_invites: BTreeSet::new(),
             received: Vec::new(),
             finalled: BTreeSet::new(),
@@ -264,10 +272,10 @@ impl LegStack {
     }
 
     /// Whether a request this leg sends now stands outside any dialog: no 2xx
-    /// opened one, the leg sent no INVITE, and it rang no early dialog
+    /// opened one, the leg sent no INVITE of its own, and it rang no early dialog
     /// (RFC 3261 §12.1).
     pub fn outside_any_dialog(&self) -> bool {
-        !self.has_dialog && self.sent_invites.is_empty() && self.early.is_empty()
+        !self.has_dialog && self.sent_invite().is_none() && self.early.is_empty()
     }
 
     /// Whether an INVITE 2xx has confirmed the leg's dialog (RFC 3261 §13).
@@ -275,18 +283,44 @@ impl LegStack {
         self.confirmed
     }
 
-    /// The INVITE this leg sent most recently, whether or not it is ACKed.
+    /// The INVITE of its own this leg sent most recently, whether or not it is
+    /// ACKed.
     pub fn sent_invite(&self) -> Option<&SipRequest> {
-        self.sent_invites.last()
+        self.sent_invites.iter().rev().find(|invite| !self.is_stray(&sent_key(invite)))
     }
 
-    /// The CSeqs of the INVITEs this leg sent and has not ACKed, in send order:
-    /// the transactions still owed one.
+    /// Whether `response` answers an INVITE of the leg's own that it sent and
+    /// has not ACKed.
+    pub fn owes_ack(&self, response: &SipResponse) -> bool {
+        !self.answers_a_stray(response) && self.unacked(&invite_key(response))
+    }
+
+    /// Whether `response` answers a stray INVITE this leg sent and has not
+    /// ACKed.
+    pub fn owes_stray_ack(&self, response: &SipResponse) -> bool {
+        self.answers_a_stray(response) && self.unacked(&invite_key(response))
+    }
+
+    fn unacked(&self, key: &InviteKey) -> bool {
+        !self.acked_invites.contains(key)
+            && self.sent_invites.iter().any(|invite| request_key(invite) == *key)
+    }
+
+    /// The CSeqs of the INVITEs this leg sent and has not ACKed, in send order.
+    #[cfg(test)]
     pub fn outstanding_invites(&self) -> impl Iterator<Item = u32> + '_ {
-        self.sent_invites
-            .iter()
-            .map(|invite| invite.cseq().seq())
-            .filter(|seq| !self.acked_invites.contains(seq))
+        let unacked = |invite: &&SipRequest| self.unacked(&request_key(invite));
+        self.sent_invites.iter().filter(unacked).map(|invite| invite.cseq().seq())
+    }
+
+    fn is_stray(&self, sent: &StrayKey) -> bool {
+        self.strays.contains(sent)
+    }
+
+    /// Whether `response` answers a request a deviation stated outside
+    /// whatever the leg has.
+    fn answers_a_stray(&self, response: &SipResponse) -> bool {
+        !self.strays.is_empty() && self.is_stray(&echoed_key(response))
     }
 
     /// The CSeqs of every INVITE this leg sent, in send order, ACKed or not: the
@@ -432,6 +466,21 @@ pub(crate) fn refreshes_target(method: &Method) -> bool {
 /// The INVITE a response answers, as [`InviteKey`] names it.
 pub(crate) fn invite_key(response: &SipResponse) -> InviteKey {
     (response.call_id().to_string(), response.cseq().seq())
+}
+
+/// `request` as [`InviteKey`] names it.
+fn request_key(request: &SipRequest) -> InviteKey {
+    (request.call_id().to_string(), request.cseq().seq())
+}
+
+/// The request `request` as its responses echo it.
+fn sent_key(request: &SipRequest) -> StrayKey {
+    (request.top_via().branch().unwrap_or_default().to_string(), request_key(request))
+}
+
+/// The request `response` answers, as the response echoes it.
+fn echoed_key(response: &SipResponse) -> StrayKey {
+    (response.top_via().branch().unwrap_or_default().to_string(), invite_key(response))
 }
 
 /// The `RSeq` a response carries, where it carries a readable one.

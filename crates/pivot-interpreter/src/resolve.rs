@@ -26,6 +26,8 @@ pub enum ResolveError {
     LegUnknown { accessor: String, leg: String },
     /// The leg exists, but has not learned this field yet.
     LegFieldUnset { accessor: String, leg: String, field: &'static str },
+    /// The leg rings several early dialogs, each with a next CSeq of its own.
+    LegForked { accessor: String, leg: String, dialogs: usize },
     /// No step of this run declares that `early` id.
     EarlyUnknown { accessor: String, early: String },
     /// Two legs declare the id, so it names two dialogs.
@@ -57,6 +59,10 @@ impl std::fmt::Display for ResolveError {
             ResolveError::LegFieldUnset { accessor, leg, field } => {
                 write!(f, "{accessor}: leg {leg:?} has not learned its {field}")
             }
+            ResolveError::LegForked { accessor, leg, dialogs } => write!(
+                f,
+                "{accessor}: leg {leg:?} rings {dialogs} early dialogs, each with its own next CSeq"
+            ),
             ResolveError::EarlyUnknown { accessor, early } => {
                 write!(f, "{accessor}: no step declares early dialog {early:?}")
             }
@@ -214,7 +220,15 @@ impl<'a> Resolver<'a> {
             LegField::CseqRemote => {
                 state.cseq_remote.map(|n| n.to_string()).ok_or_else(|| unset("remote CSeq"))
             }
-            LegField::CseqNext => Ok(state.cseq_local.unwrap_or(0).saturating_add(1).to_string()),
+            LegField::CseqNext => match state.cseq_next.as_slice() {
+                [] => Ok("1".into()),
+                [only] => Ok(only.to_string()),
+                several => Err(ResolveError::LegForked {
+                    accessor: name.to_string(),
+                    leg: leg.to_string(),
+                    dialogs: several.len(),
+                }),
+            },
             LegField::Rseq => state.rseq.map(|n| n.to_string()).ok_or_else(|| unset("RSeq")),
             LegField::LocalHostport => {
                 state.local_hostport.clone().ok_or_else(|| unset("bound address"))

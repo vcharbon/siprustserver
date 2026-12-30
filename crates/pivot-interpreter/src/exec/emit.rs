@@ -27,11 +27,13 @@ impl<'a, 'p> Runner<'a, 'p> {
             .iter()
             .take_while(|s| s.id != step.id)
             .any(|s| s.leg == step.leg && s.is_expect() && is_bye(s));
+        let call_id = self.stacks.get(&step.leg).map(|stack| stack.call_id()).unwrap_or_default();
         is_bye(step)
             && !scripted_behind
             && close::bye_moot(
                 self.instance.recording().reader(),
                 &self.instance.recording().legs().remove(&step.leg).unwrap_or_default(),
+                call_id,
             )
     }
 
