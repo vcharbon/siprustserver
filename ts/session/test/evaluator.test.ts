@@ -142,6 +142,20 @@ it("tells an expected error that states no message by its fields, else by its ta
     })
   ))
 
+it("tells the causes of an error after its message", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const answers = yield* answersTo(session, [
+        "yield* Effect.tryPromise(() => Promise.reject(new Error(\"the real reason\")))",
+        "yield* Effect.fail(new Error(\"outer\", { cause: new Error(\"middle\", { cause: \"inner\" }) }))"
+      ])
+      expect(answers.map((answer) => (answer._tag === "Failed" ? answer.error.message : answer._tag))).toEqual([
+        expect.stringMatching(/tryPromise\n  caused by: the real reason$/),
+        "outer\n  caused by: middle\n  caused by: inner"
+      ])
+    })
+  ))
+
 it("takes the last expression or what the code returns, wherever it returns", () =>
   inSession((session) =>
     Effect.gen(function*() {
@@ -151,6 +165,34 @@ it("takes the last expression or what the code returns, wherever it returns", ()
         "Effect.succeed(1)"
       ])
       expect(answers.map(told)).toEqual([done("two", "rows"), done("2"), done(expect.stringContaining("yield*") as never)])
+    })
+  ))
+
+it("gives a yielded value the type a generator gives it", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const answers = yield* answersTo(session, [
+        "const answer = yield* Effect.sync(() => Promise.resolve({ status: 200 }))",
+        "answer.status",
+        "const flag = true as boolean\nyield* (flag ? Effect.succeed(1) : Effect.succeed(\"a\"))",
+        `const either = () => flag ? Effect.succeed({ kind: "a", port: 1 } as const) : Effect.succeed({ kind: "b", name: "x" } as const)
+const got = yield* either()
+got.kind === "a" ? got.port.toFixed(1) : got.name`
+      ])
+      expect(answers.map(told)).toEqual([
+        done("undefined", "answer"),
+        { _tag: "Rejected", errors: [{ line: 1, column: 8, message: expect.stringContaining("does not exist on type 'Promise<") }] },
+        done("1", "flag"),
+        done("1.0", "either", "got")
+      ])
+    })
+  ))
+
+it("shows an Exit by its outcome", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const answer = yield* session.run("print(yield* Effect.exit(Effect.succeed(\"heard\")))\nyield* Effect.exit(Effect.fail(\"busy\"))")
+      expect(answer).toMatchObject({ _tag: "Done", printed: expect.stringContaining("heard"), value: expect.stringContaining("busy") })
     })
   ))
 
@@ -170,6 +212,40 @@ it("reads a file of the workspace again once it changed, and refuses one that do
         _tag: "Rejected",
         errors: [{ line: 1, column: 1, message: expect.stringMatching(/^word\.ts:1:14: /) }]
       })
+    })
+  ))
+
+it("keeps a name under the type it had when it was set, its file changed or removed since", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const write = (name: string, text: string) => Effect.sync(() => fs.writeFileSync(path.join(session.workspace, name), text))
+      const load = `import { legs, Side } from "./call.ts"\nconst leg = legs[0]!\nleg`
+      yield* write("leg.ts", "export interface Leg { readonly id: string }\nexport class Side { #own = 1 }\n")
+      yield* write("call.ts", `import { type Leg, Side } from "./leg.ts"\nexport { Side }\nexport const legs: ReadonlyArray<Leg> = [{ id: "a" }]\n`)
+      expect(told(yield* session.run(load))).toEqual(done("{ id: 'a' }", "legs", "Side", "leg"))
+      expect(told(yield* session.run(`import { Side as Same } from "./call.ts"\nconst side: Side = new Same()`))).toEqual(done("undefined", "Same", "side"))
+      yield* write("leg.ts", "export interface Leg { readonly id: string; readonly port: number }\nexport class Side { #own = 1 }\n")
+      yield* write("call.ts", `import { type Leg, Side } from "./leg.ts"\nexport { Side }\nexport const legs: ReadonlyArray<Leg> = [{ id: "b", port: 5060 }]\n`)
+      const missing = (property: string, column: number) => ({
+        _tag: "Rejected",
+        errors: [{ line: 1, column, message: expect.stringContaining(`Property '${property}' does not exist on type 'Leg'`) }]
+      })
+      expect(told(yield* session.run("leg.port"))).toEqual(missing("port", 5))
+      expect(told(yield* session.run(`import { legs as read } from "./call.ts"\n;[leg.id, read[0]!.port]`))).toEqual(done("[ 'a', 5060 ]", "read"))
+      yield* Effect.sync(() => ["leg.ts", "call.ts"].forEach((name) => fs.rmSync(path.join(session.workspace, name))))
+      expect(told(yield* session.run("leg.nothing"))).toEqual(missing("nothing", 5))
+      expect(told(yield* session.run("leg.id"))).toEqual(done("a"))
+    })
+  ))
+
+it("imports a file of the workspace that imports JSON", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      fs.writeFileSync(path.join(session.workspace, "ports.json"), "{ \"sip\": 5060 }")
+      fs.writeFileSync(path.join(session.workspace, "plain.ts"), "import ports from \"./ports.json\"\nexport const plain = ports.sip\n")
+      fs.writeFileSync(path.join(session.workspace, "stated.ts"), "import ports from \"./ports.json\" with { type: \"json\" }\nexport const stated = ports.sip\n")
+      const answer = yield* session.run("import { plain } from \"./plain.ts\"\nimport { stated } from \"./stated.ts\"\nimport ports from \"./ports.json\"\n;[plain, stated, ports.sip]")
+      expect(told(answer)).toEqual(done("[ 5060, 5060, 5060 ]", "plain", "stated", "ports"))
     })
   ))
 

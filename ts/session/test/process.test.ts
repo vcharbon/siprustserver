@@ -1,5 +1,6 @@
 /** Sessions as real detached processes: found again, stopped, blocked, ended. */
 import { NodeServices } from "@effect/platform-node"
+import { Liveness } from "@sip/toolchain/liveness"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import type * as FileSystem from "effect/FileSystem"
@@ -36,6 +37,17 @@ const underRoot = <A, E>(test: (root: string) => Effect.Effect<A, E, Services>):
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise)
 
 const open = (root: string, options: Partial<OpenOptions> = {}) => SessionClient.open(root, { workspace: root, ...options })
+
+/** Whether the process `pid` runs: one that ended and is not reaped does not. */
+const runs = (pid: number) => Effect.map(Liveness.ticksOf(pid), (ticks) => ticks !== undefined)
+
+const endIfRunning = (pid: number): void => {
+  try {
+    process.kill(pid, "SIGKILL")
+  } catch {
+    return
+  }
+}
 
 const ask = (root: string, id: string, code: string, wait = 50) => SessionClient.evaluate(root, id, code, { wait, answers: "2 minutes" })
 
@@ -110,14 +122,47 @@ it("survives an error no call sees, and tells it", () =>
     })
   ))
 
-it("kills a session blocked in a synchronous loop, and says its variables are lost", () =>
+it("ends the processes its code started when it is told to end, but not one that leads its own group", () =>
+  underRoot((root) =>
+    Effect.gen(function*() {
+      const record = yield* open(root)
+      const started = yield* ask(root, record.id, `import { spawn } from "node:child_process"
+const left = [false, true].map((detached) => spawn("sleep", ["987"], { detached, stdio: "ignore" }).pid!)
+left.join(" ")`)
+      const [child, detached] = (started._tag === "Done" ? started.value : started._tag).split(" ").map(Number)
+      yield* Effect.addFinalizer(() => Effect.sync(() => [child!, detached!].forEach(endIfRunning)))
+      process.kill(record.pid, "SIGTERM")
+      while (yield* SessionDirectory.alive(record)) yield* Effect.sleep("20 millis")
+      expect([yield* runs(child!), yield* runs(detached!)]).toEqual([false, true])
+    })
+  ))
+
+it("runs a call when its record cannot be written, and says so in its log", () =>
+  underRoot((root) =>
+    Effect.gen(function*() {
+      const { id } = yield* open(root)
+      const directory = SessionDirectory.directoryOf(root, id)
+      fs.mkdirSync(path.join(directory, "session.json.tmp"))
+      expect(yield* ask(root, id, "2 + 2")).toMatchObject({ _tag: "Done", value: "4", printed: "" })
+      while (!fs.readFileSync(path.join(directory, "log"), "utf8").includes("session.json")) yield* Effect.sleep("20 millis")
+    })
+  ))
+
+it("kills a session blocked in a synchronous loop with what it started, and says its variables are lost", () =>
   underRoot((root) =>
     Effect.gen(function*() {
       const { id } = yield* open(root)
       const marker = path.join(root, "looping")
-      const loop = `import * as fs from "node:fs"\nfs.writeFileSync(${JSON.stringify(marker)}, "")\nwhile (true) {}`
+      const loop = `import { spawn } from "node:child_process"
+import * as fs from "node:fs"
+const { pid } = spawn("bash", ["-c", "trap '' TERM; exec sleep 987"], { stdio: "ignore" })
+fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)}, String(pid))
+fs.renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)})
+while (true) {}`
       const blocked = yield* Effect.forkChild(Effect.flip(SessionClient.evaluate(root, id, loop, { wait: 50, answers: "2 minutes" })))
       while (!fs.existsSync(marker)) yield* Effect.sleep("20 millis")
+      const child = Number(fs.readFileSync(marker, "utf8"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => endIfRunning(child)))
       expect(yield* Effect.flip(SessionClient.evaluate(root, id, "1", { wait: 0, answers: "200 millis" }))).toMatchObject({
         _tag: "SessionBlocked",
         next: expect.stringContaining(id)
@@ -127,6 +172,7 @@ it("kills a session blocked in a synchronous loop, and says its variables are lo
         said: expect.stringContaining("its variables are lost"),
         sessionEnded: true
       })
+      expect(yield* runs(child)).toBe(false)
       expect(yield* Fiber.join(blocked)).toMatchObject({ _tag: "SessionEnded" })
       expect(yield* Effect.flip(ask(root, id, "1"))).toMatchObject({ _tag: "SessionEnded", detail: expect.stringContaining("its process died") })
     })
