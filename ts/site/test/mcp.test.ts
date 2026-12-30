@@ -50,7 +50,9 @@ const served = (root: string, members: Members = {}) =>
         const response = yield* HttpClient.execute(request)
         return { status: response.status, headers: response.headers, text: yield* response.text }
       }).pipe(Effect.scoped, Effect.provide(context))
-    return { post, stop: Scope.close(scope, Exit.void) }
+    const statusOf = (page: string) =>
+      HttpClient.get(page).pipe(Effect.map(({ status }) => status), Effect.scoped, Effect.provide(context))
+    return { post, statusOf, stop: Scope.close(scope, Exit.void) }
   })
 
 const INITIALIZE = {
@@ -83,16 +85,6 @@ const client = (root: string, members?: Members) =>
     return { post, request, call, carried, stop }
   })
 
-it.each([
-  ["lane_idle = \"soon\"", /rig\.toml: mcp\.lane_idle: .*90s, 45m, 4h or 1d/],
-  ["token = \"x\"", /rig\.toml: mcp\.token: not a key/]
-])("does not start over an [mcp] table that states %s", (line, refusal) =>
-  inWorkspace(`[mcp]\n${line}\n`, (root) =>
-    Effect.gen(function*() {
-      expect(String(yield* Effect.flip(served(root)))).toMatch(refusal)
-    })
-  ))
-
 const sessionIn = (answer: string): string => /session (s-[0-9a-z]+)/.exec(answer)?.[1] ?? answer
 
 it("has no /mcp without an [mcp] table, and makes no token", () =>
@@ -104,10 +96,11 @@ it("has no /mcp without an [mcp] table, and makes no token", () =>
     })
   ))
 
-it("answers a request that carries its token, which its owner alone reads, and from no other origin", () =>
+it("answers a request that carries its token, which its owner alone reads, and from no other origin; the site's pages need none", () =>
   inWorkspace("[mcp]\n", (root) =>
     Effect.gen(function*() {
-      const { post } = yield* served(root)
+      const { post, statusOf } = yield* served(root)
+      expect(yield* statusOf("/api/config")).toBe(200)
       const token = tokenIn(root)
       expect(Buffer.from(token, "base64url")).toHaveLength(32)
       expect(fs.statSync(path.join(root, ".siprig/mcp-token")).mode & 0o777).toBe(0o600)

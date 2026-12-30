@@ -35,7 +35,7 @@ milliseconds, and nothing on the site writes a case.
    has declared the same name meanwhile, the later value stays, and the value of the call that
    ended is read by its id. Code that fails or is stopped keeps the variables it had set.
 6. **A session is a process of its own**, started detached as a job is, reached by the site over
-   a unix socket in the session's directory. A restart of the site loses no session: the client
+   a unix socket (appendix §6). A restart of the site loses no session: the client
    initialises again and names the same one. A session with no call for 8 hours and nothing
    running closes.
 7. **`run` is not a job.** `run(cases, …)` answers its results as objects. It opens no job row and
