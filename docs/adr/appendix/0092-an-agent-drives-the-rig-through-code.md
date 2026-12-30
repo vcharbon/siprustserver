@@ -113,32 +113,36 @@ another agent holds. A session's `run` on a lane that another holds fails at onc
 
 ## 11. The batch process's new input lines
 
-- `{"hangup":{"specs":[…]}}`: the scripts of the cells named, or of every running cell when
-  `specs` is absent, stop where they are, and the generic close ends their calls within 10 s. In
-  this close every leg starts its own teardown: a leg that answered sends its BYE once the ACK
-  confirmed its dialog (RFC 3261 §15). A caller cancels an INVITE that has a provisional, and
-  waits for one that has none (§9.1). A leg whose INVITE arrives after the order claims it and
-  answers 480; one that no leg can claim is named as left open. A call that settled and holds only its window ends it now.
-  Each cell then writes its `cell` line: exit code 5, its summary `stopped: …` naming by leg what
-  is still open. The code alone states the outcome, so the line's shape is the same for every
-  cell, and a reader that does not know the code takes it for an error, never a pass or a failure
-  of the system. The bundle's verdict fails the steps that never ran as `flow-incomplete`, and a
-  cell told after its last step keeps the verdict its flow earned.
+- `{"hangup":{"specs":[…]}}`: the scripts of the cells named, or of every running cell when `specs`
+  is absent, stop where they are, and the generic close ends their calls within 10 s. In this close
+  every leg starts its own teardown: a leg that answered sends its BYE once the ACK confirmed its
+  dialog (RFC 3261 §15). A caller cancels an INVITE that has a provisional, and waits for one that
+  has none (§9.1). A leg whose INVITE arrives after the order claims it and answers 480; one that no
+  leg can claim is named as left open. A call that settled and holds only its window ends it now.
+  Each cell then writes its `cell` line: exit code 5, its summary `stopped: …` naming by leg what is
+  still open. The code alone states the outcome, so the line's shape is the same for every cell, and
+  a reader that does not know the code takes it for an error, never a pass or a failure of the
+  system. The bundle's verdict fails the steps that never ran as `flow-incomplete`, and a cell told
+  after its last step keeps the verdict its flow earned.
 - `{"gates":{"ask":n}}`: the end's gates read now, over the cells placed since the last ask,
-  answered `{"gates":{"ask":n,…}}` in the form of the `end` line. The caller asks when no cell
-  runs. The end's own gates cover only the cells no ask did, and no later ask judges or writes a
-  cell again. An ask charges its cells only where the system holds more than the last ask read. The
-  gate still fails while the system holds calls from before, and says so.
+  answered `{"gates":{"ask":n,…}}` in the form of the `end` line. The caller asks when no cell runs.
+  The end's own gates cover only the cells no ask did, and no later ask judges or writes a cell
+  again. An ask charges its cells only where the system holds more than the last ask read. The gate
+  still fails while the system holds calls from before, and says so.
 
 A stop writes `hangup` and reads the cell lines before it interrupts anything, whatever grace the
 stop carries. A replay job told to stop places no call after it, and a cell it hung up stays
-`planned` on the job, for a resume to replay. The process's kill grace is 15 s.
+`planned` on the job, for a resume to replay. The batch's end gates are read where every cell placed
+wrote its line and the process lives, so a cell that landed is judged. A cell that the stop cut
+before its line leaves them unread. The process's kill grace is 15 s.
 
-SIGTERM, SIGINT or SIGHUP does as `hangup` without `specs`: the process waits 12 s at most for the cell lines, then
-exits 143. It reads no end gate and writes no `end` line, since the gates' own waits are longer
-than the kill grace. A second signal ends it at once. The death of the process that started the
-batch does the same as a SIGTERM; the batch watches that process, not its standard input, which a
-living harness closes with cells still running to say that no more will come.
+SIGTERM, SIGINT or SIGHUP does as `hangup` without `specs`: the process waits 12 s at most for the
+cell lines, then exits 143. It reads no end gate and writes no `end` line, since the gates' own
+waits are longer than the kill grace. A second signal ends it at once. The death of the process that
+started the batch does the same as a SIGTERM. The batch process leads a process group of its own, so
+a signal to the harness's group never reaches it, and a kill of that group ends its calls by this
+path. The batch watches that process, not its standard input, which a living harness closes with
+cells still running to say that no more will come.
 
 ## 13. A check in code
 

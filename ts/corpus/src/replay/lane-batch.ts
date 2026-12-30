@@ -10,8 +10,8 @@
  * driver runs in one pass, and its collectors still bracket it.
  *
  * The end gate is the batch process's, read once every cell ended: a process
- * that died is a cause of its own and takes no gate, a batch whose stop
- * interrupted cells takes none either, and a managed SUT that died is
+ * that died is a cause of its own and takes no gate, a batch whose stop cut
+ * a cell before its line takes none either, and a managed SUT that died is
  * reported beside what the gate read. A batch whose end did not run to its
  * end line is unjudged, and its row says so. A batch that fails or is
  * interrupted still closes its row, the failure as its detail. A batch a
@@ -101,6 +101,8 @@ export interface Stood {
 export interface Driven<A> {
   readonly value: A
   readonly interrupted: number
+  /** How many of those a stop cut before they wrote their line, so the batch process may still run them; all of them where absent. */
+  readonly cut?: number
   /**
    * Where a stop was asked, the instant its grace ends on the lane's clock:
    * the cell-scope collectors that did not answer by then are interrupted and
@@ -416,11 +418,12 @@ const stood = <A, E, R, EC, RO, RC>(request: Request<A, E, R, EC, RO, RC>) =>
     const driven = yield* request.drive({ host, sut, cells })
     const ofCells = yield* joinedOf(cells, driven)
     const deadHost = host?.died()
-    const reapedBy = host === undefined || driven.interrupted > 0 ? Effect.succeed(undefined) : host.end
+    const cut = driven.cut ?? driven.interrupted
+    const reapedBy = host === undefined || cut > 0 ? Effect.succeed(undefined) : host.end
     const hostDirty = deadHost === undefined ? yield* reapedBy : undefined
     const sutDied = sut?.died()
     const dirty = joined([hostDirty, sutDied])
-    const judged = host === undefined || (deadHost === undefined && driven.interrupted === 0 && (host.judged?.() ?? true))
+    const judged = host === undefined || (deadHost === undefined && cut === 0 && (host.judged?.() ?? true))
     const contexts = host?.contexts()
     const gates = deadHost === undefined ? host?.endGates?.() ?? [] : []
     if (close !== undefined) yield* close

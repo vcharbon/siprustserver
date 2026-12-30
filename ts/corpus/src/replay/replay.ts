@@ -44,8 +44,8 @@
  * admits no cell and places no call, and has a batch process hang up the calls
  * of its running cells (ADR-0092 item 12). It gives the cells in flight the
  * grace the stop carries, then interrupts them (the driver's cell SIGTERMs its
- * interpreter, SIGKILL after the toolchain's grace; a batch process takes no
- * cleanup gate), and every run row still open closes `interrupted` over the
+ * interpreter, SIGKILL after the toolchain's grace; a batch process that lost
+ * such a cell before its line takes no cleanup gate), and every run row still open closes `interrupted` over the
  * cells that landed. A cell told to hang up never lands, and one that never
  * landed stays `planned` on the job, which is what a resume replays.
  */
@@ -367,7 +367,8 @@ const interpreterEnv = (memoryMax: string, rowsDir: string | undefined) =>
  * batch after it are landed unrun, and its row closes `error`. A stop asked
  * for mid-batch admits no further cell, has a batch process hang up its calls,
  * waits the stop's grace for the cells in flight, then interrupts them; the
- * batch's end runs as on any other where every admitted cell landed.
+ * batch's end runs as on any other where every admitted cell landed or wrote
+ * the line of its hang-up.
  * A batch that fails still closes, where no batch process ran it, each row of
  * its collectors whose every cell landed, its cells settled on what its
  * cell-scope collectors answered, and merges those answers into the landed
@@ -428,6 +429,8 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   /** The cells handed to the driver, and the ones that came back with a result. */
   const admitted = new Set<PlannedCell>()
   const driven: Array<CellRef> = []
+  /** How many admitted cells the stop had hung up, their line in hand. */
+  let hungUp = 0
   /** The cells that ran to a bundle, as the rig's collectors read them. */
   const ranCells: Array<CollectedCells.LandedCell> = []
   const collectors = cells.length === 0 ? undefined : yield* collectorsOf(request, () => ranCells)
@@ -456,7 +459,10 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         Effect.gen(function*() {
           const tally = tallyOf(planned.capture)
           const finished = yield* drive(planned.cell, { runDir: tally.run.bundlePath, tests, mode: "record" })
-          if (finished.stopped === true && (yield* stopping)) return undefined
+          if (finished.stopped === true && (yield* stopping)) {
+            hungUp += 1
+            return undefined
+          }
           yield* trimTerminated(path.join(tally.run.bundlePath, finished.summary.dir), finished.summary.passed)
           return yield* Effect.uninterruptible(Effect.suspend(() => {
             tally.summaries.push(finished.summary)
@@ -531,7 +537,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
       if (!stopped && Exit.isFailure(ran)) return yield* Effect.failCause(ran.cause)
       const interrupted = admitted.size - driven.length
       if (interrupted > 0) yield* Console.log(`[replay] ${interrupted} cell(s) interrupted, ${driven.length} landed`)
-      return { value: undefined, interrupted, ...(graceEnd === undefined ? {} : { graceEnd }) } satisfies LaneBatch.Driven<void>
+      return { value: undefined, interrupted, cut: interrupted - hungUp, ...(graceEnd === undefined ? {} : { graceEnd }) } satisfies LaneBatch.Driven<void>
     })
 
   const answeredOf = (collected: ReadonlyArray<CollectorRun.Collected>) => {

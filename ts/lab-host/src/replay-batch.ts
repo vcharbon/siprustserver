@@ -16,8 +16,9 @@
  * 12): `hangup`, which `kill` does for the cells still running and an
  * interrupted run for its own, writes the line and waits for the cell lines
  * at most {@link HANG_UP_MS}. A second SIGTERM would end the process at once,
- * so the lines are read before the first, which a signal to the harness's
- * whole group may have sent already. A protocol line that does not
+ * and the first reads no gate, so the lines are read before it. The process
+ * leads its own group ({@link SPAWNED}): its only signals are the harness's.
+ * A protocol line that does not
  * decode fails what it names. A run-spec already running in the batch is
  * refused, never waited on twice: the process answers each spec by its
  * path. The end line is waited for at most the pack's `endWithin`, the process killed
@@ -44,7 +45,7 @@ import type { BatchHost, ContextsReport, InjectAsk, Injector } from "@sip/corpus
 import type { LaneView } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
 import * as Effect from "effect/Effect"
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithStdioTuple } from "node:child_process"
 import * as FileSystem from "effect/FileSystem"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
@@ -57,6 +58,14 @@ import * as UserSession from "./user-session.js"
 
 /** How long the process gets to serve its backend before the batch gives up on it. */
 const READY_MS = 20_000
+
+/**
+ * How a batch process is spawned: its protocol on its standard streams, and
+ * leading a process group of its own, so a signal to the harness's whole
+ * group never reaches it. Where the harness dies the process hangs up its
+ * calls and ends by itself: it watches the process that started it.
+ */
+export const SPAWNED = { detached: true, stdio: ["pipe", "pipe", "pipe"] } as const satisfies SpawnOptionsWithStdioTuple<"pipe", "pipe", "pipe">
 
 /** How long a killed process gets to exit on its SIGTERM before it is SIGKILLed: the calls it still holds end in it. */
 const KILL_GRACE_MS = 15_000
@@ -216,7 +225,7 @@ export const stand = <L extends LaneView.View, R extends Request>(pack: BatchPac
     const child = yield* Effect.sync(() =>
       spawn(pack.lab.interpreter.wrapper, ["batch", specPath], {
         env: { ...process.env, ...boxVariables(pack.lab, scaled(request.memoryMax, request.cells), session) },
-        stdio: ["pipe", "pipe", "pipe"]
+        ...SPAWNED
       })
     )
     const host = attach(child, lane, { endWithin: pack.endWithin, servedLine: pack.servedLine })

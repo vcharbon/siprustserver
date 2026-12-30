@@ -52,7 +52,9 @@
  * gives the SUT and the lane's batch process back; the locks release with the
  * scope; the row closes `interrupted` and the process exits
  * `INTERRUPTED_EXIT`. A second SIGTERM changes nothing; only SIGKILL cuts the
- * wind-down, and `reap` then closes what it left. `--unran` (`job restart
+ * wind-down. The lane's batch process leads a group of its own, so it outlives
+ * a kill of the job's group, hangs up its calls and ends; `reap` closes what
+ * else the job left. `--unran` (`job restart
  * --resume`) replays the request's cells no job of it ran, every capture as a
  * `cases` set. `--after <job>` waits for that job to end before the prep is
  * pinned — the cut queued ahead of this replay — with the row saying whom it

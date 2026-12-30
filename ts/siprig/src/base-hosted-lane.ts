@@ -305,7 +305,7 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
     const workDir = yield* fs.makeTempDirectory({ directory: under, prefix: "batch-" })
     const specPath = path.join(workDir, "batch-spec.json")
     yield* fs.writeFileString(specPath, JSON.stringify(Batch.batchSpec(lane, { ...wiringOf(part), ...correlationOf(lane) }, workDir, undefined), null, 2) + "\n")
-    const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], { stdio: ["pipe", "pipe", "pipe"] }))
+    const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], Batch.SPAWNED))
     const attached = Batch.attach(child, lane.id, { endWithin: END_WITHIN_MS, servedLine: () => "no backend served" })
     yield* attached.ready
     return attached.host
