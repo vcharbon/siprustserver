@@ -2,8 +2,8 @@
 # notes how long the log the lane's `runner-log` part names already is,
 # `collect` attaches what the batch appended to the batch, and each cell's
 # share of it to the cell, as `log` attachments, then empties the log, so it
-# holds one batch's lines at most (`main.ts`, `cut.ts`). The lock keeps every
-# other batch's collector off the log from its `open` to its close. A lane
+# holds one batch's lines at most (`main.ts`, `cut.ts`). The lock on the log
+# keeps every other batch's collector off it from its `open` to its close. A lane
 # naming no `runner-log` part does not wire it. Informative: a log decides
 # nothing.
 schema = "collector.v1"
@@ -11,7 +11,7 @@ name = "sut-log"
 scope = "batch"
 needs = ["runner-log"]
 informative = true
-locks = ["reference-sut-log"]
+locks_on = ["runner-log.file"]
 
 [timeouts]
 open_s = 30

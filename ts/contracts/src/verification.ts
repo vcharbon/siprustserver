@@ -59,6 +59,19 @@ export const BASE_SOURCES = { interpreter: "interpreter", rfcAudit: "rfc audit",
 /** Every source of {@link BASE_SOURCES}. */
 export const baseSources: ReadonlyArray<string> = Object.values(BASE_SOURCES)
 
+/** The rig's line naming the runs beside this one. */
+export const RUNS_BESIDE = "runs-beside"
+
+/** The rig's line giving the box's CPU pressure where it was high. */
+export const CPU_PRESSURE = "cpu-pressure"
+
+/** The names of the rig's lines that say what the box was like, not what the system did. */
+export const BOX_LINES: ReadonlyArray<string> = [RUNS_BESIDE, CPU_PRESSURE]
+
+/** Whether `line` says what the box was like, not what the system did. */
+export const isOfBox = (line: Pick<Verification, "name" | "source">): boolean =>
+  line.source === BASE_SOURCES.rig && BOX_LINES.includes(line.name)
+
 /** The final status of a cell that ran, read off its lines. */
 export const FinalStatus = Schema.Literals([
   "pass",

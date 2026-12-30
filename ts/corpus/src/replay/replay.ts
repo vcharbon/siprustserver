@@ -700,7 +700,7 @@ const collectorsOf = Effect.fn("Replay.collectorsOf")(function*(
     holder,
     options: {
       sink: CollectorIo.sinkOf(owner.jobId === undefined ? undefined : { id: owner.jobId, events }),
-      locker: yield* CollectorIo.locker(),
+      locker: yield* CollectorIo.locker(Locks.DEFAULT_WAIT_MS, request.watch, request.stop === undefined ? undefined : Deferred.await(request.stop)),
       exportJudges: batch.exportJudges
     },
     cells: () => CollectedCells.describe(ran(), batchNameOf(request)),

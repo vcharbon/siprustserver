@@ -134,34 +134,60 @@ const claim = Effect.fn("Locks.claim")(function*(file: string, what: string, now
 /**
  * Attempt until nothing is in the way or the patience runs out, sleeping on
  * the fiber between attempts. Answers the blocker it gave up on, so a refusal
- * always names whom it waited for, and `undefined` on success.
+ * always names whom it waited for, and `undefined` on success; `watch` hears
+ * that the wait ended however it did, an interruption included.
  */
 const waitFor = <R>(
   attempt: Effect.Effect<string | undefined, never, R>,
   patience: Patience,
   watch: Watch
 ): Effect.Effect<string | undefined, never, R> =>
-  Effect.gen(function*() {
+  Effect.suspend(() => {
     const started = Date.now()
     let said = started
     let last: string | undefined
-    for (;;) {
-      const who = yield* attempt
-      if (who === undefined || Date.now() - started >= patience.waitMs) {
-        if (last !== undefined) yield* watch(undefined)
-        return who
+    const wait = Effect.gen(function*() {
+      for (;;) {
+        const who = yield* attempt
+        if (who === undefined || Date.now() - started >= patience.waitMs) return who
+        const changed = who !== last
+        if (changed) {
+          last = who
+          yield* watch(who)
+        }
+        if (changed || Date.now() - said >= REPORT_MS) {
+          said = Date.now()
+          yield* Console.log(`[lock] waiting for ${who}`)
+        }
+        yield* Effect.sleep(POLL_MS)
       }
-      const changed = who !== last
-      if (changed) {
-        last = who
-        yield* watch(who)
-      }
-      if (changed || Date.now() - said >= REPORT_MS) {
-        said = Date.now()
-        yield* Console.log(`[lock] waiting for ${who}`)
-      }
-      yield* Effect.sleep(POLL_MS)
-    }
+    })
+    return Effect.ensuring(wait, Effect.suspend(() => (last === undefined ? Effect.void : watch(undefined))))
+  })
+
+/**
+ * What `attempt` takes, waited for as {@link waitFor} does, or who holds it.
+ * Each attempt is uninterruptible and what it took is given back where the
+ * take is interrupted, so an interrupted take holds nothing, wherever the
+ * interruption lands. `unnamed` is said of a refusal naming nobody.
+ */
+const takenOf = <R>(
+  attempt: Effect.Effect<Taken | Held, never, R>,
+  patience: Patience,
+  watch: Watch,
+  unnamed: string
+): Effect.Effect<Taken | Held, never, R> =>
+  Effect.suspend(() => {
+    let taken: Taken | undefined
+    const attempted = Effect.map(attempt, (outcome) => {
+      if ("held" in outcome) return outcome.held
+      taken = outcome
+      return undefined
+    })
+    return waitFor(Effect.uninterruptible(attempted), patience, watch).pipe(
+      Effect.map((blocked): Taken | Held => taken ?? { held: blocked ?? unnamed }),
+      Effect.onInterrupt(() => taken?.release ?? Effect.void)
+    )
   })
 
 /** Where the load limit's holders live, under the deployment's lock root, so two checkouts share one box. */
@@ -203,23 +229,17 @@ const takeAlone = Effect.fn("Locks.takeAlone")(function*(
   watch: Watch
 ) {
   const now = stamp()
-  let taken: Taken | undefined
-  const blocked = yield* waitFor(
+  const marker = yield* takenOf(
     Effect.gen(function*() {
       const writer = yield* liveHolder(writerFile(dir))
-      if (writer !== undefined) return heldAlone(writer)
-      const claimed = yield* claim(writerFile(dir), what, now)
-      if ("held" in claimed) return claimed.held
-      taken = claimed
-      return undefined
+      if (writer !== undefined) return { held: heldAlone(writer) }
+      return yield* claim(writerFile(dir), what, now)
     }),
     patience,
-    watch
+    watch,
+    `the load limit under ${dir} could not be taken`
   )
-  if (blocked !== undefined || taken === undefined) {
-    return { held: blocked ?? `the load limit under ${dir} could not be taken` } as Taken | Held
-  }
-  const marker = taken
+  if ("held" in marker) return marker
   const busy = yield* waitFor(
     Effect.map(readers(dir), (live) =>
       live.length === 0
@@ -251,28 +271,21 @@ const takeWithOthers = Effect.fn("Locks.takeWithOthers")(function*(
 ) {
   const now = stamp()
   const file = path.join(readerDir(dir), `${process.pid}.${++seq}.json`)
-  let taken: Taken | undefined
-  const blocked = yield* waitFor(
+  return yield* takenOf(
     Effect.gen(function*() {
       const writer = yield* liveHolder(writerFile(dir))
-      if (writer !== undefined) return heldAlone(writer)
+      if (writer !== undefined) return { held: heldAlone(writer) }
       const claimed = yield* claim(file, what, now)
-      if ("held" in claimed) return claimed.held
+      if ("held" in claimed) return claimed
       const raced = yield* liveHolder(writerFile(dir))
-      if (raced === undefined) {
-        taken = claimed
-        return undefined
-      }
+      if (raced === undefined) return claimed
       yield* claimed.release
-      return heldAlone(raced)
+      return { held: heldAlone(raced) }
     }),
     patience,
-    watch
+    watch,
+    `the load limit under ${dir} could not be shared`
   )
-  if (blocked !== undefined || taken === undefined) {
-    return { held: blocked ?? `the load limit under ${dir} could not be shared` } as Taken | Held
-  }
-  return taken as Taken | Held
 })
 
 /** The load limit taken ALONE, for a large replay on a real clock: no other large one runs beside it. */
@@ -295,8 +308,7 @@ export const largeTogether = (
  * The needed lock on one thing of the box, by name: a build, an address. Named
  * under the lock root, so two checkouts queue for the same ports rather than
  * fight over them. A wait and a refusal call it `thing`, its file where
- * unstated. Each attempt is uninterruptible, so a take interrupted while it
- * waits holds nothing: a lock it got is given back.
+ * unstated.
  */
 export const exclusive = (
   name: string,
@@ -308,21 +320,7 @@ export const exclusive = (
   Effect.gen(function*() {
     const root = yield* Effect.flatMap(Roots.Service, (roots) => roots.locks)
     const file = path.join(root, `${name}.json`)
-    const now = stamp()
-    let taken: Taken | undefined
-    const blocked = yield* waitFor(
-      Effect.uninterruptible(Effect.map(claim(file, what, now, thing), (claimed) => {
-        if ("held" in claimed) return claimed.held
-        taken = claimed
-        return undefined
-      })),
-      patience,
-      watch
-    ).pipe(Effect.onInterrupt(() => taken?.release ?? Effect.void))
-    if (blocked !== undefined || taken === undefined) {
-      return { held: blocked ?? `${file} could not be locked` } as Taken | Held
-    }
-    return taken as Taken | Held
+    return yield* takenOf(claim(file, what, stamp(), thing), patience, watch, `${file} could not be locked`)
   })
 
 /** Whether a take came back as the lock rather than a refusal. */

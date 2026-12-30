@@ -253,6 +253,7 @@ export const run = (options: Options) =>
               Effect.provideService(SqlClient, sql),
               Effect.mapError((e) => new PhaseFailed({ phase: "environment", reason: e.message }))
             ),
+          environmentFree: [],
           provision: Effect.void,
           compile: Effect.tap(
             compile(selection.success, path.join(root, "cells"), options.pivotSchema, declared.success, only),

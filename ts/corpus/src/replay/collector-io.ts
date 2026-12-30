@@ -40,13 +40,16 @@ export const batchHolderOf = (sessions: string, job: number, batch: string): str
 
 /**
  * The locker over the box-wide exclusive locks, a holder waiting up to
- * `waitMs` for each, saying whom it waits for to `watch`. A lock taken is
- * recorded before an interruption can land, so an interrupted take gives
- * back every lock it got.
+ * `waitMs` for each, saying whom it waits for to `watch`. Where work is
+ * stopped by an event rather than an interruption, `stop` completes on it and
+ * ends the wait, the locks not taken. A lock taken is recorded before an
+ * interruption or a stop can land, so a take cut short gives back every lock
+ * it got.
  */
 export const locker = (
   waitMs: number = Locks.DEFAULT_WAIT_MS,
-  watch?: Locks.Watch
+  watch?: Locks.Watch,
+  stop?: Effect.Effect<unknown>
 ): Effect.Effect<CollectorRun.Locker, never, FileSystem.FileSystem | Roots.Service> =>
   Effect.map(Effect.context<FileSystem.FileSystem | Roots.Service>(), (context) => (names, holder) => {
     const taken: Array<Locks.Taken> = []
@@ -54,13 +57,15 @@ export const locker = (
     const takeOne = (name: string) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.tap(
-          restore(Locks.exclusive(`${LOCK_PREFIX}${name}`, `collector ${holder}`, { waitMs }, watch)),
+          restore(Locks.exclusive(`${LOCK_PREFIX}${name}`, `collector ${holder}`, { waitMs }, watch, `the collector lock ${name}`)),
           (got) => Effect.sync(() => void (Locks.isTaken(got) && taken.push(got)))
         )
-      )
+      ).pipe(Effect.mapError((error) => error.message))
+    const stopped = (name: string) =>
+      stop === undefined ? Effect.never : Effect.andThen(stop, Effect.fail(`stopped while it waited for the collector lock ${name}`))
     return Effect.gen(function*() {
       for (const name of [...new Set(names)].sort()) {
-        const got = yield* takeOne(name).pipe(Effect.mapError((error) => error.message))
+        const got = yield* Effect.raceFirst(takeOne(name), stopped(name))
         if (!Locks.isTaken(got)) return yield* Effect.fail(got.held)
       }
       const held = [...taken]

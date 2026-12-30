@@ -129,14 +129,26 @@ TypeScript file, whose doc comments are the help, and an Effect that makes the f
 | a campaign, a replay or a fuzz job | from just before its system stands until it is down |
 | any run on a simulated lane, or on one stating `exclusive = false` | never |
 
-The lock is one per address that the lane's file states: its system's, its endpoints' and its
-routing backend's. A lane that states none is locked by its name. Two jobs on lanes that share an
+The lock is one per address that the lane states. Its file states its system's, its endpoints' and
+its routing backend's. A part of it states any other its system listens on, an operator port for
+one: every `host:port` a part holds is locked, whatever the field is called, so a part that a pack
+adds later has nothing to declare. A part of a kind marked `shared` gives none, for several lanes use
+that system at once. A lane that states no address is locked by its name. Two jobs on lanes that share an
 address wait for each other, and a wait says for whom. A session's `run` on a lane where another's
 calls run fails at once with `LaneHeld`.
 
 The load limit is another lock, for the memory of the box. A replay or a campaign of more than 100
 cells takes it: alone on a real clock, with the other large ones on a simulated clock. A session's
 runs take only the lane's lock.
+
+A job builds what its lanes run before it takes any lock. A campaign holds the environment it
+provisions until its last batch's calls and collectors ended, so no cell of that batch is judged
+under it. It holds it until the job's collectors closed where one of them may still read the
+environment, and to its end where it has setup operations to heal.
+
+A collector that writes or drains one thing locks that thing by its name (`locks_on`, ADR-0060
+appendix §5), so two lanes with files of their own do not wait for each other. A wait for such a lock
+is on the job's row, and a stop ends it.
 
 Runs side by side may slow each other. A run on a real clock names the runs that were beside it, and
 the box's CPU pressure where it was high, in its result and on each red cell.

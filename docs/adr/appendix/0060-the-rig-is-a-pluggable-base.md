@@ -126,6 +126,7 @@ scope_only = false             # true: it answers its scope's lines alone, never
 judge    = "call-records"      # optional
 claimed  = false               # true: runs only where a planned cell claims under its name
 locks    = ["records-chain"]   # box-wide, held from open to close; never at cell scope
+locks_on = ["cdr-file.file"]   # the same, on what a field of a part it needs holds on the lane
 delay_s  = 10                  # cell scope: wall clock, after the cell ended
 holds_cell_locks = true        # cell scope: the cell's own locks are kept until it answered
 
@@ -185,7 +186,9 @@ Rules:
 - `locks` are taken per scope: the union of its collectors' locks, once, before its first
   `open`, given back after its last `close`, so collectors of one scope naming one lock share
   it. Where they are refused, each collector naming one runs none of its steps and answers
-  `not checkable`. A lock named by collectors of two scopes is refused at load: the outer
+  `not checkable`. `locks_on` names the lock after the value a part's field holds on the lane, so
+  two lanes wait for each other only where they name one file or one queue.
+  A lock, or a field of `locks_on`, named by collectors of two scopes is refused at load: the outer
   scope's would hold it while the inner one's waits. So is a lock a cell-scope collector
   names: its scope lasts past the call to its delayed `collect`, over the lane's next cells.
 - A collector or judge named like a source the base (`interpreter`, `rfc audit`, `driver`, `rig`) answers lines

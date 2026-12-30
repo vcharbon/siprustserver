@@ -42,6 +42,8 @@ export interface Loaded {
   /** Per bound name stating some, the parameters the lane runs its operation with over the manifest's, as a case's step. */
   readonly operationParams?: ReadonlyMap<string, Readonly<Record<string, ParamValue>>>
   readonly capabilities: ReadonlySet<string>
+  /** The addresses its parts state of its system (`Part.addressesOf`), sorted; none where absent. */
+  readonly partAddresses?: ReadonlyArray<string>
   /** The checks it does not make, each with its reason (`[not_checked]`); none where absent. */
   readonly notChecked?: Verification.NotChecked
 }
@@ -283,6 +285,7 @@ export const load = (
         operations: operations.success.bound,
         operationParams: operations.success.params,
         capabilities: capabilitiesOf(lane.success, named, [...operations.success.bound.keys()]),
+        partAddresses: [...new Set(named.flatMap(([kind, part]) => Part.addressesOf(kind, part.value)))].sort(),
         ...(notChecked.size === 0 ? {} : { notChecked })
       })
     }

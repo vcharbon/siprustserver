@@ -98,8 +98,13 @@ export interface LaneHosting<C extends Cell, L extends LaneView.View, R> {
   readonly sutVariables: (found: HostedOf<L>) => Readonly<Record<string, string>> | undefined
   /** What the pack writes into a cell's bundle once its lane's cells ended, before it is judged; it reports its own failure. */
   readonly bundled: (cell: C, bundle: string) => Effect.Effect<void, never, FileSystem.FileSystem>
-  /** The replay tool made ready. */
-  readonly ready: Effect.Effect<unknown, Error, R>
+  /**
+   * What the run's lanes `found` run made ready, built where the pack builds
+   * it: the replay tool, and the system of each lane the rig stands. A run
+   * asks it before it holds anything another waits for; `watch` hears whose
+   * build it waits for.
+   */
+  readonly ready: (found: ReadonlyArray<L>, watch: Locks.Watch | undefined) => Effect.Effect<unknown, Error, R>
   /** The command one simulated-lane cell's replay runs under (`<command> <run-spec>`). */
   readonly command: string
   /** The variables of one cell's replay box sized `memoryMax`. */
@@ -125,8 +130,10 @@ export interface Context<C extends Cell = Cell, L extends LaneView.View = LaneVi
   readonly attempt: number
   /** The campaign job the run is, the owner of its batches' rows; none for a quick run. */
   readonly job: number | undefined
-  /** Told whom a batch waits for its lane, and `undefined` once it holds it. */
+  /** Told whom a batch waits for, its lane's holder or a collector lock's, and `undefined` once it waits no more. */
   readonly watch?: Locks.Watch
+  /** Run once the batch's calls and collectors ended, before its cells are judged. */
+  readonly ended?: Effect.Effect<void>
   /** The directory of the run's partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
   readonly overlays?: string | undefined
 }
@@ -259,7 +266,7 @@ export const rigCollectorsOf = <A, C extends Cell>(
   lane: Lane,
   found: LaneView.View,
   placed: ReadonlyArray<Placed<C>>,
-  context: Pick<Context, "root" | "attempt" | "job">,
+  context: Pick<Context, "root" | "attempt" | "job" | "watch">,
   exitedOf: (value: A) => ReadonlyArray<Exited>,
   unrun: ReadonlySet<string> = new Set()
 ) =>
@@ -276,7 +283,7 @@ export const rigCollectorsOf = <A, C extends Cell>(
       holder,
       options: {
         sink: CollectorIo.sinkOf(context.job === undefined ? undefined : { id: context.job, events }),
-        locker: yield* CollectorIo.locker(),
+        locker: yield* CollectorIo.locker(Locks.DEFAULT_WAIT_MS, context.watch),
         exportJudges: batch.exportJudges,
         planned
       },
@@ -422,6 +429,7 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
           (ended) => ({ value: ended, interrupted: 0 })
         )
     }).pipe(Effect.mapError(driverFailed(lane)))
+    yield* context.ended ?? Effect.void
     const notChecked = CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell")
     const results = yield* judgeAll(pack, hosting, lane, found, placed, batch, context, notChecked)
     return { results, ...dirtyOf(batch) } satisfies LaneOutcome<C>
@@ -534,7 +542,7 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
     const left: Array<string> = []
     const ran = Effect.tap(replayed(pack, hosting, lane, found, placed, context, left), (batch) => {
       const box = LaneUse.said(batch.box)
-      return box === undefined ? Effect.void : Console.log(`[replay] ${found.id}: ${box}`)
+      return Effect.andThen(context.ended ?? Effect.void, box === undefined ? Effect.void : Console.log(`[replay] ${found.id}: ${box}`))
     })
     return Effect.flatMap(ran, (batch) =>
       Effect.map(
@@ -557,7 +565,6 @@ export const replayLane = <C extends Cell, L extends LaneView.View, R>(
     if (context.quick && found.kind !== "simulated") return yield* Effect.fail(failed(lane, "--quick runs the simulated lane only"))
     const unfit = refusalOf(hosting.needs, found) ?? unbuiltOf(found)
     if (unfit !== undefined) return yield* Effect.fail(failed(lane, unfit))
-    yield* hosting.ready.pipe(Effect.mapError((e) => failed(lane, `the replay tool: ${message(e)}`)))
     const placed = yield* place(hosting, lane, found, cells, context).pipe(Effect.mapError((e) => failed(lane, message(e))))
     if (found.kind === "simulated") return yield* simulated(pack, hosting, lane, found, placed, context)
     return yield* hosted(pack, hosting, lane, found as HostedOf<L>, placed, context)

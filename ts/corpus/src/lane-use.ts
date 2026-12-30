@@ -16,10 +16,7 @@ import * as Pressure from "./pressure.js"
 import * as Session from "./session.js"
 
 /** The line naming the runs beside this one. */
-export const RUNS_BESIDE = "runs-beside"
-
-/** The line giving the box's CPU pressure where it was high. */
-export const CPU_PRESSURE = "cpu-pressure"
+export const RUNS_BESIDE = Verification.RUNS_BESIDE
 
 const line = (name: string, message: string): Verification.Verification => ({
   name,
@@ -28,10 +25,6 @@ const line = (name: string, message: string): Verification.Verification => ({
   message,
   informative: true
 })
-
-/** Whether `one` says what the box was like, not what the system did. */
-export const isOfBox = (one: Pick<Verification.Verification, "name" | "source">): boolean =>
-  one.source === Verification.BASE_SOURCES.rig && (one.name === RUNS_BESIDE || one.name === CPU_PRESSURE)
 
 /** What `lines`, those of a box, say in one text; `undefined` where there is none. */
 export const said = (lines: ReadonlyArray<Pick<Verification.Verification, "message">>): string | undefined =>
@@ -47,6 +40,6 @@ export const taken = (options: Pick<Options, "lane" | "patience">, what: string,
     const pressure = yield* Pressure.measured
     return Effect.map(Effect.all([beside, pressure]), ([runs, cpu]): ReadonlyArray<Verification.Verification> => [
       ...(runs.length === 0 ? [] : [line(RUNS_BESIDE, `ran at the same time: ${runs.join("; ")}`)]),
-      ...(cpu === undefined ? [] : [line(CPU_PRESSURE, cpu)])
+      ...(cpu === undefined ? [] : [line(Verification.CPU_PRESSURE, cpu)])
     ])
   })

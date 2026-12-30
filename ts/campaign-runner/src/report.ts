@@ -86,7 +86,7 @@ export const lines = (
       }
       for (const line of r.verifications.filter((one) => one.waived === true)) out.push(`        waived: ${labelOf(line)}`)
       for (const line of r.verifications.filter(Verification.isStated)) out.push(`        stated: ${labelOf(line)}`)
-      for (const line of r.verifications.filter(LaneUse.isOfBox)) out.push(`        the box: ${line.message ?? line.name}`)
+      for (const line of r.verifications.filter(Verification.isOfBox)) out.push(`        the box: ${line.message ?? line.name}`)
       if (status === "error") out.push(`        ${(r.errorDetail ?? "").split("\n")[0]}`)
       else if (outcome === "error") out.push(`        ${status}`)
       if (outcome === "skipped" || (r.skipped !== null && Results.ranUnchecked(r.skipped))) {

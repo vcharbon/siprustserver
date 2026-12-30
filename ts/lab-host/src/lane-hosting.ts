@@ -3,7 +3,7 @@
  * off its catalog view: the built-in simulated lane is the neutral lane, each
  * cell on its own on a paused clock; a hosted lane runs on the real clock,
  * exclusive unless its SIP target says otherwise, with the addresses its file
- * states, the target's ceilings, default knobs and lifecycle. Its capabilities are the catalog's, sorted.
+ * and its parts state, the target's ceilings, default knobs and lifecycle. Its capabilities are the catalog's, sorted.
  */
 import { LaneHosting } from "@sip/corpus"
 import type { LaneView } from "@sip/rig"
@@ -13,15 +13,17 @@ const placed = (address: string): boolean => !address.endsWith(":0")
 
 /**
  * The addresses `lane` states it binds or drives, each once and sorted: every
- * element's two sides, the called endpoints' fixed ones, and where the rig
- * serves or relays the backend.
+ * element's two sides, the called endpoints' fixed ones, where the rig
+ * serves or relays the backend, and those its parts state of its system
+ * (`@sip/rig` `Part.addressesOf`).
  */
 export const addressesOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
   const { called } = lane.sip
   const stated = [
     ...lane.chain.elements.flatMap((element) => [element.caller_side, element.called_side]),
     ...(called.kind === "fixed" ? called.addresses : []),
-    lane.backendListen
+    lane.backendListen,
+    ...(lane.loaded.partAddresses ?? [])
   ]
   return [...new Set(stated.filter((address): address is string => address !== undefined && placed(address)))].sort()
 }

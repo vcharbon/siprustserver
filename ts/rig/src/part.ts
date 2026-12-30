@@ -82,7 +82,7 @@ export const kindOf = (file: string, schema: Readonly<Record<string, unknown>>):
 }
 
 /** The value at the dotted `at` of `value`, or `undefined`. */
-const valueAt = (value: Readonly<Record<string, unknown>>, at: string): unknown =>
+export const valueAt = (value: Readonly<Record<string, unknown>>, at: string): unknown =>
   at.split(".").reduce<unknown>(
     (into, key) => (typeof into === "object" && into !== null && !Array.isArray(into) ? (into as Record<string, unknown>)[key] : undefined),
     value
@@ -96,6 +96,25 @@ export const capabilitiesOf = (kind: Kind, value: Readonly<Record<string, unknow
       return condition === true ? found !== undefined : condition.some((one) => one === found)
     })
   ).map(([name]) => name).sort()
+
+/** An address as a part states one: a host, a colon and a port, nothing before or after; a URL is none. */
+const ADDRESS = /^(\[[0-9A-Fa-f:.]+\]|[\w.-]+):\d{1,5}$/
+
+/** Every string of `value` that is an address ({@link ADDRESS}), however deep, as stated. */
+const addressesIn = (value: unknown): ReadonlyArray<string> => {
+  if (typeof value === "string") return ADDRESS.test(value) ? [value] : []
+  return typeof value === "object" && value !== null ? Object.values(value).flatMap(addressesIn) : []
+}
+
+/**
+ * The addresses a part of `kind` holding `value` states of the lane's own
+ * system, whatever its fields are called: a run on the lane locks each with
+ * the lane's SIP ones, so a part states any port its system listens on as
+ * `host:port` and nothing else declares it. A shared kind states a system
+ * several lanes use at once: it gives none.
+ */
+export const addressesOf = (kind: Kind, value: Readonly<Record<string, unknown>>): ReadonlyArray<string> =>
+  kind.shared ? [] : addressesIn(value)
 
 /** A part a lane names, as read: its kind, its file's name and path, and its value. */
 export interface Part {

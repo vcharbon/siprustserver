@@ -222,7 +222,7 @@ export const hostingOf = (binary: string, audio?: KeptAudio.Level): LaneHosting<
   provisioned: () => null,
   sutVariables: () => undefined,
   bundled: () => Effect.void,
-  ready: readyOf(binary),
+  ready: () => readyOf(binary),
   command: binary,
   box: () => Effect.succeed({}),
   refusal: (found) => Effect.succeed(refusalOf(found))

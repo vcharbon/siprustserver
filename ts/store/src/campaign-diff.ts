@@ -4,12 +4,13 @@
  * the counts of what each run captured (the attachments its collectors
  * stored, by holder scope and name; the batch and job lines, by what they
  * answered; the backend log's records), ending in a verdict: `same` where no
- * cell and no count moved.
+ * cell and no count moved. A line saying what the box was like, not what the
+ * system did (`Verification.isOfBox`), is no part of a cell nor of a count.
  *
  * {@link load} reads a side from the store, {@link diffOf} compares two sides
  * and {@link render} prints the comparison, its verdict last.
  */
-import type { Verification } from "@sip/contracts"
+import { Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
@@ -48,8 +49,8 @@ interface CountRow {
 
 /**
  * The attachments and the batch and job lines of the campaign run `id`,
- * counted: a cell's and a batch's under the lane they ran on, the job's under
- * no lane. A job is counted once however many lanes it drove.
+ * counted: a cell's and a batch's under the lane they ran on, those of the
+ * box left out, the job's under no lane. A job is counted once however many lanes it drove.
  */
 const storedCounts = (id: number): Effect.Effect<ReadonlyArray<Count>, SqlError, SqlClient> =>
   Effect.flatMap(SqlClient, (sql) =>
@@ -78,6 +79,7 @@ const storedCounts = (id: number): Effect.Effect<ReadonlyArray<Count>, SqlError,
       UNION ALL
       SELECT batch.lane, 'batch line ' || v.name || '/' || v.source || '=' || v.answer, count(*)::int
       FROM batch JOIN verifications v ON v.scope = 'batch' AND v.batch_id = batch.id
+      WHERE NOT (v.source = ${Verification.BASE_SOURCES.rig} AND ${sql.in("v.name", Verification.BOX_LINES)})
       GROUP BY 1, 2
       UNION ALL
       SELECT NULL, 'job line ' || v.name || '/' || v.source || '=' || v.answer, count(*)::int
@@ -133,7 +135,7 @@ const lineOf = (line: Verification.Verification): string => {
 /** `result` as a diff reads it. */
 export const cellOf = (result: Result): Cell => ({
   status: statusOf(result),
-  lines: result.verifications.map(lineOf).sort()
+  lines: result.verifications.filter((line) => !Verification.isOfBox(line)).map(lineOf).sort()
 })
 
 /** A cell that differs between the two runs; a side that does not hold it is undefined. */

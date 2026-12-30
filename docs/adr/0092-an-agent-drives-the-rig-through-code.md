@@ -51,10 +51,10 @@ milliseconds, and nothing on the site writes a case.
    finds its lane dead, miswired, or left with an open call by an earlier run gives a managed
    system back and stands it again.
 9. **A lane's lock is held while calls run on it.** It covers the addresses that the lane's file
-   states. A lane that stands idle holds none: it is given back to whoever asks, another session
-   or a job. The lock names the session and the processes that the lane stands: whoever breaks
-   the lock of a dead session ends them first. A session's runs take only this lock, never the
-   load limit of large replays.
+   and its parts state. A lane that stands idle holds none: it is given back to whoever asks,
+   another session or a job. The lock names the session and the processes that the lane stands:
+   whoever breaks the lock of a dead session ends them first. A session's runs take only this
+   lock, never the load limit of large replays.
 10. **A session does not block itself.** Its runs on one lane queue. A job, or another lane that
     shares an address, waits for a run in progress, and its progress names the run.
 11. **A run is a batch on a borrowed stand.** It goes through the one batch driver (ADR-0060 item

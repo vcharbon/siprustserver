@@ -84,12 +84,14 @@ export interface LaneOutcome<C extends Cell = Cell> {
 
 /** What a run holds of what it shares. */
 export interface Hold {
-  /** Gives back, once the last call and the collectors that read the environment ended, what nothing after them uses. */
+  /** Gives back the environment, once the last batch's calls and collectors ended, where nothing the run still does uses it. */
+  readonly callsEnded: Effect.Effect<void>
+  /** Gives back, once the job's collectors closed, what nothing after them uses. */
   readonly afterCalls: Effect.Effect<void>
 }
 
 export interface Phases<R, C extends Cell = Cell> {
-  /** What the run of `cells` shares with others held for the caller's scope: the load limit where it is large, then the environment it provisions. */
+  /** What the run of `cells` shares with others held for the caller's scope, its lanes' binaries ready first: the load limit where it is large, then the environment it provisions. */
   readonly hold: (cells: ReadonlyArray<C>) => Effect.Effect<Hold, PhaseFailed, R | Scope.Scope>
   readonly provision: Effect.Effect<void, PhaseFailed, R>
   /** `body`, the rest of the run, inside the setup operations: injected before it, healed after it however it ends. */
@@ -114,8 +116,12 @@ export interface Phases<R, C extends Cell = Cell> {
     R | RB
   >
   readonly compile: Effect.Effect<CompiledCells<C>, PhaseFailed, R>
-  /** One batch of `cells` on `lane`: the lane's first (`attempt` 1), or a retry of its failed cells. */
-  readonly replay: (lane: Lane, cells: ReadonlyArray<C>, attempt: number) => Effect.Effect<LaneOutcome<C>, PhaseFailed, R>
+  /**
+   * One batch of `cells` on `lane`: the lane's first (`attempt` 1), or a retry
+   * of its failed cells; `ended` run once its calls and collectors ended,
+   * before its cells are judged.
+   */
+  readonly replay: (lane: Lane, cells: ReadonlyArray<C>, attempt: number, ended: Effect.Effect<void>) => Effect.Effect<LaneOutcome<C>, PhaseFailed, R>
   /** The lane's kept attempt of each cell, once the job's collectors answered: what is drawn over the lane's verdicts. */
   readonly laneKept: (lane: Lane, kept: ReadonlyArray<CellResult<C>>) => Effect.Effect<void, never, R>
   readonly report: (outcome: Outcome<C>) => Effect.Effect<void, PhaseFailed, R>
@@ -180,13 +186,15 @@ const notRetried = <C extends Cell>(lane: Lane, cell: C, changed: string): CellR
  * Each lane's batches of `cells`, its retries included: each cell's kept
  * attempt answered, what errored outside a cell to `errors`. A batch that left
  * the lab changed ends the lane's retries, each cell it would retry given an
- * attempt not run.
+ * attempt not run. The last lane's batch that has no retry left to a cell is
+ * the run's last whatever it answers: `hold.callsEnded` runs as its calls end.
  */
 const replayLanes = <R, C extends Cell>(
   lanes: ReadonlyArray<Lane>,
   cells: ReadonlyArray<C>,
   phases: Phases<R, C>,
-  errors: Array<PhaseError>
+  errors: Array<PhaseError>,
+  hold: Hold
 ) =>
   Effect.gen(function*() {
     const results: Array<CellResult<C>> = []
@@ -196,7 +204,8 @@ const replayLanes = <R, C extends Cell>(
       let batch: ReadonlyArray<C> = cells
       for (let attempt = 1; batch.length > 0; attempt++) {
         const said = attempt === 1 ? "" : `attempt ${attempt}: `
-        const replayed = yield* Effect.result(phases.replay(lane, batch, attempt))
+        const last = lane === lanes.at(-1) && batch.every((cell) => attempt > cell.retries)
+        const replayed = yield* Effect.result(phases.replay(lane, batch, attempt, last ? hold.callsEnded : Effect.void))
         if (replayed._tag === "Failure") {
           if (attempt > 1) errors.push({ phase: `replay ${lane}`, message: `${said}${replayed.failure.reason}` })
           for (const cell of batch) attempts.get(cell)?.push(errored(lane, cell, replayed.failure.reason))
@@ -238,7 +247,7 @@ export const run = <R, C extends Cell>(
     /** The calls of `cells`, `hold` given back once they ended, then the report. */
     const called = (hold: Hold, cells: ReadonlyArray<C>) =>
       Effect.gen(function*() {
-        const collected = yield* phases.collectors(cells, replayLanes(lanes, cells, phases, errors))
+        const collected = yield* phases.collectors(cells, replayLanes(lanes, cells, phases, errors, hold))
         yield* hold.afterCalls
         results.push(...collected.results)
         for (const lane of lanes) yield* phases.laneKept(lane, collected.results.filter((result) => result.lane === lane))

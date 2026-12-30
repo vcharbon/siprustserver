@@ -343,14 +343,15 @@ const sourceNamed = (path: RigPath): Refusal | undefined => {
 }
 
 /**
- * The first lock collectors of two scopes name, refused naming both
- * manifests: scopes nest (a job's batches, a batch's cells), so the outer
- * scope's collector would hold the lock while the inner one's waits for it.
+ * The first lock, or part field one is named after, that collectors of two
+ * scopes name, refused naming both manifests: scopes nest (a job's batches, a
+ * batch's cells), so the outer scope's collector would hold the lock while the
+ * inner one's waits for it.
  */
 const lockOfNestedScopes = (path: RigPath): Refusal | undefined => {
   const firstNaming = new Map<string, Defined<Collector.Collector>>()
   for (const collector of path.collectors.values()) {
-    for (const lock of collector.manifest.locks ?? []) {
+    for (const lock of [...(collector.manifest.locks ?? []), ...(collector.manifest.locks_on ?? [])]) {
       const first = firstNaming.get(lock)
       if (first === undefined) firstNaming.set(lock, collector)
       else if (first.manifest.scope !== collector.manifest.scope) {

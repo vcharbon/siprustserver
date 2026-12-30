@@ -7,7 +7,7 @@
  * takes two locks that have nothing to do with each other:
  *
  * - the lane's ({@link forLane}), needed: the addresses its lane binds or
- *   drives, held from just before the system stands until it is down, whatever
+ *   drives, its system's operator ones among them, held from just before the system stands until it is down, whatever
  *   the size of the replay. Two lanes sharing an address wait for each other,
  *   two that share none run together. A lane on a simulated clock binds
  *   nothing, and one its file states not exclusive takes any number at once:
