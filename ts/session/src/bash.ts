@@ -7,6 +7,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process"
 import { constants } from "node:os"
 import type { Readable } from "node:stream"
 import { inspect } from "node:util"
+import { BoundedText } from "./bounded-text.ts"
 import type { BashResult } from "./general-surface.ts"
 import { SessionGroup } from "./session-group.ts"
 
@@ -20,6 +21,9 @@ class Ended implements BashResult {
 
 /** How long the output is read once the command ended: a process it left behind may hold it open. */
 const DRAINS = "1 second"
+
+/** The characters of a line that has not ended which wait for its end, so that another's output does not come in its middle. */
+const HELD = 65_536
 
 /** Runs its argument with both outputs in one, in the order they were written. */
 const ONE_OUTPUT = "exec 2>&1; exec bash -c \"$1\""
@@ -44,33 +48,54 @@ const stopped = ({ child }: Running) =>
     ? Effect.void
     : SessionGroup.endBelow(child.pid).pipe(Effect.provide(NodeFileSystem.layer))
 
+/** What a command wrote, given to `write` by whole lines, and kept. */
+const written = (write: (text: string) => void) => {
+  const all = new BoundedText()
+  let held = ""
+  const give = (text: string) => {
+    all.add(text)
+    write(text)
+  }
+  return {
+    add: (text: string) => {
+      held += text
+      const whole = held.length > HELD ? held.length : held.lastIndexOf("\n") + 1
+      if (whole === 0) return
+      give(held.slice(0, whole))
+      held = held.slice(whole)
+    },
+    /** All of it, once nothing more comes, without its last end of line. */
+    end: (): string => {
+      if (held !== "") {
+        all.add(held)
+        write(`${held}\n`)
+      }
+      return all.toString().replace(/\n$/, "")
+    }
+  }
+}
+
 /**
- * `command` run in `cwd`, each line of its output given to `print` by the
- * calling fiber. An interruption ends the command and what it started; what a
- * command that ended left running stays in the session's process group.
+ * `command` run in `cwd`, its output given to `write` by the calling fiber,
+ * whole lines at a time. An interruption ends the command and what it started;
+ * what a command that ended left running stays in the session's process group.
  */
-export const bash = (command: string, cwd: string, print: (line: string) => void): Effect.Effect<BashResult> =>
+export const bash = (command: string, cwd: string, write: (text: string) => void): Effect.Effect<BashResult> =>
   Effect.acquireUseRelease(
     Effect.sync(() => started(command, cwd)),
     ({ child, ended }) =>
       Effect.gen(function*() {
-        const lines: Array<string> = []
+        const output = written(write)
         const reading = yield* NodeStream.fromReadable({ evaluate: () => child.stdout, closeOnDone: false }).pipe(
           Stream.decodeText(),
-          Stream.splitLines,
-          Stream.runForEach((line) =>
-            Effect.sync(() => {
-              lines.push(line)
-              print(line)
-            })
-          ),
+          Stream.runForEach((text) => Effect.sync(() => output.add(text))),
+          Effect.ensuring(Effect.sync(() => child.stdout.resume())),
           Effect.forkChild
         )
         const code = yield* Effect.promise(() => ended)
         yield* Fiber.await(reading).pipe(Effect.timeoutOption(DRAINS))
         yield* Fiber.interrupt(reading)
-        child.stdout.resume()
-        return new Ended(code, lines.join("\n"))
+        return new Ended(code, output.end())
       }),
     stopped
   )

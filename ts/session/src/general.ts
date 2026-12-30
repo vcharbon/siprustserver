@@ -68,7 +68,7 @@ export const general: SessionModule = {
         calls: host.calls,
         output: host.output,
         wait: (id, options) => host.wait(id, options?.seconds ?? WAIT_S),
-        bash: (command) => bash(command, host.workspace, host.print),
+        bash: (command) => bash(command, host.workspace, host.write),
         print: (...values) => host.print(values.map(host.shown).join(" "))
       }
       return { ...functions }

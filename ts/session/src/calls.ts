@@ -4,6 +4,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import { BoundedText } from "./bounded-text.ts"
 import type { Carried } from "./checker.ts"
 import type { Compiled, Variables } from "./compiled.ts"
 import { failureOf } from "./failure.ts"
@@ -20,7 +21,7 @@ export interface Call {
   /** The names it declares, each `true` where a later call may assign it. */
   readonly declared: ReadonlyMap<string, boolean>
   readonly types: ReadonlyArray<string>
-  printed: string
+  readonly printed: BoundedText
   progress?: string
   /** Whether a stop asked for its end. */
   stopped: boolean
@@ -117,12 +118,17 @@ export class Calls {
     return fiber === undefined ? this.last : fiber.getRef(Current)
   }
 
-  /** Adds a line to the output of the current call; false where there is none. */
-  print(line: string): boolean {
+  /** Adds `text` to the output of the current call; false where there is none. */
+  write(text: string): boolean {
     const call = this.current()
     if (call === undefined) return false
-    call.printed += `${line}\n`
+    call.printed.add(text)
     return true
+  }
+
+  /** Adds a line to the output of the current call; false where there is none. */
+  print(line: string): boolean {
+    return this.write(`${line}\n`)
   }
 
   /** `effect` run as the code of `call`. */
@@ -144,7 +150,7 @@ export class Calls {
   output(id: string): string {
     const call = this.get(id)
     if (call === undefined) throw this.#unknown(id)
-    return call.printed
+    return call.printed.toString()
   }
 
   wait(id: string, seconds: number): Effect.Effect<Waited, NoSuchCall> {

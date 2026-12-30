@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Scope from "effect/Scope"
 import { type Answer, NothingToStop, type RejectedError, type Stopped } from "./answer.ts"
+import { BoundedText } from "./bounded-text.ts"
 import { type Call, Calls } from "./calls.ts"
 import { captured } from "./captured-console.ts"
 import { type Carried, type Checked, Checker, PRELUDE } from "./checker.ts"
@@ -82,6 +83,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     directory: options.directory,
     workspace,
     options: options.options ?? {},
+    write: (text) => void calls.write(text),
     print: (line) => void calls.print(line),
     shown: valueShown,
     progress: (line) =>
@@ -141,29 +143,30 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     const checked = checker.check(calls.next, snippet, carried, (name) => calls.setting(name)?.id)
     if ("errors" in checked) return checked
     const number = calls.next
-    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: "", stopped: false, variables: {} }
+    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: new BoundedText(), stopped: false, variables: {} }
     calls.add(call)
     return { call, effect: body(call, snippet, carried, checked) }
   }
 
   const answered = (call: Call): Answer => {
     const { ended, id } = call
+    const from = { call: id, session }
     if (ended === undefined) {
-      const { cut, printed } = limited(call.printed, "", id)
+      const { cut, printed } = limited(call.printed, "", from)
       const progress = call.progress === undefined ? {} : { progress: call.progress }
       return { _tag: "Running", session, id, since: new Date(call.since).toISOString(), printed, ...progress, ...(cut === undefined ? {} : { cut }) }
     }
     const { exit, names } = ended
     if (Exit.isSuccess(exit) && exit.value instanceof StartedJob) {
-      const { cut, printed } = limited(call.printed, "", id)
+      const { cut, printed } = limited(call.printed, "", from)
       return { _tag: "Job", session, id: exit.value.id, kind: exit.value.kind, page: exit.value.page, printed, ...(cut === undefined ? {} : { cut }) }
     }
     if (Exit.isSuccess(exit)) {
-      const { text, ...rest } = limited(call.printed, valueShown(exit.value), id)
+      const { text, ...rest } = limited(call.printed, valueShown(exit.value), from)
       return { _tag: "Done", session, value: text, names, ...rest }
     }
     const error = failureOf(exit.cause, call, calls.frames)
-    const { text, ...rest } = limited(call.printed, error.message, id)
+    const { text, ...rest } = limited(call.printed, error.message, from)
     return { _tag: "Failed", session, error: { ...error, message: text }, names, ...rest }
   }
 

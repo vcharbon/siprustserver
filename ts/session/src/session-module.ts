@@ -42,6 +42,8 @@ export interface SessionHost {
   readonly workspace: string
   /** What the session was opened with for its modules, by name. */
   readonly options: Readonly<Record<string, string>>
+  /** Adds text to the output of the call that runs, as it is. */
+  readonly write: (text: string) => void
   /** Adds a line to the output of the call that runs. */
   readonly print: (line: string) => void
   /** A value as text, as an answer shows it. */

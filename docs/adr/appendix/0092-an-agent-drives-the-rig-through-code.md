@@ -47,7 +47,9 @@ the wait) or `SessionUnreached` (the connection dropped and its process still ru
 ## 5. Calls that go on
 
 `calls()` lists them. `output(id)` is what one printed so far, `wait(id, { seconds })` its value and
-its variables once it ends, else that it still runs. Code that names a variable of a call still running is
+its variables once it ends, else that it still runs. A session keeps the first and the last 1,000,000 characters
+of what a call prints, and as much of what a shell command writes, with a line between them that says how many
+it left out. A redirection to a file keeps all that a command writes. Code that names a variable of a call still running is
 `Rejected`, and the error names that call, also when an earlier call had set the name.
 
 A `let` that a later call assigns has the new value for every function that reads it. A function keeps

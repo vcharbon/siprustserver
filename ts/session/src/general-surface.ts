@@ -38,7 +38,7 @@ export type Waited =
 export interface BashResult {
   /** Its exit code; 128 and the signal's number where a signal ended it. */
   readonly code: number
-  /** All it wrote, both outputs in the order they came. */
+  /** What it wrote, both outputs in the order they came, whole up to 2,000,000 characters: of a longer one the first and the last million. */
   readonly output: string
 }
 
@@ -49,7 +49,7 @@ export interface General {
   examples(topic?: string): string
   /** The calls of this session, the ended ones included. */
   calls(): ReadonlyArray<CallInfo>
-  /** All that a call has printed so far, whole: print a slice of it when it is long. */
+  /** What a call has printed so far, whole up to 2,000,000 characters: of a longer one the first and the last million. Print a slice of it when it is long. */
   output(id: string): string
   /** Waits for a call that still runs, 40 s by default. Gives its value and every variable it set, also those a later call has declared again. */
   wait(id: string, options?: { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
