@@ -15,6 +15,9 @@ pub struct UriFacts {
     pub host: String,
     /// The port the URI names, defaulted when it names none.
     pub port: u16,
+    /// The URI writes its port: a host that is a name has it from DNS otherwise
+    /// (RFC 3263 §4.2).
+    pub states_port: bool,
     /// Where a request to it is sent: its `maddr`, else its host.
     pub next_hop_host: String,
     /// The URI carries `;lr`.
@@ -25,6 +28,11 @@ pub struct UriFacts {
 }
 
 impl UriFacts {
+    /// Whether a request to it is sent to a host DNS places (RFC 3263 §4.2), no address.
+    pub fn is_sent_to_a_name(&self) -> bool {
+        self.next_hop_host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err()
+    }
+
     /// Whether two URIs state one authority and one next hop.
     pub fn same_address(&self, other: &Self) -> bool {
         (&self.host, self.port, &self.next_hop_host)
@@ -37,6 +45,7 @@ impl UriFacts {
             uri: uri.to_string(),
             host: host.to_string(),
             port,
+            states_port: uri.port().is_some(),
             next_hop_host: uri.next_hop().0.to_string(),
             loose: uri.is_loose_route(),
             addressable: request_uri_refusal(uri).is_ok(),

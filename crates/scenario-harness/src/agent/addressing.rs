@@ -9,6 +9,8 @@ use sip_message::generators::StackDialog;
 use sip_message::header::{HostPort, NameAddr, Uri, Via};
 use sip_message::sip_str::SipStr;
 use sip_message::SipRequest;
+use sip_net::stream::PeerName;
+use sip_net::UdpEndpoint;
 
 /// The `branch` parameter of a request's topmost Via — the transaction key
 /// (RFC 3261 §8.1.1.7).
@@ -57,14 +59,26 @@ pub(super) fn hostport_to_addr(host_port: &str) -> Option<SocketAddr> {
 /// The wire destination for an in-dialog request: the first hop in the route
 /// set (the proxy) when present, else the dialog's remote target. For both
 /// loose and strict routing the next hop is the address of `route_set[0]`'s
-/// URI; with no route set it is the remote target.
-pub(super) fn next_hop(dialog: &StackDialog, fallback: SocketAddr) -> SocketAddr {
-    if let Some(top) = dialog.route_set.first() {
-        if let Some(addr) = uri_to_addr(top) {
-            return addr;
-        }
+/// URI; with no route set it is the remote target. A host that is a name is where
+/// `ep` has the authenticated peer of that name.
+pub(super) fn next_hop(
+    dialog: &StackDialog,
+    fallback: SocketAddr,
+    ep: &dyn UdpEndpoint,
+) -> SocketAddr {
+    let place = |uri: &str| uri_to_addr(uri).or_else(|| ep.address_of(&host_name(uri)?));
+    let route = dialog.route_set.first().and_then(|top| place(top));
+    route.or_else(|| place(&dialog.remote_target)).unwrap_or(fallback)
+}
+
+/// The host of a SIP URI or of a name-addr, as a peer's name.
+fn host_name(uri: &str) -> Option<PeerName> {
+    let text = uri.trim();
+    let named = |uri: &Uri| PeerName::new(uri.next_hop().0).ok();
+    if text.starts_with('<') {
+        return named(NameAddr::parse(&SipStr::owned(text)).ok()?.uri());
     }
-    uri_to_addr(&dialog.remote_target).unwrap_or(fallback)
+    named(&Uri::parse(&SipStr::owned(text)).ok()?)
 }
 
 /// The socket address a Via's sent-by names (RFC 3261 §18.2.2).

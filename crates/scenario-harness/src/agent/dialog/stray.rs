@@ -129,7 +129,7 @@ impl Dialog {
         aim: StrayAim,
     ) -> Result<SipRequest, StepError> {
         let agent = &self.agent;
-        let dst = next_hop(&self.dialog, self.fallback_addr);
+        let dst = next_hop(&self.dialog, self.fallback_addr, &*agent.ep);
         let view = stray_view(&self.dialog, aim, agent.tag(), agent.tag(), || {
             agent.ids.call_id(&agent.name, agent.addr.ip())
         });

@@ -306,6 +306,14 @@ def test_parse_metrics_sums_the_streams_series_over_their_labels() -> None:
     assert parse_metrics("", "burst").calls is None
 
 
+def test_a_streams_certificates_are_mounted_read_only_and_passed_as_their_directory(tmp_path: Path) -> None:
+    _, calls = run(tmp_path, [final_metrics(metrics(0))], streams=[base(), burst(transport="tls", tls_dir="certificates")])
+    [argv] = started(calls)
+    held = (tmp_path / "entry" / "profiles" / "certificates").resolve()
+    assert f"type=bind,src={held},dst=/tls,readonly" in argv
+    assert "--tls-dir=/tls" in argv and "--transport=tls" in argv
+
+
 def test_a_docker_streams_case_file_is_mounted_read_only_and_passed_as_the_case(tmp_path: Path) -> None:
     case = tmp_path / "entry" / "profiles" / "c.json"
     case.parent.mkdir(parents=True)

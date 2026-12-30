@@ -355,7 +355,13 @@ pub(crate) async fn run_one(
     let Run { reporter, transport, call, seed, overload_reject, outcomes, faults_of, .. } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
-        CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
+        let wire = CallWire::new(transport.clock.clone());
+        let wire = wire.with_leg_headers(sink.leg_headers.clone());
+        if sink.connections.is_some() {
+            wire.with_instants()
+        } else {
+            wire
+        }
     });
     let in_flight = InFlight::admit(reporter.clone());
     let MixEntry { id, body, case, legs, emergency, challenge_responder, weight: _ } = entry;

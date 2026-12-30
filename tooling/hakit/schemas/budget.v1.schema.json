@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "budget.v1.schema.json",
-  "$comment": "minor 9",
+  "$comment": "minor 10",
   "title": "budget.v1",
   "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0, `duplicate` CDRs apart. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
   "type": "object",
@@ -114,6 +114,18 @@
         "min_calls": { "type": "integer", "minimum": 1 }
       }
     },
+    "quiet": {
+      "description": "Over TCP and TLS, the calls that crossed no message from `before_ms` before each loss of the window to `after_ms` after it, and were up all that time: each of them ends with no impact and its next message is relayed within `late_ms`, whatever the budget allows the others, and each stream holds at least `min_calls` of them once it answered any call before the window. `strike`: the window's strike, from its `inject` to its `injected`. `connection_end`: each end, past the strike's silence, of a connection of the generator's parties: only the calls that met one are judged, and those whose party had none back within `after_ms` are not. Absent: not judged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_calls"],
+      "minProperties": 2,
+      "properties": {
+        "strike": { "$ref": "#/$defs/silence" },
+        "connection_end": { "$ref": "#/$defs/silence" },
+        "min_calls": { "type": "integer", "minimum": 1 }
+      }
+    },
     "limiter": {
       "description": "What the window allows the profile's limiters (ADR-0049 §3.13), from its opening to its close plus the limiter's `repair_s`, each direction on its own: the median of admitted calls may reach every call the limiter's streams offer, cps × (ring + hold), with `overshoot: offered` (callers failing open admit them all; absent, the cap), and may fall under the steady band when `undershoot` is true (absent, never).",
       "type": "object",
@@ -183,6 +195,20 @@
     }
   },
   "$defs": {
+    "silence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before_ms", "after_ms", "late_ms"],
+      "properties": {
+        "before_ms": { "type": "number", "minimum": 0 },
+        "after_ms": { "type": "number", "minimum": 0 },
+        "late_ms": {
+          "description": "How long the call's first message past the silence may wait for its relay.",
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
     "keyed": {
       "type": "object",
       "additionalProperties": false,

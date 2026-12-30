@@ -1,0 +1,14 @@
+{
+  "schema": "treatment-catalog.v1",
+  "name": "loadgen-shapes",
+  "description": "The shapes of the load generator (crates/callshapes) this lab's profiles play: loadgen writes each call itself, and the system under test routes it by its own configuration.",
+  "shapes": [
+    {
+      "shape": "basic_call",
+      "description": "The callee rings, answers and holds until the caller hangs up.",
+      "request": { "headers": [] },
+      "expected": [{ "ending": "answered" }],
+      "load_safe": true
+    }
+  ]
+}

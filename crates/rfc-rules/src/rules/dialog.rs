@@ -276,6 +276,9 @@ impl Obligation for MidDialogRoute {
 /// proxy, so there is nothing to charge. ACK and CANCEL follow the INVITE's
 /// destination (§17 / §9.1), not the route set. Charges the sender.
 ///
+/// Where a host that is a name is, DNS tells and the wire does not: only the port its
+/// URI writes, if any, is judged.
+///
 /// The divergence this catches is a B2BUA pinned to an outbound proxy that
 /// decouples the wire destination from the Route URI; a real UA's stack always
 /// honours the derivation.
@@ -317,6 +320,11 @@ impl Obligation for MidDialogWireDestination {
             };
             if sent_to == (target.next_hop_host.clone(), target.port) {
                 out.push(finding(Decision::Compliant));
+                continue;
+            }
+            let is_at_its_port = !target.states_port || sent_to.1 == target.port;
+            if target.is_sent_to_a_name() && is_at_its_port {
+                out.push(finding(Decision::Undecidable("a target DNS places")));
                 continue;
             }
             out.push(finding(Decision::Violated(Evidence::MidDialogWireTargetDiverged {

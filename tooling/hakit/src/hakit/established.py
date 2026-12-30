@@ -44,10 +44,16 @@ def established_row(
         if jv.number(r, "ended_at_ms") < inject:
             continue
         calls.append(jv.string(r, "call_id"))
+    return whole_row(ESTABLISHED, calls, hurt, min_calls, answered_before)
+
+
+def whole_row(cls: str, calls: list[str], hurt: set[str], min_calls: int, answered_before: bool) -> Json:
+    """The row of `calls` that must each end whole, none of them in `hurt`, and
+    be at least `min_calls` where the run answered any call before the window."""
     hurt_ids = [c for c in calls if c in hurt]
     too_few = answered_before and len(calls) < min_calls
     return {
-        "class": ESTABLISHED,
+        "class": cls,
         "count": len(hurt_ids),
         "allowed": 0,
         "calls": len(calls),

@@ -1120,6 +1120,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "connections-lab"
+version = "0.1.0"
+dependencies = [
+ "b2bua",
+ "b2bua-runner-kit",
+ "base64 0.23.1",
+ "clap",
+ "jemalloc-stats",
+ "loadgen",
+ "observe",
+ "serde_json",
+ "sip-clock",
+ "sip-message",
+ "sip-net",
+ "sip-proxy",
+ "sip-proxy-runner",
+ "sip-tls",
+ "sip-tls-testkit",
+ "tikv-jemallocator",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2774,12 +2798,14 @@ dependencies = [
  "regex",
  "rfc-rules",
  "scenario-harness",
+ "serde",
  "serde_json",
  "sip-clock",
  "sip-message",
  "sip-mux",
  "sip-net",
  "sip-net-testkit",
+ "sip-tls",
  "tikv-jemallocator",
  "tokio",
  "uuid",

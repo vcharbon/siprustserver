@@ -39,9 +39,12 @@ uuid = { version = "1", features = ["v4"] }
 regex = { workspace = true }
 # Reading a resolved Test case's open `extras` map (the per-call dwell
 # overrides ride `serde_json::Value`s; see `case::DwellOverrides`).
+serde = { workspace = true }
 serde_json = { workspace = true }
 # The mux is a SignalingNetwork; recording layers on top via AgentBinder.
 sip-net = { path = "../sip-net" }
+# What secures the parties' connections under `--transport tls`.
+sip-tls = { path = "../sip-tls" }
 # The shared-endpoint multiplexer every call runs on, re-exported as `loadgen::mux`.
 sip-mux = { path = "../sip-mux" }
 # The random-loss model, the RFC audit findings and the wire-trace entries a

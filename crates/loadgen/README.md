@@ -203,6 +203,18 @@ RFC 3261 §13.2.2.4), so a lost 18x does not fail the call. The driver exports
 ratio stays above 99 % at the default loss rate, and a value well below is an
 18x regression.
 
+### Calls over TCP and TLS
+
+`--transport tcp` or `tls` puts every party on connections. Each party opens one to each
+`--outside <name>@<ip>:<port>` (repeatable, `--target` among them), opens it again at once when it
+ends, and answers on the connection a request came on. Over TLS, `--tls-dir` holds `ca.pem` and
+the certificate and key of `alice`, `bob` and `charlie`: each party proves its name and checks
+the one of the address. The run starts once every connection is open. Each party then sends an
+OPTIONS on each every 20 s, in no call's record. The flags that lose, copy
+or delay datagrams are refused.
+
+`<out-dir>/connections.jsonl` says when each connection opened and ended, and how.
+
 ### Realistic timers and the long recorded call
 
 The dwell knobs default to `0`: `--ring-delay-ms` (between 180 and 200),
@@ -364,7 +376,10 @@ schema names for every producer, a loadgen record states:
 - each leg's `call_id`, and with `--record-leg-header <name>` (repeatable) the
   first value of that header on the INVITE that opened the leg, to join the
   SUT's own logs;
-- on each failure, its `step`, `rule`, `method` and `code`, `null` when none.
+- on each failure, its `step`, `rule`, `method` and `code`, `null` when none;
+- over TCP and TLS, `messages_at_ms`, when each message of the call crossed one of its sides,
+  and `connections_ended`, when a connection of the parties ended while the call was up and how
+  soon it was open again.
 
 Records go to `--records-file` (default `<out-dir>/call-outcomes.jsonl`) and,
 with `--records-url`, to VictoriaLogs' `/insert/jsonline`. The file only ever

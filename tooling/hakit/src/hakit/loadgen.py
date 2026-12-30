@@ -9,7 +9,8 @@ caller and every callee leg of its calls, writes one call-outcome record per
 call into `records.jsonl` of its working directory (workdir.py) and ships it
 to VictoriaLogs. The container does not swap. `case_file`, a test case on the
 host (absolute, or relative to the profile's file), is mounted read-only in
-`CASE_DIR` and passed as `--case`; it is no flag of its own.
+`CASE_DIR` and passed as `--case`; it is no flag of its own. `tls_dir`, the
+directory of the parties' certificates, is mounted and passed likewise.
 
 A drain is SIGUSR1: loadgen places no new call, its calls in flight end, it
 exits 0 and leaves the last `/metrics` body in `metrics.prom` of the working
@@ -63,9 +64,13 @@ RESERVED = frozenset(
 )
 PRODUCT = ("image", "command")
 CASE_FILE = "case_file"
+TLS_DIR = "tls_dir"
+# The params that name a path on the host, relative to the profile's file.
+HOST_PATHS = (CASE_FILE, TLS_DIR)
 # A pod generator's memory limit in MiB, when the default sizing is not wanted.
 MEMORY_MIB = "memory_mib"
 CASE_DIR = "/case"
+CERTIFICATES_DIR = "/tls"
 # A ConfigMap holds at most 1 MiB.
 CASE_FILE_MAX_BYTES = 1 << 20
 _CASE_KEY = re.compile(r"^[-._a-zA-Z0-9]+$")
@@ -94,6 +99,8 @@ def param_errors(stream: Stream) -> list[str]:
             errs.append(f"params.{key} must name the product's {key}")
     for key in sorted(set(stream.params) & RESERVED):
         errs.append(f"params.{key} is a flag the runner sets itself")
+    if stream.placement == "pod" and TLS_DIR in stream.params:
+        errs.append(f"params.{TLS_DIR} is mounted in a container alone: a pod has no certificates")
     mem = stream.params.get(MEMORY_MIB)
     if mem is not None and (isinstance(mem, bool) or not isinstance(mem, int) or mem < 256):
         errs.append(f"params.{MEMORY_MIB} must be a whole number of MiB, 256 or more")
@@ -239,20 +246,24 @@ class LoadgenStream:
         if case is not None:
             argv.append(f"--case={CASE_DIR}/{case.name}")
         for k, v in sorted(s.params.items()):
-            if k not in PRODUCT and k not in (CASE_FILE, MEMORY_MIB):
+            if k == TLS_DIR:
+                argv.append(f"--tls-dir={CERTIFICATES_DIR}")
+            elif k not in PRODUCT and k not in (CASE_FILE, MEMORY_MIB):
                 argv += _flag(k, v)
         return argv
 
-    def _case_mount(self) -> list[str]:
-        case = case_file(self.stream)
-        return [] if case is None else ["-v", f"{case}:{CASE_DIR}/{case.name}:ro"]
+    def _mounts(self) -> list[str]:
+        case, tls = case_file(self.stream), self.stream.params.get(TLS_DIR)
+        mounts = [] if case is None else ["-v", f"{case}:{CASE_DIR}/{case.name}:ro"]
+        # `--mount`, which refuses a directory that is not there.
+        return mounts + ([] if tls is None else ["--mount", f"type=bind,src={tls},dst={CERTIFICATES_DIR},readonly"])
 
     def shape_check(self) -> str | None:
         """Ask the product image which shapes it registers, with this stream's
         flags: an error text when the image or a flag is refused or the
         stream's shape is not registered."""
         res = self.executor.run(
-            ["docker", "run", "--rm", *self._case_mount(), str(self.stream.params["image"]), *self.argv(), "--list-shapes"],
+            ["docker", "run", "--rm", *self._mounts(), str(self.stream.params["image"]), *self.argv(), "--list-shapes"],
             timeout_s=120,
         )
         if res.rc != 0:
@@ -270,7 +281,7 @@ class LoadgenStream:
         res = self.executor.run(
             ["docker", "run", "-d", "--name", self.name, "--user", self.lab.generator_user, *labels]
             + ["--network", self.lab.sipp_network, "--ip", self.ip, "--cpus", "4", "--memory", "1536m", "--memory-swap", "1536m"]
-            + ["-v", f"{self.dir}:/stats", *self._case_mount(), str(self.stream.params["image"]), *self.argv(target=target)],
+            + ["-v", f"{self.dir}:/stats", *self._mounts(), str(self.stream.params["image"]), *self.argv(target=target)],
             timeout_s=60,
         )
         if res.rc != 0:

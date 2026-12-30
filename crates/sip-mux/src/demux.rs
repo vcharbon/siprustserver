@@ -74,6 +74,9 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
     let (raw, src) = (&pkt.raw[..], pkt.src);
     let dg = Datagram::sniff(raw);
     let cid = dg.id().call_id;
+    if super::supervision::is_answer(&dg) {
+        return Vec::new();
+    }
     let mut g = mux.reg.lock().unwrap();
 
     // 1. Known dialog (Call-ID we minted or already promoted). Clone the
@@ -366,7 +369,12 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
     }
     let place = d.taps.as_ref().and_then(|taps| taps.on_received(dg, pkt.src, Fate::Delivered));
     let arrival_ms = mux.clock.now_ms().max(0) as u64;
-    let packet = UdpPacket { place, ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms) };
+    let packet = UdpPacket {
+        place,
+        connection: pkt.connection,
+        peer: pkt.peer.clone(),
+        ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms)
+    };
     deliver(&mux.stats, &d.queue, packet);
 }
 

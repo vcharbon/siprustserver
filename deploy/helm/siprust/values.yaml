@@ -214,6 +214,10 @@ worker:
     # makes every proxy read every worker dead. Required while the proxy is
     # enabled; ignored without it (a standalone worker takes SIP from anywhere).
     proxyNodeCidrs: []
+    # Also opens the SIP port over TCP to the proxy nodes, for a proxy that
+    # holds its peers' TCP and TLS connections (ADR-0090). The stock proxy and
+    # worker speak UDP alone.
+    proxyLinks: false
     # The namespace of the metrics scraper (siprust-observability's vmagent;
     # the kind lab sets it from OBS_NS).
     monitoringNamespace: observability

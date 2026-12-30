@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, SignatureVerificationAlgorithm, TrustAnchor};
 use x509_parser::extensions::ParsedExtension;
 use x509_parser::prelude::{FromDer, X509Certificate, X509Extension, X509Version};
@@ -49,6 +50,16 @@ impl Authority {
         let bad = |why: String| SettingsRefused::BadAuthority { label: label.to_string(), why };
         let anchors = certificates.iter().map(anchor).collect::<Result<_, _>>().map_err(bad)?;
         Ok(Self { label: label.into(), certificates, anchors })
+    }
+
+    /// [`new`](Self::new) of the certificates `pem` holds.
+    pub fn from_pem(label: &str, pem: &[u8]) -> Result<Self, SettingsRefused> {
+        let certificates = CertificateDer::pem_slice_iter(pem).collect::<Result<Vec<_>, _>>();
+        let certificates = certificates.map_err(|_| SettingsRefused::BadAuthority {
+            label: label.to_string(),
+            why: "its certificates are not PEM".to_string(),
+        })?;
+        Self::new(label, certificates)
     }
 
     pub(crate) fn certificates(&self) -> &[CertificateDer<'static>] {

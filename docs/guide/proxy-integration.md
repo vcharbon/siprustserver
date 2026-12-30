@@ -292,7 +292,9 @@ two: a peer that connects to both keeps one connection when a proxy is lost. The
 must leave from different IP addresses: a worker tells the proxies apart by it.
 
 A connection does not move to the other proxy: the peer must open a new one, and quickly. Ask the peer to
-connect again at once when its connection ends, and to send a keepalive (RFC 5626) when it is silent. The
+connect again at once when its connection ends, and to send a keepalive (RFC 5626) when it is silent, more
+often than every 30 s. Over plain TCP, the first message must also come within 32 s (`first_message_within`),
+and a keepalive is not a message: a peer with no call yet sends an OPTIONS. The
 connection of one peer is enough: the workers then know which proxy has the address. When no peer connects
 again, the proxy that lost the address needs up to 27 s to see it.
 
