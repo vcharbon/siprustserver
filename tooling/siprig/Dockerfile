@@ -40,8 +40,10 @@ RUN --mount=type=cache,id=siprig-cargo-registry,target=/usr/local/cargo/registry
  && cargo build --release -p sip-pcap --bin sipflow \
  && cargo build --release -p pivot-schema --bin pivot-schema \
  && cargo build --release -p pivot-replay --bin pivot-replay \
+ && cargo build --release -p callfuzz-load --bin callfuzz-loadgen \
+ && cargo build --release -p callfuzz --bin callfuzz-out \
  && mkdir -p /out \
- && cp target/release/sipflow target/release/pivot-schema /out/ \
+ && cp target/release/sipflow target/release/pivot-schema target/release/callfuzz-loadgen target/release/callfuzz-out /out/ \
  && cp target/release/pivot-replay /out/replay
 # The line tables stay (file:line in panic backtraces), zlib-compressed.
 RUN for bin in /out/*; do objcopy --compress-debug-sections=zlib-gabi "$bin"; done

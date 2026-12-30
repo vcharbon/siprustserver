@@ -211,7 +211,7 @@ describe.skipIf(!served)("the unattended step", () => {
     await storeAuto(NEVER_MIGRATED)
     await fresh(RAN_TO_26)
     await on(RAN_TO_26, migrateWith(recordTo(26)))
-    expect((await storeAuto(RAN_TO_26)).applied.map(([id, name]) => `${id}_${name}`)).toEqual([Migrations.STATED_LINES])
+    expect((await storeAuto(RAN_TO_26)).applied.map(([id, name]) => `${id}_${name}`)).toEqual([Migrations.STATED_LINES, Migrations.FUZZ_JOBS])
     await ranEarlierStatedLines(RENUMBERED)
     await storeAuto(RENUMBERED)
     const never = await schemaOf(NEVER_MIGRATED)

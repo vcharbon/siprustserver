@@ -1,0 +1,56 @@
+/**
+ * A lane as drawn calls need it: whether its file says where its system sends
+ * them (`@sip/rig` `LaneFuzz`), and the lane held with its system up. A run of
+ * cases stands a batch process beside the system, which may bind the called
+ * address: the generator binds it here, so only the system stands.
+ */
+import { LaneHosting, LaneUse, type Locks, type StandingLanes } from "@sip/corpus"
+import { LaneFuzz, type LaneView } from "@sip/rig"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Result from "effect/Result"
+
+/** A lane that drawn calls run on. */
+export interface Fuzzed {
+  readonly lane: LaneView.Hosted
+  readonly fuzz: LaneFuzz.Table
+}
+
+/** Why no drawn call runs on a lane, and what to do. */
+export interface Refused {
+  readonly detail: string
+  readonly next: string
+}
+
+/** `lane` with where its system sends the drawn calls, or why it takes none. */
+export const fuzzedOf = (lane: LaneView.View): Result.Result<Fuzzed, Refused> => {
+  if (lane.kind === "simulated") {
+    return Result.fail({ detail: `the lane ${lane.id} has no address to call: its system runs in the process of each case`, next: "Name a lane on the real clock." })
+  }
+  const { file, lane: { fuzz } } = lane.loaded
+  return fuzz !== undefined ? Result.succeed({ lane, fuzz }) : Result.fail({
+    detail: `the lane ${lane.id} does not say where its system sends the generator's calls`,
+    next: `Add the table [fuzz] to ${file}: called = "<host:port>", the address the system sends them to, and match = "${LaneFuzz.MATCHES.join(`" or "`)}", ` +
+      `what tells the calls apart there. A system that is not the reference one takes black_box = true too.`
+  })
+}
+
+/** `lane` held for the caller's scope as a run holds it, `by` named to the others, its system up and logging under `under`; answers its system and how to read what the box was like. */
+export const held = Effect.fn("FuzzLane.held")(function*(
+  lane: LaneView.Hosted,
+  by: string,
+  under: string,
+  patience: Locks.Patience,
+  watch?: Locks.Watch,
+  mine?: StandingLanes.Owner
+) {
+  const box = yield* LaneUse.taken({ lane: lane.id, patience }, by, watch, mine)
+  yield* (yield* FileSystem.FileSystem).makeDirectory(under, { recursive: true })
+  const hosting = yield* LaneHosting.Service
+  const refused = yield* hosting.preflight(lane.id)
+  if (refused !== null) return yield* new LaneHosting.LaneUnready({ lane: lane.id, detail: refused })
+  const system = yield* Effect.acquireRelease(hosting.standSut(lane.id, under, undefined), (one) => one?.stop ?? Effect.void)
+  return { box, system }
+})
+
+export * as FuzzLane from "./fuzz-lane.ts"

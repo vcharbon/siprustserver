@@ -24,6 +24,9 @@ export const SIPFLOW = process.env["SIPFLOW_BIN"] ?? path.join(CHECKOUT, "target
 export const REPLAY = process.env["REPLAY_BIN"] ?? path.join(CHECKOUT, "target/debug/pivot-replay")
 export const RUNNER = process.env["B2BUA_RUNNER_BIN"] ?? path.join(CHECKOUT, "target/debug/b2bua-runner")
 
+/** The directory of the generator of drawn calls and of its reader. */
+export const FUZZ_BINARIES = process.env["CALLFUZZ_BIN_DIR"] ?? path.join(CHECKOUT, "target/debug")
+
 /** Whether the run skips the binary-bound suites; else the extractor must be built. */
 export const skipping = process.env["TOOLCHAIN_TEST_SKIP"] === "1"
 if (!skipping && !fs.existsSync(SIPFLOW)) {
@@ -52,6 +55,7 @@ export const envOf = (placed: Placed, extra: NodeJS.ProcessEnv = {}): NodeJS.Pro
     SIPFLOW,
     REPLAY_BIN: REPLAY,
     B2BUA_RUNNER_BIN: RUNNER,
+    CALLFUZZ_BIN_DIR: FUZZ_BINARIES,
     ...extra
   }
 }

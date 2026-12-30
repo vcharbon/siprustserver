@@ -351,6 +351,10 @@ const startCommand = (facts: CliFacts, root: Root) =>
           yield* Console.error("[job] refused: a campaign job is started from the campaign page, or run in the foreground by the deployment's campaign command")
           return yield* exit(2)
         }
+        if (kind === "fuzz") {
+          yield* Console.error("[job] refused: a fuzz job is started from a session of an agent, or run in the foreground by the deployment's fuzz command")
+          return yield* exit(2)
+        }
         if (kind === "inbox") {
           yield* Console.error("[job] refused: an inbox job is started by the deployment's inbox, for a capture it found there")
           return yield* exit(2)

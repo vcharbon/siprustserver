@@ -31,11 +31,11 @@ import type { Outcome } from "./requests.js"
 /**
  * What a job does: a request replay, a cut, an ingest, a source retired, runs
  * deleted, a campaign run, a capture taken from the deployment's inbox into
- * its pcap root.
+ * its pcap root, calls drawn at random on a lane.
  */
-export type Kind = "replay" | "cut" | "ingest" | "retire" | "delete" | "campaign" | "inbox"
+export type Kind = "replay" | "cut" | "ingest" | "retire" | "delete" | "campaign" | "inbox" | "fuzz"
 
-export const KINDS: ReadonlyArray<Kind> = ["replay", "cut", "ingest", "retire", "delete", "campaign", "inbox"]
+export const KINDS: ReadonlyArray<Kind> = ["replay", "cut", "ingest", "retire", "delete", "campaign", "inbox", "fuzz"]
 
 /**
  * `queued` is the row before its process exists; `running` while the pid is

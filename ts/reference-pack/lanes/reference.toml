@@ -31,6 +31,13 @@ host = "127.0.0.1"
 [target.called]
 host = "127.0.0.1"
 
+# Where the generator's called party listens for the calls of a fuzz job, its
+# caller on the port before and its transfer target on the port after. The
+# generator's X-Api-Call pins each call there, and the runner keeps the To.
+[fuzz]
+called = "127.0.0.1:5171"
+match = "to-user"
+
 [backend]
 mode = "none"
 

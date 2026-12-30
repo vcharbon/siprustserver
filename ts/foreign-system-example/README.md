@@ -39,8 +39,8 @@ profile, `example`:
 - every SIP message it sends and receives in its log (`sip-trace`, which logs at the `console`
   level, so the log's map takes `console` beside the others), which goes to standard output, so
   to `docker logs` and to each cell's log;
-- a dialplan with one extension: a dialled number `55501xx` or `55502xx` is bridged to
-  `sip:<number>@127.0.0.1:5382`, the lane's called address. No other number matches it.
+- a dialplan with one extension: a dialled number `55501xx` or `55502xx`, or the user of a drawn call, is bridged to
+  `sip:<number>@127.0.0.1:5382`, the lane's called address. Nothing else matches it.
 
 What it sends that a case handles: a 100 Trying to each INVITE, which the kit records on the
 caller's leg. Nothing else of its own reaches an endpoint: no re-INVITE, no UPDATE, no early
@@ -121,6 +121,13 @@ states `[correlation] strategy = "ruri-user"` (ADR-0060 appendix §11): each arr
 to the cell that dials its number, and a request tied to no running cell is answered as an
 endpoint knowing no such call answers it, logged, and fails nothing. Each case dials a number of
 its own; two cases dialling one number would run in turn.
+
+## Drawn calls
+
+The lane's `[fuzz]` table lets a fuzz job run on it (`docs/testing/callfuzz.md`): the generator is the
+called party at `127.0.0.1:5382`, and tells its calls apart by the user it dials, `lg` and 32
+hexadecimal digits, which the dialplan bridges there too. `black_box = true` leaves out the calls that a compliant
+system may fail.
 
 ## Media through FreeSWITCH
 

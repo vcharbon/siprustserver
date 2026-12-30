@@ -29,6 +29,21 @@ CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
   relays the `X-Loadgen-Id` header.
 - A new directory per run: its files are appended to.
 
+### On a lane of the rig
+
+A lane whose file states `[fuzz]` (ADR-0060 appendix, the lane file) runs the same calls as a job:
+`called` is the address its system routes them to, `match` how a call is told from another there
+(`to-user`, `header`, `call-id`), and `black_box = true` stands for a system you do not run. The
+job places them from `called` and its two neighbour ports, and its directory is a run as below.
+
+```bash
+siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
+```
+
+In an agent's session (ADR-0092), `fuzz({ lane })` starts the job, and each of its `failures()`
+reads, places again and reduces its call. The binaries are those of `CALLFUZZ_BIN_DIR`, else the
+checkout's release build.
+
 ## What `--fuzz-black-box` leaves out
 
 What a compliant element may fail. A `--fuzz-rate` holds over it, and so does a `=` term of

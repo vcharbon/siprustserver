@@ -53,7 +53,9 @@ const Modules = Schema.Struct({
   /** The module filling the pipeline and corpus seams. */
   deployment: Schema.optionalKey(RelativePath),
   /** The directory of the default lane and part files. */
-  lanes: Schema.optionalKey(RelativePath)
+  lanes: Schema.optionalKey(RelativePath),
+  /** The module of an agent's session (`@sip/session` `SessionModule`): the pack's own functions, their help and examples. */
+  session: Schema.optionalKey(RelativePath)
 })
 
 const Deltas = Schema.Struct({
@@ -105,6 +107,7 @@ export const pathsOf = (pack: Pack): ReadonlyArray<NamedPath> => [
   ...(pack.cases?.sources ?? []).map((path): NamedPath => ({ key: "cases.sources", path, is: "file" })),
   ...(pack.modules?.deployment === undefined ? [] : [{ key: "modules.deployment", path: pack.modules.deployment, is: "file" } as const]),
   ...(pack.modules?.lanes === undefined ? [] : [{ key: "modules.lanes", path: pack.modules.lanes, is: "directory" } as const]),
+  ...(pack.modules?.session === undefined ? [] : [{ key: "modules.session", path: pack.modules.session, is: "file" } as const]),
   ...(pack.deltas === undefined ? [] : [{ key: "deltas.lists", path: pack.deltas.lists, is: "directory" } as const]),
   ...(pack.decides?.extraction ?? []).map((path): NamedPath => ({ key: "decides.extraction", path, is: "either" })),
   ...(pack.decides?.cut ?? []).map((path): NamedPath => ({ key: "decides.cut", path, is: "either" }))

@@ -6,22 +6,24 @@
  * and its parts state, the target's ceilings, default knobs and lifecycle. Its capabilities are the catalog's, sorted.
  */
 import { LaneHosting } from "@sip/corpus"
-import type { LaneView } from "@sip/rig"
+import { LaneFuzz, type LaneView } from "@sip/rig"
 
 /** Whether `address` names a port: port 0 is the OS's to place. */
 const placed = (address: string): boolean => !address.endsWith(":0")
 
 /**
  * The addresses `lane` states it binds or drives, each once and sorted: every
- * element's two sides, the called endpoints' fixed ones, where the rig
- * serves or relays the backend, and those its parts state of its system
+ * element's two sides, the called endpoints' fixed ones, the generator's of a
+ * drawn call, where the rig serves or relays the backend, and those its parts state of its system
  * (`@sip/rig` `Part.addressesOf`).
  */
 export const addressesOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
   const { called } = lane.sip
+  const { fuzz } = lane.loaded.lane
   const stated = [
     ...lane.chain.elements.flatMap((element) => [element.caller_side, element.called_side]),
     ...(called.kind === "fixed" ? called.addresses : []),
+    ...(fuzz === undefined ? [] : LaneFuzz.addressesOf(fuzz)),
     lane.backendListen,
     ...(lane.loaded.partAddresses ?? [])
   ]

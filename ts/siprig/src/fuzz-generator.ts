@@ -1,0 +1,124 @@
+/**
+ * The generator of drawn calls (`callfuzz-loadgen`, docs/testing/callfuzz.md)
+ * and the reader of its runs (`callfuzz-out`) as processes: where they are,
+ * the line a run on a lane has, and how one ends. The reader starts the
+ * generator beside it to place a call again, so each leads a process group,
+ * and an interruption signals the group: the generator ends its calls by BYE
+ * or CANCEL, and nothing goes on before the last process of the group has.
+ */
+import type { LaneFuzz, LaneView } from "@sip/rig"
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Schedule from "effect/Schedule"
+import { spawn } from "node:child_process"
+import * as path from "node:path"
+import { createInterface } from "node:readline"
+import { BIN_DIR_VARIABLE, routesItself } from "./base-lane-hosting.ts"
+
+/** The variable naming the directory of both binaries, ahead of any other place. */
+export const FUZZ_BIN_VARIABLE = "CALLFUZZ_BIN_DIR"
+
+export interface Binaries {
+  readonly generator: string
+  readonly reader: string
+}
+
+/** The binaries `env` names: in {@link FUZZ_BIN_VARIABLE}, else in the prebuilt binaries' directory, else the release build in `checkout`. */
+export const binariesOf = (env: NodeJS.ProcessEnv, checkout: string): Binaries => {
+  const dir = [env[FUZZ_BIN_VARIABLE], env[BIN_DIR_VARIABLE]].find((one) => one !== undefined && one !== "") ?? path.join(checkout, "target", "release")
+  return { generator: path.resolve(dir, "callfuzz-loadgen"), reader: path.resolve(dir, "callfuzz-out") }
+}
+
+/** What a run places. */
+export interface Ask {
+  /** The words of the cells to draw among; every cell where empty. */
+  readonly cells: string
+  readonly calls: number
+  /** Calls a second. */
+  readonly cps: number
+  readonly seed: string
+  /** The parties talk, and what each heard is judged. */
+  readonly audio: boolean
+}
+
+const matchOf = ({ extract, header, match }: LaneFuzz.Table): ReadonlyArray<string> => [
+  "--correlate",
+  match,
+  ...(header === undefined ? [] : ["--correlation-header", header]),
+  ...(extract === undefined ? [] : ["--correlation-extract", extract])
+]
+
+const audioOf = (lane: LaneView.Hosted, dir: string): ReadonlyArray<string> => [
+  "--fuzz-audio",
+  dir,
+  "--fuzz-audio-by",
+  lane.byAudio === undefined ? "packets" : "audio"
+]
+
+/** The generator's arguments for `ask` on `lane`, which states `fuzz`, its run in `dir`. */
+export const argsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table, ask: Ask, dir: string): ReadonlyArray<string> => {
+  const seconds = Math.max(1, Math.ceil(ask.calls / ask.cps))
+  const colon = fuzz.called.lastIndexOf(":")
+  return [
+    ...["--target", lane.sip.ingress],
+    ...["--bind-ip", fuzz.called.slice(0, colon), "--base-port", String(Number(fuzz.called.slice(colon + 1)) - 1)],
+    ...matchOf(fuzz),
+    ...(routesItself(lane) ? [] : ["--route-pin-to-uas"]),
+    ...["--scenario", "fz_cell=1", "--fuzz-seed", ask.seed],
+    ...(ask.cells === "" ? [] : ["--fuzz-cells", ask.cells]),
+    ...(fuzz.black_box === true ? ["--fuzz-black-box"] : []),
+    ...(ask.audio ? audioOf(lane, dir) : []),
+    ...["--cps", String(ask.calls / seconds), "--duration", String(seconds)],
+    ...["--metrics-addr", "127.0.0.1:0", "--background-record-every", "1", "--out-dir", dir],
+    ...["--message-records", path.join(dir, "message-log.jsonl"), "--message-records-whole"]
+  ]
+}
+
+/** Neither binary could be started, or it ended without its result. */
+export class GeneratorFailed extends Data.TaggedError("GeneratorFailed")<{ readonly detail: string }> {
+  override get message(): string {
+    return this.detail
+  }
+}
+
+export interface Ended {
+  readonly code: number | null
+  /** Its output, both streams. */
+  readonly said: string
+}
+
+/** How long the processes of a group have to end: the generator gives its calls ten seconds. */
+const STOPS_WITHIN = "15 seconds"
+
+/** Signals the group of `pid`; false where nothing of it is left. */
+const signalled = (pid: number, signal: NodeJS.Signals | 0): boolean => {
+  try {
+    return process.kill(-pid, signal)
+  } catch {
+    return false
+  }
+}
+
+/** Ends the group of `pid`: its calls first, and by force where that takes too long. */
+const ended = (pid: number): Effect.Effect<void> =>
+  Effect.sync(() => signalled(pid, "SIGTERM")).pipe(
+    Effect.andThen(Effect.sync(() => signalled(pid, 0)).pipe(Effect.repeat({ while: (left) => left, schedule: Schedule.spaced("50 millis") }))),
+    Effect.timeoutOrElse({ duration: STOPS_WITHIN, orElse: () => Effect.sync(() => signalled(pid, "SIGKILL")) }),
+    Effect.asVoid
+  )
+
+/** `command` run to its end with `args`, `env` over the process's own environment; `heard` takes each line of its output as it comes. */
+export const ran = (command: string, args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}, heard: (line: string) => void = () => undefined): Effect.Effect<Ended, GeneratorFailed> =>
+  Effect.callback<Ended, GeneratorFailed>((resume) => {
+    const child = spawn(command, args, { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } })
+    const said: Array<string> = []
+    for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", (line) => {
+      said.push(`${line}\n`)
+      heard(line)
+    })
+    child.once("error", (error) => resume(Effect.fail(new GeneratorFailed({ detail: `${command} does not start: ${error.message}` }))))
+    child.once("close", (code) => resume(Effect.succeed({ code, said: said.join("") })))
+    return child.pid === undefined ? Effect.void : ended(child.pid)
+  })
+
+export * as FuzzGenerator from "./fuzz-generator.ts"

@@ -155,6 +155,8 @@ export interface Interface {
    * `include` names among them whatever its age; or the runs `ids` names.
    */
   readonly read: (capture: string, options: ReadOptions) => Effect.Effect<ReadonlyArray<StoredRun>, SqlError>
+  /** The campaign run that the job `id` opened, by its campaign and its number; null where it opened none. */
+  readonly ofJob: (id: number) => Effect.Effect<{ readonly capture: string; readonly run: number } | null, SqlError>
   /** The runs `read` would answer for `options`, as headers: no result, no about. */
   readonly headers: (capture: string, options: HeaderOptions) => Effect.Effect<ReadonlyArray<RunHeader>, SqlError>
   /**
@@ -480,6 +482,16 @@ export const layer = Layer.effect(
       }))
     })
 
+    const ofJob = Effect.fn("CampaignRuns.ofJob")(function*(id: number) {
+      const [row] = yield* sql<{ capture: string; run: string }>`
+        SELECT c.capture, c.id AS run
+        FROM runs r JOIN campaign_run_lanes l ON l.run_id = r.id JOIN campaign_runs c ON c.id = l.campaign_run_id
+        WHERE r.job_id = ${id}
+        ORDER BY c.id DESC LIMIT 1
+      `
+      return row === undefined ? null : { capture: row.capture, run: Number(row.run) }
+    })
+
     const headers = Effect.fn("CampaignRuns.headers")(function*(capture: string, options: HeaderOptions) {
       const runs = yield* runRows(capture, options)
       const ids = runs.map((run) => run.id)
@@ -575,6 +587,7 @@ export const layer = Layer.effect(
       finish,
       read,
       headers,
+      ofJob,
       outcomes,
       refRuns,
       captures,

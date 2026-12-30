@@ -95,17 +95,16 @@ const calledSideOf = (found: LaneView.Hosted) => {
 }
 
 /**
- * The block's `routes_itself` on a standing lane binding its called
- * endpoints at fixed addresses and naming no `b2bua-runner` part: its system
- * is not the base's runner, and routes each call there by its own
- * configuration, so no dial is pinned. None elsewhere, a standing lane naming
- * that part included (the base's runner started by hand routes on the
- * header): the dial pins each call to the cell's egress.
+ * Whether the system of `found` routes each call by its own configuration, so
+ * that no dial is pinned: a standing lane binding its called endpoints at
+ * fixed addresses and naming no `b2bua-runner` part. Its system is not the
+ * base's runner, which routes on the pin, started by hand included.
  */
-const routingOf = (found: LaneView.Hosted) =>
+export const routesItself = (found: LaneView.Hosted): boolean =>
   found.sip.lifecycle === "standing" && found.sip.called.kind === "fixed" && !found.loaded.parts.has(RUNNER_PART)
-    ? { routes_itself: true }
-    : {}
+
+/** The block's `routes_itself`, where the system does ({@link routesItself}); none elsewhere: the dial pins each call to the cell's egress. */
+const routingOf = (found: LaneView.Hosted) => (routesItself(found) ? { routes_itself: true } : {})
 
 /**
  * The block of a simulated lane `found`: its name where a pack declares it,

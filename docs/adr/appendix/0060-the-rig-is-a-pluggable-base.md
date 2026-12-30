@@ -591,6 +591,12 @@ reason = "…"
 [media]                        # a hosted lane whose target carries media: how its media is judged
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
+[fuzz]                         # where its system sends the calls the generator draws; absent, it runs none
+called = "127.0.0.1:5171"      # the generator's called party; its caller is on the port before, its transfer target on the port after
+match = "to-user"              # what tells its calls apart there: to-user | header | call-id
+# header = "X-Correlation"      # with header: the one the system copies to the called side
+# extract = "^[^-]+-(.*)$"      # with call-id: the pattern whose first group is the caller's Call-ID
+# black_box = true             # a system that is not the reference one: only calls no compliant system may fail
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
 # site_refusal = "…"            # top level: why the site starts no replay on this lane (a capture's,
@@ -768,6 +774,11 @@ where stated. The table says nothing on a lane whose target carries no media, an
 `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
 its block as before.
 
+`[fuzz]` lets a fuzz job run on a lane on the real clock (ADR-0092 item 15, `docs/testing/callfuzz.md`).
+The lane's locks cover the three addresses of the generator. The generator pins each call to the called
+address by `X-Api-Call`, but on a standing lane with fixed called addresses and no `b2bua-runner` part, whose
+system routes the call itself.
+
 ```toml
 [media]
 judged_by = "audio"            # packets | audio
@@ -838,8 +849,9 @@ while it runs, where an operation acting on it finds it; the `sip-capture` part'
 takes each SIP datagram (`B2BUA_CAPTURE`, `sip-net` `CaptureEndpoint`), a packet capture with no
 privilege and no tool; the `cdr-file` part's takes each call's record, a JSON line each
 (`B2BUA_CDR_FILE`, `b2bua-runner-kit` `FileCdrWriter`). The base's
-campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, or one
-its manifest declares (§16 `[campaign.<name>]`); the run names its setup (`--setup`).
+campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, one
+its manifest declares (§16 `[campaign.<name>]`), or one of the workspace's `rig.toml`, which stands
+in place of the pack's of its name; the run names its setup (`--setup`) where the campaign states none.
 
 ## 14. The minimal case form
 
@@ -896,6 +908,7 @@ lanes = ["reference"]          # absent, every lane
 [modules]
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
+session = "./session.ts"       # what the pack adds to an agent's session (ADR-0092 item 16)
 [deltas]
 lists = "./deltas"             # the lane lists of the ready classifier over the generic delta rows (ADR-0062)
 [decides]

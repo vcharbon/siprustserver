@@ -1,0 +1,103 @@
+/** What the directory of a fuzz run holds: how many calls are over, and once `callfuzz-out judge` read it, the ways they failed. */
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Schema from "effect/Schema"
+import * as path from "node:path"
+
+const Verdict = Schema.Struct({
+  placed: Schema.Number,
+  failed: Schema.Number,
+  error: Schema.NullOr(Schema.String),
+  signatures: Schema.Array(Schema.Struct({
+    sig: Schema.String,
+    check: Schema.String,
+    clause: Schema.NullOr(Schema.String),
+    rule: Schema.NullOr(Schema.String),
+    step: Schema.NullOr(Schema.String),
+    calls: Schema.Number
+  }))
+})
+
+const Finding = Schema.Struct({
+  sig: Schema.String,
+  seed: Schema.String,
+  call_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  observed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  draw: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+
+const decoded = Schema.decodeEffect(Schema.fromJsonString(Finding))
+
+/** One way the calls of a run failed. */
+export interface Signature {
+  readonly signature: string
+  /** The calls that failed so. */
+  readonly count: number
+  /** The seed of the first of them. */
+  readonly seed: string
+  /** What failed, in one line. */
+  readonly line: string
+  /** What the first call was drawn as. */
+  readonly draw: string
+}
+
+export interface Judged {
+  readonly placed: number
+  readonly failed: number
+  /** The most frequent first. */
+  readonly signatures: ReadonlyArray<Signature>
+}
+
+const VERDICT = "verdict.json"
+
+/** Whether the run in `dir` is judged. */
+export const isJudged = (dir: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(path.join(dir, VERDICT))).pipe(Effect.orElseSucceed(() => false))
+
+/**
+ * The run in `dir` as judged, its calls told apart by `by`: the judge's own
+ * counts, by seed, hold for a run that draws each call once, and those by
+ * Call-ID for one that places the call of a seed several times.
+ */
+export const judged = Effect.fn("FuzzRun.judged")(function*(dir: string, by: "seed" | "call-id" = "seed") {
+  const fs = yield* FileSystem.FileSystem
+  const verdict = yield* Effect.flatMap(fs.readFileString(path.join(dir, VERDICT)), Schema.decodeEffect(Schema.fromJsonString(Verdict)))
+  const lines = (yield* fs.readFileString(path.join(dir, "findings.jsonl"))).split("\n").filter((line) => line !== "")
+  const findings = yield* Effect.forEach(lines, (line) => decoded(line))
+  const callsOf = (some: typeof findings): number => new Set(some.map((one) => one.call_id ?? one.seed)).size
+  const signatures = verdict.signatures.flatMap(({ calls, check, clause, rule, sig, step }): ReadonlyArray<Signature> => {
+    const those = findings.filter((one) => one.sig === sig)
+    const [first] = those
+    if (first === undefined) return []
+    const what = [check, clause, rule, step].filter((word) => word !== null && word !== "").join(" ")
+    const seen = [["expected", first.expected], ["observed", first.observed]].flatMap(([word, text]) => (text ? [`${word} ${text}`] : []))
+    return [{ signature: sig, count: by === "seed" ? calls : callsOf(those), seed: first.seed, line: [what, seen.join(", ")].filter((part) => part !== "").join(": "), draw: first.draw ?? "" }]
+  })
+  return {
+    placed: verdict.placed,
+    failed: by === "seed" ? verdict.failed : callsOf(findings),
+    signatures: signatures.sort((one, other) => other.count - one.count)
+  } satisfies Judged
+})
+
+const NEWLINE = 10
+
+/** Reads how many calls of the run in `dir` are over, further at each call; none where the run has written nothing. */
+export const counter = (dir: string) => {
+  const file = path.join(dir, "call-outcomes.jsonl")
+  let read = 0n
+  let over = 0
+  return Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const { size } = yield* fs.stat(file)
+    if (size === read) return over
+    const handle = yield* fs.open(file)
+    yield* handle.seek(read, "start")
+    const bytes = new Uint8Array(Number(size - read))
+    read += yield* handle.read(bytes)
+    over += bytes.filter((byte) => byte === NEWLINE).length
+    return over
+  }).pipe(Effect.scoped, Effect.orElseSucceed(() => over))
+}
+
+export * as FuzzRun from "./fuzz-run.ts"

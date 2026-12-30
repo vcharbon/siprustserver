@@ -13,5 +13,13 @@ up = "start it with freeswitch/container up in the example pack"
 strategy = "ruri-user"
 window_ms = 2000
 
+# The calls of a fuzz job reach the called address too, told apart by the user
+# of the To, which the dialplan keeps. FreeSWITCH is not the reference system,
+# so only calls that no compliant system may fail are drawn.
+[fuzz]
+called = "127.0.0.1:5382"
+match = "to-user"
+black_box = true
+
 [parts]
 container = "freeswitch"

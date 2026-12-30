@@ -42,6 +42,8 @@ export * as JudgeRun from "./judge-run.js"
 export * as Lane from "./lane.js"
 export * as LaneCatalog from "./lane-catalog.js"
 export * as LaneDifferences from "./lane-differences.js"
+
+export * as LaneFuzz from "./lane-fuzz.js"
 export * as LaneView from "./lane-view.js"
 export * as Lanes from "./lanes.js"
 export * as LockName from "./lock-name.js"

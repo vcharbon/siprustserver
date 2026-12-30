@@ -4,15 +4,15 @@
  * it reads (`base-campaign.ts` `catalogOf`: the workspace's lane and part
  * files where `SIPRIG_WORKSPACE` names one, else the pack's own) as a capture
  * replay reads them (`base-preparations.ts` `replayCatalogOf`), its first
- * lane the default, the campaigns its manifest declares
+ * lane the default, the campaigns its manifest and the workspace declare
  * (`base-campaigns.ts`); with no pack named, the title "siprig", no lane and no campaign, its
  * rig path the workspace's. A lane whose files do not read is left out, a refused lane
- * catalog or preparer leaves it no lane, each said in one line; a refused manifest or rig path fails it.
+ * catalog or preparer leaves it no lane, each said in one line; a refused manifest, configuration file or rig path fails it.
  */
 import { LaneCatalog, RigPath } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import { catalogOf, manifestOf } from "./base-campaign.ts"
-import { declaredOf } from "./base-campaigns.ts"
+import { definedOf } from "./base-campaigns.ts"
 import { BasePreparations } from "./base-preparations.ts"
 import { LAB, packOf } from "./base-site-pack.ts"
 import { of as workspaceOf, packDirOf } from "./base-workspace.ts"
@@ -41,5 +41,6 @@ export const sitePackOf = (env: NodeJS.ProcessEnv) =>
         Effect.andThen(Effect.logWarning(`the site lists no lane: ${refused.message}`), noLanesOf(pack, workspace))
       )
     )
-    return packOf(manifest.title, lanes, declaredOf(manifest))
+    const defined = definedOf(manifest, workspace)
+    return packOf(manifest.title, lanes, yield* Effect.mapError(defined, (reason) => new Error(reason)), defined)
   })
