@@ -90,7 +90,7 @@ export const bash = (command: string, cwd: string, write: (text: string) => void
           Stream.decodeText(),
           Stream.runForEach((text) => Effect.sync(() => output.add(text))),
           Effect.ensuring(Effect.sync(() => child.stdout.resume())),
-          Effect.forkChild
+          Effect.forkChild({ startImmediately: true })
         )
         const code = yield* Effect.promise(() => ended)
         yield* Fiber.await(reading).pipe(Effect.timeoutOption(DRAINS))
