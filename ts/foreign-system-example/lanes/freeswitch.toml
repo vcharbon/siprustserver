@@ -4,7 +4,7 @@
 # so the two calls run at once.
 system = "127.0.0.1:5380"
 called = "127.0.0.1:5382"
-description = "FreeSWITCH in a container started by hand, on loopback"
+description = "FreeSWITCH in a container started by hand, on loopback; it takes a call to a number from 5550100 to 5550299, and to no other"
 
 [sip]
 up = "start it with freeswitch/container up in the example pack"

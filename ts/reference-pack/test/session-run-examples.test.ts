@@ -1,0 +1,60 @@
+/**
+ * The examples a session gives of calls of several lengths and of a call both
+ * parties talk in, each run as it is printed; the paths they name, which are there.
+ */
+import * as Effect from "effect/Effect"
+import * as fs from "node:fs"
+import * as path from "node:path"
+import { describe, expect, it } from "vitest"
+import { PACK, skipping } from "./base-route.ts"
+import { asked, onReference, opened, type Place, valued } from "./session-harness.ts"
+
+/** The examples of `topic`, one text each. */
+const examplesOf = (place: Place, id: string, topic: string) =>
+  Effect.flatMap(asked(place, id, `print(examples("${topic}"))`), (answer) =>
+    answer._tag === "Done" ? Effect.succeed(answer.printed.split(/\n\n(?=\/\/ [A-Z])/)) : Effect.die(new Error(JSON.stringify(answer))))
+
+describe.skipIf(skipping)("the examples of a run", () => {
+  it("name the lane of another pack on the real clock, whose system no example of this pack knows", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        process.env["SIPRIG_PACK"] = path.join(PACK, "..", "foreign-system-example")
+        delete process.env["SIPRIG_WORKSPACE"]
+        const { id } = yield* opened(place)
+        for (const topic of ["run", "fuzz", "campaign", "audio", "flow"]) {
+          const named = (yield* examplesOf(place, id, topic)).join("\n").match(/\blanes?: \[?"([^"]+)"/g) ?? []
+          expect(new Set(named.map((one) => one.replace(/.*"(.+)"/, "$1")).filter((lane) => lane !== "simulated")), topic).toEqual(new Set(["freeswitch"]))
+        }
+      })))
+
+  it("sweeps the lengths of a call, each lasting what it states", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        const [first, ...others] = yield* examplesOf(place, id, "run")
+        const sweep = others.find((example) => example.includes("holdsMs"))!
+        expect(yield* asked(place, id, first!.split("// the next call")[0]!)).toMatchObject({ _tag: "Done" })
+        expect(yield* asked(place, id, sweep), sweep).toMatchObject({ _tag: "Done" })
+        const lasted = `swept.results.map(({ messages, status }) => {
+  const at = (method: string) => messages.find((message) => message.method === method && message.direction === "sent")!
+  return [status, at("BYE").leg, Math.round(at("BYE").at - at("ACK").at)]
+})`
+        expect(yield* valued(place, id, "", lasted)).toEqual([["pass", "B", 1], ["pass", "B", 5], ["pass", "B", 15]])
+        const named = [first, ...others].join("\n").match(/\/\S+\.(?:md|ts)\b/g) ?? []
+        expect(named.filter((file) => file.startsWith("/") && file.includes("basic-case/")).map((file) => fs.existsSync(file))).toEqual([true, true])
+      })))
+
+  it("has both parties heard for as long as the call lasts, on a lane that carries media", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        const [example] = yield* examplesOf(place, id, "audio")
+        expect(yield* asked(place, id, example!), example).toMatchObject({ _tag: "Done" })
+        const heard = "spoken.results.map(({ heard, status }) => [status, spoken.notes.length, heard.map(({ listener, from, to }) => [listener, Math.round(to - from)])])"
+        expect(yield* valued(place, id, "", heard)).toEqual([["pass", 0, [["B", 3], ["A", 3]]]])
+        const kept = yield* valued(place, id, "", "spoken.results[0]?.bundle")
+        expect(fs.readdirSync(`${kept}/media`).filter((file) => file.endsWith(".wav"))).toHaveLength(2)
+        const calls = /^\/\/ (\S+): hold-and-resume/m.exec(example!)?.[1]
+        for (const file of ["hold-and-resume.ts", "telephone-events.ts", "early-media.ts"]) expect(fs.existsSync(`${calls}/${file}`), file).toBe(true)
+      }), (lane) => lane.replace("media = false", "media = true")))
+})

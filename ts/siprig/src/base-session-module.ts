@@ -57,4 +57,12 @@ export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   services: Layer.merge(NodeServices.layer, Roots.layer(LAB))
 }
 
-export const sessionModule = sessionModuleOf(PACK, "simulated", "reference")
+/** The lane the examples name: the first of the pack's or the workspace's on the real clock, the reference pack's where none reads. */
+export const exampleLane = await PACK.catalog.pipe(
+  Effect.map(({ lanes }) => lanes.find(({ kind }) => kind === "hosted")?.id),
+  Effect.orElseSucceed(() => undefined),
+  Effect.provide(NodeServices.layer),
+  Effect.runPromise
+) ?? "reference"
+
+export const sessionModule = sessionModuleOf(PACK, "simulated", exampleLane)

@@ -52,8 +52,8 @@ it("refuses what a session does not run, with what to write instead", () =>
         "const { readFileSync } = require(\"node:fs\")"
       ], session.run)
       expect(refused.map(errorOf)).toEqual([
-        "1:8 `yield*` takes an Effect, and this is a value of type number[].",
-        "1:8 `yield*` takes an Effect, and this is a value of type Option<number>.",
+        "1:8 `yield*` takes an Effect, and this is a value of type number[]: write it without `yield*`.",
+        "1:8 `yield*` takes an Effect, and this is a value of type Option<number>: write it without `yield*`.",
         expect.stringMatching(/^2:20 .*Effect\.forEach/),
         expect.stringMatching(/^1:26 require\(\.\.\.\) is not offered.*import/)
       ])

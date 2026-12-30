@@ -52,6 +52,9 @@ the host other than loopback, which `ext-sip-ip` and `ext-rtp-ip` set to `127.0.
 change. An `o=`
 line identifies the session (RFC 4566 §5.2): no endpoint sends media to it.
 
+A lane's `description` is what an agent and a reader know of its system: this one's says which numbers
+the dialplan takes. State the same of a system that answers 404 to any other.
+
 ## Running it
 
 Prerequisites: docker; a node that runs a TypeScript file with its types stripped by default

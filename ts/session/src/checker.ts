@@ -206,7 +206,7 @@ export class Checker {
     const type = checker.getTypeAtLocation(yielded)
     return checker.isTypeAssignableTo(type, this.#anyEffect(checker))
       ? `This Effect needs a service the session does not have: provide it with \`Effect.provide\` first.\n${message}`
-      : `\`yield*\` takes an Effect, and this is a value of type ${Snapshots.shown(checker.typeToString(type))}.`
+      : `\`yield*\` takes an Effect, and this is a value of type ${Snapshots.shown(checker.typeToString(type))}: write it without \`yield*\`.`
   }
 
   #anyEffect(checker: ts.TypeChecker): ts.Type {

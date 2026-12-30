@@ -8,6 +8,7 @@ export const flowExampleOn = (lane: string): Example => ({
   code: `
 import { ANSWER, CallFlow, defineFlow, OFFER, REWRITE } from "@sip/basic-case"
 type Msg = Parameters<CallFlow["send"]>[1]
+// The callee is a number the lane's system takes a call to: its target in lanes() may say which
 const call = { title: "a later fork answers", caller: "sip:alice@atlanta.example.com", callee: "sip:bob@biloxi.example.com", note: "reliable rings, an early UPDATE" }
 const flow = new CallFlow()
 const sdp = (ref: string) => ({ ref, rewrite: [...REWRITE] })

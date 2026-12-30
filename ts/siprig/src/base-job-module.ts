@@ -16,7 +16,7 @@ import { definedOf } from "./base-campaigns.ts"
 import { layerOf } from "./base-campaign-services.ts"
 import { envOf } from "./base-deployment.ts"
 import { BaseLauncher } from "./base-launcher.ts"
-import { PACK, packed, workspace } from "./base-session-module.ts"
+import { exampleLane, PACK, packed, workspace } from "./base-session-module.ts"
 import { CHECKOUT, sessionsOf } from "./base-site-pack.ts"
 import { FuzzGenerator } from "./fuzz-generator.ts"
 import { type JobPack, jobModuleOf } from "./job-module.ts"
@@ -42,4 +42,4 @@ const JOBS: JobPack<LaneView.View, NodeServices.NodeServices> = {
   services: PACK.services
 }
 
-export const sessionModule = jobModuleOf(JOBS, { fuzzed: "reference", campaign: { files: ["cases.ts"], lane: "reference" } })
+export const sessionModule = jobModuleOf(JOBS, { fuzzed: exampleLane, campaign: { files: ["cases.ts"], lane: exampleLane } })
