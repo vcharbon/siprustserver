@@ -15,13 +15,18 @@ export interface Snapshot {
   /** A hash of its text and of every workspace file it reaches. */
   readonly version: string
   readonly text: string
-  /** The workspace files its imports name, by specifier. */
+  /** The JavaScript file that runs in its place, where it only declares the types of one. */
+  readonly runs?: string
+  /** The workspace files its imports name, by specifier; those of the file that runs in its place too. */
   readonly imports: ReadonlyMap<string, Snapshot>
 }
 
-/** A file as it stands now: its text, and the workspace files its imports name. */
+/** A file as it stands now: its texts, and the workspace files its imports name. */
 interface Standing {
   readonly text: string
+  readonly runs?: string
+  /** What tells one version of it from another. */
+  readonly hashed: string
   readonly imports: ReadonlyMap<string, string>
 }
 
@@ -40,6 +45,14 @@ const reached = <A>(from: A, next: (one: A) => Iterable<A>): ReadonlyArray<A> =>
 
 const specifiersOf = (file: string, text: string): ReadonlyArray<string> =>
   file.endsWith(".json") ? [] : ts.preProcessFile(text, true, false).importedFiles.map(({ fileName }) => fileName)
+
+const DECLARATION = /\.d\.([cm]?)ts$/
+
+/** The JavaScript file whose types `file` declares; undefined for one that is no declaration file. */
+const declaredBy = (file: string): string | undefined => (DECLARATION.test(file) ? file.replace(DECLARATION, ".$1js") : undefined)
+
+/** The declaration file that would state the types of the JavaScript `file`. */
+const declarationOf = (file: string): string => file.replace(/\.([cm]?)js$/, ".d.$1ts")
 
 /** The directory at the workspace's root a snapshot's module stands in for the checker. */
 const VERSION_DIRECTORY = /\.v-[0-9a-f]{16}\//g
@@ -60,9 +73,9 @@ export class Snapshots {
     return this.#taken.get(name)
   }
 
-  /** The snapshot of `file` at `version`, where one was taken. */
+  /** The snapshot of `file` at `version`, or of the file that declares its types, where one was taken. */
   at(file: string, version: string): Snapshot | undefined {
-    return this.#taken.get(this.nameOf({ file, version }))
+    return this.#taken.get(this.nameOf({ file, version })) ?? this.#taken.get(this.nameOf({ file: declarationOf(file), version }))
   }
 
   /** `text` with each name of a snapshot given as the file's. */
@@ -84,15 +97,15 @@ export class Snapshots {
       return known.imports.values()
     }
     const versions = new Map(reached(file, importsOf).map((one) =>
-      [one, hashOf(reached(one, importsOf).toSorted().flatMap((other) => [other, standing.get(other)!.text]))] as const
+      [one, hashOf(reached(one, importsOf).toSorted().flatMap((other) => [other, standing.get(other)!.hashed]))] as const
     ))
     const snapshotOf = (one: string): Snapshot => {
       const version = versions.get(one)!
       const known = this.at(one, version)
       if (known !== undefined) return known
-      const { imports, text } = standing.get(one)!
+      const { imports, runs, text } = standing.get(one)!
       const led = new Map<string, Snapshot>()
-      const snapshot = { file: one, version, text, imports: led }
+      const snapshot = { file: one, version, text, imports: led, ...(runs === undefined ? {} : { runs }) }
       this.#taken.set(this.nameOf(snapshot), snapshot)
       for (const [specifier, target] of imports) led.set(specifier, snapshotOf(target))
       return snapshot
@@ -102,9 +115,14 @@ export class Snapshots {
 
   #standing(file: string): Standing {
     const text = ts.sys.readFile(file) ?? ""
+    const runs = declaredBy(file)
+    const code = runs === undefined ? undefined : ts.sys.readFile(runs)
+    const specifiers = [...specifiersOf(file, text), ...(runs === undefined || code === undefined ? [] : specifiersOf(runs, code))]
     return {
       text,
-      imports: new Map(specifiersOf(file, text).flatMap((specifier) => {
+      hashed: `${text}${code ?? ""}`,
+      ...(runs === undefined ? {} : { runs }),
+      imports: new Map(specifiers.flatMap((specifier) => {
         const target = this.find(specifier, file)
         return target === undefined ? [] : [[specifier, target] as const]
       }))

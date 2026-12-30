@@ -144,8 +144,10 @@ export class Checker {
     return this.#errorsOf(file)
   }
 
+  /** The errors of `file`; none for one the check does not read, as JavaScript that only a declared file imports. */
   #errorsOf(file: string): ReadonlyArray<ts.Diagnostic> {
     const source = this.#last!.getSourceFile(file)
+    if (source === undefined) return []
     return [...this.#last!.getSyntacticDiagnostics(source), ...this.#last!.getSemanticDiagnostics(source)]
       .filter((d) => d.category === ts.DiagnosticCategory.Error)
   }

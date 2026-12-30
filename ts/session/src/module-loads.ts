@@ -4,9 +4,10 @@
  * whatever its directory says, or JSON: one snapshot is one module, so an
  * unchanged file is the module already loaded. A package the session offers,
  * imported by its code or by a file of the workspace, resolves from the module
- * that offers it.
+ * that offers it, and any other one from the workspace.
  */
 import { registerHooks } from "node:module"
+import * as path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import * as vm from "node:vm"
 import ts from "typescript"
@@ -24,8 +25,8 @@ export interface Workspace {
   readonly standing: (specifier: string, containing: string) => Snapshot | undefined
 }
 
-/** The scheme a session's own code imports an offered package by, then the workspace's root and the specifier. */
-const OFFERED = "session-offered:"
+/** The scheme a session's own code imports what is no workspace file by, then the workspace's root and the specifier. */
+const ASKED = "session-asked:"
 
 /** Node's own `import()`, which a test runner does not take over. */
 const load = vm.compileFunction("return import(url)", ["url"], {
@@ -44,7 +45,10 @@ const offeredBy = (workspace: Workspace | undefined, specifier: string): string 
   return from === undefined ? undefined : pathToFileURL(from).href
 }
 
-const urlOf = ({ file, version }: Snapshot): string => `${pathToFileURL(file).href}?version=${version}`
+const urlOf = ({ file, runs, version }: Snapshot): string => `${pathToFileURL(runs ?? file).href}?version=${version}`
+
+/** Where the specifiers of the code of the session at `root` resolve from. */
+const codeAt = (root: string): string => pathToFileURL(path.join(root, "code.ts")).href
 
 /** The snapshot a module's URL names. */
 const snapshotOf = (url: string | undefined): Snapshot | undefined => {
@@ -62,10 +66,10 @@ const leadingTo = (snapshot: Snapshot) =>
     : { url: urlOf(snapshot), format: "module", shortCircuit: true }
 
 /** The specifier a session's own code imports, with the workspace it stands in; undefined for an import of a module. */
-const askedByCode = (asked: string): { readonly workspace: Workspace | undefined; readonly specifier: string } | undefined => {
-  if (!asked.startsWith(OFFERED)) return undefined
-  const [root, specifier] = JSON.parse(asked.slice(OFFERED.length)) as [string, string]
-  return { workspace: workspaces.get(root), specifier }
+const askedByCode = (asked: string): { readonly root: string; readonly workspace: Workspace | undefined; readonly specifier: string } | undefined => {
+  if (!asked.startsWith(ASKED)) return undefined
+  const [root, specifier] = JSON.parse(asked.slice(ASKED.length)) as [string, string]
+  return { root, workspace: workspaces.get(root), specifier }
 }
 
 const COMPILED: ts.CompilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, inlineSourceMap: true, inlineSources: true }
@@ -77,18 +81,20 @@ const register = (): void => {
     resolve: (asked, context, next) => {
       const itself = snapshotOf(asked)
       if (itself !== undefined) return leadingTo(itself)
+      const code = askedByCode(asked)
+      if (code !== undefined) return next(code.specifier, { ...context, parentURL: offeredBy(code.workspace, code.specifier) ?? codeAt(code.root) })
       const parent = fileOf(context.parentURL)
-      const { specifier, workspace } = askedByCode(asked) ?? { specifier: asked, workspace: parent === undefined ? undefined : holding(parent) }
-      if (workspace === undefined) return next(specifier, context)
-      const from = offeredBy(workspace, specifier)
-      if (from !== undefined) return next(specifier, { ...context, parentURL: from })
-      const imported = parent === undefined ? undefined : snapshotOf(context.parentURL)?.imports.get(specifier) ?? workspace.standing(specifier, parent)
-      return imported === undefined ? next(specifier, context) : leadingTo(imported)
+      const workspace = parent === undefined ? undefined : holding(parent)
+      if (workspace === undefined) return next(asked, context)
+      const from = offeredBy(workspace, asked)
+      if (from !== undefined) return next(asked, { ...context, parentURL: from })
+      const imported = parent === undefined ? undefined : snapshotOf(context.parentURL)?.imports.get(asked) ?? workspace.standing(asked, parent)
+      return imported === undefined ? next(asked, context) : leadingTo(imported)
     },
     load: (url, context, next) => {
       const snapshot = snapshotOf(url)
       if (snapshot !== undefined && isJson(snapshot)) return { format: "json", source: snapshot.text, shortCircuit: true }
-      if (snapshot === undefined || !snapshot.file.endsWith(".ts")) return next(url, context)
+      if (snapshot === undefined || snapshot.runs !== undefined || !snapshot.file.endsWith(".ts")) return next(url, context)
       const { outputText } = ts.transpileModule(snapshot.text, { compilerOptions: COMPILED, fileName: snapshot.file })
       return { format: "module", source: outputText, shortCircuit: true }
     }
@@ -103,9 +109,5 @@ export const serve = (workspace: Workspace): () => void => {
 }
 
 /** The module `specifier` names in the code of the session at `workspace`: `snapshot`, where the checker read it as a workspace file. */
-export const loaded = (workspace: Workspace, specifier: string, snapshot: Snapshot | undefined): Promise<Readonly<Record<string, unknown>>> => {
-  if (snapshot !== undefined) return load(urlOf(snapshot))
-  return load(packageOf(specifier) === undefined || offeredBy(workspace, specifier) === undefined
-    ? specifier
-    : `${OFFERED}${JSON.stringify([workspace.root, specifier])}`)
-}
+export const loaded = (workspace: Workspace, specifier: string, snapshot: Snapshot | undefined): Promise<Readonly<Record<string, unknown>>> =>
+  load(snapshot === undefined ? `${ASKED}${JSON.stringify([workspace.root, specifier])}` : urlOf(snapshot))
