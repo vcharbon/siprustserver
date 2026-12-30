@@ -50,6 +50,42 @@ async fn a_rebuilt_invite_is_cancelled_from_its_zone_alone() {
     assert!(layer.cancelled());
 }
 
+/// An answered BYE rebuilt from its record repeats its 200 to a copy from its zone alone
+/// (RFC 3261 §17.2.2).
+#[tokio::test(start_paused = true)]
+async fn a_rebuilt_answer_is_repeated_to_its_zone_alone() {
+    let layer = layer_of_zones().await;
+    let she_listens_at = "192.0.2.7:5555";
+    let mut hers = layer.peer(she_listens_at).await;
+    let mut theirs = layer.peer(THEIRS).await;
+    assert_eq!(heard(&mut hers).await, "", "she is connected by now");
+    let bye = inbound_request("BYE", "z9hG4bK-answered", "answered", Some("b"));
+    let branch = "branch=z9hG4bK-answered";
+    let from_her = format!("{branch};received=192.0.2.7");
+    let as_received = String::from_utf8(bye.clone()).expect("text").replace(branch, &from_her);
+    let ok = sip_message::generators::generate_response(
+        &request_of(as_received.as_bytes()),
+        200,
+        "OK",
+        &sip_message::generators::GenerateResponseOpts::default(),
+    );
+    let seed = TxnSeed::ServerNonInviteAnswered {
+        response: ok.expect("a 200"),
+        dest: addr(she_listens_at),
+        bound_ms: 32_000,
+        leg_id: None,
+    };
+    let seed = HomedSeed { zone: zone_at(HERS), ..seed.into() };
+    assert_eq!(layer.txn.seed("w0|answered|atag", vec![seed]).await.expect("open"), 1);
+    assert!(heard(&mut hers).await.starts_with("SIP/2.0 200 "), "sent at the seed");
+
+    theirs.write_all(&bye).await.expect("writes");
+    assert!(heard(&mut theirs).await.starts_with("SIP/2.0 500 "), "its identity is in use");
+    assert_eq!(heard(&mut hers).await, "", "and nothing is repeated");
+    hers.write_all(&bye).await.expect("writes");
+    assert!(heard(&mut hers).await.starts_with("SIP/2.0 200 "));
+}
+
 /// Its record names no zone: whoever cancels it may be of any.
 #[tokio::test(start_paused = true)]
 async fn an_invite_whose_zone_is_not_known_is_cancelled_by_none() {
