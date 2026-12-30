@@ -42,8 +42,9 @@ describe.skipIf(!served || skipping)("the example of a check in code", () => {
         const kept = example.split("\n").filter((line) => line.startsWith("//   ")).map((line) => line.slice(5))
         fs.writeFileSync(
           path.join(place.workspace, "ringing.ts"),
-          [stated.replace("import { defineBasicCase }", "import { type CaseCheck, type Checks, defineBasicCase }"), ...kept].join("\n")
+          [stated, ...kept].join("\n")
         )
+        expect(yield* valued(place, id, `const read = yield* load("ringing.ts")`, "read.map(({ check }) => typeof check)")).toEqual(["function"])
         const answer = yield* asked(place, id, `yield* campaign.start(["ringing.ts"], { lanes: ["simulated"] })`)
         const job = answer._tag === "Job" ? answer.id : expect.fail(JSON.stringify(answer))
         expect(yield* valued(place, id, `const ran = yield* (yield* (yield* job(${job})).ended()).result()`, "ran.map(({ passed, failed }) => [passed, failed])")).toEqual([[1, 0]])

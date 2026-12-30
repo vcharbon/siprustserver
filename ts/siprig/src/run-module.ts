@@ -98,7 +98,7 @@ print(all, red[0]?.failures, red[0]?.ladder())`
     topic: "check",
     title: "Check in code what no expectation of a case can say, over the finished call",
     code: `
-import { defineBasicCase } from "@sip/basic-case"
+import { type CaseCheck, type Checks, defineBasicCase } from "@sip/basic-case"
 const ringing = defineBasicCase({
   title: "ring in time",
   shape: "basic_call",
@@ -116,7 +116,7 @@ const inTime: CaseCheck = (call) => {
 }
 const timed = yield* run({ ...ringing, check: inTime }, { lane: "${lane}" })
 print(timed, timed.results[0]?.failures)
-// To keep it, put both in a file of the workspace, the check by the title of its case; load, run and campaign.start use it:
+// To keep it, put all but the run in a file of the workspace, and after it the check by the title of its case:
 //   export default [ringing]
 //   export const checks: Checks = { "ring in time": inTime }`
   },
