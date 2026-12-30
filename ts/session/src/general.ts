@@ -1,6 +1,7 @@
 /** The module of the functions every session offers. */
 import * as Effect from "effect/Effect"
 import { fileURLToPath } from "node:url"
+import { bash } from "./bash.ts"
 import type { General } from "./general-surface.ts"
 import type { Example, SessionModule } from "./session-module.ts"
 
@@ -35,6 +36,13 @@ const read = yield* Effect.fail("no answer").pipe(Effect.catch((error) => Effect
 read`
   },
   {
+    topic: "session",
+    title: "Run a shell command and use what it wrote",
+    code: `
+const { code, output } = yield* bash("git status --short")
+code === 0 ? output.split("\\n").length : 0`
+  },
+  {
     topic: "long calls",
     title: "Follow a call that answered Running, then take its value",
     code: `
@@ -60,6 +68,7 @@ export const general: SessionModule = {
         calls: host.calls,
         output: host.output,
         wait: (id, options) => host.wait(id, options?.seconds ?? WAIT_S),
+        bash: (command) => bash(command, host.workspace, host.print),
         print: (...values) => host.print(values.map(host.shown).join(" "))
       }
       return { ...functions }

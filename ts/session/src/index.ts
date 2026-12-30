@@ -10,7 +10,7 @@
  * session has, and the package knows nothing of what the others do.
  */
 export * from "./answer.ts"
-export { SessionClient } from "./session-client.ts"
+export { type OpenOptions, SessionClient } from "./session-client.ts"
 export { type SessionRecord } from "./session-directory.ts"
 export * from "./session-errors.ts"
 export * from "./session-module.ts"

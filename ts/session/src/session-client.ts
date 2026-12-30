@@ -28,6 +28,10 @@ export interface OpenOptions {
   readonly modules?: ReadonlyArray<string>
   /** How long the session stays with no call and nothing running. */
   readonly idle?: Duration.Input
+  /** What the modules read as `SessionHost.options`. */
+  readonly options?: Readonly<Record<string, string>>
+  /** The session's id, which no running session has; one of its own by default. */
+  readonly id?: string
 }
 
 export const DEFAULT_IDLE: Duration.Input = "8 hours"
@@ -46,9 +50,6 @@ const shownTime = (time: Duration.Input): string => Duration.format(Duration.fro
 
 /** The time a session takes to open at most, its modules made. */
 const OPENS: Duration.Input = "2 minutes"
-
-/** The bytes a unix socket's path holds, its closing zero left out. */
-const SOCKET_PATH_MAX = 107
 
 const NEW_SESSION = "Open a new session: leave the session id out."
 
@@ -84,19 +85,17 @@ export const open = Effect.fn("SessionClient.open")(function*(root: string, opti
   const workspace = yield* fs.realPath(options.workspace).pipe(
     Effect.mapError((error) => notOpened(`the workspace ${options.workspace} does not read: ${error.message}`, "Name a directory that exists."))
   )
-  const id = yield* SessionDirectory.freeId(root)
+  const id = options.id ?? (yield* SessionDirectory.freeId(root))
   const directory = SessionDirectory.directoryOf(root, id)
-  const socket = SessionDirectory.socketOf(directory)
-  if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) {
-    return yield* notOpened(`${socket} is longer than the ${SOCKET_PATH_MAX} bytes a socket's path holds`, "Give the sessions a shorter root.")
-  }
   yield* SessionDirectory.removeOld(root)
+  yield* fs.remove(SessionDirectory.socketOf(directory), { force: true }).pipe(Effect.mapError((error) => notOpened(error.message)))
   const start = yield* Schema.encodeEffect(StartLine)({
     id,
     directory,
     workspace,
     modules: options.modules ?? [],
-    idle: Duration.toMillis(options.idle ?? DEFAULT_IDLE)
+    idle: Duration.toMillis(options.idle ?? DEFAULT_IDLE),
+    options: options.options ?? {}
   }).pipe(Effect.orDie)
   const launched = yield* Detached.launch(directory, command(start), { cwd: workspace }).pipe(Effect.mapError((error) => notOpened(error.message)))
   const record = yield* served(directory, launched.log).pipe(Effect.timeoutOption(OPENS))
@@ -105,8 +104,24 @@ export const open = Effect.fn("SessionClient.open")(function*(root: string, opti
   return yield* notOpened(`its process was not ready within ${shownTime(OPENS)}. Its log: ${launched.log}`)
 })
 
+/** The running session `id` of `root`, opened with `options` where none runs, once what is left of an ended one has gone. */
+export const standing = Effect.fn("SessionClient.standing")(function*(root: string, id: string, options: OpenOptions) {
+  const directory = SessionDirectory.directoryOf(root, id)
+  const record = yield* SessionDirectory.recorded(directory)
+  if (record !== undefined && (yield* SessionDirectory.alive(record))) return record
+  yield* Effect.gen(function*() {
+    while (yield* Detached.running(directory)) yield* Effect.sleep("50 millis")
+  }).pipe(Effect.timeoutOption("10 seconds"))
+  return yield* open(root, { ...options, id })
+})
+
 /** The sessions of `root`, the ended ones of the last days included. */
 export const list = SessionDirectory.list
+
+/** The sessions of `root` whose process runs. */
+export const running = Effect.fn("SessionClient.running")(function*(root: string) {
+  return yield* Effect.filter(yield* list(root), SessionDirectory.alive)
+})
 
 const endedOf = (record: SessionRecord): SessionEnded => {
   const how = record.closed === undefined ? "its process died" : `it closed at ${record.closed.at} (${record.closed.why})`

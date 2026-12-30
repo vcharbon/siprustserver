@@ -23,13 +23,16 @@ const processOf = Effect.fn("SessionGroup.processOf")(function*(pid: string) {
   return state === "Z" || state === "X" ? undefined : { pid: Number(pid), parent: Number(parent), group: Number(group) } satisfies Process
 })
 
+const processes = Effect.fn("SessionGroup.processes")(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const pids = (yield* fs.readDirectory("/proc").pipe(Effect.orElseSucceed(() => []))).filter((name) => /^\d+$/.test(name))
+  return (yield* Effect.forEach(pids, processOf)).filter((one) => one !== undefined)
+})
+
 /** The processes the session of `directory` started that still run. */
 const started = Effect.fn("SessionGroup.started")(function*(directory: string) {
-  const fs = yield* FileSystem.FileSystem
   const supervisor = (yield* Liveness.recorded(path.join(directory, "pid")))?.pid
-  const pids = (yield* fs.readDirectory("/proc").pipe(Effect.orElseSucceed(() => []))).filter((name) => /^\d+$/.test(name))
-  const processes = yield* Effect.forEach(pids, processOf)
-  return processes.filter((one) => one !== undefined).filter((one) => one.group === supervisor && one.pid !== supervisor && one.parent !== supervisor)
+  return (yield* processes()).filter((one) => one.group === supervisor && one.pid !== supervisor && one.parent !== supervisor)
 })
 
 const signal = (pid: number, name: NodeJS.Signals) => Effect.ignore(Effect.try(() => process.kill(pid, name)))
@@ -37,15 +40,31 @@ const signal = (pid: number, name: NodeJS.Signals) => Effect.ignore(Effect.try((
 /** How long a process has to end by itself once told to. */
 const ENDS = "2 seconds"
 
-/** Ends every process that the session of `directory` started and that still runs in its group: a SIGTERM, then a SIGKILL. */
-export const endStarted = Effect.fn("SessionGroup.endStarted")(function*(directory: string) {
+/** Ends the processes `running` answers: a SIGTERM, then a SIGKILL. */
+const ended = Effect.fn("SessionGroup.ended")(function*<R>(running: Effect.Effect<ReadonlyArray<Process>, never, R>) {
   const gone = Effect.gen(function*() {
-    while ((yield* started(directory)).length > 0) yield* Effect.sleep("20 millis")
+    while ((yield* running).length > 0) yield* Effect.sleep("20 millis")
   })
-  yield* Effect.forEach(yield* started(directory), ({ pid }) => signal(pid, "SIGTERM"))
+  yield* Effect.forEach(yield* running, ({ pid }) => signal(pid, "SIGTERM"))
   yield* gone.pipe(Effect.timeoutOption(ENDS))
-  yield* Effect.forEach(yield* started(directory), ({ pid }) => signal(pid, "SIGKILL"))
+  yield* Effect.forEach(yield* running, ({ pid }) => signal(pid, "SIGKILL"))
   yield* gone.pipe(Effect.timeoutOption(ENDS))
+})
+
+/** Ends every process that the session of `directory` started and that still runs in its group. */
+export const endStarted = (directory: string) => ended(started(directory))
+
+/** Ends the process `pid` with every process below it now, one whose parent ends meanwhile too. */
+export const endBelow = Effect.fn("SessionGroup.endBelow")(function*(pid: number) {
+  const below = new Set([pid])
+  const running = Effect.map(processes(), (all) => {
+    for (let known = 0; known < below.size;) {
+      known = below.size
+      for (const one of all) if (below.has(one.parent)) below.add(one.pid)
+    }
+    return all.filter((one) => below.has(one.pid))
+  })
+  yield* ended(running)
 })
 
 export * as SessionGroup from "./session-group.ts"

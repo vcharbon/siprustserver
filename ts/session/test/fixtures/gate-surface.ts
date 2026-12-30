@@ -11,6 +11,8 @@ export interface Gates {
   pass(gate: string): Effect.Effect<void>
   /** Opens a gate. */
   open(gate: string): Effect.Effect<void>
+  /** An option the session was opened with. */
+  option(name: string): string | undefined
   jobs: {
     /** Starts a job. It answers its page. */
     start(): Effect.Effect<Job>

@@ -33,6 +33,8 @@ export interface Options {
   /** The workspace's root, absolute, its links followed. */
   readonly workspace: string
   readonly modules: ReadonlyArray<SessionModule>
+  /** What the modules read as `SessionHost.options`. */
+  readonly options?: Readonly<Record<string, string>>
   /** Called with the lanes a module states it holds. */
   readonly holds: (lanes: ReadonlyArray<string>) => Effect.Effect<void>
   readonly cleanUp?: Duration.Input
@@ -79,6 +81,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     id: session,
     directory: options.directory,
     workspace,
+    options: options.options ?? {},
     print: (line) => void calls.print(line),
     shown: valueShown,
     progress: (line) =>

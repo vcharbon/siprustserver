@@ -34,6 +34,14 @@ export type Waited =
   | { readonly _tag: "Failed"; readonly id: string; readonly error: CallError; readonly names: Readonly<Record<string, unknown>> }
   | { readonly _tag: "Running"; readonly id: string; readonly since: string; readonly progress?: string }
 
+/** How a shell command ended. */
+export interface BashResult {
+  /** Its exit code; 128 and the signal's number where a signal ended it. */
+  readonly code: number
+  /** All it wrote, both outputs in the order they came. */
+  readonly output: string
+}
+
 export interface General {
   /** What the session offers and how its code is written; for one function, its declaration. Takes the function or its name. */
   help(about?: unknown): string
@@ -45,6 +53,8 @@ export interface General {
   output(id: string): string
   /** Waits for a call that still runs, 40 s by default. Gives its value and every variable it set, also those a later call has declared again. */
   wait(id: string, options?: { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
+  /** Runs a shell command in the workspace's root and prints what it writes as it comes. A stop ends it; what it leaves running ends with the session. */
+  bash(command: string): Effect.Effect<BashResult>
   /** Shows values in the answer. A string is printed as it is. `console.log` and `Effect.log` do the same. */
   print(...values: ReadonlyArray<unknown>): void
 }

@@ -9,7 +9,8 @@ import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
+import * as os from "node:os"
 import * as path from "node:path"
 
 const At = Schema.String
@@ -36,7 +37,14 @@ const parentOf = (root: string): string => path.join(root, "mcp")
 
 export const directoryOf = (root: string, id: string): string => path.join(parentOf(root), id)
 
-export const socketOf = (directory: string): string => path.join(directory, "socket")
+/** The bytes a unix socket's path holds, its closing zero left out. */
+const SOCKET_PATH_MAX = 107
+
+/** The socket of the session under `directory`: in it, or in the system's temporary directory where that path would be too long for one. */
+export const socketOf = (directory: string): string => {
+  const own = path.join(directory, "socket")
+  return Buffer.byteLength(own) <= SOCKET_PATH_MAX ? own : path.join(os.tmpdir(), `session-${createHash("sha256").update(directory).digest("hex").slice(0, 16)}.socket`)
+}
 
 const recordOf = (directory: string): string => path.join(directory, "session.json")
 
@@ -104,7 +112,9 @@ export const removeOld = Effect.fn("SessionDirectory.removeOld")(function*(root:
       : (yield* alive(record))
       ? undefined
       : Date.parse(record.closed?.at ?? record.lastCall?.at ?? record.opened)
-    if (ended !== undefined && ended < before) yield* fs.remove(directory, { recursive: true, force: true })
+    if (ended === undefined || ended >= before) continue
+    yield* fs.remove(socketOf(directory), { force: true })
+    yield* fs.remove(directory, { recursive: true, force: true })
   }
 }, Effect.orDie)
 

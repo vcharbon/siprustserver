@@ -204,6 +204,39 @@ it("closes once idle, and a new session removes the ones that ended, or did not 
     })
   ))
 
+it("gives its modules the options it was opened with", () =>
+  underRoot((root) =>
+    Effect.gen(function*() {
+      const modules = [fileURLToPath(new URL("./fixtures/gates.ts", import.meta.url))]
+      const { id } = yield* open(root, { modules, options: { laneIdle: "5 minutes" } })
+      expect(yield* ask(root, id, "[option(\"laneIdle\"), option(\"other\")]")).toMatchObject({ _tag: "Done", value: "[ '5 minutes', undefined ]" })
+    })
+  ))
+
+it("finds a session again by the id it was opened under, its socket elsewhere where its directory is too deep for one", () =>
+  underRoot((dir) =>
+    Effect.gen(function*() {
+      const root = path.join(dir, "deep".repeat(30))
+      fs.mkdirSync(root)
+      const standing = SessionClient.standing(root, "s-named", { workspace: dir })
+      const opened = yield* standing
+      yield* Effect.addFinalizer(() => Effect.sync(() => endIfRunning(opened.pid)))
+      yield* ask(root, "s-named", "const kept = 1")
+      expect((yield* standing).pid).toBe(opened.pid)
+      expect(yield* ask(root, "s-named", "kept")).toMatchObject({ _tag: "Done", value: "1" })
+      process.kill(opened.pid, "SIGKILL")
+      while (yield* SessionDirectory.alive(opened)) yield* Effect.sleep("20 millis")
+      const again = yield* standing
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          endIfRunning(again.pid)
+          fs.rmSync(SessionDirectory.socketOf(SessionDirectory.directoryOf(root, "s-named")), { force: true })
+        })
+      )
+      expect(yield* ask(root, "s-named", "calls().length")).toMatchObject({ _tag: "Done", value: "1" })
+    })
+  ))
+
 it("says why a session did not open", () =>
   underRoot((root) =>
     Effect.gen(function*() {

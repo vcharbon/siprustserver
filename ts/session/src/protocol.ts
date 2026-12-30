@@ -28,7 +28,9 @@ export const Start = Schema.Struct({
   /** The files of the modules it serves beside the general functions. */
   modules: Schema.Array(Schema.String),
   /** Milliseconds without a call, nothing running, before it closes. */
-  idle: Schema.Number
+  idle: Schema.Number,
+  /** What its modules read as `SessionHost.options`. */
+  options: Schema.Record(Schema.String, Schema.String)
 })
 export interface Start extends Schema.Schema.Type<typeof Start> {}
 
