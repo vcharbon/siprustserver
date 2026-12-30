@@ -4,7 +4,9 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { expect, it } from "vitest"
 import type { Answer } from "../src/answer.ts"
+import { general } from "../src/general.ts"
 import { inSession } from "./evaluator-harness.ts"
+import { sessionModule as gates } from "./fixtures/gates.ts"
 
 const errorOf = (answer: Answer) =>
   answer._tag === "Rejected" ? answer.errors.map(({ column, line, message }) => `${line}:${column} ${message}`).join("\n") : answer._tag === "Failed" ? answer.error : answer._tag
@@ -61,3 +63,25 @@ it("refuses what a session does not run, with what to write instead", () =>
       expect(yield* session.run("import { Leg } from \"./leg.ts\"\nconst leg: Leg = { id: \"a\" }\nleg.id")).toMatchObject({ value: "a" })
     })
   ))
+
+it("refuses to declare the name of a function it offers, a module's too, and its examples declare none", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const refused = yield* Effect.forEach([
+        "const rows = 1\nconst { code, output } = { code: 0, output: \"\" }",
+        "import { readFile as bash } from \"node:fs\"",
+        "function open() {}",
+        "const jobs = 1"
+      ], session.run)
+      expect(refused.map(errorOf)).toEqual([
+        "2:15 `output` is a function of the session: give this another name.",
+        "1:22 `bash` is a function of the session: give this another name.",
+        "1:10 `open` is a function of the session: give this another name.",
+        "1:7 `jobs` is a function of the session: give this another name."
+      ])
+      fs.writeFileSync(path.join(session.workspace, "helpers.ts"), "export const one = 1\n")
+      const examples = general.examples.filter(({ topic }) => topic === "session")
+      const answers = yield* Effect.forEach(examples.flatMap(({ code }) => code.split("// the next call")), session.run)
+      expect(answers.map(({ _tag }) => _tag)).toEqual(answers.map(() => "Done"))
+      expect(yield* session.run("import { Effect } from \"effect\"\noutput(\"r1\")\nyield* Effect.succeed(typeof bash)")).toMatchObject({ value: "function" })
+    }), { modules: [gates] }))
