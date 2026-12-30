@@ -13,7 +13,7 @@ const until = (holds: () => boolean) =>
 it("runs the code of a client that left while its session opened, and says where it went", () =>
   inWorkspace("[mcp]\n", (root) =>
     Effect.gen(function*() {
-      const { call } = yield* client(root)
+      const { call, ended } = yield* client(root)
       const sessions = path.join(root, "runs/mcp")
       const opened = () => (fs.existsSync(sessions) ? fs.readdirSync(sessions) : [])
       const code = "import * as fs from \"node:fs\"\nprint(\"placed\")\nfs.writeFileSync(\"ran\", \"\")"
@@ -25,6 +25,6 @@ it("runs the code of a client that left while its session opened, and says where
       expect(yield* call("run_code", { code: "1", session: "?" })).toMatch(
         new RegExp(`^error SessionUnknown: there is no session \\?\nnext: .*The sessions that run:\n${session}, last called at \\S+: \`import \\* as fs`)
       )
-      expect(yield* call("run_code", { code: "output(\"r1\")", session })).toContain("placed")
+      expect(yield* ended("run_code", { code: "output(\"r1\")", session })).toContain("placed")
     })
   ))

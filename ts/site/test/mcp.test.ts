@@ -30,6 +30,7 @@ it("answers a request that carries its token, which its owner alone reads, and f
       const none = yield* post(INITIALIZE)
       expect([none.status, none.text]).toEqual([401, expect.stringContaining(path.join(root, ".siprig/mcp-token"))])
       expect(none.text).not.toContain(token)
+      expect(none.text).toContain("as it was when the site started")
       expect((yield* post(INITIALIZE, { authorization: `Bearer ${token}x` })).status).toBe(401)
       const authorization = `Bearer ${token}`
       expect((yield* post(INITIALIZE, { authorization, origin: "http://elsewhere.example" })).status).toBe(403)
@@ -43,21 +44,21 @@ it("runs code in a session that keeps its variables, over a restart of the site,
       const before = yield* client(root)
       const { tools } = (yield* before.request("tools/list", {})) as { readonly tools: ReadonlyArray<{ readonly name: string }> }
       expect(tools.map(({ name }) => name)).toEqual(["run_code", "stop", "bash"])
-      const first = yield* before.call("run_code", { code: "print(\"kept\")\nconst rows = [1, 2]\nrows.length" })
+      const first = yield* before.ended("run_code", { code: "print(\"kept\")\nconst rows = [1, 2]\nrows.length" })
       const session = sessionIn(first)
       expect(first).toBe(`Done (session ${session}, set rows)\nprinted:\nkept\nvalue:\n2`)
       expect(fs.readFileSync(path.join(root, "runs/mcp", session, "cmd"), "utf8")).toMatch(/"idle":86400000,"options":\{"laneIdle":"2700000 millis"\}/)
-      const running = yield* before.call("run_code", { session, code: "yield* Effect.never", wait: 0 })
-      expect(running).toMatch(/^Running r2 since .*\nIt goes on\./)
+      const running = yield* before.begun("run_code", { session, code: "yield* Effect.never", wait: 0 })
+      expect(running.answer).toMatch(/^Running r\d+ since .*\nIt goes on\./)
       yield* before.stop
 
       const after = yield* client(root)
       expect((yield* after.post(INITIALIZE, before.carried)).status).toBe(404)
-      expect(yield* after.call("run_code", { session, code: "rows.lenght" })).toBe(
+      expect(yield* after.ended("run_code", { session, code: "rows.lenght" })).toBe(
         `Rejected, nothing ran (session ${session})\n1:6 Property 'lenght' does not exist on type 'number[]'. Did you mean 'length'?`
       )
-      expect(yield* after.call("run_code", { session, code: "rows.map((row) => row * 2)" })).toBe(`Done (session ${session})\nvalue:\n[ 2, 4 ]`)
-      expect(yield* after.call("stop", { target: "r2", session })).toBe(`r2 is stopped (session ${session})`)
+      expect(yield* after.ended("run_code", { session, code: "rows.map((row) => row * 2)" })).toBe(`Done (session ${session})\nvalue:\n[ 2, 4 ]`)
+      expect(yield* after.call("stop", { target: running.id, session })).toBe(`${running.id} is stopped (session ${session})`)
       expect(yield* after.call("stop", { target: session })).toBe(`${session} is closed (session ${session})`)
       expect(yield* after.call("run_code", { session, code: "rows" })).toMatch(/^error SessionEnded: .*\nnext: Open a new session/)
     })
@@ -66,19 +67,18 @@ it("runs code in a session that keeps its variables, over a restart of the site,
 it("runs a shell command in the workspace, past its wait too, in one session for all", () =>
   inWorkspace("[mcp]\n", (root) =>
     Effect.gen(function*() {
-      const { call } = yield* client(root)
-      const answers = yield* Effect.all([call("bash", { command: "ls; exit 3" }), call("bash", { command: "pwd" })], { concurrency: "unbounded" })
+      const { begun, call, ended } = yield* client(root)
+      const answers = yield* Effect.all([ended("bash", { command: "ls; exit 3" }), ended("bash", { command: "pwd" })], { concurrency: "unbounded" })
       expect(answers).toEqual([
         "Done, exit 3 (session s-bash)\nrig.toml\nruns",
         `Done, exit 0 (session s-bash)\n${root}`
       ])
-      const going = yield* call("bash", { command: "echo begun; exec sleep 3600", wait: 0 })
-      const id = /^Running (r\d+) /.exec(going)?.[1]
-      expect(id, going).toBeDefined()
+      const { answer, id } = yield* begun("bash", { command: "echo begun; exec sleep 3600", wait: 0 })
+      expect(id, answer).toBeDefined()
       const read = call("run_code", { session: "s-bash", code: `output("${id}")` })
       while (!(yield* read).includes("begun")) yield* Effect.sleep("20 millis")
       expect(yield* call("stop", { target: id, session: "s-bash" })).toBe(`${id} is stopped (session s-bash)`)
-      expect(yield* call("run_code", { session: "s-bash", code: `calls().find((call) => call.id === "${id}")?.state` })).toContain("stopped")
+      expect(yield* ended("run_code", { session: "s-bash", code: `calls().find((call) => call.id === "${id}")?.state` })).toContain("stopped")
     })
   ))
 
@@ -90,6 +90,7 @@ it("tells what it cannot do as a result that says what to do next", () =>
       expect(yield* call("run_code", { session: "s-none", code: "1" })).toMatch(/^error SessionUnknown: there is no session s-none\nnext: /)
       expect(yield* call("run_code", {})).toMatch(/^error .*code/s)
       expect(yield* call("stop", { target: "r1" })).toMatch(/^error NotStopped: r1 is a call of a session\nnext: /)
+      expect(yield* call("stop", { target: "nothing" })).toMatch(/^error NotStopped: there is no nothing to stop\nnext: A target is `r12`/)
       expect(yield* call("stop", { target: "lane:reference" })).toMatch(/^error NotStopped: no session holds the lane reference\n/)
     })
   ))

@@ -13,14 +13,15 @@ import { type Members, site } from "./server.ts"
 const layoutOf = (root: string): Layout.Base =>
   Layout.layoutOf({ ...PACK.lab.workspace, configFile: "rig.toml", directories: {} }, root)
 
-/** Runs `test` in a new workspace whose file holds `config`; every session left there is killed. */
+/** Runs `test` in a new workspace whose file holds `config`; every session left there is stopped. */
 export const inWorkspace = <A, E>(config: string, test: (root: string) => Effect.Effect<A, E, Scope.Scope>): Promise<A> =>
   Effect.gen(function*() {
     const root = yield* Effect.acquireRelease(
       Effect.sync(() => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mcp-")))),
       (dir) =>
         Effect.gen(function*() {
-          for (const { pid } of yield* SessionClient.running(path.join(dir, "runs"))) process.kill(pid, "SIGKILL")
+          const runs = path.join(dir, "runs")
+          yield* Effect.forEach(yield* SessionClient.running(runs), ({ id }) => Effect.ignore(SessionClient.stop(runs, id, id)))
           fs.rmSync(dir, { recursive: true, force: true })
         })
     )
@@ -62,6 +63,13 @@ interface ToolResult {
   readonly content: ReadonlyArray<{ readonly text: string }>
 }
 
+export const sessionIn = (answer: string): string => /session (s-[0-9a-z]+)/.exec(answer)?.[1] ?? answer
+
+const goingOnIn = (answer: string): string | undefined => /^Running (r\d+) /.exec(answer)?.[1]
+
+/** An answer that came before the code of its call was known to run. */
+const isLate = (answer: string): boolean => /^error Session(Opening|Blocked):/.test(answer)
+
 /** An initialised client of the site over `root`, with the headers each of its requests carries. */
 export const client = (root: string, members?: Members) =>
   Effect.gen(function*() {
@@ -77,7 +85,23 @@ export const client = (root: string, members?: Members) =>
         const { content, isError } = result as ToolResult
         return `${isError === true ? "error " : ""}${content.map(({ text }) => text).join("\n")}`
       })
-    return { post, request, call, carried, stop }
+    /** The answer of a call that ends, however slow the box: one that outlasts its wait is waited for, then made again in its session. */
+    const ended = (name: string, args: Readonly<Record<string, unknown>>) =>
+      Effect.gen(function*() {
+        let answer = yield* call(name, args)
+        while (goingOnIn(answer) !== undefined || isLate(answer)) {
+          const session = sessionIn(answer)
+          if (!isLate(answer)) yield* call("run_code", { session, code: `yield* wait("${goingOnIn(answer)}")` })
+          answer = yield* call(name, { ...args, session })
+        }
+        return answer
+      })
+    /** The answer of a call that never ends, and the id it goes on under: one answered before it ran is made again. */
+    const begun = (name: string, args: Readonly<Record<string, unknown>>) =>
+      Effect.gen(function*() {
+        let answer = yield* call(name, args)
+        while (isLate(answer)) answer = yield* call(name, args)
+        return { answer, id: goingOnIn(answer) }
+      })
+    return { post, request, call, ended, begun, carried, stop }
   })
-
-export const sessionIn = (answer: string): string => /session (s-[0-9a-z]+)/.exec(answer)?.[1] ?? answer
