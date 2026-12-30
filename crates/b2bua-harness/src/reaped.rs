@@ -52,8 +52,8 @@ impl B2buaSut {
     /// nothing, which forgets a call's timers on a task of its own: the
     /// condition to settle on before
     /// [`assert_fully_reaped`](Self::assert_fully_reaped), for the second
-    /// [`settle_until`](crate::settle_until) waits at most. Over a longer
-    /// wait a leaked timer fires unseen: settle on `is_released` first.
+    /// [`settle_until`] waits at most. Over a longer wait a leaked timer fires
+    /// unseen: settle on `is_released` first.
     pub fn is_reaped(&self) -> bool {
         self.is_released() && self.timers_cleared()
     }
