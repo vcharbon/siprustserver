@@ -82,7 +82,7 @@ impl ClientInvite {
         };
         let ack =
             generate_ack_for_2xx(Some(&handle), &self.dialog, &opts).expect("an ACK of the 2xx");
-        let dst = next_hop(&self.dialog, self.fallback_addr);
+        let dst = next_hop(&self.dialog, self.fallback_addr, &*self.agent.ep);
         let sent = self.agent.try_send(&SipMessage::Request(ack), dst).await;
         (self.confirmed_dialog(), sent)
     }
@@ -99,7 +99,7 @@ impl ClientInvite {
     /// that fork's, so the post-confirm BYE/re-INVITE is contiguous within the
     /// winning dialog (RFC 3261 §12.2.1.1), not a reuse of a CSeq the fork spent.
     fn confirmed_dialog(&self) -> Dialog {
-        let dst = next_hop(&self.dialog, self.fallback_addr);
+        let dst = next_hop(&self.dialog, self.fallback_addr, &*self.agent.ep);
         let mut confirmed = self.dialog.clone();
         if let Some(&fork) = self.fork_cseq.get(&confirmed.remote_tag) {
             confirmed.local_cseq = confirmed.local_cseq.max(fork);

@@ -63,7 +63,7 @@ impl Dialog {
             .way
             .as_deref()
             .copied()
-            .unwrap_or_else(|| next_hop(&self.dialog, self.fallback_addr));
+            .unwrap_or_else(|| next_hop(&self.dialog, self.fallback_addr, &*self.agent.ep));
         self.agent.try_send(&SipMessage::Request(ack), dst).await
     }
 }

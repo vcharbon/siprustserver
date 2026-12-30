@@ -532,7 +532,8 @@ impl<'a> InDialogRequest<'a> {
              not {:?}",
             self.method,
         );
-        let wire_dst = self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback));
+        let wire_dst =
+            self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback, &*self.agent.ep));
         let agent = self.agent.clone();
         let (_txn, request) = unwrap_step(self.try_send_inner().await);
         ClientReinvite { agent, wire_dst, original_invite: request }
@@ -597,7 +598,7 @@ impl<'a> InDialogRequest<'a> {
         if !forked {
             self.dialog.local_cseq = res.dialog.local_cseq;
         }
-        let dst = self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback));
+        let dst = self.way.unwrap_or_else(|| next_hop(self.dialog, self.fallback, &*self.agent.ep));
         // Send a WIRE copy carrying the captured compact names (Via/From/…);
         // the canonical `request` is retained/returned as the message the
         // §17.1.1.3 ACK is built from.

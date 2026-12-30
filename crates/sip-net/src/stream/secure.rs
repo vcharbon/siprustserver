@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sip_message::Transport;
 use tokio::sync::watch;
 
 use super::bytes::ByteStream;
@@ -217,6 +218,12 @@ pub trait Securing: Send + Sync {
         ends: Ends,
         to: &PeerName,
     ) -> Result<Secured, Insecure>;
+
+    /// What a Via states of these connections. TCP is for one that names peers and
+    /// secures nothing, on a network its host trusts.
+    fn transport(&self) -> Transport {
+        Transport::Tls
+    }
 
     /// The peers that listen at `address`, each once: a connection is opened there
     /// for these alone. Where there are several the address tells none of them.

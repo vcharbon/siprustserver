@@ -366,7 +366,12 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
     }
     let place = d.taps.as_ref().and_then(|taps| taps.on_received(dg, pkt.src, Fate::Delivered));
     let arrival_ms = mux.clock.now_ms().max(0) as u64;
-    let packet = UdpPacket { place, ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms) };
+    let packet = UdpPacket {
+        place,
+        connection: pkt.connection,
+        peer: pkt.peer.clone(),
+        ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms)
+    };
     deliver(&mux.stats, &d.queue, packet);
 }
 

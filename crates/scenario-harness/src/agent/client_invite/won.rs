@@ -74,6 +74,6 @@ pub(super) fn fork_dialog(
     if let Some(&fork) = fork_cseq.get(&dialog.remote_tag) {
         dialog.local_cseq = dialog.local_cseq.max(fork);
     }
-    let dst = next_hop(&dialog, fallback_addr);
+    let dst = next_hop(&dialog, fallback_addr, &*agent.ep);
     Dialog::new(agent.clone(), dst, dialog)
 }

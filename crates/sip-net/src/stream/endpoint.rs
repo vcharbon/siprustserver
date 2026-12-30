@@ -111,10 +111,7 @@ impl Shared {
     }
 
     pub fn transport(&self) -> Transport {
-        match self.securing {
-            Some(_) => Transport::Tls,
-            None => Transport::Tcp,
-        }
+        self.securing.as_ref().map_or(Transport::Tcp, |securing| securing.transport())
     }
 
     /// Nothing is left on `connection` from here on.

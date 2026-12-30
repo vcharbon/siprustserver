@@ -15,9 +15,11 @@ use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
 use sip_message::preparse::is_invite_request_buffer;
 use sip_net::queue::PacketQueue;
+use sip_net::stream::PeerName;
+use sip_net::types::{ConnectionId, OpenAt};
 use sip_net::{
-    BindError, BindErrorReason, BindUdpOpts, SendError, SendNote, SendTap, SignalingNetwork,
-    UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendNote, SendTap,
+    SignalingNetwork, UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 use tokio::time::Instant;
 
@@ -468,15 +470,32 @@ impl MuxEndpoint {
     }
 }
 
-#[async_trait]
-impl UdpEndpoint for MuxEndpoint {
+/// Hands `buf` to `endpoint` for `dst`, on the connection of `recipient` if it is stated.
+async fn put(
+    endpoint: &dyn UdpEndpoint,
+    buf: &[u8],
+    dst: SocketAddr,
+    recipient: Option<&Recipient>,
+) -> Result<(), SendError> {
+    match recipient {
+        Some(recipient) => endpoint.send_on(buf, dst, recipient).await,
+        None => endpoint.send_to(buf, dst).await,
+    }
+}
+
+impl MuxEndpoint {
     /// One datagram out, through the call's loss model and network faults. A
     /// duplicated or held-back copy leaves from a detached task, the fabric
     /// recording it when sent. A load UA's datagram is held back only where
     /// [`sip_net_testkit::holdable`] allows; the mux holds no datagram the SUT
     /// sends. The copy tap is told each send's fate as it is handed over, and
     /// a held copy's departure, and a duplicate's, when it leaves.
-    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+    async fn send(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: Option<&Recipient>,
+    ) -> Result<(), SendError> {
         let d = Datagram::sniff(buf);
         let dropped = {
             self.register_dialog(&d)?;
@@ -514,10 +533,11 @@ impl UdpEndpoint for MuxEndpoint {
             let endpoint = self.mux.endpoint.clone();
             let taps = self.taps.clone();
             let bytes = buf.to_vec();
+            let recipient = recipient.cloned();
             tokio::spawn(async move {
                 tokio::time::sleep(after).await;
                 taps.iter().for_each(|t| t.on_departed(&bytes, dst));
-                let _ = endpoint.as_ref().send_to(&bytes, dst).await;
+                let _ = put(endpoint.as_ref(), &bytes, dst, recipient.as_ref()).await;
             });
         };
         if let Some(after) = self.drop.copy_after(d.id()) {
@@ -532,7 +552,43 @@ impl UdpEndpoint for MuxEndpoint {
             return Ok(());
         }
         self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Delivered));
-        self.mux.endpoint.as_ref().send_to(buf, dst).await
+        put(self.mux.endpoint.as_ref(), buf, dst, recipient).await
+    }
+}
+
+#[async_trait]
+impl UdpEndpoint for MuxEndpoint {
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        self.send(buf, dst, None).await
+    }
+
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        self.send(buf, dst, Some(recipient)).await
+    }
+
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.mux.endpoint.reached_on(recipient, dst)
+    }
+
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        self.mux.endpoint.peer_at(dst)
+    }
+
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        self.mux.endpoint.connection_of(number, peer)
+    }
+
+    fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
+        self.mux.endpoint.address_of(name)
+    }
+
+    fn is_open_to(&self, name: &PeerName, at: OpenAt) -> bool {
+        self.mux.endpoint.is_open_to(name, at)
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
@@ -555,6 +611,11 @@ impl UdpEndpoint for MuxEndpoint {
     }
     fn counters(&self) -> UdpEndpointCounters {
         UdpEndpointCounters::default()
+    }
+
+    /// The transport of the endpoint its call shares, which its Via states.
+    fn transport(&self) -> sip_message::Transport {
+        self.mux.endpoint.transport()
     }
 
     fn install_recv_tap(&self, tap: sip_net::RecvTap) -> bool {
