@@ -6,114 +6,11 @@
 //! billed once and the system holds nothing of it at the batch's end.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Lines, Write};
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 
-use crate::plain_batch::{answers, fixture, metrics_of, run_spec_at, scratch, stand_b2bua};
-
-/// The action the injected cells name.
-const ACTION: &str = "operation:restart-worker";
-
-/// The `alice-calls-bob` cell with an `inject` of [`ACTION`] once the callee
-/// took the ACK (`s9`), the caller's BYE (`s10`) ordered after it, as a case
-/// directory under `dir`.
-fn injected_case(dir: &Path) -> PathBuf {
-    let source = fixture("alice-calls-bob");
-    let case = dir.join("case");
-    std::fs::create_dir_all(case.join("resources")).expect("the case directory");
-    for entry in std::fs::read_dir(source.join("resources")).expect("the fixture's resources") {
-        let entry = entry.expect("a resource");
-        std::fs::copy(entry.path(), case.join("resources").join(entry.file_name()))
-            .expect("a resource copied");
-    }
-    let text = std::fs::read_to_string(source.join("scenario.json")).expect("the scenario");
-    let mut document: serde_json::Value = serde_json::from_str(&text).expect("a JSON document");
-    let flow = document["flow"].as_array_mut().expect("a flow");
-    let at = flow.iter().position(|node| node["id"] == "s10").expect("the BYE");
-    flow[at]["after"] = serde_json::json!(["i1"]);
-    flow.insert(
-        at,
-        serde_json::json!({ "id": "i1", "op": "inject", "action": ACTION, "after": ["s9"] }),
-    );
-    std::fs::write(case.join("scenario.json"), document.to_string()).expect("the scenario written");
-    case
-}
-
-/// A batch process on the hosted lane, its stdin and stdout held.
-struct Batch {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: Lines<BufReader<ChildStdout>>,
-}
-
-impl Batch {
-    /// The batch of `dir`, its end reading the system's `/metrics` at
-    /// `metrics`, its ready line read.
-    fn stand(dir: &Path, metrics: SocketAddr) -> Batch {
-        let spec = dir.join("batch-spec.json");
-        let batch = serde_json::json!({
-            "lane": "hosted", "metrics": metrics.to_string(), "work_dir": dir
-        });
-        std::fs::write(&spec, batch.to_string()).expect("the batch-spec");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pivot-replay"))
-            .arg("batch")
-            .arg(&spec)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the batch process");
-        let stdin = child.stdin.take();
-        let stdout = BufReader::new(child.stdout.take().expect("its stdout")).lines();
-        let mut batch = Batch { child, stdin, stdout };
-        let ready = batch.line();
-        assert!(ready["ready"].is_object(), "the ready line first: {ready}");
-        batch
-    }
-
-    /// Writes `line` on the batch's stdin.
-    fn say(&mut self, line: &str) {
-        let stdin = self.stdin.as_mut().expect("stdin open");
-        writeln!(stdin, "{line}").expect("a line written");
-        stdin.flush().expect("flushed");
-    }
-
-    /// The next protocol line.
-    fn line(&mut self) -> serde_json::Value {
-        let line = self.stdout.next().expect("a line").expect("a readable line");
-        serde_json::from_str(&line).expect("a JSON line")
-    }
-
-    /// Closes stdin; each cell line by run-spec, and the end line, once the
-    /// batch ended.
-    fn end(mut self) -> (BTreeMap<String, serde_json::Value>, serde_json::Value) {
-        self.stdin = None;
-        let mut cells = BTreeMap::new();
-        let end = loop {
-            let line = self.line();
-            if let Some(cell) = line.get("cell") {
-                let spec = cell["spec"].as_str().expect("the cell's run-spec").to_string();
-                cells.insert(spec, cell.clone());
-                continue;
-            }
-            break line["end"].clone();
-        };
-        assert!(self.child.wait().expect("it exits").success());
-        (cells, end)
-    }
-}
-
-/// The injected cell named `name` under `dir`, of the case at `case`, against
-/// the B2BUA at `ingress`: its run-spec's path and its bundle's.
-fn injected_cell(dir: &Path, case: &Path, name: &str, ingress: SocketAddr) -> (String, PathBuf) {
-    let out = dir.join(name);
-    let spec = out.with_extension("spec.json");
-    std::fs::write(&spec, run_spec_at(case, "hosted", ingress, &out).to_string())
-        .expect("a run-spec");
-    (spec.display().to_string(), out)
-}
+use crate::batch_lines::{cell_of, held_case, Batch, ACTION};
+use crate::plain_batch::{answers, metrics_of, scratch, stand_b2bua};
 
 /// The failures of the bundle at `out`'s verdict.
 fn failures(out: &Path) -> Vec<serde_json::Value> {
@@ -176,9 +73,9 @@ fn in_batch(
         metrics_of(Arc::new(move || metrics.prometheus_text()))
     };
     let dir = scratch(run);
-    let case = injected_case(&dir);
+    let case = held_case(&dir, "s9", "s10");
     let cells: Vec<(String, PathBuf)> =
-        names.iter().map(|name| injected_cell(&dir, &case, name, b2bua.addr)).collect();
+        names.iter().map(|name| cell_of(&dir, &case, name, b2bua.addr)).collect();
     let specs: Vec<String> = cells.iter().map(|(spec, _)| spec.clone()).collect();
     let (lines, end) = rt.block_on(async {
         tokio::task::spawn_blocking(move || {
