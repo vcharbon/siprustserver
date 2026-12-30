@@ -1,12 +1,11 @@
 /**
- * The `capture` collector: the B2BUA runner's packet capture over the job,
- * cut per failed cell. `open` starts the job's capture: it empties the
- * capture file the lane's `sip-capture` part names, the collector's lock
- * keeping every other job's capture off it, and the runner appends a section
- * to it each time a batch of the job stands it; `collect`, run only where a
- * cell of the job failed, reads the job's capture and attaches to each failed
- * cell the packets of its calls (`cut.ts`) as a `file` attachment, a pcapng
- * capture of its own, and a `table` of them, a row per packet.
+ * The `capture` collector: the B2BUA runner's packet capture, cut per failed
+ * cell. The runner appends each datagram to the file the lane's `sip-capture`
+ * part names, from its stand on, so the file may hold the calls of earlier
+ * batches. `collect`, run only where a cell of the batch failed, attaches to
+ * each failed cell the packets of its calls (`cut.ts`) as a `file`
+ * attachment, a pcapng capture of its own, and a `table` of them, a row per
+ * packet.
  *
  * It needs no library: node runs it with its types stripped, it reads the
  * step's variables and `context.v1` itself, and answers in the lines of
@@ -52,9 +51,6 @@ const main = (): void => {
   const context = JSON.parse(fs.readFileSync(variable("SIPRIG_CONTEXT"), "utf8")) as Context
   const capture = context.lane?.parts[PART]?.value["file"]
   if (typeof capture !== "string") throw new Error(`the lane's ${PART} part names no file`)
-  const step = variable("SIPRIG_STEP")
-  if (step === "open") return fs.existsSync(capture) ? fs.truncateSync(capture, 0) : undefined
-  if (step !== "collect") return
   const out = variable("SIPRIG_OUT")
   const blocks = blocksOf(fs.existsSync(capture) ? fs.readFileSync(capture) : new Uint8Array())
   for (const cell of context.cells) {

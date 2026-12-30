@@ -125,14 +125,14 @@ export interface Written {
 }
 
 /**
- * A job collector failing the cell of `bob is busy` (`fail-busy`), so the
- * job's `on-failure` collectors run over that cell alone.
+ * A batch collector failing the cell of `bob is busy` (`fail-busy`), so the
+ * batch's `on-failure` collectors run over that cell alone.
  */
 const FAIL_BUSY = {
   "collector.toml": [
     `schema = "collector.v1"`,
     `name = "fail-busy"`,
-    `scope = "job"`,
+    `scope = "batch"`,
     `[run]`,
     `collect = "./run"`,
     ``

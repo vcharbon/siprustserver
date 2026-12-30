@@ -27,7 +27,7 @@ afterAll(async () => {
 })
 
 /** Starts a campaign of a passing and of a failing case from session `id`, `meanwhile` run once it started: each case's status and how many packets its `capture` attachment holds, then the status of a run of the session on the same lane. */
-const campaignThenRun = (place: Place, id: string, meanwhile: Effect.Effect<void> = Effect.void) =>
+const campaignThenRun = <E = never, R = never>(place: Place, id: string, meanwhile: Effect.Effect<void, E, R> = Effect.void as Effect.Effect<void, E, R>) =>
   Effect.gen(function*() {
     fs.writeFileSync(path.join(place.workspace, "campaign.ts"), `import { busy, wrong } from "./cases.ts"\nexport default [busy, wrong].map((one) => ({ ...one, case: one.id, claims: { "call-records": { count: 1 } } }))\n`)
     yield* asked(place, id, `const started = yield* campaign.start(["campaign.ts"], { lanes: ["reference"] })`)
@@ -61,8 +61,10 @@ describe.skipIf(!served || skipping)("a campaign over a lane whose system captur
         const { id } = yield* opened(place)
         yield* asked(place, id, `const fuzzing = yield* fuzz({ lane: "reference", cells: "end=caller-bye,talk=short", calls: 40, cps: 10, seed: 3 })`)
         yield* until(() => fs.existsSync(place.capture) && fs.statSync(place.capture).size > 20_000)
-        expect(yield* campaignThenRun(place, id)).toEqual(RIGHT)
-        expect(yield* valued(place, id, "const drawn = yield* (yield* job(fuzzing.id)).ended()", "[drawn.state, drawn.over]")).toEqual(["done", 40])
+        const drawn = Effect.gen(function*() {
+          expect(yield* valued(place, id, "const drawn = yield* (yield* job(fuzzing.id)).ended()", "[drawn.state, drawn.over]")).toEqual(["done", 40])
+        })
+        expect(yield* campaignThenRun(place, id, drawn)).toEqual(RIGHT)
       })))
 
   it("runs on the lane a session kept idle", () =>

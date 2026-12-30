@@ -847,7 +847,7 @@ b-leg pinned to its cell's callee by the dial's `X-Api-Call`. Each file the runn
 `runner-log` part's file takes the runner's output; the `runner-pid` part's names the runner
 while it runs, where an operation acting on it finds it; the `sip-capture` part's pcapng file
 takes each SIP datagram (`B2BUA_CAPTURE`, `sip-net` `CaptureEndpoint`), a packet capture with no
-privilege and no tool; the `cdr-file` part's takes each call's record, a JSON line each
+privilege and no tool, started afresh as the base stands the runner on the lane it holds; the `cdr-file` part's takes each call's record, a JSON line each
 (`B2BUA_CDR_FILE`, `b2bua-runner-kit` `FileCdrWriter`). The base's
 campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, one
 its manifest declares (§16 `[campaign.<name>]`), or one of the workspace's `rig.toml`, which stands
@@ -941,7 +941,7 @@ compiler behind the module, and the runner reads compiled cells alone.
 | Sample | Seam it exercises |
 |---|---|
 | `sut-log`, a batch collector cutting the B2BUA's log per cell | bracket, state directory, a lock, `log` attachment |
-| `capture`, a job collector: `open` starts a packet capture, `collect` cuts it per cell | a lock, `file` and `table` attachments, `on-failure` |
+| `capture`, a batch collector cutting the B2BUA's packet capture per failed cell | `file` and `table` attachments, `on-failure` |
 | `call-records`, a batch collector reading the B2BUA's record file, with its judge | claim, join, judge, `records` and `diff` attachments, a lock |
 | `calls-ended`, a delayed cell collector reading whether the worker still serves the cell's calls | delay, the lane not held, `json` and `link` attachments |
 | `restart-worker`, an operation on the reference lane | operation, `setup`, a case step |

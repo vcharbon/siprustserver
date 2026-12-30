@@ -4,8 +4,8 @@
  * their own overlap, both pass, and each names the other; a simulated one
  * started with them ends before they do. Two on one lane queue, and so do two
  * on lanes apart whose runners would listen at one operator address: the
- * second says for whom it waits, and both pass. A run waiting for a file a
- * job's collector holds says so on its job's row. A runner that cannot bind
+ * second says for whom it waits, and both pass. A run waiting for a file
+ * another's collector holds says so on its job's row. A runner that cannot bind
  * its address leaves its campaign an error naming the address and the run that
  * was beside it.
  *
@@ -108,22 +108,16 @@ const campaign = (name: string, lane: string, workspace?: string) =>
     }).pipe(Effect.provide(services))
   }).pipe(Effect.provide(NodeServices.layer))
 
-/** The part whose file the job's `capture` collector holds from the job's first batch to its end: two runs of a lane naming it queue for it before their lane. */
-const CAPTURE_PART = /^sip-capture = .*\n/m
-
 /**
  * The workspace named `name` under the suite's directory, its reference lane
- * on free addresses and with files of its own, renamed `lane`, naming no
- * {@link CAPTURE_PART} where `uncaptured` is set.
+ * on free addresses and with files of its own, renamed `lane`.
  */
-const workspaceOf = async (name: string, lane: string, uncaptured = false): Promise<string> => {
+const workspaceOf = async (name: string, lane: string): Promise<string> => {
   const written = path.join(work, `${name}-written`)
   fs.mkdirSync(written)
   const dir = await hostedWorkspace(PACK, path.join(work, `${name}-workspace`), writtenUnder(written, "b2bua-runner"))
   const shipped = path.join(dir, "lanes", "reference.toml")
-  const text = fs.readFileSync(shipped, "utf8")
-  fs.rmSync(shipped)
-  fs.writeFileSync(path.join(dir, "lanes", `${lane}.toml`), uncaptured ? text.replace(CAPTURE_PART, "") : text)
+  fs.renameSync(shipped, path.join(dir, "lanes", `${lane}.toml`))
   return dir
 }
 
@@ -165,7 +159,7 @@ describe.skipIf(!served || skipping)("campaigns side by side", () => {
   })
 
   it("on one lane queue, the second saying for whom it waits, and both pass", async () => {
-    const shared = await workspaceOf("shared", "reference", true)
+    const shared = await workspaceOf("shared", "reference")
     const { ran, waits } = await together([campaign("one", "reference", shared), campaign("two", "reference", shared)])
     expect(ran.map((one) => one.code)).toEqual([0, 0])
     expect(ran.map((one) => one.beside), "they never held the lane at once").toEqual([[], []])
@@ -184,14 +178,16 @@ describe.skipIf(!served || skipping)("campaigns side by side", () => {
     expect(operator.some((address) => waits[0]!.includes(`(${address}), held by pid `)), waits[0]).toBe(true)
   })
 
-  it("whose jobs capture into one file queue for it, the second's row naming who holds it", async () => {
-    const captured = await workspaceOf("captured", "captured")
+  it("whose runners record into one file queue for it, the second's row naming who holds it", async () => {
+    const [before, after] = [await workspaceOf("before", "before"), await workspaceOf("after", "after")]
+    const part = path.join("targets", "cdr-file", "reference.toml")
+    fs.copyFileSync(path.join(before, part), path.join(after, part))
     let row: Promise<ReadonlyArray<string>> | undefined
-    const { ran } = await together([campaign("before", "captured", captured), campaign("after", "captured", captured)], () => {
+    const { ran } = await together([campaign("before", "before", before), campaign("after", "after", after)], () => {
       row ??= waitingOn()
     })
     expect(ran.map((one) => one.code)).toEqual([0, 0])
-    expect(await row).toEqual([expect.stringMatching(/, held by pid \d+ \(collector .*capture for captured.*, since /)])
+    expect(await row).toEqual([expect.stringMatching(/, held by pid \d+ \(collector .*call-records.*, since /)])
   })
 
   it("whose runner cannot bind its address is an error naming it and the run beside it", async () => {
