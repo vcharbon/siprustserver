@@ -12,11 +12,11 @@ import { PACK } from "../src/base-workspace.ts"
 const prepared = (root: string) =>
   Effect.runPromise(Init.prepare(PACK, { template: "", placed: {} }, root, 0).pipe(Effect.provide(NodeServices.layer)))
 
-it("keeps what a run and the store write out of a commit of everything, and an own list as it stands", async () => {
+it("keeps what a run and the store write, and the MCP token, out of a commit of everything, and an own list as it stands", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-init-"))
   try {
     await prepared(root)
-    for (const file of ["runs/1/verdict.json", "pgdata/base", "logs/site.log", "cases/mine.ts", "lanes/lab.toml"]) {
+    for (const file of ["runs/1/verdict.json", "pgdata/base", "logs/site.log", ".siprig/mcp-token", "cases/mine.ts", "lanes/lab.toml"]) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       fs.writeFileSync(path.join(root, file), "")
     }

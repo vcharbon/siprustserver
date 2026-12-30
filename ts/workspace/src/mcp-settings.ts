@@ -42,6 +42,9 @@ export interface Settings {
 
 const tableOf = decoderOf(Schema.Struct({ mcp: Schema.optionalKey(Section) }))
 
+/** The file of the token where the table names none, relative to the workspace. */
+export const TOKEN_FILE = ".siprig/mcp-token"
+
 /** What the workspace at `layout` states of its MCP server; undefined where it has no `[mcp]` table. */
 export const of = Effect.fn("McpSettings.of")(function*(layout: Layout.Base) {
   const fs = yield* FileSystem.FileSystem
@@ -59,6 +62,6 @@ export const of = Effect.fn("McpSettings.of")(function*(layout: Layout.Base) {
   return {
     laneIdle: durationOf(mcp.lane_idle ?? "4h"),
     sessionIdle: durationOf(mcp.session_idle ?? "8h"),
-    tokenFile: path.resolve(layout.root, mcp.token_file ?? ".siprig/mcp-token")
+    tokenFile: path.resolve(layout.root, mcp.token_file ?? TOKEN_FILE)
   } satisfies Settings
 })

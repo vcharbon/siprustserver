@@ -4,7 +4,7 @@
  * the seeds' private; a file the tooling places in a directory this init
  * makes ({@link Seed.placed}); the configuration file from the tooling's
  * template; the list of what git leaves out, the directories a run writes
- * ({@link IGNORED}); and, where the census root holds no run, an EMPTY census run.
+ * ({@link IGNORED}) and the MCP token; and, where the census root holds no run, an EMPTY census run.
  * Nothing that exists is overwritten.
  *
  * The cut refuses to run without a census run to state its source violations
@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 import * as Layout from "./layout.js"
+import * as McpSettings from "./mcp-settings.js"
 import type { WorkspacePack } from "./workspace-pack.js"
 
 /** A file a tooling places in one of its directories where this init makes it. */
@@ -88,7 +89,7 @@ export const prepare = <D extends string>(pack: WorkspacePack<D>, seed: Seed<D>,
     const listed = path.join(layout.root, ".gitignore")
     const ignore = (yield* fs.exists(listed))
       ? undefined
-      : yield* Effect.as(fs.writeFileString(listed, IGNORED.map((role) => `/${Layout.DIRECTORIES[role]}/\n`).join("")), listed)
+      : yield* Effect.as(fs.writeFileString(listed, [...IGNORED.map((role) => `/${Layout.DIRECTORIES[role]}/`), `/${McpSettings.TOKEN_FILE}`, ""].join("\n")), listed)
     const runs = yield* fs.readDirectory(layout.census)
     const census = runs.some((name) => name.endsWith(".census.json"))
       ? undefined
