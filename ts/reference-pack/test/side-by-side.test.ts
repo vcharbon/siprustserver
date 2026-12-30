@@ -1,10 +1,13 @@
 /**
  * Campaigns of the reference pack side by side on one box, each standing its
- * own B2BUA runner on the real clock. Two on lanes with addresses of their own
- * overlap, both pass, and each names the other; a simulated one started with
- * them ends before they do. Two on one lane queue: the second says for whom it
- * waits, and both pass. A runner that cannot bind its address leaves its
- * campaign an error naming the address and the run that was beside it.
+ * own B2BUA runner on the real clock. Two on lanes with addresses and files of
+ * their own overlap, both pass, and each names the other; a simulated one
+ * started with them ends before they do. Two on one lane queue, and so do two
+ * on lanes apart whose runners would listen at one operator address: the
+ * second says for whom it waits, and both pass. A run waiting for a file a
+ * job's collector holds says so on its job's row. A runner that cannot bind
+ * its address leaves its campaign an error naming the address and the run that
+ * was beside it.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`), and
  * takes its locks under a root of its own. Its binaries are
@@ -18,6 +21,7 @@ import { Batches, CampaignResults, CampaignRuns, Jobs, Verifications } from "@si
 import { layerFromUrl } from "@sip/store/client"
 import { drop, fresh, migrated, on, scratch, served, urlFor } from "@sip/store/test-server"
 import * as Effect from "effect/Effect"
+import { SqlClient } from "effect/unstable/sql/SqlClient"
 import * as dgram from "node:dgram"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -104,27 +108,45 @@ const campaign = (name: string, lane: string, workspace?: string) =>
     }).pipe(Effect.provide(services))
   }).pipe(Effect.provide(NodeServices.layer))
 
-/** The lane's statement that its cells' call records are not checked: it names no file of them. */
-const NO_RECORDS = `\n[not_checked]\ncall-records = "this lane names no record file"\n`
-
-/** The parts naming a file a collector of the pack holds a lock on, one name for every lane: it would queue two runs before their lanes do. */
-const LOCKED_PARTS = /^(runner-log|sip-capture|cdr-file) = .*\n/gm
+/** The part whose file the job's `capture` collector holds from the job's first batch to its end: two runs of a lane naming it queue for it before their lane. */
+const CAPTURE_PART = /^sip-capture = .*\n/m
 
 /**
  * The workspace named `name` under the suite's directory, its reference lane
- * on free addresses of its own, renamed `lane` and naming none of
- * {@link LOCKED_PARTS}: what two runs of it share is the lane.
+ * on free addresses and with files of its own, renamed `lane`, naming no
+ * {@link CAPTURE_PART} where `uncaptured` is set.
  */
-const workspaceOf = async (name: string, lane: string): Promise<string> => {
+const workspaceOf = async (name: string, lane: string, uncaptured = false): Promise<string> => {
   const written = path.join(work, `${name}-written`)
   fs.mkdirSync(written)
-  const dir = await hostedWorkspace(PACK, path.join(work, `${name}-workspace`), writtenUnder(written, "b2bua-runner"), false, NO_RECORDS)
+  const dir = await hostedWorkspace(PACK, path.join(work, `${name}-workspace`), writtenUnder(written, "b2bua-runner"))
   const shipped = path.join(dir, "lanes", "reference.toml")
-  const text = fs.readFileSync(shipped, "utf8").replace(LOCKED_PARTS, "")
+  const text = fs.readFileSync(shipped, "utf8")
   fs.rmSync(shipped)
-  fs.writeFileSync(path.join(dir, "lanes", `${lane}.toml`), text)
+  fs.writeFileSync(path.join(dir, "lanes", `${lane}.toml`), uncaptured ? text.replace(CAPTURE_PART, "") : text)
   return dir
 }
+
+/** `campaigns` run at once: how each ended, and each wait their output says, `noticed` run as it is said. */
+const together = async (campaigns: ReadonlyArray<ReturnType<typeof campaign>>, noticed: () => void = () => {}) => {
+  const waits: Array<string> = []
+  const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+    if (!String(line).startsWith("[lock] waiting for")) return
+    waits.push(String(line))
+    noticed()
+  })
+  const ran = await Effect.runPromise(Effect.all(campaigns, { concurrency: "unbounded" })).finally(() => log.mockRestore())
+  return { ran, waits: [...new Set(waits)] }
+}
+
+/** What each job that waits for a lock waits on, as the jobs' rows say. */
+const waitingOn = () =>
+  Effect.runPromise(
+    Effect.flatMap(SqlClient, (sql) => sql<{ on: string }>`SELECT waiting_on AS on FROM jobs WHERE waiting_on IS NOT NULL`).pipe(
+      Effect.map((rows) => rows.map((row) => row.on)),
+      Effect.provide(layerFromUrl(urlFor(SCRATCH)))
+    )
+  )
 
 const passedOf = (ran: { readonly results: ReadonlyArray<CampaignResults.Result> }) => ran.results.map((result) => result.passed)
 
@@ -143,16 +165,33 @@ describe.skipIf(!served || skipping)("campaigns side by side", () => {
   })
 
   it("on one lane queue, the second saying for whom it waits, and both pass", async () => {
-    const shared = await workspaceOf("shared", "reference")
-    const said: Array<string> = []
-    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => void said.push(String(line)))
-    const [one, two] = await Effect.runPromise(
-      Effect.all([campaign("one", "reference", shared), campaign("two", "reference", shared)], { concurrency: 2 })
-    ).finally(() => log.mockRestore())
-    expect([one.code, two.code]).toEqual([0, 0])
-    expect([one.beside, two.beside], "they never held the lane at once").toEqual([[], []])
-    const waits = said.filter((line) => line.startsWith("[lock] waiting for"))
+    const shared = await workspaceOf("shared", "reference", true)
+    const { ran, waits } = await together([campaign("one", "reference", shared), campaign("two", "reference", shared)])
+    expect(ran.map((one) => one.code)).toEqual([0, 0])
+    expect(ran.map((one) => one.beside), "they never held the lane at once").toEqual([[], []])
     expect(waits).toEqual([expect.stringMatching(/^\[lock\] waiting for lane reference \(127\.0\.0\.1:\d+\), held by pid \d+ \(.+(one|two), since .+\)$/)])
+  })
+
+  it("on two lanes apart whose runners would share their operator addresses queue, the second naming the address", async () => {
+    const [near, far] = [await workspaceOf("near", "near"), await workspaceOf("far", "far")]
+    const part = path.join("targets", "b2bua-runner", "reference.toml")
+    fs.copyFileSync(path.join(near, part), path.join(far, part))
+    const operator = [...fs.readFileSync(path.join(near, part), "utf8").matchAll(/"([^"]+)"/g)].map((found) => found[1]!)
+    const { ran, waits } = await together([campaign("nearer", "near", near), campaign("farther", "far", far)])
+    expect(ran.map((one) => one.code)).toEqual([0, 0])
+    expect(ran.map((one) => one.beside), "their runners never stood at once").toEqual([[], []])
+    expect(waits).toHaveLength(1)
+    expect(operator.some((address) => waits[0]!.includes(`(${address}), held by pid `)), waits[0]).toBe(true)
+  })
+
+  it("whose jobs capture into one file queue for it, the second's row naming who holds it", async () => {
+    const captured = await workspaceOf("captured", "captured")
+    let row: Promise<ReadonlyArray<string>> | undefined
+    const { ran } = await together([campaign("before", "captured", captured), campaign("after", "captured", captured)], () => {
+      row ??= waitingOn()
+    })
+    expect(ran.map((one) => one.code)).toEqual([0, 0])
+    expect(await row).toEqual([expect.stringMatching(/, held by pid \d+ \(collector .*capture for captured.*, since /)])
   })
 
   it("whose runner cannot bind its address is an error naming it and the run beside it", async () => {

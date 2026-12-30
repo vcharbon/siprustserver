@@ -49,6 +49,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { Boxing, CaseLayout, CellHost, Collectors, Identity, LaneHosting, Roots, Tools } from "../../src/deployment/index.js"
 import * as Beside from "../../src/beside.js"
 import * as LaneUse from "../../src/lane-use.js"
+import * as Locks from "../../src/locks.js"
 import type { Options } from "../../src/options.js"
 import * as Pressure from "../../src/pressure.js"
 import * as Session from "../../src/session.js"
@@ -336,6 +337,8 @@ const replay = (
     /** How long it waits for its lane; not at all where absent. */
     readonly waitMs?: number
     readonly stop?: Stop
+    /** The job the replay is, its row's id; none where absent. */
+    readonly job?: number
   } = {}
 ) =>
   withStore(
@@ -354,7 +357,20 @@ const replay = (
         identity: (_lane, load) => Effect.succeed({ ...CURRENT, load }),
         provenance: Effect.succeed([]),
         ...(extra.host === undefined ? {} : { host: extra.host }),
-        ...(extra.stop === undefined ? {} : { stop: extra.stop })
+        ...(extra.stop === undefined ? {} : { stop: extra.stop }),
+        ...(extra.job === undefined ? {} : {
+          job: {
+            id: extra.job,
+            recorded: true,
+            resolution: {
+              requestId: 0,
+              prepId: prep,
+              lane,
+              knobs: { concurrency: opts.concurrency, batchSize: opts.batchSize, memoryMax: opts.memoryMax, startsPerSecond: 0, cleanup: false },
+              captures: []
+            }
+          }
+        })
       })
       const sql = yield* SqlClient
       const rows = yield* sql<{ capture: string; status: string; concurrency: number; cleanup: string | null }>`
@@ -423,10 +439,10 @@ for (const cell of context.cells) console.log(JSON.stringify({ verification: "la
 /**
  * The deployment's collectors: on {@link PAUSED}, the batch collector `lab`
  * running the scripts `steps` gives, answering `answers`, set `always` or
- * as `steps.setting` says.
+ * as `steps.setting` says, holding the lock `steps.lock` where one is named.
  */
 const labOf = async (
-  steps: { readonly collect: string; readonly close?: string; readonly setting?: string },
+  steps: { readonly collect: string; readonly close?: string; readonly setting?: string; readonly lock?: string },
   answers = "lab-check"
 ): Promise<Layer.Layer<Collectors.Service>> => {
   const root = fs.mkdtempSync(path.join(ROOT, "rig-"))
@@ -436,6 +452,7 @@ const labOf = async (
     path.join(dir, "collector.toml"),
     `schema = "collector.v1"\nname = "lab"\nscope = "batch"\nanswers = ["${answers}"]\n` +
       (steps.setting === undefined ? "" : `default = "${steps.setting}"\n`) +
+      (steps.lock === undefined ? "" : `locks = ["${steps.lock}"]\n`) +
       `[run]\ncollect = "./collect"\n` +
       (steps.close === undefined ? "" : `close = "./close"\n`)
   )
@@ -956,5 +973,65 @@ describe.skipIf(!served)("the replay phase beside other runs", () => {
     expect(done.interrupted).toBe(true)
     expect(driven).toEqual([])
     expect(rows.map((row) => row.status)).toEqual(["interrupted", "interrupted"])
+  })
+
+  it("keeps on past a run that took its lane between two of its batches, however short its own patience", async () => {
+    let batches = 0
+    let release: Effect.Effect<void> = Effect.void
+    const takenBeforeTheSecond = Effect.promise(async () => {
+      if (++batches !== 2) return
+      const taken = await withStore(Locks.exclusive(`lane-${BATCHED}`, "the neighbour", { waitMs: 0 }))
+      if (!Locks.isTaken(taken)) throw new Error(taken.held)
+      release = taken.release
+    })
+    const between = Layer.effect(
+      Collectors.Service,
+      Effect.map(Collectors.Service, (seam) => ({ ...seam, batch: (...asked: Parameters<typeof seam.batch>) => Effect.andThen(takenBeforeTheSecond, seam.batch(...asked)) }))
+    ).pipe(Layer.provide(Collectors.layer))
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      if (String(line).startsWith("[lock] waiting for lane batched, held by")) Effect.runFork(release)
+    })
+    const outcome = await replay(BATCHED, { waitMs: 0, batchSize: 2, collectors: between }).then(
+      ({ rows }) => rows.map((row) => row.status),
+      (refused: unknown) => String(refused)
+    ).finally(() => {
+      log.mockRestore()
+      return Effect.runPromise(release)
+    })
+    expect(batches).toBe(2)
+    expect(outcome).toEqual(["done", "done"])
+  })
+
+  /** The neighbour gives the lock back on the wait's second report, so a stop that did not end the wait is seen, not waited out. */
+  it("waiting for a collector's lock says for whom on its job's row, and a stop ends the wait with no cell run", async () => {
+    const stop: Stop = await Effect.runPromise(Deferred.make<number>())
+    const collectors = await labOf({ collect: PASSING_COLLECT, lock: "lab-chain" })
+    const { held, job } = await withStore(Effect.gen(function*() {
+      const taken = yield* Locks.exclusive("collector-lab-chain", "the neighbour", { waitMs: 0 })
+      if (!Locks.isTaken(taken)) return yield* Effect.die(taken.held)
+      return { held: taken, job: yield* (yield* Jobs.Service).create({ kind: "replay", args: {}, createdBy: "test" }) }
+    }))
+    const waitingOn = () => withStore(Effect.flatMap(SqlClient, (sql) =>
+      Effect.map(sql<{ on: string | null }>`SELECT waiting_on AS on FROM jobs WHERE id = ${job}`, (rows) => rows[0]!.on)))
+    driven = []
+    let reports = 0
+    let said: string | null | undefined
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      if (!/^\[lock\] waiting for .*the neighbour/.test(String(line))) return
+      reports += 1
+      if (reports > 1) Effect.runFork(held.release)
+      else void waitingOn().then((on) => {
+        said = on
+        return Effect.runPromise(Deferred.succeed(stop, 1))
+      })
+    })
+    const { done } = await replay(PAUSED, { collectors, stop, job }).finally(() => {
+      log.mockRestore()
+      return Effect.runPromise(held.release)
+    })
+    expect({ said, reports }).toEqual({ said: expect.stringMatching(/lab-chain.*, held by pid \d+ \(the neighbour, since /), reports: 1 })
+    expect(await waitingOn(), "it waits no more").toBeNull()
+    expect(done.interrupted).toBe(true)
+    expect(driven).toEqual([])
   })
 })
