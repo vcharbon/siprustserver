@@ -115,7 +115,7 @@
       }
     },
     "quiet": {
-      "description": "Over TCP and TLS, the calls that crossed no message from `before_ms` before each loss of the window to `after_ms` after it, and were up all that time: each of them ends with no impact, whatever the budget allows the others, and the window holds at least `min_calls` of them once the run answered any call before it. `strike`: the window's strike, from its `inject` to its `injected`. `connection_end`: each end, past the strike's silence, of a connection of the call's parties; the calls of a party that had none back within `after_ms` go unjudged. Absent: not judged.",
+      "description": "Over TCP and TLS, the calls that crossed no message from `before_ms` before each loss of the window to `after_ms` after it, and were up all that time: each of them ends with no impact and its next message is relayed within `late_ms`, whatever the budget allows the others, and each stream holds at least `min_calls` of them once it answered any call before the window. `strike`: the window's strike, from its `inject` to its `injected`. `connection_end`: each end, past the strike's silence, of a connection of the generator's parties: only the calls that met one are judged, and those whose party had none back within `after_ms` are not. Absent: not judged.",
       "type": "object",
       "additionalProperties": false,
       "required": ["min_calls"],
@@ -198,10 +198,15 @@
     "silence": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["before_ms", "after_ms"],
+      "required": ["before_ms", "after_ms", "late_ms"],
       "properties": {
         "before_ms": { "type": "number", "minimum": 0 },
-        "after_ms": { "type": "number", "minimum": 0 }
+        "after_ms": { "type": "number", "minimum": 0 },
+        "late_ms": {
+          "description": "How long the call's first message past the silence may wait for its relay.",
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
     "keyed": {

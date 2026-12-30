@@ -74,6 +74,9 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
     let (raw, src) = (&pkt.raw[..], pkt.src);
     let dg = Datagram::sniff(raw);
     let cid = dg.id().call_id;
+    if super::supervision::is_answer(&dg) {
+        return Vec::new();
+    }
     let mut g = mux.reg.lock().unwrap();
 
     // 1. Known dialog (Call-ID we minted or already promoted). Clone the

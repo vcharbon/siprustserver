@@ -108,6 +108,7 @@ mod rtt;
 mod runtime_tests;
 mod stats;
 mod strays;
+mod supervision;
 mod tally;
 mod taps;
 mod tee;

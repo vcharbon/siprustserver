@@ -14,6 +14,7 @@ use sip_net::{RealSignalingNetwork, SignalingNetwork};
 use crate::connections::{
     ByAddress, ConnectionLog, Outside, OverConnections, SecuringOf, TlsParties,
 };
+use crate::MuxCore;
 
 /// The file of `--out-dir` that says when each connection opened and ended.
 pub const CONNECTIONS_FILE: &str = "connections.jsonl";
@@ -25,6 +26,10 @@ const CONNECTED_WITHIN: Duration = Duration::from_secs(30);
 /// TLS 1.3 the party's side of the handshake ends first, and a call to it is refused until
 /// the other's does.
 const TAKEN_UP_WITHIN: Duration = Duration::from_secs(1);
+
+/// How often each party asks each address if it is there: a plain connection that carried
+/// no message is closed after 32 s ([`StreamLimits`](sip_net::stream::StreamLimits)).
+const SUPERVISED_EVERY: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Over {
@@ -54,6 +59,8 @@ pub struct OverArgs {
 pub(super) struct Fabric {
     pub network: Arc<dyn SignalingNetwork>,
     connections: Option<Arc<OverConnections>>,
+    /// The addresses the parties keep a connection to.
+    outsides: Vec<SocketAddr>,
     /// How many connections the parties keep.
     kept: usize,
 }
@@ -69,7 +76,7 @@ pub(super) fn fabric(
     let refused = |why: String| Error::new(ErrorKind::InvalidInput, why);
     let real: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     if args.transport == Over::Udp {
-        return Ok(Fabric { network: real, connections: None, kept: 0 });
+        return Ok(Fabric { network: real, connections: None, outsides: Vec::new(), kept: 0 });
     }
     if !args.outsides.iter().any(|outside| outside.address == target) {
         return Err(refused(format!("--target {target} is no --outside address")));
@@ -92,7 +99,8 @@ pub(super) fn fabric(
     parties.dedup();
     let over = Arc::new(OverConnections::new(real, securing, clock.clone()));
     let kept = parties.len().saturating_mul(args.outsides.len());
-    Ok(Fabric { network: over.clone(), connections: Some(over), kept })
+    let outsides = args.outsides.iter().map(|one| one.address).collect();
+    Ok(Fabric { network: over.clone(), connections: Some(over), outsides, kept })
 }
 
 fn tls(
@@ -106,8 +114,9 @@ fn tls(
 }
 
 impl Fabric {
-    /// Resolves once every connection the parties keep is open and taken up.
-    pub async fn connected(&self) -> std::io::Result<()> {
+    /// Resolves once every connection the parties of `core` keep is open and taken up;
+    /// each is supervised from then on.
+    pub async fn connected(&self, core: &MuxCore) -> std::io::Result<()> {
         let Some(over) = &self.connections else { return Ok(()) };
         let log = over.log();
         let opened = tokio::time::timeout(CONNECTED_WITHIN, log.opened(self.kept)).await;
@@ -116,6 +125,7 @@ impl Fabric {
             Error::new(ErrorKind::TimedOut, why)
         })?;
         tokio::time::sleep(TAKEN_UP_WITHIN).await;
+        core.supervise(&self.outsides, SUPERVISED_EVERY);
         Ok(())
     }
 

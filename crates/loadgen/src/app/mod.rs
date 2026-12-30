@@ -299,7 +299,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         args.metrics_addr
     );
     eprintln!("[{name}] live report: http://{}/", args.metrics_addr);
-    fabric.connected().await?;
+    fabric.connected(&core).await?;
     driver.run().await;
 
     // Stop the snapshot task BEFORE the final write: aborting and awaiting the

@@ -209,7 +209,8 @@ ratio stays above 99 % at the default loss rate, and a value well below is an
 `--outside <name>@<ip>:<port>` (repeatable, `--target` among them), opens it again at once when it
 ends, and answers on the connection a request came on. Over TLS, `--tls-dir` holds `ca.pem` and
 the certificate and key of `alice`, `bob` and `charlie`: each party proves its name and checks
-the one of the address. The run starts once every connection is open. The flags that lose, copy
+the one of the address. The run starts once every connection is open. Each party then sends an
+OPTIONS on each every 20 s, in no call's record. The flags that lose, copy
 or delay datagrams are refused.
 
 `<out-dir>/connections.jsonl` says when each connection opened and ended, and how.

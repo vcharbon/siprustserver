@@ -42,14 +42,17 @@ async fn calls_over_tls_are_whole() {
     every_call_is_whole("tls", 72).await;
 }
 
-/// Whether `call` was up, and crossed no message, all through `silence`.
+/// Whether `call` was up, and crossed no message, all through `silence`, or until the
+/// server itself cut it.
 fn was_silent(call: &Value, silence: &RangeInclusive<i64>) -> bool {
     let instants = |key: &str| call[key].as_array().expect("instants").iter();
     let answered = call["answered_at_ms"].as_i64().is_some_and(|at| at < *silence.start());
-    let ended = call["ended_at_ms"].as_i64().is_some_and(|at| at > *silence.end());
+    let ended = call["ended_at_ms"].as_i64().unwrap_or(0);
+    let until = if call["ending"] == "cut" { ended - 1_000 } else { *silence.end() };
+    let silence = *silence.start()..=until;
     let spoke =
         instants("messages_at_ms").any(|at| at.as_i64().is_some_and(|at| silence.contains(&at)));
-    answered && ended && !spoke
+    answered && ended > until && !spoke
 }
 
 /// The proxy that holds every connection is killed, and another takes both addresses: a
@@ -75,9 +78,9 @@ async fn a_silent_call_outlives_its_proxy(transport: &'static str, net: u8) {
     let hurt: Vec<_> = silent.iter().filter(|call| !is_whole(call)).collect();
     assert!(hurt.is_empty(), "over {transport}: {hurt:#?}");
     assert_eq!(
-        report.own_connections(silence),
-        (6, 6),
-        "each party connected again to either address"
+        report.own_connections(0..=i64::MAX),
+        (12, 6),
+        "each party connected again to either address, once"
     );
 }
 

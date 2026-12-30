@@ -234,6 +234,8 @@ class RecoveryRule:
 class Silence:
     before_ms: float
     after_ms: float
+    # How late the call's next message may be relayed.
+    late_ms: float
 
 
 @dataclass(frozen=True)
@@ -302,7 +304,9 @@ def _count_allowance(d: Json) -> CountAllowance:
 
 
 def _silence(d: Json) -> Silence | None:
-    return Silence(before_ms=jv.number(d, "before_ms"), after_ms=jv.number(d, "after_ms")) if d else None
+    if not d:
+        return None
+    return Silence(jv.number(d, "before_ms"), jv.number(d, "after_ms"), jv.number(d, "late_ms"))
 
 
 def _quiet_rule(d: Json) -> QuietRule | None:

@@ -2,81 +2,143 @@
 
 Over TCP and TLS a message on its way as a machine is lost may be lost with it:
 a call that crossed none from `before_ms` before the loss to `after_ms` after it
-goes on as if nothing happened, and any other may end. Each silent call must
-end with no impact at all from the window's strike to the next window's,
-whatever the budget allows the others, and the window must hold at least
-`min_calls` of them once the run answered any call before it.
+goes on as if nothing happened, its next message relayed at most `late_ms` late,
+and any other may end. Each silent call must end with no impact at all from the
+window's strike to the next window's, whatever the budget allows the others, and
+each stream must hold at least `min_calls` of them once it answered any call
+before the window.
 
 A window holds up to two kinds of loss, each with its own silence, and a call is
 silent around all of them. The `strike` lies between its `inject` and its own
 `injected`. A `connection_end` is each end, past the strike's silence, of a
-connection of the call's parties: a proxy that stops, or an address a proxy
-takes back. Those parties connect again at once, or the calls of one that had
-no connection back within `after_ms` go unjudged.
+connection of the generator's parties: a proxy that stops, or an address a proxy
+takes back. A budget that names it judges only the calls that met such an end,
+those of a proxy that held nothing prove nothing, and leaves unjudged, counted
+in `reconnected_late`, those whose parties had no connection back in time.
+
+A call the system under test cuts inside the silence was silent until then: the
+messages of its cut do not excuse it.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from . import jsonval as jv
 from .established import whole_row
 from .jsonval import Json
-from .model import QuietRule
+from .model import QuietRule, Silence
 from .windows import Window
 
 QUIET = "quiet"
+# How long before its end the messages of a cut begin.
+CUT_WITHIN_MS = 1_000
 
 
-def _silences(w: Window, rule: QuietRule, record: Json, until_ms: float) -> list[tuple[float, float]] | None:
-    """The spans the call of `record` must cross no message in; None when it is
-    not judged: it met no loss, or a party of it was late to connect again."""
+@dataclass(frozen=True)
+class _Span:
+    """A silence asked of a call, around the loss that began at `loss`."""
+
+    loss: float
+    since: float
+    until: float
+    late_ms: float
+
+
+@dataclass
+class _Stream:
+    silent: list[str] = field(default_factory=list[str])
+    late: set[str] = field(default_factory=set[str])
+    reconnected_late: int = 0
+    answered_before: bool = False
+
+
+def _span(silence: Silence, first: float, last: float) -> _Span:
+    return _Span(first, first - silence.before_ms, last + silence.after_ms, silence.late_ms)
+
+
+def _spans(w: Window, rule: QuietRule, record: Json, until_ms: float) -> list[_Span] | None:
+    """The silences asked of the call of `record`, none when it met no loss;
+    None when a party of it was late to connect again."""
     strike, struck = w.strike(), w.struck()
     if strike is None or struck is None:
-        return None
-    spans: list[tuple[float, float]] = []
-    past: float = strike
-    if rule.strike is not None:
-        past = struck + rule.strike.after_ms
-        spans.append((strike - rule.strike.before_ms, past))
-    if (silence := rule.connection_end) is not None:
-        for end in jv.objs(record, "connections_ended"):
-            at, again = jv.number(end, "at_ms"), jv.opt_number(end, "again_after_ms")
-            if not past <= at < until_ms:
-                continue
-            if again is None or again > silence.after_ms:
-                return None
-            spans.append((at - silence.before_ms, at + silence.after_ms))
-    return spans or None
+        return []
+    spans = [] if rule.strike is None else [_span(rule.strike, strike, struck)]
+    if (silence := rule.connection_end) is None:
+        return spans
+    past: float = spans[0].until if spans else strike
+    ends = [e for e in jv.objs(record, "connections_ended") if strike <= jv.number(e, "at_ms") < until_ms]
+    for end in ends:
+        at, again = jv.number(end, "at_ms"), jv.opt_number(end, "again_after_ms")
+        if at >= past and (again is None or again > silence.after_ms):
+            return None
+        if at + silence.after_ms > past:
+            spans.append(_span(silence, at, at))
+    return spans if ends else []
 
 
-def _is_silent(record: Json, spans: list[tuple[float, float]]) -> bool:
+def _is_silent(record: Json, spans: list[_Span]) -> bool:
     """Whether the call was up all through `spans` and crossed no message in
-    them, which only a record that dates its messages tells."""
-    if "messages_at_ms" not in record:
-        return False
+    them, both until its cut where the system under test cut it."""
     answered, ended = jv.opt_number(record, "answered_at_ms"), jv.number(record, "ended_at_ms")
     messages = jv.numbers(record, "messages_at_ms")
+    asked = any(jv.string(f, "kind") == "dialog_request" for f in jv.objs(record, "failures"))
+    if jv.string(record, "ending") == "cut" and not asked:
+        messages = [at for at in messages if at < ended - CUT_WITHIN_MS]
+        spans = [s for s in spans if s.loss <= ended]
+        up = bool(spans)
+    else:
+        up = all(s.until < ended for s in spans)
     return (
-        answered is not None
-        and all(answered < since and until < ended for since, until in spans)
-        and not any(since <= at <= until for at in messages for since, until in spans)
+        up
+        and answered is not None
+        and all(answered < s.since for s in spans)
+        and not any(s.since <= at <= s.until for at in messages for s in spans)
     )
 
 
-def quiet_row(
+def _is_late(record: Json, spans: list[_Span]) -> bool:
+    """Whether the call's first message past its silences was relayed later
+    than the last of them allows: its next one is that relay, or its answer."""
+    last = max(spans, key=lambda s: s.until)
+    after = sorted(at for at in jv.numbers(record, "messages_at_ms") if at > last.until)
+    return len(after) > 1 and after[1] - after[0] > last.late_ms
+
+
+def quiet_rows(
     w: Window, rule: QuietRule, records: Iterable[Json], hurts: Iterable[tuple[str, float]], until_ms: float
-) -> Json:
-    """The window's `quiet` row, as `established`'s: the silent calls, and
-    those of them an impact hurt."""
+) -> list[Json]:
+    """The window's `quiet` rows, one per stream whose records date their
+    messages, as `established`'s: the silent calls, and those of them an impact
+    hurt or that were relayed late. With no such stream, one row of no call."""
     strike = w.strike()
-    calls: list[str] = []
-    answered_before = False
+    streams: dict[str, _Stream] = defaultdict(_Stream)
+    undated = _Stream()
     for r in records:
+        dated = "messages_at_ms" in r
+        of = streams[jv.string(r, "stream")] if dated else undated
         answered = jv.opt_number(r, "answered_at_ms")
-        answered_before = answered_before or (strike is not None and answered is not None and answered < strike)
-        spans = _silences(w, rule, r, until_ms)
-        if spans is not None and _is_silent(r, spans):
-            calls.append(jv.string(r, "call_id"))
+        of.answered_before |= strike is not None and answered is not None and answered < strike
+        if not dated:
+            continue
+        spans = _spans(w, rule, r, until_ms)
+        if spans is None:
+            of.reconnected_late += 1
+        elif spans and _is_silent(r, spans):
+            of.silent.append(jv.string(r, "call_id"))
+            if _is_late(r, spans):
+                of.late.add(jv.string(r, "call_id"))
     hurt = {c for c, at in hurts if strike is not None and strike <= at < until_ms}
-    return whole_row(QUIET, calls, hurt, rule.min_calls, answered_before)
+    if not streams:
+        return [whole_row(QUIET, [], hurt, rule.min_calls, undated.answered_before)]
+    return [
+        {
+            **whole_row(QUIET, of.silent, hurt | of.late, rule.min_calls, of.answered_before),
+            "stream": name,
+            "late": len(of.late),
+            "reconnected_late": of.reconnected_late,
+        }
+        for name, of in sorted(streams.items())
+    ]

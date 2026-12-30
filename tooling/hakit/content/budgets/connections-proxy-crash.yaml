@@ -6,12 +6,13 @@ description: >-
   connections: each side finds them dead by itself, within 30 s. A call that
   crossed no message from 100 ms before the loss to 30 s after goes on whole,
   unless it spoke as the proxy, back, took its addresses again: that is the
-  second row's loss (connections-proxy-stop).
+  second row's loss (connections-proxy-stop). Its next message is 1.5 s late at
+  most, 1.7 s judged.
   Any other may fail its setup or its request, within 30 s of the offered rate.
-  Each such call leaves nothing behind.
+  Each such call leaves nothing behind, which the end check of the profile reads.
 quiet:
-  strike: { before_ms: 100, after_ms: 30000 }
-  connection_end: { before_ms: 5100, after_ms: 100 }
+  strike: { before_ms: 100, after_ms: 30000, late_ms: 1700 }
+  connection_end: { before_ms: 5100, after_ms: 100, late_ms: 1700 }
   min_calls: 20
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 30 }

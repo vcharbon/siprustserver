@@ -26,7 +26,7 @@
 #                                    deploy, with peers on TCP and TLS too
 #                                    (values-kind-connections.yaml): draws the
 #                                    certificates of the proxies and of the
-#                                    generator's parties into LAB_TLS_DIR
+#                                    generator's parties, once
 #   kind-lab.sh template [helm args] the SUT release as deploy would install it,
 #                                    rendered, nothing applied
 #   kind-lab.sh chaos-mesh           Chaos Mesh alone (chaos-mesh-values-kind.yaml)
@@ -157,8 +157,9 @@ lab_deploy() {
 
 # The certificates of the lab's outside names and of the generator's parties,
 # drawn once by the image that reads them, for the proxies in a Secret. The
-# generator reads the directory itself (hakit `tls_dir`); never committed.
-LAB_TLS_DIR="${LAB_TLS_DIR:-$HELM_DIR/.connections-lab-tls}"
+# generator reads the directory itself (hakit `tls_dir`); never committed. Their
+# checksum is a pod annotation: a proxy restarts with those drawn anew.
+LAB_TLS_DIR="$HELM_DIR/.connections-lab-tls"
 lab_certificates() {
   if [ ! -f "$LAB_TLS_DIR/ca.pem" ]; then
     log "drawing the lab's certificates into $LAB_TLS_DIR"
@@ -184,7 +185,8 @@ case "${1:-}" in
   deploy-connections)
     shift
     lab_certificates
-    lab_deploy -f "$HELM_DIR/siprust/values-kind-connections.yaml" "$@" ;;
+    lab_deploy -f "$HELM_DIR/siprust/values-kind-connections.yaml" \
+      --set-string "proxy.podAnnotations.certificates=$(sha256sum < "$LAB_TLS_DIR/ca.pem" | cut -c1-16)" "$@" ;;
   template) shift; sut_template "$@" ;;
   chaos-mesh) chaos_mesh_release ;;
   metallb) metallb_release ;;

@@ -99,6 +99,8 @@ def param_errors(stream: Stream) -> list[str]:
             errs.append(f"params.{key} must name the product's {key}")
     for key in sorted(set(stream.params) & RESERVED):
         errs.append(f"params.{key} is a flag the runner sets itself")
+    if stream.placement == "pod" and TLS_DIR in stream.params:
+        errs.append(f"params.{TLS_DIR} is mounted in a container alone: a pod has no certificates")
     mem = stream.params.get(MEMORY_MIB)
     if mem is not None and (isinstance(mem, bool) or not isinstance(mem, int) or mem < 256):
         errs.append(f"params.{MEMORY_MIB} must be a whole number of MiB, 256 or more")

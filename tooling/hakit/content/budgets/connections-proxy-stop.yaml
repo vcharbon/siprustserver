@@ -7,11 +7,12 @@ description: >-
   that crossed no message from 100 ms before the address moves to 100 ms after
   the connections end goes on whole. The proxy closes them 5 s into its drain
   and the address moves in between, so the silence judged begins 5.1 s before
-  the end. One that spoke then may fail its setup or its
+  the end. Its next message is not late: 0.2 s judged. One that spoke then may fail its setup or its
   request, within 2 s of the offered rate for each of the two proxies a rollout
-  replaces. Each such call leaves nothing behind.
+  replaces. Each such call leaves nothing
+  behind, which the end check of the profile reads.
 quiet:
-  connection_end: { before_ms: 5100, after_ms: 100 }
+  connection_end: { before_ms: 5100, after_ms: 100, late_ms: 200 }
   min_calls: 20
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 4 }

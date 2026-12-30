@@ -16,6 +16,15 @@ catalogs: [loadgen-shapes]
 preflight:
   min_free_memory_gib: 4
   min_free_disk_gib: 10
+# The calls a loss may end leave nothing behind (R3): past the caller's keepalive
+# and the reap of a backup's copy.
+end_check:
+  wait_s: 660
+  zero:
+    - { metric: b2bua_active_calls, pods: app=b2bua-worker }
+    - { metric: b2bua_repl_meta_backup, pods: app=b2bua-worker }
+    - { metric: b2bua_txn_active_transactions, pods: app=b2bua-worker }
+    - { metric: b2bua_census_dialogs, pods: app=b2bua-worker }
 streams:
   - name: tcp
     driver: loadgen

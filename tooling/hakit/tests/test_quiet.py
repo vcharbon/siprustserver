@@ -21,8 +21,10 @@ CLOSED = INJECT + 5_000  # when the connections end, in a planned stop
 
 
 def rule(silences: dict[str, float]) -> Json:
-    quiet: Json = {"min_calls": 1, **{loss: {"before_ms": 100, "after_ms": after} for loss, after in silences.items()}}
-    lost = [{"stream": "*", "class": "dialog_request_failed", "detail": "*", "max_calls": 100}]
+    quiet: Json = {"min_calls": 1, **{loss: {"before_ms": 100, "after_ms": after, "late_ms": 600} for loss, after in silences.items()}}
+    lost = [
+        {"stream": "*", "class": cls, "detail": "*", "max_calls": 100} for cls in ("dialog_request_failed", "call_cut")
+    ]
     return {"schema": "budget.v1", "name": "silent", "description": "d", "quiet": quiet, "in_dialog": lost}
 
 
@@ -115,7 +117,49 @@ def test_a_connection_that_ends_within_the_strikes_silence_asks_nothing_more(tmp
 @pytest.mark.parametrize("again", [None, 101])
 def test_a_party_late_to_connect_again_leaves_its_calls_unjudged(tmp_path: Path, again: float | None) -> None:
     row = quiet(tmp_path, [call("late", [], again_after_ms=again)], connection_end=100)
-    assert judged(row) == (0, 0, True), "and a window with none silent is a finding"
+    assert (*judged(row), row["reconnected_late"]) == (0, 0, True, 1), "and a window with none silent is a finding"
+
+
+def test_a_silent_call_the_server_cuts_is_hurt_though_its_cut_crossed_messages(tmp_path: Path) -> None:
+    """A proxy crash asks 30 s: the worker hangs up 10 s in, on nobody's word."""
+    at = STRUCK + 10_000
+    cut = {**call("cut", [at, at + 2], ended=at - INJECT + 10_005), "ending": "cut"}
+    row = quiet(tmp_path, [call("up", []), cut], strike=30_000)
+    assert (*judged(row), row["call_ids"]) == (2, 1, True, ["cut"])
+
+
+def test_a_call_that_spoke_and_was_then_cut_is_not_judged(tmp_path: Path) -> None:
+    at = STRUCK + 10_000
+    cut = {**call("cut", [STRUCK + 5_000, at], ended=at - INJECT + 10_005), "ending": "cut"}
+    assert judged(quiet(tmp_path, [call("up", []), cut], strike=30_000)) == (1, 0, False)
+
+
+@pytest.mark.parametrize(("relayed_after", "late"), [(600, 0), (601, 1)])
+def test_a_silent_calls_next_message_is_relayed_in_time(tmp_path: Path, relayed_after: float, late: int) -> None:
+    bye = STRUCK + 20_000
+    row = quiet(tmp_path, [call("up", [bye, bye + relayed_after])])
+    assert (row["calls"], row["count"], row["late"], row["finding"]) == (1, late, late, late == 1)
+
+
+def test_each_stream_holds_its_own_floor(tmp_path: Path) -> None:
+    """The calls over TLS say nothing of those over TCP."""
+    spoke = {**call("tcp", [INJECT]), "stream": "burst"}
+    d = run_dir(tmp_path, [call("tls", []), spoke], calls=2, events=kill(1, INJECT, budget="silent"), budgets=[rule({"strike": 0})])
+    (w,) = jv.objs(compute(d, SCHEMAS), "windows")
+    rows = {r["stream"]: judged(r) for r in jv.objs(w, "impacts") if r["class"] == "quiet"}
+    assert rows == {"basic": (1, 0, False), "burst": (0, 0, True)}
+
+
+def test_a_proxy_that_held_no_connection_proves_nothing(tmp_path: Path) -> None:
+    untouched: Json = {**call("up", []), "connections_ended": []}
+    assert judged(quiet(tmp_path, [untouched], strike=0, connection_end=100)) == (0, 0, True)
+
+
+def test_a_connection_that_ends_at_the_edge_of_the_strikes_silence_asks_its_own(tmp_path: Path) -> None:
+    edge = CLOSED - STRUCK + 50
+    bye = CLOSED + 80
+    row = quiet(tmp_path, [call("up", [bye], bye_failed_at=bye)], strike=edge, connection_end=100)
+    assert row["calls"] == 0
 
 
 def test_a_run_that_answered_no_call_before_the_window_has_nothing_to_judge(tmp_path: Path) -> None:

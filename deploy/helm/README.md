@@ -271,7 +271,7 @@ The stock proxy and worker speak UDP alone: which addresses take TCP and TLS is
 stated in the code of the program that hosts them (ADR-0090). `deploy-connections`
 runs the lab's own, with `values-kind-connections.yaml`: two addresses for each
 transport, a port each on the external VIP. It draws the certificates once, into
-`.connections-lab-tls/` (`LAB_TLS_DIR`), which the profile `connections-tour`
+`.connections-lab-tls/`, which the profile `connections-tour`
 gives the load generator.
 
 `up` and `down` are `lib/cluster.sh`, the smokes `lib/smokes.sh`; `deploy`

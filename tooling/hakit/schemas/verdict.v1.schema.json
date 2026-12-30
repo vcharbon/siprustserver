@@ -429,6 +429,14 @@
           "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt.",
           "type": "integer"
         },
+        "late": {
+          "description": "`quiet`: those of `count` whose next message was relayed late.",
+          "type": "integer"
+        },
+        "reconnected_late": {
+          "description": "`quiet`: the calls not judged, a party of theirs having had no connection back in time.",
+          "type": "integer"
+        },
         "min_calls": {
           "description": "`established`, `quiet`: the fewest such calls the budget accepts; fewer is a finding.",
           "type": "integer"
