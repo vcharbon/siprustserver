@@ -55,7 +55,7 @@ export interface RunResult {
   readonly within?: number
   /** Calls the system held before the first one of this run; absent where the lane does not tell. */
   readonly openBefore?: number
-  /** What happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
+  /** Why nobody talked where `audio` was asked for, and what happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
   readonly notes: ReadonlyArray<string>
 }
 

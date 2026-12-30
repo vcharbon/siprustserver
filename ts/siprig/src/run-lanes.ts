@@ -29,6 +29,7 @@ import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner"
 import * as path from "node:path"
+import { RunAudio } from "./run-audio.ts"
 import { LaneHeld, LaneUnready } from "./run-errors.ts"
 import { type CaseRun, caseRunOf, LaneRun, notStarted, recordsUnclaimed } from "./run-results.ts"
 import { takenOn, unansweredOn } from "./run-selection.ts"
@@ -217,6 +218,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     const notes = notesOf(keeper, laneIn(placed.catalog, id))
     const catalog = keeper.stand?.catalog ?? placed.catalog
     const found = laneIn(catalog, id)
+    const silent = RunAudio.silentOf(placed.audio, found, placed.cells)
+    if (silent !== undefined) notes.push(silent)
     const locked = yield* Scope.make()
     const over = (count: number, total: number) => progress(`${count} of ${total} cases over on ${id}`)
 
