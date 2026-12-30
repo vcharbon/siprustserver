@@ -74,7 +74,7 @@ pub use finding::{
     parse_seed, seed_text, signature, signature_step, strip_counters, Finding, Section, TIMEOUT,
 };
 pub use ingest::ingest;
-pub use judge::{judge, MESSAGE_LOG, RECORDS};
+pub use judge::{costs, judge, MESSAGE_LOG, RECORDS};
 pub use ladder::ladder;
 pub use log::{read_log, Logged};
 pub use message::{Datagram, Fault, Header, Message};

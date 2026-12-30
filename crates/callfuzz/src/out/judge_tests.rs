@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::carried::Carried;
+use crate::heard::{Change, Outcome};
 use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
@@ -82,7 +83,7 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
     let meta = json!({"target": SUT, "startedMs": 1000, "finishedMs": 3500});
     put(&dir, LOAD_RESULT, &[json!({"meta": meta})]);
 
-    let verdict = judge(&dir).unwrap();
+    let verdict = judge(&dir, None).unwrap();
     assert_eq!((verdict.verdict.as_str(), verdict.failed), ("FINDINGS", 1));
     let run = &verdict.run;
     assert_eq!((run.lane.as_str(), run.asked, run.placed), ("loadgen", 2, 2));
@@ -116,7 +117,7 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
     let command = ["bin/callfuzz-loadgen", "--cps", "5"];
     put(&dir, LOAD_RESULT, &[json!({"meta": {"target": SUT, "commandLine": command}})]);
 
-    let verdict = judge(&dir).unwrap();
+    let verdict = judge(&dir, None).unwrap();
     assert_eq!((verdict.run.asked, verdict.run.placed, verdict.failed), (3, 2, 2));
     let files = RunFiles::load(&dir).unwrap();
     let found: Vec<(&str, &str)> = files
@@ -156,7 +157,7 @@ fn a_call_whose_audio_was_lost_fails() {
     };
     put(&dir, AUDIO, &[heard("c1", vec![]), heard("c2", vec![lost])]);
 
-    assert_eq!(judge(&dir).unwrap().failed, 1);
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
     let files = RunFiles::load(&dir).unwrap();
     let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
     assert_eq!((found.check.as_str(), found.clause.as_str()), (MEDIA, "media-lost"));
@@ -166,7 +167,7 @@ fn a_call_whose_audio_was_lost_fails() {
     assert_eq!(files.messages_of("c2").len(), 3);
 
     put(&dir, AUDIO, &[heard("c9", vec![])]);
-    assert!(judge(&dir).unwrap_err().contains("no record of call c9"));
+    assert!(judge(&dir, None).unwrap_err().contains("no record of call c9"));
 }
 
 /// A call whose parties heard each other fails on the record that miscounts
@@ -190,7 +191,7 @@ fn a_call_the_system_misrecorded_fails() {
         json!({"incarnation": incarnation, "end": "released", "caller": side, "callee": side})
     };
     put(&dir, crate::carried::RECORDS, &[counted("c1", 100), counted("c2", 200)]);
-    assert_eq!(judge(&dir).unwrap().failed, 1);
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
     let files = RunFiles::load(&dir).unwrap();
     let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
     assert_eq!(
@@ -199,12 +200,70 @@ fn a_call_the_system_misrecorded_fails() {
     );
 }
 
+/// Two calls held to 100 ms, a change of the second waited for past it as the
+/// generator read it, not once its own lateness is allowed for, and another
+/// that owed nothing.
+#[test]
+fn a_run_says_what_it_could_not_measure_and_whether_its_bound_was_told() {
+    let change = |wait_ms, read_ms, outcome| Change {
+        kind: "move".into(),
+        to: "bob".into(),
+        at_ms: 0,
+        owed_ms: 400,
+        wait_ms,
+        read_ms,
+        missed_ms: 0,
+        outcome,
+    };
+    let call = |changes, unmeasured_ms, within_ms| {
+        json!(Line { talked: true, changes, unmeasured_ms, within_ms, ..Line::default() })
+    };
+    let dir = scratch("bound");
+    for (within_ms, read_ms, said) in [
+        (
+            Some(100),
+            100,
+            Some("bound: every change that owed audio measured against 100 ms; 1 owed nothing"),
+        ),
+        (
+            Some(100),
+            101,
+            Some(
+                "bound: not held to 100 ms: 1 changes in 1 calls not measured, the generator \
+                 late; 1 owed nothing",
+            ),
+        ),
+        (None, 101, None),
+    ] {
+        let one = call(vec![change(5, 5, Outcome::Heard)], vec![], within_ms);
+        let other = vec![
+            change(101, 300, Outcome::Heard),
+            change(90, read_ms, Outcome::Heard),
+            change(0, 0, Outcome::OwedNothing),
+        ];
+        put(&dir, AUDIO, &[one, call(other, vec![30, 500], within_ms)]);
+        let costs = costs(&dir).unwrap();
+        let line = "unmeasured: 2 offers, one way each, 530 ms in all, 500 ms at worst";
+        assert_eq!(costs[1], line);
+        assert_eq!(costs.get(3).map(String::as_str), said);
+    }
+}
+
+/// A call judged by what is heard states its bound and measures no change.
+#[test]
+fn a_run_that_measures_no_change_states_no_bound() {
+    let dir = scratch("no-bound");
+    put(&dir, AUDIO, &[json!(Line { talked: true, within_ms: Some(100), ..Line::default() })]);
+    let costs = costs(&dir).unwrap();
+    assert!(!costs.iter().any(|line| line.starts_with("bound: ")), "{costs:?}");
+}
+
 /// A run without its message log is refused, the file named.
 #[test]
 fn a_run_without_its_message_log_is_refused() {
     let dir = scratch("unlogged");
     put(&dir, RECORDS, &[record("c1", "status_486")]);
-    let e = judge(&dir).unwrap_err();
+    let e = judge(&dir, None).unwrap_err();
     assert!(e.contains(MESSAGE_LOG), "{e}");
 }
 
@@ -234,7 +293,7 @@ fn a_call_that_left_its_first_destination_ringing_fails() {
     put(&dir, MESSAGE_LOG, &[legs("c1", ("", "")), legs("c2", rings)].concat());
     draws(&dir, &[(1, "c1"), (2, "c2")]);
 
-    assert_eq!(judge(&dir).unwrap().failed, 1);
+    assert_eq!(judge(&dir, None).unwrap().failed, 1);
     let files = RunFiles::load(&dir).unwrap();
     let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
     assert_eq!((found.check.as_str(), found.clause.as_str()), (SWITCHED, "not_cancelled"));

@@ -59,16 +59,21 @@ fn described() -> String {
 
 use Party::{Callee, Caller};
 
+/// What `steps` reads in `wire`, whenever it comes.
+fn read(steps: &mut Steps, party: Party, sent: bool, wire: &[u8]) -> Read {
+    steps.datagram(party, sent, wire, 0)
+}
+
 #[test]
 fn a_call_is_answered_once_its_caller_has_the_2xx() {
     let sdp = &described();
     let mut steps = Steps::default();
-    assert_eq!(steps.datagram(Caller, true, &invite(Some(sdp))), Read::Held);
-    assert_eq!(steps.datagram(Callee, false, &invite(Some(sdp))), Read::Held);
-    assert_eq!(steps.datagram(Callee, true, &answer(200, "b1", Some(sdp))), Read::Held);
+    assert_eq!(read(&mut steps, Caller, true, &invite(Some(sdp))), Read::Held);
+    assert_eq!(read(&mut steps, Callee, false, &invite(Some(sdp))), Read::Held);
+    assert_eq!(read(&mut steps, Callee, true, &answer(200, "b1", Some(sdp))), Read::Held);
     let accepted = answer(200, "b1", Some(sdp));
-    assert_eq!(steps.datagram(Caller, false, &accepted), Read::Meets(ANSWERED));
-    assert_eq!(steps.datagram(Caller, false, &accepted), Read::Held, "once");
+    assert_eq!(read(&mut steps, Caller, false, &accepted), Read::Meets(ANSWERED));
+    assert_eq!(read(&mut steps, Caller, false, &accepted), Read::Held, "once");
     assert!(steps.answered());
 }
 
@@ -77,34 +82,34 @@ fn a_call_is_answered_once_its_caller_has_the_2xx() {
 fn a_2xx_with_no_description_answers_a_call_its_callee_described() {
     let sdp = &described();
     let mut steps = Steps::default();
-    steps.datagram(Caller, true, &invite(Some(sdp)));
-    steps.datagram(Callee, false, &invite(Some(sdp)));
-    steps.datagram(Callee, true, &answer(200, "b1", Some(sdp)));
+    read(&mut steps, Caller, true, &invite(Some(sdp)));
+    read(&mut steps, Callee, false, &invite(Some(sdp)));
+    read(&mut steps, Callee, true, &answer(200, "b1", Some(sdp)));
     let bare = answer(200, "b1", None);
-    assert_eq!(steps.datagram(Caller, false, &bare), Read::Meets(ANSWERED));
+    assert_eq!(read(&mut steps, Caller, false, &bare), Read::Meets(ANSWERED));
 }
 
 #[test]
 fn a_delayed_offer_is_answered_by_the_callers_ack() {
     let sdp = &described();
     let mut steps = Steps::default();
-    steps.datagram(Caller, true, &invite(None));
-    steps.datagram(Callee, false, &invite(None));
-    steps.datagram(Callee, true, &answer(200, "b1", Some(sdp)));
-    assert_eq!(steps.datagram(Caller, false, &answer(200, "b1", Some(sdp))), Read::Held);
-    assert_eq!(steps.datagram(Caller, true, &ack(Some(sdp))), Read::Meets(ANSWERED));
+    read(&mut steps, Caller, true, &invite(None));
+    read(&mut steps, Callee, false, &invite(None));
+    read(&mut steps, Callee, true, &answer(200, "b1", Some(sdp)));
+    assert_eq!(read(&mut steps, Caller, false, &answer(200, "b1", Some(sdp))), Read::Held);
+    assert_eq!(read(&mut steps, Caller, true, &ack(Some(sdp))), Read::Meets(ANSWERED));
 }
 
 #[test]
 fn a_request_beside_the_dialog_is_none_of_the_calls() {
     let mut steps = Steps::default();
-    steps.datagram(Caller, true, &invite(Some(&described())));
-    steps.datagram(Caller, false, &answer(180, "b1", None));
-    assert_eq!(steps.datagram(Caller, true, &bye("unknown")), Read::Beside);
+    read(&mut steps, Caller, true, &invite(Some(&described())));
+    read(&mut steps, Caller, false, &answer(180, "b1", None));
+    assert_eq!(read(&mut steps, Caller, true, &bye("unknown")), Read::Beside);
     let other = String::from_utf8(bye("b1")).unwrap().replace("c1@", "c2@");
-    assert_eq!(steps.datagram(Caller, true, other.as_bytes()), Read::Beside);
-    assert_eq!(steps.datagram(Caller, true, &bye("b1")), Read::Held);
-    assert_eq!(steps.datagram(Callee, false, &bye("b1")), Read::Beside, "it has no dialog");
+    assert_eq!(read(&mut steps, Caller, true, other.as_bytes()), Read::Beside);
+    assert_eq!(read(&mut steps, Caller, true, &bye("b1")), Read::Held);
+    assert_eq!(read(&mut steps, Callee, false, &bye("b1")), Read::Beside, "it has no dialog");
 }
 
 /// Only the final of the re-INVITE that states the new address says whether a
@@ -114,19 +119,45 @@ fn a_move_is_met_by_the_final_of_its_own_reinvite() {
     let (old, to) = (described(), "192.0.2.1:40004".parse().unwrap());
     let moved = sdp(to, "sendrecv");
     for (status, step) in [(200, MOVED), (488, KEPT)] {
-        let mut steps = Steps::of(Some((Caller, to)));
-        steps.datagram(Caller, true, &invite(Some(&old)));
-        steps.datagram(Callee, false, &invite(Some(&old)));
-        steps.datagram(Callee, true, &answer(200, "b1", Some(&old)));
-        steps.datagram(Caller, false, &answer(200, "b1", Some(&old)));
-        steps.datagram(Caller, true, &reinvite(2, Some(&old)));
-        assert_eq!(steps.datagram(Caller, false, &drawing(200, 2, None)), Read::Held);
-        steps.datagram(Caller, true, &reinvite(3, Some(&moved)));
-        assert_eq!(steps.datagram(Caller, false, &drawing(491, 3, None)), Read::Held);
-        steps.datagram(Caller, true, &reinvite(4, Some(&moved)));
-        assert_eq!(steps.datagram(Caller, false, &drawing(100, 4, None)), Read::Held);
+        let mut steps = Steps::of(Some((Caller, vec![to])));
+        read(&mut steps, Caller, true, &invite(Some(&old)));
+        read(&mut steps, Callee, false, &invite(Some(&old)));
+        read(&mut steps, Callee, true, &answer(200, "b1", Some(&old)));
+        read(&mut steps, Caller, false, &answer(200, "b1", Some(&old)));
+        read(&mut steps, Caller, true, &reinvite(2, Some(&old)));
+        assert_eq!(read(&mut steps, Caller, false, &drawing(200, 2, None)), Read::Held);
+        read(&mut steps, Caller, true, &reinvite(3, Some(&moved)));
+        assert_eq!(read(&mut steps, Caller, false, &drawing(491, 3, None)), Read::Held);
+        read(&mut steps, Caller, true, &reinvite(4, Some(&moved)));
+        assert_eq!(read(&mut steps, Caller, false, &drawing(100, 4, None)), Read::Held);
         assert!(!steps.met(step));
-        assert_eq!(steps.datagram(Caller, false, &drawing(status, 4, None)), Read::Meets(step));
+        assert_eq!(read(&mut steps, Caller, false, &drawing(status, 4, None)), Read::Meets(step));
         assert!(steps.met(step));
     }
+}
+
+/// Each move of a row by the 2xx to the offer that states its address, the
+/// re-INVITEs between them, which hold and resume, none of them.
+#[test]
+fn a_row_of_moves_is_met_one_by_one() {
+    let ports: [SocketAddr; 2] = ["192.0.2.1:40004", "192.0.2.1:40000"].map(|p| p.parse().unwrap());
+    let [to, back] = ports.map(|at| sdp(at, "sendrecv"));
+    let held = sdp(ports[0], "inactive");
+    let mut steps = Steps::of(Some((Caller, vec![ports[0], ports[1], ports[0]])));
+    read(&mut steps, Caller, true, &invite(Some(&back)));
+    read(&mut steps, Callee, false, &invite(Some(&back)));
+    read(&mut steps, Callee, true, &answer(200, "b1", Some(&back)));
+    read(&mut steps, Caller, false, &answer(200, "b1", Some(&back)));
+    let offers = [&to, &held, &to, &back].into_iter().zip(2..);
+    let met: Vec<Read> = offers
+        .map(|(offer, cseq)| {
+            read(&mut steps, Caller, true, &reinvite(cseq, Some(offer)));
+            read(&mut steps, Caller, false, &drawing(200, cseq, None))
+        })
+        .collect();
+    assert_eq!(met, [Read::Meets(MOVES[0]), Read::Held, Read::Held, Read::Meets(MOVES[1])]);
+    assert!(steps.is_unowed(KEPT) && steps.is_unowed(MOVES[2]), "never asked for");
+    assert!(!steps.is_unowed(MOVES[1]));
+    read(&mut steps, Caller, true, &reinvite(6, Some(&to)));
+    assert!(!steps.is_unowed(MOVES[2]), "asked for");
 }

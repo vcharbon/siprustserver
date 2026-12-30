@@ -123,7 +123,7 @@ pub(super) fn place(
             log_path.display()
         )));
     }
-    let verdict = judge(dir).map_err(Refused::Io)?;
+    let verdict = judge(dir, None).map_err(Refused::Io)?;
     let RunFiles { findings, messages, .. } = RunFiles::load(dir).map_err(Refused::Io)?;
     let calls = verdict.run.asked;
     let draws = read_draws(&dir.join(DRAWS)).map_err(Refused::Io)?;

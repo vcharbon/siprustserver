@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use callfuzz::failover::FAILOVER_ID;
 use callfuzz::out::parse_seed;
-use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Only, Policy};
+use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Gap, Only, Policy};
 use e2e_model::ShapeRegistry;
 use loadgen::app::{Args, Product, RunLayout};
 use loadgen::{Beside, CallFaults, FaultsOf};
@@ -91,6 +91,16 @@ pub struct FuzzFlags {
     /// this directory, which `callfuzz-out judge` reads. Every call must be recorded (`--background-record-every 1`).
     #[arg(long)]
     pub fuzz_audio: Option<PathBuf>,
+    /// How far apart the changes of a call that carries audio come, of what a
+    /// party says and of the session it signals: milliseconds, or the range
+    /// `<from>-<to>` each gap is drawn from. A signalled change waits for the
+    /// one before it to complete, and its gap runs from there.
+    #[arg(long, default_value_t = Gap::DEFAULT)]
+    pub change_gap_ms: Gap,
+    /// The longest wait, in milliseconds, a call judged by its packets may hold;
+    /// where none is stated only a listener's quality fails it.
+    #[arg(long)]
+    pub hold_within_ms: Option<u64>,
     /// What a party heard is judged by: `packets` where the element relays
     /// RTP as it is, `audio` where it writes its own.
     #[arg(long, default_value = "packets", value_parser = judged_by)]
@@ -135,6 +145,7 @@ impl FuzzFlags {
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
             train: self.fuzz_train,
+            change_gap: self.change_gap_ms,
             probe: base.probe && !self.fuzz_no_probe,
             ..base
         };
@@ -211,7 +222,7 @@ impl Product for Fuzzed {
         let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
         let network = Arc::new(RealSignalingNetwork::new());
         let talking = Talking::new(self.run()?.1.clone(), flags.fuzz_audio_by, network, dir)?;
-        Ok(Some(Arc::new(talking)))
+        Ok(Some(Arc::new(talking.holding_within(flags.hold_within_ms))))
     }
 
     /// Each call's faults follow from its own seed, its lost message among

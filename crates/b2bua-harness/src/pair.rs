@@ -288,8 +288,11 @@ impl Recipe {
         let mut params = self.params.again(self.fabric.setup(WORKER, gen).await);
         params.identity = identity(WORKER, gen);
         let endpoint = Box::new(self.endpoint.clone());
-        let core =
-            spawn_core::spawn_core((endpoint, Vec::new()), params, self.relay.clone(), |config| {
+        let core = spawn_core::spawn_core(
+            (endpoint, Vec::new()),
+            params,
+            Relay::clone(&self.relay),
+            |config| {
                 let mut kept = self.config.lock().expect("the configuration kept");
                 match &*kept {
                     Some(first) => *config = first.clone(),
@@ -298,7 +301,8 @@ impl Recipe {
                         *kept = Some(config.clone());
                     }
                 }
-            });
+            },
+        );
         for _ in 0..READY_WITHIN_MS {
             if core.is_ready() {
                 return core;

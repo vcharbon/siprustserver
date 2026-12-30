@@ -8,7 +8,8 @@
 //! - [`product`]: the `callfuzz-loadgen` command, those shapes and each shipped
 //!   shape wrapped (`fz_<id>`), its flags and the run's draws;
 //! - [`audio`]: what the parties of a cell call say and must hear;
-//! - [`talking`]: that audio beside each cell call of a run, on real sockets.
+//! - [`talking`]: that audio beside each cell call of a run, on real sockets;
+//! - [`lateness`]: when the generator's own process did not run.
 //!
 //! The nth cell call of a run draws from the run seed and n alone: two
 //! systems given one run seed and one rate get the same calls, and one seed
@@ -17,6 +18,7 @@
 pub mod audio;
 pub mod cells;
 pub mod failover;
+pub mod lateness;
 pub mod placed;
 pub mod product;
 pub mod talking;

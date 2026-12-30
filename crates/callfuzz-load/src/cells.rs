@@ -156,11 +156,15 @@ impl ActorScenario for Cells {
     }
 
     /// The next call: its cell's plan under every dimension of the
-    /// draw. A plan whose parties may refuse a renegotiation says so. Nothing is
+    /// draw. A plan whose parties may refuse a renegotiation says so; where a
+    /// party changes the session several times in a row, each of them owed its
+    /// audio, the refusals drawn are given by no one. Nothing is
     /// drawn on the audio of a call whose environment gives no media address.
     /// A party given one states it, and the BYE waits until what was drawn on
     /// the call's audio came to pass. A REFER, then a move of it where the
-    /// environment says where to, are its last acts before the BYE.
+    /// environment says where to, are its last acts before the BYE. The changes
+    /// of the session of a call that carries audio come apart by the draw's gaps,
+    /// one each.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_at(self.placed.of(&env.token, true));
         let cell = self.cell_of(seed);
@@ -172,17 +176,21 @@ impl ActorScenario for Cells {
         let mut lasts_ms = audio.as_ref().map(Drawn::lasts_ms);
         let moves = audio.as_ref().and_then(|audio| {
             let moves = audio.moves?;
-            Some((moves, env.media_at(moves.roles()[1])?))
+            let [own, to] = moves.roles().map(|role| env.media_at(role));
+            Some((moves, [own?, to?]))
         });
+        let reinvite_gap = if audio.is_some() { A_GAP } else { env.reinvite_gap };
+        let env = &CallEnv { reinvite_gap, ..env.clone() };
         if let Some(party) = audio.as_ref().and_then(|audio| audio.refers) {
             plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
         }
         if let Some((moves, to)) = moves {
-            let after = lasts_ms.replace(moves.lasts_ms()).unwrap_or(0);
-            plan.stages.push(moves.stage(to, Duration::from_millis(after)));
+            let past_it = audio.as_ref().and_then(Drawn::lasts_past_its_move_ms);
+            let after = std::mem::replace(&mut lasts_ms, past_it).unwrap_or(0);
+            plan.stages.extend(moves.stages(to, Duration::from_millis(after), reinvite_gap));
         }
-        let refuse = plan.refusable();
-        let config = FuzzConfig { call_seed: Some(seed), refuse, ..self.config };
+        let in_a_row = moves.is_some_and(|(moves, _)| moves.opens_a_row());
+        let config = FuzzConfig { call_seed: Some(seed), refuse: plan.refusable(), ..self.config };
         let policy = Policy {
             cancel_endings: Some(Branch::CANCEL_RACES),
             callee_reliable: true,
@@ -190,6 +198,10 @@ impl ActorScenario for Cells {
         };
         let mut call =
             FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        if let Some(audio) = &audio {
+            spaced(&mut call, audio.signalled_gaps());
+        }
+        let refused = if in_a_row { accepting(&mut call) } else { Vec::new() };
         if let Some(lasts_ms) = lasts_ms {
             lengthened(&mut call, &cell, Duration::from_millis(lasts_ms));
         }
@@ -200,12 +212,35 @@ impl ActorScenario for Cells {
         }
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
+            draw.refusals.retain(|(_, method, status, _)| !refused.contains(&(*method, *status)));
             draw.refusals.extend(audio.iter().flat_map(Drawn::refusals));
             let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
             draw.desc = format!("{cell} | {audio}{}", draw.desc);
         }
         Ok(call)
     }
+}
+
+/// Stands for the gap before a signalled change, or a request beside them, while
+/// a call is built: every other dwell is of whole microseconds.
+const A_GAP: Duration = Duration::from_nanos(1);
+
+/// Each gap of `call` its own of `gaps`, whatever the draw added to it kept.
+fn spaced(call: &mut ActorCall, mut gaps: impl FnMut() -> Duration) {
+    let goals = call.actors.iter_mut().flat_map(|actor| &mut actor.goals);
+    let stands = goals.filter(|goal| goal.delay.subsec_nanos() % 1000 == A_GAP.subsec_nanos());
+    stands.for_each(|goal| goal.delay = goal.delay - A_GAP + gaps());
+}
+
+/// The parties of `call` accept every renegotiation: the refusals none of them
+/// gives, by method and final.
+fn accepting(call: &mut ActorCall) -> Vec<(&'static str, u16)> {
+    let answers = call.actors.iter_mut().map(|actor| &mut actor.answers);
+    let refused = answers.flat_map(|answers| {
+        let (reinvite, update) = (answers.reinvite.refuse.take(), answers.update.refuse.take());
+        [reinvite.map(|status| ("INVITE", status)), update.map(|status| ("UPDATE", status))]
+    });
+    refused.flatten().collect()
 }
 
 /// The BYE of `call`, of `cell`, sent late enough that its parties talk for

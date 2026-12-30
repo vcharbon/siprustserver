@@ -16,7 +16,7 @@ use super::writer::{Commands, Keep, Output};
 use crate::carried;
 use crate::draws::{read_draws, DRAWS};
 use crate::failover::FAILOVER_ID;
-use crate::heard::{Line, AUDIO, MEDIA};
+use crate::heard::{Cost, Line, Outcome, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
 use crate::rerun::Recorded;
 use crate::switched::{breaches, moved, SWITCHED};
@@ -42,7 +42,9 @@ const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir
 /// ([`crate::switched`]) and the messages of each failing call. A drawn bound on a call's final
 /// is held to with no allowance for the copies the run lost or held. An error
 /// names the file, and the line, it could not read.
-pub fn judge(dir: &Path) -> Result<Verdict, String> {
+/// A finding of a seeded call is replayed by `replay`, where a run states it:
+/// `{seed}` stands for the seed.
+pub fn judge(dir: &Path, replay: Option<&str>) -> Result<Verdict, String> {
     let records: Vec<Value> = lines(&text(dir, RECORDS)?, RECORDS)?;
     let draws = match dir.join(DRAWS) {
         path if path.exists() => Some(read_draws(&path)?),
@@ -51,7 +53,9 @@ pub fn judge(dir: &Path) -> Result<Verdict, String> {
     let joined = join(&records, draws.as_ref().unwrap_or(&BTreeMap::new()), FaultCosts::default());
     let commands = Commands {
         ladder: Some(LADDER.into()),
-        replay: Recorded::load(dir).ok().and_then(|r| r.replay()),
+        replay: replay
+            .map(str::to_owned)
+            .or_else(|| Recorded::load(dir).ok().and_then(|r| r.replay())),
     };
     let mut out = Output::new(dir, run_of(dir, &joined)?, commands, Keep::Failing);
     out.judged(Section::BlackBox, OUTCOME, records.len() as u64);
@@ -156,3 +160,50 @@ fn text(dir: &Path, name: &str) -> Result<String, String> {
 #[cfg(test)]
 #[path = "judge_tests.rs"]
 mod tests;
+
+/// What the changes of the calls of the run under `dir` cost the parties that
+/// heard them, a line per kind, then how long what was said was owed no one, how
+/// late the generator itself ran, and whether every change was told to keep the
+/// bound the run states, if it does and measures any, with how many owed nothing;
+/// none where its calls carry no audio.
+pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
+    if !dir.join(AUDIO).exists() {
+        return Ok(Vec::new());
+    }
+    let heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
+    let costs = Cost::of(heard.iter().flat_map(|call| &call.changes));
+    let costs = costs.iter().map(|(kind, cost)| format!("change {kind}: {cost}"));
+    let unmeasured = || heard.iter().flat_map(|call| &call.unmeasured_ms);
+    let unmeasured = format!(
+        "unmeasured: {} offers, one way each, {} ms in all, {} ms at worst",
+        unmeasured().count(),
+        unmeasured().sum::<u64>(),
+        unmeasured().max().unwrap_or(&0)
+    );
+    let late = |past_ms| heard.iter().filter(|call| call.generator_late_ms > past_ms).count();
+    let worst_ms = heard.iter().map(|call| call.generator_late_ms).max().unwrap_or(0);
+    let generator = format!(
+        "generator: {worst_ms} ms late at worst; over 20 ms in {} calls, over 100 ms in {}",
+        late(20),
+        late(100)
+    );
+    let mut measured = heard.iter().filter(|call| !call.changes.is_empty());
+    let within_ms = measured.find_map(|call| call.within_ms);
+    let changes = heard.iter().flat_map(|call| &call.changes);
+    let nothing = changes.filter(|change| change.outcome == Outcome::OwedNothing).count();
+    let bound = within_ms.map(|within_ms| {
+        let untold: Vec<usize> = heard.iter().map(Line::untold).filter(|n| *n > 0).collect();
+        let (changes, calls) = (untold.iter().sum::<usize>(), untold.len());
+        match changes {
+            0 => format!(
+                "bound: every change that owed audio measured against {within_ms} ms; {nothing} \
+                 owed nothing"
+            ),
+            _ => format!(
+                "bound: not held to {within_ms} ms: {changes} changes in {calls} calls not \
+                 measured, the generator late; {nothing} owed nothing"
+            ),
+        }
+    });
+    Ok(costs.chain([unmeasured, generator]).chain(bound).collect())
+}
