@@ -1,0 +1,59 @@
+/**
+ * The session module of the base (`run-module.ts`) over the pack `SIPRIG_PACK`
+ * names and the workspace `SIPRIG_WORKSPACE` names: its lanes, its hosting and
+ * its cells are those of a base campaign run (`base-campaign.ts`).
+ */
+import { NodeServices } from "@effect/platform-node"
+import type { Cell } from "@sip/campaign-runner/cell"
+import { Roots } from "@sip/lab-host"
+import type { LaneView } from "@sip/rig"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as path from "node:path"
+import { COMPILER, pivotSchemaOf } from "./base-campaign-cells.ts"
+import { CAMPAIGN } from "./base-campaign-pack.ts"
+import { catalogOf, listsOf, manifestOf } from "./base-campaign.ts"
+import { deltasOf } from "./base-deltas.ts"
+import { runnerBinaryOf } from "./base-hosted-lane.ts"
+import { BIN_DIR_VARIABLE, deploymentOf, hostingOf, replayBinaryOf } from "./base-lane-hosting.ts"
+import { openCallsAt } from "./base-open-calls.ts"
+import { CHECKOUT, LAB } from "./base-site-pack.ts"
+import { declaredOf, of as workspaceOf, PACK_VARIABLE, packDirOf } from "./base-workspace.ts"
+import { type RunPack, sessionModuleOf } from "./run-module.ts"
+
+const { env } = process
+
+const workspace = workspaceOf(env)?.root
+
+/** The pack's directory and its manifest, or why there is none. */
+const packed = Effect.suspend(() => {
+  const named = packDirOf(env)
+  if (named === undefined) return Effect.fail(`${PACK_VARIABLE} names no pack, so there is no lane`)
+  const dir = path.resolve(named)
+  return Effect.map(manifestOf(dir), (manifest) => ({ dir, manifest }))
+})
+
+const replay = replayBinaryOf(env, CHECKOUT)
+const runner = runnerBinaryOf(env, env[BIN_DIR_VARIABLE], CHECKOUT)
+
+const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
+  catalog: Effect.flatMap(packed, ({ dir, manifest }) => Effect.mapError(catalogOf(dir, manifest, workspace), ({ message }) => message)),
+  campaignOf: (lane) =>
+    Effect.gen(function*() {
+      const { dir, manifest } = yield* packed
+      const { file } = lane.loaded
+      const deltas = yield* deltasOf(listsOf(dir, manifest), [{ lane: lane.id, file, list: lane.differences?.deltaList }])
+      return { ...CAMPAIGN, deltasOf: (id: string) => deltas.get(id) }
+    }),
+  hostingOf: (audio) => hostingOf(replay, audio),
+  deploymentOf: (catalog) => Effect.succeed(deploymentOf(catalog, { replay, runner })),
+  routing: "",
+  openCalls: openCallsAt,
+  compiler: COMPILER,
+  declared: Effect.suspend(() => declaredOf(workspace)),
+  pivotSchema: Effect.succeed(pivotSchemaOf(env, CHECKOUT)),
+  unrunnable: () => undefined,
+  services: Layer.merge(NodeServices.layer, Roots.layer(LAB))
+}
+
+export const sessionModule = sessionModuleOf(PACK, "simulated", "reference")

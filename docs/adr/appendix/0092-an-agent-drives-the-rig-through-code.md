@@ -74,7 +74,8 @@ that runs and cannot be reached, and to one that is still opening.
 ## 6. The session's directory
 
 `<sessions root>/mcp/<id>/`, the root being the workspace's session tree, `runs/`: `socket`, `session.json` (pid and its start ticks, workspace, opened,
-last call, lanes held, and when and why it closed), `runs/<id>/` (the bundles of each `run`), `log`, and
+last call, lanes held, and when and why it closed), `runs/<n>-<lane>/` (the bundles of each `run`), `lanes/` (what
+each stand of a lane writes), `log`, and
 the record of a detached start (`cmd`, `started`, `pid`, `exit`). A process that died leaves no closing.
 Once the session is open, a write of `session.json` that fails is a line of the log, and the call runs.
 A new session removes the directories of sessions that ended more than 7 days ago. A socket's
@@ -89,9 +90,10 @@ running ends the same way, when `stop` names that session or when it opens again
 
 ```ts
 help(fn?): string;  examples(topic?): string
-lanes(): Effect<ReadonlyArray<LaneInfo>>               // clock, target, who holds it
+lanes(): Effect<ReadonlyArray<LaneInfo>>               // clock, target, state, who holds it, this session's last result
 load(file): Effect<ReadonlyArray<Case>, CaseBroken>    // a case file of the workspace
 run(cases, { lane, times?, concurrency?, within?, audio? }): Effect<RunResult, RunError>
+compare(a, b): RunComparison | CaseComparison          // two runs, or two cases
 campaign.start({ name | sources, lanes?, case? }): Effect<JobRef, JobRefused>
 fuzz.start({ lane, seconds, rate?, seed?, only?, loss? }): Effect<JobRef, JobRefused>
 fuzz.failures(job): Effect<ReadonlyArray<FuzzFailure>>  // by signature: count, seeds, ladder()
@@ -100,7 +102,8 @@ fuzz.minimise(job, seed): Effect<FuzzCause>
 job(id): Effect<JobInfo>                               // state, progress, results, log()
 
 interface RunResult { passed: number; failed: number; results: ReadonlyArray<CaseResult>
-  lane: string; within: number; openBefore: number /* calls the system held before the first cell */ }
+  lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane */
+  openBefore?: number /* calls the system held before the first cell, where it tells */ }
 interface CaseResult extends CallView {
   case: string; status: "pass" | "failure" | "error" | "skipped" | "stopped"
   failures: ReadonlyArray<{ check: string; expected?: string; seen?: string; rfc?: string }>
@@ -113,9 +116,15 @@ interface CallView {
 }
 ```
 
-`RunError` is `LaneHeld` (by whom, since when), `LaneUnready` or `LaneUnknown`. A failing case is
-a result and never an error. A cell is answered when its call settled: a correlation window that
-follows holds its keys and not the result.
+`RunError` is `LaneHeld` (by whom, since when), `LaneUnready`, `LaneUnknown` or `CaseBroken`, each with its
+`next`. A failing case is a result and never an error. A case that the lane cannot run is `skipped`, with
+the reason. One that claims nothing of its call records is not judged on them. The correlation windows
+end with the last call of the run. A run that is stopped answers what it has: its calls ended by the
+close of item 12, the cases it did not reach `stopped`. `lanes()` keeps that result as `last`.
+
+`compare` aligns the messages of each leg in their order. It gives the status on each side, the messages
+that one side alone has, and the headers and the media lines that differ, but not what is made for each
+call: addresses, tags, identifiers, routes.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.
@@ -146,6 +155,13 @@ provisions until its last batch's calls and collectors ended. Where a cell of th
 be replayed again, only its verdict tells, so the batch is judged first. The campaign holds the
 environment until the job's collectors closed where one of them may still read it, and to its end
 where it has setup operations to heal.
+
+A lane that a session keeps standing is stated in `standing/<session>.<lane>.json`, beside the locks: the
+session and its root, the names of the lane's locks, the pids of its batch process and its system with
+their start ticks. Whoever takes one of those locks asks the session, on its socket, to give the lane back,
+and waits until the processes are gone, 90 s at most. No run is cut short: while one goes on, its session
+holds the locks. The session's next run stands the lane again and says who had it. The processes of a dead
+session have 15 s to end by themselves, then get a SIGTERM, and a SIGKILL 15 s later.
 
 A collector that writes or drains one thing locks that thing by its name (`locks_on`, ADR-0060
 appendix §5), so two lanes with files of their own do not wait for each other. A wait for such a lock

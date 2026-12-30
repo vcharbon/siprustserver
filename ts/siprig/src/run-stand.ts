@@ -1,0 +1,144 @@
+/**
+ * What a session keeps standing of a lane between two runs: the lane's system
+ * and its batch process, in a scope of their own, stated beside the locks
+ * (`@sip/corpus` `standing-lanes.ts`) so that another run can have the lane.
+ * A run borrows both: their stop does nothing to them, and the end of the run
+ * asks the gates.
+ */
+import { CELL_MEMORY_MAX, type Borrowed } from "@sip/campaign-runner/replay"
+import { LaneHosting, StandingLanes } from "@sip/corpus"
+import type { BatchHost, GatesRead, SutHandle } from "@sip/corpus/replay/batch-protocol"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Scope from "effect/Scope"
+
+/** What a lane stands with. */
+export interface Ask {
+  /** Where its processes write. */
+  readonly under: string
+  /** Cells at once. */
+  readonly cells: number
+  readonly provisioned: unknown
+  readonly variables: Readonly<Record<string, string>> | undefined
+}
+
+/** What a run borrows of a stand. */
+export interface Lent {
+  readonly borrowed: Omit<Borrowed, "box">
+  /** Whether the run came to its end, so that the gates were asked over its cells. */
+  readonly asked: () => boolean
+}
+
+export interface Stand {
+  readonly host: BatchHost
+  readonly sut: SutHandle | undefined
+  /** Why the next run stands the lane again; undefined where it takes it as it is. */
+  readonly renewal: () => string | undefined
+  /** Has the next run stand the lane again, for `why`. */
+  readonly renew: (why: string) => void
+  /** Lends it to a run of `cells` cells; `ended` hears how many of them have. */
+  readonly lend: (cells: number, ended: (count: number) => void) => Lent
+  /** Resolves once its processes ended. */
+  readonly close: Effect.Effect<void>
+}
+
+/** The exit code of a cell that was told to hang up. */
+const HUNG_UP = 5
+
+/** What a cell reports of a lane that its batch process cannot use as it stands. */
+const MISWIRED = "environment: lane wiring:"
+
+/** `lane` stood as `ask` says, stated for `owner` with the locks a run on it takes. */
+export const stood = Effect.fn("RunStand.stood")(function*(
+  lane: string,
+  ask: Ask,
+  owner: StandingLanes.Owner & { readonly root: string; readonly locks: ReadonlyArray<string> }
+) {
+  const hosting = yield* LaneHosting.Service
+  const stated = yield* Scope.make()
+  const processes = yield* Scope.make()
+  const close = Effect.andThen(Scope.close(processes, Exit.void), Scope.close(stated, Exit.void))
+  return yield* Effect.gen(function*() {
+    const host = yield* Effect.acquireRelease(
+      hosting.standBatch(lane, { under: ask.under, memoryMax: CELL_MEMORY_MAX, cells: ask.cells, provisioned: ask.provisioned }),
+      (one) => one?.kill ?? Effect.void
+    ).pipe(Scope.provide(processes))
+    if (host === undefined) return yield* new LaneHosting.LaneUnready({ lane, detail: "it has no batch process" })
+    const sut = yield* Effect.acquireRelease(
+      hosting.standSut(lane, ask.under, ask.variables),
+      (one) => one?.stop ?? Effect.void
+    ).pipe(Scope.provide(processes))
+    const pid = sut?.pid?.()
+    yield* StandingLanes.recorded(owner, [host.pid, pid].filter((one) => one !== undefined)).pipe(Scope.provide(stated))
+    return standOf(host, sut, pid, close)
+  }).pipe(Effect.onError(() => close))
+})
+
+const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | undefined, close: Effect.Effect<void>): Stand => {
+  let why: string | undefined
+  const managed = pid !== undefined
+  const renew = (reason: string) => void (why ??= reason)
+  const renewal = () =>
+    why ?? host.died() ?? sut?.died() ?? (sut?.pid?.() === pid ? undefined : "a step of an earlier case started its system again")
+
+  const lend = (cells: number, ended: (count: number) => void): Lent => {
+    let read: GatesRead | undefined
+    let count = 0
+    /** The cells whose calls ended while they still hold their keys for what may come late. */
+    const windows = new Set<string>()
+    const counted = () => {
+      let done = false
+      return () => {
+        if (done) return
+        done = true
+        count += 1
+        ended(count)
+        if (count === cells && windows.size > 0) void Effect.runFork(host.hangup([...windows]))
+      }
+    }
+    const run: BatchHost["run"] = (spec, injector, onSettled) =>
+      Effect.suspend(() => {
+        const over = counted()
+        const settled = () => {
+          windows.add(spec)
+          onSettled?.()
+          over()
+        }
+        return Effect.map(host.run(spec, injector, settled), (report) => {
+          const settledBefore = windows.delete(spec)
+          over()
+          if (report.stderr.startsWith(MISWIRED) || report.stdout.startsWith(MISWIRED)) renew("its wiring did not hold in an earlier run")
+          return settledBefore && report.exitCode === HUNG_UP ? { ...report, exitCode: 0 } : report
+        })
+      })
+    const end = Effect.match(host.gates(), {
+      onFailure: (reason) => {
+        renew(reason)
+        return reason
+      },
+      onSuccess: (gates) => {
+        read = gates
+        const dirty = gates.dirty ?? undefined
+        if (dirty !== undefined && managed) renew(`an earlier run left it dirty: ${dirty}`)
+        return dirty
+      }
+    })
+    const lentHost: BatchHost = {
+      ...host,
+      run,
+      end,
+      kill: Effect.void,
+      contexts: () => read?.contexts ?? undefined,
+      endGates: () => read?.gates ?? [],
+      judged: () => read !== undefined
+    }
+    const lentSut = sut === undefined ? undefined : { ...sut, stop: Effect.void }
+    return {
+      borrowed: { host: () => Effect.succeed(lentHost), sut: () => Effect.succeed(lentSut) },
+      asked: () => read !== undefined
+    }
+  }
+  return { host, sut, renewal, renew, lend, close }
+}
+
+export * as RunStand from "./run-stand.ts"

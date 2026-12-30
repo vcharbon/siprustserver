@@ -76,10 +76,14 @@ import { HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { createServer } from "node:http"
 import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 import { BaseCampaignRuns } from "./base-campaign-runs.ts"
 import { BaseDeployment } from "./base-deployment.ts"
 import { sitePackOf } from "./base-site-catalog.ts"
 import { apply as applyWorkspace } from "./base-workspace.ts"
+
+/** What a session of `/mcp` runs calls with. */
+const SESSION_MODULE = fileURLToPath(new URL("./base-session-module.ts", import.meta.url))
 
 const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/openapi.json" }).pipe(
   Layer.provide(Handlers),
@@ -91,7 +95,7 @@ const ServerLayer = Layer.unwrap(
     const config = yield* ViewerConfig.Service
     yield* Effect.logInfo(`site on ${config.publicUrl} (bound to ${config.bind} port ${config.port}) · config ${config.configPath}`)
     return HttpRouter.serve(
-      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, McpRoute.layer(), ShellRoutes, StaticRoutes, Compression),
+      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, McpRoute.layer([SESSION_MODULE]), ShellRoutes, StaticRoutes, Compression),
       { routerConfig }
     ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
   })
