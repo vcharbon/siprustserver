@@ -15,9 +15,11 @@
 #
 # Asked in a stamp's DIR it answers from that stamp; anywhere else under
 # /opt/siprig it answers as git does outside a repository. Everywhere else
-# (the workspace's own repository) the real git answers, every directory
-# trusted: the container runs as the caller's uid over the caller's mount,
-# with HOME=/tmp and no global configuration. SIPRIG_STAMP_DIR names another
+# (the workspace's own repository) the real git answers over image/gitconfig as
+# its system configuration: every directory trusted, since the container runs
+# as the caller's uid over the caller's mount, with HOME=/tmp and no global
+# configuration, and commits by `siprig <siprig@localhost>` where the
+# repository or the environment names nobody. SIPRIG_STAMP_DIR names another
 # stamp directory than the image's.
 set -uo pipefail
 stamps="${SIPRIG_STAMP_DIR:-/opt/siprig/image/stamp}"
@@ -30,7 +32,7 @@ done
 if [ -z "$stamp" ]; then
   case "$here" in
     /opt/siprig | /opt/siprig/*) echo "fatal: not a git repository (this install ships none)" >&2; exit 128 ;;
-    *) exec /usr/bin/git -c safe.directory='*' "$@" ;;
+    *) GIT_CONFIG_SYSTEM="$(dirname "$(readlink -f "$0")")/../gitconfig" exec /usr/bin/git "$@" ;;
   esac
 fi
 

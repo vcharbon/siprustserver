@@ -10,7 +10,10 @@ stop({ target: string, session?: string }): Stopped   // "r12" of `session`, "jo
 bash({ command: string, session?: string, wait?: number }): Answer   // in the workspace's root
 ```
 
-`bash` answers as `run_code` does: `Done` with the exit code and the output, or `Running`.
+`bash` answers as `run_code` does: `Done` with the exit code and the output, or `Running`. It is a call of a
+session. The commands that name no session share one, `s-bash`, so that a command costs no new process of
+node. `run_code` without a session opens one, and the time that takes is part of its wait. A stop ends the
+command with every process below it. One that the command left in the background goes on until its session ends.
 
 ```ts
 type Stopped = { session: string; target: string; said: string; names: ReadonlyArray<string>; sessionEnded: boolean }
@@ -34,7 +37,10 @@ type Answer = { session: string; printed: string; cut?: number } & (
 `Job` is the answer when the code's value is a started job. `next` says what to do about an
 expected error. `names` lists the variables the call set.
 
-A session that gives no answer is an error of the tool, not one of these: `SessionUnknown`,
+The tools answer it as text only, the case first. They give no `structuredContent`: Claude Code shows an agent
+that object in place of the text.
+
+A session that gives no answer is an error of the tool (`isError`, its `next` in the text), not one of these: `SessionUnknown`,
 `SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
 the wait) or `SessionUnreached` (the connection dropped and its process still runs).
 
@@ -54,12 +60,13 @@ after 10 s without an answer, and says that the session's variables are lost.
 
 ## 6. The session's directory
 
-`<sessions root>/mcp/<id>/`: `socket`, `session.json` (pid and its start ticks, workspace, opened,
+`<sessions root>/mcp/<id>/`, the root being the workspace's session tree, `runs/`: `socket`, `session.json` (pid and its start ticks, workspace, opened,
 last call, lanes held, and when and why it closed), `runs/<id>/` (the bundles of each `run`), `log`, and
 the record of a detached start (`cmd`, `started`, `pid`, `exit`). A process that died leaves no closing.
 Once the session is open, a write of `session.json` that fails is a line of the log, and the call runs.
-A new session removes the directories of sessions that ended more than 7 days ago. The path of
-`socket` holds 107 bytes at most.
+A new session removes the directories of sessions that ended more than 7 days ago. A socket's
+path holds 107 bytes: under a deeper directory the socket is `session-<hash>.socket` in the system's
+temporary directory.
 
 When a session closes or is killed, the processes that its code started in its process group get a SIGTERM,
 and a SIGKILL 2 s later. A job leads a group of its own and goes on.
@@ -160,5 +167,9 @@ the module refuses the module.
 [mcp]
 lane_idle = "4h"
 session_idle = "8h"
-token_file = ".siprig/mcp-token"   # made at the first start, mode 0600, never committed
+token_file = ".siprig/mcp-token"   # made at the first start, mode 0600, named in the workspace's .gitignore
 ```
+
+All are optional, a time is a count and one of `s`, `m`, `h` and `d`, and the site reads them when it starts.
+Without the table `/mcp` answers 404. The site opens each session with the option `laneIdle`, which a module
+reads in `SessionHost.options`: a string Effect's `Duration` reads, `"14400000 millis"` by default.

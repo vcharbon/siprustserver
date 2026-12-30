@@ -103,7 +103,38 @@ commands (`in`, `site`, `store`, `workspace`, `busy`) are no verb.
 
 The image's `git` answers the provenance questions of `@sip/toolchain` `git.ts` in a stamp's
 `DIR` from that stamp, read as data (a value is never run; a missing key fails, naming it),
-and is the real git outside `/opt/siprig`.
+and is the real git outside `/opt/siprig`. A commit there is by `siprig <siprig@localhost>`
+(`image/gitconfig`) unless the repository states its own `user.name` and `user.email`.
+
+## An agent on the site
+
+The site serves `/mcp`, an MCP server through which an AI agent runs TypeScript and shell
+commands in the workspace (ADR-0092). It is off until `rig.toml` has an `[mcp]` table, which
+may be empty; the commented one that `init` writes lists its keys. Restart the site after adding it
+(`<wrapper> restart`).
+
+The first start makes a token in `.siprig/mcp-token`, readable by the workspace's owner alone,
+adds that file to the workspace's `.gitignore`, and says in the site's log where it is.
+**The token is a shell.** Whoever holds it runs any command as the site's user, with no
+sandbox. To change it, delete the file and restart the site.
+
+Keep the site on `127.0.0.1`, its default, and reach it from another machine through SSH, which
+encrypts the token on its way:
+
+```
+ssh -N -L 5175:127.0.0.1:5175 <user>@<machine>
+```
+
+Then, on the machine of the agent, for Claude Code:
+
+```
+claude mcp add --transport http siprig http://127.0.0.1:5175/mcp \
+  --header "Authorization: Bearer $(ssh <user>@<machine> cat <workspace>/.siprig/mcp-token)"
+```
+
+`claude mcp add` keeps the token in Claude Code's own configuration file. Ask the agent to
+start with `help()`. What it wants to keep it writes as files of the workspace and commits, so make
+the workspace a git repository (`git init`) first.
 
 ## A pack's image
 

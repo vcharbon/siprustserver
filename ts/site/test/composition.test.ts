@@ -31,7 +31,9 @@ describe("a deployment that composes less", () => {
     const pcaps = fs.mkdtempSync(path.join(os.tmpdir(), "site-pcaps-"))
     try {
       fs.writeFileSync(path.join(pcaps, "one.pcap"), "")
-      const workspace = { pcaps, inbox: path.join(pcaps, "inbox") } as ViewerConfig.Values["workspace"]
+      const config = path.join(pcaps, "rig.toml")
+      fs.writeFileSync(config, "")
+      const workspace = { pcaps, inbox: path.join(pcaps, "inbox"), config } as ViewerConfig.Values["workspace"]
       const answer = await get({ ...values(), workspace }, { tools: Tools.layer }, "/api/pcaps")
       expect(answer.status, answer.body).toBe(409)
       expect(answer.json).toMatchObject({ reason: expect.stringContaining("no tools are composed") })

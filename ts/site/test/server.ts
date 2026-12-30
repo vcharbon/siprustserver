@@ -53,6 +53,7 @@ import { JobConsole } from "../src/jobs.ts"
 import { JobLaunch } from "../src/launch.ts"
 import { Links } from "../src/links.ts"
 import { LlmsRoute } from "../src/llms-route.ts"
+import { McpRoute } from "../src/mcp-route.ts"
 import { PcapList } from "../src/pcaps.ts"
 import { Reports } from "../src/reports.ts"
 import { RequestBuilder } from "../src/requests.ts"
@@ -227,6 +228,7 @@ export const site = (config: ViewerConfig.Values, members: Members = {}, session
       AttachmentFile.layer,
       BundleAudio.layer,
       LlmsRoute,
+      McpRoute.layer(),
       ShellRoutes,
       StaticRoutes,
       Compression

@@ -6,9 +6,9 @@
  * states; `ConfigFile` reads the file, the tooling's sections added;
  * `WorkspaceEnv` applies it to an environment; `DeploymentConfig` reads a
  * workspace's or the checkout's file; `Campaigns` and `CampaignTags` what it
- * defines and declares; `PublicUrl` the site's origin; `Repository` the
- * workspace as a run's provenance; `Init` makes one ready; `Cli` holds the
- * workspace command's generic verbs.
+ * defines and declares; `McpSettings` the site's MCP server; `PublicUrl` the
+ * site's origin; `Repository` the workspace as a run's provenance; `Init`
+ * makes one ready; `Cli` holds the workspace command's generic verbs.
  */
 export * as AnonymiseLevel from "./anonymise-level.js"
 export * as CampaignTags from "./campaign-tags.js"
@@ -18,6 +18,7 @@ export * as ConfigFile from "./config-file.js"
 export * as DeploymentConfig from "./deployment-config.js"
 export * as Init from "./init.js"
 export * as Layout from "./layout.js"
+export * as McpSettings from "./mcp-settings.js"
 export * as PublicUrl from "./public-url.js"
 export * as Repository from "./repository.js"
 export * as WorkspaceEnv from "./workspace-env.js"

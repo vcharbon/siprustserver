@@ -1,0 +1,6 @@
+# The git configuration every other one overrides (image/bin/git): the workspace's own repository first.
+[user]
+	name = siprig
+	email = siprig@localhost
+[safe]
+	directory = *

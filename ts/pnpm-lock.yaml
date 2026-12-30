@@ -559,6 +559,9 @@ importers:
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
+      '@sip/session':
+        specifier: workspace:*
+        version: link:../session
       '@sip/store':
         specifier: workspace:*
         version: link:../store

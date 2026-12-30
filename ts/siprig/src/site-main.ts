@@ -56,6 +56,7 @@ import { JobConsole } from "@sip/site/jobs"
 import { JobLaunch } from "@sip/site/launch"
 import { Links } from "@sip/site/links"
 import { LlmsRoute } from "@sip/site/llms-route"
+import { McpRoute } from "@sip/site/mcp-route"
 import { PcapList } from "@sip/site/pcaps"
 import { Reports } from "@sip/site/reports"
 import { RequestBuilder } from "@sip/site/requests"
@@ -90,7 +91,7 @@ const ServerLayer = Layer.unwrap(
     const config = yield* ViewerConfig.Service
     yield* Effect.logInfo(`site on ${config.publicUrl} (bound to ${config.bind} port ${config.port}) · config ${config.configPath}`)
     return HttpRouter.serve(
-      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression),
+      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, McpRoute.layer(), ShellRoutes, StaticRoutes, Compression),
       { routerConfig }
     ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
   })
