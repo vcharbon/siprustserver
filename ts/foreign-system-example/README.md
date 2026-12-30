@@ -28,7 +28,7 @@ check off (it asks an event socket this configuration does not load).
 The configuration loads four modules (the log, SIP, the XML dialplan, the bridge) and one SIP
 profile, `example`:
 
-- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30199,
+- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30999,
   below the range the OS places ports in;
 - no authentication, no registration, no presence: any caller reaching the address is served;
 - PCMU alone, both ways, with telephone events as RFC 4733 states them (`dtmf-type` `rfc2833`)
@@ -39,8 +39,10 @@ profile, `example`:
 - every SIP message it sends and receives in its log (`sip-trace`, which logs at the `console`
   level, so the log's map takes `console` beside the others), which goes to standard output, so
   to `docker logs` and to each cell's log;
-- a dialplan with one extension: a dialled number `55501xx` or `55502xx`, or the user of a drawn call, is bridged to
-  `sip:<number>@127.0.0.1:5382`, the lane's called address. Nothing else matches it.
+- a dialplan with two extensions: a dialled number `55501xx` or `55502xx` is bridged to
+  `sip:<number>@127.0.0.1:5382`, the lane's called address, and a drawn call to the user of its To
+  there ([Drawn calls](#drawn-calls)). Nothing else matches it;
+- up to 1000 channels and 200 new ones a second, two channels a call: a fuzz job holds many calls at once.
 
 What it sends that a case handles: a 100 Trying to each INVITE, which the kit records on the
 caller's leg. Nothing else of its own reaches an endpoint: no re-INVITE, no UPDATE, no early
@@ -124,10 +126,30 @@ its own; two cases dialling one number would run in turn.
 
 ## Drawn calls
 
-The lane's `[fuzz]` table lets a fuzz job run on it (`docs/testing/callfuzz.md`): the generator is the
-called party at `127.0.0.1:5382`, and tells its calls apart by the user it dials, `lg` and 32
-hexadecimal digits, which the dialplan bridges there too. `black_box = true` leaves out the calls that a compliant
-system may fail.
+The lane's `[fuzz]` table lets a fuzz job run on it (`docs/testing/callfuzz.md`): the generator is
+the called party at `127.0.0.1:5382`, and tells its calls apart by the user of the To, `lg` and 32
+hexadecimal digits. FreeSWITCH writes the To of the call it places from the user it dials, so the
+dialplan dials that one, whatever the caller's Request-URI names. `black_box = true` leaves out the
+calls that a compliant system may fail.
+
+`cells` and `rates` leave out what this FreeSWITCH does not pass, so that a run that fails says
+something new. `cells` holds these:
+
+| Left out | What FreeSWITCH does |
+|---|---|
+| a second fork (`win=`) | it sends no PRACK to a reliable provisional of a second early dialog |
+| an UPDATE (`early=update`, `then=update` and the like) | it answers with the description of before, or a stream the offer did not have |
+| an `OPTIONS` in the call | it answers for the peer |
+| `end=bye-crossing-ack`, `end=ack-withheld` | it does not end the call in time, or its BYE has no Contact the audit asks for |
+
+`rates` holds these, each at 0:
+
+| Rate | What FreeSWITCH does |
+|---|---|
+| `payload` | a display name that holds an escaped line end reaches the called party with the line end itself, and the message no longer parses |
+| `info` | it answers 400 to some bodies of an INFO |
+| `offer` | an INVITE with no offer gets 480, a multipart body 400 or 406 |
+| `codec` | it states PCMU alone to each party, so the codecs one of them offers beside it never reach the other |
 
 ## Media through FreeSWITCH
 

@@ -14,12 +14,15 @@ strategy = "ruri-user"
 window_ms = 2000
 
 # The calls of a fuzz job reach the called address too, told apart by the user
-# of the To, which the dialplan keeps. FreeSWITCH is not the reference system,
-# so only calls that no compliant system may fail are drawn.
+# of the To, by which the dialplan routes them. FreeSWITCH is not the reference
+# system, so only calls that no compliant system may fail are drawn, and of
+# those the ones that this FreeSWITCH passes (README.md, "Drawn calls").
 [fuzz]
 called = "127.0.0.1:5382"
 match = "to-user"
 black_box = true
+cells = "win=sole,early=none|info,then=bye|reinvite|hold|video|glare-info,end!=bye-crossing-ack|ack-withheld"
+rates = ["payload=0", "info=0", "offer=0", "codec=0"]
 
 [parts]
 container = "freeswitch"
