@@ -35,8 +35,8 @@ type Answer = { session: string; printed: string; cut?: number } & (
 expected error. `names` lists the variables the call set.
 
 A session that gives no answer is an error of the tool, not one of these: `SessionUnknown`,
-`SessionEnded` (how it ended, and its last call) or `SessionBlocked` (its process runs and is silent 8 s after
-the wait).
+`SessionEnded` (how it ended, and its last call), `SessionBlocked` (its process runs and is silent 8 s after
+the wait) or `SessionUnreached` (the connection dropped and its process still runs).
 
 ## 5. Calls that go on
 

@@ -1,6 +1,7 @@
 /** Values as an agent reads them, and the limit of an answer's text. */
 import * as Effect from "effect/Effect"
 import { inspect } from "node:util"
+import type { RejectedError } from "./answer.ts"
 
 /** The characters an answer holds at most (ADR-0092 item 18). */
 export const LIMIT = 20_000
@@ -30,4 +31,16 @@ export const limited = (printed: string, text: string, id: string) => {
     text: clipped(text, forText, "Print a part of it, `print(x.y)` or `print(x.slice(0, 20))`."),
     ...(cut === 0 ? {} : { cut })
   }
+}
+
+/** `errors` with their messages cut to {@link LIMIT} together: the first ones whole, the one that passes it cut, the others left out. */
+export const limitedErrors = (errors: ReadonlyArray<RejectedError>) => {
+  const kept: Array<RejectedError> = []
+  let left = LIMIT
+  for (const error of errors) {
+    if (left <= 0) break
+    kept.push({ ...error, message: clipped(error.message, left, "Correct the errors above first.") })
+    left -= error.message.length
+  }
+  return { errors: kept, ...(left < 0 ? { cut: errors.reduce((sum, { message }) => sum + message.length, -LIMIT) } : {}) }
 }

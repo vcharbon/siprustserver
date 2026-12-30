@@ -10,13 +10,15 @@ export const MAX_WAIT_S = 50
 
 export const PATH = "/session"
 
-export class SessionRpc extends RpcGroup.make(
-  Rpc.make("Evaluate", { payload: { code: Schema.String, wait: Schema.Number }, success: Answer }),
-  /** Stops a running call by its id, or the session by its own. */
-  Rpc.make("Stop", { payload: { target: Schema.String }, success: Stopped, error: NothingToStop }),
-  /** Answered at once by a process that is not blocked. */
-  Rpc.make("Ping")
-) {}
+const Evaluate = Rpc.make("Evaluate", { payload: { code: Schema.String, wait: Schema.Number }, success: Answer })
+
+/** Stops a running call by its id, or the session by its own. */
+const Stop = Rpc.make("Stop", { payload: { target: Schema.String }, success: Stopped, error: NothingToStop })
+
+/** Answered at once by a process that is not blocked. */
+const Ping = Rpc.make("Ping")
+
+export class SessionRpc extends RpcGroup.make(Evaluate, Stop, Ping) {}
 
 /** What a session's process is started with, as JSON on its command line. */
 export const Start = Schema.Struct({

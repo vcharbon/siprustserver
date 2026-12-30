@@ -11,13 +11,14 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as RpcClient from "effect/unstable/rpc/RpcClient"
+import type { RpcClientError } from "effect/unstable/rpc/RpcClientError"
 import * as RpcSerialization from "effect/unstable/rpc/RpcSerialization"
 import { createRequire } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Stopped } from "./answer.ts"
 import { DEFAULT_WAIT_S, MAX_WAIT_S, PATH, SessionRpc, StartLine } from "./protocol.ts"
 import { SessionDirectory, type SessionRecord } from "./session-directory.ts"
-import { SessionBlocked, SessionEnded, SessionNotOpened, SessionUnknown } from "./session-errors.ts"
+import { SessionBlocked, SessionEnded, SessionNotOpened, SessionUnknown, SessionUnreached } from "./session-errors.ts"
 
 export interface OpenOptions {
   /** The directory the code's relative imports resolve from. */
@@ -39,6 +40,11 @@ export interface Bounds {
 }
 
 export const BOUNDS: Bounds = { answers: "10 seconds", stops: "30 seconds" }
+
+const shownTime = (time: Duration.Input): string => Duration.format(Duration.fromInputUnsafe(time))
+
+/** The time a session takes to open at most, its modules made. */
+const OPENS: Duration.Input = "2 minutes"
 
 /** The bytes a unix socket's path holds, its closing zero left out. */
 const SOCKET_PATH_MAX = 107
@@ -92,7 +98,10 @@ export const open = Effect.fn("SessionClient.open")(function*(root: string, opti
     idle: Duration.toMillis(options.idle ?? DEFAULT_IDLE)
   }).pipe(Effect.orDie)
   const launched = yield* Detached.launch(directory, command(start), { cwd: workspace }).pipe(Effect.mapError((error) => notOpened(error.message)))
-  return yield* served(directory, launched.log)
+  const record = yield* served(directory, launched.log).pipe(Effect.timeoutOption(OPENS))
+  if (Option.isSome(record)) return record.value
+  yield* Detached.terminateGroup(launched.pid).pipe(Effect.ignore)
+  return yield* notOpened(`its process was not ready within ${shownTime(OPENS)}. Its log: ${launched.log}`)
 })
 
 /** The sessions of `root`, the ended ones of the last days included. */
@@ -141,8 +150,19 @@ const asked = <A, E, R>(root: string, id: string, bound: Duration.Input, ask: (c
     })
   )
 
-/** A request the connection lost: the session has ended, or it answers no one. */
-const lost = (root: string, id: string) => Effect.flatMap(live(root, id), () => Effect.fail(blockedOf(id)))
+/** Whether the process of `record` ends within `bound`. */
+const ends = (record: SessionRecord, bound: Duration.Input) =>
+  Effect.gen(function*() {
+    while (yield* SessionDirectory.alive(record)) yield* Effect.sleep("50 millis")
+  }).pipe(Effect.timeoutOption(bound), Effect.map(Option.isSome))
+
+/** Why the connection to `id` dropped: its process is ending, waited for and told as ended, else it could not be reached. */
+const lost = (root: string, id: string) => (error: RpcClientError) =>
+  Effect.gen(function*() {
+    const record = yield* live(root, id)
+    if (yield* ends(record, "10 seconds")) return yield* endedOf((yield* SessionDirectory.recorded(SessionDirectory.directoryOf(root, id))) ?? record)
+    return yield* new SessionUnreached({ id, detail: error.message, next: "Call it again: `calls()` says whether the code ran." })
+  })
 
 /**
  * The session's answer to `code`, within `wait` seconds and the time a
@@ -157,18 +177,10 @@ export const evaluate = Effect.fn("SessionClient.evaluate")(function*(
   const wait = Math.min(options.wait ?? DEFAULT_WAIT_S, MAX_WAIT_S)
   const bound = Duration.sum(Duration.seconds(wait), Duration.fromInputUnsafe(options.answers ?? "8 seconds"))
   const answer = yield* asked(root, id, bound, (client) => client.Evaluate({ code, wait })).pipe(
-    Effect.catchTag("RpcClientError", () => lost(root, id))
+    Effect.catchTag("RpcClientError", lost(root, id))
   )
   return Option.isSome(answer) ? answer.value : yield* blockedOf(id)
 })
-
-/** Whether the process of `record` ends within `bound`. */
-const ends = (record: SessionRecord, bound: Duration.Input) =>
-  Effect.gen(function*() {
-    while (yield* SessionDirectory.alive(record)) yield* Effect.sleep("50 millis")
-  }).pipe(Effect.timeoutOption(bound), Effect.map(Option.isSome))
-
-const shownTime = (time: Duration.Input): string => Duration.format(Duration.fromInputUnsafe(time))
 
 /** The process of the session of `record` killed, and it alone: what it had started sees its end closed. */
 const killed = Effect.fn("SessionClient.killed")(function*(record: SessionRecord, target: string, why: string) {
@@ -191,14 +203,16 @@ const killed = Effect.fn("SessionClient.killed")(function*(record: SessionRecord
  */
 export const stop = Effect.fn("SessionClient.stop")(function*(root: string, id: string, target: string, bounds: Bounds = BOUNDS) {
   const record = yield* live(root, id)
-  const answers = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(Effect.catchTag("RpcClientError", () => lost(root, id)))
+  const answers = yield* asked(root, id, bounds.answers, (client) => client.Ping()).pipe(Effect.catchTag("RpcClientError", lost(root, id)))
   if (Option.isNone(answers)) return yield* killed(record, target, `did not answer within ${shownTime(bounds.answers)}`)
+  const closed: Stopped = { session: id, target, said: `${id} is closed`, names: [], sessionEnded: true }
   const stopped = yield* asked(root, id, bounds.stops, (client) => client.Stop({ target })).pipe(
-    Effect.catchTag("RpcClientError", () => lost(root, id))
+    Effect.catchTag("RpcClientError", lost(root, id)),
+    Effect.catchTag("SessionEnded", (ended) => (target === id ? Effect.succeed(Option.some(closed)) : Effect.fail(ended)))
   )
   if (Option.isNone(stopped)) return yield* killed(record, target, `did not stop ${target} within ${shownTime(bounds.stops)}`)
   if (!stopped.value.sessionEnded) return stopped.value
-  if (yield* ends(record, bounds.stops)) return { ...stopped.value, said: `${id} is closed` }
+  if (yield* ends(record, bounds.stops)) return closed
   return yield* killed(record, target, `did not close within ${shownTime(bounds.stops)}`)
 })
 

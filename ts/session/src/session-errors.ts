@@ -33,6 +33,17 @@ export class SessionBlocked extends Schema.TaggedError<SessionBlocked>()("Sessio
   }
 }
 
+/** The connection to the session dropped before its answer, and its process still runs. */
+export class SessionUnreached extends Schema.TaggedError<SessionUnreached>()("SessionUnreached", {
+  id: Schema.String,
+  detail: Schema.String,
+  next: Schema.String
+}) {
+  override get message(): string {
+    return `the connection to session ${this.id} was lost before its answer: ${this.detail}`
+  }
+}
+
 /** No process came to serve the session. */
 export class SessionNotOpened extends Schema.TaggedError<SessionNotOpened>()("SessionNotOpened", {
   detail: Schema.String,

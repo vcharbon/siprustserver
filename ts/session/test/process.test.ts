@@ -63,7 +63,7 @@ it("keeps its variables when the process that opened it dies, and serves another
     })
   ))
 
-it("runs two calls at once, and one goes on when its client leaves", () =>
+it("runs two calls at once, one goes on when its client leaves, and a client stops another", () =>
   underRoot((root) =>
     Effect.gen(function*() {
       const { id } = yield* open(root, { modules: [fileURLToPath(new URL("./fixtures/gates.ts", import.meta.url))] })
@@ -77,6 +77,10 @@ it("runs two calls at once, and one goes on when its client leaves", () =>
       yield* Fiber.interrupt(left)
       yield* ask(root, id, `yield* open("a")\nyield* wait("${call}", { seconds: 300 })`)
       expect(yield* ask(root, id, "heard")).toMatchObject({ _tag: "Done", value: "7" })
+      const goingOn = yield* ask(root, id, "const part = 1\nyield* pass(\"b\")", 0)
+      const target = goingOn._tag === "Running" ? goingOn.id : goingOn._tag
+      expect(yield* SessionClient.stop(root, id, target, ROOMY)).toEqual({ session: id, target, said: `${target} is stopped`, names: ["part"], sessionEnded: false })
+      expect(yield* Effect.flip(SessionClient.stop(root, id, "r99", ROOMY))).toMatchObject({ _tag: "NothingToStop" })
     })
   ))
 

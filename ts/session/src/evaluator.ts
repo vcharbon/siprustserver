@@ -19,7 +19,7 @@ import { general } from "./general.ts"
 import { examplesText, helpText, type Served } from "./help.ts"
 import * as ModuleLoads from "./module-loads.ts"
 import { type SessionHost, type SessionModule, StartedJob } from "./session-module.ts"
-import { limited, shown } from "./shown.ts"
+import { limited, limitedErrors, shown } from "./shown.ts"
 import { positionOf, read, type Read } from "./snippet.ts"
 import { surfaceText } from "./surface-text.ts"
 
@@ -43,14 +43,14 @@ export interface Evaluator {
   readonly stop: (id: string) => Effect.Effect<Stopped, NothingToStop>
   /** Stops every running call, as {@link Evaluator.stop} does. */
   readonly stopAll: Effect.Effect<void>
-  /** An error no call's fiber saw, told in the output of the last call. */
+  /** An error no call's fiber saw, told in the output of the last call, on the console before the first. */
   readonly stray: (error: unknown) => void
   /** Epoch milliseconds: when a call last came or ended. */
   readonly lastActivity: () => number
   readonly running: () => number
 }
 
-const rejected = (session: string, errors: ReadonlyArray<RejectedError>): Answer => ({ _tag: "Rejected", session, printed: "", errors })
+const rejected = (session: string, errors: ReadonlyArray<RejectedError>): Answer => ({ _tag: "Rejected", session, printed: "", ...limitedErrors(errors) })
 
 /** The line that imports `carried` where a call runs: a name of a call is read live from it. */
 const importLine = ({ cell, name }: Carried): string => `import { ${name} } from "cell:${cell}"`
@@ -194,7 +194,10 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     evaluate,
     stop,
     stopAll,
-    stray: (error) => void calls.print(`[an error outside every call] ${error instanceof Error ? error.stack ?? error.message : shown(error)}`),
+    stray: (error) => {
+      const line = `[an error outside every call] ${error instanceof Error ? error.stack ?? error.message : shown(error)}`
+      if (!calls.print(line)) console.error(line)
+    },
     lastActivity: () => lastActivity,
     running: () => calls.running.length
   } satisfies Evaluator
