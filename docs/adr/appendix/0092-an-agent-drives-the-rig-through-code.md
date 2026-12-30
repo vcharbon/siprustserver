@@ -116,6 +116,7 @@ interface RunResult { passed: number; failed: number; skipped: number; stopped: 
 interface CaseResult extends CallView {
   case: string; status: "pass" | "failure" | "error" | "skipped" | "stopped"
   failures: ReadonlyArray<{ check: string; expected?: string; seen?: string; rfc?: string }>
+  checked: ReadonlyArray<string> /* the lines that were checked, by name */
   leftOpen: ReadonlyArray<string>; bundle: string
 }
 interface CallView {
@@ -248,11 +249,14 @@ Its line is `case-check`, answered in the process that judges the cell, over the
 fails once for each text, else it passes once. A check that throws or answers no list of strings
 fails it with what happened. A cell whose calls were not judged (skipped, or an error of the rig)
 has no such line, nor has a case without a check. No lane may leave it out (`[not_checked]`). A
-name that is no case of the module refuses the module.
+name that is no case of the module refuses the module, as do `checks` that are no plain record. An
+on-failure collector sees a cell that its check alone failed. A result names `case-check` in `checked`
+where the check ran, and a pass prints it: an `import` of a case file brings its cases without their checks.
 
 Each cell of the case, each of its sub-cases, carries the check as `check`, so a case of a session
 may state one with no file. `load` and `campaign.start` type-check a case file of the workspace
-and what it imports, its checks included, and refuse it with the place of each error.
+and what it imports, its checks included, and refuse it with the place of each error. An `import type`
+from a package that the session does not offer is no error: the file runs without it.
 
 ## 17. The workspace's settings
 
