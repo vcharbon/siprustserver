@@ -244,3 +244,27 @@ async fn an_invite_that_reaches_the_called_party_after_the_order_is_refused() {
     assert_eq!(outcome.hung_up, Some(Vec::new()));
     let _ = scene.h.finish().await;
 }
+
+/// An INVITE past the one leg that can claim one is neither answered nor
+/// passed over: the run names it as left open.
+#[tokio::test(start_paused = true)]
+async fn a_late_invite_no_leg_can_claim_is_named_as_left_open() {
+    let scene = Scene::new("unclaimed", 5250).await;
+    let system = async {
+        let mut caller = scene.front.receive("INVITE").await;
+        caller.respond(100, "Trying").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        scene.hangup.raise();
+        scene.front.receive("CANCEL").await.respond(200, "OK").await;
+        let mut claimed = scene.back.invite(&scene.bob).with_sdp(OFFER_SDP).send().await;
+        let _unclaimed = scene.back.invite(&scene.bob).with_sdp(OFFER_SDP).send().await;
+        claimed.expect(480).await;
+        caller.respond(487, "Request Terminated").await;
+        caller.expect_ack().await;
+        scene.holds_nothing();
+    };
+    let (outcome, ()) = tokio::join!(scene.run("hung-up-unclaimed"), system);
+    let named = "leg unattributed owes a 480 to the INVITE it took";
+    assert_eq!(outcome.hung_up, Some(vec![named.to_string()]));
+    let _ = scene.h.finish().await;
+}
