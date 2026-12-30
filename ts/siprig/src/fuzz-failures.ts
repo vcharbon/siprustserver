@@ -49,6 +49,12 @@ const BEYOND_CASES = new RegExp(
 /** The form of a case that holds a call of which `needs` is left. */
 const formOf = (needs: string): NonNullable<FuzzCause["form"]> => (BASIC.test(needs) ? "defineBasicCase" : BEYOND_CASES.test(needs) ? "none" : "CallFlow")
 
+/** What follows the line of the needs where a word is left: it may be no cause. */
+const NO_CAUSE = "These words are not yet a cause: they may only make the call longer, or add messages. Before you name one, try a plain call as long, and one with as many messages."
+
+/** `said` with {@link NO_CAUSE} under its needs, but where the plainest call fails too. */
+const warned = (said: string): string => said.replace(NEEDS, (line, needs: string) => (needs.startsWith("nothing it drew: the plainest") ? line : `${line}\n${NO_CAUSE}`))
+
 const KEEPS: Readonly<Record<NonNullable<FuzzCause["form"]>, string>> = {
   defineBasicCase: "`defineBasicCase` holds it: `examples(\"fuzz\")` writes one.",
   CallFlow: "`CallFlow` holds it: `examples(\"flow\")` writes one.",
@@ -134,7 +140,10 @@ class Cause implements FuzzCause {
   declare readonly needs?: string
   declare readonly form?: NonNullable<FuzzCause["form"]>
 
-  constructor(needs: string | undefined, readonly steps: string) {
+  readonly steps: string
+
+  constructor(needs: string | undefined, said: string) {
+    this.steps = warned(said)
     if (needs === undefined) return
     this.needs = needs
     this.form = formOf(needs)

@@ -173,9 +173,10 @@ Both verbs place calls: the element is still running, the generator's run has en
 needs: decor(bob):cseq-tab, 1xx=reliable
 ```
 
-- `needs:` is the cause: here a tab in the CSeq of what bob sends, on a call whose ring is
-  reliable. With shape words alone, the element fails a call written plainly. Write that call by
-  hand, with the piece and without, before a report.
+- `needs:` is what the failure needs: here a tab in the CSeq of what bob sends, on a call whose ring
+  is reliable. With shape words alone, the element fails a call written plainly. A word may only
+  make the call longer or add messages. Before a report, write that call by hand, with the piece
+  and without, then a plain one as long and one with as many messages.
 - `drop-rate=0.03` there, the flag's or the `drop=` of `--scenario`: the call fails only under
   that rate, and `[DROPPED]` in its ladder is what was lost.
 - A piece goes while the failure shows at least half as often as in step 1. `behind another

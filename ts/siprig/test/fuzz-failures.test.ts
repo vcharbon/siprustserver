@@ -70,6 +70,7 @@ describe("a failed call reduced", () => {
       const cause = yield* (yield* failureSaying(`needs ${needs.replaceAll("/", " ")}`, `  1. 3 of 3 as drawn\nneeds: ${needs}\n`)).minimise()
       expect([cause.needs, cause.form]).toEqual([needs, form])
       expect(inspect(cause)).toContain(form === "none" ? "No case holds it" : `\`${form}\` holds it`)
+      expect(cause.steps.includes(`needs: ${needs}\nThese words are not yet a cause`)).toBe(!needs.startsWith("nothing it drew"))
     })))
 
   it("says that it did not fail again, and needs nothing known", () =>

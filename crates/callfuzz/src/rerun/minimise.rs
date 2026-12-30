@@ -20,7 +20,7 @@ const TIMES: u32 = 3;
 /// pieces it drew and the words of its shape are taken away in halves while the
 /// failure shows at least half as often as in the call as drawn. What is left is
 /// then placed once more; the line `needs:` states it, and the commands that
-/// place it follow, the generator's naming a directory not written yet. A
+/// place it follow, the generator's said to make the directory it names. A
 /// failure the call does not show again, at the start or in what is left, is
 /// said instead.
 pub fn minimise(
@@ -82,13 +82,14 @@ pub fn minimise(
         return Ok(());
     }
     say(format!("needs: {needs}"));
-    say("the shortest that still fails:".into());
     let (rates, only, cells) = stated(&left);
     let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
     let (rates, only, cells) = (&rates, &only, cells.as_deref());
     let call = Again { seed, shape: &original.shape, times, rates, only, cells };
     let args = run.again(&call, &next).map_err(Refused::Nothing)?;
+    say("to place the shortest that still fails again:".into());
     say(format!("  {}", replayed(dir, &call)));
+    say("or as a run of its own, in a directory that this command makes:".into());
     say(format!("  {}", typed(generator, &args, &next)));
     Ok(())
 }
