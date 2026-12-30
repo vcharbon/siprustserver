@@ -13,9 +13,10 @@
  *
  * LIVENESS is read from the record and the kernel, never guessed: a `running`
  * row whose process is gone ended without closing its row — with the exit the
- * supervisor wrote, or, when that is absent too, `died`.
+ * supervisor wrote, or, when that is absent too, `died`. Where a stop was
+ * asked of it, it ended by that stop, before it could say so.
  */
-import type { Jobs } from "@sip/store"
+import { Jobs } from "@sip/store"
 import { Detached, Liveness } from "@sip/toolchain"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -105,13 +106,26 @@ export const exitOf = (logPathOfJob: string): Effect.Effect<number | undefined, 
  * How a `running` row stands: still running, or how it ended without saying
  * so. An exit the supervisor recorded is the process's own; a process gone
  * with none recorded — a killed group, a rebooted box, a foreground run that
- * was killed — `died`.
+ * was killed — `died`. Either is `interrupted` where a stop was asked.
  */
 export type Liveness = { readonly _tag: "running" } | { readonly _tag: "ended"; readonly close: Jobs.CloseRequest }
 
 export const liveness = Effect.fn("Job.liveness")(function*(row: Jobs.Row) {
   if (yield* processAlive(row)) return { _tag: "running" } as Liveness
   const exit = row.logPath === null ? undefined : yield* exitOf(row.logPath)
-  if (exit === undefined) return { _tag: "ended", close: { status: "died", exit: null } } as Liveness
-  return { _tag: "ended", close: { status: exit === 0 ? "done" : "failed", exit } } as Liveness
+  const status = row.stopRequestedAt !== null ? "interrupted" : exit === undefined ? "died" : exit === 0 ? "done" : "failed"
+  return { _tag: "ended", close: { status, exit: exit ?? null } } as Liveness
+})
+
+/**
+ * Whether `row` says too little: a stop was asked of a `running` job whose
+ * process ended before it closed its own row. It is closed, to be read again.
+ */
+export const closedStopped = Effect.fn("Job.closedStopped")(function*(row: Jobs.Row) {
+  if (row.status !== "running" || row.stopRequestedAt === null || (yield* processAlive(row))) return false
+  const jobs = yield* Jobs.Service
+  const now = (yield* jobs.show(row.id))?.job
+  const state = now?.status === "running" ? yield* liveness(now) : undefined
+  if (state?._tag === "ended") yield* jobs.close(row.id, state.close)
+  return true
 })

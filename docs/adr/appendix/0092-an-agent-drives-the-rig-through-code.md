@@ -147,8 +147,12 @@ difference of the call: such a header where the rig sent it, a relayed one that 
 not write, and a Request-URI that names no user but the address such a header states, which compares as the
 user the case dialled.
 
-A job is read from the store and from the files it wrote, so any session reads any job. A fuzz job that was
-stopped lists no failure: a call cut short tells nothing of the system. A campaign asks each case for a
+A job is read from the store and from the files it wrote, so any session reads any job. A job told to stop
+whose process ended before it closed its row is closed as stopped by whoever reads it next. A fuzz job that was
+stopped lists no failure: a call cut short tells nothing of the system. A call placed again counts as `failed`
+where it fails by the same signature; the other ways its calls failed are apart, in `others`. A reduction says
+which form of a case holds what is left: `defineBasicCase`, `CallFlow` for any other call a case can play,
+`none` where the failure needs a lossy network, an odd layout of a message or audio. A campaign asks each case for a
 claim on its call records, which `run` does not. The campaigns of the workspace's `rig.toml` stand in place of
 the pack's of the same name; a file of the workspace needs no package beside it to import `@sip/basic-case`.
 
@@ -189,6 +193,9 @@ and waits until the processes are gone, 90 s at most. No run is cut short: while
 holds the locks. The session's next run stands the lane again and says who had it. What a dead session
 left, on any lane, is ended by whoever next takes a lane or calls `lanes()`: the processes have 15 s to end
 by themselves, then get a SIGTERM, and a SIGKILL 15 s later.
+
+A stop of a lane ends all that the session has on it, in one answer: its runs, the calls it places again,
+the system it keeps standing.
 
 A collector that writes or drains one thing locks that thing by its name (`locks_on`, ADR-0060
 appendix §5), so two lanes with files of their own do not wait for each other. A wait for such a lock

@@ -113,7 +113,17 @@ class JobView implements JobInfo {
   }
 
   [inspect.custom](): string {
-    const next = !isOver(this) ? "`ended()` waits for its end" : this.kind === "fuzz" ? "`failures()` lists the ways its calls failed" : this.kind === "campaign" ? "`result()` gives the result of each lane" : undefined
+    const next = !isOver(this)
+      ? "`ended()` waits for its end"
+      : this.state === "failed" || this.state === "died"
+      ? "`log()` says why"
+      : this.kind === "campaign"
+      ? "`result()` gives the result of each lane"
+      : this.kind !== "fuzz"
+      ? undefined
+      : this.state === "stopped"
+      ? "a stopped job lists no failure: `log()` says how far it came"
+      : "`failures()` lists the ways its calls failed"
     return [this.line, `  ${this.page}`, ...(next === undefined ? [] : [`  ${next}`])].join("\n")
   }
 }
@@ -121,7 +131,9 @@ class JobView implements JobInfo {
 /** The job `id` as it stands: a running one whose process is gone as that ended. */
 export const viewOf = (id: number, read: Read): Effect.Effect<JobInfo, JobUnread> =>
   Effect.gen(function*() {
-    const shown = yield* Effect.mapError(Effect.flatMap(Jobs.Service, (jobs) => jobs.show(id)), unreadable)
+    const asked = Effect.flatMap(Jobs.Service, (jobs) => jobs.show(id))
+    const shown = yield* Effect.flatMap(asked, (found) =>
+      found === null ? Effect.succeed(found) : Effect.flatMap(Job.closedStopped(found.job), (closed) => (closed ? asked : Effect.succeed(found)))).pipe(Effect.mapError(unreadable))
     if (shown === null) return yield* new JobUnread({ detail: `there is no job ${id}`, next: "The page /jobs of the site lists the jobs." })
     const live = shown.job.status === "running" ? yield* Job.liveness(shown.job) : undefined
     return new JobView(shown, STATES[live?._tag === "ended" ? live.close.status : shown.job.status], read)

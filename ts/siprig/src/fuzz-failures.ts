@@ -27,6 +27,34 @@ const timesOf = (options: { readonly times?: number } | undefined): ReadonlyArra
 const JUDGED = /^read (.+)\/TRIAGE\.md$/m
 const NEEDS = /^needs: (.*)$/m
 
+/** What `callfuzz-out minimise` names where the plainest call that is answered fails, and the shape word a basic case holds beside it. */
+const BASIC = /^(?:nothing it drew: the plainest call fails so|end=callee-bye)$/
+
+/**
+ * The words of a draw that no case holds: a network that loses, repeats or
+ * holds back a message, a message sent beside the call or at a port of
+ * nobody's, a head laid out as no step states it, a callee held, what a party
+ * says.
+ */
+const BEYOND_CASES = new RegExp(
+  "(?:^|, )(?:" + [
+    "[a-z]+-rate=",
+    "(?:lost-message|copy|stray|reattempt|head|name|held|train)\\b",
+    "nat\\(",
+    "decor\\((?:alice|bob)\\)(?!:X-)",
+    "(?:(?:alice|bob):)?(?:source|leap|silence|marker|digits|loss|outage|late|twice|stranger|early-talk|move|refer)\\b"
+  ].join("|") + ")"
+)
+
+/** The form of a case that holds a call of which `needs` is left. */
+const formOf = (needs: string): NonNullable<FuzzCause["form"]> => (BASIC.test(needs) ? "defineBasicCase" : BEYOND_CASES.test(needs) ? "none" : "CallFlow")
+
+const KEEPS: Readonly<Record<NonNullable<FuzzCause["form"]>, string>> = {
+  defineBasicCase: "`defineBasicCase` holds it: `examples(\"fuzz\")` writes one.",
+  CallFlow: "`CallFlow` holds it: `examples(\"flow\")` writes one.",
+  none: "No case holds it: a case has a network that loses nothing, lays a message out one way and says no audio of its own. Keep its seed and the last command above."
+}
+
 class Failure implements FuzzFailure {
   readonly count: number
   readonly seed: string
@@ -59,7 +87,7 @@ class Failure implements FuzzFailure {
         const dir = JUDGED.exec(said)?.[1]
         return dir === undefined
           ? Effect.fail(new JobUnread({ detail: said, next: NEXT }))
-          : Effect.map(this.#provided(judgedIn(dir, "call-id")), (judged) => new Replay(judged, failuresOf(judged, dir, this.#reader, this.#provided)))
+          : Effect.map(this.#provided(judgedIn(dir, "call-id")), (judged) => new Replay(judged, this.#signature, failuresOf(judged, dir, this.#reader, this.#provided)))
       })
     )
   }
@@ -67,8 +95,13 @@ class Failure implements FuzzFailure {
   minimise(options?: { readonly times?: number }): Effect.Effect<FuzzCause, FuzzError> {
     return this.#reader.placed(["minimise", this.#dir, this.seed, "--sig", this.#signature, ...timesOf(options)]).pipe(
       Effect.flatMap(saidBy),
-      Effect.map((said) => new Cause(NEEDS.exec(said)?.[1] ?? "", said))
+      Effect.map((said) => new Cause(NEEDS.exec(said)?.[1], said))
     )
+  }
+
+  /** Whether its calls failed as `signature` tells. */
+  isOf(signature: string): boolean {
+    return this.#signature === signature
   }
 
   /** On one line. */
@@ -84,22 +117,31 @@ class Failure implements FuzzFailure {
 class Replay implements FuzzReplay {
   readonly calls: number
   readonly failed: number
+  readonly others: ReadonlyArray<Failure>
 
-  constructor({ failed, placed }: FuzzRun.Judged, readonly failures: ReadonlyArray<Failure>) {
+  constructor({ placed }: FuzzRun.Judged, signature: string, failures: ReadonlyArray<Failure>) {
     this.calls = placed
-    this.failed = failed
+    this.failed = failures.find((one) => one.isOf(signature))?.count ?? 0
+    this.others = failures.filter((one) => !one.isOf(signature))
   }
 
   [inspect.custom](): string {
-    return [`failed ${this.failed} of ${this.calls}`, ...this.failures.map(({ short }) => `  ${short}`)].join("\n")
+    return [`${this.failed} of ${this.calls} failed as it did`, ...this.others.map(({ short }) => `  another way: ${short}`)].join("\n")
   }
 }
 
 class Cause implements FuzzCause {
-  constructor(readonly needs: string, readonly steps: string) {}
+  declare readonly needs?: string
+  declare readonly form?: NonNullable<FuzzCause["form"]>
+
+  constructor(needs: string | undefined, readonly steps: string) {
+    if (needs === undefined) return
+    this.needs = needs
+    this.form = formOf(needs)
+  }
 
   [inspect.custom](): string {
-    return this.steps
+    return this.form === undefined ? this.steps : `${this.steps}\n${KEEPS[this.form]}`
   }
 }
 

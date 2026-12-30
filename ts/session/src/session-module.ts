@@ -59,9 +59,9 @@ export interface SessionHost {
   readonly aside: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** States how far the call that runs has come, in place of what it stated before. */
   readonly progress: (line: string) => Effect.Effect<void>
-  /** States the lanes the session holds, in place of those it stated before. */
+  /** States the lanes the module holds for the session, in place of those it stated before. */
   readonly holds: (lanes: ReadonlyArray<string>) => Effect.Effect<void>
-  /** Has `stop` asked of each target that is no call of the session, `lane:<name>` for one. */
+  /** Has `stop` asked of each target that is no call of the session, `lane:<name>` for one, as every module's is: each stops its own part. */
   readonly stops: (stop: StopOf) => void
   /** What the file at `file`, a path from the workspace's root, exports as it stands now; fails with why it does not load. */
   readonly load: (file: string) => Effect.Effect<Readonly<Record<string, unknown>>, string>

@@ -57,7 +57,11 @@ export const closedOnExit = <A, E, R>(
   run.pipe(Effect.onExit((exit) =>
     exit._tag === "Success"
       ? Effect.void
-      : Record.abort(store, record, `the run ended before its report: ${Cause.pretty(exit.cause).split("\n")[0]}`).pipe(Effect.ignore)
+      : Record.abort(
+        store,
+        record,
+        Cause.hasInterruptsOnly(exit.cause) ? "the run was stopped before its report" : `the run ended before its report: ${Cause.pretty(exit.cause).split("\n")[0]}`
+      ).pipe(Effect.ignore)
   ))
 
 /** The exit code of the `verb` run `program`: its own, 2 where it crashed with no call judged. */

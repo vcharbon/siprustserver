@@ -82,7 +82,8 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
   const valueShown = (value: unknown): string => shown(value, calls.frames)
   const all: Array<Served> = []
   const stops: Array<StopOf> = []
-  const host: SessionHost = {
+  const held = new Map<SessionModule, ReadonlyArray<string>>()
+  const hostOf = (module: SessionModule): SessionHost => ({
     id: session,
     directory: options.directory,
     workspace,
@@ -96,7 +97,11 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
         const call = calls.current()
         if (call !== undefined) call.progress = line
       }),
-    holds: options.holds,
+    holds: (lanes) =>
+      Effect.suspend(() => {
+        held.set(module, lanes)
+        return options.holds([...new Set([...held.values()].flat())])
+      }),
     stops: (stop) => void stops.push(stop),
     load: (file) =>
       Effect.tryPromise({
@@ -112,8 +117,8 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     wait: (id, seconds) => calls.wait(id, seconds),
     help: (about) => helpText(all, about),
     examples: (topic) => examplesText(all, topic)
-  }
-  for (const one of known) all.push({ ...one, functions: yield* one.module.make(host) })
+  })
+  for (const one of known) all.push({ ...one, functions: yield* one.module.make(hostOf(one.module)) })
   const prelude = yield* Effect.promise(() => Promise.all(PRELUDE.map(async (name) => [name, await ModuleLoads.loaded(loads, `effect/${name}`, undefined)] as const)))
   const offered: Readonly<Record<string, unknown>> = { ...Object.fromEntries(prelude), ...Object.assign({}, ...all.map(({ functions }) => functions)) }
   yield* captured((line) => calls.print(line), (text) => withAgentFrames(text, calls.frames))
@@ -208,21 +213,22 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     return answered(call)
   })
 
-  /** What the modules that hold `target` said of its stop; undefined where it is no module's. */
-  const stoppedByModule = Effect.fn("Session.stoppedByModule")(function*(target: string, by: string | undefined) {
-    for (const stop of stops) {
-      const stopping = yield* Effect.forkIn(stop(target, by), fibers)
-      const said = yield* Fiber.join(stopping).pipe(Effect.timeoutOption(cleanUp))
-      if (Option.isNone(said)) return `${target} was told to stop and still ends after ${Duration.format(cleanUp)}`
-      if (said.value !== undefined) return said.value
-    }
-    return undefined
+  /** What each module that holds `target` said of its stop, together; undefined where it is no module's. */
+  const stoppedByModules = Effect.fn("Session.stoppedByModules")(function*(target: string, by: string | undefined) {
+    const said = yield* Effect.forEach(stops, (stop) =>
+      Effect.forkIn(stop(target, by), fibers).pipe(
+        Effect.flatMap(Fiber.join),
+        Effect.timeoutOption(cleanUp),
+        Effect.map(Option.getOrElse(() => `${target} was told to stop and still ends after ${Duration.format(cleanUp)}`))
+      ), { concurrency: "unbounded" })
+    const answers = said.filter((one) => one !== undefined)
+    return answers.length === 0 ? undefined : answers.join("; ")
   })
 
   const stop = Effect.fn("Session.stop")(function*(target: string, by?: string) {
     const call = calls.get(target)
     if (call?.fiber === undefined) {
-      const said = yield* stoppedByModule(target, by)
+      const said = yield* stoppedByModules(target, by)
       if (said !== undefined) return { session, target, said, names: [], sessionEnded: false }
       const running = calls.running.map(({ id }) => id)
       return yield* new NothingToStop({ target, next: running.length === 0 ? "No call runs." : `Running: ${running.join(", ")}.` })

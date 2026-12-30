@@ -52,13 +52,17 @@ export type FuzzError = LaneHeld | LaneUnready | JobUnread
 
 export interface FuzzReplay {
   readonly calls: number
+  /** The calls that failed as the first one did. */
   readonly failed: number
-  readonly failures: ReadonlyArray<FuzzFailure>
+  /** The other ways the calls failed. */
+  readonly others: ReadonlyArray<FuzzFailure>
 }
 
 export interface FuzzCause {
-  /** The words of the draw without which the call does not fail. */
-  readonly needs: string
+  /** The words of the draw without which the call does not fail; absent where it did not fail so again, or not often enough to tell: `steps` says which. */
+  readonly needs?: string
+  /** What writes a case that holds these words: `examples("fuzz")` has one of `defineBasicCase`, `examples("flow")` one of `CallFlow`. `none` where a case cannot: a network that loses messages, an odd layout of a message, audio. */
+  readonly form?: "defineBasicCase" | "CallFlow" | "none"
   /** Each step, and what the last one placed. */
   readonly steps: string
 }
@@ -99,7 +103,7 @@ export interface Jobs {
    * 1. `yield* fuzz({ lane })` answers the job's number, and `(yield* job(12)).ended()` waits for its end. `stop` of `job:12` ends its calls, then the job; a stopped job lists no failure.
    * 2. `failures()` of the job groups its failed calls. Of one, `ladder()` draws the call and `replay()` places it again. Both `replay` and `minimise` take the lane as `run` does.
    * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages.
-   * 4. To keep it, write that call as a case in a file of the workspace (`examples("fuzz")`), with a check that states the right answer. `load` and `run` it: it fails until the system is corrected. Commit the file.
+   * 4. To keep it, write that call as a case in a file of the workspace, in the `form` that `minimise()` names, with what the right system sends as its steps and checks. `load` and `run` it: it fails until the system is corrected. Commit the file.
    */
   fuzz(options: FuzzOptions): Effect.Effect<StartedJob, JobRefused>
   /** The job of this number as it stands: its state, how far it is, and once it is over what it found. */
