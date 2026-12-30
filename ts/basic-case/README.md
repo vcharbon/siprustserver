@@ -17,10 +17,10 @@ siprig-campaign validate --sources /abs/my-case.ts
 siprig-campaign run --sources /abs/my-case.ts --lanes simulated   # its store: DATABASE_URL
 ```
 
-`run` prints a line per cell, `PASS` or `FAIL`, with each failed check under it and the cell's
-directory at its end: `verdict.json` names the step that failed and what arrived,
-`recording/A.jsonl` holds every message of leg `A` as it crossed the wire. Exit 0: every cell
-passed.
+In a checkout `siprig-campaign` is `ts/siprig/node_modules/.bin/tsx ts/siprig/src/campaign-cli.ts`.
+`run` exits 0 where every cell passed. It prints `PASS` or `FAIL` per cell, its failed checks and
+its directory: `verdict.json` names the step that failed and what arrived, `recording/A.jsonl`
+holds each message of leg `A` as it crossed the wire.
 
 ## A message the stack would not write
 
@@ -54,8 +54,7 @@ export default [
 ]
 ```
 
-**All of it.** `sendRaw` with the datagram as a `sip` template: what the template shows is what
-leaves. The message beside it (`{ method: "INVITE" }`, or a `status` and `cseq-method`) says what
+**All of it.** `sendRaw` with the datagram as a `sip` template. The message beside it (`{ method: "INVITE" }`, or a `status` and `cseq-method`) says what
 the flow counts it as. The stack goes on from it: this call's ACK and BYE are ordinary steps. A
 lane adds and rewrites nothing in it, its SDP address included.
 
@@ -113,7 +112,7 @@ In a `sip` template:
 - the first line follows the backtick, and the empty line that ends the headers is written;
 - each line end is a CRLF;
 - a backslash is sent as you see it, `\r` as two characters; only the one that keeps a backtick or
-  a `${` in the text (`\${`) is not;
+  a `${` in the text (`\${`) is not. One to send right before either goes in as `${"\\"}`;
 - a string or a number put in with `${…}` is sent as it is;
 - `bytes(0, 0xff)` puts in bytes no text holds: a zero, a lone LF, what is no UTF-8.
 
@@ -143,8 +142,8 @@ Each is put in a template or a string with `${…}`; the run fills it in when th
   watch: an arrival no step takes fails the run.
 - `breaks: ["max-forwards"]` beside `lines`, `omit` or `sendRaw` names the RFC rules the message
   breaks on purpose. A breach left out is listed as the party's, and fails nothing.
-- A message that does not read as SIP is sent all the same; the recording says so, and `nextCseq`
-  and the ACK do not follow from it. An INVITE whose From has no tag is one.
+- A message that does not read as SIP (an INVITE whose From has no tag, say) is sent all the same;
+  `nextCseq` and the stack's ACK do not follow from it, and the recording says so.
 - Limit: an answer that does not read as SIP ends the run by name; no `expect` takes it.
 
 More of them: `reference-pack/calls/raw-messages.ts`. The document they compile to:
