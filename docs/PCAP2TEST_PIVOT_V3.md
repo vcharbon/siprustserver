@@ -496,7 +496,8 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
 - accessors resolve against runner state, never document text, so a compiled document stays
   immutable and shared across call instances;
 - an accessor is looked for in EVERY string a document carries (inventory:
-  `crates/pivot-schema/src/lint/strings.rs`); no position treats `${…}` as literal text;
+  `crates/pivot-schema/src/lint/strings.rs`); no position treats `${…}` as literal text,
+  but `${$}` in a raw datagram (§11);
 - arithmetic is `{ from, delta }` and nothing else;
 - a body is only ever a match target, never extracted and resent;
 - `${num:<name>:<form>}` names a registered identity in a form it declares, so a number-bearing
@@ -647,8 +648,9 @@ discriminator:
   `{ "kind": "stated-lines", "step": "s1", "lines": [{ "name": "Content-Length", "value": "9" }], "omit": ["Max-Forwards"] }`
 - `raw-message`: the resource IS the datagram, any bytes, its accessors resolved and nothing
   added: `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
-  discriminator alone. A `${` in the resource is always an accessor; one that does not resolve
-  fails the run by name before the send, and lint, which reads no resource, does not see it. A
+  discriminator alone. A `${` in the resource opens an accessor, but for `${$}`, a literal `$`.
+  Lint reads the resource beside the document and refuses an accessor as anywhere (§8.1); one the
+  run cannot resolve yet fails it by name before the send. A
   datagram goes out once: a retransmission is a step of its own. A request inside a dialog the leg
   does not hold is stated this way, the stack composing none.
 
@@ -660,7 +662,9 @@ nothing of a dialog it holds. Not read, they teach nothing, and the recording sa
 What comes back finds its leg, once a run has stated a message, by the branch for a response (the
 leg that sent it, RFC 3261 §17.1.3), else by a Call-ID a leg's dialog has or a leg wrote. An
 arrival that fits two legs is refused by name. An arrival the run's reader refuses ends the run by
-name.
+name: no `expect` takes an answer that echoes no Call-ID, say.
+
+How a case source writes these: `ts/basic-case/README.md`.
 
 These steps go out as one datagram each. Over a stream a `Content-Length` other than the body's
 also moves where the peer reads the next message, which no step can then expect: unsupported.

@@ -18,6 +18,22 @@ import { Computed } from "./tokens.js"
 export const CseqValue = Schema.Union([Schema.Int, Computed])
 export type CseqValue = typeof CseqValue.Type
 
+/** The kind that states a composed message's own lines, tier 1 included. */
+export const STATED_LINES = "stated-lines"
+
+/** The kind that sends a resource of the case as the whole datagram. */
+export const RAW_MESSAGE = "raw-message"
+
+/** The {@link StatedLine} name of the request or status line. */
+export const START_LINE = "start-line"
+
+/** One line of a {@link STATED_LINES} deviation: a header as the line spells it, or {@link START_LINE} and the whole first line. */
+export const StatedLine = Schema.Struct({
+  name: Schema.String,
+  value: Schema.String
+})
+export interface StatedLine extends Schema.Schema.Type<typeof StatedLine> {}
+
 /** One reproduced non-compliance. */
 export const Deviation = Schema.Struct({
   id: Schema.String,
@@ -28,6 +44,12 @@ export const Deviation = Schema.Struct({
   preserve: Schema.optionalKey(Schema.Array(Schema.String)),
   retransmits: Schema.optionalKey(Schema.Int),
   races: Schema.optionalKey(Schema.String),
-  value: Schema.optionalKey(CseqValue)
+  value: Schema.optionalKey(CseqValue),
+  /** The lines a {@link STATED_LINES} send carries in place of the stack's of those names. */
+  lines: Schema.optionalKey(Schema.Array(StatedLine)),
+  /** The header names a {@link STATED_LINES} send leaves out. */
+  omit: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The resource a {@link RAW_MESSAGE} send puts on the wire, any bytes. */
+  ref: Schema.optionalKey(Schema.String)
 })
 export interface Deviation extends Schema.Schema.Type<typeof Deviation> {}

@@ -2,14 +2,14 @@
  * A compiled cell (ADR-0060 appendix §16): what a case source yields for one
  * cell. Its id names its directory, the case and sub-case it plays name its
  * results, the pivot document is what the interpreter runs, the resources are
- * the files the document's bodies name, and the claims (§4) and the tags its
+ * the files the document names, and the claims (§4) and the tags its
  * case carries ride beside the document, never in it. The operations a cell
  * asks for are its document's operation steps' (`operation-step.ts`).
  *
- * A cell is refused when a resource path leaves its directory, when a body of
- * its document names a resource the cell does not carry, or when its
- * document's injects do not hold as operation steps. A cell asking for an
- * operation its lane does not bind is not runnable there (`Lanes.unboundOf`).
+ * A cell is refused when a resource path leaves its directory, when its
+ * document names a resource the cell does not carry, or when its document's
+ * injects do not hold as operation steps. A cell asking for an operation its
+ * lane does not bind is not runnable there (`Lanes.unboundOf`).
  */
 import { Body, Pivot } from "@sip/contracts"
 import * as Effect from "effect/Effect"
@@ -36,8 +36,8 @@ export const CompiledCell = Schema.Struct({
   /** What a reader is shown first. */
   title: Text,
   document: Pivot.PivotV3,
-  /** Each resource file by its path relative to the cell's directory, as the document's bodies name it. */
-  resources: Schema.Record(RelativePath, Schema.String),
+  /** Each resource file by its path relative to the cell's directory, as the document names it: text, or any bytes. */
+  resources: Schema.Record(RelativePath, Schema.Union([Schema.String, Schema.Uint8Array])),
   /** What the case expects of each collector, by its name (§4), opaque to the base. */
   claims: Schema.Record(Name, Schema.Unknown),
   /** The campaign tags its case carries: one stating alone runs the cell with nothing else on its lane. */
@@ -47,8 +47,13 @@ export const CompiledCell = Schema.Struct({
 })
 export interface CompiledCell extends Schema.Schema.Type<typeof CompiledCell> {}
 
-/** Every resource the document's bodies name, multipart parts included. */
-const resourcesNamed = (document: Pivot.PivotV3): ReadonlyArray<string> =>
+/** Every resource the document names: its bodies', multipart parts included, and its raw datagrams'. */
+const resourcesNamed = (document: Pivot.PivotV3): ReadonlyArray<string> => [
+  ...bodiesNamed(document),
+  ...(document.deviations ?? []).flatMap((deviation) => (deviation.ref === undefined ? [] : [deviation.ref]))
+]
+
+const bodiesNamed = (document: Pivot.PivotV3): ReadonlyArray<string> =>
   Pivot.pivotSteps(document).flatMap((step) => {
     const body = step.msg.body
     if (body === undefined) return []
@@ -57,7 +62,7 @@ const resourcesNamed = (document: Pivot.PivotV3): ReadonlyArray<string> =>
     return []
   })
 
-/** Why `cell` does not hold, or `undefined`: a body naming a resource the cell does not carry, an inject that is no operation step. */
+/** Why `cell` does not hold, or `undefined`: a body or a deviation naming a resource the cell does not carry, an inject that is no operation step. */
 export const meaningOf = (cell: CompiledCell): string | undefined => {
   const missing = resourcesNamed(cell.document).find((ref) => !(ref in cell.resources))
   if (missing !== undefined) return `its document names the resource ${missing}, which the cell does not carry`
@@ -77,7 +82,7 @@ export const write = Effect.fn("Rig.CompiledCell.write")(function*(dir: string, 
   for (const [resource, content] of Object.entries(cell.resources)) {
     const file = path.join(cellDir, resource)
     yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-    yield* fs.writeFileString(file, content)
+    yield* typeof content === "string" ? fs.writeFileString(file, content) : fs.writeFile(file, content)
   }
   return cellDir
 })

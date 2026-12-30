@@ -36,8 +36,8 @@ on the call facts both sides state.
 
 `calls/` holds case sources for any pack: RFC calls between Alice
 (`sip:alice@atlanta.example.com`) and Bob (`sip:bob@biloxi.example.com`), one cell or two each,
-written on the step builder and document of `@sip/basic-case` (`CallFlow`, `callDocumentOf`)
-through `calls/shared/call.ts`. That module holds the parties, their descriptions (one PCMU
+written on the step builder and document of `@sip/basic-case` (`CallFlow`, `callDocumentOf`),
+those with media through `calls/shared/call.ts`. That module holds the parties, their descriptions (one PCMU
 stream, at RFC 5737 addresses a lane rewrites to the party's own), the steps of a call, and a
 party's talk as a stream in shape mode. A case states who speaks when as its streams: each
 party's, from a step of its leg, which the figures judge, and the system's toward each party,
@@ -57,6 +57,7 @@ name.
 | `caller-cancels.ts` | Bob rings; Alice cancels; Bob answers 487 (RFC 3261 §9) | nobody: the case asks for its signalling alone |
 | `called-party-hangs-up.ts` | answered; Bob hangs up (and a call where Bob first sends a re-INVITE of his own, `sendrecv` both ways, then hangs up) (RFC 3261 §15) | each 600 ms from its leg's answer |
 | `media-matrix.ts` | 37 calls, one per media corner case, on numbers of their own: an SSRC, a timestamp or a sequence number that changes with and without a re-INVITE, a port that moves, digits across each, early media and two forks under 100rel, a stranger's RTP, lossy and translated paths | each case's timelines (`calls/shared/media/`, `docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3) |
+| `near-raw.ts`, `raw-invite.ts`, `raw-messages.ts` | messages no stack writes, one cell per mechanism (`basic-case/README.md`): a stated line, a line left out, a whole INVITE, BYE, CANCEL and 486, bytes that are no SIP | nobody |
 
 `calls/shared/media/kit.ts` is what a media case is written with: `MediaCall` tells the call,
 `says` a party's talks one after another, and `cell` the network each crosses and what each leg
