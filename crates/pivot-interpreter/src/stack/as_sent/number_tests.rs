@@ -1,7 +1,7 @@
 //! The CSeq a leg's next request takes, and what a response that is not the
 //! leg's own teaches it.
 
-use sip_message::SipMessage;
+use sip_message::{SipMessage, SipRequest};
 
 use super::super::tests::{calling, ringing};
 use super::super::*;
@@ -56,4 +56,22 @@ fn the_ack_of_a_2xx_to_a_stated_invite_is_refused_by_name() {
     let ok = answer(&foreign, 200, "t1", "elsewhere");
     let refused = uac.ack_for(&ok, &[], Vec::new(), None, None).expect_err("no ACK");
     assert!(matches!(refused, StackError::StrayDialog { status: 200, .. }), "{refused}");
+}
+
+/// A request inside a dialog under another Call-ID, the peer's own tag on it,
+/// is held for its answer and moves nothing of the leg's dialog.
+#[test]
+fn a_request_of_another_call_s_dialog_moves_nothing_of_the_leg_s() {
+    let mut uac = calling();
+    let own = uac.sent_invite().expect("an INVITE").clone();
+    uac.learn_response(&answer(&own, 200, "t1", "callee"));
+    let info = "INFO sip:caller@127.0.0.1:5060 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-other\r\nMax-Forwards: 70\r\n\
+         From: <sip:callee@pivot.invalid>;tag=t1\r\nTo: <sip:caller@pivot.invalid>;tag=other\r\n\
+         Call-ID: third@pivot.invalid\r\nCSeq: 90 INFO\r\nContent-Length: 0\r\n\r\n";
+    let SipMessage::Request(info) = read(info) else { panic!("a request") };
+    let before = format!("{uac:#?}");
+    uac.learn_request(&info);
+    assert_eq!(uac.received.pop().as_ref().map(SipRequest::image), Some(info.image()));
+    assert_eq!(format!("{uac:#?}"), before);
 }
