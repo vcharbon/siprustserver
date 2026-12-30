@@ -2797,6 +2797,7 @@ dependencies = [
  "regex",
  "rfc-rules",
  "scenario-harness",
+ "serde",
  "serde_json",
  "sip-clock",
  "sip-message",

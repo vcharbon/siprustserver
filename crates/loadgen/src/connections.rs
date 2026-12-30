@@ -53,7 +53,7 @@ impl SignalingNetwork for OverConnections {
         let addr = opts.addr;
         let refused = |message| BindError { reason: BindErrorReason::OsError, addr, message };
         let securing = (self.securing)(addr).map_err(refused)?;
-        let securing = Arc::new(log::Noting::new(securing, self.log.clone()));
+        let securing = Arc::new(log::Noting::new(securing, self.log.clone(), addr));
         let limits = StreamLimits {
             reopened_within: AT_ONCE,
             max_queued: opts.queue_max,

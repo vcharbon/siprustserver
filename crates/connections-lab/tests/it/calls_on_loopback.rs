@@ -4,22 +4,14 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use b2bua_runner_kit::{ConfigCheck, RunnerEnv};
 use connections_lab::{certificates, proxy, worker};
-use loadgen::connections::{ByAddress, Happened, OverConnections, SecuringOf, TlsParties};
-use loadgen::{
-    CallConfig, CallTuning, Correlation, Driver, DriverCfg, EgressPolicy, EndpointSpec, MixEntry,
-    MuxCore, MuxTransport, Reporter, ReporterCfg, ResultClass, Role, ScenarioInputs, ShapeRegistry,
-};
+use loadgen::app::{Shipped, CONNECTIONS_FILE, FINAL_METRICS_FILE};
 use sip_clock::Clock;
-use sip_net::RealSignalingNetwork;
 use sip_proxy_runner::config::ProxyConfig;
-use tokio::time::sleep;
 
 const NAMES: [&str; 5] = ["sip1.example", "sip2.example", "alice", "bob", "charlie"];
-const RECV: Duration = Duration::from_secs(8);
 
 /// An address of `ip` no socket holds.
 fn free(ip: &str) -> SocketAddr {
@@ -39,7 +31,7 @@ struct Lab {
     proxy: SocketAddr,
     outsides: [SocketAddr; 2],
     worker: SocketAddr,
-    probes: [SocketAddr; 2],
+    probes: [SocketAddr; 3],
     parties: [SocketAddr; 3],
 }
 
@@ -55,7 +47,7 @@ impl Lab {
             proxy: at(1),
             outsides: [at(11), at(12)],
             worker: at(2),
-            probes: [at(3), at(4)],
+            probes: [at(3), at(4), at(5)],
             parties: [at(21), at(22), at(23)],
         }
     }
@@ -84,20 +76,6 @@ impl Lab {
         };
         Some(value)
     }
-
-    fn securing(&self) -> SecuringOf {
-        let [sip1, sip2] = self.outsides;
-        if self.transport == "tcp" {
-            return Arc::new(move |_| Ok(Arc::new(ByAddress::new(&[sip1, sip2])?)));
-        }
-        let outsides = [("sip1.example", sip1), ("sip2.example", sip2)];
-        let outsides = outsides.map(|(name, at)| format!("{name}@{at}").parse().expect("reads"));
-        let [alice, bob, charlie] = self.parties;
-        let roles = [("alice", alice), ("bob", bob), ("charlie", charlie)];
-        let parties = TlsParties::read(&self.tls, &roles, outsides.to_vec(), clock());
-        let parties = parties.expect("reads the certificates");
-        Arc::new(move |at| parties.securing(at))
-    }
 }
 
 impl Drop for Lab {
@@ -106,93 +84,83 @@ impl Drop for Lab {
     }
 }
 
-/// `seconds` of calls of `shape`, and how each party's connections fared.
-async fn calls_over(lab: &Lab, shape: &str, seconds: u64) -> (Arc<Reporter>, Arc<OverConnections>) {
-    let clock = clock();
+/// The proxy and its worker, up.
+struct Serving {
+    proxy: tokio::task::JoinHandle<Result<i32, String>>,
+    _worker: Arc<b2bua::B2buaCore>,
+    _probes: Box<dyn std::any::Any + Send>,
+}
+
+async fn serving(lab: &Lab) -> Serving {
     let stated = |variable: &str| lab.stated(variable);
     let config = ProxyConfig::from_lookup(&stated, &|| None).expect("the environment reads");
-    let faces = proxy::faces(&stated, &clock).expect("the outside faces");
+    let faces = proxy::faces(&stated, &clock()).expect("the outside faces");
     let proxy = tokio::spawn(sip_proxy_runner::serve::run(config, faces));
 
     let mut env = RunnerEnv::from_lookup(stated).expect("the environment reads");
     let connections = worker::behind(&mut env, &stated).expect("the homes");
     let base = env.bind_with("lab-worker", &connections).await.expect("bound");
-    let [alice, bob, charlie] = lab.parties;
+    let bob = lab.parties[1];
     let engine = worker::routing(&bob.ip().to_string(), bob.port(), "bob".to_string());
     let deps = base.deps(Arc::new(engine), None).await;
     let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
-    let _probes = base.spawn_probe_server(&core, None, None).await;
+    let probes = base.spawn_probe_server(&core, None, None).await;
+    Serving { proxy, _worker: core, _probes: Box::new(probes) }
+}
 
-    let real = Arc::new(RealSignalingNetwork::new());
-    let over = Arc::new(OverConnections::new(real, lab.securing(), clock.clone()));
-    let correlation = Correlation::header("X-Loadgen-Id");
-    let specs = vec![
-        EndpointSpec { addr: alice, role: Role::Caller },
-        EndpointSpec { addr: bob, role: Role::Callee },
-        EndpointSpec { addr: charlie, role: Role::Callee },
-    ];
-    let mux = MuxCore::bind_on(&*over, specs, correlation.clone(), 256, 8, RECV, clock.clone());
-    let mux = mux.await.expect("binds");
-    let opened = || over.log().events().0.iter().filter(|e| e.happened == Happened::Opened).count();
-    tokio::time::timeout(RECV, async {
-        while opened() < 6 {
-            sleep(Duration::from_millis(20)).await;
-        }
-        sleep(Duration::from_millis(1_500)).await;
-    })
-    .await
-    .expect("each party on both addresses");
+/// Runs the generator as its command line does, `flags` beside those that place it in
+/// `lab`; its last counters.
+async fn generated(lab: &Lab, flags: &[&str]) -> String {
+    let [alice, bob, charlie] = lab.parties;
+    let [sip1, sip2] = lab.outsides;
+    let (dir, out) = (lab.tls.display(), lab.tls.join("report"));
+    let endpoints = format!(
+        r#"{{"infraShape":"connections-lab","recvTimeoutMs":8000,"roles":{{
+            "alice":"{alice}","bob":"{bob}","charlie":"{charlie}","lb":"{sip1}"}}}}"#
+    );
+    let file = lab.tls.join("endpoints.json");
+    std::fs::write(&file, endpoints).expect("written");
+    let placed = format!(
+        "loadgen --endpoint-config {} --out-dir {} --metrics-addr {} --transport {} \
+         --tls-dir {dir} --outside sip1.example@{sip1} --outside sip2.example@{sip2} \
+         --options-hold 1 --options-cadence 1 --sample-cap 3 --background-record-every 8",
+        file.display(),
+        out.display(),
+        lab.probes[2],
+        lab.transport,
+    );
+    let line = placed.split_whitespace().chain(flags.iter().copied());
+    let (none, args) = loadgen::app::parse_from(&Shipped, line).expect("the flags read");
+    loadgen::app::run(&Shipped, &none, args).await.expect("runs");
+    std::fs::read_to_string(out.join(FINAL_METRICS_FILE)).expect("the counters")
+}
 
-    let transport = Arc::new(MuxTransport {
-        core: mux,
-        uac_addr: alice,
-        uas_addr: bob,
-        refer_addr: charlie,
-        correlation,
-        recv_timeout: RECV,
-        clock,
-    });
-    let reporter =
-        Arc::new(Reporter::new(ReporterCfg { sample_cap: 3, background_record_every: 8 }));
-    let inputs = ScenarioInputs { refer_key: "refer-allow-c".to_string() };
-    let mix = MixEntry::by_id(&ShapeRegistry::with_defaults(), shape, &inputs, 1.0);
-    let settings = DriverCfg {
-        cps: 20.0,
-        duration: Duration::from_secs(seconds),
-        max_in_flight: 200,
-        seed: 7,
-        call: CallConfig {
-            via: lab.outsides[0],
-            egress: EgressPolicy::Transparent,
-            options_hold: Duration::from_secs(1),
-            options_cadence: Duration::from_secs(1),
-            ring_delay: Duration::ZERO,
-            talk_time: Duration::from_millis(100),
-            reinvite_gap: Duration::from_millis(50),
-            long_hold: Duration::from_secs(1),
-            teardown_quiesce: Duration::from_millis(250),
-            final_wait: None,
-        },
-        default_tuning: CallTuning::default(),
-        tuning: Default::default(),
-        overload_reject: None,
+/// The calls the counters `metrics` state, those that are whole first.
+fn calls(metrics: &str) -> (u64, u64) {
+    let rows = metrics.lines().filter(|row| row.starts_with("loadgen_calls_total{"));
+    let counted = |row: &str| -> u64 {
+        row.rsplit(' ').next().and_then(|count| count.parse().ok()).expect("a count")
     };
-    let mix = vec![mix.expect("a shape")];
-    Driver::new(settings, mix, reporter.clone(), transport).run().await;
-    assert!(!proxy.is_finished(), "the proxy serves to the end");
-    proxy.abort();
-    (reporter, over)
+    let whole = rows.clone().filter(|row| row.contains("class=\"ok\"")).map(counted).sum();
+    (whole, rows.map(counted).sum())
 }
 
 async fn every_call_is_whole(transport: &'static str, net: u8) {
     let lab = Lab::over(transport, net);
-    let (reporter, over) = calls_over(&lab, "basic_call", 3).await;
-    let (whole, all) = (reporter.count("basic_call", &ResultClass::Ok), reporter.total_calls());
+    let served = serving(&lab).await;
+    let flags = ["--scenario", "basic_call=1", "--cps", "20", "--duration", "3"];
+    let metrics = generated(&lab, &flags).await;
+    let (whole, all) = calls(&metrics);
     assert!(all >= 40, "{all} calls placed");
-    assert_eq!(whole, all, "over {transport}:\n{}", reporter.render_prometheus());
-    let (events, left_out) = over.log().events();
-    let ended = events.iter().filter(|event| event.happened != Happened::Opened);
-    assert_eq!((ended.count(), left_out), (0, 0), "no connection ended: {events:?}");
+    assert_eq!(whole, all, "over {transport}:\n{metrics}");
+    let log = std::fs::read_to_string(lab.tls.join("report").join(CONNECTIONS_FILE));
+    let log = log.expect("the connections");
+    let opened = |line: &&str| line.contains("\"opened\"");
+    let own = log.lines().filter(opened).filter(|line| line.contains("\"isOwn\":true")).count();
+    let ended = log.lines().filter(|line| !opened(line)).count();
+    assert_eq!((own, ended), (6, 0), "one each to either address, none ended:\n{log}");
+    assert!(!served.proxy.is_finished(), "the proxy serves to the end");
+    served.proxy.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

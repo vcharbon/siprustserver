@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde::Serialize;
 use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
@@ -18,7 +19,8 @@ use tokio::sync::watch;
 /// The most events kept: a run whose peers flap past it says how many it left out.
 const KEPT: usize = 10_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Happened {
     /// Ready to carry SIP.
     Opened,
@@ -30,22 +32,14 @@ pub enum Happened {
     Dropped,
 }
 
-impl Happened {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Opened => "opened",
-            Self::Closed => "closed",
-            Self::Broken => "broken",
-            Self::Dropped => "dropped",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConnectionEvent {
     pub at_ms: i64,
-    /// The party's address and port.
-    pub from: SocketAddr,
+    /// Where the party is bound.
+    pub party: SocketAddr,
+    /// The party opened it; the other end did otherwise.
+    pub is_own: bool,
     /// The address of the system under test.
     pub to: SocketAddr,
     pub happened: Happened,
@@ -60,16 +54,24 @@ struct Events {
 pub struct ConnectionLog {
     clock: Clock,
     events: Mutex<Events>,
+    /// How many the parties opened are open.
+    open: watch::Sender<usize>,
 }
 
 impl ConnectionLog {
     pub(super) fn new(clock: Clock) -> Self {
-        Self { clock, events: Mutex::default() }
+        Self { clock, events: Mutex::default(), open: watch::Sender::new(0) }
     }
 
-    fn note(&self, ends: Ends, happened: Happened) {
-        let at_ms = self.clock.now_ms();
-        let event = ConnectionEvent { at_ms, from: ends.local, to: ends.peer, happened };
+    fn note(&self, whose: Whose, happened: Happened) {
+        let Whose { party, to, is_own } = whose;
+        let event = ConnectionEvent { at_ms: self.clock.now_ms(), party, is_own, to, happened };
+        if is_own {
+            self.open.send_modify(|open| match happened {
+                Happened::Opened => *open = open.saturating_add(1),
+                _ => *open = open.saturating_sub(1),
+            });
+        }
         let mut events = self.events.lock().expect("the events");
         if events.kept.len() < KEPT {
             events.kept.push(event);
@@ -83,23 +85,54 @@ impl ConnectionLog {
         let events = self.events.lock().expect("the events");
         (events.kept.clone(), events.left_out)
     }
+
+    pub fn open_now(&self) -> usize {
+        *self.open.borrow()
+    }
+
+    /// Resolves once `count` connections the parties opened are open.
+    pub async fn opened(&self, count: usize) {
+        let mut open = self.open.subscribe();
+        let _ = open.wait_for(|open| *open >= count).await;
+    }
+
+    /// The events as JSON, one a line, the last line saying how many were left out if any.
+    pub fn lines(&self) -> String {
+        let (events, left_out) = self.events();
+        let mut lines: Vec<String> =
+            events.iter().map(|event| serde_json::to_string(event).unwrap_or_default()).collect();
+        if left_out > 0 {
+            lines.push(format!("{{\"leftOut\":{left_out}}}"));
+        }
+        lines.into_iter().map(|line| line + "\n").collect()
+    }
+}
+
+/// One connection: the party's address, the other end, and which of them opened it.
+#[derive(Clone, Copy)]
+struct Whose {
+    party: SocketAddr,
+    to: SocketAddr,
+    is_own: bool,
 }
 
 /// `inner`, each connection it secures noted.
 pub(super) struct Noting {
     inner: Arc<dyn Securing>,
     log: Arc<ConnectionLog>,
+    party: SocketAddr,
 }
 
 impl Noting {
-    pub fn new(inner: Arc<dyn Securing>, log: Arc<ConnectionLog>) -> Self {
-        Self { inner, log }
+    /// Those of the endpoint bound at `party`.
+    pub fn new(inner: Arc<dyn Securing>, log: Arc<ConnectionLog>, party: SocketAddr) -> Self {
+        Self { inner, log, party }
     }
 
-    fn noted(&self, secured: Secured, ends: Ends) -> Secured {
-        self.log.note(ends, Happened::Opened);
-        let log = self.log.clone();
-        let stream = Noted { inner: secured.stream, log, ends, has_ended: false };
+    fn noted(&self, secured: Secured, ends: Ends, is_own: bool) -> Secured {
+        let (log, whose) = (self.log.clone(), Whose { party: self.party, to: ends.peer, is_own });
+        log.note(whose, Happened::Opened);
+        let stream = Noted { inner: secured.stream, log, whose, has_ended: false };
         Secured { stream: Box::new(stream), ..secured }
     }
 }
@@ -107,7 +140,7 @@ impl Noting {
 #[async_trait]
 impl Securing for Noting {
     async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.inner.accept(stream, ends).await.map(|secured| self.noted(secured, ends))
+        self.inner.accept(stream, ends).await.map(|secured| self.noted(secured, ends, false))
     }
 
     async fn connect(
@@ -116,7 +149,7 @@ impl Securing for Noting {
         ends: Ends,
         to: &PeerName,
     ) -> Result<Secured, Insecure> {
-        self.inner.connect(stream, ends, to).await.map(|secured| self.noted(secured, ends))
+        self.inner.connect(stream, ends, to).await.map(|secured| self.noted(secured, ends, true))
     }
 
     fn transport(&self) -> Transport {
@@ -152,14 +185,14 @@ impl Securing for Noting {
 struct Noted {
     inner: ByteStream,
     log: Arc<ConnectionLog>,
-    ends: Ends,
+    whose: Whose,
     has_ended: bool,
 }
 
 impl Noted {
     fn end(&mut self, how: Happened) {
         if !std::mem::replace(&mut self.has_ended, true) {
-            self.log.note(self.ends, how);
+            self.log.note(self.whose, how);
         }
     }
 

@@ -13,12 +13,14 @@ use sip_clock::Clock;
 use crate::case::CaseLoader;
 use crate::outcome::OutcomeSink;
 use crate::{
-    serve_metrics, CallConfig, Driver, DriverCfg, EgressPolicy, EndpointSpec, LoadRunMeta,
-    MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role, ScenarioInputs,
+    serve_metrics, CallConfig, CallTuning, Driver, DriverCfg, EgressPolicy, EndpointSpec,
+    LoadRunMeta, MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role,
+    ScenarioInputs,
 };
 
 mod args;
 mod mix;
+mod over;
 pub mod product;
 mod view;
 
@@ -26,6 +28,7 @@ pub use args::Args;
 use args::{base_tuning, correlation, endpoint_config, outcome_sink};
 pub use mix::check_from_user_mix;
 use mix::{resolve_mix, Mix};
+pub use over::{Over, OverArgs, CONNECTIONS_FILE};
 pub use product::{command, main, parse_from, NoFlags, Product, RunLayout, Shipped};
 use view::RunView;
 
@@ -156,7 +159,12 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let egress = endpoint.egress_policy();
     let recv_timeout = endpoint.recv_timeout();
 
-    let core = MuxCore::bind(
+    let changes_datagrams =
+        base_tuning.changes_datagrams() || tuning.values().any(CallTuning::changes_datagrams);
+    let roles = [("alice", uac), ("bob", uas), ("charlie", refer)];
+    let fabric = over::fabric(&args.over, &roles, via, changes_datagrams, &clock)?;
+    let core = MuxCore::bind_on(
+        &*fabric.network,
         vec![
             EndpointSpec { addr: uac, role: Role::Caller },
             EndpointSpec { addr: uas, role: Role::Callee },
@@ -277,6 +285,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         args.metrics_addr
     );
     eprintln!("[{name}] live report: http://{}/", args.metrics_addr);
+    fabric.connected().await?;
     driver.run().await;
 
     // Stop the snapshot task BEFORE the final write: aborting and awaiting the
@@ -292,6 +301,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     reporter.tick(core.stats().late_answered.load(std::sync::atomic::Ordering::Relaxed));
     reporter.write_report(&args.out_dir, &view.index(true))?;
     outcomes.close();
+    fabric.write_log(&args.out_dir)?;
     // The final `/metrics` body, for whoever reads the run's counters once the
     // process is gone.
     std::fs::write(
