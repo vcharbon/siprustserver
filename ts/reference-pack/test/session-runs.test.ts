@@ -51,10 +51,26 @@ const one = red.results[0]!
 const last = one.messages.find((message) => message.leg === "A" && message.status === 486)`,
           `[one.failures, [last?.direction, last?.method, last?.header("cseq"), last?.header("t") === last?.header("To")], one.ladder(), inspect(red)]`
         )
-        expect(failures).toEqual([{ check: "step \"s6\" status", expected: "404", seen: "486" }])
+        expect(failures).toEqual([{ check: "A final status", expected: "404", seen: "486" }])
         expect(final).toEqual(["received", "INVITE", "1 INVITE", true])
         expect(ladder).toMatch(/SUT -> caller \| 486 Busy Here/)
-        expect(shown).toBe("reference: 0 passed, 1 failed\n  failure wrong: step \"s6\" status: expected 404, seen 486")
+        expect(shown).toBe("reference: 0 passed, 1 failed\n  failure wrong: A final status: expected 404, seen 486")
+      })))
+
+  it("refuse a case whose document does not hold, naming the place in it", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        const refused = yield* asked(
+          place,
+          id,
+          `${CASES}const flow = answered.document.flow.map((node) => "delay" in node ? { ...node, delay: { ...node.delay, from: "nowhere" } } : node)
+yield* run({ ...answered, document: { ...answered.document, flow } } as typeof answered, { lane: "simulated" })`
+        )
+        expect(refused).toMatchObject({
+          _tag: "Failed",
+          error: { tag: "CaseBroken", defect: false, message: expect.stringMatching(/^answered is no valid document: [^]*\["delay"\]\["from"\]/) }
+        })
       })))
 
   it("wait for a message that never comes as long as `within` says, beside the waits the case states", () =>
@@ -79,14 +95,17 @@ const one = red.results[0]!`,
       Effect.gen(function*() {
         const { id } = yield* opened(place)
         const both = `{ concurrency: 2 }`
-        const same = yield* asked(
+        const dialled = yield* valued(
           place,
           id,
           `${CASES}const one = yield* Effect.all([run([answered, busy], { lane: "simulated" }), run([answered, busy], { lane: "reference" })], ${both})
-compare(one[0], one[1])`
+const found = compare(one[0], one[1]).cases.flatMap((each) => each.messages)`,
+          `[found.filter((one) => one.only !== undefined), [...new Set(found.flatMap((one) => one.differences.map((each) => each.field)))].toSorted()]`
         )
-        expect(same).toMatchObject({ _tag: "Done", value: "a is simulated, b is reference: 2 case(s) the same, 0 different" })
+        expect(dialled, "how the lane's dial names the called party, and nothing else").toEqual([[], ["request-uri", "x-api-call"]])
+        const again = yield* asked(place, id, `const two = yield* run([answered, busy], { lane: "reference" })\ncompare(one[1], two)`)
+        expect(again).toMatchObject({ _tag: "Done", value: "a is reference, b is reference: 2 case(s) the same, 0 different" })
         const other = yield* asked(place, id, "compare(one[0].results[0]!, one[1].results[1]!)")
-        expect(other).toMatchObject({ _tag: "Done", value: expect.stringMatching(/A 486 INVITE: in b alone\n {2}A BYE: in a alone/) })
+        expect(other).toMatchObject({ _tag: "Done", value: expect.stringMatching(/A 486 INVITE: in b alone\n[^]*A BYE: in a alone/) })
       })))
 })

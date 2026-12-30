@@ -1,52 +1,42 @@
 /**
  * Two results side by side. The messages of each leg are aligned in their
- * order (`@sip/viewer-core` `align.ts`), then compared without what is made
- * for each call: addresses, tags, identifiers, sequence numbers and routes.
+ * order (`@sip/viewer-core` `align.ts`), then compared whole but for what
+ * `run-mask.ts` masks; so are the reasons of the two.
  */
-import * as HeaderName from "@sip/contracts/header-name"
 import { compareLayouts } from "@sip/viewer-core/compare"
 import { buildRecordingLayout, recordedEventId } from "@sip/viewer-core/recording"
 import { inspect } from "node:util"
+import { maskedOf, textMaskOf } from "./run-mask.ts"
 import { titleOf } from "./run-messages.ts"
-import { CaseRun } from "./run-results.ts"
-import type { CaseComparison, CaseResult, Difference, Message, MessageComparison, RunComparison, RunResult } from "./run-surface.ts"
+import { CaseRun, failureText } from "./run-results.ts"
+import type { CaseComparison, CaseResult, Difference, FailureComparison, Message, MessageComparison, RunComparison, RunResult } from "./run-surface.ts"
 
-/** The headers whose values are made for each call or by each hop; their presence alone is compared. */
-const PER_CALL = new Set(["via", "call-id", "cseq", "contact", "route", "record-route", "date", "content-length", "rack", "rseq", "session-id"])
-
-/** The header a lane's dial names the called party's own address with. */
-const DIAL = "x-api-call"
-
-const ADDRESS = /(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]+\])(?::\d+)?/g
-const TAG = /;\s*tag=[^;,\s>]+/gi
-
-const settled = (value: string): string => value.replace(TAG, "").replace(ADDRESS, "<address>").trim()
-
-const differing = (field: string, a: string | undefined, b: string | undefined): ReadonlyArray<Difference> =>
-  a === b ? [] : [{ field, ...(a === undefined ? {} : { a }), ...(b === undefined ? {} : { b }) }]
-
-const headersOf = (message: Message): ReadonlyMap<string, string> =>
-  new Map(message.headerNames.filter((name) => HeaderName.canonical(name) !== DIAL).map((name) => {
-    const canonical = HeaderName.canonical(name)
-    return [canonical, PER_CALL.has(canonical) ? "present" : message.headers(name).map(settled).join(", ")]
-  }))
-
-/** The media lines and the attributes of a session description, its ports left out. */
-const mediaOf = (message: Message): string | undefined =>
-  message.sdp?.split(/\r?\n/).filter((line) => /^[ma]=/.test(line))
-    .map((line) => settled(line.replace(/^(m=\w+) \d+/, "$1 <port>").replace(/^(a=rtcp:)\d+/, "$1<port>")))
-    .join("\n")
-
-const differencesOf = (a: Message, b: Message): ReadonlyArray<Difference> => {
-  const [left, right] = [headersOf(a), headersOf(b)]
-  return [
-    ...differing("reason", a.reason, b.reason),
-    ...[...new Set([...left.keys(), ...right.keys()])].flatMap((name) => differing(name, left.get(name), right.get(name))),
-    ...differing("sdp", mediaOf(a), mediaOf(b))
-  ]
+/** The lines of `text` and of `other` between those they begin and end with alike. */
+const linesApart = (text: string, other: string): readonly [string, string] => {
+  const [left, right] = [text.split("\n"), other.split("\n")]
+  const shorter = Math.min(left.length, right.length)
+  let head = 0
+  while (head < shorter && left[head] === right[head]) head += 1
+  let tail = 0
+  while (tail < shorter - head && left.at(-1 - tail) === right.at(-1 - tail)) tail += 1
+  return [left.slice(head, left.length - tail).join("\n"), right.slice(head, right.length - tail).join("\n")]
 }
 
-const shownOf = ({ a, b, field }: Difference): string => `${field} ${JSON.stringify(a)} | ${JSON.stringify(b)}`
+const differing = (field: string, a: string | undefined, b: string | undefined): Difference => {
+  if (a === undefined || b === undefined) return { field, ...(a === undefined ? {} : { a }), ...(b === undefined ? {} : { b }) }
+  const [left, right] = linesApart(a, b)
+  if (left === right) return { field, a, b }
+  return { field, ...(left === "" && a !== "" ? {} : { a: left }), ...(right === "" && b !== "" ? {} : { b: right }) }
+}
+
+const differencesOf = (left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): ReadonlyArray<Difference> =>
+  [...new Set([...left.keys(), ...right.keys()])]
+    .filter((field) => left.get(field) !== right.get(field))
+    .map((field) => differing(field, left.get(field), right.get(field)))
+
+const valueShown = (value: string | undefined): string => (value === undefined ? "none" : JSON.stringify(value))
+
+const shownOf = ({ a, b, field }: Difference): string => `${field} ${valueShown(a)} | ${valueShown(b)}`
 
 /** The most messages a comparison shows of a case. */
 const SHOWN = 12
@@ -59,18 +49,20 @@ class ComparedCase implements CaseComparison {
     id: string,
     readonly a: CaseComparison["a"],
     readonly b: CaseComparison["b"],
+    readonly failures: ReadonlyArray<FailureComparison>,
     readonly messages: ReadonlyArray<MessageComparison>
   ) {
     this.case = id
-    this.same = a === b && messages.length === 0
+    this.same = a === b && failures.length === 0 && messages.length === 0
   }
 
   [inspect.custom](): string {
+    const reasons = this.failures.map(({ failure, only }) => `  reason in ${only} alone: ${failureText(failure)}`)
     const lines = this.messages.map(({ differences, leg, message, only }) =>
       only === undefined ? `  ${leg} ${message}: ${differences.map(shownOf).join("; ")}` : `  ${leg} ${message}: in ${only} alone`
     )
     const rest = lines.length > SHOWN ? [`  and ${lines.length - SHOWN} more in \`messages\``] : []
-    return [`${this.same ? "same" : "different"} ${this.case}: a ${this.a}, b ${this.b}`, ...lines.slice(0, SHOWN), ...rest].join("\n")
+    return [`${this.same ? "same" : "different"} ${this.case}: a ${this.a}, b ${this.b}`, ...reasons, ...lines.slice(0, SHOWN), ...rest].join("\n")
   }
 }
 
@@ -96,19 +88,34 @@ const byEvent = (result: CaseRun): ReadonlyMap<string, Message> =>
 
 const layoutOf = (result: CaseRun) => buildRecordingLayout(result.recording)
 
+const maskOf = (result: CaseRun) => textMaskOf(result.recording.messages.flatMap(({ callId }) => callId ?? []))
+
+/** The reasons that one of `a` and `b` alone has, a reason of several times counted as many. */
+const reasonsApart = (a: CaseRun, b: CaseRun): ReadonlyArray<FailureComparison> => {
+  const masked = (result: CaseRun) => result.failures.map((failure) => ({ failure, text: maskOf(result)(failureText(failure).replaceAll(result.directory, "<run>")) }))
+  const [left, right] = [masked(a), masked(b)]
+  const inA = left.filter(({ text }) => {
+    const at = right.findIndex((one) => one.text === text)
+    if (at >= 0) right.splice(at, 1)
+    return at < 0
+  })
+  return [...inA.map(({ failure }) => ({ only: "a" as const, failure })), ...right.map(({ failure }) => ({ only: "b" as const, failure }))]
+}
+
 const casesCompared = (a: CaseRun, b: CaseRun): ComparedCase => {
   const [left, right] = [byEvent(a), byEvent(b)]
+  const [maskA, maskB] = [maskOf(a), maskOf(b)]
   const messages = compareLayouts(layoutOf(a), layoutOf(b)).rows.flatMap((row): ReadonlyArray<MessageComparison> => {
     const ofA = row.scenarioEventId === undefined ? undefined : left.get(row.scenarioEventId)
     const ofB = row.recordingEventId === undefined ? undefined : right.get(row.recordingEventId)
     if (ofA !== undefined && ofB !== undefined) {
-      const differences = differencesOf(ofA, ofB)
+      const differences = differencesOf(maskedOf(ofA, maskA), maskedOf(ofB, maskB))
       return differences.length === 0 ? [] : [{ leg: row.leg, message: titleOf(ofA), differences }]
     }
     const alone = ofA ?? ofB
     return alone === undefined ? [] : [{ leg: row.leg, message: titleOf(alone), only: ofA === undefined ? "b" : "a", differences: [] }]
   })
-  return new ComparedCase(a.case, a.status, b.status, messages)
+  return new ComparedCase(a.case, a.status, b.status, reasonsApart(a, b), messages)
 }
 
 const casesOf = (result: RunResult): ReadonlyMap<string, CaseRun> => new Map(result.results.map((one) => [one.case, one as CaseRun]))
@@ -119,7 +126,7 @@ const runsCompared = (a: RunResult, b: RunResult): ComparedRuns => {
     const [ofA, ofB] = [left.get(id), right.get(id)]
     return ofA !== undefined && ofB !== undefined
       ? casesCompared(ofA, ofB)
-      : new ComparedCase(id, ofA?.status ?? "absent", ofB?.status ?? "absent", [])
+      : new ComparedCase(id, ofA?.status ?? "absent", ofB?.status ?? "absent", [], [])
   }))
 }
 

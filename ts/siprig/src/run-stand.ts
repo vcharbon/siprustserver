@@ -23,19 +23,13 @@ export interface Ask {
 }
 
 /** What a run borrows of a stand. */
-export interface Lent {
-  readonly borrowed: Omit<Borrowed, "box">
-  /** Whether the run came to its end, so that the gates were asked over its cells. */
-  readonly asked: () => boolean
-}
+export type Lent = Omit<Borrowed, "box">
 
 export interface Stand {
   readonly host: BatchHost
   readonly sut: SutHandle | undefined
   /** Why the next run stands the lane again; undefined where it takes it as it is. */
   readonly renewal: () => string | undefined
-  /** Has the next run stand the lane again, for `why`. */
-  readonly renew: (why: string) => void
   /** Lends it to a run of `cells` cells; `ended` hears how many of them have. */
   readonly lend: (cells: number, ended: (count: number) => void) => Lent
   /** Resolves once its processes ended. */
@@ -133,12 +127,9 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
       judged: () => read !== undefined
     }
     const lentSut = sut === undefined ? undefined : { ...sut, stop: Effect.void }
-    return {
-      borrowed: { host: () => Effect.succeed(lentHost), sut: () => Effect.succeed(lentSut) },
-      asked: () => read !== undefined
-    }
+    return { host: () => Effect.succeed(lentHost), sut: () => Effect.succeed(lentSut) }
   }
-  return { host, sut, renewal, renew, lend, close }
+  return { host, sut, renewal, lend, close }
 }
 
 export * as RunStand from "./run-stand.ts"

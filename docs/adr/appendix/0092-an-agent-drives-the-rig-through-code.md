@@ -101,7 +101,8 @@ fuzz.replay(job, seed, { times? }): Effect<FuzzReplay>
 fuzz.minimise(job, seed): Effect<FuzzCause>
 job(id): Effect<JobInfo>                               // state, progress, results, log()
 
-interface RunResult { passed: number; failed: number; results: ReadonlyArray<CaseResult>
+interface RunResult { passed: number; failed: number; skipped: number; stopped: number
+  results: ReadonlyArray<CaseResult>
   lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane */
   openBefore?: number /* calls the system held before the first cell, where it tells */ }
 interface CaseResult extends CallView {
@@ -118,13 +119,20 @@ interface CallView {
 
 `RunError` is `LaneHeld` (by whom, since when), `LaneUnready`, `LaneUnknown` or `CaseBroken`, each with its
 `next`. A failing case is a result and never an error. A case that the lane cannot run is `skipped`, with
-the reason. One that claims nothing of its call records is not judged on them. The correlation windows
+the reason. So is one that would pass but for a claim that nothing on the lane answers: the reason names
+the claim and what would answer it. A stored campaign counts that case as passed, and its result page
+shows the claim. A case that claims nothing of its call records is not judged on them. The correlation windows
 end with the last call of the run. A run that is stopped answers what it has: its calls ended by the
 close of item 12, the cases it did not reach `stopped`. `lanes()` keeps that result as `last`.
 
-`compare` aligns the messages of each leg in their order. It gives the status on each side, the messages
-that one side alone has, and the headers and the media lines that differ, but not what is made for each
-call: addresses, tags, identifiers, routes.
+A reason names the message by its leg (`A final status: expected 404, seen 486`), in the same words on
+every lane. The first reason of an `error` is why nothing was judged.
+
+`compare` aligns the messages of each leg in their order. It gives the status on each side, the reasons
+and the messages that one side alone has, and all that differs in the other messages: Request-URI, headers,
+session description, body. Two results are the same only where all of that is equal. What changes with each
+call or each lane is masked by a list that `help(compare)` prints, and nothing else is: a header that the
+system of one lane adds is shown. A hold is no address, so it is shown too.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.
@@ -160,8 +168,9 @@ A lane that a session keeps standing is stated in `standing/<session>.<lane>.jso
 session and its root, the names of the lane's locks, the pids of its batch process and its system with
 their start ticks. Whoever takes one of those locks asks the session, on its socket, to give the lane back,
 and waits until the processes are gone, 90 s at most. No run is cut short: while one goes on, its session
-holds the locks. The session's next run stands the lane again and says who had it. The processes of a dead
-session have 15 s to end by themselves, then get a SIGTERM, and a SIGKILL 15 s later.
+holds the locks. The session's next run stands the lane again and says who had it. What a dead session
+left, on any lane, is ended by whoever next takes a lane or calls `lanes()`: the processes have 15 s to end
+by themselves, then get a SIGTERM, and a SIGKILL 15 s later.
 
 A collector that writes or drains one thing locks that thing by its name (`locks_on`, ADR-0060
 appendix §5), so two lanes with files of their own do not wait for each other. A wait for such a lock

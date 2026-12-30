@@ -74,7 +74,10 @@ export const linter = <R>(pivotSchema: Effect.Effect<string, Error, R>) => {
   return (cases: ReadonlyArray<Case>) =>
     Effect.forEach(cases, (one) =>
       Effect.gen(function*() {
-        const text = Pivot.emitPivot(one.document)
+        const text = yield* Effect.try({
+          try: () => Pivot.emitPivot(one.document),
+          catch: (error) => broken(`${one.id} is no valid document: ${error instanceof Error ? error.message : String(error)}`)
+        })
         if (passed.has(text)) return
         const lint = yield* Effect.mapError(readied, notRun(one.id))
         const fs = yield* FileSystem.FileSystem

@@ -37,13 +37,13 @@ describe.skipIf(skipping)("a lane that a session keeps up", () => {
 
         const call = running._tag === "Running" ? running.id : ""
         yield* SessionClient.stop(place.root, holder.id, call)
-        const [statuses, byes] = yield* valued(
+        const [counts, byes] = yield* valued(
           place,
           holder.id,
           `const last = (yield* lanes()).find((one) => one.id === "reference")?.last`,
-          `[last?.results.map((one) => one.status), last?.results[0]?.messages.filter((one) => one.method === "BYE" && one.direction === "sent" && one.status === undefined).map((one) => one.leg).sort()]`
+          `[[last?.failed, last?.stopped], last?.results[0]?.messages.filter((one) => one.method === "BYE" && one.direction === "sent" && one.status === undefined).map((one) => one.leg).sort()]`
         )
-        expect(statuses).toEqual(["stopped", "stopped"])
+        expect(counts).toEqual([0, 2])
         expect(byes).toEqual(["A", "B"])
 
         const [{ batch, system }] = standing(place) as [ReturnType<typeof standing>[number]]

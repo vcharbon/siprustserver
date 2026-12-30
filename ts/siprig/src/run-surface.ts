@@ -42,21 +42,23 @@ export interface RunOptions {
 export interface RunResult {
   readonly lane: string
   readonly passed: number
-  /** The cases that did not pass, whatever the reason. */
+  /** The cases with the status `failure` or `error`. */
   readonly failed: number
+  readonly skipped: number
+  readonly stopped: number
   /** In the order of the cases. A case that runs several times has one per run, its name ending with `-2`, `-3`... */
   readonly results: ReadonlyArray<CaseResult>
   /** The bound of the waits, in seconds. */
   readonly within: number
   /** Calls the system held before the first one of this run; absent where the lane does not tell. */
   readonly openBefore?: number
-  /** What happened to the lane: its system stood again and why, its file changed since it stands, calls left in it. */
+  /** What happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
   readonly notes: ReadonlyArray<string>
 }
 
 /** One thing that failed. */
 export interface Failure {
-  /** What was checked, and where: `B1 INVITE P-Asserted-Identity`. */
+  /** What was checked, and on which message or claim: `A final status`, `B1 INVITE header(P-Asserted-Identity)`, `claim media`. */
   readonly check: string
   readonly expected?: string
   readonly seen?: string
@@ -66,7 +68,7 @@ export interface Failure {
 
 export interface CaseResult extends CallView {
   readonly case: string
-  /** `error`: no verdict could be given. */
+  /** `error`: no verdict could be given. `skipped`: the lane cannot run the case, or checks nothing of one of its claims. */
   readonly status: "pass" | "failure" | "error" | "skipped" | "stopped"
   readonly failures: ReadonlyArray<Failure>
   /** Calls or legs still open when the case was stopped. */
@@ -101,6 +103,8 @@ export interface Message {
   readonly at: number
   /** The method of a request; of a response, that of its CSeq. */
   readonly method: string
+  /** The Request-URI, of a request. */
+  readonly uri?: string
   /** Of a response. */
   readonly status?: number
   readonly reason?: string
@@ -125,7 +129,7 @@ export interface Heard {
   readonly to: number
 }
 
-/** One field that differs, with its value on each side. */
+/** One part of a message that differs, with its value on each side, masked as `compare` states: `request-uri`, a header by its name, `sdp`, `body`. Of a text of several lines, those from the first that differs to the last. */
 export interface Difference {
   readonly field: string
   readonly a?: string
@@ -138,14 +142,22 @@ export interface MessageComparison {
   readonly message: string
   /** The side that alone has the message. */
   readonly only?: "a" | "b"
-  /** What differs between the two messages. Values made for each call are left out: addresses, tags, Call-ID, CSeq, Via, routes. */
+  /** What differs between the two messages. */
   readonly differences: ReadonlyArray<Difference>
+}
+
+/** A reason that one side alone has. */
+export interface FailureComparison {
+  readonly only: "a" | "b"
+  readonly failure: Failure
 }
 
 export interface CaseComparison {
   readonly case: string
   readonly a: CaseResult["status"] | "absent"
   readonly b: CaseResult["status"] | "absent"
+  /** The reasons one side alone has. */
+  readonly failures: ReadonlyArray<FailureComparison>
   /** The messages one side alone has, and those that differ. */
   readonly messages: ReadonlyArray<MessageComparison>
   readonly same: boolean
@@ -166,7 +178,15 @@ export interface Runs {
   load(file: string): Effect.Effect<ReadonlyArray<Case>, CaseBroken>
   /** Runs cases on a lane and gives a result for each: a case that fails is a result, not an error. The lane's system stays up for the next run, until `stop` of `lane:<id>`, another run that needs it, or a long idle time. Runs on different lanes go side by side, runs on one lane one after the other. When its call is stopped, the result so far is `last` in `lanes()`. */
   run(cases: Case | ReadonlyArray<Case>, options: RunOptions): Effect.Effect<RunResult, RunError>
-  /** Two results side by side, of one case each or of whole runs: the status on each side, the messages that one side alone has, and those that differ. */
+  /**
+   * Two results side by side, of one case each or of whole runs: the status on each side, the reasons and the messages that one side alone has, and all that differs in the other messages.
+   * What changes with each call or each lane is masked:
+   * the hosts of SIP URIs, IP addresses and ports, but not the address 0.0.0.0 or the port 0 of a hold;
+   * tags, Call-IDs, Session-IDs, the numbers of CSeq, RSeq and RAck, dates, Content-Length, the boundary of a multipart body;
+   * a Via but its transport, and in a Contact, a route or the Request-URI of a dialog the value of each URI parameter that no RFC defines;
+   * in a session description the session id and version, ICE values, SSRCs and keys; digests and signatures.
+   * The time of the messages and the order of their headers are not compared.
+   */
   compare: {
     (a: RunResult, b: RunResult): RunComparison
     (a: CaseResult, b: CaseResult): CaseComparison

@@ -4,7 +4,7 @@ import { requestedOn } from "@sip/campaign-runner/claims"
 import type { TimerKeys } from "@sip/campaign-runner/timers"
 import { skipReasonOf } from "@sip/campaign-runner/phases"
 import { Collectors } from "@sip/corpus"
-import { CollectorPlan, type LaneCatalog, type LaneView } from "@sip/rig"
+import { CollectorPlan, type LaneCatalog, type LaneView, type RigPath } from "@sip/rig"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
 
@@ -43,3 +43,13 @@ export const takenOn = Effect.fn("RunSelection.takenOn")(function*<C extends Cel
   }
   return { cells: taken, skipped } satisfies Taken<C>
 })
+
+/** Why nothing on `lane` answers the claim `claim`, and what would. */
+export const unansweredOn = (rig: RigPath.RigPath, { id, loaded }: LaneView.View) => (claim: string): string => {
+  const defined = rig.collectors.get(claim)
+  if (defined === undefined) return `not checked: the pack has no collector named ${claim} to answer it`
+  const missing = (defined.manifest.needs ?? []).filter((kind) => !loaded.parts.has(kind))
+  return missing.length === 0
+    ? `not checked: the collector ${claim} does not answer a claim on ${id}`
+    : `not checked: the collector ${claim} answers it on a lane with the part(s) ${missing.join(", ")}, which ${id} has not`
+}

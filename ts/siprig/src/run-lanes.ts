@@ -31,7 +31,7 @@ import type * as ChildProcessSpawner from "effect/unstable/process/ChildProcessS
 import * as path from "node:path"
 import { LaneHeld, LaneUnready } from "./run-errors.ts"
 import { type CaseRun, caseRunOf, LaneRun, notStarted, recordsUnclaimed } from "./run-results.ts"
-import { takenOn } from "./run-selection.ts"
+import { takenOn, unansweredOn } from "./run-selection.ts"
 import { type Stand, stood } from "./run-stand.ts"
 
 /** What a run on a lane needs of the pack beside its cases. */
@@ -170,11 +170,14 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     return keeper.stand
   })
 
-  /** The calls the system holds before a run, which its end does not charge to it. */
-  const openBefore = Effect.fn("RunLanes.openBefore")(function*({ host: batch, sut }: Stand) {
+  /** The calls the system holds before a run, which its end does not charge to it; `waits` hears of the wait for their end. */
+  const openBefore = Effect.fn("RunLanes.openBefore")(function*({ host: batch, sut }: Stand, waits: (whom: string) => Effect.Effect<void>) {
     const open = sut?.metrics === undefined ? undefined : yield* pack.openCalls(sut.metrics)
-    if (open !== undefined && open > 0) yield* Effect.ignore(batch.gates())
-    return open
+    if (open === undefined || open === 0) return { open }
+    yield* waits(`the end of ${open} call(s) that the system holds`)
+    const [took] = yield* Effect.timed(Effect.ignore(batch.gates()))
+    const seconds = Math.round(Duration.toSeconds(took))
+    return { open, note: `the system held ${open} call(s) before the first case: the run waited ${seconds} s for them to end, and up to as long again after its last case` }
   })
 
   interface Stop {
@@ -238,15 +241,17 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
 
     const hosted = (total: number, box: Effect.Success<typeof takes>) => Effect.gen(function*() {
       const stand = keeper.stand ?? (yield* standing(keeper, found as Extract<L, { readonly kind: "hosted" }>, catalog, hosting))
-      const open = yield* openBefore(stand)
+      const { note, open } = yield* openBefore(stand, waits)
+      if (note !== undefined) notes.push(note)
       return { stand, open, box, lent: stand.lend(total, (count) => void Effect.runFork(over(count, total))) }
     })
 
     return yield* Effect.gen(function*() {
       const campaign = yield* Effect.mapError(pack.campaignOf(found), (message) => unready(id)({ message }))
       const { cells, skipped } = yield* takenOn({ timerKeys: campaign.timerKeys, unrunnable: pack.unrunnable }, catalog, found, placed.cells, placed.declared)
+      const read = { within, unanswered: unansweredOn(catalog.rig, found) }
       const resultOf = (result: CellResult<C>) =>
-        caseRunOf(campaign.own, placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result, bundleOf(directory, result.cell), within)
+        caseRunOf(campaign.own, placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result, bundleOf(directory, result.cell), read)
       if (cells.length === 0) return new LaneRun(id, within, yield* Effect.forEach(skipped.values(), resultOf), undefined, notes)
       const taken = Effect.andThen(Effect.mapError(hosting.ready([found], waits), unready(id)), found.kind === "simulated" ? Effect.succeed(undefined) : takes)
       const box = yield* Effect.raceFirst(taken, Effect.as(stop.wait, undefined))
@@ -268,13 +273,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
         ended: Scope.close(locked, Exit.void),
         concurrency: placed.concurrency,
         stop,
-        ...(ready === undefined ? {} : { borrowed: { ...ready.lent.borrowed, box: ready.box } })
-      }).pipe(
-        Effect.mapError(unready(id)),
-        Effect.ensuring(Effect.sync(() => {
-          if (ready !== undefined && !ready.lent.asked()) ready.stand.renew("an earlier run on it did not end")
-        }))
-      )
+        ...(ready === undefined ? {} : { borrowed: { ...ready.lent, box: ready.box } })
+      }).pipe(Effect.mapError(unready(id)))
       if (hangUp !== undefined) yield* Fiber.interrupt(hangUp)
       if (outcome.dirty !== undefined) notes.push(outcome.dirty)
       const landed = new Map([...skipped, ...outcome.results.map((result) => [result.cell.id, result] as const)])
@@ -359,7 +359,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
   return { run, stopLane, stateOf: (id: string) => keepers.get(id) }
 })
 
-/** Who else has a lane that `lane` states: the run that holds it, or the session that keeps it standing. */
+/** Who else has a lane that `lane` states: the run that holds it, or the session that keeps it standing. What a dead session left of a lane is ended first. */
 export const othersOn = Effect.fn("RunLanes.othersOn")(function*(view: LaneView.View, session: string) {
   const lane = laneOf(view)
   if (!Session.isLocked(lane)) return undefined

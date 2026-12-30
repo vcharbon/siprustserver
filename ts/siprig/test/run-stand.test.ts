@@ -56,12 +56,11 @@ const over = <A>(host: Partial<BatchHost>, managed: boolean, test: (stand: Stand
 /** One cell of a run on `stand`, and the end of the run. */
 const oneRun = (stand: Stand) =>
   Effect.gen(function*() {
-    const { asked, borrowed } = stand.lend(1, () => {})
-    const host = (yield* borrowed.host("", { under: ROOT, memoryMax: "", cells: 1 }))!
+    const host = (yield* stand.lend(1, () => {}).host("", { under: ROOT, memoryMax: "", cells: 1 }))!
     const report = yield* host.run("a", undefined, () => {})
     const dirty = yield* host.end
     yield* host.kill
-    return { report, dirty, asked: asked() }
+    return { report, dirty }
   }).pipe(Effect.orDie)
 
 const gates = (dirty: string | null) => () => Effect.succeed({ dirty, contexts: null, gates: [] } as unknown as GatesRead)
@@ -70,7 +69,7 @@ describe("a lane that stands between runs", () => {
   it("is taken as it is after a run that left it clean", () =>
     over({ run: () => Effect.succeed(NOTHING), gates: gates(null) }, true, (stand) =>
       Effect.gen(function*() {
-        expect(yield* oneRun(stand)).toMatchObject({ dirty: undefined, asked: true })
+        expect((yield* oneRun(stand)).dirty).toBeUndefined()
         expect(stand.renewal()).toBeUndefined()
       })))
 

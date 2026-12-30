@@ -7,7 +7,7 @@ import * as HeaderName from "@sip/contracts/header-name"
 import { type CellRecording, readCellRecording } from "@sip/corpus/report/call-evidence"
 import { pivotOf, replayLadder } from "@sip/corpus/report/call-ladders"
 import { bodyBytes, readReplayMedia, replayedStreams } from "@sip/viewer-core/flows"
-import { parseRecording, type RecordedMessage, runDueUs, type RunRecording, stepInstants } from "@sip/viewer-core/recording"
+import { parseRecording, parseSip, type RecordedMessage, runDueUs, type RunRecording, stepInstants } from "@sip/viewer-core/recording"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
@@ -59,6 +59,10 @@ class CallMessage implements Message {
     this.raw = recorded.raw ?? ""
     if (recorded.status !== undefined) this.status = recorded.status
     if (recorded.reason !== undefined) this.reason = recorded.reason
+  }
+
+  get uri(): string | undefined {
+    return parseSip(this.raw).ruri
   }
 
   get headerNames(): ReadonlyArray<string> {

@@ -2,8 +2,8 @@
  * The lanes that sessions keep standing between two runs. Such a lane is not
  * locked: its session states it in a record beside the locks, and whoever
  * takes one of its addresses asks the session to give it back, then waits
- * until what stood is down. What a session that died left standing, the taker
- * ends.
+ * until what stood is down. What a session that died left standing on any lane
+ * is ended by whoever next takes a lane or asks which stand.
  */
 import { SessionClient } from "@sip/session/session-client"
 import { Liveness } from "@sip/toolchain"
@@ -80,10 +80,6 @@ const read = Effect.fn("StandingLanes.read")(function*() {
   return found.flatMap(Option.toArray)
 })
 
-/** The lanes that stand on one of `locks`. */
-export const on = (locks: ReadonlyArray<string>) =>
-  Effect.map(read(), (all) => all.map(({ standing }) => standing).filter((one) => one.locks.some((name) => locks.includes(name))))
-
 /** How long a session's processes have to end by themselves, then on a SIGTERM: a batch process hangs its calls up in 12 s, a system lets go of its own in 10 s. */
 const ENDS = "15 seconds"
 
@@ -110,6 +106,31 @@ const ended = Effect.fn("StandingLanes.ended")(function*({ processes }: Standing
   yield* gone(processes).pipe(Effect.timeoutOption(ENDS))
 })
 
+const isOf = ({ lane, session }: Standing, owner: Owner | undefined): boolean => session === owner?.session && lane === owner.lane
+
+/** Ends what the sessions that died left standing, and removes their records; `told` hears of each wait. The lane of `mine` is left. */
+const cleared = Effect.fn("StandingLanes.cleared")(function*(mine: Owner | undefined, told: Locks.Watch) {
+  const fs = yield* FileSystem.FileSystem
+  const left = yield* Effect.filter(yield* read(), ({ standing }) =>
+    isOf(standing, mine)
+      ? Effect.succeed(false)
+      : Effect.map(SessionClient.running(standing.root), (running) => running.every(({ id }) => id !== standing.session)))
+  if (left.length === 0) return
+  yield* told(`the end of what a dead session left: ${left.map(({ standing }) => `the lane ${standing.lane} of ${standing.session}`).join(", ")}`)
+  yield* Effect.forEach(left, ({ file, standing }) => Effect.andThen(ended(standing), Effect.ignore(fs.remove(file, { force: true }))), {
+    concurrency: "unbounded",
+    discard: true
+  }).pipe(Effect.ensuring(told(undefined)))
+})
+
+const untold: Locks.Watch = () => Effect.void
+
+/** The lanes that stand on one of `locks`, each its session's to give back. */
+export const on = Effect.fn("StandingLanes.on")(function*(locks: ReadonlyArray<string>) {
+  yield* cleared(undefined, untold)
+  return (yield* read()).map(({ standing }) => standing).filter((one) => one.locks.some((name) => locks.includes(name)))
+})
+
 /** `standing` given back to `by`, its processes gone: undefined, or why its session did not. */
 const askedBack = (standing: Standing, by: string) =>
   SessionClient.giveBack(standing.root, standing.session, `lane:${standing.lane}`, by, GIVES_BACK).pipe(
@@ -129,7 +150,8 @@ const askedBack = (standing: Standing, by: string) =>
 /**
  * The lanes that stand on one of `locks`, which the caller holds, given back:
  * `by` is told to their sessions, and `watch` hears whom the wait is for. Its
- * own lane, `mine`, is left. Fails with who keeps a lane, and since when.
+ * own lane, `mine`, is left. What dead sessions left of any other lane is
+ * ended first. Fails with who keeps a lane, and since when.
  */
 export const givenBack = Effect.fn("StandingLanes.givenBack")(function*(
   locks: ReadonlyArray<string>,
@@ -138,10 +160,11 @@ export const givenBack = Effect.fn("StandingLanes.givenBack")(function*(
   watch: Locks.Watch | undefined
 ) {
   const fs = yield* FileSystem.FileSystem
+  const told = watch ?? untold
+  yield* cleared(mine, told)
   for (const { file, standing } of yield* read()) {
     const { lane, session } = standing
-    if (!standing.locks.some((name) => locks.includes(name)) || (session === mine?.session && lane === mine.lane)) continue
-    const told = watch ?? (() => Effect.void)
+    if (!standing.locks.some((name) => locks.includes(name)) || isOf(standing, mine)) continue
     yield* told(`session ${session} to give back the lane ${lane}`)
     const kept = yield* askedBack(standing, by).pipe(Effect.ensuring(told(undefined)))
     if (kept !== undefined) return yield* new Kept({ detail: `lane ${lane}, kept standing since ${standing.since}: ${kept}` })

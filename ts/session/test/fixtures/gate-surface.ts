@@ -9,7 +9,7 @@ export interface Job {
 export interface Gates {
   /** Waits until the gate opens. Many can wait. */
   pass(gate: string): Effect.Effect<void>
-  /** Opens a gate. */
+  /** Opens a gate: the calls that wait at it go on. */
   open(gate: string): Effect.Effect<void>
   /** An option the session was opened with. */
   option(name: string): string | undefined

@@ -97,7 +97,7 @@ it("offers a module's functions, their help and examples, and answers a started 
   inSession((session) =>
     Effect.gen(function*() {
       const overview = valueOf(yield* session.run("help()"))
-      expect(overview).toContain("gates: gates to wait at\n  pass: Waits until the gate opens.\n  open: Opens a gate.\n  option: An option the session was opened with.\n  jobs.start: Starts a job.")
+      expect(overview).toContain("gates: gates to wait at\n  pass: Waits until the gate opens.\n  open: Opens a gate: the calls that wait at it go on.\n  option: An option the session was opened with.\n  jobs.start: Starts a job.")
       expect(valueOf(yield* session.run("help(jobs.start)"))).toBe(
         "Starts a job. It answers its page.\n\nstart(): Effect.Effect<Job>\n\ninterface Job {\n  readonly page: string\n}"
       )

@@ -53,8 +53,8 @@ milliseconds, and nothing on the site writes a case.
 9. **A lane's lock is held while calls run on it.** It covers the addresses that the lane's file
    and its parts state. A lane that stands idle holds none: it is given back to whoever asks,
    another session or a job. A record beside the locks names its session and its processes
-   (appendix §9): whoever takes the lane of a dead session ends them first. A session's runs take only this
-   lock, never the load limit of large replays.
+   (appendix §9): the next taker of any lane, or `lanes()`, ends those of a dead session. A session's
+   runs take only this lock, never the load limit of large replays.
 10. **A session does not block itself.** Its runs on one lane queue. A job, or another lane that
     shares an address, waits for a run in progress, and its progress names the run.
 11. **A run is a batch on a borrowed stand.** It goes through the one batch driver (ADR-0060 item

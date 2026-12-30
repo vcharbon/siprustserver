@@ -20,7 +20,7 @@ const LANGUAGE = `The code is the body of an Effect generator, checked by TypeSc
 - A call that outlasts its wait goes on, and its answer states its id. Its variables appear when it ends. A call that fails keeps the variables it had set.
 - An answer holds 20,000 characters. The whole value stays in its variable: print a part of it.`
 
-const firstSentence = (doc: string): string => /^.*?[.:](?=\s|$)/.exec(doc)?.[0] ?? doc
+const firstSentence = (doc: string): string => /^.*?\.(?=\s|$)/.exec(doc)?.[0] ?? doc
 
 const signatureLine = (member: Member): string => member.members.length > 0 ? member.name : member.signature.replace(/\s*\n\s*/g, " ")
 

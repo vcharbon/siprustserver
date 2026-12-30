@@ -1,7 +1,7 @@
 /**
  * A lane that a session keeps standing between two runs, met by whoever takes
- * one of its addresses: its own session leaves it, a session that died has
- * what it left ended. What a live session does is tested with its runs (the
+ * a lane or asks which stand: its own session leaves it, a session that died
+ * has what it left ended, whatever the lane. What a live session does is tested with its runs (the
  * reference pack's `session-lanes.test.ts`).
  */
 import { NodeServices } from "@effect/platform-node"
@@ -42,23 +42,35 @@ const process = Effect.acquireRelease(
 
 const OWNER = { session: "s-dead", root: path.join(ROOT, "sessions"), lane: "left", locks: ["127.0.0.1:5160"] }
 
-it("is ended where its session died, once one of its addresses is taken, and not before", () =>
+/** What stands by its records. */
+const recorded = () => fs.readdirSync(path.join(ROOT, "locks", "standing"))
+
+/** Runs `met` on the lane of a session that died, whose batch process ended with it: its system ends and its record goes. */
+const leftBehind = <A, E>(met: (system: ChildProcess) => Effect.Effect<A, E, Layer.Success<typeof services>>) =>
   Effect.gen(function*() {
     const [batch, system] = [yield* process, yield* process]
     const stated = yield* Scope.make()
     yield* StandingLanes.recorded(OWNER, [batch.pid!, system.pid!]).pipe(Scope.provide(stated))
     batch.kill("SIGTERM")
-
-    yield* StandingLanes.givenBack(["127.0.0.1:5161"], "a run", undefined, undefined)
-    yield* StandingLanes.givenBack(OWNER.locks, "a run", OWNER, undefined)
-    expect((yield* StandingLanes.on(OWNER.locks)).map(({ session }) => session)).toEqual(["s-dead"])
-    expect(system.signalCode).toBeNull()
-
-    const waits: Array<string | undefined> = []
-    yield* StandingLanes.givenBack(OWNER.locks, "a run", undefined, (whom) => Effect.sync(() => void waits.push(whom)))
-    expect(waits).toEqual(["session s-dead to give back the lane left", undefined])
+    yield* met(system)
     yield* ended(system)
     expect(system.signalCode).toBe("SIGTERM")
-    expect(yield* StandingLanes.on(OWNER.locks)).toEqual([])
+    expect(recorded()).toEqual([])
     yield* Scope.close(stated, Exit.void)
-  }).pipe(Effect.scoped, Effect.provide(services), Effect.runPromise))
+  }).pipe(Effect.scoped, Effect.provide(services), Effect.runPromise)
+
+it("is ended where its session died, once any lane is taken, but by its own session", () =>
+  leftBehind((system) =>
+    Effect.gen(function*() {
+      yield* StandingLanes.givenBack(OWNER.locks, "a run", OWNER, undefined)
+      expect(recorded()).toHaveLength(1)
+      expect(system.signalCode).toBeNull()
+
+      const waits: Array<string | undefined> = []
+      yield* StandingLanes.givenBack(["127.0.0.1:5161"], "a run", undefined, (whom) => Effect.sync(() => void waits.push(whom)))
+      expect(waits).toEqual(["the end of what a dead session left: the lane left of s-dead", undefined])
+    })
+  ))
+
+it("is ended where its session died, once somebody asks which lanes stand", () =>
+  leftBehind(() => Effect.map(StandingLanes.on(["127.0.0.1:5161"]), (standing) => expect(standing).toEqual([]))))

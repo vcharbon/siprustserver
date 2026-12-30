@@ -146,7 +146,7 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
     }
     if (own !== undefined && own.runs.size > 0) return { ...base, state: "running" as const }
     if (own?.stand !== undefined) return { ...base, state: "idle" as const, detail: "this session keeps it up for the next run" }
-    const other = yield* RunLanes.othersOn(view, host.id).pipe(Effect.orElseSucceed(() => undefined))
+    const other = yield* host.aside(RunLanes.othersOn(view, host.id)).pipe(Effect.orElseSucceed(() => undefined))
     return { ...base, ...(other ?? { state: "free" as const }) }
   })
 
