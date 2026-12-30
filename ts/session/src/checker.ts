@@ -62,12 +62,15 @@ const UNASSIGNABLE_ARGUMENT = 2345
 /** The checker's codes for a type exported as a value is, which the text a call runs never is. */
 const TYPE_EXPORTED = new Set([1205, 1448])
 
-/** The expression that starts at `start` as the argument of a {@link YIELD}. */
+const unwrapped = (one: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(one) ? unwrapped(one.expression) : one)
+
+/** The expression at `start`, its parentheses left out, that is the argument of a {@link YIELD}. */
 const yieldedAt = (node: ts.Node, start: number): ts.Expression | undefined =>
   ts.forEachChild(node, (child) => {
     if (child.pos > start || start >= child.end) return undefined
     const yielded = ts.isCallExpression(child) && child.expression.getText() === YIELD ? child.arguments[0] : undefined
-    return yielded?.getStart() === start ? yielded : yieldedAt(child, start)
+    const argument = yielded === undefined ? undefined : unwrapped(yielded)
+    return argument?.getStart() === start ? argument : yieldedAt(child, start)
   })
 
 /** The errors a rejected call answers at most. */

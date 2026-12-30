@@ -127,7 +127,7 @@ it("ends the processes its code started when it is told to end, but not one that
     Effect.gen(function*() {
       const record = yield* open(root)
       const started = yield* ask(root, record.id, `import { spawn } from "node:child_process"
-const left = [false, true].map((detached) => spawn("sleep", ["987"], { detached, stdio: "ignore" }).pid!)
+const left = [false, true].map((detached) => spawn("bash", ["-c", "trap '' TERM; exec sleep 987"], { detached, stdio: "ignore" }).pid!)
 left.join(" ")`)
       const [child, detached] = (started._tag === "Done" ? started.value : started._tag).split(" ").map(Number)
       yield* Effect.addFinalizer(() => Effect.sync(() => [child!, detached!].forEach(endIfRunning)))
