@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "call-outcome.v1.schema.json",
-  "$comment": "minor 6",
+  "$comment": "minor 7",
   "title": "call-outcome.v1",
   "description": "One record per call a caller-side generator placed, written once when the generator is done with the call, whatever path it took. It states what the caller observed; it never judges it. The classifier compares it with the treatment catalog. Times are Unix epoch milliseconds. ADR-0049.",
   "type": "object",
@@ -153,6 +153,24 @@
       "description": "The acts the generator's parties drew and never sent, as `<role> <act>` (a stray, a late copy, a re-attempt the call gave nothing to send beside). Absent from a generator that draws none.",
       "type": "array",
       "items": { "type": "string" }
+    },
+    "messages_at_ms": {
+      "description": "When each message of the call crossed one of its sides, in order. Absent from a generator whose parties are on no connection.",
+      "type": "array",
+      "items": { "type": "number" }
+    },
+    "connections_ended": {
+      "description": "Each end, while the call was up, of a connection the generator's parties opened, and how long after it the same party had one to the same address again, `null` where it had none as the record was written. Absent as `messages_at_ms`.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at_ms", "again_after_ms"],
+        "properties": {
+          "at_ms": { "type": "number" },
+          "again_after_ms": { "type": ["number", "null"] }
+        }
+      }
     },
     "producer_verdict": {
       "description": "The generator's own class of the call (a SIPp exit label, a loadgen result class or accepted branch), kept for analysis. The classifier never reads it.",

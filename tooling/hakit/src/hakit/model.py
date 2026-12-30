@@ -231,6 +231,18 @@ class RecoveryRule:
 
 
 @dataclass(frozen=True)
+class QuietRule:
+    """The silence a window's budget asks a call for its guarantee (quiet.py):
+    how long before and after the loss, and what the loss is, the `strike` or
+    each `connection_end`."""
+
+    before_ms: float
+    after_ms: float
+    at: str
+    min_calls: int
+
+
+@dataclass(frozen=True)
 class Budget:
     name: str
     setup_failed: list[Allowance]
@@ -243,6 +255,8 @@ class Budget:
     # The calls up at the window's strike that must end whole, at least
     # this many of them (established.py); None: not judged.
     established_min: int | None = None
+    # The calls silent around the window's loss must end whole (quiet.py).
+    quiet: QuietRule | None = None
     in_dialog: list[InDialogAllowance] = field(default_factory=lambda: [])
     # Finals later than the stream's setup deadline after the first provisional.
     final_late: FinalLateAllowance = FinalLateAllowance()
@@ -283,6 +297,17 @@ def _count_allowance(d: Json) -> CountAllowance:
     )
 
 
+def _quiet_rule(d: Json) -> QuietRule | None:
+    if not d:
+        return None
+    return QuietRule(
+        before_ms=jv.number(d, "before_ms"),
+        after_ms=jv.number(d, "after_ms"),
+        at=jv.string(d, "at"),
+        min_calls=int(jv.number(d, "min_calls")),
+    )
+
+
 def parse_budget(d: Json) -> Budget:
     slow = jv.obj(d, "setup_slow")
     late = jv.obj(d, "final_late")
@@ -313,6 +338,7 @@ def parse_budget(d: Json) -> Budget:
             max_late_s=jv.opt_number(late, "max_late_s"),
         ),
         established_min=jv.opt_int(jv.obj(d, "established"), "min_calls"),
+        quiet=_quiet_rule(jv.obj(d, "quiet")),
         tier_measured=jv.opt_string(d, "tier") == "measured",
         in_dialog=[
             InDialogAllowance(

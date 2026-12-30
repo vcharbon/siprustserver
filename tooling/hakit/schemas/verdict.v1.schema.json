@@ -426,11 +426,11 @@
         },
         "finding": { "type": "boolean" },
         "calls": {
-          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `count` is those an unallowed impact hurt.",
+          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `quiet`: those silent around its loss; `count` is those an unallowed impact hurt.",
           "type": "integer"
         },
         "min_calls": {
-          "description": "`established`: the fewest such calls the budget accepts; fewer is a finding.",
+          "description": "`established`, `quiet`: the fewest such calls the budget accepts; fewer is a finding.",
           "type": "integer"
         },
         "call_ids": {

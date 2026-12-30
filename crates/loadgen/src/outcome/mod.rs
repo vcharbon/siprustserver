@@ -20,6 +20,8 @@ pub use record::{build, Produced, RecordMeta};
 pub use sink::{LogsTarget, OutcomeSink};
 pub use wire::{CallWire, WireFacts};
 
+use serde_json::json;
+
 use crate::class::CallOutcome;
 
 /// Write the record of a call that ran into `sink`, and return it; a call
@@ -33,7 +35,12 @@ pub fn write_call(
     produced: &Produced<'_>,
 ) -> Option<serde_json::Value> {
     let meta = RecordMeta { run: &sink.run, source: &sink.source, stream: &sink.stream, shape };
-    let record = build(&meta, wire, outcome, ended_at_ms, produced);
+    let mut record = build(&meta, wire, outcome, ended_at_ms, produced);
+    if let (Some(record), Some(log)) = (record.as_mut(), &sink.connections) {
+        record["messages_at_ms"] = json!(wire.crossed_at_ms);
+        record["connections_ended"] =
+            json!(log.ended(wire.started_at_ms.unwrap_or(ended_at_ms), ended_at_ms));
+    }
     match &record {
         Some(record) => sink.write(record.clone()),
         None => sink.generator_failure(shape, "no_invite"),

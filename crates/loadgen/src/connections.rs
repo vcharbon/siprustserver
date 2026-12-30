@@ -18,7 +18,7 @@ mod log;
 mod plain;
 mod tls;
 
-pub use log::{ConnectionEvent, ConnectionLog, Happened};
+pub use log::{ConnectionEnd, ConnectionEvent, ConnectionLog, Happened};
 pub use plain::ByAddress;
 pub use tls::{Outside, Party, TlsParties};
 

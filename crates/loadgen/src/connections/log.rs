@@ -45,6 +45,14 @@ pub struct ConnectionEvent {
     pub happened: Happened,
 }
 
+/// The end of a connection, in a call's record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionEnd {
+    pub at_ms: i64,
+    /// How long after it the party had one there again; `None` where it had not yet.
+    pub again_after_ms: Option<i64>,
+}
+
 #[derive(Default)]
 struct Events {
     kept: Vec<ConnectionEvent>,
@@ -84,6 +92,25 @@ impl ConnectionLog {
     pub fn events(&self) -> (Vec<ConnectionEvent>, u64) {
         let events = self.events.lock().expect("the events");
         (events.kept.clone(), events.left_out)
+    }
+
+    /// Each end, from `since` to `until`, of a connection a party opened.
+    pub fn ended(&self, since: i64, until: i64) -> Vec<ConnectionEnd> {
+        let events = self.events.lock().expect("the events");
+        let own = || events.kept.iter().enumerate().filter(|(_, event)| event.is_own);
+        let ended = own().filter(|(_, event)| {
+            event.happened != Happened::Opened && (since..=until).contains(&event.at_ms)
+        });
+        let again = |place: usize, end: &ConnectionEvent| {
+            let mut later = own().filter(|(at, _)| *at > place).map(|(_, event)| event);
+            let is_it = |event: &&ConnectionEvent| {
+                (event.party, event.to, event.happened) == (end.party, end.to, Happened::Opened)
+            };
+            later.find(is_it).map(|event| event.at_ms.saturating_sub(end.at_ms))
+        };
+        ended
+            .map(|(at, end)| ConnectionEnd { at_ms: end.at_ms, again_after_ms: again(at, end) })
+            .collect()
     }
 
     pub fn open_now(&self) -> usize {

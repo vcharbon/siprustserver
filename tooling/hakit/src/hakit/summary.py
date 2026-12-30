@@ -33,10 +33,11 @@ def _impact(r: Json) -> str:
     secs = f" ({r['seconds']} s of offered rate)" if "seconds" in r else ""
     unit = " s" if r["class"] == "recovery" else ""
     mark = "FINDING" if r.get("finding") is True else "ok"
-    if r["class"] == "established":
+    if r["class"] in ("established", "quiet"):
+        which, held = ("up at the strike", "up") if r["class"] == "established" else ("silent around the loss", "silent")
         return (
-            f"- `established`: {r['count']} of the {r['calls']} calls up at the strike hurt (at least "
-            f"{r['min_calls']} up), allowed 0 — {mark}; a separate measure of calls the other rows and the "
+            f"- `{r['class']}`: {r['count']} of the {r['calls']} calls {which} hurt (at least "
+            f"{r['min_calls']} {held}), allowed 0 — {mark}; a separate measure of calls the other rows and the "
             "in-dialog findings count, not added to them"
         )
     key = _key(r)

@@ -11,7 +11,9 @@ use clap::ValueEnum;
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
 
-use crate::connections::{ByAddress, Outside, OverConnections, SecuringOf, TlsParties};
+use crate::connections::{
+    ByAddress, ConnectionLog, Outside, OverConnections, SecuringOf, TlsParties,
+};
 
 /// The file of `--out-dir` that says when each connection opened and ended.
 pub const CONNECTIONS_FILE: &str = "connections.jsonl";
@@ -115,6 +117,10 @@ impl Fabric {
         })?;
         tokio::time::sleep(TAKEN_UP_WITHIN).await;
         Ok(())
+    }
+
+    pub fn log(&self) -> Option<Arc<ConnectionLog>> {
+        self.connections.as_ref().map(|over| over.log())
     }
 
     /// Writes what the connections went through to [`CONNECTIONS_FILE`] of `dir`.
