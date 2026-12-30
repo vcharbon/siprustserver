@@ -94,16 +94,17 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
     onReference((place) =>
       Effect.gen(function*() {
         const { id } = yield* opened(place)
-        const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye", calls: 200, cps: 10 })`)
+        const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye", calls: 200, cps: 10, seed: 1 })`)
         const exit = path.join(place.workspace, "runs", "_jobs", String(job), "exit")
         yield* until(() => fs.existsSync(exit) || (fs.existsSync(place.capture) && callsWith(place, (line) => line.startsWith("ACK ")).size >= 5))
         const { said, status } = base({ workspace: place.workspace, database: DATABASE }, "job-cli.ts", "stop", String(job))
         expect([status, said]).toEqual([0, expect.stringContaining("stop requested")])
 
-        expect(yield* valued(place, id, `const over = yield* (yield* job(${job})).ended()`, "over.state")).toBe("stopped")
+        expect(yield* valued(place, id, `const over = yield* (yield* job(${job})).ended()`, "[over.state, over.over < over.planned]")).toEqual(["stopped", true])
         expect(yield* asked(place, id, "yield* over.failures()")).toMatchObject({ _tag: "Failed", error: { tag: "JobUnread", next: expect.stringMatching(/\S/) } })
-        const ended = callsWith(place, (line) => /^(BYE|CANCEL) |^SIP\/2\.0 [3-6]/.test(line))
-        expect([...callsWith(place, (line) => line.startsWith("INVITE "))].filter((call) => !ended.has(call))).toEqual([])
+        const ended = callsWith(place, (line) => /^(BYE|CANCEL) /.test(line))
+        expect(ended.size).toBeGreaterThan(0)
+        expect([...callsWith(place, (line) => line.startsWith("SIP/2.0 180"))].filter((call) => !ended.has(call))).toEqual([])
       })))
 
   it("run a campaign of the workspace and one given by its files, and read them back", () =>

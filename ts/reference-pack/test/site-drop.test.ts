@@ -120,6 +120,19 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     expect(view.launch).toBeNull()
   })
 
+  it("lists a campaign the workspace's rig.toml declares since the site started, and offers its start", async () => {
+    const file = path.join(placed.workspace, "rig.toml")
+    const before = fs.readFileSync(file, "utf8")
+    fs.writeFileSync(file, `${before}\n[campaign.nightly]\ntitle = "Every night"\ncases = ["cases/*.ts"]\nlanes = ["simulated"]\n`)
+    try {
+      expect(await (await fetch(`${origin}/api/campaign`)).json()).toEqual([{ capture: "nightly", title: "Every night" }])
+      const view = (await (await fetch(`${origin}/api/campaign/nightly`)).json()) as { readonly launch: { readonly defaultLanes: ReadonlyArray<string> } }
+      expect(view.launch.defaultLanes).toEqual(["simulated"])
+    } finally {
+      fs.writeFileSync(file, before)
+    }
+  })
+
   it("lists each campaign a pack declares, never run, offers its start, refuses a case, sub-case or collection starting with -, and starts it as the pack's campaign verb, on every lane where it states none", async () => {
     const declaring = path.join(work, "declaring")
     const said = path.join(work, "campaign-args")
