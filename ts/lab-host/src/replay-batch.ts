@@ -12,7 +12,12 @@
  * exactly as it reads one it exec'd. `end` closes stdin and resolves on the
  * batch's own gate (the SUT's reap, in the process); `kill` is the stop's
  * SIGTERM, which the process answers by exiting, and resolves once it closed
- * (a SIGKILL past the grace). A protocol line that does not
+ * (a SIGKILL past the grace). Every stop ends the calls first (ADR-0092 item
+ * 12): `hangup`, which `kill` does for the cells still running and an
+ * interrupted run for its own, writes the line and waits for the cell lines
+ * at most {@link HANG_UP_MS}. A second SIGTERM would end the process at once,
+ * so the lines are read before the first, which a signal to the harness's
+ * whole group may have sent already. A protocol line that does not
  * decode fails what it names. A run-spec already running in the batch is
  * refused, never waited on twice: the process answers each spec by its
  * path. The end line is waited for at most the pack's `endWithin`, the process killed
@@ -53,8 +58,11 @@ import * as UserSession from "./user-session.js"
 /** How long the process gets to serve its backend before the batch gives up on it. */
 const READY_MS = 20_000
 
-/** How long a killed process gets to exit on its SIGTERM before it is SIGKILLed. */
-const KILL_GRACE_MS = 10_000
+/** How long a killed process gets to exit on its SIGTERM before it is SIGKILLed: the calls it still holds end in it. */
+const KILL_GRACE_MS = 15_000
+
+/** How long a hangup waits for the lines of the cells it told: the process's own 10 s to end their calls, and the lines' way back. */
+export const HANG_UP_MS = 12_000
 
 /**
  * How a cell line opens when the batch found its SUT never called the backend
@@ -75,6 +83,8 @@ export interface AttachOptions {
   /** How long the end line may take once stdin closed: the pack's interpreter's end bound and its end's work. */
   readonly endWithin: number
   readonly every?: number
+  /** How long a hangup waits for its cells' lines; {@link HANG_UP_MS} by default. */
+  readonly hangUpWithin?: number
   /** Where a lasting wait is printed; stderr by default. */
   readonly say?: (line: string) => void
   /** What the backend served, as the `[batch]` line at the end prints it. */
@@ -232,6 +242,11 @@ const sayStdinError = (e: Error) => void process.stderr.write(`[replay batch] st
  */
 export const attach = (child: ChildProcessWithoutNullStreams, lane: string, options: AttachOptions) => {
   const pending = new Map<string, (report: ReplayCli.RunReport) => void>()
+  /** What each hangup still waiting does once `pending` lost a cell. */
+  const hangups = new Set<() => void>()
+  /** Per gates ask not answered yet, by its number, where its answer goes. */
+  const asks = new Map<number, (read: Effect.Effect<Batch.GatesLine, string>) => void>()
+  let asked = 0
   /** Per running cell given an injector, where its asks go. */
   const injectors = new Map<string, (ask: InjectAsk) => void>()
   /** Per running cell an inject line of which did not decode, why: the cell fails once its own line came. */
@@ -275,6 +290,18 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     for (const [spec, resume] of pending) resume(reportOf(3, `environment: ${why} before ${spec} ended`))
     pending.clear()
     unreadAsks.clear()
+    left()
+  }
+
+  /** What the hangups waiting are told each time `pending` lost a cell. */
+  const left = () => {
+    for (const told of [...hangups]) told()
+  }
+
+  /** Every gates ask not answered yet, failed with `why`. */
+  const unanswered = (why: string) => {
+    for (const resume of asks.values()) resume(Effect.fail(why))
+    asks.clear()
   }
 
   let buffered = ""
@@ -329,8 +356,10 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       const resume = read.spec === undefined ? undefined : pending.get(read.spec)
       if (resume === undefined) return lost(why)
       pending.delete(read.spec!)
+      left()
       return resume(reportOf(3, `environment: ${read.spec}: ${why}`))
     }
+    if (read.key === "gates") return unanswered(why)
     if (read.key === "end") {
       endLine = { dirty: why, contexts: undefined, gates: [], malformed: true }
       return ended?.(why)
@@ -360,6 +389,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       const resume = pending.get(cell.spec)
       pending.delete(cell.spec)
       settles.delete(cell.spec)
+      left()
       if (miswired === undefined && cell.summary.startsWith(MISWIRED)) {
         miswired = cell.summary
         console.error(`[batch] ${lane}: ${miswired.slice("environment: ".length)}; no further cell is sent`)
@@ -380,6 +410,10 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
         gates: parsed.end.gates ?? []
       }
       ended?.(endLine.dirty)
+    } else if (parsed.gates !== undefined) {
+      const resume = asks.get(parsed.gates.ask)
+      asks.delete(parsed.gates.ask)
+      resume?.(Effect.succeed(parsed.gates))
     } else if (parsed.inject !== undefined) {
       const serve = injectors.get(parsed.inject.spec)
       if (serve === undefined) answer(Batch.refusedLine(parsed.inject, NO_STEP))
@@ -402,6 +436,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     clearInterval(ticker)
     exit = `the ${lane} batch process exited ${signal ?? code}`
     lost(exit)
+    unanswered(exit)
     if (!isReady) {
       unready ??= new Error(exitSaid(`${exit} before it served the backend`))
       readied?.(unready)
@@ -413,12 +448,35 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     clearInterval(ticker)
     exit = `the ${lane} batch process could not run: ${e.message}`
     lost(exit)
+    unanswered(exit)
     readied?.(e)
     ended?.(exit)
   })
 
+  /** The calls of the running cells `specs` names, of every one where absent, hung up; resolves once each cell's line came, the process died or the bound passed. */
+  const hangup = (specs?: ReadonlyArray<string>): Effect.Effect<void> =>
+    Effect.callback<void>((resume) => {
+      const told = (specs ?? [...pending.keys()]).filter((spec) => pending.has(spec))
+      if (told.length === 0 || !child.stdin.writable) return resume(Effect.void)
+      const over = () => {
+        clearTimeout(timer)
+        hangups.delete(waiting)
+        resume(Effect.void)
+      }
+      const waiting = () => {
+        if (!told.some((spec) => pending.has(spec))) over()
+      }
+      const timer = setTimeout(over, options.hangUpWithin ?? HANG_UP_MS)
+      hangups.add(waiting)
+      answer(Batch.hangupLine(specs))
+      return Effect.sync(() => {
+        clearTimeout(timer)
+        hangups.delete(waiting)
+      })
+    })
+
   /** SIGTERM, SIGKILL past the grace; resolves once the process closed. A process already gone is left. */
-  const kill = Effect.callback<void>((resume) => {
+  const terminate = Effect.callback<void>((resume) => {
     if (exit !== undefined) return resume(Effect.void)
     const forced = setTimeout(() => void child.kill("SIGKILL"), KILL_GRACE_MS)
     child.once("close", () => {
@@ -427,6 +485,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     })
     child.kill("SIGTERM")
   })
+  const kill = Effect.andThen(hangup(), terminate)
 
   const awaitReady = Effect.callback<void, Error>((resume) => {
     if (isReady) return resume(Effect.void)
@@ -444,13 +503,17 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   })
   const ready = awaitReady.pipe(Effect.onError(() => kill))
 
-  /** An interrupted run's cell `specPath`, no longer waited on: it runs on in the process, and the batch's end or kill settles it. */
+  /** An interrupted run's cell `specPath`: its call hung up, then no longer waited on; one that wrote no line by then is the batch's kill's. */
   const unwaited = (specPath: string) =>
-    Effect.sync(() => {
-      pending.delete(specPath)
-      unreadAsks.delete(specPath)
-      settles.delete(specPath)
-    })
+    Effect.andThen(
+      hangup([specPath]),
+      Effect.sync(() => {
+        pending.delete(specPath)
+        unreadAsks.delete(specPath)
+        settles.delete(specPath)
+        left()
+      })
+    )
 
   /**
    * One cell given `injector`: its asks queued while it runs and served one at
@@ -485,6 +548,28 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     })
 
   const endWithin = options.endWithin
+
+  /** The gates read now, under the next ask's number; an answer is waited for as long as the end line is, their work being the same. */
+  const gates = (): Effect.Effect<Batch.GatesLine, string> =>
+    Effect.callback<Batch.GatesLine, string>((resume) => {
+      if (exit !== undefined) return resume(Effect.fail(exit))
+      if (!child.stdin.writable) return resume(Effect.fail(`the ${lane} batch process takes no ask: its batch has ended`))
+      const ask = (asked += 1)
+      const timer = setTimeout(() => {
+        asks.delete(ask)
+        resume(Effect.fail(`the ${lane} batch process answered no gates ask within ${Math.round(endWithin / 1000)} s`))
+      }, endWithin)
+      asks.set(ask, (read) => {
+        clearTimeout(timer)
+        resume(read)
+      })
+      answer(Batch.gatesLine(ask))
+      return Effect.sync(() => {
+        clearTimeout(timer)
+        asks.delete(ask)
+      })
+    })
+
   const awaitEnd = Effect.callback<string | undefined>((resume) => {
     if (endLine !== undefined) return resume(Effect.succeed(endLine.dirty))
     if (exit !== undefined) return resume(Effect.succeed(exit))
@@ -513,7 +598,9 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     died: () => exit,
     end,
     contexts: () => endLine?.contexts,
-    gates: () => endLine?.gates ?? [],
+    endGates: () => endLine?.gates ?? [],
+    gates,
+    hangup,
     kill,
     judged: () => endLine !== undefined && !endLine.malformed
   }

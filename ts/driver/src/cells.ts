@@ -24,9 +24,11 @@
  *
  * A cell is INTERRUPTIBLE: an interruption reaches the interpreter's process
  * (SIGTERM, then SIGKILL after the toolchain's grace), and the cell leaves
- * `error.txt` saying `interrupted` where its bundle would have been. It
+ * `error.txt` saying `interrupted`. It
  * answers nothing — its fiber is interrupted — so the caller counts it from
- * what it admitted and what landed.
+ * what it admitted and what landed. A cell its interpreter says was told to
+ * hang up leaves the same word, and lands as an error, whatever its bundle
+ * says.
  */
 import { Bundle, Campaign, CellHits, Confrontation, E2e, Pivot, Tokens, Verification } from "@sip/contracts"
 import { Classifier, Confront, Reclassifier } from "@sip/pipeline"
@@ -274,6 +276,14 @@ const runPivotReplay = Effect.fn("Driver.runPivotReplay")(function* (
   )
 
   const report = yield* replay.run(specPath)
+  if (report.outcome._tag === "stopped") {
+    return {
+      passed: false,
+      detail: `${INTERRUPTED}: ${report.stderr}`,
+      crashed: true,
+      stderr: report.stderr
+    } satisfies CellOutcome
+  }
   if (!ReplayCli.leftABundle(report.outcome)) {
     return {
       passed: false,

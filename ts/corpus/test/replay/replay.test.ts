@@ -302,6 +302,8 @@ const answering = (cdr: string | undefined): StandBatch => () =>
       return undefined
     }),
     contexts: () => undefined,
+    gates: () => Effect.fail("no gates ask in this suite"),
+    hangup: () => Effect.void,
     kill: Effect.void
   })
 
@@ -381,6 +383,8 @@ const dying: StandBatch = () =>
     died: () => "the batch process died",
     end: Effect.die("a dead batch process's end never runs"),
     contexts: () => undefined,
+    gates: () => Effect.fail("no gates ask in this suite"),
+    hangup: () => Effect.void,
     kill: Effect.void
   })
 
@@ -590,6 +594,8 @@ describe.skipIf(!served)("the replay phase", () => {
           return "the SUT still held a call"
         }),
         contexts: () => undefined,
+        gates: () => Effect.fail("no gates ask in this suite"),
+        hangup: () => Effect.void,
         kill: Effect.sync(() => void events.push("killed"))
       })
     const { done, rows, batches } = await replay(BATCHED, { host })

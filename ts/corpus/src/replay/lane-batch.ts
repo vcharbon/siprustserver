@@ -422,7 +422,7 @@ const stood = <A, E, R, EC, RO, RC>(request: Request<A, E, R, EC, RO, RC>) =>
     const dirty = joined([hostDirty, sutDied])
     const judged = host === undefined || (deadHost === undefined && driven.interrupted === 0 && (host.judged?.() ?? true))
     const contexts = host?.contexts()
-    const gates = deadHost === undefined ? host?.gates?.() ?? [] : []
+    const gates = deadHost === undefined ? host?.endGates?.() ?? [] : []
     if (close !== undefined) yield* close
     const collected = rig === undefined || opened === undefined
       ? ofCells

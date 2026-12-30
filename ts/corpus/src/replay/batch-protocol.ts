@@ -8,7 +8,8 @@
  * a cell the batch ran reads exactly as one the driver exec'd. Ending the
  * batch resolves on the batch's own cleanup gate: what the SUT still held once
  * every cell ended, and the call contexts it read before the first cell and
- * after the last.
+ * after the last. The same gate is read between two runs of cells with `gates`,
+ * and `hangup` ends the calls of running cells.
  *
  * The deployment stands both (`LaneHosting`); the replay drives them through
  * these shapes and nothing else. What crosses the wire between a batch
@@ -26,6 +27,9 @@ export type ContextsReport = Batch.ContextsReport
 
 /** One check the batch's end read, answered apart. */
 export type Gate = Batch.Gate
+
+/** What the end's gates read while the batch goes on, over the cells no earlier ask covered. */
+export type GatesRead = Batch.GatesLine
 
 /** What a batch process is stood with. */
 export interface BatchRequest {
@@ -60,7 +64,8 @@ export interface BatchHost {
    * Runs one cell's run-spec in the process, the injects it asks performed by
    * `injector`, refused where none is given; `onSettled` told once where the
    * process says the cell settled while its window runs on, before the run
-   * resolves on its cell line.
+   * resolves on its cell line. An interrupted run hangs its cell up first
+   * ({@link hangup}), so its caller goes on once the call has ended.
    */
   readonly run: (specPath: string, injector?: Injector, onSettled?: () => void) => Effect.Effect<ReplayCli.RunReport>
   /** How the process died, if it has; `undefined` while it lives. */
@@ -70,8 +75,21 @@ export interface BatchHost {
   /** What the gate read of the SUT's call contexts once `end` resolved; `undefined` before, and where the lane reads none. */
   readonly contexts: () => ContextsReport | undefined
   /** Each gate the end read, apart, once `end` resolved; none before, and where the process states none apart. */
-  readonly gates?: () => ReadonlyArray<Gate>
-  /** Ends the process now, its cells in flight with it, and resolves once it exited; a process already gone is left. */
+  readonly endGates?: () => ReadonlyArray<Gate>
+  /**
+   * Reads the end's gates now, asked when no cell runs: over the cells run
+   * since the last ask, which neither a later ask nor the end judges again.
+   * Fails with why the process gave no answer.
+   */
+  readonly gates: () => Effect.Effect<GatesRead, string>
+  /**
+   * Stops the scripts of the running cells `specs` names by their run-spec, of
+   * every one where absent, and ends their calls. Each one's run resolves as
+   * `stopped`, naming what stayed open. Resolves once each cell's line came,
+   * or the process died, or the bound on the wait passed.
+   */
+  readonly hangup: (specs?: ReadonlyArray<string>) => Effect.Effect<void>
+  /** Hangs up every cell in flight, then ends the process, and resolves once it exited; a process already gone is left. */
   readonly kill: Effect.Effect<void>
   /**
    * Whether `end` ran the gate to its end line, so every cell's end checks
