@@ -39,8 +39,8 @@ it("answers Running with the call waited for as long as that one goes on, howeve
       expect(yield* session.evaluate("yield* wait(\"r1\")", "1100 millis")).toMatchObject({ _tag: "Running", id: "r1", progress: expect.stringMatching(/^at gate a/) })
       expect(yield* session.begin("yield* wait(\"r1\", { seconds: 300 })")).toMatchObject({ ...going, progress: "at gate a; r4 waits for it" })
       expect(yield* session.begin("yield* wait(\"r4\")")).toMatchObject({ ...going, progress: "at gate a; r5 waits for it" })
-      expect(yield* session.run("yield* wait(\"r6\")")).toMatchObject({ _tag: "Running", id: "r6" })
-      yield* session.run("yield* open(\"a\")")
+      expect(yield* session.run("yield* wait(\"r6\")")).toMatchObject({ _tag: "Done" })
+      expect(yield* session.run("const before = yield* wait(\"r1\", 0)\nyield* open(\"a\")\nyield* wait(\"r1\")\nbefore")).toMatchObject({ _tag: "Done" })
       expect(valueOf(yield* session.run("yield* wait(\"r1\")"))).toContain("_tag: 'Done', id: 'r1', value: 7")
     }), { modules }))
 

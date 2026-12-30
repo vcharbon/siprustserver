@@ -57,7 +57,7 @@ A session that gives no answer is an error of the tool (`isError`, its `next` in
 `calls()` lists them. `output(id)` is what one printed so far, `wait(id, seconds)` its value and
 its variables once it ends, else that it still runs. Without `seconds` it waits as long as the call that asks
 has until its own answer. A call whose value is such a wait, or that is still in one when its answer is due,
-answers `Running` with the id and the progress of the call waited for, never `Done`. Code that names a variable of a call still running is
+answers `Running` with the id and the progress of the call waited for while that one goes on. Code that names a variable of a call still running is
 `Rejected`, and the error names that call, also when an earlier call had set the name. Code that declares the name
 of a function of the session, a module's too, is `Rejected`.
 

@@ -194,7 +194,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     if (Exit.isSuccess(exit)) {
       const { value } = exit
       const waited = calls.goingOn(value)
-      if (waited !== undefined) return goingOn(call, waited)
+      if (waited !== undefined && waited.ended === undefined) return goingOn(call, waited)
       if (value instanceof StartedJob) {
         const { text: _, ...rest } = limited(call.printed, "", from)
         return { _tag: "Job", session, id: value.id, kind: value.kind, page: value.page, ...rest, ...notShownBy(call, "") }
