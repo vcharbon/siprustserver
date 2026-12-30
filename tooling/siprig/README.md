@@ -116,7 +116,8 @@ commands in the workspace (ADR-0092). How to turn it on, connect to it, use it a
 It is off until `rig.toml` has an `[mcp]` table; the commented one that `init` writes lists its
 keys. The first start with it makes the token, states its file in the site's log and adds that
 file to the workspace's `.gitignore`. A session is a process of the container, which `down` and
-`restart` end without a question: `siprig-in busy` lists the wrapper's verbs alone.
+`restart` end without a question: they refuse over the wrapper's verbs and what the pack's
+`siprig-busy` adds, which `--force` cuts.
 
 ## A pack's image
 

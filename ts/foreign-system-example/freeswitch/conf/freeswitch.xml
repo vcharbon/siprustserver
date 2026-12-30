@@ -13,7 +13,7 @@
         <param name="sessions-per-second" value="200"/>
         <param name="loglevel" value="debug"/>
         <param name="rtp-start-port" value="30000"/>
-        <param name="rtp-end-port" value="30999"/>
+        <param name="rtp-end-port" value="31999"/>
       </settings>
     </configuration>
 

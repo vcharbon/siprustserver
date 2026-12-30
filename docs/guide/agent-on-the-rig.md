@@ -61,7 +61,8 @@ The first start writes a token in `.siprig/mcp-token`. Only your user can read t
 ignores it.
 
 **The token is a shell.** The holder of the token can run any command as the user of the site,
-with no sandbox. Keep the token private. To change it, delete the file and restart the site.
+with no sandbox. Keep the token private. To change it, delete the file and use
+`rigref restart --force`.
 
 `up --lab` gives the site access to docker. The holder of the token then controls docker, thus
 the machine. Use `--lab` only when a lane must start its system in a container.
@@ -137,13 +138,17 @@ and `down` end each session.
 |---|---|
 | One run, one job, one lane or one session | Ask the agent. |
 | A job, without the agent | Use the page of the job on the site. |
-| All | `rigref down`. It ends each session and each job, and does not ask first. |
-| The access of the agent | Delete `.siprig/mcp-token`, and restart the site. |
+| All | `rigref down --force`. It ends each session and each job. |
+| The access of the agent | Delete `.siprig/mcp-token`, then `rigref restart --force`. |
+
+Without `--force`, `down` and `restart` refuse while a command of the wrapper runs, such as
+`rigref campaign`, or a job that the pack declares busy. They never refuse because of a session of the
+agent.
 
 When the agent stops a run, the calls in progress end in less than 10 seconds, with the CANCEL or
 the BYE that each party must send. A call that your system did not answer at all stays open: SIP does
 not permit a CANCEL before the first response. The result names it.
-`rigref down` ends the calls of a run in progress with a BYE too.
+`rigref down` ends the calls of a run in progress too.
 
 ## What it cannot do
 

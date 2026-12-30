@@ -28,8 +28,8 @@ check off (it asks an event socket this configuration does not load).
 The configuration loads four modules (the log, SIP, the XML dialplan, the bridge) and one SIP
 profile, `example`:
 
-- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30999,
-  below the range the OS places ports in;
+- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 31999,
+  below the range the OS places ports in, an even one for each of the 1000 channels;
 - no authentication, no registration, no presence: any caller reaching the address is served;
 - PCMU alone, both ways, with telephone events as RFC 4733 states them (`dtmf-type` `rfc2833`)
   and comfort noise set off (`suppress-cng`);
