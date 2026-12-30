@@ -42,7 +42,7 @@ impl LegStack {
         let cseq = request.cseq().seq();
         match request.method() {
             Method::Ack => {
-                self.acked_invites.insert(request_key(request));
+                self.acknowledge(request);
                 return;
             }
             Method::Cancel => return,
@@ -82,7 +82,7 @@ impl LegStack {
         };
         !self.has_dialog
             && self.early.iter().all(|(_, early)| early.ended)
-            && !self.sent_invite().is_some_and(|invite| self.unacked(&request_key(invite)))
+            && !self.unacked().any(|sent| !self.is_stray(&sent))
             && !self.received.iter().any(offered)
     }
 

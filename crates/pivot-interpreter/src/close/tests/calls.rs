@@ -34,6 +34,9 @@ fn a_call_beside_the_leg_s_owes_no_bye_and_hides_none() {
     ladder.push((Dir::Out, request("BYE", "2 BYE")));
     ladder.push((Dir::In, response(200, "2 BYE")));
     assert_eq!(owed_by_a(&ladder), Owed::Nothing);
+
+    ladder.push((Dir::Out, beside(&request("ACK", "1 ACK"))));
+    assert_eq!(owed_by_a(&ladder), Owed::Nothing);
 }
 
 /// A refusal is acknowledged whichever call it refuses (RFC 3261 §17.1.1.3),

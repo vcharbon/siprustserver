@@ -1,8 +1,6 @@
 //! The requests a leg composes: dialog-opening, in-dialog, UPDATE, PRACK, ACK and CANCEL.
 
-use super::{
-    echoed_key, frozen, media_type, request_key, sent_key, Addresses, LegStack, StackError,
-};
+use super::{echoed_key, frozen, media_type, sent_key, Addresses, LegStack, StackError};
 use sip_message::generators::{
     generate_ack_for_2xx, generate_ack_for_non_2xx, generate_cancel, generate_in_dialog_request,
     generate_out_of_dialog_request, GenerateAckFor2xxOpts, GenerateInDialogRequestOpts,
@@ -314,7 +312,7 @@ impl LegStack {
                 None => self.dialog.clone(),
             };
             self.addressable(&dialog, &Method::Ack)?;
-            self.acked_invites.insert(request_key(&invite));
+            self.acked_invites.insert(sent_key(&invite));
             let txn = InviteClientTransactionHandle { original_invite: invite };
             let via = self.via();
             let opts = GenerateAckFor2xxOpts {
@@ -328,7 +326,7 @@ impl LegStack {
             generate_ack_for_2xx(Some(&txn), &dialog, &opts)
                 .map_err(|e| StackError::unbuilt(&self.leg, e))?
         } else {
-            self.acked_invites.insert(request_key(&invite));
+            self.acked_invites.insert(sent_key(&invite));
             if cseq.is_some() {
                 return Err(StackError::CseqOverrideOnAbsorbedAck { leg: self.leg.clone() });
             }

@@ -132,8 +132,11 @@ fn the_refusal_of_a_second_copy_ends_no_ringing_call() {
     let ack = uac.ack_for(&merged, &[], Vec::new(), None, None).expect("an ACK");
     assert_eq!(ack.top_via().branch(), second.top_via().branch());
 
+    assert!(uac.rings_early());
+    let ok = answer(&own, 200, "t1", "callee");
+    assert!(uac.owes_ack(&ok), "the leg's own INVITE still owes its ACK");
     uac.in_dialog(Method::Info, &[], Vec::new(), None, None).expect("the early dialog rings");
-    uac.learn_response(&answer(&own, 200, "t1", "callee"));
+    uac.learn_response(&ok);
     assert_eq!(bye(&mut uac).cseq().seq(), 3);
 }
 

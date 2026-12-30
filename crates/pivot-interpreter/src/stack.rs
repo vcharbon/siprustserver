@@ -90,7 +90,7 @@ impl ReliableProvisional {
 type InviteKey = (String, u32);
 
 /// A request as its responses echo it: its Via branch, Call-ID and CSeq number.
-type StrayKey = (String, InviteKey);
+type SentKey = (String, InviteKey);
 
 /// ONE early dialog of a leg (RFC 3261 §12.1.2), keyed everywhere by the To-tag
 /// the UAS side minted for it.
@@ -136,13 +136,13 @@ pub struct LegStack {
     sent_invites: Vec<SipRequest>,
     /// The requests a deviation stated outside whatever this leg already has:
     /// no response to one teaches it anything.
-    strays: Vec<StrayKey>,
+    strays: Vec<SentKey>,
     /// Those among `sent_invites` this leg has already ACKed. RFC 3261 §14.1 leaves
     /// one INVITE outstanding per dialog, so a compliant peer's leg has at most
     /// one un-ACKed entry; a capture of a peer that pipelined a second
     /// re-INVITE before ACKing the first's 2xx has two, and each ACK discharges
     /// the transaction its own RESPONSE names.
-    acked_invites: BTreeSet<InviteKey>,
+    acked_invites: BTreeSet<SentKey>,
     /// Requests received on this leg, newest last: a response answers one.
     received: Vec<SipRequest>,
     /// Those among them this leg has already answered with a FINAL, by the key
@@ -292,28 +292,43 @@ impl LegStack {
     /// Whether `response` answers an INVITE of the leg's own that it sent and
     /// has not ACKed.
     pub fn owes_ack(&self, response: &SipResponse) -> bool {
-        !self.answers_a_stray(response) && self.unacked(&invite_key(response))
+        let answered = invite_key(response);
+        !self.answers_a_stray(response)
+            && self.unacked().any(|sent| sent.1 == answered && !self.is_stray(&sent))
     }
 
     /// Whether `response` answers a stray INVITE this leg sent and has not
     /// ACKed.
     pub fn owes_stray_ack(&self, response: &SipResponse) -> bool {
-        self.answers_a_stray(response) && self.unacked(&invite_key(response))
+        let answered = echoed_key(response);
+        self.unacked().any(|sent| sent == answered && self.is_stray(&sent))
     }
 
-    fn unacked(&self, key: &InviteKey) -> bool {
-        !self.acked_invites.contains(key)
-            && self.sent_invites.iter().any(|invite| request_key(invite) == *key)
+    /// The INVITEs this leg sent and has not ACKed, in send order.
+    fn unacked(&self) -> impl Iterator<Item = SentKey> + '_ {
+        self.sent_invites.iter().map(sent_key).filter(|sent| !self.acked_invites.contains(sent))
+    }
+
+    /// The ACK `request` acknowledges the INVITE whose branch it carries (RFC
+    /// 3261 §17.1.1.3), else, as the ACK of a 2xx, the leg's own of its CSeq
+    /// before a stray (§13.2.2.4).
+    fn acknowledge(&mut self, request: &SipRequest) {
+        let ack = sent_key(request);
+        let answered: Vec<_> = self.unacked().filter(|sent| sent.1 == ack.1).collect();
+        let named = answered.iter().find(|sent| **sent == ack);
+        let own = || answered.iter().find(|sent| !self.is_stray(sent));
+        if let Some(sent) = named.or_else(own).or(answered.first()).cloned() {
+            self.acked_invites.insert(sent);
+        }
     }
 
     /// The CSeqs of the INVITEs this leg sent and has not ACKed, in send order.
     #[cfg(test)]
     pub fn outstanding_invites(&self) -> impl Iterator<Item = u32> + '_ {
-        let unacked = |invite: &&SipRequest| self.unacked(&request_key(invite));
-        self.sent_invites.iter().filter(unacked).map(|invite| invite.cseq().seq())
+        self.unacked().map(|(_, (_, cseq))| cseq)
     }
 
-    fn is_stray(&self, sent: &StrayKey) -> bool {
+    fn is_stray(&self, sent: &SentKey) -> bool {
         self.strays.contains(sent)
     }
 
@@ -474,12 +489,12 @@ fn request_key(request: &SipRequest) -> InviteKey {
 }
 
 /// The request `request` as its responses echo it.
-fn sent_key(request: &SipRequest) -> StrayKey {
+fn sent_key(request: &SipRequest) -> SentKey {
     (request.top_via().branch().unwrap_or_default().to_string(), request_key(request))
 }
 
 /// The request `response` answers, as the response echoes it.
-fn echoed_key(response: &SipResponse) -> StrayKey {
+fn echoed_key(response: &SipResponse) -> SentKey {
     (response.top_via().branch().unwrap_or_default().to_string(), invite_key(response))
 }
 
