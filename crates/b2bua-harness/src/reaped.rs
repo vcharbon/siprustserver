@@ -3,11 +3,13 @@
 //! declare; and the conditions a test settles on before it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use b2bua::metrics::shell::shell_faults;
 use b2bua::metrics::B2buaMetrics;
+use tokio::time::Instant;
 
-use crate::B2buaSut;
+use crate::{settle_until, B2buaSut};
 
 /// The shell faults a run starts from, and whether its test declared some, or
 /// a panic of the SUT's turns.
@@ -46,17 +48,35 @@ impl ShellFaults {
 }
 
 impl B2buaSut {
-    /// Every call created has been removed, the timer service holds nothing
-    /// and every limiter release the worker queued has been answered or
-    /// dropped: the condition to settle on before
-    /// [`assert_fully_reaped`](Self::assert_fully_reaped). A call leaves the
-    /// map ([`active_calls`](Self::active_calls)) before its removal is
-    /// counted, so `active_calls() == 0` alone can hold while a removal is
-    /// still pending; a call is removed before its release leaves the
-    /// worker's release queue; and the timer service forgets a call's timers
-    /// on a task of its own.
+    /// [`is_released`](Self::is_released) and the timer service holds
+    /// nothing, which forgets a call's timers on a task of its own: the
+    /// condition to settle on before
+    /// [`assert_fully_reaped`](Self::assert_fully_reaped), for the second
+    /// [`settle_until`](crate::settle_until) waits at most. Over a longer
+    /// wait a leaked timer fires unseen: settle on `is_released` first.
     pub fn is_reaped(&self) -> bool {
-        self.calls_reaped() && self.timers_cleared() && self.limiter_releases_waiting() == 0
+        self.is_released() && self.timers_cleared()
+    }
+
+    /// Every call created has been removed and every limiter release the
+    /// worker queued has been answered or dropped, whatever timers are left.
+    /// A call leaves the map ([`active_calls`](Self::active_calls)) before
+    /// its removal is counted, so `active_calls() == 0` alone can hold while
+    /// a removal is still pending; and a call is removed before its release
+    /// leaves the worker's release queue.
+    pub fn is_released(&self) -> bool {
+        self.calls_reaped() && self.limiter_releases_waiting() == 0
+    }
+
+    /// [`assert_fully_reaped`](Self::assert_fully_reaped) for calls that end
+    /// on timers of their own, once they are released or `bound` elapsed.
+    pub async fn assert_fully_reaped_within(&self, bound: Duration) {
+        let deadline = Instant::now() + bound;
+        while !self.is_released() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        settle_until(|| self.is_reaped()).await;
+        self.assert_fully_reaped();
     }
 
     /// The timer service holds no live timer and no tombstone, as it last

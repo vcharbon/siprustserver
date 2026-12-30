@@ -761,9 +761,12 @@ impl B2buaSut {
     /// [`is_reaped`](Self::is_reaped) for a scenario that leaves the releases
     /// of `leak.queued` in the worker's release queue on purpose.
     pub fn is_reaped_leaving(&self, leak: &LimiterLeak) -> bool {
-        self.calls_reaped()
-            && self.timers_cleared()
-            && self.limiter_waiting_keys() == leak.queued_sorted()
+        self.is_released_leaving(leak) && self.timers_cleared()
+    }
+
+    /// [`is_released`](Self::is_released) for such a scenario.
+    pub(crate) fn is_released_leaving(&self, leak: &LimiterLeak) -> bool {
+        self.calls_reaped() && self.limiter_waiting_keys() == leak.queued_sorted()
     }
 
     /// The keys whose release waits in the worker's release queue, sorted.

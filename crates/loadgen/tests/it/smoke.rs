@@ -1019,8 +1019,7 @@ async fn loadgen_auto_retransmit_reaps_every_call() {
     let (_h, b2bua, core) = auto_retransmit_under_loss(6660).await;
     settle_until(|| core.registry_size() == 0).await;
     assert_eq!(core.registry_size(), 0, "mux registry leak under loss+retransmit");
-    settle_secs(DEAD_DIALOG_REAP_SECS, || b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
+    b2bua.assert_fully_reaped_within(Duration::from_secs(DEAD_DIALOG_REAP_SECS)).await;
 }
 
 /// Drive the basic-call mix over a 10 % lossy fabric with retransmit on, and
@@ -1100,8 +1099,7 @@ async fn loadgen_refer_drop_without_retransmit_reaps_every_call() {
     let (_h, b2bua, core) = refer_drop_without_retransmit(6550).await;
     settle_until(|| core.registry_size() == 0).await;
     assert_eq!(core.registry_size(), 0, "mux registry leak under refer loss");
-    settle_secs(DEAD_DIALOG_REAP_SECS, || b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
+    b2bua.assert_fully_reaped_within(Duration::from_secs(DEAD_DIALOG_REAP_SECS)).await;
 }
 
 /// Drive the refer-only mix over an 8 % lossy fabric with retransmit off, and
@@ -1194,8 +1192,7 @@ async fn loadgen_actor_refer_reaps_every_call() {
     let (_h, b2bua, core, _nok) = actor_refer_under_loss(6680).await;
     settle_until(|| core.registry_size() == 0).await;
     assert_eq!(core.registry_size(), 0, "mux registry leak under loss+retransmit");
-    settle_secs(DEAD_DIALOG_REAP_SECS, || b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
+    b2bua.assert_fully_reaped_within(Duration::from_secs(DEAD_DIALOG_REAP_SECS)).await;
 }
 
 /// Drive the actor refer mix over a 5 % lossy fabric with retransmit on, and
@@ -1671,8 +1668,7 @@ async fn loadgen_inprocess_endurance_lossy() {
         b2bua.active_calls()
     );
     // The failed calls' dialogs end on the SUT's own dead-dialog detection.
-    settle_secs(DEAD_DIALOG_REAP_SECS, || b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
+    b2bua.assert_fully_reaped_within(Duration::from_secs(DEAD_DIALOG_REAP_SECS)).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -2307,6 +2303,7 @@ async fn loadgen_loss_soak_all_bodies_recover() {
     })
     .await;
     assert_eq!(core_a.registry_size(), 0, "mux registry leak after group A soak");
+    settle_until(|| b2bua_a.is_reaped()).await;
     b2bua_a.assert_fully_reaped();
     assert_eq!(core_b.registry_size(), 0, "mux registry leak after group B soak");
     b2bua_harness::settle_until(|| b2bua_b.is_reaped()).await;
