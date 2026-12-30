@@ -682,7 +682,9 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   never a busy loop. A cell releases its keys not clean where the interpreter's verdict on its
   call (its signalling, read before the media and source checks) did not pass, and each such key
   cools for 64·T1, so a late leg of its call reaches no later cell: a cell held back on a
-  cooling key waits it out. A cell failing on media alone completed its call and releases clean.
+  cooling key waits it out. A cell failing on media alone completed its call and releases clean. A
+  cell told to hang up in its window, its call passed and nothing left open, cools its keys for
+  `window_ms`: the window is how long a late leg is awaited.
 - **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
   the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
   the cell's, recorded in its recording and judged as within its settle. A retransmitted request,

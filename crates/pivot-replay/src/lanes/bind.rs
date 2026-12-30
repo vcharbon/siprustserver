@@ -10,9 +10,10 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use scenario_harness::{Agent, AgentBinder};
-use sip_mux::MuxNetwork;
+use sip_mux::{MuxNetwork, RELEASE_HOLD};
 
 use crate::lanes::multiplexed::Turns;
 use crate::{Case, Failure, NoDial};
@@ -25,7 +26,7 @@ pub struct Bound {
     /// Endpoint id → the socket it ACTUALLY listens on.
     pub addrs: BTreeMap<String, SocketAddr>,
     /// The keys the cell holds on the batch's multiplexer, where it binds
-    /// there: released not clean when the endpoints drop unreleased.
+    /// there: cooling for 64·T1 when the endpoints drop unreleased.
     held: Option<Held>,
 }
 
@@ -67,13 +68,14 @@ impl Bound {
         self.held = Some(held);
     }
 
-    /// The cell's keys released, `clean` where every leg of it ended by
-    /// completed exchanges (a key released not clean cools), then its
-    /// endpoints dropped and the cells waiting on a key told. Nothing where
-    /// the endpoints hold no key.
-    pub fn release(&mut self, clean: bool) {
+    /// The cell's keys released, each cooling for `hold`, then its endpoints
+    /// dropped and the cells waiting on a key told. Nothing where the
+    /// endpoints hold no key.
+    pub fn release(&mut self, hold: Duration) {
         let Some(held) = self.held.take() else { return };
-        held.net.release_keys(clean);
+        if !hold.is_zero() {
+            held.net.cool_keys(hold);
+        }
         self.agents.clear();
         held.turns.passed();
     }
@@ -81,7 +83,7 @@ impl Bound {
 
 impl Drop for Bound {
     fn drop(&mut self) {
-        self.release(false);
+        self.release(RELEASE_HOLD);
     }
 }
 

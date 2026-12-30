@@ -33,6 +33,7 @@ use pivot_interpreter::{
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
+use sip_mux::RELEASE_HOLD;
 
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
@@ -351,8 +352,11 @@ fn body(
             lane.out_dir,
         ))
     }));
-    let clean = |outcome: &Outcome| outcome.verdict.passed() && outcome.hung_up.is_none();
-    bound.release(matches!(&ran, Ok(Ok(outcome)) if clean(outcome)));
+    let window = lane.multiplexed.map_or(Duration::ZERO, Multiplexed::window);
+    bound.release(match &ran {
+        Ok(Ok(outcome)) => keys_cool_for(outcome, window),
+        _ => RELEASE_HOLD,
+    });
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
@@ -374,6 +378,19 @@ fn body(
     match hung_up {
         Some(open) => Err(stopped(&open)),
         None => Ok(finished),
+    }
+}
+
+/// How long the keys of a cell that ended as `outcome` cool: not at all where
+/// its call passed and its `window` ran to its end; for the window where it
+/// was told to hang up with nothing left open, what may come late being what
+/// the window waits for; else 64·T1, its call having a leg outstanding.
+fn keys_cool_for(outcome: &Outcome, window: Duration) -> Duration {
+    match &outcome.hung_up {
+        _ if !outcome.verdict.passed() => RELEASE_HOLD,
+        None => Duration::ZERO,
+        Some(open) if open.is_empty() => window,
+        Some(_) => RELEASE_HOLD,
     }
 }
 

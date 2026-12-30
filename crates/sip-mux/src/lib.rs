@@ -55,7 +55,8 @@
 //!   earlier call on its keys is then held back by the key's cooling alone;
 //! - a key whose call ended not clean cools for [`RELEASE_HOLD`]
 //!   ([`MuxNetwork::release_keys`] for every key of a call,
-//!   [`MuxCore::release_key`] for one); a bind claiming it meanwhile fails
+//!   [`MuxCore::release_key`] for one), or for as long as its user states
+//!   ([`MuxNetwork::cool_keys`]); a bind claiming it meanwhile fails
 //!   with `BindErrorReason::HeldBack`, checked under the registry lock in the
 //!   step that would claim it. A key whose call ended clean is reusable at
 //!   once; a cooling ends at its deadline, which no call's clean
@@ -457,17 +458,18 @@ impl MuxCore {
         if clean {
             self.cooling.lock().unwrap().remove(key);
         } else {
-            self.cool([key]);
+            self.cool([key], RELEASE_HOLD);
         }
     }
 
-    /// Cool each of `keys` for [`RELEASE_HOLD`] from now, under one lock and
-    /// one deadline.
-    pub(crate) fn cool<'a>(&self, keys: impl IntoIterator<Item = &'a str>) {
+    /// Cool each of `keys` for `hold` from now, under one lock and one
+    /// deadline. A key that cools for longer already keeps its deadline.
+    pub(crate) fn cool<'a>(&self, keys: impl IntoIterator<Item = &'a str>, hold: Duration) {
         let mut g = self.cooling.lock().unwrap();
-        let deadline = Instant::now() + RELEASE_HOLD;
+        let deadline = Instant::now() + hold;
         for key in keys {
-            g.insert(key.to_string(), deadline);
+            let until = g.entry(key.to_string()).or_insert(deadline);
+            *until = deadline.max(*until);
         }
     }
 
