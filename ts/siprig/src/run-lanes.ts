@@ -30,6 +30,7 @@ import * as Semaphore from "effect/Semaphore"
 import type * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner"
 import * as path from "node:path"
 import { RunAudio } from "./run-audio.ts"
+import { RunTurns } from "./run-turns.ts"
 import { LaneHeld, LaneUnready } from "./run-errors.ts"
 import { type CaseRun, caseRunOf, LaneRun, notStarted, recordsUnclaimed } from "./run-results.ts"
 import { takenOn, unansweredOn } from "./run-selection.ts"
@@ -65,6 +66,8 @@ export interface Placed<C extends Cell, L extends LaneView.View> {
   readonly within: number
   readonly concurrency: number | undefined
   readonly audio: Level | undefined
+  /** The number each cell dials, where its case states it. */
+  readonly numbers: ReadonlyArray<string | undefined>
 }
 
 /** A stand with the lane it stands as, which its file may no longer state. */
@@ -220,8 +223,10 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     const found = laneIn(catalog, id)
     const silent = RunAudio.silentOf(placed.audio, found, placed.cells)
     if (silent !== undefined) notes.push(silent)
+    const inTurn = found.kind === "hosted" ? RunTurns.inTurnOf(found.loaded.lane.correlation?.strategy, placed.numbers) : undefined
+    if (inTurn !== undefined) notes.push(inTurn)
     const locked = yield* Scope.make()
-    const over = (count: number, total: number) => progress(`${count} of ${total} cases over on ${id}`)
+    const over = (count: number, total: number) => progress(`${count} of ${total} cases over on ${id}${inTurn === undefined || count === total ? "" : `; ${inTurn}`}`)
 
     const waits = (whom: string | undefined) => whom === undefined ? Effect.void : progress(`waits for ${whom}`)
 

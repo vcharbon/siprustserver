@@ -17,7 +17,7 @@ export interface LaneInfo {
   readonly id: string
   /** `simulated`: a call takes no real time. */
   readonly clock: "real" | "simulated"
-  /** The system under test. */
+  /** The system under test, and the numbers it takes a call to where its lane file says so. */
   readonly target: string
   /** Calls at once. */
   readonly concurrency: number
@@ -55,7 +55,7 @@ export interface RunResult {
   readonly within?: number
   /** Calls the system held before the first one of this run; absent where the lane does not tell. */
   readonly openBefore?: number
-  /** Why nobody talked where `audio` was asked for, and what happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
+  /** Why nobody talked where `audio` was asked for, why calls went one after another, and what happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
   readonly notes: ReadonlyArray<string>
 }
 
@@ -78,7 +78,7 @@ export interface CaseResult extends CallView {
   readonly checked: ReadonlyArray<string>
   /** Calls or legs still open when the case was stopped. */
   readonly leftOpen: ReadonlyArray<string>
-  /** The directory of the run's files: recording, verdict, logs. */
+  /** The directory of the run's files: recording, verdict, logs, and in `media/` a WAV file of what each party heard where `audio` was asked for. */
   readonly bundle: string
 }
 
@@ -129,7 +129,7 @@ export interface Runs {
   lanes(): Effect.Effect<ReadonlyArray<LaneInfo>>
   /** The cases of a file of the workspace, its default export, each with its check in code: an `import` of the file brings its cases without their checks. A check is stated by the `case` of its cells, where the file exports `checks: Checks`. The file is read again each time, and its types are checked. */
   load(file: string): Effect.Effect<ReadonlyArray<Case>, CaseBroken>
-  /** Runs cases on a lane and gives a result for each: a case that fails is a result, not an error. What no expectation of a case can say, its check in code says: `examples("check")`. A message that no stack would write is sent with `lines`, `omit` or `sendRaw` of `CallFlow`: `ts/basic-case/README.md` of the rig's checkout. The lane's system stays up for the next run, until `stop` of `lane:<id>`, another run that needs it, or a long idle time. Runs on different lanes go side by side, runs on one lane one after the other. When its call is stopped, the result so far is `last` in `lanes()`. */
+  /** Runs cases on a lane and gives a result for each: a case that fails is a result, not an error. What no expectation of a case can say, its check in code says: `examples("check")`. A message that no stack would write is sent with `lines`, `omit` or `sendRaw` of `CallFlow`: the page `examples("run")` names. How long a call rings and lasts is there too, and who heard whom in `examples("audio")`. The lane's system stays up for the next run, until `stop` of `lane:<id>`, another run that needs it, or a long idle time. Runs on different lanes go side by side, runs on one lane one after the other. When its call is stopped, the result so far is `last` in `lanes()`. */
   run(cases: Case | ReadonlyArray<Case>, options: RunOptions): Effect.Effect<RunResult, RunError>
   /**
    * Two results side by side, of one case each or of whole runs: the status on each side, the reasons and the messages that one side alone has, and all that differs in the other messages.

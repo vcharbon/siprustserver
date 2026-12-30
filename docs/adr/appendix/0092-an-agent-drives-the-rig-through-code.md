@@ -111,7 +111,7 @@ interface FuzzFailure { count: number; seed: string; line: string; draw: string 
 
 interface RunResult { passed: number; failed: number; skipped: number; stopped: number
   results: ReadonlyArray<CaseResult>
-  lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane */
+  lane: string; within: number; notes: ReadonlyArray<string> /* what became of the lane, why nobody talked, why calls took turns */
   openBefore?: number /* calls the system held before the first cell, where it tells */ }
 interface CaseResult extends CallView {
   case: string; status: "pass" | "failure" | "error" | "skipped" | "stopped"

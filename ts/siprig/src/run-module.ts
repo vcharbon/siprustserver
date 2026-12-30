@@ -6,7 +6,7 @@
 import { catalogLane, pacingOf } from "@sip/campaign-runner/lanes"
 import type { Cell } from "@sip/campaign-runner/cell"
 import { CaseSource, LaneCatalog, type LaneView } from "@sip/rig"
-import type { Example, SessionHost, SessionModule } from "@sip/session"
+import type { SessionHost, SessionModule } from "@sip/session"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -19,8 +19,10 @@ import { fileURLToPath } from "node:url"
 import { broken, RunCells, type SourceCompiler } from "./run-cells.ts"
 import { compare } from "./run-compare.ts"
 import { LaneUnknown } from "./run-errors.ts"
+import { RunExamples } from "./run-examples.ts"
 import { type LanePack, RunLanes, type Services } from "./run-lanes.ts"
 import type { Case, LaneInfo, RunOptions, Runs } from "./run-surface.ts"
+import { RunTurns } from "./run-turns.ts"
 
 /** What a pack gives a session to run cases with. */
 export interface RunPack<C extends Cell, L extends LaneView.View, R> extends LanePack<C, L, R> {
@@ -41,89 +43,6 @@ const IDLE = "4 hours"
 
 /** The bound of a wait that the case does not state, in seconds. */
 const WITHIN_S = 10
-
-const CALL = `import { defineBasicCase } from "@sip/basic-case"
-const call = defineBasicCase({
-  title: "a call answered",
-  shape: "basic_call",
-  caller: "sip:alice@atlanta.example.com",
-  callee: "sip:bob@biloxi.example.com",
-  final: [{ field: "status", eq: 200 }]
-})`
-
-/** Two runs compared: of the lanes `lane` and `other`, or one after the other where there is no other. */
-const compared = (lane: string, other: string | undefined): Example =>
-  other === undefined
-    ? {
-      topic: "run",
-      title: "Compare two runs of the same cases",
-      code: `
-const cases = yield* load("cases.ts")
-const before = yield* run(cases, { lane: "${lane}" })
-const after = yield* run(cases, { lane: "${lane}" })
-compare(before, after)`
-    }
-    : {
-      topic: "run",
-      title: "Run the same cases on two lanes at the same time and compare",
-      code: `
-const cases = yield* load("cases.ts")
-const [before, after] = yield* Effect.all([run(cases, { lane: "${lane}" }), run(cases, { lane: "${other}" })], { concurrency: 2 })
-compare(before, after)`
-    }
-
-const examplesOn = (lane: string, other: string | undefined): ReadonlyArray<Example> => [
-  {
-    topic: "run",
-    title: "Write a case, run it and read its call",
-    code: `
-${CALL}
-const first = yield* run(call, { lane: "${lane}" })
-print(first, first.results[0]?.ladder())
-
-// the next call
-const invite = first.results[0]?.messages.find((message) => message.method === "INVITE")
-invite?.header("From")`
-  },
-  {
-    topic: "run",
-    title: "Run the cases of a file of the workspace, and look at one that failed",
-    code: `
-const cases = yield* load("cases.ts")
-const all = yield* run(cases, { lane: "${lane}", concurrency: 4 })
-const red = all.results.filter((one) => one.status !== "pass")
-print(all, red[0]?.failures, red[0]?.ladder())`
-  },
-  {
-    topic: "check",
-    title: "Check in code what no expectation of a case can say, over the finished call",
-    code: `
-import { type CaseCheck, type Checks, defineBasicCase } from "@sip/basic-case"
-const ringing = defineBasicCase({
-  title: "ring in time",
-  shape: "basic_call",
-  caller: "sip:alice@atlanta.example.com",
-  callee: "sip:bob@biloxi.example.com",
-  final: [{ field: "status", eq: 200 }],
-  claims: { "call-records": { count: 1 } }
-})
-// One text for each thing wrong; none is a pass
-const inTime: CaseCheck = (call) => {
-  const rings = call.messages.filter(({ status }) => status === 180)
-  const rung = rings.find(({ direction }) => direction === "sent")
-  const heard = rings.find(({ direction }) => direction === "received")
-  if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
-  const ms = Math.round((heard.at - rung.at) * 1000)
-  return ms <= 500 ? [] : [\`the ring reaches the caller after \${ms} ms\`]
-}
-const timed = yield* run({ ...ringing, check: inTime }, { lane: "${lane}" })
-print(timed, timed.results[0]?.failures)
-// To keep it, put all but the run in a file of the workspace, and after it the check by the title of its case:
-//   export default [ringing]
-//   export const checks: Checks = { "ring in time": inTime }`
-  },
-  compared(lane, other)
-]
 
 const wrongOption = ({ concurrency, times, within }: RunOptions): string | undefined => {
   if (times !== undefined && !(Number.isInteger(times) && times > 0)) return "`times` is a whole number above 0"
@@ -212,7 +131,8 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
         const directory = path.join(runsDirectory, `${count}-${found.id}`)
         const declared = yield* Effect.mapError(pack.declared, (why) => broken(why, "Correct the workspace's configuration file."))
         const { cells, unclaimed } = yield* RunCells.cellsOf(asked, { compiler: pack.compiler, declared, lint, directory, times: options.times ?? 1, within })
-        return yield* lanes.run(found.id, { catalog, cells, unclaimed, declared, directory, within, concurrency: options.concurrency, audio: options.audio })
+        const numbers = asked.flatMap(({ document }) => Array.from({ length: options.times ?? 1 }, () => RunTurns.dialledIn(document)))
+        return yield* lanes.run(found.id, { catalog, cells, unclaimed, declared, directory, within, concurrency: options.concurrency, audio: options.audio, numbers })
       }).pipe(Effect.provideContext(context)),
     compare
   }
@@ -232,7 +152,7 @@ export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
     interface: "Runs",
     types: createRequire(import.meta.url).resolve("@sip/rig/call-view")
   },
-  examples: examplesOn(lane, other),
+  examples: RunExamples.examplesOn(lane, other),
   packages: [{ name: "@sip/basic-case", from: SELF }],
   make: (host) => functionsOf(pack, host)
 })
