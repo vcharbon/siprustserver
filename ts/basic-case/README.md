@@ -10,6 +10,13 @@ the called party's, from it. The stack writes what a message needs beyond what i
 - `auto: true` marks what a stack sends unasked (a 100, the ACK of a final): on an `expect` it is
   recorded, never required.
 - `ANSWER` is the form's SDP answer, and `REWRITE` puts the lane's own address and port in it.
+- `cseq` is stated on an `auto` step alone. The stack counts the others.
+
+`params` of a `basic_call` says how long it rings and lasts, and who hangs up:
+`{ ringsMs: 2_000, holdsMs: 30_000, ends: "callee" }`. With `planes: ["signalling", "media"]` both
+parties talk while it is up, on a lane that carries media. A call held past the system's keepalive
+interval receives an in-dialog OPTIONS, which no `basic_call` expects: write that call on `CallFlow`.
+A hold and a resume, digits, audio before the answer: `reference-pack/calls/`.
 
 ```sh
 export SIPRIG_PACK=<pack directory>   # its lanes run the case; reference-pack/ is one

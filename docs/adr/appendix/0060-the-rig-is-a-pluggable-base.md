@@ -865,6 +865,7 @@ defineBasicCase({
   shape: "basic_call",          // or "invite_reject"
   caller: "sip:alice@atlanta.example.com",
   callee: "sip:bob@biloxi.example.com",
+  params: { ringsMs: 40, holdsMs: 200, ends: "caller" },   // optional, the defaults
   final: [{ field: "status", eq: 200 }],
   claims: { "call-records": { count: 1 } },
   tags: ["disruptive"],                                    // optional
@@ -876,8 +877,9 @@ defineBasicCase({
 `@sip/basic-case` compiles it to one cell: a pivot v3 document between a caller
 leg `A` and a callee leg `B`, its id the title's slug, replayable on every lane
 (`lanes: {"*": "ok"}`), its CDR expectation left to the claims
-(`postconditions.cdr.absent: "claims"`). `basic_call` rings, answers, ACKs and
-ends with a BYE from the party `params.ends` names (the caller by default);
+(`postconditions.cdr.absent: "claims"`). `basic_call` rings for `params.ringsMs`, answers, ACKs,
+stays up for `params.holdsMs` (650 ms by default where it asks for media: both parties talk until
+just before the end) and ends with a BYE from the party `params.ends` names (the caller by default);
 `invite_reject` answers the INVITE with `params.status` (486 by default), a
 status RFC 3261 lets stand without a header beside it and a proxy relays as
 sent (never 503, relayed as 500, §16.7). The `final` checks land
