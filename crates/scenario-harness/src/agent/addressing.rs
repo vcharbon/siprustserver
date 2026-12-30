@@ -74,7 +74,7 @@ pub(super) fn next_hop(
 /// The host of a SIP URI or of a name-addr, as a peer's name.
 fn host_name(uri: &str) -> Option<PeerName> {
     let text = uri.trim();
-    let named = |uri: &Uri| PeerName::new(uri.next_hop().0.as_ref()).ok();
+    let named = |uri: &Uri| PeerName::new(uri.next_hop().0).ok();
     if text.starts_with('<') {
         return named(NameAddr::parse(&SipStr::owned(text)).ok()?.uri());
     }

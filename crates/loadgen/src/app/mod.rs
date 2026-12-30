@@ -13,9 +13,9 @@ use sip_clock::Clock;
 use crate::case::CaseLoader;
 use crate::outcome::OutcomeSink;
 use crate::{
-    serve_metrics, CallConfig, CallTuning, Driver, DriverCfg, EgressPolicy, EndpointSpec,
-    LoadRunMeta, MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role,
-    ScenarioInputs,
+    serve_metrics, CallConfig, CallTuning, Correlation, Driver, DriverCfg, EgressPolicy,
+    EndpointSpec, LoadRunMeta, MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter,
+    ReporterCfg, Role, ScenarioInputs,
 };
 
 mod args;
@@ -61,6 +61,43 @@ fn drain_on_usr1(rate: RateHandle) -> std::io::Result<()> {
         }
     });
     Ok(())
+}
+
+/// The parties of `roles`, alice, bob and charlie, bound on `fabric`: a port-0 request
+/// takes the address it resolved to.
+async fn bind(
+    fabric: &over::Fabric,
+    roles: [(&str, SocketAddr); 3],
+    correlation: Correlation,
+    sample_cap: u32,
+    recv_timeout: Duration,
+    clock: &Clock,
+) -> std::io::Result<Arc<MuxTransport>> {
+    let [uac, uas, refer] = roles.map(|(_, addr)| addr);
+    let core = MuxCore::bind_on(
+        &*fabric.network,
+        vec![
+            EndpointSpec { addr: uac, role: Role::Caller },
+            EndpointSpec { addr: uas, role: Role::Callee },
+            EndpointSpec { addr: refer, role: Role::Callee },
+        ],
+        correlation.clone(),
+        256,
+        sample_cap as usize,
+        recv_timeout,
+        clock.clone(),
+    )
+    .await?;
+    let bound = |requested| core.local_addr(requested).expect("every role's address is bound");
+    Ok(Arc::new(MuxTransport {
+        uac_addr: bound(uac),
+        uas_addr: bound(uas),
+        refer_addr: bound(refer),
+        core: core.clone(),
+        correlation,
+        recv_timeout,
+        clock: clock.clone(),
+    }))
 }
 
 /// Run the complete loadgen application for `product`: its `flags` and the
@@ -163,33 +200,9 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         base_tuning.changes_datagrams() || tuning.values().any(CallTuning::changes_datagrams);
     let roles = [("alice", uac), ("bob", uas), ("charlie", refer)];
     let fabric = over::fabric(&args.over, &roles, via, changes_datagrams, &clock)?;
-    let core = MuxCore::bind_on(
-        &*fabric.network,
-        vec![
-            EndpointSpec { addr: uac, role: Role::Caller },
-            EndpointSpec { addr: uas, role: Role::Callee },
-            EndpointSpec { addr: refer, role: Role::Callee },
-        ],
-        correlation.clone(),
-        256,
-        sample_cap as usize,
-        recv_timeout,
-        clock.clone(),
-    )
-    .await?;
-    // The transport addresses the bound endpoints (a port-0 request resolves).
-    let bound = |requested| core.local_addr(requested).expect("every role's address is bound");
-    let (uac, uas, refer) = (bound(uac), bound(uas), bound(refer));
-
-    let transport = Arc::new(MuxTransport {
-        core: core.clone(),
-        uac_addr: uac,
-        uas_addr: uas,
-        refer_addr: refer,
-        correlation,
-        recv_timeout,
-        clock: clock.clone(),
-    });
+    let transport = bind(&fabric, roles, correlation, sample_cap, recv_timeout, &clock).await?;
+    let core = transport.core.clone();
+    let uas = transport.uas_addr;
 
     let reporter = Arc::new(Reporter::new(ReporterCfg {
         sample_cap,
