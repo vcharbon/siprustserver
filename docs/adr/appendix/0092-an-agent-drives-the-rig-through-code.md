@@ -94,12 +94,20 @@ lanes(): Effect<ReadonlyArray<LaneInfo>>               // clock, target, state, 
 load(file): Effect<ReadonlyArray<Case>, CaseBroken>    // a case file of the workspace
 run(cases, { lane, times?, concurrency?, within?, audio? }): Effect<RunResult, RunError>
 compare(a, b): RunComparison | CaseComparison          // two runs, or two cases
-campaign.start({ name | sources, lanes?, case? }): Effect<JobRef, JobRefused>
-fuzz.start({ lane, seconds, rate?, seed?, only?, loss? }): Effect<JobRef, JobRefused>
-fuzz.failures(job): Effect<ReadonlyArray<FuzzFailure>>  // by signature: count, seeds, ladder()
-fuzz.replay(job, seed, { times? }): Effect<FuzzReplay>
-fuzz.minimise(job, seed): Effect<FuzzCause>
-job(id): Effect<JobInfo>                               // state, progress, results, log()
+campaign.list(): Effect<ReadonlyArray<CampaignInfo>, JobRefused>   // the pack's, then the workspace's
+campaign.start(nameOrFiles, { lanes? }): Effect<StartedJob, JobRefused>
+fuzz({ lane, cells?, calls?, cps?, seed?, audio? }): Effect<StartedJob, JobRefused>
+job(id): Effect<JobInfo, JobUnread>
+
+interface JobInfo { id: number; kind: string; over: number; planned: number; waitsFor?: string; page: string
+  state: "queued" | "running" | "done" | "failed" | "stopped" | "died"
+  ended(): Effect<JobInfo, JobUnread>;  log(lines?): Effect<string, JobUnread>
+  result(): Effect<ReadonlyArray<RunResult>, JobUnread>       // of a campaign, one per lane
+  failures(): Effect<ReadonlyArray<FuzzFailure>, JobUnread> } // of a fuzz job, one per signature
+interface FuzzFailure { count: number; seed: string; line: string; draw: string  // the first call that failed so
+  ladder(): Effect<string, JobUnread>
+  replay({ times? }): Effect<FuzzReplay, FuzzError>
+  minimise({ times? }): Effect<FuzzCause, FuzzError> }
 
 interface RunResult { passed: number; failed: number; skipped: number; stopped: number
   results: ReadonlyArray<CaseResult>
@@ -135,6 +143,11 @@ call or each lane is masked by a list that `help(compare)` prints, and nothing e
 system of one lane adds is shown. A hold is no address, so it is shown too. What the rig writes to reach a
 lane is no difference of the call: the headers that the case's run configuration (`run-config.json` of its
 bundle) stamps, and a Request-URI that names no user but the address such a header states.
+
+A job is read from the store and from the files it wrote, so any session reads any job. A fuzz job that was
+stopped lists no failure: a call cut short tells nothing of the system. A campaign asks each case for a
+claim on its call records, which `run` does not. The campaigns of the workspace's `rig.toml` stand in place of
+the pack's of the same name; a file of the workspace needs no package beside it to import `@sip/basic-case`.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.

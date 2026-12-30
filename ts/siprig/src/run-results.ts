@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect"
 import * as path from "node:path"
 import { inspect } from "node:util"
 import { Evidenced, evidenceOf, jsonAt, NONE } from "./run-messages.ts"
-import { reasonsOf, unansweredClaimsOf } from "./run-reasons.ts"
+import { type Read, type Reasoned, reasonsOf, unansweredClaimsOf } from "./run-reasons.ts"
 import type { Stamps } from "./run-reach.ts"
 import type { CaseResult, Failure, Heard, Leg, Message, RunResult } from "./run-surface.ts"
 
@@ -19,9 +19,12 @@ const NAMED = 10
 const STOPPED = /^stopped: /m
 const STILL_OPEN = /; still open: (.*)$/m
 
+/** Whether a case that ended with `message` was stopped. */
+export const isStopped = (message: string): boolean => STOPPED.test(message)
+
 /** The status of `result`; a case with a claim that nothing checked is no pass. */
 const statusOf = (own: CheckLines.Own, result: CellResult): CaseResult["status"] => {
-  if (result.status === "error" && STOPPED.test(result.message)) return "stopped"
+  if (result.status === "error" && isStopped(result.message)) return "stopped"
   const outcome = storedOutcomeOf(own, result)
   return outcome === "pass" && unansweredClaimsOf(result).length > 0 ? "skipped" : outcome
 }
@@ -109,10 +112,11 @@ export class LaneRun implements RunResult {
   readonly skipped: number
   readonly stopped: number
   declare readonly openBefore?: number
+  declare readonly within?: number
 
   constructor(
     readonly lane: string,
-    readonly within: number,
+    within: number | undefined,
     readonly results: ReadonlyArray<CaseRun>,
     openBefore: number | undefined,
     readonly notes: ReadonlyArray<string>
@@ -123,6 +127,7 @@ export class LaneRun implements RunResult {
     this.skipped = count("skipped")
     this.stopped = count("stopped")
     if (openBefore !== undefined) this.openBefore = openBefore
+    if (within !== undefined) this.within = within
   }
 
   [inspect.custom](): string {
@@ -149,19 +154,22 @@ export const recordsUnclaimed = <C extends Cell>(result: CellResult<C>): CellRes
     : { ...result, collected: result.collected.filter(({ answer, name }) => name !== Postcondition.CALL_RECORDS || answer !== "not-checkable") }
 
 /** `result`, of a run whose waits are bounded by `within` seconds, with what its bundle holds; `unanswered` tells why nothing on its lane answers a claim. */
-export const caseRunOf = Effect.fn("RunResults.caseRunOf")(function*(
-  own: CheckLines.Own,
-  result: CellResult,
+export const caseRunOf = (own: CheckLines.Own, result: CellResult, bundle: string, read: Pick<Read, "within" | "unanswered">) =>
+  readOf(result.cell.id, statusOf(own, result), result, bundle, read)
+
+/** The case `id`, which ended `status` with `result`, with what its bundle holds. */
+export const readOf = Effect.fn("RunResults.readOf")(function*(
+  id: string,
+  status: CaseResult["status"],
+  result: Reasoned & Pick<CellResult, "bundle">,
   bundle: string,
-  { unanswered, within }: { readonly within: number; readonly unanswered: (claim: string) => string }
+  { unanswered, within }: Pick<Read, "within" | "unanswered">
 ) {
-  const status = statusOf(own, result)
-  const { cell } = result
   const verdict = status === "pass" ? null : yield* jsonAt(path.join(bundle, "verdict.json"))
   const evidence = yield* evidenceOf(result.bundle)
   const failures = status === "pass" || status === "stopped" ? [] : reasonsOf(result, { document: evidence.pivot, verdict, within, unanswered })
   const leftOpen = STILL_OPEN.exec(result.message)?.[1]?.split("; ") ?? []
-  return new CaseRun(cell.id, status, failures, leftOpen, bundle, new Evidenced(evidence, cell.id))
+  return new CaseRun(id, status, failures, leftOpen, bundle, new Evidenced(evidence, id))
 })
 
 /** `cell`, which a stop kept from its first call. */

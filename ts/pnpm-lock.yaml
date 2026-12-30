@@ -380,6 +380,9 @@ importers:
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
+      '@sip/session':
+        specifier: workspace:*
+        version: link:../session
       effect:
         specifier: 4.0.0-rc.111
         version: 4.0.0-rc.111
@@ -393,9 +396,6 @@ importers:
       '@sip/pipeline':
         specifier: workspace:*
         version: link:../pipeline
-      '@sip/session':
-        specifier: workspace:*
-        version: link:../session
       '@sip/siprig':
         specifier: workspace:*
         version: link:../siprig

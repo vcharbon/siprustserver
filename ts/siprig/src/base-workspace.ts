@@ -102,6 +102,15 @@ export const TEMPLATE = `# The workspace's configuration. Every key is optional;
 # a captured call's legs: none, or counter-prefix (<n>-<base>). Default: none.
 # call_id_derivation = "none"
 
+# [campaign.nightly]
+# A campaign of this workspace, which the site and an agent's session start by its name.
+# Its case files, by their paths and globs from here.
+# cases = ["cases/*.ts"]
+# Its title on the page. Default: its name.
+# title = "Every night"
+# The lanes it runs on where a run names none. Default: every lane.
+# lanes = ["reference"]
+
 # [mcp]
 # This table, even empty, serves /mcp: an AI agent runs code and shell commands here.
 # Whoever holds the token has a shell as the site's user. Without the table there is no /mcp.

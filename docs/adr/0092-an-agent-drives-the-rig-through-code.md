@@ -41,7 +41,7 @@ milliseconds, and nothing on the site writes a case.
 7. **`run` is not a job.** `run(cases, …)` answers its results as objects. It opens no job row and
    appears in no campaign history. It ends with its session. A wait the case does not state is
    bounded by the run's `within`, 10 s by default, so that a missing message costs seconds, and
-   the result states the bound. `campaign.start` and `fuzz.start` open jobs, which outlive the
+   the result states the bound. `campaign.start` and `fuzz` open jobs, which outlive the
    session and a restart of the site.
 8. **A session keeps its lanes standing.** A lane's system and its batch process stand at the
    first run on it and stay for the next ones. A session may keep several, and runs on different

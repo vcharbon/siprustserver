@@ -1,0 +1,113 @@
+/** The jobs a session starts and reads, as its code sees them. */
+import type * as Effect from "effect/Effect"
+import type { JobRefused, JobUnread } from "./job-errors.ts"
+import type { LaneHeld, LaneUnready } from "./run-errors.ts"
+import type { RunResult } from "./run-surface.ts"
+
+export type { JobRefused, JobUnread } from "./job-errors.ts"
+export type { LaneHeld, LaneUnready } from "./run-errors.ts"
+export type { RunResult } from "./run-surface.ts"
+
+export interface StartedJob {
+  readonly id: number
+  readonly kind: "campaign" | "fuzz"
+  /** Its page on the site. */
+  readonly page: string
+}
+
+export interface FuzzOptions {
+  /** A lane whose file states `[fuzz]`: where its system sends the calls. One that does not refuses the job and says what to add. */
+  readonly lane: string
+  /** What to draw among, in the words a failure's `draw` starts with: `"end=caller-bye|callee-bye,talk=short,1xx!=reliable"`. Every call by default. */
+  readonly cells?: string
+  /** 100 by default. */
+  readonly calls?: number
+  /** Calls started in a second, 5 by default. */
+  readonly cps?: number
+  /** The same seed draws the same calls. A new one by default, which the job's log states. */
+  readonly seed?: number | string
+  /** The parties talk, and what each heard is judged. */
+  readonly audio?: boolean
+}
+
+/** One way the calls of a fuzz job failed. */
+export interface FuzzFailure {
+  /** The calls that failed so. */
+  readonly count: number
+  /** The seed of the first of them, which the functions below are about. */
+  readonly seed: string
+  /** What failed. */
+  readonly line: string
+  /** What that call was drawn as: its cell, then what is odd in its messages. */
+  readonly draw: string
+  /** That call as a text diagram, what the simulated network lost or repeated marked. */
+  ladder(): Effect.Effect<string, JobUnread>
+  /** Places that call again, once or `times` times. */
+  replay(options?: { readonly times?: number }): Effect.Effect<FuzzReplay, FuzzError>
+  /** Finds what that call needs to fail so: it takes away a part of it at a time, in seconds, or minutes where the failure is a wait that ran out. `times` calls a step, 3 by default: more where it fails only sometimes. */
+  minimise(options?: { readonly times?: number }): Effect.Effect<FuzzCause, FuzzError>
+}
+
+export type FuzzError = LaneHeld | LaneUnready | JobUnread
+
+export interface FuzzReplay {
+  readonly calls: number
+  readonly failed: number
+  readonly failures: ReadonlyArray<FuzzFailure>
+}
+
+export interface FuzzCause {
+  /** The words of the draw without which the call does not fail. */
+  readonly needs: string
+  /** Each step, and what the last one placed. */
+  readonly steps: string
+}
+
+export interface JobInfo {
+  readonly id: number
+  readonly kind: string
+  /** `failed`: it could not do its work, and `log()` says why. A case or a call that failed does not make a job `failed`. */
+  readonly state: "queued" | "running" | "done" | "failed" | "stopped" | "died"
+  /** The cases or the calls that are over. */
+  readonly over: number
+  readonly planned: number
+  /** Whom it waits for. */
+  readonly waitsFor?: string
+  readonly page: string
+  /** This job, read again once it is over. */
+  ended(): Effect.Effect<JobInfo, JobUnread>
+  /** The last lines of its log, 50 by default. */
+  log(lines?: number): Effect.Effect<string, JobUnread>
+  /** Of a campaign that is over: the result of each lane, as `run` gives it. */
+  result(): Effect.Effect<ReadonlyArray<RunResult>, JobUnread>
+  /** Of a fuzz job that is over: the ways its calls failed, the most frequent first. */
+  failures(): Effect.Effect<ReadonlyArray<FuzzFailure>, JobUnread>
+}
+
+export interface CampaignInfo {
+  readonly name: string
+  readonly title: string
+  /** Its case files. */
+  readonly cases: ReadonlyArray<string>
+  /** Those it runs on where a start names none; every lane where absent. */
+  readonly lanes?: ReadonlyArray<string>
+}
+
+export interface Jobs {
+  /**
+   * Calls a lane's system with legal calls drawn at random, as a job: it outlives the session.
+   * 1. `yield* fuzz({ lane })` answers the job's number, and `(yield* job(12)).ended()` waits for its end. `stop` of `job:12` ends its calls, then the job; a stopped job lists no failure.
+   * 2. `failures()` of the job groups its failed calls. Of one, `ladder()` draws the call and `replay()` places it again. Both `replay` and `minimise` take the lane as `run` does.
+   * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages.
+   * 4. To keep it, write that call as a case in a file of the workspace (`examples("fuzz")`), with a check that states the right answer. `load` and `run` it: it fails until the system is corrected. Commit the file.
+   */
+  fuzz(options: FuzzOptions): Effect.Effect<StartedJob, JobRefused>
+  /** The job of this number as it stands: its state, how far it is, and once it is over what it found. */
+  job(id: number): Effect.Effect<JobInfo, JobUnread>
+  readonly campaign: {
+    /** Runs a campaign as a job, kept in the history of the site: one of `campaign.list()` by its name, or case files of the workspace. On the campaign's own lanes, or on every lane, where `lanes` names none. */
+    start(nameOrFiles: string | ReadonlyArray<string>, options?: { readonly lanes?: ReadonlyArray<string> }): Effect.Effect<StartedJob, JobRefused>
+    /** The campaigns of the pack and those of the workspace's configuration file (`[campaign.<name>]`). */
+    list(): Effect.Effect<ReadonlyArray<CampaignInfo>, JobRefused>
+  }
+}

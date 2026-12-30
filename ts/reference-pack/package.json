@@ -11,13 +11,13 @@
   "dependencies": {
     "@sip/basic-case": "workspace:*",
     "@sip/rig": "workspace:*",
+    "@sip/session": "workspace:*",
     "effect": "4.0.0-rc.111"
   },
   "devDependencies": {
     "@effect/platform-node": "4.0.0-rc.111",
     "@sip/corpus": "workspace:*",
     "@sip/pipeline": "workspace:*",
-    "@sip/session": "workspace:*",
     "@sip/siprig": "workspace:*",
     "@sip/store": "workspace:*",
     "@types/node": "24.10.1",

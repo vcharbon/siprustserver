@@ -39,6 +39,7 @@ const ANY_EFFECT = "__AnyEffect"
 const importLine = ({ assignable, cell, name }: Carried): string =>
   assignable ? `declare let ${name}: typeof import("./__r${cell}").${name}` : `import { ${name} } from "./__r${cell}"`
 
+/** What a call's module imports: the functions of `modules` and their types, a type that two state (one the file of the other) from the first. */
 const offeredText = (modules: ReadonlyArray<{ readonly module: SessionModule; readonly text: SurfaceText }>): string =>
   [
     ...PRELUDE.map((name) => `export * as ${name} from "effect/${name}"`),
@@ -48,11 +49,14 @@ const offeredText = (modules: ReadonlyArray<{ readonly module: SessionModule; re
     `export declare const ${YIELD}: <T extends __Effect<unknown, unknown, __Scope>>(effect: T) => __Yielded<T>`,
     `export type ${ANY_EFFECT} = __Effect<unknown, unknown, unknown>`,
     `export declare const ${RETURN}: (value?: unknown) => unknown`,
-    ...modules.flatMap(({ module, text }, index) => [
-      `import type { ${module.surface.interface} as __Functions${index} } from ${JSON.stringify(module.surface.file)}`,
-      ...text.members.map(({ name }) => `export declare const ${name}: __Functions${index}[${JSON.stringify(name)}]`),
-      `export type { ${[...text.types.keys()].join(", ")} } from ${JSON.stringify(module.surface.file)}`
-    ])
+    ...modules.flatMap(({ module, text }, index) => {
+      const stated = new Set(modules.slice(0, index).flatMap((before) => [...before.text.types.keys()]))
+      return [
+        `import type { ${module.surface.interface} as __Functions${index} } from ${JSON.stringify(module.surface.file)}`,
+        ...text.members.map(({ name }) => `export declare const ${name}: __Functions${index}[${JSON.stringify(name)}]`),
+        `export type { ${[...text.types.keys()].filter((name) => !stated.has(name)).join(", ")} } from ${JSON.stringify(module.surface.file)}`
+      ]
+    })
   ].join("\n")
 
 /** The checker's codes for a name nothing declares. */

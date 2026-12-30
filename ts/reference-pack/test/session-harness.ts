@@ -11,10 +11,10 @@ import type * as ChildProcessSpawner from "effect/unstable/process/ChildProcessS
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { CHECKOUT, PACK, REPLAY, RUNNER, SIPRIG } from "./base-route.ts"
+import { manifestOf } from "@sip/siprig/base-campaign"
+import { sessionModulesOf } from "@sip/siprig/base-session-modules"
+import { CHECKOUT, PACK, REPLAY, RUNNER } from "./base-route.ts"
 import { hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
-
-const MODULE = path.join(SIPRIG, "src", "base-session-module.ts")
 
 type Services = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 
@@ -49,6 +49,7 @@ export const onReference = <A, E>(
     const lane = path.join(workspace, "lanes", "reference.toml")
     fs.writeFileSync(lane, edited(fs.readFileSync(lane, "utf8").replace(/delay_s = \d+/, "delay_s = 1")))
     fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "session-cases.ts"), path.join(workspace, "cases.ts"))
+    fs.writeFileSync(path.join(workspace, "rig.toml"), "")
     const locks = path.join(root, "locks")
     Object.assign(process.env, {
       SIPRIG_PACK: PACK,
@@ -61,9 +62,10 @@ export const onReference = <A, E>(
     return yield* test({ root, workspace, lane, locks, capture: written.capture })
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise)
 
-/** A session at `place` with the base's module. */
+/** A session at `place` as the base's site over the pack opens it. */
 export const opened = ({ root, workspace }: Place, options: Partial<OpenOptions> = {}) =>
-  SessionClient.open(root, { workspace, modules: [MODULE], ...options })
+  Effect.flatMap(Effect.orDie(manifestOf(PACK)), (manifest) =>
+    SessionClient.open(root, { workspace, modules: sessionModulesOf({ dir: PACK, manifest }), ...options }))
 
 /** Brings the cases of `fixtures/session-cases.ts` into a session. */
 export const CASES = `import { answered, busy, dialling, held, silent, wrong } from "./cases.ts"\n`

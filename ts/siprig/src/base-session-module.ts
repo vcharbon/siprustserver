@@ -23,10 +23,11 @@ import { type RunPack, sessionModuleOf } from "./run-module.ts"
 
 const { env } = process
 
-const workspace = workspaceOf(env)?.root
+/** The workspace's root; undefined where none is named. */
+export const workspace = workspaceOf(env)?.root
 
 /** The pack's directory and its manifest, or why there is none. */
-const packed = Effect.suspend(() => {
+export const packed = Effect.suspend(() => {
   const named = packDirOf(env)
   if (named === undefined) return Effect.fail(`${PACK_VARIABLE} names no pack, so there is no lane`)
   const dir = path.resolve(named)
@@ -36,7 +37,7 @@ const packed = Effect.suspend(() => {
 const replay = replayBinaryOf(env, CHECKOUT)
 const runner = runnerBinaryOf(env, env[BIN_DIR_VARIABLE], CHECKOUT)
 
-const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
+export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   catalog: Effect.flatMap(packed, ({ dir, manifest }) => Effect.mapError(catalogOf(dir, manifest, workspace), ({ message }) => message)),
   campaignOf: (lane) =>
     Effect.gen(function*() {

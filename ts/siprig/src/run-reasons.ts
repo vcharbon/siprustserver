@@ -18,11 +18,14 @@ export interface Read {
   readonly document: unknown
   /** Its bundle's verdict. */
   readonly verdict: unknown
-  /** The bound of its waits, in seconds. */
-  readonly within: number
+  /** The bound of its waits, in seconds; undefined where the run put none. */
+  readonly within: number | undefined
   /** Why nothing on its lane answers a claim of this name. */
   readonly unanswered: (claim: string) => string
 }
+
+/** What the reasons are read of a result. */
+export type Reasoned = Pick<CellResult, "status" | "message" | "checks" | "answered" | "collected" | "skipped"> & { readonly cell: Pick<CellResult["cell"], "notRequested"> }
 
 const object = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {})
 
@@ -73,8 +76,8 @@ const checkWorded = ({ expected, field, observed, op, site }: Json, anchored: (s
 }
 
 /** Whether `failure` is a wait that the bound of the run ended. */
-const isBound = ({ budget_ms, failure, within_ms }: Json, within: number): boolean =>
-  (failure === "expect-timed-out" ? within_ms : failure === "settle-timed-out" ? budget_ms : undefined) === Math.round(within * 1000)
+const isBound = ({ budget_ms, failure, within_ms }: Json, within: number | undefined): boolean =>
+  within !== undefined && (failure === "expect-timed-out" ? within_ms : failure === "settle-timed-out" ? budget_ms : undefined) === Math.round(within * 1000)
 
 /** One failure of a verdict as a reason. */
 const worded = (failure: Json, { document, within }: Read): Failure => {
@@ -94,7 +97,7 @@ const worded = (failure: Json, { document, within }: Read): Failure => {
 /** The anchor of a check that is a finding of the RFC audit. */
 const RFC = "rfc"
 
-const checksOf = (result: CellResult, read: Read): ReadonlyArray<Failure> => {
+const checksOf = (result: Reasoned, read: Read): ReadonlyArray<Failure> => {
   const { failures } = object(read.verdict)
   return failedChecksOf(result).map((check): Failure => {
     if (check.anchor === RFC) return { ...reason(RFC, undefined, check.seen), rfc: check.field }
@@ -107,10 +110,10 @@ const checksOf = (result: CellResult, read: Read): ReadonlyArray<Failure> => {
 }
 
 /** The claims of `result` that kept it from a pass: nothing on its lane answers them. */
-export const unansweredClaimsOf = ({ cell, skipped }: CellResult): ReadonlyArray<string> =>
+export const unansweredClaimsOf = ({ cell, skipped }: Reasoned): ReadonlyArray<string> =>
   skipped !== undefined && ranUnchecked(skipped) ? cell.notRequested ?? [] : []
 
-const collectedOf = ({ answered = [], collected = [] }: CellResult): ReadonlyArray<Failure> => [
+const collectedOf = ({ answered = [], collected = [] }: Reasoned): ReadonlyArray<Failure> => [
   ...Verification.failing(collected).map(({ detail, message, name }) => reason(name, detail?.expected, detail?.seen ?? message)),
   ...[...answered, ...collected].filter((line) => line.answer === "not-checkable" && Verification.decides(line))
     .map(({ message, name }) => reason(name, undefined, `not checkable: ${message ?? "no reason stated"}`))
@@ -121,7 +124,7 @@ const collectedOf = ({ answered = [], collected = [] }: CellResult): ReadonlyArr
  * nothing answers; its failed checks; what its collectors found wrong or could
  * not check. Its message where none states a reason.
  */
-export const reasonsOf = (result: CellResult, read: Read): ReadonlyArray<Failure> => {
+export const reasonsOf = (result: Reasoned, read: Read): ReadonlyArray<Failure> => {
   const message = reason("run", undefined, result.message.trim())
   const found = [
     ...(result.status === "error" && message.seen !== "" ? [message] : []),

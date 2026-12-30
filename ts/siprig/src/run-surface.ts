@@ -48,8 +48,8 @@ export interface RunResult {
   readonly stopped: number
   /** In the order of the cases. A case that runs several times has one per run, its name ending with `-2`, `-3`... */
   readonly results: ReadonlyArray<CaseResult>
-  /** The bound of the waits, in seconds. */
-  readonly within: number
+  /** The bound of the waits, in seconds; absent for a campaign, which puts none. */
+  readonly within?: number
   /** Calls the system held before the first one of this run; absent where the lane does not tell. */
   readonly openBefore?: number
   /** What happened to the lane: its system stood again and why, its file changed since it stands, calls left in it, the wait for calls it already held. */
