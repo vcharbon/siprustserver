@@ -62,6 +62,24 @@ it("leaves a directory the list takes back to its owner", async () => {
   }
 })
 
+it("keeps what an own list takes back from inside a directory, and what it leaves out there", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-init-"))
+  try {
+    fs.writeFileSync(path.join(root, ".gitignore"), "/pcaps/*\n!/pcaps/golden/\n/runs/*\n!/runs/.gitkeep\n")
+    await prepared(root)
+    for (const file of ["pcaps/golden/one.pcap", "pcaps/big.pcap", "runs/.gitkeep", "runs/1/verdict.json", "logs/site.log"]) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), "")
+    }
+    const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" })
+    git("init", "-q")
+    git("add", "-A")
+    expect(git("ls-files").trim().split("\n")).toEqual([".gitignore", "pcaps/golden/one.pcap", "rig.toml", "runs/.gitkeep"])
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 it("turns the MCP server on in the rig.toml it writes, and says of one it finds which line does", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-init-"))
   const config = path.join(root, "rig.toml")

@@ -44,6 +44,7 @@ it("mounts the workspace alone and says what then cannot be done, until a new up
   const alone = sample(workspace, "up")
   expect(alone.status, alone.text).toBe(0)
   expect(alone.text).toContain(NOT_MOUNTED)
+  expect(alone.text).toContain(`\`sample up --repository\` mounts ${top}`)
   expect(docker.mounted()).toEqual([workspace])
 
   const running = sample(workspace, "up", "--repository")
@@ -55,7 +56,7 @@ it("mounts the workspace alone and says what then cannot be done, until a new up
   expect(whole.status, whole.text).toBe(0)
   expect(whole.text).toContain(`mounted ${top} too`)
   expect(whole.text).not.toContain(NOT_MOUNTED)
-  expect([...docker.mounted()].sort()).toEqual([top, workspace])
+  expect(docker.mounted()).toEqual([top])
   expect(sample(workspace, "up").text).not.toContain(NOT_MOUNTED)
 })
 
@@ -65,7 +66,7 @@ it("mounts the git directory of a worktree and of a submodule, which lies outsid
   git(top, "worktree", "add", "-q", worktree)
   const inWorktree = path.join(worktree, "sip-tests")
   expect(sample(inWorktree, "up", "--repository").status).toBe(0)
-  expect([...docker.mounted()].sort()).toEqual([inWorktree, path.join(top, ".git"), worktree].sort())
+  expect([...docker.mounted()].sort()).toEqual([path.join(top, ".git"), worktree].sort())
   sample(inWorktree, "down")
 
   const outer = kept(checkout("main", { "README.md": "" }))
