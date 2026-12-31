@@ -146,6 +146,8 @@ pub(crate) mod takeover_window;
 pub(crate) mod test_relay;
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(test)]
+mod thaw_flood_tests;
 mod thaw_hold;
 pub(crate) mod topology_cookie;
 #[cfg(test)]
