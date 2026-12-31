@@ -155,3 +155,6 @@ impl Puller {
             .is_ok()
     }
 }
+
+#[cfg(test)]
+mod tests;
