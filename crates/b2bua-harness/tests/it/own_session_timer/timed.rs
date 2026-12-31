@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, RouteDecision, ScriptedDecisionEngine};
-use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut, B2buaSutBuilder};
 use call::features::{SessionTimer, SessionTimers};
-use call::{RefreshedBy, TimerType};
+use call::{RefreshedBy, TerminationCause, TimerType};
 use scenario_harness::agent::Invite;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Agent, Dialog};
@@ -151,4 +151,20 @@ pub(super) fn due_in(s: &B2buaScene, leg_id: &str, timer_type: &TimerType) -> Op
         call.timers.iter().find(|t| t.leg_id() == Some(leg_id) && t.timer_type() == timer_type)?;
     let left_ms = armed.fire_at - s.b2bua.clock().now_ms();
     Some((left_ms + 500).div_euclid(1000))
+}
+
+/// How a call whose parties both take a BYE now ended: its one CDR's cause.
+pub(super) async fn hung_up_on(s: &B2buaScene) -> TerminationCause {
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.b2bua.cdr_records().len() == 1).await;
+    s.b2bua.cdr_records()[0].termination.as_ref().expect("a termination record").cause
+}
+
+/// bob's session at 600 seconds, its refresh the stack's, and alice's leg
+/// without a timer.
+pub(super) async fn we_refresh_bob(name: &str) -> (B2buaScene, Up) {
+    let s = scene(name, None, every(600)).await;
+    let call = up(&s, &[], &[("Require", "timer"), ("Session-Expires", "600;refresher=uac")]).await;
+    (s, call)
 }
