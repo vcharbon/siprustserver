@@ -92,6 +92,7 @@ mod drain_meets_a_bootstrapping_backup;
 mod drain_waits_for_a_backup_behind;
 mod drain_waits_for_an_unbacked_call;
 mod dual_face;
+mod ending_ahead_of_its_meeting;
 mod ending_crossing_a_round;
 mod endpoint_set_emptied_at_once;
 mod failover;
