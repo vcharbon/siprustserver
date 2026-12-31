@@ -60,7 +60,7 @@ impl Owner {
         }
         if let Some(refusal) = self.refusal_of(req, dest.address(), why) {
             let call_id = req.call_id().as_str().to_string();
-            self.owed_sends.push((call_id, refusal.image().clone(), dest, home));
+            self.owed_sends.push_back((call_id, refusal.image().clone(), dest, home));
         }
     }
 

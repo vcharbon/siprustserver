@@ -161,6 +161,7 @@ pub fn txn_metrics_text(m: &sip_txn::TransactionMetrics) -> String {
     c::PARSE_REFUSALS_ANSWERED.render_value(&mut s, m.parse_refusals_answered());
     c::PARSE_REFUSALS_CAPPED.render_value(&mut s, m.parse_refusals_capped());
     c::PARSE_PANICS.render_value(&mut s, m.parse_panics());
+    c::TURN_PANICS.render_value(&mut s, m.turn_panics());
     let recoveries = &sip_txn::LOCK_RECOVERIES;
     c::POISONED_LOCK_RECOVERIES.render(&mut s, |series| recoveries.count_at(series.at(0)));
     c::SEND_ERRORS.render_value(&mut s, m.send_errors());

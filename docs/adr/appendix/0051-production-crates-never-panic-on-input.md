@@ -120,8 +120,25 @@ What a panic outside a call's own task costs, each counted once:
   of these ends the puller: each is told and counted, and a puller made again would read a scan's
   from the first key.
 
-The router's loop and a proxy's recv shard end once messages of 32 calls panicked in a row
-(`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
+- one entry a replication server sends (`repl/server/panicked.rs`): the stream goes on past it. On
+  the Backup flow its call is left without a backup, on the Reclaim flow with the replica alone. A
+  scan that panics is read again past the entry it was at;
+- one call's timer (`timers/driver.rs`): that timer is lost, and its call ends at its other timers
+  or as stale at the reaper. A timer leaves the driver's tables ahead of its queue entry and enters
+  them behind it, so no turn cut short leaves a key that names another call's slot;
+- one turn of the transaction layer (`sip-txn` `layer/turn.rs`, `layer/cut_turn.rs`). A transaction
+  enters its map whole and leaves it by steps each taken whatever the others do
+  (`layer/leaving.rs`), so its timers, its place on its call's books, its Call-ID's count and the
+  identity held for it never outlive it. What else a turn cut short leaves half done is settled
+  behind it. A server transaction it opened, its request handed to nobody, is forsaken: a new INVITE
+  draws the bare 503, its copies the same one; a request on a connection the refusal owed there;
+  over UDP any other is sent again. A final set with no hold takes its hold. A client transaction
+  that nothing would end, one whose final nobody was told, and a request whose send panicked are told
+  as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends again. The
+  backlog's retry is armed again, and the sends a turn owes at its end are taken one by one.
+
+The router's loop, the timer driver, the transaction layer's and a proxy's recv shard end once
+messages of 32 calls panicked in a row (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
 64·T1 with no panic; an out-of-dialog OPTIONS and the node's own events do not. In the router a
 call counts by its `callRef`, or its Call-ID where no call resolves, so none ends the loop the
 others share.
@@ -144,6 +161,11 @@ packets waiting on it, and the send of one of them that packet: the name is look
 
 Residuals:
 
+- a CANCEL whose turn panics behind its report leaves its INVITE without the 487: the caller ends it
+  64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set leaves at
+  its backstop, unanswered;
+- a command of the transaction layer that panics reads as a closed layer to its caller, but for a
+  request it sends;
 - a lost in-dialog INVITE whose 100 already left (the loop ran 200 ms late) is not sent again:
   its originator waits for its own bound;
 - the parties of a decided call ended because it cannot be parked hear nothing from this node: a

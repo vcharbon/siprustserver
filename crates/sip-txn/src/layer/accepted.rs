@@ -50,6 +50,7 @@ impl Owner {
     pub(super) fn accept_2xx(&mut self, branch: &str, resp: &SipResponse) {
         let keys = match self.clients.get_mut(branch) {
             Some(txn) => {
+                self.done.finished = true;
                 txn.state = TxnState::Accepted;
                 if txn.held_cancel.take().is_some_and(|h| h.wire == CancelWire::Held) {
                     self.metrics

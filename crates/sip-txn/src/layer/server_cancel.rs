@@ -156,6 +156,18 @@ impl Owner {
         // tag both answers carry, reported upstream with the event.
         let uas_to_tag = self.uas_to_tag_of(id);
         self.note_first_cancel(id);
+        let cancelled = TransactionEvent::Cancelled {
+            call_id: call_id.as_str().to_string(),
+            from_tag: from_tag.to_string(),
+            invite_cseq,
+            in_dialog,
+            headers: req.headers().to_vec(),
+            to_tag: uas_to_tag.clone(),
+            home,
+            peer: self.sender.clone(),
+            zone: self.zone.clone(),
+        };
+        self.emit_critical_on(lane, cancelled);
         let invite_open = in_dialog && self.consumer_ends_cancelled_reinvite;
 
         // 200 OK to the CANCEL itself. This 200 and the 487 below are the
@@ -209,21 +221,6 @@ impl Owner {
             let answers = UnsentCancel { cancel_ok, terminated: held_487, held_as, invite_open };
             self.hold_cancel_answers(&key, answers);
         }
-
-        // Critical: the 200 and the 487 are sent or held for this event's turn; a
-        // dropped Cancelled would leave the b-leg ringing a cancelled call.
-        let cancelled = TransactionEvent::Cancelled {
-            call_id: call_id.as_str().to_string(),
-            from_tag: from_tag.to_string(),
-            invite_cseq,
-            in_dialog,
-            headers: req.headers().to_vec(),
-            to_tag: uas_to_tag,
-            home,
-            peer: self.sender.clone(),
-            zone: self.zone.clone(),
-        };
-        self.emit_critical_on(lane, cancelled);
         true
     }
 

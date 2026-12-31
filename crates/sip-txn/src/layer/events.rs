@@ -35,7 +35,9 @@ impl Owner {
     /// absorbs that resend.
     /// `true` when the queue took the event.
     pub(super) fn emit(&mut self, event: TransactionEvent) -> bool {
-        self.offer(event, false)
+        let taken = self.offer(event, false);
+        self.done.handed_up |= taken;
+        taken
     }
 
     /// Offer a CRITICAL one-shot event — its only delivery, because the layer has
@@ -46,7 +48,7 @@ impl Owner {
     /// whose server transaction leaves the map unanswered first
     /// ([`drop_deferred_request_of`](Self::drop_deferred_request_of)).
     pub(super) fn emit_critical(&mut self, event: TransactionEvent) {
-        self.offer(event, true);
+        self.done.handed_up |= self.offer(event, true);
     }
 
     /// Offer an out-of-dialog OPTIONS to the keepalive lane when the layer
@@ -60,6 +62,7 @@ impl Owner {
         match lane.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
             Ok(()) => {
                 self.event_ages.handled.entered(Output::Keepalive);
+                self.done.handed_up = true;
                 true
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -116,6 +119,11 @@ impl Owner {
         self.metrics.event_queue_deferrals.add(class.index());
         self.deferred_events.push_back(event);
         self.arm_event_retry();
+    }
+
+    /// Whether an event waits for room on its queue.
+    pub(super) fn has_backlog(&self) -> bool {
+        !self.deferred_events.is_empty() || !self.deferred_unattributed.is_empty()
     }
 
     pub(super) fn arm_event_retry(&mut self) {
@@ -175,10 +183,7 @@ impl Owner {
     /// index: a later effect this turn could have re-armed a txn for the call, in
     /// which case the still-armed watch re-fires on its eventual last delete.
     pub(super) fn flush_pending_quiesce(&mut self) {
-        if self.pending_quiesce.is_empty() {
-            return;
-        }
-        for cr in std::mem::take(&mut self.pending_quiesce) {
+        while let Some(cr) = self.pending_quiesce.pop_front() {
             if self.quiesced(&cr) {
                 self.notify_quiesced(cr);
             }

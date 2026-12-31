@@ -169,7 +169,7 @@ impl B2buaSut {
         // 8. the store's sweep corrected nothing, and no lock was poisoned nor
         //    a supervised task restarted: each is a defect unless declared.
         self.shell.assert_none(&self.metrics);
-        let panics = self.metrics.handler_panics_total();
+        let panics = self.metrics.handler_panics_total() + self.txn_metrics().turn_panics();
         assert!(
             panics == 0 || self.shell.panics_declared.load(Ordering::Relaxed),
             "handler defect: {panics} turn(s) of the SUT panicked"

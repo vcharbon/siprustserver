@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use call::TxnKind;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
@@ -37,19 +36,9 @@ use super::reliable::{Reliable, Toward};
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
 use super::stream_gate::{OnStream, Queued, StreamGate};
+use super::turn::Done;
 use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
-
-/// What a transaction leaving the map leaves of its copy records (ADR-0063
-/// §1).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Trace {
-    /// Its copy records, retired to its Call-ID's entry.
-    Records,
-    /// Nothing: nothing answered its request, or its answer left as a
-    /// stateless UAS sends it.
-    Nothing,
-}
 
 pub(super) struct Owner {
     /// The client transactions, by the branch of the request this node sent
@@ -85,6 +74,8 @@ pub(super) struct Owner {
     /// The front proxy says in what this turn reads that a request of this node reached
     /// nobody.
     pub(super) is_told_unreached: bool,
+    /// What this turn did so far.
+    pub(super) done: Done,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -137,7 +128,7 @@ pub(super) struct Owner {
     /// delete) — else the router self-releases the takeover copy ahead of the very
     /// event it was about, orphaning it. Drained by `flush_pending_quiesce` at the
     /// end of every owner turn.
-    pub(super) pending_quiesce: Vec<String>,
+    pub(super) pending_quiesce: VecDeque<String>,
     /// The configured INVITE bound
     /// ([`TransactionConfig::invite_initial_timeout_ms`](crate::TransactionConfig)):
     /// the client timeout of an INVITE that has drawn a provisional and the
@@ -167,7 +158,7 @@ pub(super) struct Owner {
     /// Held answers to a CANCEL whose transaction left the map this turn,
     /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
     /// home it leaves from.
-    pub(super) owed_sends: Vec<(String, Bytes, Toward, HomeId)>,
+    pub(super) owed_sends: VecDeque<(String, Bytes, Toward, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
     /// (Call-ID, From-tag) and the home of the transaction that bound it,
     /// with when, kept for Timer L past the transaction so a CANCEL or a
@@ -233,6 +224,7 @@ impl Owner {
             sender: None,
             zone: None,
             is_told_unreached: false,
+            done: Done::default(),
             event_ages,
             keepalive_tx,
             unattributed_tx,
@@ -248,7 +240,7 @@ impl Owner {
             refusals: config.invite_refusals,
             new_call_gate: config.new_call_gate,
             event_retry_armed: false,
-            pending_quiesce: Vec::new(),
+            pending_quiesce: VecDeque::new(),
             invite_initial_timeout_ms: config.invite_initial_timeout_ms,
             invite_first_response_timeout_ms: config.invite_first_response_timeout_ms,
             trying_bound_ms: config.trying_bound_ms,
@@ -259,7 +251,7 @@ impl Owner {
             on_bound: config.on_bound.clone(),
             first_hop: config.first_hop,
             held_cancels: HashMap::new(),
-            owed_sends: Vec::new(),
+            owed_sends: VecDeque::new(),
             recent_uas_tags: HashMap::new(),
             strict_to_tag: config.strict_to_tag,
             stateless_options: config.stateless_options,
@@ -402,87 +394,6 @@ impl Owner {
         }
     }
 
-    /// Delete the transaction `id` names, its timers with it, leaving its
-    /// copy records (ADR-0063 §1) and, for a server INVITE transaction, the
-    /// To-tag it bound (Timer L), where no later final's is remembered. No
-    /// other request's is. Whether it was there.
-    pub(super) fn delete_txn(&mut self, id: TxnRef<'_>) -> bool {
-        self.remove_txn(id, Trace::Records)
-    }
-
-    /// Delete the server transaction `id` names, its timers with it, leaving
-    /// nothing behind: no copy record, nothing on the unattributed books, and
-    /// no remembered To-tag, as one that sent nothing bound none. Its request
-    /// went unanswered or was answered statelessly (RFC 3261 §8.2.7), so a
-    /// copy of it is a first arrival. Whether it was there.
-    pub(super) fn forsake_server(&mut self, id: ServerTxnId<'_>) -> bool {
-        self.remove_txn(TxnRef::Server(id), Trace::Nothing)
-    }
-
-    fn remove_txn(&mut self, id: TxnRef<'_>, trace: Trace) -> bool {
-        let removed = match id {
-            TxnRef::Client(branch) => self.clients.remove(branch),
-            TxnRef::Server(id) => self.servers.remove(&id as &dyn ServerTxnIdentity),
-        };
-        match removed {
-            Some(mut t) => {
-                if trace == Trace::Records {
-                    self.retire_copies(&mut t);
-                }
-                self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.counted_with()));
-                if t.role() == TxnRole::Server && t.kind == TxnKind::Invite {
-                    if let Some(tag) = t.bound_to_tag() {
-                        self.keep_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
-                    }
-                }
-                if let Some(held) = t.unsent_cancel.take() {
-                    self.owe_held_cancel(*held, t.home);
-                }
-                self.cancel_timer(t.retransmit_key);
-                self.cancel_timer(t.timeout_key);
-                self.cancel_timer(t.cleanup_key);
-                self.cancel_timer(t.cancel_retransmit_key);
-                self.untrack_call_ref(&t.call_ref, id);
-                if self.unattributed.left(&t.call_id, id) {
-                    self.unattributed_settled(&t.call_id);
-                }
-                if let (Some(refusals), Some(held)) = (&self.refusals, t.held.take()) {
-                    refusals.release(held);
-                }
-                self.sync_active();
-                if t.orphaned {
-                    self.metrics
-                        .orphaned_transactions
-                        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                }
-                // A txn leaving with a never-sent CANCEL — the crossing-2xx
-                // final (cancellation moot), an INVITE whose branch drew no
-                // provisional to the end of its hold (§9.1), the sweep — is
-                // counted dropped here.
-                if t.held_cancel.as_ref().is_some_and(|h| h.wire == CancelWire::Held) {
-                    self.metrics
-                        .held_cancels_dropped
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-                // ADR-0014 self-release: if this was the LAST transaction for a
-                // watched call, the consumer must hear CallQuiesced so it can shed
-                // its acting-backup takeover copy — but only AFTER this turn's
-                // protocol event (the ACK/Timeout that drove the delete), so defer
-                // it to `flush_pending_quiesce`. (For a 2xx INVITE the server txn
-                // lingers in `Accepted` until Timer L — the ACK of a 2xx takes a
-                // new branch and matches no transaction — so this fires at Timer
-                // L, after the ACK relay. An INVITE server txn detached on an ACK
-                // it matched, `call_ref` already `None`, was accounted then, as
-                // was a client txn settled Accepted on its 2xx.)
-                if let Some(cr) = t.call_ref {
-                    self.quiesce_if_last(cr);
-                }
-                true
-            }
-            None => false,
-        }
-    }
-
     /// Arm `timer` after `delay`, held within the wheel's range.
     pub(super) fn arm(&mut self, timer: Timer, delay: Duration) -> Key {
         sip_clock::delay_queue::insert(&mut self.timers, timer, delay)
@@ -494,7 +405,7 @@ impl Owner {
         }
     }
 
-    fn sync_active(&self) {
+    pub(super) fn sync_active(&self) {
         self.metrics
             .active_transactions
             .store(self.clients.len() + self.servers.len(), std::sync::atomic::Ordering::Relaxed);
@@ -508,7 +419,7 @@ impl Owner {
 
     // ── timer firing ─────────────────────────────────────────────────────────
 
-    pub(super) async fn fire_timer(&mut self, homes: &Homes, timer: Timer) {
+    pub(super) async fn fire_timer(&mut self, homes: &Homes, timer: &Timer) {
         // A fired entry has already left the `DelayQueue` (`poll_expired` freed its
         // slab slot), so the `Key` we still hold for it is now STALE — the next
         // `insert` reuses that exact slot and yields the SAME `Key`. Null the field
@@ -518,10 +429,10 @@ impl Owner {
         // retransmit `Key` if it reschedules; the no-reschedule path leaves None.
         match timer {
             Timer::ClientRetransmit(branch) => {
-                if let Some(t) = self.clients.get_mut(&branch) {
+                if let Some(t) = self.clients.get_mut(branch) {
                     t.retransmit_key = None;
                 }
-                self.fire_retransmit(homes, &branch).await
+                self.fire_retransmit(homes, branch).await
             }
             Timer::ServerRetransmit(key) => {
                 if let Some(t) = self.server_mut(key.id()) {
@@ -530,16 +441,16 @@ impl Owner {
                 self.fire_server_retransmit(homes, key.id()).await
             }
             Timer::ClientTimeout(branch) => {
-                if let Some(t) = self.clients.get_mut(&branch) {
+                if let Some(t) = self.clients.get_mut(branch) {
                     t.timeout_key = None;
                 }
-                self.fire_timeout(&branch)
+                self.fire_timeout(branch)
             }
-            Timer::FirstResponse(branch) => self.fire_first_response(&branch),
-            Timer::Trying(key, opened) => self.fire_trying(homes, &key, opened).await,
-            Timer::CallOver(key, opened) => self.fire_call_over(homes, &key, opened).await,
-            Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, &branch, opened).await,
-            Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, &key, opened).await,
+            Timer::FirstResponse(branch) => self.fire_first_response(branch),
+            Timer::Trying(key, opened) => self.fire_trying(homes, key, *opened).await,
+            Timer::CallOver(key, opened) => self.fire_call_over(homes, key, *opened).await,
+            Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, branch, *opened).await,
+            Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, key, *opened).await,
             Timer::Cleanup(id) => {
                 if let Some(t) = self.txn_mut(id.as_ref()) {
                     t.cleanup_key = None;
@@ -547,10 +458,10 @@ impl Owner {
                 self.expire(id.as_ref());
             }
             Timer::CancelRetransmit(branch) => {
-                if let Some(t) = self.clients.get_mut(&branch) {
+                if let Some(t) = self.clients.get_mut(branch) {
                     t.cancel_retransmit_key = None;
                 }
-                self.fire_cancel_retransmit(homes, &branch).await;
+                self.fire_cancel_retransmit(homes, branch).await;
             }
             Timer::EventRetry => {
                 self.event_retry_armed = false;

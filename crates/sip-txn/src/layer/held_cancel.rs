@@ -145,7 +145,7 @@ impl Owner {
 
     /// Send what transactions that left the map this turn owed.
     pub(super) async fn flush_owed_sends(&mut self, homes: &Homes) {
-        for (call_id, buf, dest, home) in std::mem::take(&mut self.owed_sends) {
+        while let Some((call_id, buf, dest, home)) = self.owed_sends.pop_front() {
             self.send_buffer((homes, home), &call_id, &buf, dest).await;
         }
     }

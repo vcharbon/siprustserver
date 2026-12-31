@@ -1,4 +1,5 @@
-//! The reads of the counters of the datagrams the parser refused.
+//! The reads of the counters of the datagrams the parser refused, and of the
+//! turns that panicked.
 
 use std::sync::atomic::Ordering;
 
@@ -25,5 +26,11 @@ impl TransactionMetrics {
     /// Inbound packets the parser panicked on and dropped (counter).
     pub fn parse_panics(&self) -> u64 {
         self.inner.parse_panics.load(Ordering::Relaxed)
+    }
+
+    /// Turns of the layer's loop that panicked, each costing the transaction it was
+    /// for (counter).
+    pub fn turn_panics(&self) -> u64 {
+        self.inner.turn_panics.load(Ordering::Relaxed)
     }
 }

@@ -12,7 +12,7 @@ use super::home::Homes;
 use super::owner::Owner;
 
 /// A message a home took and could not send.
-pub(super) struct Unreached(Bytes);
+pub(super) struct Unreached(pub(super) Bytes);
 
 /// What every home of `homes` takes and cannot send, from now on: one entry at
 /// most for each message the owner sent, taken ahead of its next command.
@@ -34,7 +34,7 @@ impl Owner {
     /// answered, told to the TU as [`TxnTimeoutKind::Unreachable`]. An ACK, a
     /// CANCEL and a response have none.
     pub(super) fn end_unreached(&mut self, Unreached(message): Unreached) {
-        let Ok(SipMessage::Request(req)) = self.parser.parse_shared(message) else { return };
+        let Some(SipMessage::Request(req)) = self.read(&message) else { return };
         self.end_waiting(req.top_via().branch().unwrap_or_default(), req.method());
     }
 

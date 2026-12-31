@@ -22,8 +22,10 @@ use super::seeds::{self, Seed, LAYER, PEER};
 /// How a case failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
-    /// The owner task ended: a panic on the loop every transaction shares.
+    /// The owner task ended.
     OwnerEnded,
+    /// A turn of the loop every transaction shares panicked.
+    TurnPanicked,
     /// The parse guard caught a parser panic.
     ParserPanicked,
 }
@@ -142,6 +144,8 @@ async fn drive(seed: &Seed, datagram: &[u8]) -> Outcome {
 
     let failure = if layer.owner_task().is_finished() {
         Some(Failure::OwnerEnded)
+    } else if layer.metrics().turn_panics() > 0 {
+        Some(Failure::TurnPanicked)
     } else if layer.metrics().parse_panics() > 0 {
         Some(Failure::ParserPanicked)
     } else {

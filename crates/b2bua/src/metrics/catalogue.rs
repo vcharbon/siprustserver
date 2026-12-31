@@ -304,6 +304,7 @@ pub const TXN: &[Family] = &[
     txn::PARSE_REFUSALS_ANSWERED,
     txn::PARSE_REFUSALS_CAPPED,
     txn::PARSE_PANICS,
+    txn::TURN_PANICS,
     txn::POISONED_LOCK_RECOVERIES,
     txn::SEND_ERRORS,
     txn::EVENT_QUEUE_DEPTH,

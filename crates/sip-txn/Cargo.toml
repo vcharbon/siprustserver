@@ -36,6 +36,8 @@ sip-clock = { path = "../sip-clock" }
 lock-poison = { path = "../lock-poison" }
 # The owner loop is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
+# The panic boundary of one turn of the owner loop (ADR-0051 §5).
+futures-util = "0.3"
 tracing.workspace = true
 # Identifiers are HMAC-SHA256 over a counter, keyed from the OS RNG (`rng.rs`).
 sip-ids = { path = "../sip-ids" }

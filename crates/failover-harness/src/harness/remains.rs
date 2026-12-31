@@ -13,6 +13,7 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
 use call_limiter::{CallStore, LimiterConfig};
 use sip_clock::Clock;
+use sip_txn::TransactionMetrics;
 
 use super::lapses::Lapses;
 use super::FailoverHarness;
@@ -46,7 +47,16 @@ struct Watched {
     alive: Arc<AtomicBool>,
     holdings: HoldingsProbe,
     copy_lifetime: Duration,
-    metrics: B2buaMetrics,
+    metrics: (B2buaMetrics, TransactionMetrics),
+}
+
+impl Watched {
+    /// What panicked of it and was contained: turns of its calls and of its
+    /// transactions, entries of its replication streams.
+    fn panics(&self) -> u64 {
+        let (worker, txn) = &self.metrics;
+        worker.handler_panics_total() + worker.repl_record_panics_total() + txn.turn_panics()
+    }
 }
 
 impl Remains {
@@ -57,7 +67,7 @@ impl Remains {
         alive: Arc<AtomicBool>,
         holdings: HoldingsProbe,
         copy_lifetime: Duration,
-        metrics: B2buaMetrics,
+        metrics: (B2buaMetrics, TransactionMetrics),
     ) {
         let watched = Watched { key, alive, holdings, copy_lifetime, metrics };
         self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
@@ -95,7 +105,7 @@ impl Remains {
     fn panicked(&self) -> Vec<String> {
         let incarnations =
             self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let panicked = incarnations.iter().filter(|w| w.metrics.handler_panics_total() > 0);
+        let panicked = incarnations.iter().filter(|w| w.panics() > 0);
         panicked.map(|w| w.key.clone()).collect()
     }
 

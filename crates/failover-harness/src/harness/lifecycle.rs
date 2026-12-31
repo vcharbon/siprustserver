@@ -130,7 +130,7 @@ impl ReplicatedB2buaSut {
             self.alive.clone(),
             core.holdings_probe(),
             core.copy_lifetime(),
-            core.metrics().clone(),
+            (core.metrics().clone(), core.txn_metrics().clone()),
         );
     }
 

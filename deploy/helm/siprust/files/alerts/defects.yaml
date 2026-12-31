@@ -51,6 +51,12 @@ groups:
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
+          increase(b2bua_txn_turn_panics_total[10m]) > 0
+          or (b2bua_txn_turn_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning, family: b2bua_txn_turn_panics_total }
+        annotations: *panic
+      - alert: SiprustPanic
+        expr: >-
           increase(b2bua_udp_pre_ingress_panics_total[10m]) > 0
           or (b2bua_udp_pre_ingress_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_udp_pre_ingress_panics_total }

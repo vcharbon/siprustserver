@@ -114,6 +114,12 @@ pub const PARSE_PANICS: Family = Family::counter(
     "Inbound datagrams the SIP parser panicked on and the transaction layer dropped; each one is a parser defect, expected 0.",
 );
 
+pub const TURN_PANICS: Family = Family::counter(
+    "b2bua_txn_turn_panics_total",
+    Labels::None,
+    "Turns of the transaction layer that panicked: each costs the one transaction it was for, a new INVITE refused, a request being sent told as unanswered. Each one is a defect, expected 0; the layer ends once the turns of 32 calls in a row panic.",
+);
+
 pub const POISONED_LOCK_RECOVERIES: Family = Family::counter(
     "b2bua_txn_poisoned_lock_recoveries_total",
     Labels::Product(&[Dim::new("lock", &crate::poison::LOCKS)]),

@@ -71,7 +71,7 @@ impl Owner {
     /// the end of the turn.
     pub(super) fn quiesce_if_last(&mut self, call_ref: String) {
         if self.quiesced(&call_ref) {
-            self.pending_quiesce.push(call_ref);
+            self.pending_quiesce.push_back(call_ref);
         }
     }
 

@@ -298,9 +298,7 @@ impl HealthProbe {
                     Some(_) => {}
                 },
                 () = sleep_until_or_never(reap_at.map(config::past_the_window)) => {
-                    if self.reap(&mut state).await.is_err() {
-                        return;
-                    }
+                    self.reap(&mut state).await;
                 }
                 _ = tick.tick() => {
                     if self.tick(&mut state).await.is_err() {
@@ -317,9 +315,9 @@ impl HealthProbe {
 
     /// Reap every probe whose reply window has ended, each one miss, still
     /// awaited late; then every probe whose slow window has ended, its
-    /// transaction cancelled so Timer E stops retransmitting into the void for
+    /// transaction cancelled, unless the layer lost the command, so Timer E stops retransmitting into the void for
     /// the remainder of Timer F.
-    async fn reap(&self, state: &mut ProbeState) -> Result<(), TransactionLayerClosed> {
+    async fn reap(&self, state: &mut ProbeState) {
         let now = Instant::now();
         let missed: Vec<String> = state
             .pending
@@ -341,9 +339,8 @@ impl HealthProbe {
             .collect();
         for branch in ended {
             state.pending.remove(branch.as_str());
-            self.txn.cancel_txns_for_call(&probe_call_ref(&branch)).await?;
+            let _ = self.txn.cancel_txns_for_call(&probe_call_ref(&branch)).await;
         }
-        Ok(())
     }
 
     /// One round: drops the state of every worker the registry no longer
