@@ -15,6 +15,7 @@ mod homes;
 mod http_answers;
 mod lifecycle_transition_trace;
 mod media_leg_advertisement;
+mod message_cost;
 mod rewrite_past_the_head;
 mod rules;
 mod service_macro;

@@ -290,6 +290,15 @@ impl<'d> Session<'d> {
         self
     }
 
+    /// What the steps so far came to dropped, the call and its peers as they
+    /// stand: each outcome holds the record its turn landed, so a copy of a
+    /// long session costs the steps times the record.
+    pub fn forget_steps(&mut self) -> &mut Self {
+        self.outcomes.clear();
+        self.texts.clear();
+        self
+    }
+
     /// Run every step of `script`, strictly.
     pub fn run(&mut self, script: impl IntoIterator<Item = Step>) -> &mut Self {
         for step in script {
