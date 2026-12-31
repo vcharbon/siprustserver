@@ -194,8 +194,9 @@ async fn a_silent_reinvite_is_sent_again() {
     s.bob.drain_tu().await;
     lost.respond(487, "Request Terminated").await;
     s.bob.receive("ACK").await;
-    s.h.advance(Duration::from_secs(9)).await;
-    let mut again = s.bob.receive("INVITE").await;
+    s.h.advance(Duration::from_secs(9) + RELAY_WINDOW).await;
+    let next = s.bob.take_queued_inbound().await;
+    let Some(Inbound::Request(mut again)) = next else { panic!("a step after Timer B") };
     assert!(again.request().cseq().seq() > lost.request().cseq().seq());
     again.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     s.bob.receive("ACK").await;
