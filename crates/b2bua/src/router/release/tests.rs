@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::{release_call, ReleaseKind};
+use super::release_orphan;
 use crate::router::test_support::node;
 use crate::store::CallState;
 
@@ -40,7 +40,7 @@ async fn a_waiter_through_an_orphan_release_keeps_the_one_mutex() {
     sip_clock::testkit::settle().await;
 
     drop(held);
-    release_call(ctx, r, ReleaseKind::Orphan).await;
+    release_orphan(ctx, r).await;
     sip_clock::testkit::settle().await;
     assert!(first.load(Ordering::SeqCst), "the waiter took the lock");
 

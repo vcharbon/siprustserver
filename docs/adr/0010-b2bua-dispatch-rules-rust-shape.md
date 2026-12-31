@@ -12,15 +12,14 @@ model, `sip-txn`, `sip-message`, `sip-net` and `sip-clock`.
 
 ## Decision X1. One `crates/b2bua` crate
 
-Rust forbids crate cycles; the dispatcher ↔ router ↔ rules ↔ store are mutually
-dependent, so they share one crate (`crates/b2bua`) on top of `call`. The rules and the
+The dispatcher, router, rules and store are mutually dependent, so they share one crate (`crates/b2bua`) on top of `call`. The rules and the
 decision core live in the pure `crates/b2bua-core` (ADR-0052). The test
 harness lives in a separate `crates/b2bua-harness` (X9).
 
 ## Decision X2. Per-call FIFO = per-call queues + worker tasks + a global semaphore
 
-Unlike the transaction layer's single actor (ADR-0007 X2), dispatch runs one
-queue worker per call, so a slow handler on one call never blocks another. The
+Dispatch runs one queue worker per call, so a slow handler on one call never blocks
+another, as the transaction layer's single actor (ADR-0007 X2) would. The
 dispatcher owns `callRef → queue`; each call has one queue worker that runs
 its handler bodies in strict FIFO order; a global `Semaphore` caps total
 in-flight handlers. Handler bodies run on spawned sub-tasks the worker awaits, so
@@ -32,9 +31,7 @@ event the protocol will not send again queues past the bounds in FIFO order
 instead, up to a per-call overflow ceiling (the queue depth); the release, the
 reaper verdicts, every timer fire, every client transaction's outcome and every
 answer to a request the call sent off its turn (ADR-0037) queue past every
-bound. Rationale: a slow handler on one call must not block other calls, and a single
-actor (the txn-layer choice) would stall every call. `CallState` adds a per-`callRef`
-lock as a second serialization layer (uncontended under the dispatcher; it
+bound. `CallState` adds a per-`callRef` lock as a second serialization layer (it
 orders the out-of-band callers, the departure sweep and the reclaim and reap
 passes, against the call's turns). One mutex stands per `callRef` while any
 task holds or waits on it; the last guard of a call no longer resident removes
@@ -45,16 +42,27 @@ otherwise hands the step to the call's own queue or to a task beside it. A debug
 build records each wait the router loop enters for one call (`loop_waits.rs`),
 which fails the run of a harness.
 
+The lock is a type. `lock()` gives a `TurnGuard`, naming its call, and what
+commits, discharges, drains or releases a call takes it; `try_lock()` gives a
+`TriedGuard`, which none of them takes, so neither the loop nor a sweep commits. A
+task beside a sweep turns a tried lock into a turn's (`of_its_own_task`). A commit
+under the lock of another call is a counted model defect, refused in a debug build.
+Three paths take no lock, each by its own name:
+
+- `discharge_stuck`: the stuck turn, fenced off, holds it for good, and a guard in
+  its place (`in_place_of_the_stuck_turn`) holds no mutex;
+- `release_orphan`: no call is resident, and the turn drops its guard first, so a step
+  queued behind it runs before the queue goes;
+- `pay_read_dead` and `pay_evicted`: an ended body this node does not discharge.
+
 Each event class's room, lifetime-cap counting and owed answer: one row of the dispatch table, [`dispatch/class.rs`](../../crates/b2bua/src/dispatch/class.rs).
 
 ## Decision X3. Replication-aware `CallStore` seam, in-memory impl no-ops HA
 
 `CallState` holds live calls *typed* in memory (the `sip_index` is the routing
 fast-path); the persistence path encodes via `MsgpackCodec` through a `CallStore`
-trait shaped after `PartitionedRelayStorage`. The trait's method signatures
-already carry every HA parameter (partition `role`/`primary`, propagate
-`peer`/`direction`, `call_gen`, index keys, `ttl`), and
-`InMemoryCallStore` ignores them. The replicating implementation (ADR-0011) plugs into the
+trait shaped after `PartitionedRelayStorage`. Its signatures carry every HA parameter,
+which `InMemoryCallStore` ignores. The replicating implementation (ADR-0011) plugs into the
 same seam with no change to the rule engine, the dispatcher or `CallState`. The terminate
 path runs through a `BufferedTerminateWriter` (non-blocking submit and drainer), so the
 router never blocks on the store, whichever store is behind the seam.
@@ -65,10 +73,8 @@ The `CallDecisionEngine` trait (`new_call` / `call_failure` / `call_refer`) is
 the seam the B2BUA calls to route a new INVITE. `b2bua-decision`
 holds the port, and a deployment supplies its HTTP adapter under the client policy of
 ADR-0043. In tests a `ScriptedDecisionEngine` emulates a decision backend by
-inspecting the request JSON (R-URI / To / `X-*` headers / body) and returning a
-route/reject, so existing SIPp scenario scripts keep producing the same call
-flows. `apply_route` + `handle_initial_invite` translate the response into call
-state (features, service ext, limiter, b-leg creation).
+inspecting the request JSON and returning a route/reject. `apply_route` +
+`handle_initial_invite` translate the response into call state (features, service ext, limiter, b-leg creation).
 
 ## Decision X5. Rule engine: first-match, layer-ranked, with framework invariants
 
@@ -81,10 +87,8 @@ B2BUA *regenerates* messages on the peer leg's own transaction/dialog rather tha
 rewriting bytes (back-to-back UAs: independent tags/CSeq/Contact). The
 `InvariantEnforcer` performs cleanup on the `→ terminated` transition
 (cancel-all-timers, write-cdr, remove-call-last) and promotes
-`terminating → terminated` once all legs resolve. (This is the happy-path
-property; [ADR-0020](./0020-call-reaper-obligations-rule-view.md) adds the call
-reaper + obligation vocabulary that make it exactly-once across the panic / dropped
--event / lost-timer / wedged-`Terminating` escape routes.)
+`terminating → terminated` once all legs resolve. [ADR-0020](./0020-call-reaper-obligations-rule-view.md)
+adds the call reaper and the obligations that make it exactly-once off the happy path.
 
 The basic-B2BUA default rule set covers relay / dialog / absorb / lifecycle /
 terminating / corner-case / failure / timer. The 18x-management strategies
@@ -123,10 +127,6 @@ fluent UAC's `expect_response` absorbs an unsolicited `100 Trying`, as a real UA
 
 ## References
 
-- [`crates/b2bua/src/dispatch/`](../../crates/b2bua/src/dispatch/),
-  [`router/`](../../crates/b2bua/src/router/),
-  [`store/`](../../crates/b2bua/src/store/),
-  [`b2bua-core/src/rules/`](../../crates/b2bua-core/src/rules/)
-- [ADR-0007](./0007-transaction-layer-rust-shape.md) (X3 deferral),
-  [ADR-0008](./0008-call-context-data-model.md) (CallState deferral),
-  [ADR-0006](./0006-scenario-harness-recording-first.md) (SUT seam).
+[ADR-0007](./0007-transaction-layer-rust-shape.md) (X3 deferral),
+[ADR-0008](./0008-call-context-data-model.md) (CallState deferral),
+[ADR-0006](./0006-scenario-harness-recording-first.md) (SUT seam).

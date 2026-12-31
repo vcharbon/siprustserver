@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use super::super::materialise::arm;
-use super::super::release::{release_call, ReleaseKind};
+use super::super::release::release_orphan;
 use super::super::undecided::{is_undecided, settle_undecided};
 use super::super::RouterCtx;
 use super::bulk::smoothing;
@@ -136,15 +136,15 @@ pub(in crate::router) fn deferred_turn<'a>(
 /// left as it is.
 async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str, first: Try) {
     {
-        let _guard = ctx.state.lock(call_ref).await;
+        let guard = ctx.state.lock(call_ref).await;
         let live = ctx.state.contains(call_ref) && !ctx.state.is_parked(call_ref);
-        let mut parked = Box::pin(park_behind_a_boundary(ctx, call_ref, first)).await;
+        let mut parked = Box::pin(park_behind_a_boundary(ctx, &guard, first)).await;
         if !parked && first == Try::First && !live {
             parked = leave_for_the_second_try(ctx, call_ref)
-                && Box::pin(park_behind_a_boundary(ctx, call_ref, Try::Second)).await;
+                && Box::pin(park_behind_a_boundary(ctx, &guard, Try::Second)).await;
         }
         if !parked && !live {
-            Box::pin(end_unparkable(ctx, call_ref)).await;
+            Box::pin(end_unparkable(ctx, &guard)).await;
         }
     }
     release_if_left(ctx, call_ref).await;
@@ -156,7 +156,7 @@ async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str, first: Try) {
 /// the call left parked until the arming ran.
 async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: ArmingReport) {
     {
-        let _guard = ctx.state.lock(call_ref).await;
+        let guard = ctx.state.lock(call_ref).await;
         let ready = ctx.readiness.own_endpoint_ready().is_none_or(|ready| *ready.borrow());
         if !ready {
             return;
@@ -166,7 +166,7 @@ async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: 
         report.ended = ArmingEnded::Ran;
         if let Some((call, seeded)) = armed {
             if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-                settle_undecided(ctx, call_ref, call, seeded).await;
+                settle_undecided(ctx, &guard, call, seeded).await;
             }
         }
     }
@@ -178,7 +178,7 @@ async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: 
 /// runs before the release.
 pub(in crate::router) async fn release_if_left(ctx: &Arc<RouterCtx>, call_ref: &str) {
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
-        release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+        release_orphan(ctx, call_ref).await;
     }
 }
 

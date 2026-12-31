@@ -323,9 +323,8 @@ async fn take_over_one(
             Cause::Departed => discharge_finished(ctx, call_ref, lock).await,
             Cause::ReadDead { .. } => {
                 let still = super::dead_verdict::primary_read_dead(ctx, call_ref);
-                let owed = ended_body::Cause::ReadDead { still };
-                let paid = ended_body::pay(ctx, call_ref, owed, copy, ctx.clock.now_ms()).await;
-                if paid.released {
+                let now_ms = ctx.clock.now_ms();
+                if ended_body::pay_read_dead(ctx, &copy.call, still, now_ms).await {
                     Swept::Released
                 } else {
                     Swept::Left
@@ -340,18 +339,18 @@ async fn take_over_one(
     if !at_once && !names_request_in_flight(&call) && !awaited {
         return Swept::Left;
     }
-    let _guard = lock.lock(ctx, call_ref).await;
+    let guard = lock.lock(ctx, call_ref).await;
     if peer_returned(ctx, call_ref, cause) {
         return Swept::PeerReturned;
     }
-    match materialise(ctx, call_ref, Origin::Takeover).await {
+    match materialise(ctx, &guard, Origin::Takeover).await {
         Materialised::Served { .. } if peer_returned(ctx, call_ref, cause) => {
             super::stand_down::offer_the_element(ctx, call_ref).await;
             Swept::PeerReturned
         }
         Materialised::Served { call, seeded } => match seeded {
             Some(seeded) if is_undecided(&call) => {
-                settle_undecided(ctx, call_ref, call, seeded).await;
+                settle_undecided(ctx, &guard, call, seeded).await;
                 Swept::TakenAndSettled
             }
             _ => Swept::Taken,
@@ -395,7 +394,7 @@ fn ending_work(call: &Call) -> bool {
 /// lock, which the call's own turns take: one of them may have deleted it
 /// since the sweep's read. An ending body's legs are forced terminal.
 async fn discharge_finished(ctx: &Arc<RouterCtx>, call_ref: &str, lock: HeldLock) -> Swept {
-    let _guard = lock.lock(ctx, call_ref).await;
+    let guard = lock.lock(ctx, call_ref).await;
     let ended = match ctx.state.peek_replica(call_ref).await {
         Ok((mut ended, skew)) if finished(&ended.call) => {
             reanchor(&mut ended.call, skew);
@@ -404,7 +403,7 @@ async fn discharge_finished(ctx: &Arc<RouterCtx>, call_ref: &str, lock: HeldLock
         _ => return Swept::Left,
     };
     let now_ms = ctx.clock.now_ms();
-    if ended_body::pay(ctx, call_ref, ended_body::Cause::Departed, ended, now_ms).await.discharged {
+    if ended_body::pay(ctx, &guard, ended_body::Cause::Departed, ended, now_ms).await {
         return Swept::Discharged;
     }
     Swept::Left

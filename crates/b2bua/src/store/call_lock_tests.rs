@@ -86,6 +86,23 @@ async fn a_failed_try_lock_takes_nothing_and_leaves_the_count_balanced() {
     assert_eq!(state.lock_count(), 0, "its release's guard took it");
 }
 
+/// The discharge that runs in a stuck turn's place never waits for the lock
+/// that turn holds, and leaves the call its one mutex.
+#[tokio::test(start_paused = true)]
+async fn a_guard_in_the_stuck_turns_place_leaves_that_turn_its_lock() {
+    let state = state();
+    let r = resident(&state, "stuck");
+    let stuck = state.lock(&r).await;
+    let discharging = state.in_place_of_the_stuck_turn(&r);
+    assert_eq!(discharging.call_ref(), r);
+    state.drop_local(&r);
+    drop(discharging);
+    assert!(state.try_lock(&r).is_none(), "the stuck turn holds the lock still");
+    assert_eq!(state.lock_count(), 1);
+    drop(stuck);
+    assert_eq!(state.lock_count(), 0, "the last guard took the entry");
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_unbound_lock_and_an_aborted_waiter_leave_no_entry() {
     let state = state();

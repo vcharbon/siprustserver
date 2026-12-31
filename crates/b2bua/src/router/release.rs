@@ -1,10 +1,12 @@
 //! The single per-call teardown executor: every path that frees per-call
-//! runtime state funnels through [`release_call`].
+//! runtime state funnels through [`release_call`], or [`release_orphan`] where
+//! no call is.
 
 use std::sync::Arc;
 
 use super::RouterCtx;
 use crate::metrics::RemovalClass;
+use crate::store::TurnGuard;
 
 /// How a call's per-node runtime state is being released. Every path that frees
 /// per-call state funnels through [`release_call`] — the ONE teardown executor —
@@ -42,13 +44,6 @@ pub(super) enum ReleaseKind {
     /// local-only as a stand-down is, with nothing sent and no CDR: the
     /// backup's discharge is the call's only one.
     DischargedByBackup,
-    /// Orphan reject: the 481 path hydrated NO call — only the dispatch queue
-    /// exists, the lock entry going with its last guard. **No** store mutation
-    /// (a `remove` would reverse-propagate a spurious delete), **no**
-    /// timers/txns were armed. Its turn drops its guard first, so a step a
-    /// sweep queued behind the turn, on finding the lock held, runs before the
-    /// queue's release instead of being discarded behind it.
-    Orphan,
 }
 
 impl ReleaseKind {
@@ -70,16 +65,12 @@ impl ReleaseKind {
 /// `try_remove`, CLAUDE.md), transactions, and the dispatch queue — so the
 /// released-at-call-end invariant lives in ONE place instead of per-path
 /// hand-maintained copies. The per-call lock entry goes with the last guard
-/// of the call once it left the live map (`store::CallGuard`): a turn
+/// of the call once it left the live map ([`TurnGuard`]): a turn
 /// waiting on a release made under the lock runs after the whole release. The
 /// reaper's strikes of the call end with it, sweep or no sweep.
-pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: ReleaseKind) {
-    // A traced call's root span closes here — the ONE place every release funnels
-    // through — so the active-trace slot returns exactly when the call's runtime
-    // state does (ADR-0026). Idempotent, and a no-op for an unsampled call.
-    crate::trace::traces().close(call_ref);
-    ctx.reaper.forget(call_ref);
-    ctx.outboxes.release(call_ref, kind.leaves_queued()).await;
+pub(super) async fn release_call(ctx: &Arc<RouterCtx>, guard: &TurnGuard, kind: ReleaseKind) {
+    let call_ref = guard.call_ref();
+    close_the_books(ctx, call_ref, kind.leaves_queued()).await;
     match kind {
         ReleaseKind::Terminated => {
             let origins = orphan_origins(ctx, call_ref);
@@ -141,13 +132,35 @@ pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: Rel
                 ctx.dispatcher.release(call_ref, RemovalClass::StandDown);
             }
         }
-        ReleaseKind::Orphan => {
-            ctx.dispatcher.release(call_ref, RemovalClass::Orphan);
-        }
     }
-    // No call is resident on `call_ref` now: a setup-CANCEL mark stands only
-    // for an INVITE admitted and still waiting for its turn behind this
-    // release.
+    forget_setup_cancels(ctx, call_ref);
+}
+
+/// Release what a turn that left no call here holds for `call_ref`: its
+/// dispatch queue alone, the lock entry going with its last guard. No store
+/// mutation, whose delete would reach the peer, and no timer nor transaction
+/// was armed. It takes no [`TurnGuard`]: a turn drops its own first, so a step
+/// a sweep queued behind the turn, on finding the lock held, runs before the
+/// queue's release instead of being discarded behind it.
+pub(super) async fn release_orphan(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    close_the_books(ctx, call_ref, crate::turn_probe::Released::CallReleased).await;
+    ctx.dispatcher.release(call_ref, RemovalClass::Orphan);
+    forget_setup_cancels(ctx, call_ref);
+}
+
+/// What every release starts with: a traced call's root span closes, so the
+/// active-trace slot returns exactly when the call's runtime state does
+/// (ADR-0026; idempotent, and a no-op for an unsampled call), the reaper's
+/// strikes end, and what the call's outbox holds leaves as `queued` states.
+async fn close_the_books(ctx: &RouterCtx, call_ref: &str, queued: crate::turn_probe::Released) {
+    crate::trace::traces().close(call_ref);
+    ctx.reaper.forget(call_ref);
+    ctx.outboxes.release(call_ref, queued).await;
+}
+
+/// No call is resident on `call_ref` now: a setup-CANCEL mark stands only for
+/// an INVITE admitted and still waiting for its turn behind this release.
+fn forget_setup_cancels(ctx: &RouterCtx, call_ref: &str) {
     ctx.state.retain_setup_cancelled(call_ref, |cseq| ctx.unborn.holds(call_ref, cseq));
 }
 

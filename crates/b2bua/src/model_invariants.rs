@@ -80,7 +80,7 @@ pub const INVARIANTS: &[(&str, Check)] = &[
 /// Every name a violation is counted under: each invariant of
 /// [`INVARIANTS`], then each defect a turn reports
 /// ([`crate::turn_notes::DEFECTS`]), in that order.
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 33] = [
     "dialog-named-once",
     "one-confirmed-dialog-per-leg",
     "confirmed-a-leg-one-dialog",
@@ -113,6 +113,7 @@ pub const NAMES: [&str; 32] = [
     crate::turn_notes::FRAMEWORK_TIMER,
     crate::turn_notes::ONE_INVITE_PER_DIALOG,
     crate::turn_notes::REQUEST_TO_LEG_METHOD,
+    crate::turn_notes::LANDS_UNDER_ITS_LOCK,
 ];
 
 /// Check every invariant on `turn`, reporting each one violated, named with

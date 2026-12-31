@@ -12,7 +12,7 @@ use super::super::placed_seeds;
 use super::super::undecided::is_undecided;
 use super::super::RouterCtx;
 use super::{forced, leave, refuse_unanswered, release_held, write_cdr, ReleaseKind, Steps};
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 fn ended(state: CallModelState) -> bool {
     state == CallModelState::Terminated
@@ -29,9 +29,10 @@ pub(in crate::router) fn cdr_written(ctx: &RouterCtx, call: &Call) -> bool {
 /// panicked before it: its CDR unless `written`, its own when it ended and a
 /// forced end's otherwise, counted lost when its write panics; its limiter key
 /// and relay session; its delete, here and at its backup; and the copy
-/// resident here, if any.
+/// resident here, if any. `guard` holds the call's lock.
 pub(in crate::router) async fn release_stored(
     ctx: &Arc<RouterCtx>,
+    guard: &TurnGuard,
     body: &Enveloped,
     written: bool,
     now_ms: i64,
@@ -45,7 +46,7 @@ pub(in crate::router) async fn release_stored(
     release_held(ctx, call, steps).await;
     steps.run(async { ctx.state.log_delete_of(body) }).await;
     if ctx.state.contains(&call.call_ref) {
-        leave(ctx, &call.call_ref, ReleaseKind::Terminated, steps).await;
+        leave(ctx, guard, ReleaseKind::Terminated, steps).await;
     }
 }
 

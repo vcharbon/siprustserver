@@ -51,7 +51,7 @@ mod unwired_tests;
 
 pub(crate) use backed::Backed;
 pub use backup::HoldTarget;
-pub use call_lock::CallGuard;
+pub use call_lock::{TriedGuard, TurnGuard};
 pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
 };
@@ -430,11 +430,11 @@ impl CallState {
     /// resident copy the store is left alone: the delete would name no call, and
     /// what the store holds for the ref may be another one.
     pub fn remove(&self, call_ref: &str) {
-        self.log_delete(call_ref);
+        self.write_the_delete(call_ref);
         self.drop_local(call_ref);
     }
 
-    /// Write the delete of the resident call `call_ref` to the store, when a
+    /// Write the delete of the resident call `guard` holds to the store, when a
     /// replication store is wired, leaving the call resident: a terminal turn
     /// logs its delete before its effects leave (ADR-0055 §3) and evicts the
     /// call after them. The delete states whether the copy had answered the
@@ -442,7 +442,11 @@ impl CallState {
     /// ([`mark_discharging`](Self::mark_discharging)), and names the call it
     /// removes, so its tombstone buries that call, not a later one born on
     /// the same ref.
-    pub fn log_delete(&self, call_ref: &str) {
+    pub fn log_delete(&self, guard: &TurnGuard) {
+        self.write_the_delete(guard.call_ref());
+    }
+
+    fn write_the_delete(&self, call_ref: &str) {
         let Some(repl) = self.repl.as_ref() else {
             return;
         };

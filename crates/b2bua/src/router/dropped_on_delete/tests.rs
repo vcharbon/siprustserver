@@ -31,8 +31,8 @@ async fn live(n: &Node, call: &Call, role: PartitionRole, primary: &str, origin:
     let r = &call.call_ref;
     n.store.put_call(role, primary, r, body, &[], 60_000, 1, 0, &PutOpts::default()).await.unwrap();
     let ctx = n.core.router_ctx();
-    let _guard = ctx.state.lock(r).await;
-    let served = materialise(ctx, r, origin).await;
+    let guard = ctx.state.lock(r).await;
+    let served = materialise(ctx, &guard, origin).await;
     assert!(matches!(served, Materialised::Served { .. }), "live: {served:?}");
 }
 

@@ -13,6 +13,7 @@ use call::Call;
 use super::commit::commit_turn;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// A turn's result, and the limit it took the call past, if any.
@@ -30,15 +31,15 @@ pub(super) fn counted_own(ctx: &RouterCtx, mut result: HandlerResult) -> Counted
 /// caller holds the per-call lock.
 pub(super) async fn commit_counted(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     (result, passed): Counted,
     now_ms: i64,
     label: &(dyn std::fmt::Display + Sync),
     event: Option<&CallEvent>,
     turn: &mut TurnScope,
 ) -> bool {
-    let taken = commit_turn(ctx, call_ref, result, now_ms, label, event, Some(turn)).await;
-    end_past(ctx, call_ref, passed, now_ms, turn).await;
+    let taken = commit_turn(ctx, guard, result, now_ms, label, event, Some(turn)).await;
+    end_past(ctx, guard, passed, now_ms, turn).await;
     taken
 }
 
@@ -48,27 +49,15 @@ pub(super) async fn commit_counted(
 /// per-call lock.
 pub(super) async fn count_dropped(
     ctx: &Arc<RouterCtx>,
+    guard: &TurnGuard,
     mut call: Call,
     event: &CallEvent,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
     let passed = count(&ctx.config, &mut call, event, &mut turn.notes);
-    land_counts(ctx, call, passed, now_ms, turn).await;
-}
-
-/// Land `call`, which only its window's counts changed, and end it past
-/// `passed`, if any. The caller holds the per-call lock.
-pub(super) async fn land_counts(
-    ctx: &Arc<RouterCtx>,
-    call: Call,
-    passed: Option<WindowCap>,
-    now_ms: i64,
-    turn: &mut TurnScope,
-) {
-    let call_ref = call.call_ref.clone();
     ctx.state.update_quiet(call);
-    end_past(ctx, &call_ref, passed, now_ms, turn).await;
+    end_past(ctx, guard, passed, now_ms, turn).await;
 }
 
 /// End the resident call `call_ref` when its landed turn `passed` a limit it is
@@ -76,18 +65,19 @@ pub(super) async fn land_counts(
 /// caller holds the per-call lock.
 pub(super) async fn end_past(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     passed: Option<WindowCap>,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
     if passed.is_some() {
-        Box::pin(tear_down(ctx, call_ref, now_ms, turn)).await;
+        Box::pin(tear_down(ctx, guard, now_ms, turn)).await;
     }
 }
 
 /// [`end_past`] of a call whose turn passed a limit.
-async fn tear_down(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64, turn: &mut TurnScope) {
+async fn tear_down(ctx: &Arc<RouterCtx>, guard: &TurnGuard, now_ms: i64, turn: &mut TurnScope) {
+    let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let config = ctx.ending_config_of(&call);
     let Some(cap) = past_cap(&config, &call) else { return };
@@ -95,12 +85,12 @@ async fn tear_down(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64, turn: &mut
     match runaway_turn(&framework, call, cap, &ctx.owners(call_ref), now_ms, turn) {
         Ok(result) => {
             let label = &"the teardown of a call past a limit of its window";
-            commit_turn(ctx, call_ref, result, now_ms, label, None, Some(turn)).await;
+            commit_turn(ctx, guard, result, now_ms, label, None, Some(turn)).await;
         }
         Err(tripped) => {
             super::notes::drain_discarded(ctx, turn);
             let safepoint = ctx.state.peek(call_ref);
-            super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms).await;
+            super::tripped::fail_turn(ctx, guard, None, tripped, safepoint, now_ms).await;
         }
     }
 }

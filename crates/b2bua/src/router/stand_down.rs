@@ -24,7 +24,7 @@ use call::helpers::holds_records_of;
 use call::{Call, RelayOwner};
 
 use super::reclaim::{meet_live, FlushDirection};
-use super::release::{release_call, ReleaseKind};
+use super::release::{release_call, release_orphan, ReleaseKind};
 use super::restore_hygiene::reanchor;
 use super::undecided::is_undecided;
 use super::{PrimaryWrite, RouterCtx};
@@ -89,12 +89,12 @@ pub(super) async fn stand_down_turn(
     payload: &serde_json::Value,
     body: &[u8],
 ) {
-    let _guard = ctx.state.lock(call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
     let Some(copy) = ctx.state.peek_enveloped(call_ref) else {
         // Shed between the notice and its turn: this turn's queue is all that
         // is left of the call here.
-        drop(_guard);
-        release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+        drop(guard);
+        release_orphan(ctx, call_ref).await;
         return;
     };
     if !ctx.state.is_takeover(call_ref) {
@@ -108,14 +108,14 @@ pub(super) async fn stand_down_turn(
             }
             reanchor(&mut primary.call, ctx.state.held_skew_offset_ms(call_ref));
             let now_ms = ctx.clock.now_ms();
-            meet_live(ctx, FlushDirection::Forward, call_ref, &copy, primary, now_ms).await;
+            meet_live(ctx, FlushDirection::Forward, &guard, &copy, primary, now_ms).await;
         }
         DELETE => {
             let by = &ctx.relay_owner;
             if payload.as_str().is_none_or(|deleted| deleted == copy.call.incarnation())
                 && (finishes_nothing_alone(None, &copy.call, by) || is_undecided(&copy.call))
             {
-                release_call(ctx, call_ref, ReleaseKind::StandDown).await;
+                release_call(ctx, &guard, ReleaseKind::StandDown).await;
             }
         }
         _ => {}

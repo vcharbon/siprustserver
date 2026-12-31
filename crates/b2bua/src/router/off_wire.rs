@@ -20,6 +20,7 @@ use crate::effects::HandlerResult;
 use crate::owners::Owners;
 use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// What ends the call, and the call as the turn found it.
@@ -87,14 +88,15 @@ pub(super) fn scope(ctx: &RouterCtx) -> TurnScope {
 /// the per-call lock.
 pub(super) fn end<'a>(
     ctx: &'a Arc<RouterCtx>,
-    call_ref: &'a str,
+    guard: &'a TurnGuard,
     ending: Ending<'_>,
     caller: Caller,
     now_ms: i64,
     label: &'static &'static str,
 ) -> impl Future<Output = bool> + Send + 'a {
+    let call_ref = guard.call_ref();
     let result = landed(ctx, call_ref, ending, caller, now_ms);
-    commit_turn(ctx, call_ref, result, now_ms, label, None, None)
+    commit_turn(ctx, guard, result, now_ms, label, None, None)
 }
 
 /// The result `ending` lands, enforced and its turn's notes drained.

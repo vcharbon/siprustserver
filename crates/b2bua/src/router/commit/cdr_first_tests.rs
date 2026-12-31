@@ -67,7 +67,8 @@ async fn a_call_discharged_while_its_cdr_is_written_stays_discharged() {
     let (turns, ending) = (ctx.clone(), call_ref.clone());
     let turn = tokio::spawn(async move {
         let forced = Ending::Forced { before: &call };
-        end(&turns, &ending, forced, Caller::Leave, 0, &"the ending turn").await;
+        let guard = turns.state.lock(&ending).await;
+        end(&turns, &guard, forced, Caller::Leave, 0, &"the ending turn").await;
     });
     tokio::time::sleep(Duration::from_millis(1)).await;
     let read = ctx.state.peek(&call_ref).expect("the call is resident").state;

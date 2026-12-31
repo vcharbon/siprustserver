@@ -14,7 +14,7 @@ use call::CallModelState;
 use super::off_wire;
 use super::restore_hygiene::reanchor;
 use super::RouterCtx;
-use crate::store::{role_of, CallTopology, Enveloped, PartitionRole};
+use crate::store::{role_of, CallTopology, Enveloped, PartitionRole, TurnGuard};
 
 mod bulk;
 pub(super) mod deferred;
@@ -61,8 +61,8 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
         reclaim_into_live(ctx, call_ref).await;
         return;
     }
-    let _guard = ctx.state.lock(call_ref).await;
-    meet_stored(ctx, call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
+    meet_stored(ctx, &guard).await;
 }
 
 /// The two copies of `call_ref` meet ahead of a turn of it, under the per-call
@@ -71,27 +71,30 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
 /// met call, or finds it gone. Each write is met once here
 /// ([`meets_ahead`](crate::repl::ThawFence::meets_ahead)). The meeting the
 /// readmission gate holds (ADR-0055 §8) finds the copies met.
-pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, call_ref: &str) {
+pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
+    let call_ref = guard.call_ref();
     if ctx.thaw.as_ref().is_some_and(|fence| fence.rechecks(call_ref)) {
-        Box::pin(meet_rechecked(ctx, call_ref)).await;
+        Box::pin(meet_rechecked(ctx, guard)).await;
     }
 }
 
 /// [`meet_ahead`] of a call the thaw fence rechecks.
-async fn meet_rechecked(ctx: &Arc<RouterCtx>, call_ref: &str) {
+async fn meet_rechecked(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
+    let call_ref = guard.call_ref();
     let Some(fence) = &ctx.thaw else { return };
     let Some(read) = ctx.state.topology(call_ref) else { return };
     if fence.meets_ahead(call_ref, read.bak_gen).await {
         tracing::debug!(node = observe::node(), call_ref, "the copies meet ahead of a turn");
         ctx.metrics.bump_repl_met_ahead();
-        meet_stored(ctx, call_ref).await;
+        meet_stored(ctx, guard).await;
     }
 }
 
 /// The stored body of `call_ref` meets the live copy, or is paid as an ended
 /// one with no live copy left, under the per-call lock. The body is read here:
 /// a turn that held the lock before may have ended the call and deleted it.
-async fn meet_stored(ctx: &Arc<RouterCtx>, call_ref: &str) {
+async fn meet_stored(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
+    let call_ref = guard.call_ref();
     let Some((mut replica, skew_offset_ms)) = ctx.state.peek_reclaimable_raw(call_ref).await else {
         return;
     };
@@ -102,13 +105,13 @@ async fn meet_stored(ctx: &Arc<RouterCtx>, call_ref: &str) {
         // the stored call is still queued): it is no copy of this call.
         Some(live) if replica.call.incarnation() != live.call.incarnation() => {}
         Some(live) => {
-            meet_live(ctx, FlushDirection::Reverse, call_ref, &live, replica, now_ms).await;
+            meet_live(ctx, FlushDirection::Reverse, guard, &live, replica, now_ms).await;
         }
         // A reverse-flushed deferral for a call we no longer hold live (the
         // reactive straggler equivalent of the reboot-reclaim terminal).
         None => {
             let cause = super::ended_body::Cause::ReverseFlush;
-            super::ended_body::pay(ctx, call_ref, cause, replica, now_ms).await;
+            super::ended_body::pay(ctx, guard, cause, replica, now_ms).await;
         }
     }
 }
@@ -189,7 +192,7 @@ pub(super) async fn meet_refused_flush(
     if !ctx.state.contains(call_ref) {
         return;
     }
-    let _guard = ctx.state.lock(call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
     let now_ms = ctx.clock.now_ms();
     // The call may have been released between the peek and the lock.
     let Some(live) = ctx.state.peek_enveloped(call_ref) else {
@@ -201,7 +204,7 @@ pub(super) async fn meet_refused_flush(
         return;
     }
     reanchor(&mut replica.call, now_ms.saturating_sub(origin_now_ms));
-    meet_live(ctx, direction, call_ref, &live, replica, now_ms).await;
+    meet_live(ctx, direction, &guard, &live, replica, now_ms).await;
 }
 
 /// Discharge the live `call_ref` the rules failed on twice, off the wire
@@ -209,11 +212,12 @@ pub(super) async fn meet_refused_flush(
 /// this node. Reached only by the reaper's discharge outcome; a takeover copy
 /// defers its discharge to the primary (`commit_turn`). The caller holds the
 /// per-call lock.
-pub(super) async fn discharge_as_own(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64) {
+pub(super) async fn discharge_as_own(ctx: &Arc<RouterCtx>, guard: &TurnGuard, now_ms: i64) {
+    let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let ending = off_wire::Ending::Forced { before: &call };
     let label = &"the reaper discharge";
-    off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, off_wire::Caller::Answer, now_ms, label).await;
 }
 
 #[cfg(test)]

@@ -21,12 +21,12 @@ use super::super::RouterCtx;
 use super::bulk::announce_reclaim;
 use super::deferred;
 use crate::dispatch::HandlerFailure;
-use crate::store::{CallGuard, Enveloped};
+use crate::store::{Enveloped, TriedGuard, TurnGuard};
 use crate::turn_probe::SharedStep;
 
 /// The lock a park took on its call.
 pub(super) struct Taken {
-    pub(super) _guard: CallGuard,
+    pub(super) _guard: TriedGuard,
     /// The call was not resident as the lock was taken.
     pub(super) absent: bool,
 }
@@ -60,9 +60,14 @@ fn count(ctx: &RouterCtx, call_ref: &str) {
 /// Park `call_ref`, its lock held, at its `nth` try; `false` when it
 /// panicked, counted. A second try that finds the call parked announces it
 /// ([`announce_placed`]): the first may have panicked before it did.
-pub(super) async fn park_behind_a_boundary(ctx: &Arc<RouterCtx>, call_ref: &str, nth: Try) -> bool {
+pub(super) async fn park_behind_a_boundary(
+    ctx: &Arc<RouterCtx>,
+    guard: &TurnGuard,
+    nth: Try,
+) -> bool {
+    let call_ref = guard.call_ref();
     let parking = async {
-        match materialise(ctx, call_ref, Origin::Park).await {
+        match materialise(ctx, guard, Origin::Park).await {
             Materialised::Parked(call) => _ = announce_reclaim(ctx, call),
             Materialised::Resident(call) if nth == Try::Second && ctx.state.is_parked(call_ref) => {
                 announce_placed(ctx, call).await
@@ -109,7 +114,8 @@ async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
 /// record's read panics stands for that record. A read that panics with no
 /// copy here leaves no body to end: the record is left to its TTL, its CDR
 /// counted lost.
-pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
+pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
+    let call_ref = guard.call_ref();
     tracing::error!(call_ref, "a stored call that cannot be parked is ended");
     let now_ms = ctx.clock.now_ms();
     let mut steps = Steps::default();
@@ -126,7 +132,7 @@ pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
         if !written {
             refuse_undecided(ctx, &body.call, now_ms, &mut steps).await;
         }
-        release_stored(ctx, &body, written, now_ms, &mut steps).await;
+        release_stored(ctx, guard, &body, written, now_ms, &mut steps).await;
     } else if !read {
         ctx.metrics.bump_repl_terminal_lost();
     }

@@ -25,6 +25,7 @@ use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
+use crate::store::TurnGuard;
 
 /// The turn that panicked.
 #[derive(Clone, Copy)]
@@ -77,8 +78,8 @@ pub(super) async fn refuse_the_unwritten(ctx: &RouterCtx, failed: Failed<'_>) {
 
 /// [`settle_held`] under the call's lock, taken here.
 async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
-    let _guard = ctx.state.lock(call_ref).await;
-    settle_held(ctx, call_ref, event, &"the safepoint of a turn that panicked").await;
+    let guard = ctx.state.lock(call_ref).await;
+    settle_held(ctx, &guard, event, &"the safepoint of a turn that panicked").await;
 }
 
 /// Write on `call_ref`'s resident record, its lock held and when it changes
@@ -87,16 +88,17 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
 /// backup. `label` names the write.
 pub(super) async fn settle_held(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     event: &CallEvent,
     label: &'static &'static str,
 ) {
+    let call_ref = guard.call_ref();
     if fenced(ctx, call_ref) {
         return;
     }
     let now_ms = ctx.clock.now_ms();
     if let Some(settled) = settled(ctx, call_ref, event, now_ms) {
-        commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
+        commit_safepoint(ctx, guard, settled, now_ms, label).await;
     }
 }
 

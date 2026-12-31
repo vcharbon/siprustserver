@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 use super::dead_verdict::primary_read_dead;
 use super::departure::primary_departed;
-use super::release::{release_call, ReleaseKind};
+use super::release::{release_call, release_orphan, ReleaseKind};
 use super::RouterCtx;
+use crate::store::TurnGuard;
 use b2bua_sdk::event::CallEvent;
 
 /// The topic of the self-release notice, an internal event the router raises
@@ -52,13 +53,13 @@ pub(super) fn notice_of(event: &CallEvent) -> Option<&str> {
 /// re-insert it after `drop_local`. `release_call` takes no per-call lock
 /// itself, so holding the guard across it is deadlock-free.
 pub(super) async fn self_release_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
-    let _guard = ctx.state.lock(call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
     if !ctx.state.is_takeover(call_ref) {
         // Shed between the notice and its turn: this turn's queue is all that
         // is left of the call here.
         if !ctx.state.contains(call_ref) {
-            drop(_guard);
-            release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+            drop(guard);
+            release_orphan(ctx, call_ref).await;
         }
         return;
     }
@@ -72,7 +73,7 @@ pub(super) async fn self_release_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
         watch(ctx, call_ref).await;
         return;
     }
-    shed(ctx, call_ref).await;
+    shed(ctx, &guard).await;
 }
 
 /// Shed `call_ref`'s takeover copy before a timer of its own runs, when no
@@ -84,7 +85,7 @@ pub(super) async fn shed_if_quiesced(ctx: &Arc<RouterCtx>, call_ref: &str) -> bo
     if !ctx.state.is_takeover(call_ref) {
         return false;
     }
-    let _guard = ctx.state.lock(call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
     if !ctx.state.is_takeover(call_ref)
         || ends_for_absent_primary(ctx, call_ref)
         || awaits_an_answer(ctx, call_ref)
@@ -92,7 +93,7 @@ pub(super) async fn shed_if_quiesced(ctx: &Arc<RouterCtx>, call_ref: &str) -> bo
     {
         return false;
     }
-    shed(ctx, call_ref).await;
+    shed(ctx, &guard).await;
     true
 }
 
@@ -157,7 +158,8 @@ pub(super) async fn rearm_after_answer(
 /// copy defers its discharge to the call's primary whatever its state
 /// (ADR-0020 X3); a Terminating or Terminated copy re-flushes its terminal
 /// state so the primary's reconcile or reclaim has it.
-async fn shed(ctx: &Arc<RouterCtx>, call_ref: &str) {
+async fn shed(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
+    let call_ref = guard.call_ref();
     if let Some(call) = ctx.state.peek(call_ref) {
         if matches!(
             call.state,
@@ -166,5 +168,5 @@ async fn shed(ctx: &Arc<RouterCtx>, call_ref: &str) {
             ctx.state.flush(&call);
         }
     }
-    release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: false }).await;
+    release_call(ctx, guard, ReleaseKind::SelfRelease { ended: false }).await;
 }

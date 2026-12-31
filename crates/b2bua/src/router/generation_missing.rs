@@ -27,6 +27,7 @@ use sip_message::{Method, SipMessage, SipRequest};
 use super::off_wire;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
+use crate::store::TurnGuard;
 
 /// The CDR reason of a call ended for its missing generation, and the topic
 /// of the ending's turn.
@@ -56,11 +57,12 @@ pub(super) fn refused(
 /// holds the per-call lock.
 pub(super) async fn end_missing(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     mut call: Call,
     in_hand: off_wire::InHand<'_>,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     let off_wire::InHand { event, source_leg_id, direction } = in_hand;
     ctx.metrics.bump_config_generation_missing();
     let taken = taking_2xx(&call, event, source_leg_id);
@@ -100,7 +102,7 @@ pub(super) async fn end_missing(
     let in_hand = holds_2xx.then_some(off_wire::InHand { event, source_leg_id, direction });
     let ending = off_wire::Ending::Missing { before: &call, actions, in_hand };
     let label = &"the end of a call whose generation this node does not hold";
-    off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, off_wire::Caller::Answer, now_ms, label).await;
     if peer_bye {
         answer_bye(ctx, call_ref, &call, event).await;
     } else {

@@ -4,7 +4,7 @@
 use tokio::sync::oneshot;
 
 use crate::router::RouterCtx;
-use crate::store::CallGuard;
+use crate::store::TurnGuard;
 
 /// Tells the sweep that this call's step waits for the call's lock.
 pub(super) struct HeldLock(oneshot::Sender<()>);
@@ -22,9 +22,9 @@ impl HeldLock {
     /// `call_ref`'s lock, the sweep told first when another task holds it. The
     /// step is a task of its own, so the lock never goes to a wait nobody
     /// polls.
-    pub(super) async fn lock(self, ctx: &RouterCtx, call_ref: &str) -> CallGuard {
+    pub(super) async fn lock(self, ctx: &RouterCtx, call_ref: &str) -> TurnGuard {
         if let Some(guard) = ctx.state.try_lock(call_ref) {
-            return guard;
+            return guard.of_its_own_task();
         }
         let _ = self.0.send(());
         ctx.state.lock(call_ref).await

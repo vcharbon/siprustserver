@@ -122,7 +122,7 @@ fn park_now(
     taken: &mut Option<Taken>,
 ) -> Option<Deferral> {
     let absent = || !ctx.state.contains(call_ref);
-    *taken = ctx.state.try_lock(call_ref).map(|_guard| Taken { _guard, absent: absent() });
+    *taken = ctx.state.try_lock(call_ref).map(|guard| Taken { _guard: guard, absent: absent() });
     let (mut copy, skew) = ctx.state.own_record(call_ref)?;
     tally.scanned += 1;
     if taken.as_ref().is_some_and(|taken| !taken.absent) {
@@ -371,14 +371,14 @@ fn largest_keepalive_gap<'a>(
 /// deferred terminal discharged; `false` for a call already resident
 /// (idempotent re-pass) or gone from the store.
 pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
-    let _guard = ctx.state.lock(call_ref).await;
-    match materialise(ctx, call_ref, Origin::Reclaim).await {
+    let guard = ctx.state.lock(call_ref).await;
+    match materialise(ctx, &guard, Origin::Reclaim).await {
         Materialised::Served { call, seeded } => {
             // The write goes first: a takeover copy asking the same decision
             // stands down on it (ADR-0047 D7).
             announce_reclaim(ctx, call.clone());
             if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-                settle_undecided(ctx, call_ref, call, seeded).await;
+                settle_undecided(ctx, &guard, call, seeded).await;
             }
             true
         }

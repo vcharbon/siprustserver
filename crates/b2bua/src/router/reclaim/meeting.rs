@@ -31,7 +31,7 @@ use super::diverged::{end_diverged, end_over, end_over_an_ending, own_records};
 use super::ending::discharge_met_ending;
 use super::{format_pb, FlushDirection};
 use crate::store::containment::{meet, Met};
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 /// The other owner's copy `incoming` of the call meets the `live` copy here,
 /// one call incarnation, under the per-call lock; `direction` says whose
@@ -72,12 +72,13 @@ use crate::store::Enveloped;
 pub(in crate::router) async fn meet_live(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: Enveloped,
     now_ms: i64,
 ) {
-    Box::pin(settle_copies(ctx, direction, call_ref, live, incoming, now_ms)).await;
+    let call_ref = guard.call_ref();
+    Box::pin(settle_copies(ctx, direction, guard, live, incoming, now_ms)).await;
     if matches!(direction, FlushDirection::Reverse) {
         arm_ledger(ctx, call_ref).await;
     }
@@ -101,11 +102,12 @@ async fn arm_ledger(ctx: &Arc<RouterCtx>, call_ref: &str) {
 async fn settle_copies(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: Enveloped,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     let incoming_is_primary = matches!(direction, FlushDirection::Forward);
     let met = meet(live.clone(), &incoming, incoming_is_primary);
     let label = match &met {
@@ -141,15 +143,15 @@ async fn settle_copies(
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
             if diverged && !its_end_is_awaited {
                 ctx.metrics.bump_repl_copies_diverged();
-                end_over(ctx, call_ref, live, &incoming, now_ms).await;
+                end_over(ctx, guard, live, &incoming, now_ms).await;
                 return;
             }
-            if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+            if diverged && end_over_an_ending(ctx, guard, live, &incoming, now_ms).await {
                 ctx.metrics.bump_repl_copies_diverged();
                 return;
             }
             if incoming.call.state == CallModelState::Terminated {
-                discharge_met_ending(ctx, call_ref, &live.call, incoming, now_ms).await;
+                discharge_met_ending(ctx, guard, &live.call, incoming, now_ms).await;
             }
             return;
         }
@@ -173,17 +175,17 @@ async fn settle_copies(
                 take_whole(ctx, call_ref, live, &incoming, taken, now_ms).await
             }
             FlushDirection::Forward if covers(&incoming, live, by) => {
-                release_call(ctx, call_ref, ReleaseKind::StandDown).await;
+                release_call(ctx, guard, ReleaseKind::StandDown).await;
             }
             FlushDirection::Forward => {
-                if ending && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                if ending && end_over_an_ending(ctx, guard, live, &incoming, now_ms).await {
                     return;
                 }
                 play_on(ctx, call_ref, live, taken, now_ms).await;
             }
         },
         Met::Diverged => {
-            end_diverged(ctx, direction, call_ref, live, incoming, now_ms).await;
+            end_diverged(ctx, direction, guard, live, incoming, now_ms).await;
         }
     }
 }

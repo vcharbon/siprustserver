@@ -181,7 +181,7 @@ mod tests {
     /// A node holding call `c`'s lock, and the `Turn` of a peer BYE whose
     /// server transaction is still `Trying`: the router's own turn of it
     /// waits on the lock the test holds.
-    async fn held_bye(branch: &str) -> (Node, Box<dyn UdpEndpoint>, crate::store::CallGuard, Turn) {
+    async fn held_bye(branch: &str) -> (Node, Box<dyn UdpEndpoint>, crate::store::TurnGuard, Turn) {
         let net = SimulatedSignalingNetwork::new(1);
         let node = node_on(&net, "w0", |_| {}, Vec::new()).await;
         let peer = net.bind_udp(BindUdpOpts::new(PEER.parse().unwrap(), 64)).await.unwrap();

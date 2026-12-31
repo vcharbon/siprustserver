@@ -210,6 +210,8 @@ use crate::timers::TimerService;
 use b2bua_sdk::event::CallEvent;
 
 pub use b2bua_decision::AdaptationHttpPort;
+#[doc(hidden)]
+pub use commit::commit_turn;
 pub use inbox::ROUTER_TICK;
 
 /// Everything a handler body and the turn commit need. Shared via `Arc`.

@@ -49,6 +49,7 @@ use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
+use crate::store::TurnGuard;
 use crate::turn_probe::{SharedStep, TurnPoint};
 use crate::undecided::Settled;
 use b2bua_sdk::event::CallEvent;
@@ -95,10 +96,11 @@ pub(super) fn owe_unrecorded_admit(call: &mut Call) {
 /// (ADR-0020 X3).
 pub(super) async fn settle_undecided(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     mut call: Call,
     seeded: usize,
 ) {
+    let call_ref = guard.call_ref();
     if asked_again(ctx, call_ref, &mut call, seeded) {
         return;
     }
@@ -121,7 +123,7 @@ pub(super) async fn settle_undecided(
     );
     let ending = off_wire::Ending::Built { before: &before, result, turn: Box::new(turn) };
     let label = &"the settle of an undecided call";
-    off_wire::end(ctx, call_ref, ending, caller, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, caller, now_ms, label).await;
 }
 
 /// [`settle_undecided`] for the router loop, which waits on nothing: a call
@@ -221,12 +223,12 @@ async fn settle_turn(
     incarnation: Option<&str>,
 ) {
     {
-        let _guard = ctx.state.lock(call_ref).await;
-        super::reclaim::meet_ahead(ctx, call_ref).await;
+        let guard = ctx.state.lock(call_ref).await;
+        super::reclaim::meet_ahead(ctx, &guard).await;
         let call = ctx.state.peek(call_ref);
         let same = |c: &Call| is_undecided(c) && incarnation == Some(c.incarnation());
         if let Some(call) = call.filter(same) {
-            settle_undecided(ctx, call_ref, call, seeded).await;
+            settle_undecided(ctx, &guard, call, seeded).await;
         }
     }
     super::reclaim::deferred::release_if_left(ctx, call_ref).await;
@@ -259,8 +261,8 @@ pub(super) fn reask_budget(ctx: &RouterCtx, event: &CallEvent) -> Option<SetupBu
 /// applies no answer that returns after that write. The turn closes at the
 /// clock's reading after its consult, as the initial INVITE's does.
 pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: SetupBudget) {
-    let _guard = ctx.state.lock(call_ref).await;
-    super::reclaim::meet_ahead(ctx, call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
+    super::reclaim::meet_ahead(ctx, &guard).await;
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let cseq = call.a_leg_invite.cseq;
     let cancelled = || ctx.state.is_setup_cancelled(call_ref, cseq);
@@ -313,7 +315,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             budget,
             &cancelled,
         );
-        match consult_writing_its_cancel(ctx, call_ref, &call, &caller, consult).await {
+        match consult_writing_its_cancel(ctx, &guard, &call, &caller, consult).await {
             Consulted::Applied(handled) => (*handled, false),
             // The caller CANCELed during the round trip: the decision is recorded,
             // never applied, and her CANCEL's turn, queued behind this one, ends
@@ -358,8 +360,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
                 // The record as it stands now, a cancel the consult wrote included.
                 let safepoint = ctx.state.peek(call_ref);
                 super::notes::drain_discarded(ctx, &mut turn);
-                let fail =
-                    super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms);
+                let fail = super::tripped::fail_turn(ctx, &guard, None, tripped, safepoint, now_ms);
                 fail.await;
                 return;
             }
@@ -368,7 +369,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     result.effects.reasked = !refused;
     let turn_label = &"the re-ask of an undecided call's decision";
     let counted = counted_own(ctx, result);
-    commit_counted(ctx, call_ref, counted, now_ms, turn_label, None, &mut turn).await;
+    commit_counted(ctx, &guard, counted, now_ms, turn_label, None, &mut turn).await;
 }
 
 /// Report at the turn-point seam the re-ask turn of `call_ref` that asked

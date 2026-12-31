@@ -89,8 +89,8 @@ async fn a_takeover_crossing_a_release_runs_after_it_with_its_watch_and_its_rese
     put_body(&n.store, BAK, "w0", &call).await;
     hold.armed.store(true, Ordering::SeqCst);
     {
-        let _guard = ctx.state.lock(&r).await;
-        let served = materialise(ctx, &r, Origin::Takeover).await;
+        let guard = ctx.state.lock(&r).await;
+        let served = materialise(ctx, &guard, Origin::Takeover).await;
         assert!(matches!(served, Materialised::Served { .. }), "taken over: {served:?}");
     }
     sip_clock::testkit::settle().await;

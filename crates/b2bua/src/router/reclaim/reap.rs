@@ -13,7 +13,7 @@ use call::CallModelState;
 use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
 use crate::metrics::ReapedReplica;
-use crate::store::{CallGuard, Enveloped};
+use crate::store::{Enveloped, TurnGuard};
 use crate::turn_probe::SharedStep;
 use fed::Start;
 
@@ -209,7 +209,7 @@ fn settle(
     expired: Expired,
 ) -> Start<impl Future<Output = ()> + '_, impl Future<Output = Option<Expired>> + '_> {
     match ctx.state.try_lock(&expired.call_ref) {
-        Some(guard) => Start::Runs(Box::pin(end(ctx, guard, expired))),
+        Some(guard) => Start::Runs(Box::pin(end(ctx, guard.of_its_own_task(), expired))),
         None => Start::Waits(async move {
             let guard = ctx.state.lock(&expired.call_ref).await;
             if !ctx.state.contains(&expired.call_ref) {
@@ -221,13 +221,13 @@ fn settle(
     }
 }
 
-/// End `expired` under its call's lock, `_guard`, its primary judged again:
+/// End `expired` under its call's lock, `guard`, its primary judged again:
 /// one that came back since the pass judged it may serve the call.
-async fn end(ctx: &Arc<RouterCtx>, _guard: CallGuard, expired: Expired) {
+async fn end(ctx: &Arc<RouterCtx>, guard: TurnGuard, expired: Expired) {
     let Some(body) = decoded(ctx, &expired.stored).await else { return };
     let now_ms = ctx.clock.now_ms();
     if let Some(reaped) = ended_here(ctx, body, now_ms).await {
-        end_locked(ctx, &expired.call_ref, reaped, now_ms).await;
+        end_locked(ctx, &guard, reaped, now_ms).await;
     }
 }
 
@@ -236,8 +236,9 @@ async fn end(ctx: &Arc<RouterCtx>, _guard: CallGuard, expired: Expired) {
 /// ([`evict`]), its ended call not the one the copy serves. A discharge of a
 /// primary read dead and not ready is counted by kind. A discharge that
 /// panics is released ([`panicked::release`]).
-async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms: i64) {
+async fn end_locked(ctx: &Arc<RouterCtx>, guard: &TurnGuard, reaped: Reaped, now_ms: i64) {
     let Reaped { body, kind, gone } = reaped;
+    let call_ref = guard.call_ref();
     if ctx.state.contains(call_ref) {
         if kind == ReapedReplica::DeferredTerminal {
             Box::pin(evict(ctx, body, now_ms)).await;
@@ -250,14 +251,14 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
     };
     let paying = async {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
-        ended_body::pay(ctx, call_ref, cause, body.clone(), now_ms).await
+        ended_body::pay(ctx, guard, cause, body.clone(), now_ms).await
     };
     match panicked::caught(ctx, call_ref, paying).await {
-        Some(paid) if paid.discharged && gone == Gone::ReadDeadNotReady => {
+        Some(true) if gone == Gone::ReadDeadNotReady => {
             ctx.metrics.count_read_dead_reap(kind);
         }
         Some(_) => {}
-        None => panicked::release(ctx, &body, now_ms).await,
+        None => panicked::release(ctx, guard, &body, now_ms).await,
     }
 }
 
@@ -269,7 +270,7 @@ async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     let call_ref = &terminal.call.call_ref;
     let paying = async {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
-        ended_body::pay(ctx, call_ref, Cause::Evicted, terminal.clone(), now_ms).await;
+        ended_body::pay_evicted(ctx, &terminal.call, now_ms).await;
     };
     if panicked::caught(ctx, call_ref, paying).await.is_none() {
         panicked::release_evicted(ctx, &terminal.call).await;

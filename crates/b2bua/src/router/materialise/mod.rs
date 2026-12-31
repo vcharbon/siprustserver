@@ -115,7 +115,7 @@ use super::restore_hygiene::{
 };
 use super::RouterCtx;
 use crate::rules::actions::possibly_confirmed;
-use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
+use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss, TurnGuard};
 use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
 
@@ -196,10 +196,10 @@ fn held_read<T: Send + 'static>(
 /// caller holds the per-call lock.
 pub(super) async fn materialise(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     origin: Origin,
 ) -> Materialised {
-    materialise_after(ctx, call_ref, origin, Trigger::default()).await
+    materialise_after(ctx, guard, origin, Trigger::default()).await
 }
 
 /// [`materialise`], after the event `trigger` describes. A takeover whose
@@ -208,10 +208,11 @@ pub(super) async fn materialise(
 /// sends that dialog no ACK of its own ([`owed_acks`]).
 pub(super) async fn materialise_after(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     origin: Origin,
     trigger: Trigger,
 ) -> Materialised {
+    let call_ref = guard.call_ref();
     if let Some(live) = ctx.state.peek(call_ref) {
         if let Origin::Park = origin {
             return Materialised::Resident(live);
@@ -249,14 +250,14 @@ pub(super) async fn materialise_after(
         Origin::Reclaim | Origin::Park if over_for_its_primary(&call) => {
             let ended = Enveloped::new(call, topology);
             let cause = super::ended_body::Cause::Reclaim;
-            super::ended_body::pay(ctx, call_ref, cause, ended, now_ms).await;
+            super::ended_body::pay(ctx, guard, cause, ended, now_ms).await;
             return Materialised::Refused(Reason::Terminated);
         }
         _ => {}
     }
     super::undecided::owe_unrecorded_admit(&mut call);
     let copy = Enveloped::new(call, topology);
-    if !super::unrecoverable::copy_recoverable(ctx, call_ref, &copy, origin.into(), now_ms).await {
+    if !super::unrecoverable::copy_recoverable(ctx, guard, &copy, origin.into(), now_ms).await {
         return Materialised::Refused(Reason::Unrecoverable);
     }
     if let Origin::Park = origin {

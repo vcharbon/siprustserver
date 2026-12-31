@@ -21,6 +21,7 @@ use sip_message::{SipMessage, SipRequest, SipResponse};
 
 use super::process::answer_after_the_write;
 use super::RouterCtx;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// A request the router answers itself.
@@ -51,12 +52,13 @@ pub(super) struct Refused<'a> {
 /// The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     mut call: Call,
     refused: Refused<'_>,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
+    let call_ref = guard.call_ref();
     let config = ctx.ending_config_of(&call);
     let Refused { event, leg_id, answer, in_order } = refused;
     let passed = count(&config, &mut call, event, &mut turn.notes);
@@ -81,7 +83,7 @@ pub(super) async fn land(
             let safepoint = ctx.state.peek(call_ref);
             let in_hand = Some((event, answer));
             let fail =
-                super::tripped::fail_answering(ctx, call_ref, in_hand, tripped, safepoint, now_ms);
+                super::tripped::fail_answering(ctx, guard, in_hand, tripped, safepoint, now_ms);
             Box::pin(fail).await;
             return;
         }
@@ -92,7 +94,7 @@ pub(super) async fn land(
         ctx.state.update_unlogged(call);
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
-    super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;
+    super::runaway::end_past(ctx, guard, passed, now_ms, turn).await;
 }
 
 /// The request `event` carries.

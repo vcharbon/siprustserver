@@ -133,8 +133,8 @@ async fn a_takeover_counts_the_held_cancel_it_rebuilds() {
     let r = call.call_ref.clone();
     put(&n.store, BAK, "w0", &call).await;
 
-    let _guard = ctx.state.lock(&r).await;
-    served(materialise(ctx, &r, Origin::Takeover).await);
+    let guard = ctx.state.lock(&r).await;
+    served(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(n.metrics.held_cancels_rebuilt_total(), 1, "the rebuilt CANCEL is counted");
 }
 
@@ -150,8 +150,8 @@ async fn takeover_serves_a_backup_replica_once_then_finds_it_resident() {
     let r = call.call_ref.clone();
     put(&n.store, BAK, "w0", &call).await;
 
-    let _guard = ctx.state.lock(&r).await;
-    let live = served(materialise(ctx, &r, Origin::Takeover).await);
+    let guard = ctx.state.lock(&r).await;
+    let live = served(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(live.call_ref, r);
     assert!(ctx.state.is_takeover(&r), "the copy is marked for self-release");
     assert!(ctx.state.peek(&r).is_some(), "the copy is live");
@@ -161,7 +161,7 @@ async fn takeover_serves_a_backup_replica_once_then_finds_it_resident() {
     assert_eq!(n.metrics.timer_queue_len(), 1, "the replicated keepalive is re-armed here");
     assert_eq!(tallied(&takeover_rising(&log, "w0"), "hydrated"), 1);
 
-    let again = resident(materialise(ctx, &r, Origin::Takeover).await);
+    let again = resident(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(again.call_ref, r);
     assert_eq!(n.metrics.repl_takeover_hydrated_total(), 1, "a resident copy is no hydration");
     sip_clock::testkit::settle().await;
@@ -180,8 +180,8 @@ async fn a_takeover_copy_mints_leg_ids_the_creating_node_never_mints() {
     let r = call.call_ref.clone();
     put(&n.store, BAK, "w0", &call).await;
 
-    let _guard = ctx.state.lock(&r).await;
-    let copy = served(materialise(ctx, &r, Origin::Takeover).await);
+    let guard = ctx.state.lock(&r).await;
+    let copy = served(materialise(ctx, &guard, Origin::Takeover).await);
     let (theirs, ours) = (call::helpers::next_b_leg_id(&call), call::helpers::next_b_leg_id(&copy));
     assert_eq!(theirs, "b-1", "the creating node's space");
     assert_ne!(ours, theirs, "the copy mints from a space of its own");
@@ -199,9 +199,9 @@ async fn takeover_refuses_a_terminated_replica_and_serves_a_terminating_one() {
     let r_ended = ended.call_ref.clone();
     put(&n.store, BAK, "w0", &ended).await;
 
-    let _guard = ctx.state.lock(&r_ended).await;
+    let guard = ctx.state.lock(&r_ended).await;
     assert!(matches!(
-        materialise(ctx, &r_ended, Origin::Takeover).await,
+        materialise(ctx, &guard, Origin::Takeover).await,
         Materialised::Refused(Reason::Terminated)
     ));
     assert_eq!(n.metrics.repl_takeover_refused_terminated_total(), 1);
@@ -213,13 +213,13 @@ async fn takeover_refuses_a_terminated_replica_and_serves_a_terminating_one() {
         "the replica stays for the primary to meet or reclaim"
     );
     assert_eq!(tallied(&takeover_rising(&log, "w0"), "refused_terminated"), 1);
-    drop(_guard);
+    drop(guard);
 
     let dying = call_in("w0", "w1", "cid-dying", CallModelState::Terminating, &n.clock);
     let r_dying = dying.call_ref.clone();
     put(&n.store, BAK, "w0", &dying).await;
-    let _guard = ctx.state.lock(&r_dying).await;
-    let live = served(materialise(ctx, &r_dying, Origin::Takeover).await);
+    let guard = ctx.state.lock(&r_dying).await;
+    let live = served(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(live.state, CallModelState::Terminating);
     assert_eq!(n.metrics.repl_takeover_hydrated_total(), 1);
     assert_eq!(n.metrics.repl_takeover_refused_terminated_total(), 1, "no second refusal");
@@ -235,12 +235,12 @@ async fn takeover_misses_are_typed() {
     let own = call_in("w1", "w0", "cid-own", CallModelState::Active, &n.clock);
     put(&n.store, PRI, "w1", &own).await;
     assert!(matches!(
-        materialise(ctx, &own.call_ref, Origin::Takeover).await,
+        materialise(ctx, &ctx.state.lock(&own.call_ref).await, Origin::Takeover).await,
         Materialised::Refused(Reason::NotBackupRole)
     ));
 
     assert!(matches!(
-        materialise(ctx, "w0|nobody|t", Origin::Takeover).await,
+        materialise(ctx, &ctx.state.lock("w0|nobody|t").await, Origin::Takeover).await,
         Materialised::Refused(Reason::NoReplica)
     ));
 
@@ -259,7 +259,7 @@ async fn takeover_misses_are_typed() {
         .await
         .unwrap();
     assert!(matches!(
-        materialise(ctx, "w0|garbage|t", Origin::Takeover).await,
+        materialise(ctx, &ctx.state.lock("w0|garbage|t").await, Origin::Takeover).await,
         Materialised::Refused(Reason::Decode)
     ));
 
@@ -283,8 +283,8 @@ async fn reclaim_serves_an_own_replica_once_then_finds_it_resident() {
     let r = call.call_ref.clone();
     put(&n.store, PRI, "w1", &call).await;
 
-    let _guard = ctx.state.lock(&r).await;
-    let live = served(materialise(ctx, &r, Origin::Reclaim).await);
+    let guard = ctx.state.lock(&r).await;
+    let live = served(materialise(ctx, &guard, Origin::Reclaim).await);
     assert_eq!(live.call_ref, r);
     assert!(!ctx.state.is_takeover(&r), "an own call is no takeover copy");
     assert!(ctx.state.peek(&r).is_some(), "the call is live");
@@ -294,7 +294,7 @@ async fn reclaim_serves_an_own_replica_once_then_finds_it_resident() {
     assert_eq!(n.metrics.timer_queue_len(), 1, "the replicated keepalive is re-armed here");
     assert_eq!(log.matching("straggler reclaim").len(), 1, "{:?}", log.lines());
 
-    let again = resident(materialise(ctx, &r, Origin::Reclaim).await);
+    let again = resident(materialise(ctx, &guard, Origin::Reclaim).await);
     assert_eq!(again.call_ref, r);
     assert_eq!(n.metrics.repl_reclaimed_total(), 1, "a resident call is no reclaim");
     sip_clock::testkit::settle().await;
@@ -312,16 +312,16 @@ async fn a_parked_call_stays_unarmed_across_a_second_pass_and_a_message_arms_it(
     let r = call.call_ref.clone();
     put(&n.store, PRI, "w1", &call).await;
 
-    let _guard = ctx.state.lock(&r).await;
-    let parked = materialise(ctx, &r, Origin::Park).await;
+    let guard = ctx.state.lock(&r).await;
+    let parked = materialise(ctx, &guard, Origin::Park).await;
     assert!(matches!(parked, Materialised::Parked(_)), "parked: {parked:?}");
-    let again = materialise(ctx, &r, Origin::Park).await;
+    let again = materialise(ctx, &guard, Origin::Park).await;
     assert!(matches!(again, Materialised::Resident(_)), "a second pass: {again:?}");
     assert!(ctx.state.is_parked(&r), "still parked after a second pass");
     sip_clock::testkit::settle().await;
     assert_eq!(n.metrics.timer_queue_len(), 0, "a parked call arms nothing");
 
-    let armed = served(materialise(ctx, &r, Origin::Takeover).await);
+    let armed = served(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(armed.call_ref, r);
     assert!(!ctx.state.is_parked(&r), "a message's turn arms the parked call");
     sip_clock::testkit::settle().await;
@@ -340,24 +340,24 @@ async fn reclaim_discharges_a_terminal_body_instead_of_serving_it() {
     let r_ended = ended.call_ref.clone();
     put(&n.store, PRI, "w1", &ended).await;
 
-    let _guard = ctx.state.lock(&r_ended).await;
+    let guard = ctx.state.lock(&r_ended).await;
     assert!(matches!(
-        materialise(ctx, &r_ended, Origin::Reclaim).await,
+        materialise(ctx, &guard, Origin::Reclaim).await,
         Materialised::Refused(Reason::Terminated)
     ));
     sip_clock::testkit::settle().await;
     assert!(ctx.state.peek(&r_ended).is_none(), "the discharged body is not live");
     assert_eq!(n.cdr.snapshot().len(), 1, "the deferred terminal's CDR is written here");
     assert_eq!(n.metrics.repl_reclaimed_total(), 0, "a discharge is no re-serve");
-    drop(_guard);
+    drop(guard);
 
     let mut dying = call_in("w1", "w0", "cid-dying", CallModelState::Terminating, &n.clock);
     *dying.a_leg.invite_final_sent_mut() = Some(200);
     let r_dying = dying.call_ref.clone();
     put(&n.store, PRI, "w1", &dying).await;
-    let _guard = ctx.state.lock(&r_dying).await;
+    let guard = ctx.state.lock(&r_dying).await;
     assert!(matches!(
-        materialise(ctx, &r_dying, Origin::Reclaim).await,
+        materialise(ctx, &guard, Origin::Reclaim).await,
         Materialised::Refused(Reason::Terminated)
     ));
     sip_clock::testkit::settle().await;
@@ -384,8 +384,8 @@ async fn a_body_whose_caller_invite_does_not_rebuild_is_discharged_not_served() 
     put(&n.store, PRI, "w1", &ours).await;
 
     for (call, origin) in [(&theirs, Origin::Takeover), (&ours, Origin::Reclaim)] {
-        let _guard = ctx.state.lock(&call.call_ref).await;
-        let disposition = materialise(ctx, &call.call_ref, origin).await;
+        let guard = ctx.state.lock(&call.call_ref).await;
+        let disposition = materialise(ctx, &guard, origin).await;
         assert!(
             matches!(disposition, Materialised::Refused(Reason::Unrecoverable)),
             "{origin:?}: {disposition:?}"
@@ -432,8 +432,8 @@ async fn a_body_holding_an_unreadable_image_is_discharged_with_nothing_sent() {
     put(&n.store, BAK, "w0", &sound).await;
 
     let disposition = {
-        let _guard = ctx.state.lock(&damaged.call_ref).await;
-        materialise(ctx, &damaged.call_ref, Origin::Takeover).await
+        let guard = ctx.state.lock(&damaged.call_ref).await;
+        materialise(ctx, &guard, Origin::Takeover).await
     };
     assert!(matches!(disposition, Materialised::Refused(Reason::Unrecoverable)), "{disposition:?}");
     sip_clock::testkit::settle().await;
@@ -446,8 +446,8 @@ async fn a_body_holding_an_unreadable_image_is_discharged_with_nothing_sent() {
     assert!(caller.try_recv().is_none(), "nothing reaches the caller");
     assert!(callee.try_recv().is_none(), "nothing reaches the callee");
 
-    let _guard = ctx.state.lock(&sound.call_ref).await;
-    let live = served(materialise(ctx, &sound.call_ref, Origin::Takeover).await);
+    let guard = ctx.state.lock(&sound.call_ref).await;
+    let live = served(materialise(ctx, &guard, Origin::Takeover).await);
     assert_eq!(live.call_ref, sound.call_ref, "a body whose images read is served");
     assert_eq!(n.metrics.unrecoverable_calls_total(), 1);
 }
@@ -515,8 +515,8 @@ async fn an_unreadable_image_no_seed_names_does_not_discharge_the_call() {
         }
         put(&n.store, BAK, "w0", &call).await;
 
-        let _guard = ctx.state.lock(&call.call_ref).await;
-        served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+        let guard = ctx.state.lock(&call.call_ref).await;
+        served(materialise(ctx, &guard, Origin::Takeover).await);
         assert_eq!(n.metrics.unrecoverable_calls_total(), 0, "awaited: {awaited}");
     }
 }
@@ -543,7 +543,7 @@ async fn a_takeover_sends_a_reinvites_refusal_while_its_ack_is_awaited() {
         put(&n.store, BAK, "w0", &call).await;
 
         let guard = ctx.state.lock(&call.call_ref).await;
-        served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+        served(materialise(ctx, &guard, Origin::Takeover).await);
         drop(guard);
         let mut finals = heard(&*caller, std::time::Duration::from_secs(5)).await;
         finals.sort();
@@ -598,7 +598,7 @@ async fn a_takeover_sends_the_refusal_of_the_number_whose_ack_is_awaited() {
     put(&n.store, BAK, "w0", &call).await;
 
     let guard = ctx.state.lock(&call.call_ref).await;
-    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+    served(materialise(ctx, &guard, Origin::Takeover).await);
     drop(guard);
     let mut finals = heard(&*caller, std::time::Duration::from_secs(5)).await;
     finals.dedup();
@@ -628,7 +628,7 @@ async fn a_takeover_sends_the_refusal_of_the_dialog_whose_ack_is_awaited() {
     put(&n.store, BAK, "w0", &call).await;
 
     let guard = ctx.state.lock(&call.call_ref).await;
-    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+    served(materialise(ctx, &guard, Origin::Takeover).await);
     drop(guard);
     let mut finals = heard(&*callee, std::time::Duration::from_secs(5)).await;
     finals.dedup();
@@ -705,12 +705,12 @@ async fn reclaim_misses_are_typed() {
     let theirs = call_in("w0", "w1", "cid-theirs", CallModelState::Active, &n.clock);
     put(&n.store, BAK, "w0", &theirs).await;
     assert!(matches!(
-        materialise(ctx, &theirs.call_ref, Origin::Reclaim).await,
+        materialise(ctx, &ctx.state.lock(&theirs.call_ref).await, Origin::Reclaim).await,
         Materialised::Refused(Reason::NotPrimaryRole)
     ));
 
     assert!(matches!(
-        materialise(ctx, "w1|nobody|t", Origin::Reclaim).await,
+        materialise(ctx, &ctx.state.lock("w1|nobody|t").await, Origin::Reclaim).await,
         Materialised::Refused(Reason::NoReplica)
     ));
 

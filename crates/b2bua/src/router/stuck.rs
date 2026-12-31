@@ -21,20 +21,24 @@ use super::{off_wire, RouterCtx};
 /// the peer applying it refuses the call's identity for
 /// [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW). `true` when the
 /// call was resident and no longer is. The per-call lock stays with the stuck
-/// turn, whose body the caller fenced off first.
+/// turn, whose body the caller fenced off first, and the discharge runs in its
+/// place ([`CallState::in_place_of_the_stuck_turn`]).
+///
+/// [`CallState::in_place_of_the_stuck_turn`]: crate::store::CallState::in_place_of_the_stuck_turn
 pub(crate) async fn discharge_stuck(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64) -> bool {
     let Some(mut call) = ctx.state.peek(call_ref) else {
         return false;
     };
     tracing::error!(%call_ref, "the call a stuck poll holds: discharged");
     ctx.state.mark_discharging(call_ref);
+    let guard = ctx.state.in_place_of_the_stuck_turn(call_ref);
     if call.state == CallModelState::Terminated {
-        release_ended(ctx, call_ref, &call).await;
+        release_ended(ctx, &guard, &call).await;
     } else {
         call.limiter.owe_release();
         let label = &"the discharge of a call a stuck poll holds";
         let ending = off_wire::Ending::Forced { before: &call };
-        off_wire::end(ctx, call_ref, ending, off_wire::Caller::Leave, now_ms, label).await;
+        off_wire::end(ctx, &guard, ending, off_wire::Caller::Leave, now_ms, label).await;
     }
     !ctx.state.contains(call_ref)
 }

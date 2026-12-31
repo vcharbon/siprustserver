@@ -15,6 +15,7 @@
 //! backup's has reported them.
 
 mod held;
+mod own_lock;
 mod rider;
 mod send_home;
 mod steps;
@@ -37,7 +38,7 @@ use crate::effects::{
     BufferedObservabilityEffect, CriticalStateEffect, FireAndForgetEffect, HandlerEffects,
     HandlerResult, QuietTurn, SoftBoundedEffect,
 };
-use crate::store::{Measured, StoreError};
+use crate::store::{Measured, StoreError, TurnGuard};
 use crate::turn_probe::TurnPoint;
 use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
@@ -182,28 +183,30 @@ impl Prepared<'_> {
     }
 }
 
-/// Commit the handler `result` of `call_ref`'s turn. `turn` names what the
+/// Commit the handler `result` of the turn `guard` holds the call of, which
+/// must be the call `result` lands (`own_lock`). `turn` names what the
 /// turn handled, for a model-invariant violation, and `trigger` is the event
 /// it handled, when it handled one. `notes` is the turn's scope when its
 /// notes are still undrained: they are drained once the record-size cap held
 /// the landed record, and drained as a discarded turn's when it tripped
-/// ([`super::record_cap`]): the turn then fails before its write. A turn the
+/// (`super::record_cap`): the turn then fails before its write. A turn the
 /// thaw fence holds or rechecks lands once the call's backup caught up, and
-/// not at all when that backup wrote the call meanwhile ([`thaw_landing`]):
+/// not at all when that backup wrote the call meanwhile (`thaw_landing`):
 /// the request `trigger` carries is then left unanswered for its next copy.
 /// Nor does a turn whose write gives way to one that backup had stored past
-/// the copy the turn read ([`persist`]): the two copies meet. `false`
+/// the copy the turn read (`persist`): the two copies meet. `false`
 /// when it tripped or landed nothing, so no outbox entry took what the layer
-/// holds for `trigger` ([`release_untaken`]).
-pub(super) async fn commit_turn(
+/// holds for `trigger` (`release_untaken`).
+pub async fn commit_turn(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     result: HandlerResult,
     now_ms: i64,
     turn: &(dyn std::fmt::Display + Sync),
     trigger: Option<&CallEvent>,
     notes: Option<&mut TurnScope>,
 ) -> bool {
+    let call_ref = guard.call_ref();
     let checked = thaw_landing::reads_the_store(ctx, call_ref);
     if checked && Box::pin(thaw_landing::superseded(ctx, call_ref)).await {
         drop(result);
@@ -213,7 +216,7 @@ pub(super) async fn commit_turn(
         Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
         return false;
     }
-    let Some(prepared) = prepare(ctx, call_ref, result, now_ms, trigger) else {
+    let Some(prepared) = prepare(ctx, guard, result, now_ms, trigger) else {
         drain_notes(ctx, call_ref, notes);
         return true;
     };
@@ -224,7 +227,7 @@ pub(super) async fn commit_turn(
             }
             report_model(ctx, call_ref, &prepared, turn);
             drain_notes(ctx, call_ref, notes);
-            let landed = write_and_send(ctx, call_ref, prepared, measured, now_ms).await;
+            let landed = write_and_send(ctx, guard, prepared, measured, now_ms).await;
             if !landed {
                 Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
             }
@@ -237,8 +240,7 @@ pub(super) async fn commit_turn(
             }
             let safepoint = ctx.state.peek(call_ref);
             let in_hand = trigger.filter(|event| !opens_the_call(event));
-            let fail =
-                super::tripped::fail_turn(ctx, call_ref, in_hand, tripped, safepoint, now_ms);
+            let fail = super::tripped::fail_turn(ctx, guard, in_hand, tripped, safepoint, now_ms);
             Box::pin(fail).await;
             false
         }
@@ -260,14 +262,15 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
 /// is its caller's to answer or let go.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     result: HandlerResult,
     now_ms: i64,
     turn: &(dyn std::fmt::Display + Sync),
 ) {
-    if let Some(prepared) = prepare(ctx, call_ref, result, now_ms, None) {
+    let call_ref = guard.call_ref();
+    if let Some(prepared) = prepare(ctx, guard, result, now_ms, None) {
         report_model(ctx, call_ref, &prepared, turn);
-        write_and_send(ctx, call_ref, prepared, None, now_ms).await;
+        write_and_send(ctx, guard, prepared, None, now_ms).await;
     }
 }
 
@@ -279,16 +282,17 @@ fn opens_the_call(event: &CallEvent) -> bool {
     *r.method() == Method::Invite && r.to().tag().is_none()
 }
 
-/// Land `result` on `call_ref` and classify its commit; `None` when the turn
-/// runs on a body fenced off.
+/// Land `result` on the call `guard` holds and classify its commit; `None` when
+/// the turn runs on a body fenced off, or lands another call ([`own_lock`]).
 fn prepare<'a>(
     ctx: &'a Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     result: HandlerResult,
     now_ms: i64,
     trigger: Option<&'a CallEvent>,
 ) -> Option<Prepared<'a>> {
-    if fenced(ctx, call_ref) {
+    let call_ref = guard.call_ref();
+    if fenced(ctx, call_ref) || !own_lock::holds(ctx, guard, &result.call) {
         return None;
     }
     let message = trigger.and_then(|e| match e {
@@ -365,7 +369,7 @@ fn report_model(
 /// gave way to the backup's ([`persist`]): the turn sends and arms nothing.
 async fn write_and_send(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     prepared: Prepared<'_>,
     measured: Option<Measured>,
     now_ms: i64,
@@ -382,10 +386,11 @@ async fn write_and_send(
         ack,
         cancel,
     } = prepared;
+    let call_ref = guard.call_ref();
     if fenced(ctx, call_ref) {
         return true;
     }
-    let written = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
+    let written = persist(ctx, guard, &call, commit, cdr, measured, now_ms).await;
     let Ok(wrote) = written else { return false };
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
@@ -418,8 +423,8 @@ async fn write_and_send(
         note_rewrites(ctx, &effects.buffered);
         push(ctx, call_ref, entry).await;
         admission.sent(ctx);
-        ctx.outboxes.drained(call_ref).await;
-        release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
+        ctx.outboxes.drained(guard).await;
+        release_call(ctx, guard, ReleaseKind::SelfRelease { ended: true }).await;
         return true;
     }
     let mut relinquish = Vec::new();
@@ -486,14 +491,14 @@ async fn write_and_send(
     // A turn that ends the call releases it once its outbox drained: the call
     // stays resident and takes no turn until then.
     if commit.removes() {
-        ctx.outboxes.drained(call_ref).await;
+        ctx.outboxes.drained(guard).await;
         if fenced(ctx, call_ref) {
             return true;
         }
         if commit == CommitKind::DeleteAfterDrain {
-            ctx.state.log_delete(call_ref);
+            ctx.state.log_delete(guard);
         }
-        release_call(ctx, call_ref, ReleaseKind::Terminated).await;
+        release_call(ctx, guard, ReleaseKind::Terminated).await;
     }
     for eff in reentries {
         if let FireAndForgetEffect::Reenter(ev) = eff {
@@ -514,13 +519,14 @@ async fn write_and_send(
 /// record was logged for the call's backup.
 async fn persist(
     ctx: &RouterCtx,
-    call_ref: &str,
+    guard: &TurnGuard,
     call: &Arc<Call>,
     commit: CommitKind,
     cdr: bool,
     measured: Option<Measured>,
     now_ms: i64,
 ) -> Result<bool, StoreError> {
+    let call_ref = guard.call_ref();
     if commit.removes() {
         if cdr {
             ctx.cdr.write(call, now_ms).await;
@@ -550,7 +556,7 @@ async fn persist(
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
-            ctx.state.log_delete(call_ref);
+            ctx.state.log_delete(guard);
             Ok(backed)
         }
     }
@@ -639,11 +645,12 @@ fn limiter_keys(soft: Vec<SoftBoundedEffect>) -> Vec<String> {
 /// `Logged` and `Left` as a handler turn does.
 pub(super) async fn commit_cancel(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     call: &Call,
     invite: &SipRequest,
 ) {
-    if fenced(ctx, call_ref) {
+    let call_ref = guard.call_ref();
+    if fenced(ctx, call_ref) || !own_lock::holds(ctx, guard, call) {
         return;
     }
     let mut marked = call.clone();

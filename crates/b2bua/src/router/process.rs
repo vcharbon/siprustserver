@@ -26,7 +26,7 @@ use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
 use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
 use super::refused_request::{self, Refused};
-use super::release::{release_call, ReleaseKind};
+use super::release::release_orphan;
 use super::resolve::Resolution;
 use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
@@ -41,7 +41,7 @@ use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::rule_chain::{fired, rule_chain_turn, TurnInput};
 use crate::setup_budget::SetupBudget;
-use crate::store::CallGuard;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
@@ -81,19 +81,19 @@ pub(super) async fn process(
         tracing::error!(node = observe::node(), "a dispatched event carries no callRef: dropped");
         return false;
     };
-    let _guard = ctx.state.lock(&call_ref).await;
-    super::reclaim::meet_ahead(ctx, &call_ref).await;
+    let guard = ctx.state.lock(&call_ref).await;
+    super::reclaim::meet_ahead(ctx, &guard).await;
     let now_ms = ctx.clock.now_ms();
     // The turn opens before its gates: their refusals draw identifiers too.
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
 
-    let gate = match reaper_verdict_gate(ctx, event, &call_ref, now_ms).await {
+    let gate = match reaper_verdict_gate(ctx, event, &guard, now_ms).await {
         Gate::Pass => session_gone_gate(ctx, event, &call_ref),
         decided => decided,
     };
     match gate {
         Gate::Consumed => return false,
-        Gate::Shed => return release_no_call(ctx, &call_ref, _guard).await,
+        Gate::Shed => return release_no_call(ctx, &call_ref, guard).await,
         Gate::Pass => {}
     }
 
@@ -102,12 +102,12 @@ pub(super) async fn process(
     let handled = if res.initial_invite {
         let unrestored = res.unrestored_copy;
         let initial = super::initial_turn::arrived(
-            ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
+            ctx, &guard, event, unrestored, now_ms, admitted, &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,
             super::initial_turn::Turn::Shed => {
-                return release_no_call(ctx, &call_ref, _guard).await;
+                return release_no_call(ctx, &call_ref, guard).await;
             }
             super::initial_turn::Turn::Result(r) => Handled::Ran(Ok(*r)),
             super::initial_turn::Turn::Tripped(tripped) => Handled::Ran(Err(tripped)),
@@ -121,16 +121,17 @@ pub(super) async fn process(
         if !holds_a_record(ctx, &call_ref).await {
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
         }
-        return release_no_call(ctx, &call_ref, _guard).await;
+        return release_no_call(ctx, &call_ref, guard).await;
     } else if let Some(answer) = RefreshAnswered::of(event) {
         // A refresh answer applies to the resident call and never
         // materialises one: an ended call (or one that left this worker)
         // takes no answer, and the dispatch's per-call ephemera go.
         let Some(call) = ctx.state.peek(&call_ref) else {
             ctx.metrics.limiter().count_refresh_discarded(crate::metrics::RefreshDiscard::CallGone);
-            return release_no_call(ctx, &call_ref, _guard).await;
+            return release_no_call(ctx, &call_ref, guard).await;
         };
-        let applied = super::refresh::answered(ctx, call, event, &answer, now_ms, &mut turn);
+        let applied =
+            super::refresh::answered(ctx, &guard, call, event, &answer, now_ms, &mut turn);
         let Some((result, past)) = Box::pin(applied).await else { return false };
         passed = past;
         Handled::Ran(Ok(result))
@@ -150,10 +151,9 @@ pub(super) async fn process(
             if let super::one_owner::Owner::Primary(primary) = &owner {
                 super::one_owner::leave(ctx, event, primary).await;
             }
-            return release_no_call(ctx, &call_ref, _guard).await;
+            return release_no_call(ctx, &call_ref, guard).await;
         }
-        let Some(mut call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await
-        else {
+        let Some(mut call) = resident_or_materialised(ctx, &guard, Trigger::of(event)).await else {
             if !left_for_the_restore(ctx, &call_ref, event).await {
                 answer_no_call(ctx, (event, matched_client_txn), &mut turn.ids).await;
             }
@@ -161,7 +161,7 @@ pub(super) async fn process(
             // admit result): no call is left to own the set its admit may
             // have counted.
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
-            return release_no_call(ctx, &call_ref, _guard).await;
+            return release_no_call(ctx, &call_ref, guard).await;
         };
         res.bind_indexed_leg(&call, event);
         // A copy this event materialised is checked as a resident one was.
@@ -195,25 +195,24 @@ pub(super) async fn process(
                 }
                 let in_order = in_order.is_some();
                 let refused = Refused { event, leg_id: leg, answer, in_order };
-                Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn))
+                Box::pin(refused_request::land(ctx, &guard, call, refused, now_ms, &mut turn))
                     .await;
                 return false;
             }
             super::dialog_gate::Gate::EndsCall(past) => {
                 let arrived = (event, res.source_leg_id.as_str());
-                let end =
-                    super::tripped::end_unread(ctx, &call_ref, arrived, past, now_ms, &mut turn);
+                let end = super::tripped::end_unread(ctx, &guard, arrived, past, now_ms, &mut turn);
                 Box::pin(end).await;
                 return false;
             }
             super::dialog_gate::Gate::Dropped => {
                 super::unheld::answer_unheld_final(ctx, event, matched_client_txn, &mut turn.ids)
                     .await;
-                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
+                Box::pin(count_dropped(ctx, &guard, call, event, now_ms, &mut turn)).await;
                 return false;
             }
             super::dialog_gate::Gate::Absorbed => {
-                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
+                Box::pin(count_dropped(ctx, &guard, call, event, now_ms, &mut turn)).await;
                 return false;
             }
         };
@@ -237,7 +236,7 @@ pub(super) async fn process(
         let stray = reject_stray_cancel(ctx, &call, leg_id, own_tag.as_deref(), event);
         if let Some(answer) = stray.map(Box::new) {
             let refused = Refused { event, leg_id, answer: Some(answer), in_order: false };
-            Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn)).await;
+            Box::pin(refused_request::land(ctx, &guard, call, refused, now_ms, &mut turn)).await;
             return false;
         }
         match ctx.config_of(&call) {
@@ -270,17 +269,9 @@ pub(super) async fn process(
         return true;
     }
     if turn.notes.unrecoverable() {
-        if matches!(handled, Handled::Ran(Ok(_))) {
-            super::notes::drain(ctx, &call_ref, &mut turn);
-        } else {
-            super::notes::drain_discarded(ctx, &mut turn);
-        }
-        let ids = &mut turn.ids;
-        if !discharge_after_turn(ctx, &call_ref, (event, matched_client_txn), now_ms, ids).await {
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-        }
-        return false;
+        let ran = matches!(handled, Handled::Ran(Ok(_)));
+        let arrived = (event, matched_client_txn);
+        return end_unrecoverable(ctx, &call_ref, guard, ran, arrived, now_ms, &mut turn).await;
     }
     let result = match handled {
         Handled::Ran(Ok(result)) => result,
@@ -288,7 +279,7 @@ pub(super) async fn process(
             super::notes::drain_discarded(ctx, &mut turn);
             let safepoint = ctx.state.peek(&call_ref);
             let in_hand = (!res.initial_invite).then_some(event);
-            super::tripped::fail_turn(ctx, &call_ref, in_hand, tripped, safepoint, now_ms).await;
+            super::tripped::fail_turn(ctx, &guard, in_hand, tripped, safepoint, now_ms).await;
             return false;
         }
         Handled::Missing(call) => {
@@ -297,7 +288,7 @@ pub(super) async fn process(
             let in_hand =
                 super::off_wire::InHand { event, source_leg_id, direction: res.direction };
             let ending =
-                super::generation_missing::end_missing(ctx, &call_ref, *call, in_hand, now_ms);
+                super::generation_missing::end_missing(ctx, &guard, *call, in_hand, now_ms);
             Box::pin(ending).await;
             return false;
         }
@@ -309,7 +300,30 @@ pub(super) async fn process(
 
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
     let counted = (result, passed);
-    commit_counted(ctx, &call_ref, counted, now_ms, &label, Some(event), &mut turn).await
+    commit_counted(ctx, &guard, counted, now_ms, &label, Some(event), &mut turn).await
+}
+
+/// End `call_ref`, whose turn on `arrived` read its record unable to serve it
+/// ([`discharge_after_turn`]), the turn's notes kept when its handler `ran`.
+/// `false`: the turn took nothing ([`process`]).
+async fn end_unrecoverable(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    guard: TurnGuard,
+    ran: bool,
+    arrived: (&CallEvent, bool),
+    now_ms: i64,
+    turn: &mut TurnScope,
+) -> bool {
+    if ran {
+        super::notes::drain(ctx, call_ref, turn);
+    } else {
+        super::notes::drain_discarded(ctx, turn);
+    }
+    if discharge_after_turn(ctx, &guard, arrived, now_ms, &mut turn.ids).await {
+        return false;
+    }
+    release_no_call(ctx, call_ref, guard).await
 }
 
 /// What a turn's handler came to.
@@ -330,7 +344,7 @@ pub(super) enum Gate {
     /// retransmit whose call exists).
     Consumed,
     /// Consumed AND the dispatch's fresh per-call queue/lock must be torn down
-    /// via `ReleaseKind::Orphan` (no call was ever, or will ever be, resident).
+    /// via [`release_orphan`] (no call was ever, or will ever be, resident).
     Shed,
 }
 
@@ -344,9 +358,10 @@ pub(super) enum Gate {
 async fn reaper_verdict_gate(
     ctx: &Arc<RouterCtx>,
     event: &CallEvent,
-    call_ref: &str,
+    guard: &TurnGuard,
     now_ms: i64,
 ) -> Gate {
+    let call_ref = guard.call_ref();
     if let CallEvent::InternalEvent { topic, outcome, payload, .. } = event {
         if topic == crate::reaper::REAPER_TOPIC || topic == crate::release_all::TOPIC {
             let watermark = payload.get("watermark").and_then(|v| v.as_i64());
@@ -361,10 +376,10 @@ async fn reaper_verdict_gate(
                 return Gate::Consumed;
             }
             if topic == crate::reaper::REAPER_TOPIC && outcome == crate::reaper::OUTCOME_RELEASE {
-                Box::pin(super::cut_short::release_from_record(ctx, call_ref, now_ms)).await;
+                Box::pin(super::cut_short::release_from_record(ctx, guard, now_ms)).await;
                 return Gate::Consumed;
             }
-            if super::cut_short::release_if_ended(ctx, call_ref).await {
+            if super::cut_short::release_if_ended(ctx, guard).await {
                 return Gate::Consumed;
             }
             if crate::reaper::drawn_by_a_panic(payload) {
@@ -380,7 +395,7 @@ async fn reaper_verdict_gate(
                     return Gate::Consumed;
                 }
                 ctx.metrics.bump_reaper_discharged();
-                discharge_as_own(ctx, call_ref, now_ms).await;
+                discharge_as_own(ctx, guard, now_ms).await;
                 return Gate::Consumed;
             }
             // A confirmed stale / fatal-error verdict falls through to the
@@ -419,12 +434,12 @@ async fn holds_a_record(ctx: &RouterCtx, call_ref: &str) -> bool {
 
 /// Release the per-call queue the dispatch opened for `call_ref`, a turn having
 /// left no call here: nothing else would, and its creation would stay counted
-/// (`ReleaseKind::Orphan`: no store mutation, so no delete is propagated). The
+/// ([`release_orphan`]: no store mutation, so no delete is propagated). The
 /// `guard` goes first, so a step deferred behind the turn runs before the
 /// release. `false`: the turn took nothing ([`process`]).
-async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: CallGuard) -> bool {
+async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: TurnGuard) -> bool {
     drop(guard);
-    release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+    release_orphan(ctx, call_ref).await;
     false
 }
 
@@ -438,13 +453,13 @@ async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: CallGuard)
 /// or is left unanswered while this node, its primary, is not ready.
 async fn resident_or_materialised(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     trigger: Trigger,
 ) -> Option<Call> {
-    let first = materialise_after(ctx, call_ref, Origin::Takeover, trigger).await;
+    let first = materialise_after(ctx, guard, Origin::Takeover, trigger).await;
     let disposition = match first {
         Materialised::Refused(Reason::NotBackupRole) => {
-            let reclaimed = materialise(ctx, call_ref, Origin::Reclaim).await;
+            let reclaimed = materialise(ctx, guard, Origin::Reclaim).await;
             if let Materialised::Served { call, .. } = &reclaimed {
                 super::reclaim::announce_reclaim(ctx, call.clone());
             }

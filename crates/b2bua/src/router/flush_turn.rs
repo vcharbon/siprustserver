@@ -17,7 +17,7 @@ use super::reclaim::{
     announce_caught_up, meet_refused_flush, reconcile_reverse_flush, refused_flush_may_meet,
     FlushDirection,
 };
-use super::release::{release_call, ReleaseKind};
+use super::release::release_orphan;
 use super::RouterCtx;
 use b2bua_sdk::event::CallEvent;
 
@@ -106,6 +106,6 @@ pub(super) async fn flush_turn(ctx: &Arc<RouterCtx>, event: &CallEvent) {
         _ => {}
     }
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
-        release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+        release_orphan(ctx, call_ref).await;
     }
 }
