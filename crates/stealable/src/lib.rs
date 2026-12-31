@@ -4,10 +4,9 @@
 //! A task out of its cooperative budget, or that calls
 //! `tokio::task::yield_now`, is woken from a list private to the thread that
 //! polled it (tokio's `scheduler/defer.rs`): no other thread takes it up, so it
-//! waits for as long as that thread's next poll lasts. A task that wakes
-//! itself during its own poll goes to that thread's run queue instead, which a
-//! free thread steals from. [`run`] and [`yield_now`] wake that way. The
-//! runtime has two threads or more, or no thread is ever free.
+//! waits for as long as that thread's next poll lasts. [`run`] and
+//! [`yield_now`] have it taken up by another. The runtime has two threads or
+//! more, or no thread is ever free.
 
 // The panic set at deny outside test code (ADR-0051 §3).
 #![cfg_attr(
@@ -28,12 +27,14 @@
 )]
 
 use std::future::{poll_fn, Future};
-use std::task::Poll;
+use std::time::Duration;
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
-/// `loop_`, taken up by any free thread each time it is out of its budget.
+/// `loop_`, taken up by any free thread each time it is out of its budget: it
+/// wakes itself during its own poll, which puts it last on the thread's run
+/// queue, which a free thread steals from.
 pub fn run<F: Future>(loop_: F) -> impl Future<Output = F::Output> {
     let mut loop_ = Box::pin(loop_);
     poll_fn(move |cx| {
@@ -45,17 +46,19 @@ pub fn run<F: Future>(loop_: F) -> impl Future<Output = F::Output> {
     })
 }
 
-/// Let the other tasks run, then be taken up by any free thread.
+/// How long a yield waits for its own thread before any other takes it up.
+const OWN_THREAD_WITHIN: Duration = Duration::from_millis(1);
+
+/// Let every task ready on this thread run, as `tokio::task::yield_now` does,
+/// then go on: here, or past [`OWN_THREAD_WITHIN`] on the thread that drives
+/// the timers, which is a free one while there is one.
 pub async fn yield_now() {
-    let mut yielded = false;
-    poll_fn(|cx| {
-        if std::mem::replace(&mut yielded, true) {
-            return Poll::Ready(());
-        }
-        cx.waker().wake_by_ref();
-        Poll::Pending
-    })
-    .await
+    let elsewhere = tokio::task::unconstrained(tokio::time::sleep(OWN_THREAD_WITHIN));
+    tokio::select! {
+        biased;
+        () = tokio::task::yield_now() => {}
+        () = elsewhere => {}
+    }
 }
 
 #[cfg(test)]
