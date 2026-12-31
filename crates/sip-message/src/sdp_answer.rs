@@ -90,7 +90,7 @@ pub enum FormatPreference {
 /// `mode-set`, H.264 profile and `packetization-mode`, not the offer's.
 ///
 /// A rejected m-line carries no attribute, and the address of `own`'s first
-/// media-level `c=` line ([`rejected_connection`]) where `own` states no
+/// media-level `c=` line (`rejected_connection`) where `own` states no
 /// session-level one (RFC 8866 §5.7).
 pub fn answer_from_own(
     offer: &[u8],

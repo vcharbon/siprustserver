@@ -501,7 +501,7 @@ synthetic/utf8-raw-user extreme 304 2c08a4619ad54c27
 synthetic/utf8-raw-user number 110 9c1de858f0975732 
 synthetic/utf8-raw-user body 37 d17bb155fbf678a8 
 sdp/offer truncate 286 bcd5d58f489f65fa 
-sdp/offer duplicate 13 caba443df997f45b 
+sdp/offer duplicate 13 4ce81b49d8f41632 
 sdp/offer splice 46 3de91f89d2a61324 
 sdp/offer extreme 304 e4042f0d3fbeab19 
 sdp/offer number 170 2b5819c8b3956dde 
@@ -537,7 +537,7 @@ sdp/bundle extreme 304 c113121443104863
 sdp/bundle number 205 b7153b8a819185db 
 sdp/bundle body 37 074cec5e81cb98e0 
 sdp/lf-only truncate 103 017b29a774f53987 
-sdp/lf-only duplicate 6 07f06a822b42de0a 
+sdp/lf-only duplicate 6 b0365dd4f3e4398e 
 sdp/lf-only splice 46 3ef44b6273c2574f 
 sdp/lf-only extreme 304 45e399012af712d4 
 sdp/lf-only number 95 f61762fbdbc555a0 

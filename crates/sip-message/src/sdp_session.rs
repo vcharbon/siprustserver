@@ -77,7 +77,7 @@ pub struct Restated {
 /// A slot no stream takes keeps its position rejected: its stated `m=` line
 /// (the layout's stub under [`Placement::Given`]) with port 0, no attribute
 /// (§8.2), and the address of the author's first stream-level `c=`
-/// ([`rejected_connection`]) where the description states no session-level one
+/// (`rejected_connection`) where the description states no session-level one
 /// (RFC 8866 §5.7).
 pub fn restate(sdp: &[u8], origin: OriginLine<'_>, placement: Placement<'_>) -> Option<Restated> {
     let (stated_media, origin_line) = match origin {
