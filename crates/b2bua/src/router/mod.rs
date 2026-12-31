@@ -524,7 +524,7 @@ enum Work {
 /// long the loop stood since its last stamp, takes in first the events the
 /// fence no longer holds, and holds its own event while the fence holds its
 /// call (`thaw_hold`). An event whose intake panics costs that event, and
-/// a run of them ends the loop (`intake`).
+/// a run of them, each of another call, ends the loop (`intake`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,

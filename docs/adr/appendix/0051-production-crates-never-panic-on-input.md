@@ -108,8 +108,10 @@ What a panic outside a call's own task costs, each counted once:
   more. The CDR is counted lost when the body does not decode, both tries of either panic or
   that write does.
 
-The 32nd panicked event of a run ends the loop. A served SIP message ends the run, an
-out-of-dialog OPTIONS and the node's own events aside; so does 64·T1 with no panic.
+The router's loop ends once events of 32 calls panicked in a row: a call counts once, by its
+`callRef`, or its Call-ID where no call resolves, so none ends the loop the others share. A served
+SIP message ends the run, an out-of-dialog OPTIONS and the node's own events aside; so does 64·T1
+with no panic.
 
 A message the proxy panics on (`sip-proxy` `core/handling.rs`, `core/panic_run.rs`) is lost
 alone, and its sender told where nothing had been given to a socket for it, nor for an earlier
