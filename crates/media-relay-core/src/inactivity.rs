@@ -64,6 +64,7 @@ impl MediaSessions {
             return None;
         };
         if held.notified {
+            self.deadlines.disarm(session);
             return None;
         }
         let deadline = held.last_activity.saturating_add(self.config.inactivity());

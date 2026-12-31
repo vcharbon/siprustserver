@@ -88,7 +88,8 @@ pub enum ExpectFarFailure {
 
 /// The relay's counters and what its tasks count of the network, over the
 /// relay's life. Each datagram the network delivered to a port is counted
-/// once: on its session's side ([`SessionReport`]), or here.
+/// once: on its session's side ([`SessionReport`]), or here. The counts of a
+/// session that ended on a panic went with its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
