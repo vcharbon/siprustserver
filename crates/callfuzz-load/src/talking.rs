@@ -57,7 +57,7 @@ pub struct Talking {
 
 impl Talking {
     /// The audio of the calls of `cells`, bound on `network`, judged `by`,
-    /// its files under `dir`.
+    /// its files under `dir`, made where it is not there.
     pub fn new(
         cells: Arc<Cells>,
         by: JudgedBy,
@@ -65,7 +65,8 @@ impl Talking {
         dir: &Path,
     ) -> Result<Self, String> {
         let path = dir.join(AUDIO);
-        let lines = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let made = std::fs::create_dir_all(dir).and_then(|()| File::create(&path));
+        let lines = made.map_err(|e| format!("{}: {e}", path.display()))?;
         let kept = Arc::new(Kept { dir: dir.to_path_buf(), lines: Mutex::new(lines) });
         let (blocks, lateness) = (AtomicU16::new(0), OnceLock::new());
         Ok(Self { cells, by, within_ms: None, network, kept, blocks, lateness })
