@@ -10,7 +10,8 @@
 //! the window. The rule is evaluated each time a request ends without a
 //! response. Pure: the caller feeds it the instants.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,7 +52,7 @@ impl BreakerConfig {
 pub struct Sent(u64);
 
 /// Whom a request is sent for.
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Asker {
     /// The asker the request names.
     Named(Arc<str>),
@@ -62,7 +63,8 @@ enum Asker {
 /// The breaker's state under the window rule. An answered request is
 /// dropped at once: an answer inside the window keeps the breaker closed
 /// anyway, so only the requests in flight and those that ended unanswered
-/// inside the window are kept.
+/// inside the window are kept, and the rule reads how many askers they have
+/// without walking them.
 #[derive(Debug)]
 pub struct WindowBreaker {
     window: Duration,
@@ -72,6 +74,9 @@ pub struct WindowBreaker {
     /// When each request that ended unanswered inside the window ended and
     /// whom it was sent for, oldest first.
     unanswered: VecDeque<(Instant, Asker)>,
+    /// The askers of the requests kept, each with how many of them are its
+    /// own, never zero.
+    askers: HashMap<Asker, usize>,
     next: u64,
     /// The last HTTP response.
     answered: Option<Instant>,
@@ -86,6 +91,7 @@ impl WindowBreaker {
             min_askers: config.min_askers.max(1),
             in_flight: HashMap::new(),
             unanswered: VecDeque::new(),
+            askers: HashMap::new(),
             next: 0,
             answered: None,
             open: false,
@@ -103,14 +109,18 @@ impl WindowBreaker {
         self.forget_before(now);
         let request = Sent(self.next);
         self.next += 1;
-        self.in_flight.insert(request, asker.map_or(Asker::Itself(request), Asker::Named));
+        let asker = asker.map_or(Asker::Itself(request), Asker::Named);
+        *self.askers.entry(asker.clone()).or_default() += 1;
+        self.in_flight.insert(request, asker);
         request
     }
 
     /// `request` got an HTTP response, of any status, at `now`.
     pub fn answered(&mut self, request: Sent, now: Instant) {
         self.answered = Some(now);
-        self.in_flight.remove(&request);
+        if let Some(asker) = self.in_flight.remove(&request) {
+            self.one_fewer_of(asker);
+        }
     }
 
     /// `request` ended at `now`, its caller having given up on it: it stays
@@ -128,7 +138,7 @@ impl WindowBreaker {
         }
         self.forget_before(now);
         let answered_inside = self.answered.is_some_and(|t| now.duration_since(t) <= self.window);
-        if answered_inside || !self.asked_by_enough() {
+        if answered_inside || self.askers.len() < self.min_askers {
             return false;
         }
         self.open = true;
@@ -145,6 +155,7 @@ impl WindowBreaker {
     pub fn close(&mut self, now: Instant) -> bool {
         self.in_flight.clear();
         self.unanswered.clear();
+        self.askers.clear();
         self.answered = Some(now);
         std::mem::replace(&mut self.open, false)
     }
@@ -157,21 +168,24 @@ impl WindowBreaker {
         }
     }
 
-    /// Whether the requests kept were sent for at least the rule's askers.
-    fn asked_by_enough(&self) -> bool {
-        let mut kept =
-            self.in_flight.values().chain(self.unanswered.iter().map(|(_, asker)| asker));
-        let mut askers = HashSet::new();
-        kept.any(|asker| {
-            askers.insert(asker);
-            askers.len() >= self.min_askers
-        })
-    }
-
     /// Drop the unanswered requests that ended before the window.
     fn forget_before(&mut self, now: Instant) {
-        while self.unanswered.front().is_some_and(|(t, _)| now.duration_since(*t) > self.window) {
-            self.unanswered.pop_front();
+        let window = self.window;
+        while let Some((_, asker)) =
+            self.unanswered.pop_front_if(|(t, _)| now.duration_since(*t) > window)
+        {
+            self.one_fewer_of(asker);
+        }
+    }
+
+    /// A request of `asker` is no longer kept: with its last one goes the
+    /// asker.
+    fn one_fewer_of(&mut self, asker: Asker) {
+        if let Entry::Occupied(mut requests) = self.askers.entry(asker) {
+            *requests.get_mut() -= 1;
+            if *requests.get() == 0 {
+                requests.remove();
+            }
         }
     }
 }
@@ -260,6 +274,24 @@ mod tests {
                 assert!(!b.unanswered(request, now + Duration::from_millis(5)), "request {n}");
             }
         }
+    }
+
+    /// An asker counts until the last request it has kept is answered: past the
+    /// window of the answers, the one with a request still in flight counts and
+    /// the one answered whole does not.
+    #[test]
+    fn an_asker_counts_while_one_of_its_requests_is_kept() {
+        let mut b = breaker();
+        let asker = |name: &str| Some(Arc::from(name));
+        let half = b.sent(at(0), asker("half-answered"));
+        let _in_flight = b.sent(at(0), asker("half-answered"));
+        let whole = b.sent(at(0), asker("answered"));
+        b.answered(half, at(10));
+        b.answered(whole, at(10));
+        let second = b.sent(at(2_100), asker("second"));
+        assert!(!b.unanswered(second, at(2_110)), "two askers kept");
+        let third = b.sent(at(2_120), asker("third"));
+        assert!(b.unanswered(third, at(2_130)), "three askers kept");
     }
 
     /// A close starts the window afresh; a trip opens it at once.
