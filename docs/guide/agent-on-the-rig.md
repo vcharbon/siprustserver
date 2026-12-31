@@ -158,7 +158,7 @@ another tool stops the commit.
 
 If the directory has a `.gitignore`, `init` and each start add the lines it does not have, at its
 end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
-commit a part of one, use two lines, such as `/pcaps/*` and `!/pcaps/golden/`.
+commit a part of one, replace its line with two, such as `/pcaps/*` and `!/pcaps/golden/`.
 
 **Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
 place. The database, the results and the token go with it. The site keeps the full path of each job's
