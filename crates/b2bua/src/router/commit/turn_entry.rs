@@ -318,6 +318,29 @@ fn start_callout(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
     }
 }
 
+/// Trace `eff`, a message of the sampled `call` going `out` to `dest`, raw
+/// (ADR-0026): a typed message as its image, the datagram the transaction
+/// layer sends, a retained one as the bytes it is, never a re-render; one
+/// that may not leave as stopped, not as sent (ADR-0095).
+fn trace_out(
+    out: &wire::Toward<'_>,
+    call: &Call,
+    eff: &OutboundSipEffect,
+    now_ms: i64,
+    dest: std::net::SocketAddr,
+) {
+    let image: &[u8] = match &eff.body {
+        OutboundBody::Request(req) => req.image(),
+        OutboundBody::Response(resp) => resp.image(),
+        OutboundBody::Datagram(emission) => emission.wire().0,
+    };
+    if wire::may_leave(out, image) {
+        crate::trace::emit::sip_out(call, now_ms, dest, image);
+    } else {
+        crate::trace::emit::sip_stopped(call, now_ms, dest, image);
+    }
+}
+
 /// Put the outbound SIP `eff` of `call` on the wire, traced and counted.
 pub(in crate::router) async fn emit(
     ctx: &RouterCtx,
@@ -351,22 +374,8 @@ pub(in crate::router) async fn emit(
         ctx.metrics.record_request_out(req.method().as_str());
     }
     let out = wire::toward(ctx, call, eff.leg_id.as_deref());
-    // Traced call: the message as it leaves, raw (ADR-0026). A typed message
-    // is recorded as its image — the datagram the transaction layer sends —
-    // and a retained datagram as the bytes it is, so a recorded rung is
-    // what left the socket, never a re-render of it; one stopped is recorded
-    // as stopped. ADR-0095
     if crate::trace::sampled(call) {
-        let wire: &[u8] = match &eff.body {
-            OutboundBody::Request(req) => req.image(),
-            OutboundBody::Response(resp) => resp.image(),
-            OutboundBody::Datagram(emission) => emission.wire().0,
-        };
-        if wire::may_leave(&out, wire) {
-            crate::trace::emit::sip_out(call, now_ms, dest, wire);
-        } else {
-            crate::trace::emit::sip_stopped(call, now_ms, dest, wire);
-        }
+        trace_out(&out, call, eff, now_ms, dest);
     }
     match (&eff.body, &eff.mode) {
         // A retained emission's repeat (RFC 3261 §13.3.1.4 / §13.2.2.4,
