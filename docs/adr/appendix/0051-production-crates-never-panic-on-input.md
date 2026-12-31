@@ -108,12 +108,13 @@ What a panic outside a call's own task costs, each counted once:
   more. The CDR is counted lost when the body does not decode, both tries of either panic or
   that write does.
 
-The router's loop ends once events of 32 calls panicked in a row: a call counts once, by its
-`callRef`, or its Call-ID where no call resolves, so none ends the loop the others share. A served
-SIP message ends the run, an out-of-dialog OPTIONS and the node's own events aside; so does 64·T1
-with no panic.
+The router's loop and a proxy's recv shard end once messages of 32 calls panicked in a row
+(`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
+64·T1 with no panic; an out-of-dialog OPTIONS and the node's own events do not. In the router a
+call counts by its `callRef`, or its Call-ID where no call resolves, so none ends the loop the
+others share.
 
-A message the proxy panics on (`sip-proxy` `core/handling.rs`, `core/panic_run.rs`) is lost
+A message the proxy panics on (`sip-proxy` `core/handling.rs`) is lost
 alone, and its sender told where nothing had been given to a socket for it, nor for an earlier
 copy: a copy of a request that was forwarded or rejected draws nothing, so an INVITE its worker
 has is refused by no copy and its CANCEL goes to that worker. The hop of a request and its reject
@@ -122,7 +123,7 @@ draws the bare 503, and its copies the same one: its previous hop reroutes it. A
 that came on a connection draws what one nobody takes draws there (ADR-0090 §4), and one on its
 way to nobody the refusal it was owed. Any other datagram is dropped: its sender's next copy is
 handled anew. What the cut handling had written stays: a refusal noted (its next copy draws it), a
-token spent. The messages of 32 calls panicking in a row end the shard, and the process with it.
+token spent. The end of the shard is the process's.
 A call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it, and as
 its worker states it (`core/whose_call.rs`), on its own Via (`cr`), which the answers of a peer
 repeat, and in its Contact (`callRef`), which the requests of a peer are for. All OPTIONS count

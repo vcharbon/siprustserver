@@ -553,7 +553,7 @@ pub async fn run(
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
     let mut caught_up = caught_up::CaughtUpWrites::default();
-    let mut panics = intake::PanicRun::default();
+    let mut panics = shared_loop::PanicRun::new("the router only panics: its loop ends");
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
         let work =
@@ -571,12 +571,13 @@ pub async fn run(
         for _ in 0..thaw_hold::FREED_PER_TURN {
             let freed = ctx.thaw.as_ref().and_then(|fence| thaw.next_free(fence));
             let Some((ev, arrival)) = freed else { break };
-            let reclaiming = intake::Reclaiming {
+            let amid = intake::Amid {
                 bulk: &mut bulk,
                 readmission: &mut readmission,
                 parks: &mut parks,
+                panics: &mut panics,
             };
-            panics.note(intake::take(&ctx, ev, arrival, reclaiming, None).await);
+            intake::take(&ctx, ev, arrival, amid, None).await;
         }
         let mut cmds = Vec::new();
         match work {
@@ -590,13 +591,13 @@ pub async fn run(
                         }
                     }
                 } else {
-                    let reclaiming = intake::Reclaiming {
+                    let amid = intake::Amid {
                         bulk: &mut bulk,
                         readmission: &mut readmission,
                         parks: &mut parks,
+                        panics: &mut panics,
                     };
-                    let taken = intake::take(&ctx, ev, arrival, reclaiming, Some(&mut thaw));
-                    panics.note(taken.await);
+                    intake::take(&ctx, ev, arrival, amid, Some(&mut thaw)).await;
                 }
             }
             Work::Thawed => {}
