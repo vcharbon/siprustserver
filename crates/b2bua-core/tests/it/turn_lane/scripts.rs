@@ -1,8 +1,8 @@
 //! The scripts the turn lane and its fuzz target start every case from: a
 //! call dialled toward bob, answered, refused, rerouted, re-INVITEd,
 //! updated, reliably provisioned, cancelled, referred and transferred; a
-//! call under a session timer; and bob's early media under each masking
-//! strategy.
+//! call under a session timer, the parties' own or the stack's; and bob's
+//! early media under each masking strategy.
 
 use call::features::RelayFirst18xStrategy;
 use call::TimerType;
@@ -29,6 +29,9 @@ const RELIABLE_EARLY_MEDIA: &[(&str, &str)] =
 /// bob's 2xx taking part in alice's session timer (RFC 4028 §9).
 const TIMED_ANSWER: &[(&str, &str)] =
     &[("Require", "timer"), ("Session-Expires", "1800;refresher=uac"), ("Min-SE", "90")];
+
+/// bob taking an UPDATE (RFC 3311 §5.1).
+const TAKES_UPDATE: &[(&str, &str)] = &[("Allow", "INVITE, ACK, CANCEL, BYE, UPDATE")];
 
 /// The scripts every case starts from.
 pub fn scripts() -> Vec<Script> {
@@ -108,7 +111,41 @@ pub fn scripts() -> Vec<Script> {
             Step::AnswersSent("b-2", 200),
         ],
     ));
+    all.extend(own_timer_scripts());
     all
+}
+
+/// The scripts of a call the stack runs session timers on: each side
+/// refreshed by it, then bob's session at its end; and bob refusing the
+/// interval of the INVITE that dials him, then refreshing his own session.
+fn own_timer_scripts() -> [Script; 2] {
+    let script = |name, steps| Script { name, setup: Setup::OwnTimers, steps };
+    [
+        script(
+            "own-timers-refreshed",
+            vec![
+                Step::AnswersWith("b-1", 200, TAKES_UPDATE.to_vec()),
+                Step::AliceAcks,
+                Step::FiresOn(TimerType::SessionRefresh, "b-1"),
+                Step::AnswersSent("b-1", 200),
+                Step::FiresOn(TimerType::SessionRefresh, "a"),
+                Step::AnswersSent("a", 200),
+                Step::FiresOn(TimerType::SessionExpiry, "b-1"),
+                Step::AnswersSent("b-1", 200),
+            ],
+        ),
+        script(
+            "own-timers-dialled-again",
+            vec![
+                Step::AnswersWith("b-1", 422, vec![("Min-SE", "3600")]),
+                Step::AnswersLast("b-1", Method::Invite, 200),
+                Step::AliceAcks,
+                Step::SendsBare("b-1", Method::Update),
+                Step::Sends("a", Method::Bye),
+                Step::AnswersSent("b-1", 200),
+            ],
+        ),
+    ]
 }
 
 /// The scripts of a plain call, by name.

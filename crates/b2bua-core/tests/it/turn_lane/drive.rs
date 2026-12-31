@@ -5,7 +5,9 @@
 //! one step's SIP text mutated when the case says so.
 
 use b2bua_core::turn_driver::{Driver, Session, Step};
-use call::features::{Relay18xMessages, RelayFirst18xStrategy, RelayFirst18xTo180Feature};
+use call::features::{
+    Relay18xMessages, RelayFirst18xStrategy, RelayFirst18xTo180Feature, SessionTimer, SessionTimers,
+};
 use call::{Call, CallModelState};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser, SipRequest, SipResponse};
@@ -19,6 +21,8 @@ pub enum Setup {
     Plain,
     /// alice's INVITE asks for a session timer (RFC 4028).
     SessionTimer,
+    /// The stack runs a session timer of its own on each side (ADR-0094).
+    OwnTimers,
     /// bob's early media masked from alice under `strategy`
     /// (`relay_first_18x_to_180`), every 18x relayed downgraded.
     EarlyMedia(RelayFirst18xStrategy),
@@ -33,6 +37,10 @@ pub fn driver(setup: Setup) -> Driver {
     match setup {
         Setup::Plain => Driver::new(),
         Setup::SessionTimer => Driver::new().with_caller_lines(SESSION_TIMER),
+        Setup::OwnTimers => Driver::new().with_route(|route| {
+            let side = Some(SessionTimer { interval_sec: 600, min_se_sec: 90 });
+            route.features.session_timers = Some(SessionTimers { caller: side, callee: side });
+        }),
         Setup::EarlyMedia(strategy) => Driver::new().with_route(|route| {
             route.features.relay_first_18x_to_180 =
                 Some(RelayFirst18xTo180Feature { strategy, messages: Relay18xMessages::All });
