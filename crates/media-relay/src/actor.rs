@@ -43,7 +43,7 @@ pub fn spawn(
     let (arrivals_tx, arrivals) = mpsc::channel(ARRIVALS_MAX);
     let (notices_tx, notices) = mpsc::unbounded_channel();
     let actor = Actor::new(net, config, arrivals_tx, notices_tx);
-    tokio::spawn(actor.run(commands, arrivals));
+    tokio::spawn(stealable::run(actor.run(commands, arrivals)));
     (RelayHandle { commands: commands_tx }, notices)
 }
 

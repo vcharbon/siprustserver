@@ -23,6 +23,8 @@ http-net = { path = "../http-net" }
 lock-poison = { path = "../lock-poison" }
 rtpengine-ng = { path = "../rtpengine-ng" }
 sip-net = { path = "../sip-net" }
+# The reader of the replies is taken up by any free thread.
+stealable = { path = "../stealable" }
 task-restart = { path = "../task-restart" }
 thiserror = { workspace = true }
 tokio = { workspace = true }

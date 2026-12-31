@@ -2904,6 +2904,7 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-pcap",
+ "stealable",
  "tokio",
 ]
 
@@ -2936,6 +2937,7 @@ dependencies = [
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
+ "stealable",
  "thiserror 2.0.21",
  "tokio",
 ]
