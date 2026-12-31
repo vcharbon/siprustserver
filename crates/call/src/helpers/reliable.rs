@@ -42,11 +42,11 @@ pub enum Arrival {
 /// The record of the provisional `id` names, looked for from the newest: the
 /// one a turn is about costs nothing for the ones before it.
 pub fn provisional<'a>(call: &'a Call, id: &ProvisionalId) -> Option<&'a Provisional> {
-    call.provisionals.iter().rev().find(|p| p.id == *id)
+    call.provisionals.iter().rev().find(|p| p.id.names_as(id))
 }
 
 fn provisional_mut<'a>(call: &'a mut Call, id: &ProvisionalId) -> Option<&'a mut Provisional> {
-    call.provisionals.iter_mut().rev().find(|p| p.id == *id)
+    call.provisionals.iter_mut().rev().find(|p| p.id.names_as(id))
 }
 
 /// Whether the record of `id` is a copy, out of order, or the next of its
