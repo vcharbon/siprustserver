@@ -43,6 +43,7 @@ mod scene;
 mod session_gone;
 mod session_names;
 mod session_notice;
+mod session_refresh;
 mod stale_source;
 mod told_before_the_message;
 mod unasked;

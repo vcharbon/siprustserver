@@ -26,6 +26,8 @@
 //! - `create_leg` — the new leg's INVITE, opening the attempt it dials
 //! - `originate` — requests the B2BUA sends itself (re-INVITE,
 //!   NOTIFY, in-dialog probes)
+//! - `session_refresh` — the refresh of a session this stack runs a timer on
+//!   (ADR-0094)
 //! - `subscription` — this stack as the notifier of a dialog's subscriptions:
 //!   a NOTIFY refused once its subscription is terminated, and this stack's
 //!   requests queued behind its own unanswered NOTIFY
@@ -78,6 +80,7 @@ mod resend_overtaken;
 mod respond;
 mod retire;
 mod select;
+mod session_refresh;
 mod settle;
 mod show_provisional;
 mod snapshot_answer;

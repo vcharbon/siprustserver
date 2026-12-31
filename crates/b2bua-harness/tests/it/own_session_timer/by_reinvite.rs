@@ -1,9 +1,9 @@
 //! The refresh of a party without UPDATE: a re-INVITE offering the description
-//! it holds, byte for byte, whatever left on the dialog since (ADR-0094).
+//! it holds, byte for byte (ADR-0094).
 
 use std::time::Duration;
 
-use b2bua_harness::B2buaScene;
+use b2bua_harness::{settle_until, B2buaScene};
 use call::{RefreshedBy, TerminationCause, TimeoutKind, TimerType};
 use scenario_harness::agent::Inbound;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
@@ -11,7 +11,7 @@ use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 
-use super::timed::{asks, due_in, every, hung_up_on, runs, scene, up, Lines, RELAY_WINDOW};
+use super::timed::{asks, due_in, every, hung_up_on, runs, scene, up, Lines, Up, RELAY_WINDOW};
 
 const HALF: Duration = Duration::from_secs(300);
 const WITHOUT_UPDATE: (&str, &str) = ("Allow", "INVITE, ACK, CANCEL, BYE");
@@ -37,8 +37,8 @@ async fn refreshed(s: &B2buaScene, (party, other): (&Agent, &Agent), held: &[u8]
 }
 
 /// bob, his `Allow` without UPDATE, is offered what alice's INVITE stated; then
-/// what her hold stated; then that again once she has offered another session
-/// he refused.
+/// what her hold stated; then, once he has refused another session she offered,
+/// the hold again under the version after that one's (RFC 3264 §8).
 #[tokio::test(start_paused = true)]
 async fn no_update_in_allow_refreshes_by_reinvite() {
     let s = scene("own-timer-by-reinvite", None, every(600)).await;
@@ -74,7 +74,13 @@ async fn no_update_in_allow_refreshes_by_reinvite() {
     s.bob.receive("ACK").await;
     resume.expect(488).await;
     s.h.advance(HALF).await;
-    refreshed(&s, both, &held, &held_answer).await;
+    let raised = String::from_utf8_lossy(&held).replace("alice 1 2", "alice 1 4");
+    assert_ne!(raised.as_bytes(), held, "past the version he refused");
+    for _ in 0..2 {
+        refreshed(&s, both, raised.as_bytes(), &held_answer).await;
+        s.h.advance(HALF).await;
+    }
+    refreshed(&s, both, raised.as_bytes(), &held_answer).await;
 
     s.hangup(&mut call.alice).await;
     let _report = s.finish().await;
@@ -93,7 +99,8 @@ async fn a_caller_without_update_is_offered_the_answer_she_holds() {
     refreshed(&s, (&s.alice, &s.bob), &held, ON_HOLD).await;
     assert_eq!(runs(&s, "a"), Some((600, RefreshedBy::Us)));
 
-    let mut hers = call.alice.send_request(InDialogMethod::Invite).with_sdp(OFFER_SDP).send().await;
+    let resumes = OFFER_SDP.replace("alice 1 1", "alice 1 3");
+    let mut hers = call.alice.send_request(InDialogMethod::Invite).with_sdp(&resumes).send().await;
     s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     hers.expect(200).await;
     call.alice.ack(None).await;
@@ -135,4 +142,87 @@ async fn refused_for_ever(
 async fn refused_reinvites_are_bounded() {
     refused_for_ever("own-timer-reinvite-491", (491, "Request Pending"), &[], 16).await;
     refused_for_ever("own-timer-reinvite-488", (488, "Not Acceptable Here"), &[], 4).await;
+}
+
+/// bob, without UPDATE, his refresh leaving at half the interval.
+async fn we_reinvite_bob(name: &str) -> (B2buaScene, Up) {
+    let s = scene(name, None, every(600)).await;
+    let call = up(&s, &[], &[WITHOUT_UPDATE]).await;
+    s.h.advance(HALF).await;
+    (s, call)
+}
+
+/// bob rings the refresh, which alice does not hear of, and never answers it:
+/// no other leaves over it, and the call ends at its expiry.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_that_rings_for_good_ends_at_the_expiry() {
+    let (s, _call) = we_reinvite_bob("own-timer-reinvite-rings").await;
+    let mut refresh = s.bob.receive("INVITE").await;
+    refresh.respond(180, "Ringing").await;
+    s.h.advance(Duration::from_secs(267)).await;
+    let read = (s.alice.take_queued().await, s.bob.take_queued().await);
+    assert!(matches!(read, (None, None)), "one refresh, his alone: {read:?}");
+    s.h.advance(Duration::from_secs(1)).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    let mut bye = s.bob.receive("BYE").await;
+    refresh.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    bye.respond(200, "OK").await;
+    settle_until(|| s.b2bua.cdr_records().len() == 1).await;
+    let cause = s.b2bua.cdr_records()[0].termination.as_ref().map(|t| t.cause);
+    assert_eq!(cause, Some(TerminationCause::Timeout(TimeoutKind::SessionExpired)));
+    let _report = s.finish().await;
+}
+
+/// bob answers the refresh past its Timer B, when nothing awaits it: the next
+/// leaves a step after that timer, and he takes it.
+#[tokio::test(start_paused = true)]
+async fn a_silent_reinvite_is_sent_again() {
+    let (s, mut call) = we_reinvite_bob("own-timer-reinvite-silent").await;
+    let mut lost = s.bob.receive("INVITE").await;
+    s.h.advance(Duration::from_secs(33)).await;
+    assert!(s.alice.take_queued().await.is_none(), "no BYE at Timer B");
+    s.bob.drain_tu().await;
+    lost.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    s.h.advance(Duration::from_secs(9)).await;
+    let mut again = s.bob.receive("INVITE").await;
+    assert!(again.request().cseq().seq() > lost.request().cseq().seq());
+    again.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    s.bob.receive("ACK").await;
+    s.h.advance(RELAY_WINDOW).await;
+    assert_eq!(due_in(&s, "b-1", &TimerType::SessionExpiry), Some(568));
+    s.hangup(&mut call.alice).await;
+    let _report = s.finish().await;
+}
+
+/// The refresh answered that the dialog is gone, or that he timed out, ends
+/// the call at once.
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_answered_481_or_408_ends_the_call() {
+    for (name, status, reason) in [
+        ("own-timer-reinvite-481", 481, "Call/Transaction Does Not Exist"),
+        ("own-timer-reinvite-408", 408, "Request Timeout"),
+    ] {
+        let (s, _call) = we_reinvite_bob(name).await;
+        s.bob.receive("INVITE").await.respond(status, reason).await;
+        s.bob.receive("ACK").await;
+        assert_eq!(hung_up_on(&s).await, TerminationCause::RemoteFinal);
+        let _report = s.finish().await;
+    }
+}
+
+/// alice hangs up as the refresh is out, and bob's 2xx to it crosses the BYE:
+/// it is ACKed all the same.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_to_a_refresh_crossing_the_end_is_acked() {
+    let (s, mut call) = we_reinvite_bob("own-timer-reinvite-crosses-bye").await;
+    let mut refresh = s.bob.receive("INVITE").await;
+    let mut hers = call.alice.bye().await;
+    refresh.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let mut bye = s.bob.receive("BYE").await;
+    s.bob.receive("ACK").await;
+    bye.respond(200, "OK").await;
+    hers.expect(200).await;
+    let _report = s.finish().await;
 }

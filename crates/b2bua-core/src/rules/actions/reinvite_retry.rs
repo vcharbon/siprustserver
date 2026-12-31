@@ -267,16 +267,21 @@ fn refuses_earlier_send(d: &Dialog, resp: &SipResponse) -> bool {
 /// Record what `resp`, not kept from the rules by
 /// [`ActionExecutor::hold_refused_reinvite`], makes of the offer in the
 /// request it answers on `leg_id` ([`note_offer_settled`]): the answered
-/// record `resolved` names, or this stack's own re-INVITE.
+/// record `resolved` names, or this stack's own re-INVITE. One that refreshes a
+/// session (ADR-0094) is then the answered record: a refusal closes its round
+/// before the rules read it, and nothing else would name it to them.
 pub(crate) fn offer_answered(
     call: &mut Call,
     leg_id: &str,
-    resolved: &Resolved,
+    resolved: &mut Resolved,
     resp: &SipResponse,
 ) {
     let own = own_reinvite_answered(call, leg_id, resolved, resp);
     if let Some((holder, record)) = resolved.record.as_deref().or(own.as_ref()) {
         note_offer_settled(call, leg_id, (holder, record), Some(resp.status()));
+    }
+    if let Some(refresh) = own.filter(|(_, record)| record.is_session_refresh()) {
+        resolved.record = Some(Box::new(refresh));
     }
 }
 

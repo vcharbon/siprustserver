@@ -90,7 +90,10 @@ pub use model::{
     Unacked2xx, EARLIER_ACKS_PER_CALL, EARLIER_ACKS_PER_DIALOG, PENDING_TARGETS_PER_DIALOG,
 };
 // The request records a call's dialogs hold (ADR-0055 §2).
-pub use model::{DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR};
+pub use model::{
+    DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR,
+    SESSION_REFRESH_AUTHOR,
+};
 // The retained emission every dialog-level retransmission repeats (ADR-0032 X3)
 // and the obligation that discharges its ladder (X4).
 pub use model::{AnsweredRequest, Obligation, OffTurnRequest, Repeat, Repeated, RetainedEmission};

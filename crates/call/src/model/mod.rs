@@ -126,6 +126,7 @@ pub use record::{
 pub use relay_owner::RelayOwner;
 pub use request_record::{
     DialogUsage, HostPort, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR,
+    SESSION_REFRESH_AUTHOR,
 };
 pub use sdp_session::{
     DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription, StatedVersions,

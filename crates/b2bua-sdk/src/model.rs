@@ -632,6 +632,14 @@ pub enum RuleAction {
         /// [`RelayedFinal::none`] when the B2BUA answers on its own behalf.
         relayed: RelayedFinal,
     },
+    /// Refresh the session the stack runs with `leg_id`'s party where it is
+    /// the stack's to refresh (RFC 4028 §7.4, ADR-0094): an UPDATE without a
+    /// body where the party takes one, else a re-INVITE offering the
+    /// description it holds. One that cannot leave now is due again a step
+    /// later.
+    RefreshSession {
+        leg_id: String,
+    },
 }
 
 /// One snooze of a timer, under the maximum its rule stated: what

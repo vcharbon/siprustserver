@@ -2,12 +2,12 @@
 //! before the rules read them.
 
 use call::helpers::{find_leg, update_leg, Resolved};
-use call::{Call, Leg, LegSessionTimer};
+use call::{Call, Leg, LegSessionTimer, TimerKey, TimerType};
 use sip_message::generators;
 use sip_message::header::Allow;
 use sip_message::{Method, SipRequest, SipResponse};
 
-use super::{machine, note_allow, note_party, note_request, settle};
+use super::{machine, note_allow, note_party, note_request, settle, update_unserved};
 use crate::effects::HandlerEffects;
 use crate::rules::actions::target_refresh::answers_sent_refresh;
 
@@ -26,8 +26,8 @@ pub(crate) fn asked(call: &mut Call, leg_id: &str, req: &SipRequest) {
 }
 
 /// Read `resp`, the first copy of a response received on `leg_id`: the floor
-/// of a 422, the `Allow` of any, and the session a 2xx starts or refreshes
-/// ([`starts_session`]) from `now_ms`.
+/// of a 422, the `Allow` of any, the refusal of a refresh ([`refused`]), and the
+/// session a 2xx starts or refreshes ([`starts_session`]) from `now_ms`.
 pub(crate) fn answered(
     call: &mut Call,
     fx: &mut HandlerEffects,
@@ -45,7 +45,7 @@ pub(crate) fn answered(
         note_allow(timer, resp.token_set::<Allow>().and_then(Result::ok));
     });
     if !(200..300).contains(&resp.status()) {
-        return;
+        return refused(call, leg_id, resp, resolved);
     }
     let Some(leg) = find_leg(call, leg_id) else { return };
     let Some(timer) = leg.session_timer.as_deref() else { return };
@@ -56,6 +56,28 @@ pub(crate) fn answered(
     let stated = generators::session_interval(headers);
     let running = machine::takes(timer, stated, generators::session_refresher(headers));
     settle(call, fx, leg_id, running, now_ms);
+}
+
+/// Read `resp`, a response other than a 2xx on `leg_id`, as the refusal of this
+/// stack's refresh where it is one: an UPDATE the party does not serve is not
+/// asked of it again, and any other refusal is counted, unless the session was
+/// refreshed while the refresh was out.
+fn refused(call: &mut Call, leg_id: &str, resp: &SipResponse, resolved: &Resolved) {
+    let answered = resolved.record.as_deref().filter(|(_, r)| r.is_session_refresh());
+    let (Some((_, record)), true) = (answered, resp.status() >= 300) else { return };
+    let since = armed(call, &TimerKey::leg(TimerType::SessionRefresh, leg_id));
+    let unserved = update_unserved(&record.method, resp.status());
+    update_timer(call, leg_id, |timer| {
+        if unserved {
+            timer.peer_takes_update = false;
+        } else if !since {
+            timer.refused = timer.refused.saturating_add(1);
+        }
+    });
+}
+
+fn armed(call: &Call, key: &TimerKey) -> bool {
+    call.timers.iter().any(|t| &t.key == key)
 }
 
 /// Whether the 2xx `resp` starts `leg`'s session or refreshes the one that

@@ -32,11 +32,15 @@ come back before it. Relayed between the parties, it runs only where both suppor
 4. **We offer without choosing the refresher.** We honour the peer's choice, and take the role when
    it makes none. A bare 2xx leaves it to us, at our interval.
 5. **A refresh is an UPDATE without a body**, when the peer's last `Allow` lists it. Otherwise it is
-   a re-INVITE with the description the peer holds, byte for byte. Neither reaches the other party.
+   a re-INVITE with the description the peer holds, byte for byte; once the peer has refused a later
+   offer, that description leaves under the version after it. Neither reaches the other party, and the
+   media relay is told of neither. One due while another exchange is open on the dialog waits 10 s.
 6. **A peer's UPDATE without a body is answered here.** Any offer is relayed, and its 2xx refreshes
    both legs.
-7. **A refresh that reached nobody, or drew no answer, is sent again until the expiry** (D1). One
-   answered with a refusal is sent again three times at most.
+7. **A refresh that reached nobody, or drew no answer, is sent again 10 s later until the expiry**
+   (D1). One answered with a refusal is sent again three times at most, 10 s later or at its
+   `Retry-After` if longer; at once when a 422 states a floor, or as a re-INVITE when the peer serves
+   no UPDATE. A re-INVITE refused for now is retried by ADR-0075 before that counts as one refusal.
 8. **The call ends at the interval less the smaller of 32 s and a third of it**, whoever owed the
    refresh. The cause is a timeout of its own, `session_expired`.
 9. **A leg with a running timer takes no OPTIONS**, unless its interval is longer than the time

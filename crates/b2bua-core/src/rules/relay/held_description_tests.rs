@@ -5,7 +5,7 @@ use call::{Call, Ladder, LegState, ResponderAck};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{DescriptionAt, SipMessage, SipParser, SipRequest};
 
-use super::{later_response, LaterResponse};
+use super::{later_response, note_offer_settled, LaterResponse};
 use crate::config::{AsWritten, B2buaConfig};
 use crate::initial_invite::build_initial_call;
 use crate::rules::relay::sdp_dialogs::dialog_session;
@@ -128,5 +128,27 @@ fn a_prack_answers_the_offer_its_provisional_carried_and_offers_otherwise() {
         continue_on_leg(&mut c, "a", None, Author::Stack, rides, bare, &AsWritten);
         let expected = carried_offer.then_some(offer);
         assert_eq!(held_by_a(&c), expected, "the provisional carried an offer: {carried_offer}");
+    }
+}
+
+/// `a` takes an offer of this stack's own: she holds it where this stack runs a
+/// session timer with her, whose refresh offers it again. A refusal moves
+/// nothing, and neither does a 2xx on a leg that runs none.
+#[test]
+fn an_own_offer_taken_is_held_where_a_session_timer_runs() {
+    let every = call::features::SessionTimer { interval_sec: 600, min_se_sec: 90 };
+    let own = call::RequestRecord {
+        origin: call::RequestOrigin::Own,
+        offered: true,
+        ..call::RequestRecord::relayed("UPDATE", 2, 0)
+    };
+    for (timed, status, held) in [(true, 200, true), (true, 488, false), (false, 200, false)] {
+        let mut c = call();
+        c.a_leg.session_timer = timed.then(|| Box::new(call::LegSessionTimer::new(every)));
+        let offer = offered_to_a(&mut c);
+        let id = c.a_leg.dialogs.iter().next().expect("a's dialog").id();
+        let holder = call::helpers::RecordHolder::Dialog(id);
+        note_offer_settled(&mut c, "a", (&holder, &own), Some(status));
+        assert_eq!(held_by_a(&c), held.then_some(offer), "timed: {timed}, answered {status}");
     }
 }

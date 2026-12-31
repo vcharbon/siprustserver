@@ -1,5 +1,6 @@
 //! The UPDATEs this stack answers itself rather than relaying (RFC 3311
-//! §5.2): one that meets glare, and one with no relayable peer dialog to ride.
+//! §5.2): one that meets glare, one with no relayable peer dialog to ride, and
+//! one that refreshes the session this stack runs with its sender.
 
 use b2bua_sdk::model::{Match, RuleAction, RuleDefinition};
 
@@ -13,7 +14,12 @@ use super::core_rules::{ok, rule};
 pub(super) fn update_glare() -> RuleDefinition {
     rule(
         "update-glare",
-        &["relay-update", "update-peer-unavailable", "offerless-update-answered-locally"],
+        &[
+            "relay-update",
+            "update-peer-unavailable",
+            "offerless-update-answered-locally",
+            "session-refresh-answered-locally",
+        ],
         Match::request().method("UPDATE").filter(|ctx| ctx.update_refusal().is_some()),
         |ctx| {
             let refusal = ctx.update_refusal()?;
@@ -61,13 +67,28 @@ pub(super) fn offerless_update_answered_locally() -> RuleDefinition {
                 && !ctx.sent_request_pending()
                 && ctx.request().is_some_and(|r| r.body().is_empty())
         }),
-        |_ctx| {
-            ok(vec![RuleAction::Respond {
-                status: 200,
-                reason: "OK".into(),
-                body: vec![],
-                content_type: None,
-            }])
-        },
+        |_ctx| ok(vec![respond_ok()]),
     )
+}
+
+/// `session-refresh-answered-locally`: a bodyless UPDATE in the session this
+/// stack runs a timer on with its sender (ADR-0094) refreshes that leg alone,
+/// so it is answered 200 here, the other party reached or not, serving UPDATE
+/// or not. The 2xx states the timer as the turn lands.
+pub(super) fn session_refresh_answered_locally() -> RuleDefinition {
+    rule(
+        "session-refresh-answered-locally",
+        &["relay-update", "update-peer-unavailable", "offerless-update-answered-locally"],
+        Match::request().method("UPDATE").filter(|ctx| {
+            let timer = ctx.source_leg().and_then(|leg| leg.session_timer.as_ref());
+            timer.is_some_and(|timer| timer.running.is_some())
+                && ctx.request().is_some_and(|r| r.body().is_empty())
+        }),
+        |_ctx| ok(vec![respond_ok()]),
+    )
+}
+
+/// A bare 200 to the current request.
+fn respond_ok() -> RuleAction {
+    RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None }
 }

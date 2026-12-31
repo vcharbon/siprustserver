@@ -13,6 +13,9 @@ use super::timed::{every, routed, runs, up, HE_REFRESHES, RELAY_WINDOW, SHE_REFR
 /// The probe's production period, whose idle window is 900 seconds.
 const PROBE: Duration = Duration::from_secs(300);
 
+/// Past the longest call here.
+const LONGEST_CALL_MS: i64 = 3 * 3_600_000;
+
 /// A stack probing every [`PROBE`], its sides stated so.
 async fn probing(
     name: &str,
@@ -20,8 +23,10 @@ async fn probing(
     callee: Option<SessionTimer>,
 ) -> B2buaScene {
     B2buaScene::with_b2bua(name, |bob| {
-        routed(bob, (caller, callee), |_| {})
-            .tune(|c| c.keepalive_interval_sec = PROBE.as_secs().cast_signed())
+        routed(bob, (caller, callee), |route| {
+            route.features.platform.max_duration_ms = LONGEST_CALL_MS;
+        })
+        .tune(|c| c.keepalive_interval_sec = PROBE.as_secs().cast_signed())
     })
     .await
 }

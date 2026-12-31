@@ -96,7 +96,7 @@ pub(crate) fn still_owed_bare_ack<'a>(call: &'a RuleCall) -> impl Iterator<Item 
         .map(|leg| leg.leg_id.clone())
 }
 
-fn keepalive_interval(ctx: &RuleContext) -> i64 {
+pub(super) fn keepalive_interval(ctx: &RuleContext) -> i64 {
     // The in-dialog OPTIONS keepalive interval is an operator/worker knob
     // (`B2buaConfig::keepalive_interval_sec`, production default 300 s,
     // `B2BUA_KEEPALIVE_SEC` override), not a per-call feature: a 30 s poke breaks
@@ -942,30 +942,6 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
             ])
         })
         .runs_while_terminating(),
-        // Every interval, each peered leg is probed with an in-dialog OPTIONS
-        // (RFC 3261 §11). The probe has one deadline, its own transaction's
-        // Timer F; what ends the call on it is `super::keepalive_failure`'s.
-        rule(
-            call::KEEPALIVE_AUTHOR,
-            &[],
-            Match::timer().timer_type(TimerType::Keepalive).call_state(CallModelState::Active),
-            |ctx| {
-                let mut actions = Vec::new();
-                for leg_id in ctx.call.all_peered_legs() {
-                    actions.push(RuleAction::SendRequestToLeg {
-                        leg_id: leg_id.clone(),
-                        method: "OPTIONS".into(),
-                        body: None,
-                        headers: vec![],
-                    });
-                }
-                actions.push(RuleAction::arm(
-                    TimerKey::call(TimerType::Keepalive),
-                    TimerDelay::secs(keepalive_interval(ctx)),
-                ));
-                ok(actions)
-            },
-        ),
         // ── ladder give-ups (ADR-0032 X4/X5) ─────────────────────────────────
         // The one ladder event a rule sees is a 2xx's `RepeatGiveUp
         // { obligation }`, its timers already scrubbed; these CORE rules say

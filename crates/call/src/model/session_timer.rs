@@ -20,8 +20,8 @@ pub struct LegSessionTimer {
     /// The largest `Min-SE` of the party's 422s and requests on the leg, in
     /// seconds; `0` before one.
     pub min_se_seen: u32,
-    /// Whether the party takes an UPDATE: its last `Allow` lists it, and it
-    /// refused none as a method it does not serve.
+    /// Whether the party takes an UPDATE: its last `Allow` lists it, until it
+    /// refuses one as a method it does not serve.
     pub peer_takes_update: bool,
     /// What the party's open INVITE and UPDATE ask of the timer, for the 2xx
     /// this stack answers each with, at most [`ASKED_TIMERS_PER_LEG`]. Written

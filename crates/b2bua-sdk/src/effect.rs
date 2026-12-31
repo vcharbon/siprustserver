@@ -139,7 +139,8 @@ impl RuleAction {
             | RuleAction::SendRequestToLeg { .. }
             | RuleAction::SendProvisionalToLeg { .. }
             | RuleAction::SendReinvite { .. }
-            | RuleAction::SendNotify { .. } => EffectKind::LegMessage,
+            | RuleAction::SendNotify { .. }
+            | RuleAction::RefreshSession { .. } => EffectKind::LegMessage,
             // Call-lifecycle commands — the one service → global hop (X3).
             RuleAction::BeginTermination { .. }
             | RuleAction::TerminateCall { .. }

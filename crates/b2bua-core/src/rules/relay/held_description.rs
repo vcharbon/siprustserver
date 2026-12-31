@@ -112,7 +112,9 @@ pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: Option<
 /// ([`DialogSdpSession::offer_refused`]), which a 2xx leaves nothing of.
 /// Nothing on a provisional, where the request offered none, where a reliable
 /// provisional of the peer's had answered the INVITE's offer (RFC 3262 §5),
-/// the exchange then complete, or on a retired dialog.
+/// the exchange then complete, or on a retired dialog. On a leg this stack runs
+/// a session timer on, the peer that takes this stack's own offer holds it,
+/// for a refresh to offer again ([`held_by_peer`](super::held_by_peer)).
 pub(crate) fn note_offer_settled(
     call: &mut Call,
     leg_id: &str,
@@ -131,6 +133,10 @@ pub(crate) fn note_offer_settled(
         );
     if provisional || !record.offered || !offers_in(&method) || answered {
         return;
+    }
+    let timed = call::helpers::find_leg(call, leg_id).is_some_and(|l| l.session_timer.is_some());
+    if timed && record.is_own() && status.is_some_and(|status| status < 300) {
+        return note_offer_answered(call, leg_id, Some(dialog));
     }
     let Some(state) = dialog_session_mut(call, leg_id, Some(dialog)) else { return };
     match status {

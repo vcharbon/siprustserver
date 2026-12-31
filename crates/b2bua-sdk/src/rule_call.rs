@@ -308,6 +308,11 @@ impl<'a> RuleCall<'a> {
         call::helpers::snoozes(self.0, key)
     }
 
+    /// Whether `key` is armed.
+    pub fn timer_armed(&self, key: &call::TimerKey) -> bool {
+        self.0.timers.iter().any(|t| &t.key == key)
+    }
+
     // ── bookkeeping (read-only; written via `AddCdrEvent`) ───────────────
     pub fn cdr_events(&self) -> &'a [CdrEvent] {
         &self.0.cdr_events

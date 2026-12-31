@@ -62,6 +62,11 @@ pub enum DialogUsage {
 /// that sends it.
 pub const KEEPALIVE_AUTHOR: &str = "keepalive";
 
+/// The [`RequestRecord::author`] of the UPDATE or re-INVITE that refreshes a
+/// session on this stack's own account (ADR-0094): the id of the rule that
+/// sends it.
+pub const SESSION_REFRESH_AUTHOR: &str = "session-refresh";
+
 /// The transaction this side put on the wire for a record: what a client
 /// transaction rebuilt from the record retransmits under the same branch
 /// (RFC 3261 §17.1.2.2).
@@ -299,6 +304,12 @@ impl RequestRecord {
         self.is_own()
             && self.method == "OPTIONS"
             && self.author.as_deref() == Some(KEEPALIVE_AUTHOR)
+    }
+
+    /// Whether the record is this stack's own refresh of a session
+    /// ([`SESSION_REFRESH_AUTHOR`]), an UPDATE or a re-INVITE.
+    pub fn is_session_refresh(&self) -> bool {
+        self.is_own() && self.author.as_deref() == Some(SESSION_REFRESH_AUTHOR)
     }
 
     /// The branch the sent request left with; `None` where the record holds

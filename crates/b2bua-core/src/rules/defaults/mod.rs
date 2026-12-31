@@ -10,6 +10,7 @@
 //!   registers in its place: one rule per `/call/failure` outcome.
 //! - `handle_481` — what a 481 ends: the dialog it answers in, when that
 //!   dialog still stands, and with it the call.
+//! - `keepalive` — the in-dialog OPTIONS probe, and the legs it leaves out.
 //! - `non_invite_failure` — the failures to a PRACK or a NOTIFY that are not
 //!   relayed back: a relayed PRACK's answered 200, this stack's own absorbed.
 //! - `reaper_verdicts` — the bodies of the rules that handle the call
@@ -22,8 +23,10 @@
 //!   apply identically.
 //! - `session_expiry` — the end of a call one of whose sessions nobody
 //!   refreshed (ADR-0094).
+//! - `session_refresh` — the refresh of a session this stack runs, and what
+//!   its answer or its silence means (ADR-0094).
 //! - `update_answers` — the UPDATEs answered here rather than relayed: glare,
-//!   and no relayable peer dialog.
+//!   no relayable peer dialog, and the refresh of a session this stack runs.
 //!
 //! The 18x-policy and transfer rule families do NOT live here — see
 //! `rules::relay_first_18x`, `rules::promote_pem`, `rules::refer_transfer`.
@@ -32,6 +35,7 @@ mod compose;
 mod core_rules;
 mod failover_rules;
 mod handle_481;
+mod keepalive;
 mod keepalive_failure;
 mod non_invite_failure;
 mod re_ack;
@@ -40,6 +44,7 @@ mod reinvite_cancel;
 mod request_timeouts;
 mod route_fold;
 mod session_expiry;
+mod session_refresh;
 mod straggler;
 mod update_answers;
 

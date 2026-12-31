@@ -189,7 +189,7 @@ fn chain_turn(
             let leg = source_leg_id;
             let fx = &mut ladder_fx;
             if !held {
-                offer_answered(&mut call, leg, &resolved, resp);
+                offer_answered(&mut call, leg, &mut resolved, resp);
             }
             response_facts::record(&mut exec, &mut call, fx, leg, resp, screened);
             // Only the final on this stack's NOTIFY's own transaction ends

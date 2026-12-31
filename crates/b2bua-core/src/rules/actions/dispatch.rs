@@ -202,6 +202,7 @@ impl ActionExecutor<'_> {
             | RuleAction::SendProvisionalToLeg { .. }
             | RuleAction::SendReinvite { .. }
             | RuleAction::SendNotify { .. } => self.send_authored(action, call, fx),
+            RuleAction::RefreshSession { leg_id } => self.refresh_session(call, fx, leg_id),
             RuleAction::TrackEarlyDialog { leg_id, b_tag } => {
                 self.ensure_b_early_dialog(call, ctx, leg_id, b_tag);
             }

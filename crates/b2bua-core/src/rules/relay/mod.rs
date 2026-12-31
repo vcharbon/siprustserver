@@ -20,6 +20,7 @@
 //! - `failure_ext` — the relayed-failure-headers `Call.ext` slot
 //! - `sdp_session` — each dialog's one session across description authors
 //! - `owned_origin` — the origin this stack owns on a leg, where it owns one
+//! - `refresh_offer` — what a refresh of a session offers again (ADR-0094)
 //! - `sdp_role` — a description's role in its exchange, from the message it
 //!   rides
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
@@ -53,6 +54,7 @@ mod passthrough;
 mod past_bound;
 mod provisional_withhold;
 mod refer_id;
+mod refresh_offer;
 mod repeat;
 mod sdp_dialogs;
 mod sdp_role;
@@ -121,6 +123,7 @@ pub use owned_origin::{
     next_owned_origin_on, own_dialled_invite, own_on_dialog, own_on_released_dialog,
     state_leg_origin, ORIGIN_EXT,
 };
+pub(crate) use refresh_offer::{held_by_peer, offered_again};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, described_by_another,
     holds_anothers_other, in_dialog_session, next_origin_in_dialog, next_origin_on,

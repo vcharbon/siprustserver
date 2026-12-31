@@ -21,6 +21,15 @@ use super::select::{in_dialog_method, leg_at};
 use super::teardown::Relayed;
 use super::ActionExecutor;
 
+/// What a re-INVITE this stack originates offers.
+#[derive(Clone, Copy)]
+pub(super) enum Offered<'a> {
+    /// A description by its author, which continues the dialog's session.
+    By(relay::Author<'a>),
+    /// The one the peer holds ([`relay::offered_again`]).
+    Held,
+}
+
 impl ActionExecutor<'_> {
     /// Compose and send the NOTIFY on `leg_id`'s dialog `id`, the dialog's next
     /// CSeq, carrying `event`'s subscription state (RFC 6665 §8.1.2) and
@@ -144,7 +153,7 @@ impl ActionExecutor<'_> {
             content_type,
             descriptors,
             stated,
-            author,
+            Offered::By(author),
             retries,
         );
     }
@@ -157,7 +166,7 @@ impl ActionExecutor<'_> {
     /// ACK (§14.1 rule 2), waits unsent as a retry does
     /// ([`Self::defer_reinvite`]).
     #[allow(clippy::too_many_arguments)]
-    fn reinvite_stating(
+    pub(super) fn reinvite_stating(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,
@@ -166,7 +175,7 @@ impl ActionExecutor<'_> {
         content_type: Option<&str>,
         descriptors: &[sip_message::SipHeader],
         stated: Vec<sip_message::SipHeader>,
-        author: relay::Author<'_>,
+        offered: Offered<'_>,
         retries: u8,
     ) {
         let Some(leg) = leg_at(call, leg_id) else { return };
@@ -221,15 +230,22 @@ impl ActionExecutor<'_> {
         let capabilities =
             capabilities::for_reinvite(call, leg_id, creating.as_ref(), description.is_some());
         let leaving = relay::Leaving { body: body.to_vec(), content_type, headers: extra };
-        let relay::Leaving { body, content_type, headers: extra } = relay::continue_on_leg(
-            call,
-            leg_id,
-            Some(&dialog.id()),
-            author,
-            relay::Rides::Request { method: &Method::Invite, answers: None, from: None },
-            leaving,
-            self.config.sdp_form.as_ref(),
-        );
+        let relay::Leaving { body, content_type, headers: extra } = match offered {
+            Offered::Held => {
+                let policy = self.config.sdp_form.as_ref();
+                let body = relay::offered_again(call, leg_id, &t_id, leaving.body, policy);
+                relay::Leaving { body, ..leaving }
+            }
+            Offered::By(author) => relay::continue_on_leg(
+                call,
+                leg_id,
+                Some(&dialog.id()),
+                author,
+                relay::Rides::Request { method: &Method::Invite, answers: None, from: None },
+                leaving,
+                self.config.sdp_form.as_ref(),
+            ),
+        };
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via_on(
                 (self.config, relay::leg_home(call, leg_id)),
@@ -367,7 +383,7 @@ impl ActionExecutor<'_> {
                 content_type,
                 descriptors,
                 stated,
-                author,
+                Offered::By(author),
                 0,
             );
         }

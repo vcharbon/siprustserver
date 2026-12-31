@@ -1,0 +1,65 @@
+//! The stack's own refresh of a session (RFC 4028, ADR-0094) offers what the
+//! peer holds, which names the relay already: the relay is told nothing, and
+//! the media goes on where it went.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
+use b2bua_harness::B2buaSut;
+use call::features::{SessionTimer, SessionTimers};
+use media_harness::ClipName;
+
+use crate::hold::reoffer;
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, OFFER};
+
+const EVERY: SessionTimer = SessionTimer { interval_sec: 90, min_se_sec: 90 };
+const WITHOUT_UPDATE: &str = "INVITE, ACK, CANCEL, BYE";
+
+#[tokio::test(start_paused = true)]
+async fn a_refresh_by_reinvite_tells_the_relay_nothing() {
+    let anchored = Anchored::with("anchored-refresh", 4, |bob| {
+        let decide = move |_: &_| {
+            let mut route = route_to("127.0.0.1", bob);
+            let timers = SessionTimers { caller: Some(EVERY), callee: Some(EVERY) };
+            route.features.session_timers = Some(timers);
+            NewCallResponse::Route(route)
+        };
+        B2buaSut::builder(Arc::new(ScriptedDecisionEngine::builder().fallback(decide).build()))
+            .tune(|c| c.keepalive_interval_sec = 3600)
+    })
+    .await;
+    let s = &anchored.scene;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+    let invite = s.alice.invite(&s.bob).with_sdp(OFFER).with_header("Allow", WITHOUT_UPDATE);
+    let mut call = invite.through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let to_bob = uas.request().sdp().expect("the offer he holds").to_vec();
+    uas.respond(200, "OK").with_sdp(ANSWER).with_header("Allow", WITHOUT_UPDATE).await;
+    let to_alice = call.expect(200).await.sdp().expect("the answer she holds").to_vec();
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let heard = (Some(ClipName::Bob), Some(ClipName::Alice));
+    assert_eq!(anchored.exchange(&alice, &bob).await, heard);
+    let told = anchored.commands();
+
+    s.h.advance(Duration::from_secs(43)).await;
+    for (party, held, answer) in [(&s.alice, &to_alice, OFFER), (&s.bob, &to_bob, ANSWER)] {
+        let mut refresh = party.receive("INVITE").await;
+        assert_eq!(refresh.request().sdp(), Some(held.as_slice()));
+        refresh.respond(200, "OK").with_sdp(answer).with_header("Allow", WITHOUT_UPDATE).await;
+        party.receive("ACK").await;
+    }
+    assert_eq!(anchored.commands(), told, "the relay is told nothing of a refresh");
+    assert_eq!(anchored.exchange(&alice, &bob).await, heard);
+    let next = OFFER.replace(" 2890844526 IN", " 2890844527 IN") + "a=sendrecv\r\n";
+    let answered = ANSWER.replace(" 2808844564 IN", " 2808844565 IN") + "a=sendrecv\r\n";
+    reoffer(&anchored, &mut dialog, &next, &answered).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, heard);
+    alice.stop().await;
+    bob.stop().await;
+    s.hangup(&mut dialog).await;
+    anchored.finish().await;
+}

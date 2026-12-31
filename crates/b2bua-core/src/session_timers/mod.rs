@@ -1,7 +1,8 @@
 //! The session timers the stack runs on its own account, hop by hop (RFC 4028,
 //! ADR-0094): a leg takes the timer its side of the route states
 //! ([`latch_caller`], [`latch_dialled`]), the messages of the call negotiate it
-//! ([`receive`], [`send`]) and its expiry ends the call.
+//! ([`receive`], [`send`]), the rules `session-refresh*` refresh it where it is
+//! this stack's to refresh, and its expiry ends the call.
 //!
 //! A call that runs none ([`runs_own`]) passes through here unread: the parties'
 //! own timer is relayed. On one that does, no session-timer line of one leg
@@ -25,6 +26,19 @@ use crate::effects::{CriticalStateEffect, HandlerEffects};
 use crate::rules::relay::TIMER;
 use crate::rules::stated_headers::answering_leg;
 use crate::timer_arm::arm;
+
+/// How long after a refresh that did not refresh the session the next is due,
+/// and after one that could not leave.
+pub const REFRESH_STEP_MS: i64 = 10_000;
+
+/// The refusals of its refreshes after which this stack sends no other: the
+/// session's expiry decides.
+pub const REFUSALS_RETRIED: u8 = 3;
+
+/// Whether `status` says that a party serves no `method` where it is UPDATE.
+pub fn update_unserved(method: &str, status: u16) -> bool {
+    method == "UPDATE" && matches!(status, 405 | 501)
+}
 
 /// Whether the stack runs a session timer of its own on `call`: a leg holds
 /// one, or the route in force states one for a side.
