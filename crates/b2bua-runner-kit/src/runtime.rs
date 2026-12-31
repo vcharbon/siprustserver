@@ -134,3 +134,6 @@ mod tests {
         process.join().expect("the process thread ends");
     }
 }
+
+#[cfg(test)]
+mod driven_tests;
