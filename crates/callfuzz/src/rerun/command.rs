@@ -23,12 +23,15 @@ const OWN: [(&str, bool); 15] = [
     ("--report-interval-secs", true),
     ("--background-record-every", true),
     ("--linger-s", true),
-    ("--fuzz-audio", true),
+    (TALKS, true),
     ("--fuzz-call-seed", true),
     ("--scenario", true),
     ("--cps", true),
     ("--duration", true),
 ];
+
+/// The flag that has the parties of a run's calls talk.
+pub(super) const TALKS: &str = "--fuzz-audio";
 
 /// The network faults a run states by a flag of their word, each of which a
 /// replay takes away by a rate of 0.
@@ -130,15 +133,16 @@ impl Recorded {
         self.values("lane").next().map(|_| self.word())
     }
 
-    /// Why the run's calls have no seed, by its command: it states no flag of
-    /// the fuzzer's and places no shape of its.
+    /// Why the run's calls have no seed, by its command: it is not of the
+    /// [`GENERATOR`](super::GENERATOR), whose mix may be in its profile alone,
+    /// states no flag of the fuzzer's and places no shape of its.
     pub(super) fn seeded(&self) -> Result<(), String> {
         let flag = |arg: &String| arg.starts_with("--fuzz-");
         let drawn = self.values("scenario").any(|spec| shape_of(spec).starts_with("fz_"));
-        if drawn || self.argv[1..].iter().any(flag) {
+        let word = self.word();
+        if is_generator(word) || drawn || self.argv[1..].iter().any(flag) {
             return Ok(());
         }
-        let word = self.word();
         Err(format!("{word} drew no call from a seed: its command states no --fuzz- flag"))
     }
 
@@ -182,7 +186,7 @@ impl Recorded {
                 continue;
             };
             let value = stated.or_else(|| valued.then(|| args.next().cloned()).flatten());
-            talks |= flag == "--fuzz-audio";
+            talks |= flag == TALKS;
             let of_shape = |spec: &String| shape_of(spec) == call.shape;
             mix = mix.or(value.filter(|spec| flag == "--scenario" && of_shape(spec)));
         }
@@ -204,7 +208,7 @@ impl Recorded {
         kept.extend(own.into_iter().flat_map(|(flag, value)| [flag.to_string(), value]));
         kept.push("--message-records-whole".to_string());
         if talks {
-            kept.extend(["--fuzz-audio".to_string(), dir.display().to_string()]);
+            kept.extend([TALKS.to_string(), dir.display().to_string()]);
         }
         kept.extend(call.rates.iter().flat_map(|rate| {
             if takes_a_fault_away(rate) {

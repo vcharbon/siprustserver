@@ -27,7 +27,7 @@ import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { FlowExample } from "./flow-example.ts"
 import { FuzzGenerator } from "./fuzz-generator.ts"
-import { FuzzLane } from "./fuzz-lane.ts"
+import { type Fuzzed, FuzzLane } from "./fuzz-lane.ts"
 import type { Reader } from "./fuzz-failures.ts"
 import { JobRefused, JobUnread } from "./job-errors.ts"
 import type { CampaignInfo, FuzzError, FuzzOptions, Jobs } from "./job-surface.ts"
@@ -67,6 +67,10 @@ const CPS = 5
 const SEEDS = 1_000_000_000
 
 const BUILD = "Build callfuzz and callfuzz-load."
+
+/** What to do where the program that draws the calls of `fuzzed` does not run. */
+const repairOf = (fuzzed: Fuzzed): string =>
+  fuzzed.placedBy === "program" ? `Correct that program, or generator in the table [fuzz] of ${fuzzed.lane.file ?? fuzzed.lane.id}, then start the job again.` : BUILD
 
 const CORRECT = "Correct it, then start the job again."
 
@@ -217,7 +221,7 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
         const fuzzed = yield* fuzzedIn(yield* catalogued, options.lane)
         const { lane } = fuzzed
         const { generator } = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed, pack.binaries, process.env["PATH"] ?? ""), ({ detail, next }) => refuse(detail, next))
-        const undrawn = yield* Effect.mapError(FuzzGenerator.refusalOf(generator, fuzzed, options.cells ?? ""), ({ message }) => refuse(message, BUILD))
+        const undrawn = yield* Effect.mapError(FuzzGenerator.refusalOf(generator, fuzzed, options.cells ?? ""), ({ message }) => refuse(message, repairOf(fuzzed)))
         if (undrawn !== undefined) return yield* refuse(`no call is drawn from these \`cells\`: ${undrawn}`)
         const seed = options.seed ?? (yield* Random.nextIntBetween(1, SEEDS))
         return yield* started("fuzz")(JobStart.fuzz(pack.sessions, {

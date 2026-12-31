@@ -106,6 +106,9 @@ const drawOf = (fuzz: LaneFuzz.Table, asked: string): ReadonlyArray<string> => {
   ]
 }
 
+/** The file of a run's directory of what the parties of its calls heard, there where they were asked to talk. */
+export const AUDIO = "audio.jsonl"
+
 const audioOf = ({ lane }: Fuzzed, dir: string): ReadonlyArray<string> => [
   "--fuzz-audio",
   dir,
@@ -201,8 +204,12 @@ export const ran = (command: string, args: ReadonlyArray<string>, env: Readonly<
     return child.pid === undefined ? Effect.void : ended(child.pid)
   })
 
-/** Why the generator `binary` draws no call among `cells` on the lane of `fuzzed`, or `undefined`: a word that no call spells, words that leave no call. */
-export const refusalOf = (binary: string, fuzzed: Fuzzed, cells: string): Effect.Effect<string | undefined, GeneratorFailed> =>
-  Effect.map(ran(binary, [...(fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : []), ...drawOf(fuzzed.fuzz, cells), "--list-shapes"]), ({ code, said }) => (code === 0 ? undefined : /^error: (.*)$/m.exec(said)?.[1] ?? said.trim()))
+/** Why the generator `binary` draws no call among `cells` on the lane of `fuzzed`, or `undefined`: a word that no call spells, words that leave no call. It fails where `binary` ends otherwise than its contract says. */
+export const refusalOf = Effect.fn("FuzzGenerator.refusalOf")(function*(binary: string, fuzzed: Fuzzed, cells: string) {
+  const { code, said } = yield* ran(binary, [...(fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : []), ...drawOf(fuzzed.fuzz, cells), "--list-shapes"])
+  if (code === 0) return undefined
+  const why = /^error: (.*)$/m.exec(said)?.[1]
+  return why ?? (yield* new GeneratorFailed({ detail: `${binary} --list-shapes ended with exit ${code}: ${said.trim()}` }))
+})
 
 export * as FuzzGenerator from "./fuzz-generator.ts"

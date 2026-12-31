@@ -2,15 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::command::{Again, Recorded};
+use super::command::{Again, Recorded, TALKS};
 use super::Refused;
 use crate::draws::{read_draws, DRAWS};
+use crate::heard::AUDIO;
 use crate::out::{
     by_call_id, judge, read_log, Finding, Logged, Message, RunFiles, MESSAGE_LOG, RECORDS,
 };
@@ -148,8 +149,9 @@ impl Placed {
 }
 
 /// Run `generator` for `call` under the command of `run`, everything it writes
-/// in the new directory `dir`, and judge it. Nothing coming back is a failure
+/// in the directory `dir`, and judge it. Nothing coming back is a failure
 /// of the call where `original` met the same silence, else nobody answering.
+/// Audio asked for and not written is refused: no call would fail by it.
 pub(super) fn place(
     generator: &dyn Generator,
     run: &Recorded,
@@ -160,6 +162,11 @@ pub(super) fn place(
     let args = run.again(call, dir).map_err(Refused::Nothing)?;
     std::fs::create_dir_all(dir).map_err(|e| unread(dir, e))?;
     generator.run(&args, dir)?;
+    if args.iter().any(|arg| arg == TALKS) && !dir.join(AUDIO).exists() {
+        let program = generator.program().display();
+        let why = format!("{program} was asked for the calls' audio and wrote none");
+        return Err(Refused::Io(format!("{}: {why}", dir.join(AUDIO).display())));
+    }
     let verdict = judge(dir, None).map_err(Refused::Io)?;
     let RunFiles { findings, messages, .. } = RunFiles::load(dir).map_err(Refused::Io)?;
     let calls = verdict.run.asked;
@@ -195,12 +202,26 @@ pub(super) fn answered<'a>(messages: impl IntoIterator<Item = &'a Message>) -> b
     messages.next().is_some_and(|first| messages.any(|m| m.dst == first.src))
 }
 
-/// `dir`, or `dir-2`, `dir-3` … where one is there.
-pub(super) fn free(dir: PathBuf) -> PathBuf {
+/// `dir`, then `dir-2`, `dir-3` …
+fn names(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let nth = |n: u32| dir.with_file_name(format!("{name}-{n}"));
-    match dir.exists() {
-        false => dir,
-        true => (2..).map(nth).find(|dir| !dir.exists()).unwrap_or(dir),
+    let nth = move |n: u32| dir.with_file_name(format!("{name}-{n}"));
+    std::iter::once(dir.to_path_buf()).chain((2..).map(nth))
+}
+
+/// The first of `dir`, `dir-2`, `dir-3` … that is not there, for a command to
+/// name.
+pub(super) fn free(dir: &Path) -> PathBuf {
+    names(dir).find(|dir| !dir.exists()).unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// The same, made for the caller alone: two that claim at once get two.
+pub(super) fn claimed(dir: &Path) -> Result<PathBuf, Refused> {
+    for dir in names(dir) {
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| dir.clone()).map_err(|e| unread(&dir, e)),
+        }
     }
+    Err(Refused::Io(format!("{}: every name of it is taken", dir.display())))
 }

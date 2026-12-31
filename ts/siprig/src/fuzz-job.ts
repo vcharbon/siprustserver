@@ -57,6 +57,10 @@ export const run = Effect.fn("FuzzJob.run")(function*(
   )
   yield* over
   if (code !== 0) return yield* new FuzzGenerator.GeneratorFailed({ detail: `the generator ended with exit ${code}: ${said.trim().split("\n").slice(-5).join("\n")}` })
+  const heard = path.join(dir, FuzzGenerator.AUDIO)
+  if (ask.audio && !(yield* (yield* FileSystem.FileSystem).exists(heard))) {
+    return yield* new FuzzGenerator.GeneratorFailed({ detail: `${heard}: ${binaries.generator} was asked for the calls' audio and wrote none` })
+  }
   const died = system?.died()
   if (died !== undefined) yield* say(`the system ended during the calls: ${died}`)
   for (const { message } of yield* box) if (message !== undefined) yield* say(message)

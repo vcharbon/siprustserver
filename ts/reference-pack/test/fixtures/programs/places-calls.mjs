@@ -70,6 +70,7 @@ const REFUSED = [[request("INVITE"), "1 INVITE"], ["SIP/2.0 400 Bad Request", "1
 const ANSWERED = [[request("INVITE"), "1 INVITE"], ["SIP/2.0 200 OK", "1 INVITE"], [request("ACK"), "1 ACK"], [request("BYE"), "2 BYE"], ["SIP/2.0 200 OK", "2 BYE"]]
 
 const dir = last("--out-dir")
+for (const made of [dir, path.dirname(process.env.CALLFUZZ_DRAWS)]) fs.mkdirSync(made, { recursive: true })
 const cps = Number(last("--cps"))
 const startedMs = Date.now()
 const talks = stated.has("--fuzz-audio")
