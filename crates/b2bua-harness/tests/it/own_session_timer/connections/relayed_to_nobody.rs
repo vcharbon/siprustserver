@@ -8,17 +8,26 @@ use std::time::Duration;
 use b2bua_harness::settle_until;
 use call::features::SessionTimers;
 use call::{TerminationCause, TimeoutKind};
+use scenario_harness::callflow::ANSWER_SDP;
 use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipResponse;
 use sip_net_testkit::Dial;
 
+use super::super::by_reinvite::WITHOUT_UPDATE;
 use super::super::timed::{every, states};
 use super::{at, Scene, Up, BOB};
 
-const HOLD: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=sendonly\r\n";
 const HELD: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=recvonly\r\n";
+
+/// alice's hold, her session's `version`.
+fn hold_at(version: u32) -> String {
+    format!(
+        "v=0\r\no=alice 1 {version} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
+         m=audio 10000 RTP/AVP 0\r\na=sendonly\r\n"
+    )
+}
 
 /// The final `status` alice's `method`, describing `sdp`, draws.
 async fn draws(
@@ -39,20 +48,22 @@ async fn ends_on_the_request(s: Scene) {
     s.finish().await;
 }
 
-/// bob is away while alice sends an INFO, an UPDATE that offers and a hold: each
-/// is answered 500 with a `Retry-After` at once, and nobody is hung up on. The
-/// hold she presses again once he is back crosses, and his session expires when
-/// his last 2xx says.
+/// bob is away while alice sends an INFO, an UPDATE that offers and a re-INVITE
+/// that adds a video: each is answered 500 with a `Retry-After` at once, and
+/// nobody is hung up on. The hold she presses once he is back crosses with no
+/// stream of the refused offer, and his session expires when his last 2xx says.
 #[tokio::test(start_paused = true)]
 async fn a_request_to_a_party_that_is_away_is_refused_for_now() {
     let s = Scene::new("own-timer-tls-relay-unreached").await;
     let mut call = s.up(&[]).await;
     s.until(&call, 100).await;
     s.he_vanishes();
+    let update = hold_at(2);
+    let with_video = format!("{}m=video 10004 RTP/AVP 96\r\n", hold_at(3));
     for request in [
         (InDialogMethod::Info, None),
-        (InDialogMethod::Update, Some(HOLD)),
-        (InDialogMethod::Invite, Some(HOLD)),
+        (InDialogMethod::Update, Some(update.as_str())),
+        (InDialogMethod::Invite, Some(with_video.as_str())),
     ] {
         let refused = draws(&mut call.hers, request, 500).await;
         assert_eq!(states(&refused, HeaderName::RetryAfter), ["1"], "{request:?}");
@@ -63,10 +74,11 @@ async fn a_request_to_a_party_that_is_away_is_refused_for_now() {
     s.nobody_hears().await;
     s.he_is_back();
     let why = "the offers between never reached him (RFC 3261 §8.1.3.1), which the wire hides";
-    let open_offer = WaiverScope::rule("no-new-offer-while-offer-pending", why);
-    s.h.waive(open_offer.on_party("b2bua/tls"));
+    for rule in ["no-new-offer-while-offer-pending", "re-offer-m-line-count-monotonic"] {
+        s.h.waive(WaiverScope::rule(rule, why).on_party("b2bua/tls"));
+    }
 
-    let mut hold = call.hers.request(InDialogMethod::Invite, Some(HOLD)).await;
+    let mut hold = call.hers.request(InDialogMethod::Invite, Some(&hold_at(4))).await;
     let mut held = s.bob.receive("INVITE").await;
     assert!(held.request().body().ends_with(b"a=sendonly\r\n"), "{:?}", held.request());
     held.respond(200, "OK").with_sdp(HELD).await;
@@ -74,6 +86,28 @@ async fn a_request_to_a_party_that_is_away_is_refused_for_now() {
     call.hers.ack(None).await;
     s.bob.receive("ACK").await;
     assert_eq!(s.expires_at(&call), 140 + 568);
+    s.she_hangs_up(call).await;
+}
+
+/// bob takes no UPDATE, and alice's hold found him away: the refresh that
+/// reaches him offers the session he still holds, not the hold.
+#[tokio::test(start_paused = true)]
+async fn a_hold_that_reached_nobody_is_not_what_a_refresh_offers() {
+    let s = Scene::new("own-timer-tls-relay-then-refresh").await;
+    let mut call = s.up(&[WITHOUT_UPDATE]).await;
+    s.until(&call, 100).await;
+    s.he_vanishes();
+    draws(&mut call.hers, (InDialogMethod::Invite, Some(&hold_at(2))), 500).await;
+    s.until(&call, 140).await;
+    s.he_is_back();
+
+    s.until(&call, 300).await;
+    let mut refresh = s.bob.receive("INVITE").await;
+    let offered = String::from_utf8_lossy(refresh.request().body()).into_owned();
+    assert!(offered.contains("m=audio 10000 ") && !offered.contains("a=sendonly"), "{offered}");
+    refresh.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    s.bob.receive("ACK").await;
+    assert_eq!(s.expires_at(&call), 300 + 568);
     s.she_hangs_up(call).await;
 }
 
@@ -86,7 +120,7 @@ async fn a_hold_cancelled_while_its_party_is_dialled_is_answered_487() {
     s.until(&call, 100).await;
     s.he_vanishes();
     s.net.streams().set_dial(at(BOB), Dial::Unanswered);
-    let mut hold = call.hers.reinvite(Some(HOLD)).await;
+    let mut hold = call.hers.reinvite(Some(&hold_at(2))).await;
     s.h.advance(Duration::from_millis(100)).await;
     hold.cancel().await.expect(200).await;
     s.h.advance(Duration::from_secs(2)).await;

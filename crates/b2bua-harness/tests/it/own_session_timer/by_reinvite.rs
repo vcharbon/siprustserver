@@ -14,7 +14,7 @@ use sip_message::header::HeaderName;
 use super::timed::{asks, due_in, every, hung_up_on, runs, scene, up, Lines, Up, RELAY_WINDOW};
 
 const HALF: Duration = Duration::from_secs(300);
-const WITHOUT_UPDATE: (&str, &str) = ("Allow", "INVITE, ACK, CANCEL, BYE");
+pub(super) const WITHOUT_UPDATE: (&str, &str) = ("Allow", "INVITE, ACK, CANCEL, BYE");
 /// alice's session on hold (RFC 3264 §8.4).
 const ON_HOLD: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=sendonly\r\n";
 
