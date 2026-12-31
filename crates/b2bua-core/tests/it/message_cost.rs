@@ -30,9 +30,11 @@ const FORKS: usize = 48;
 /// Messages of one peer before the call ends on its limit, halved.
 const ROUNDS: usize = 90;
 
-/// The most a message twice the size may cost: twice, with a quarter of slack.
-/// A cost that grows as a product of two parts reads 4.
-const GROWTH: f64 = 2.5;
+/// The most a message twice the size may cost: twice, with an eighth of slack.
+/// A cost that grows as a product of two parts reads 4. A row whose 2·n is
+/// what a cap on the call lets it hold has no larger size: the slack is all a
+/// lookup in what the call holds, one for each thing it holds, may add.
+const GROWTH: f64 = 2.25;
 /// The most bytes a turn sends for each byte the call's peers sent it, past
 /// what the flow's own message has it send.
 const AMPLIFIED: usize = 3;
@@ -79,7 +81,7 @@ const SHAPES: &[Shape] = &[
     }),
     shape("one format repeated on its line", 320, |n| {
         let maps = "a=rtpmap:96 opus/48000/2\r\n";
-        described("", &format!("m=audio 20000 RTP/AVP{}\r\n{maps}", " 96".repeat(n)))
+        described("", &format!("m=audio 20000 RTP/AVP 0{}\r\n{maps}", " 96".repeat(n)))
     }),
     shape("Accept entries", ENTRIES, |n| list("Accept", n, |k| format!("text/x-{k}"))),
     shape("Allow entries", ENTRIES, |n| list("Allow", n, |k| format!("METHOD{k}"))),
@@ -168,12 +170,13 @@ fn stating(raw: &[u8], stated: &Stated) -> Vec<u8> {
 }
 
 /// How the message reaches the call: the state `before` lands and the step it
-/// is, alice's own INVITE without one.
+/// is, alice's own INVITE without one; `draws` as [`Holding::draws`].
 struct Flow {
     name: &'static str,
     driver: fn() -> Driver,
     before: fn(&mut Session<'_>),
     step: Option<Step>,
+    draws: &'static [&'static str],
 }
 
 const fn flow(
@@ -181,8 +184,9 @@ const fn flow(
     driver: fn() -> Driver,
     before: fn(&mut Session<'_>),
     step: Option<Step>,
+    draws: &'static [&'static str],
 ) -> Flow {
-    Flow { name, driver, before, step }
+    Flow { name, driver, before, step, draws }
 }
 
 /// A driver masking bob's early media from alice under `strategy`.
@@ -217,33 +221,81 @@ fn masked(call: &mut Session<'_>) {
 }
 
 const FLOWS: &[Flow] = &[
-    flow("INVITE", Driver::new, nothing, None),
-    flow("180", Driver::new, nothing, Some(Step::Answers("b-1", 180))),
-    flow("reliable 183", Driver::new, nothing, Some(Step::AnswersReliably("b-1", 183))),
-    flow("2xx", Driver::new, ringing, Some(Step::Answers("b-1", 200))),
-    flow("a fork's 2xx", Driver::new, ringing, Some(Step::ForkAnswers("fork", 200))),
-    flow("re-INVITE", Driver::new, bridged, Some(Step::Sends("a", Method::Invite))),
-    flow("UPDATE", Driver::new, bridged, Some(Step::Sends("b-1", Method::Update))),
-    flow("2xx to a re-INVITE", Driver::new, reoffered, Some(Step::AnswersSent("b-1", 200))),
-    flow("INFO", Driver::new, bridged, Some(Step::Sends("a", Method::Info))),
-    flow("BYE", Driver::new, bridged, Some(Step::Sends("b-1", Method::Bye))),
-    flow("183 PRACKed for alice", fake_prack, nothing, Some(Step::AnswersReliably("b-1", 183))),
-    flow("UPDATE answered for alice", fake_prack, masked, Some(Step::Sends("b-1", Method::Update))),
-    flow("2xx behind a masked 183", fake_prack, masked, Some(Step::Answers("b-1", 200))),
+    flow("INVITE", Driver::new, nothing, None, &["INVITE"]),
+    flow("180", Driver::new, nothing, Some(Step::Answers("b-1", 180)), &["180"]),
+    flow(
+        "reliable 183",
+        Driver::new,
+        nothing,
+        Some(Step::AnswersReliably("b-1", 183)),
+        &["183", "PRACK"],
+    ),
+    flow("2xx", Driver::new, ringing, Some(Step::Answers("b-1", 200)), &["200"]),
+    flow("a fork's 2xx", Driver::new, ringing, Some(Step::ForkAnswers("fork", 200)), &["200"]),
+    flow("re-INVITE", Driver::new, bridged, Some(Step::Sends("a", Method::Invite)), &["INVITE"]),
+    flow("UPDATE", Driver::new, bridged, Some(Step::Sends("b-1", Method::Update)), &["UPDATE"]),
+    flow(
+        "2xx to a re-INVITE",
+        Driver::new,
+        reoffered,
+        Some(Step::AnswersSent("b-1", 200)),
+        &["200"],
+    ),
+    flow("INFO", Driver::new, bridged, Some(Step::Sends("a", Method::Info)), &["INFO"]),
+    flow("BYE", Driver::new, bridged, Some(Step::Sends("b-1", Method::Bye)), &["BYE", "200"]),
+    flow(
+        "183 PRACKed for alice",
+        fake_prack,
+        nothing,
+        Some(Step::AnswersReliably("b-1", 183)),
+        &["180", "PRACK"],
+    ),
+    flow(
+        "UPDATE answered for alice",
+        fake_prack,
+        masked,
+        Some(Step::Sends("b-1", Method::Update)),
+        &["200"],
+    ),
+    flow("2xx behind a masked 183", fake_prack, masked, Some(Step::Answers("b-1", 200)), &["200"]),
 ];
 
-/// A message ready to be taken, its bytes, and what taking it sends.
+/// A message ready to be taken, the bytes heard with it, the kinds of message
+/// taking it draws, and what taking it sends.
 struct Play {
+    drawn: Vec<String>,
     taken: usize,
     take: Box<dyn Fn() -> usize>,
 }
 
-/// The bytes the turns of `call` sent, on every leg.
-fn sent(call: &Session<'_>) -> usize {
+/// Each message the turns of `call` sent, on every leg.
+fn wires(call: &Session<'_>) -> Vec<Vec<u8>> {
     let callees = call.call().b_legs.iter().map(|leg| leg.leg_id.as_str());
     let legs: Vec<&str> = std::iter::once("a").chain(callees).collect();
-    let wires = call.turns().flat_map(|turn| legs.iter().flat_map(|leg| turn.wire_to(leg)));
-    wires.map(|wire| wire.len()).sum()
+    call.turns().flat_map(|turn| legs.iter().flat_map(|leg| turn.wire_to(leg))).collect()
+}
+
+/// The bytes the turns of `call` sent.
+fn sent(call: &Session<'_>) -> usize {
+    wires(call).iter().map(Vec::len).sum()
+}
+
+/// The method or the status of `wire`.
+fn kind(wire: &[u8]) -> String {
+    let text = String::from_utf8_lossy(wire);
+    let start = text.strip_prefix("SIP/2.0 ").unwrap_or(&text);
+    start.split(' ').next().unwrap_or_default().to_string()
+}
+
+/// The kinds of message the turns of `call` sent, each once, in order.
+fn drawn(call: &Session<'_>) -> Vec<String> {
+    let mut kinds = Vec::new();
+    for kind in wires(call).iter().map(|wire| kind(wire)) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
 }
 
 /// `step` stating `stated`, taken by a copy of `call`, whose INVITE was
@@ -259,8 +311,9 @@ fn stepped((dialled, mut call): (usize, Session<'static>), step: Step, stated: S
         assert!(outcome.turn().is_some(), "{step:?} takes a turn: {outcome:?}");
         call
     };
-    let taken = before + stated_in(&run());
-    Play { taken, take: Box::new(move || sent(&run())) }
+    let ran = run();
+    let (taken, drawn) = (before + stated_in(&ran), drawn(&ran));
+    Play { drawn, taken, take: Box::new(move || sent(&run())) }
 }
 
 /// The call the INVITE `raw` dials under `driver`.
@@ -289,13 +342,13 @@ fn inviting(make: fn() -> Driver, stated: &Stated) -> (&'static Driver, Vec<u8>)
 fn played(flow: &Flow, stated: Stated) -> Play {
     let Some(step) = flow.step.clone() else {
         let (driver, raw) = inviting(flow.driver, &stated);
-        let take = move || {
+        let taken = raw.len();
+        let left = move || {
             let call = dialled(driver, &raw);
             let bob = call.peer("b-1").and_then(|bob| bob.dialled_by.as_ref());
-            bob.expect("the INVITE that dialled bob").image().len()
+            bob.expect("the INVITE that dialled bob").image().to_vec()
         };
-        let taken = inviting(flow.driver, &stated).1.len();
-        return Play { taken, take: Box::new(take) };
+        return Play { drawn: vec![kind(&left())], taken, take: Box::new(move || left().len()) };
     };
     let (driver, raw) = inviting(flow.driver, &Stated::default());
     let mut call = dialled(driver, &raw);
@@ -310,10 +363,14 @@ fn work(play: &Play) -> f64 {
 }
 
 /// What is wrong with `play(n)` against `play(2 n)`, each past `play(0)`. What
-/// each sends is judged: a message grown past a datagram is refused in a few
-/// bytes.
-fn judged(name: &str, n: usize, play: impl Fn(usize) -> Play) -> Option<String> {
+/// each sends is judged, and that it `draws` those kinds of message, `play(0)`
+/// no other: a message refused is not one that was read, laid out and relayed.
+fn judged(name: &str, n: usize, draws: &[&str], play: impl Fn(usize) -> Play) -> Option<String> {
     let [none, one, two] = [0, n, 2 * n].map(play);
+    let others = none.drawn.iter().any(|kind| !draws.contains(&kind.as_str()));
+    if others || one.drawn != draws || two.drawn != draws {
+        return Some(format!("{name}: draws {:?}, {:?}, {:?}", none.drawn, one.drawn, two.drawn));
+    }
     let [base, few, many] = [&none, &one, &two].map(work);
     let growth = (many - base) / (few - base).max(1.0);
     let own = (none.take)();
@@ -336,7 +393,7 @@ fn a_message_twice_the_size_costs_no_more_than_in_proportion() {
         for shape in SHAPES {
             let name = format!("{} | {}", flow.name, shape.name);
             let stated = |n| if n == 0 { Stated::default() } else { (shape.stated)(n) };
-            breaches.extend(judged(&name, shape.n, |n| played(flow, stated(n))));
+            breaches.extend(judged(&name, shape.n, flow.draws, |n| played(flow, stated(n))));
         }
     }
     assert_none(&breaches);
@@ -352,6 +409,9 @@ struct Holding {
     held: fn(usize, &mut Session<'_>),
     step: fn(usize) -> Step,
     stated: fn(usize) -> Stated,
+    /// The kinds of message the step draws, each once, methods and statuses:
+    /// none where it asks the decision backend and waits.
+    draws: &'static [&'static str],
 }
 
 /// A call dialled, bob then answering it.
@@ -363,6 +423,7 @@ const PLAIN: Holding = Holding {
     held: |_, _| {},
     step: |_| Step::Answers("b-1", 200),
     stated: plain,
+    draws: &["200"],
 };
 
 fn plain(_: usize) -> Stated {
@@ -515,6 +576,7 @@ const HOLDINGS: &[Holding] = &[
         n: ROUNDS,
         held: failed_over,
         step: |_| Step::AliceCancels,
+        draws: &["CANCEL"],
         ..PLAIN
     },
     Holding {
@@ -531,6 +593,7 @@ const HOLDINGS: &[Holding] = &[
             forked(n, call, &Step::ForkAnswersReliably("fork", 183));
             assert_eq!(call.call().provisionals.len(), n, "each ring held");
         },
+        draws: &["200", "PRACK"],
         ..PLAIN
     },
     Holding {
@@ -538,6 +601,7 @@ const HOLDINGS: &[Holding] = &[
         n: ROUNDS,
         driver: reliable,
         held: rung,
+        draws: &["200", "PRACK"],
         ..PLAIN
     },
     Holding {
@@ -546,6 +610,7 @@ const HOLDINGS: &[Holding] = &[
         driver: reliable,
         held: rung,
         step: |_| Step::AliceCancels,
+        draws: &["PRACK", "CANCEL"],
         ..PLAIN
     },
     Holding {
@@ -553,6 +618,7 @@ const HOLDINGS: &[Holding] = &[
         n: FORKS,
         held: |n, call| forked(n, call, &Step::ForkAnswers("fork", 180)),
         step: |_| Step::Answers("b-1", 603),
+        draws: &[],
         ..PLAIN
     },
     Holding {
@@ -563,6 +629,7 @@ const HOLDINGS: &[Holding] = &[
             forked(n, call, &Step::ForkAnswers("fork", 200));
         },
         step: |_| Step::Sends("a", Method::Bye),
+        draws: &["200", "BYE"],
         ..PLAIN
     },
     Holding {
@@ -570,6 +637,7 @@ const HOLDINGS: &[Holding] = &[
         held: widened,
         step: |_| Step::Sends("a", Method::Invite),
         stated: |n| directed(n, &sections(1, "")),
+        draws: &["INVITE"],
         ..PLAIN
     },
     Holding {
@@ -577,6 +645,7 @@ const HOLDINGS: &[Holding] = &[
         held: widened,
         step: |_| Step::Sends("a", Method::Invite),
         stated: one_long_connection,
+        draws: &["INVITE"],
         ..PLAIN
     },
     Holding {
@@ -585,6 +654,7 @@ const HOLDINGS: &[Holding] = &[
         held: |_, call| bridged(call),
         step: |_| Step::Sends("a", Method::Invite),
         stated: |n| directed(n, &sections(n.max(1), "")),
+        draws: &["INVITE"],
         ..PLAIN
     },
     Holding {
@@ -613,6 +683,7 @@ const HOLDINGS: &[Holding] = &[
             call.try_step(Step::AliceAcks);
         },
         stated: early_media_restated,
+        draws: &["ACK"],
         ..PLAIN
     },
 ];
@@ -622,7 +693,7 @@ const HOLDINGS: &[Holding] = &[
 fn a_message_to_a_call_holding_twice_as_much_costs_no_more_than_in_proportion() {
     let mut breaches = Vec::new();
     for row in HOLDINGS {
-        breaches.extend(judged(row.name, row.n, |n| {
+        breaches.extend(judged(row.name, row.n, row.draws, |n| {
             let (driver, raw) = inviting(row.driver, &(row.invite)(n));
             let mut call = dialled(driver, &raw);
             (row.held)(n, &mut call);
