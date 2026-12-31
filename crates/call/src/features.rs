@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::header_update::SipHeaderUpdates;
 use crate::message_kind::{Face, MessageKind, SentMessage};
 
+mod media_security;
 mod session_timers;
 mod written;
 
+pub use media_security::{MediaSecurity, SideSecurity, SrtpSuite};
 pub use session_timers::{SessionTimer, SessionTimers, LEAST_SESSION_INTERVAL_SEC};
 
 /// Platform-mandatory keepalive activation, as the decision states it. The call
@@ -311,6 +313,11 @@ pub struct FeatureActivations {
     /// `None`: the stack runs none, and relays the parties' own (ADR-0094).
     #[serde(default)]
     pub session_timers: Option<SessionTimers>,
+    /// How each side's media is secured ([`MediaSecurity`]). Each decision's
+    /// own: a later route's features replace it. `None`: both sides
+    /// [`SideSecurity::Plain`].
+    #[serde(default)]
+    pub media_security: Option<MediaSecurity>,
 }
 
 /// The relay interface each side of a call a relay anchors opens on: the
@@ -499,6 +506,7 @@ mod tests {
             media_before_answer: None,
             media_interfaces: None,
             session_timers: None,
+            media_security: None,
         }
     }
 

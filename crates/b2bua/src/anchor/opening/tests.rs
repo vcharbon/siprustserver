@@ -47,7 +47,7 @@ impl AnchorPort for Slow {
         }
         self.granted.lock().unwrap().push(open.session.clone());
         let at = |port| SocketAddr::from(([203, 0, 113, 1], port));
-        Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
+        Ok(AnchorGrant::plain(at(30000), at(30002)))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

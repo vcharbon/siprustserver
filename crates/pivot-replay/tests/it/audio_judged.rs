@@ -119,7 +119,7 @@ impl AnchorPort for Interposed {
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         let grant = self.anchor.open(open).await?;
         self.sessions.lock().unwrap().insert(open.session.clone(), (grant.callee, None));
-        Ok(AnchorGrant { caller: grant.caller, callee: self.system })
+        Ok(AnchorGrant { callee: self.system, ..grant })
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

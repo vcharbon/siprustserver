@@ -41,6 +41,7 @@ fn features(option: bool, uncharged: bool) -> FeatureActivations {
         media_before_answer: None,
         media_interfaces: None,
         session_timers: None,
+        media_security: None,
     }
 }
 

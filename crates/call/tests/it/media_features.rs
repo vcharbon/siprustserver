@@ -1,6 +1,6 @@
 //! A route's media features through the positional codec (ADR-0008): every
-//! combination of the media sources, what crosses before the answer and the
-//! relay interfaces survives encode→decode, whichever of them a route leaves
+//! combination of the media sources, what crosses before the answer, the
+//! relay interfaces and each side's security survives encode→decode, whichever of them a route leaves
 //! out, and the features each record of `media_features/records.hex` carries
 //! decode to the features its line names and encode to the bytes the record
 //! holds them in. In JSON a route's
@@ -9,14 +9,15 @@
 
 use crate::common::representative_call;
 use call::features::{
-    Crossing, FeatureActivations, MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources,
+    Crossing, FeatureActivations, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
+    MediaSources, SideSecurity, SrtpSuite,
 };
 use call::{CallBodyCodec, MsgpackCodec};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
-/// Each combination of the media sources, what crosses before the answer and
-/// the relay interfaces, stated or not, decodes to the call encoded.
+/// Each combination of the media sources, what crosses before the answer,
+/// the relay interfaces and each side's security, stated or not, decodes to the call encoded.
 #[test]
 fn every_combination_of_the_media_features_round_trips() {
     let codec = MsgpackCodec::new();
@@ -24,15 +25,22 @@ fn every_combination_of_the_media_features_round_trips() {
     let before =
         MediaBeforeAnswer { from_caller: Crossing::Withheld, from_callee: Crossing::Allowed };
     let interfaces = MediaInterfaces { caller: Some("inner".into()), callee: Some("outer".into()) };
-    for stated in 0..8u8 {
-        let (sources_on, before_on, interfaces_on) =
-            (stated & 1 != 0, stated & 2 != 0, stated & 4 != 0);
+    let suites = vec![SrtpSuite::AeadAes256Gcm, SrtpSuite::AesCm128HmacSha1_80];
+    let security =
+        MediaSecurity { caller: SideSecurity::Plain, callee: SideSecurity::Secured { suites } };
+    for stated in 0..16u8 {
+        let (sources_on, before_on, interfaces_on, security_on) =
+            (stated & 1 != 0, stated & 2 != 0, stated & 4 != 0, stated & 8 != 0);
         let mut call = representative_call();
         let features = call.features.as_mut().expect("the representative call has features");
         features.media_sources = sources_on.then_some(sources);
         features.media_before_answer = before_on.then_some(before);
         features.media_interfaces = interfaces_on.then(|| interfaces.clone());
-        let named = format!("sources {sources_on}, before {before_on}, interfaces {interfaces_on}");
+        features.media_security = security_on.then(|| security.clone());
+        let named = format!(
+            "sources {sources_on}, before {before_on}, interfaces {interfaces_on}, \
+             security {security_on}"
+        );
         let decoded = codec.decode(&codec.encode(&call).unwrap());
         let decoded = decoded.unwrap_or_else(|e| panic!("{named}: {e}"));
         assert_eq!(decoded, call, "{named}");

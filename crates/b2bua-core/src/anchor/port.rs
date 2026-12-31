@@ -13,6 +13,10 @@ use sip_message::SdpDirection;
 
 use super::AnchorSideId;
 
+mod security;
+
+pub use security::{FarKeys, FarSecurity, KeyRef};
+
 /// A field reserved for a later relay feature: always `None`, since no
 /// value of it exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +122,8 @@ pub struct Far {
     /// [`NoticeAddress`]. The core emits `None`; the node states its own as
     /// it hands the command over.
     pub notices: Option<NoticeAddress>,
-    pub keys: Option<Unbuilt>,
+    /// How the side's media is secured.
+    pub security: FarSecurity,
     pub ice: Option<Unbuilt>,
     pub dtls: Option<Unbuilt>,
 }
@@ -143,7 +148,7 @@ impl Far {
             direction,
             source: MediaSource::Stated,
             notices: None,
-            keys: None,
+            security: FarSecurity::Plain,
             ice: None,
             dtls: None,
         }
@@ -152,6 +157,11 @@ impl Far {
     /// This far address, its side knowing its party's source by `source`.
     pub fn with_source(self, source: MediaSource) -> Self {
         Self { source, ..self }
+    }
+
+    /// This far address, its side secured by `security`.
+    pub fn with_security(self, security: FarSecurity) -> Self {
+        Self { security, ..self }
     }
 }
 

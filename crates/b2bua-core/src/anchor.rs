@@ -30,7 +30,10 @@ mod heard;
 mod port;
 mod reach;
 
-pub use call::features::{Crossing, MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources};
+pub use call::features::{
+    Crossing, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource, MediaSources,
+    SideSecurity, SrtpSuite,
+};
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
@@ -38,7 +41,10 @@ pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewi
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};
-pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
+pub use port::{
+    AnchorCommand, Direction, Far, FarKeys, FarSecurity, KeyRef, NoticeAddress, Release,
+    Unaddressed, Unbuilt,
+};
 pub use reach::offer_out_of_reach;
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with

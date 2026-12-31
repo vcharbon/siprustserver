@@ -118,7 +118,7 @@ impl AnchorPort for Relay {
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         self.opened.lock().unwrap().push(open.clone());
         self.granted.lock().unwrap().push(open.session.clone());
-        Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
+        Ok(AnchorGrant::plain(at(30000), at(30002)))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

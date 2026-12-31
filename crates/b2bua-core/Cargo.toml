@@ -23,7 +23,7 @@ testkit = ["sip-ids/testkit"]
 # The media relay anchor (`anchor`, the `Anchor` effect, the anchor's
 # obligation kind). Off by default: a build that does not turn it on compiles
 # none of it and its public API has none of it (docs/glossary/media-relay.md).
-media = ["sip-message/media"]
+media = ["sip-message/media", "dep:srtp"]
 
 [dependencies]
 serde = { workspace = true }
@@ -41,6 +41,8 @@ sip-retransmit = { path = "../sip-retransmit" }
 # The rule engine's lookups (ADR-0051: no iteration in hash-seed order).
 lookup-map = { path = "../lookup-map" }
 bounds = { path = "../bounds" }
+# The type of the keys the shell puts in a relay command (`anchor::KeyRef`).
+srtp = { path = "../srtp", optional = true }
 
 [dev-dependencies]
 # The instruction count behind the tests that state how work grows.

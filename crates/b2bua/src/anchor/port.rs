@@ -5,10 +5,12 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use async_trait::async_trait;
+use srtp::MasterKey;
 
-use super::{AnchorCommand, Unbuilt};
+use super::{AnchorCommand, SideSecurity, Unbuilt};
 
 /// Open the session `session` of two sides on the relay pair `pair`: the
 /// session allocated if the relay holds none of that name, its grant
@@ -45,20 +47,59 @@ pub struct OpenSide {
     /// choice.
     pub interface: Option<String>,
     pub streams: Option<Unbuilt>,
-    pub profile: Option<Unbuilt>,
+    /// How the relay carries the media of the side's party. A side is never
+    /// granted otherwise than it is asked.
+    pub security: SideSecurity,
     pub codecs: Option<Unbuilt>,
     pub ice: Option<Unbuilt>,
     pub dtls: Option<Unbuilt>,
 }
 
-/// What the relay granted a session: where it receives each side's party.
+/// What the relay granted a session: where it receives each side's party,
+/// and the keys it protects under toward each secured one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnchorGrant {
     /// Where the relay receives the caller.
     pub caller: SocketAddr,
     /// Where the relay receives every party the call dials.
     pub callee: SocketAddr,
+    pub keys: GrantedKeys,
 }
+
+impl AnchorGrant {
+    /// The grant of two plain sides, received at `caller` and at `callee`.
+    pub fn plain(caller: SocketAddr, callee: SocketAddr) -> Self {
+        Self { caller, callee, keys: GrantedKeys::default() }
+    }
+}
+
+/// The keys a relay granted each side of a session: for a secured side one
+/// for each suite asked, drawn at random for that side of that session and
+/// given to no other; for a plain side none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrantedKeys {
+    pub caller: Vec<RelayKey>,
+    pub callee: Vec<RelayKey>,
+}
+
+/// A key a relay drew for one side of a session. Two are equal where they
+/// are one key held once.
+#[derive(Debug, Clone)]
+pub struct RelayKey {
+    /// The relay's own name for the key, among the side's: a command that
+    /// takes the key into use states it again
+    /// ([`FarKeys::relay_tag`](super::FarKeys::relay_tag)).
+    pub tag: u32,
+    pub key: Arc<MasterKey>,
+}
+
+impl PartialEq for RelayKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.tag == other.tag && Arc::ptr_eq(&self.key, &other.key)
+    }
+}
+
+impl Eq for RelayKey {}
 
 /// The relay granted no session; the text says why.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

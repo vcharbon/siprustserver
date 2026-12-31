@@ -72,7 +72,7 @@ impl AnchorPort for SharedRelay {
             *self.hung.lock().unwrap() = tokio::task::try_id();
             std::future::pending::<()>().await;
         }
-        Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
+        Ok(AnchorGrant::plain(at(30000), at(30002)))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

@@ -382,6 +382,7 @@ pub fn representative_call() -> Call {
             media_before_answer: None,
             media_interfaces: None,
             session_timers: None,
+            media_security: None,
         })),
         policy_update_headers: None,
         policy_update_body: None,

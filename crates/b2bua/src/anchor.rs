@@ -42,15 +42,16 @@ mod relay;
 
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
-    AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, HeldOffer, MediaBeforeAnswer,
-    MediaInterfaces, MediaSource, MediaSources, NoticeAddress, PartyAddress, Release, Statement,
-    Told, Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
+    AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, FarKeys, FarSecurity,
+    HeldOffer, KeyRef, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
+    MediaSources, NoticeAddress, PartyAddress, Release, SideSecurity, SrtpSuite, Statement, Told,
+    Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
 pub use port::{
-    AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
-    SideReport, Tally, Unreachable,
+    AnchorGrant, AnchorPort, AnchorRefused, Answer, GrantedKeys, Open, OpenSide, Probe, RelayKey,
+    SessionReport, SideReport, Tally, Unreachable,
 };
 pub use queue::{RelayBacklog, RelayCounts};
 pub use record::{MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, DEFAULT_RECORD_BOUND};

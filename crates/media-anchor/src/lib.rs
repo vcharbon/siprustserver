@@ -131,7 +131,7 @@ impl AnchorPort for RelayAnchor {
                 return Err(AnchorRefused(e.to_string()));
             }
         };
-        Ok(AnchorGrant { caller: self.at(a.rtp), callee: self.at(b.rtp) })
+        Ok(AnchorGrant::plain(self.at(a.rtp), self.at(b.rtp)))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

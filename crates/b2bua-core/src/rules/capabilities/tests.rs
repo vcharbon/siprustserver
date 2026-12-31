@@ -24,6 +24,7 @@ fn declaring(caps: AdvertisedCapabilities) -> FeatureActivations {
         media_before_answer: None,
         media_interfaces: None,
         session_timers: None,
+        media_security: None,
         advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
             toward_originator: None,
             toward_originated: Some(caps),

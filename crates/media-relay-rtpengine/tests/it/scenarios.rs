@@ -62,10 +62,7 @@ async fn an_opening_offers_every_audio_type_then_answers_the_placeholder_its_gra
     let (grant, offer, answer) = opened(&bench).await;
     assert_eq!(
         grant,
-        AnchorGrant {
-            caller: SocketAddr::new(MEDIA, 43210),
-            callee: SocketAddr::new(MEDIA, 41234)
-        }
+        AnchorGrant::plain(SocketAddr::new(MEDIA, 43210), SocketAddr::new(MEDIA, 41234))
     );
     assert_eq!(offer.command(), "offer");
     assert_eq!(offer.text("call-id").as_deref(), Some(SESSION));

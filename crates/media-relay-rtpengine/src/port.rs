@@ -377,10 +377,8 @@ impl AnchorPort for RtpenginePort {
         if LOCKS.mutex(&self.grants, "rtpengine_grants").grant(&open.session) {
             Counters::bump(&self.counters.granted);
         }
-        Ok(AnchorGrant {
-            caller: SocketAddr::new(caller_ip, caller_port),
-            callee: SocketAddr::new(callee_ip, callee_port),
-        })
+        let caller = SocketAddr::new(caller_ip, caller_port);
+        Ok(AnchorGrant::plain(caller, SocketAddr::new(callee_ip, callee_port)))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

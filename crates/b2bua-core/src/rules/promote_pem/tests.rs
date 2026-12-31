@@ -50,6 +50,7 @@ fn features_declaring(allow: &[&str], supported: &[&str]) -> FeatureActivations 
         media_before_answer: None,
         media_interfaces: None,
         session_timers: None,
+        media_security: None,
         advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
             toward_originator: Some(AdvertisedCapabilities {
                 allow: Some(allow.iter().map(|s| s.to_string()).collect()),

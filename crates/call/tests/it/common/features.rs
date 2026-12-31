@@ -3,8 +3,9 @@
 
 use call::features::{
     ChargingVectorFeature, Crossing, FeatureActivations, KeepaliveActivation, MediaBeforeAnswer,
-    MediaInterfaces, MediaSource, MediaSources, PlatformActivations, RelayFirst18xStrategy,
-    RelayFirst18xTo180Feature, SessionTimer, SessionTimers,
+    MediaInterfaces, MediaSecurity, MediaSource, MediaSources, PlatformActivations,
+    RelayFirst18xStrategy, RelayFirst18xTo180Feature, SessionTimer, SessionTimers, SideSecurity,
+    SrtpSuite,
 };
 use proptest::prelude::*;
 
@@ -61,7 +62,10 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 withheld,
                 advert,
                 (charging_vector, withhold_option_tags, uncharged_media_legs),
-                ((media_sources, media_before_answer, media_interfaces), session_timers),
+                (
+                    (media_sources, media_before_answer, media_interfaces, media_security),
+                    session_timers,
+                ),
             )| FeatureActivations {
                 platform,
                 refer: refer_depth
@@ -79,6 +83,7 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 media_before_answer,
                 media_interfaces,
                 session_timers,
+                media_security,
             },
         )
 }
@@ -97,15 +102,25 @@ fn arb_session_timers() -> impl Strategy<Value = Option<SessionTimers>> {
     )
 }
 
-/// A route's media sources, what crosses before the answer and relay
-/// interfaces.
-type MediaFeatures = (Option<MediaSources>, Option<MediaBeforeAnswer>, Option<MediaInterfaces>);
+/// A route's media sources, what crosses before the answer, relay interfaces
+/// and each side's security.
+type MediaFeatures = (
+    Option<MediaSources>,
+    Option<MediaBeforeAnswer>,
+    Option<MediaInterfaces>,
+    Option<MediaSecurity>,
+);
 
 /// The media features of a route, each stated or absent on its own.
 fn arb_media_features() -> impl Strategy<Value = MediaFeatures> {
     let source = prop_oneof![Just(MediaSource::Stated), Just(MediaSource::Learned)];
     let crossing = prop_oneof![Just(Crossing::Allowed), Just(Crossing::Withheld)];
     let interface = proptest::option::of("[a-z]{1,8}");
+    let suites = proptest::sample::subsequence(SrtpSuite::ALL.to_vec(), 0..=3);
+    let security = prop_oneof![
+        Just(SideSecurity::Plain),
+        suites.prop_map(|suites| SideSecurity::Secured { suites }),
+    ];
     (
         proptest::option::of((source.clone(), source))
             .prop_map(|s| s.map(|(caller, callee)| MediaSources { caller, callee })),
@@ -114,5 +129,7 @@ fn arb_media_features() -> impl Strategy<Value = MediaFeatures> {
         }),
         proptest::option::of((interface.clone(), interface))
             .prop_map(|i| i.map(|(caller, callee)| MediaInterfaces { caller, callee })),
+        proptest::option::of((security.clone(), security))
+            .prop_map(|s| s.map(|(caller, callee)| MediaSecurity { caller, callee })),
     )
 }
