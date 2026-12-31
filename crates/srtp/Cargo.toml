@@ -1,0 +1,37 @@
+[package]
+name = "srtp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "SRTP and SRTCP, pure (RFC 3711, RFC 7714): one context per direction that protects or unprotects a packet in the caller's buffer, under AES_CM_128_HMAC_SHA1_80, AEAD_AES_128_GCM or AEAD_AES_256_GCM; the rollover counter, a replay window and an index spent once per source, the sources bounded; a refusal is typed and changes no state. The SDES key parameters of a description read and written (RFC 4568). No input panics, key material is wiped on drop and printed nowhere."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = { workspace = true }
+aes-gcm = { workspace = true }
+base64ct = { workspace = true }
+ctr = { workspace = true }
+hmac = { workspace = true, features = ["zeroize"] }
+rtp-wire = { path = "../rtp-wire" }
+sha1 = { workspace = true, features = ["zeroize"] }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+alloc-counter = { path = "../alloc-counter" }
+criterion = { workspace = true }
+proptest = { workspace = true }
+wire-mutations = { path = "../wire-mutations" }
+
+[[bench]]
+name = "g711_packet"
+harness = false

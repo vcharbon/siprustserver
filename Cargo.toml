@@ -46,6 +46,7 @@ members = [
     "crates/media-relay-core",
     "crates/media-relay",
     "crates/rtp-wire",
+    "crates/srtp",
     "crates/rtp-player-core",
     "crates/rtp-player",
     "crates/rtp-trace",
@@ -177,6 +178,16 @@ sha1 = "0.11.0"
 getrandom = "0.4.3"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 subtle = "2"
+# SRTP (`crates/srtp`): the RustCrypto ciphers of the generation `hmac` 0.13 and
+# `sha1` 0.11 are of, each picking the CPU's AES and carry-less multiply at run
+# time and wiping its state on drop (`zeroize`). `aes-gcm`'s defaults bring the
+# OS RNG, which a pure crate does not reach. `base64ct` reads and writes a key
+# without a branch or a table lookup on its bytes.
+aes = { version = "0.9", features = ["zeroize"] }
+ctr = { version = "0.10", features = ["zeroize"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "zeroize"] }
+base64ct = { version = "1.8", features = ["alloc"] }
+zeroize = "1.9"
 # `flate2` (pure-Rust `miniz_oxide` backend, no C zlib) lets `sip-pcap` read
 # archived capture corpora — routinely shipped gzipped — without a decompress
 # step on the side. Offline triage tooling only, never linked into a runner.
