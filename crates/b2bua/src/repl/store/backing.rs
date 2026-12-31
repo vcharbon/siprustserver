@@ -8,12 +8,15 @@ use repl_net::frame::Partition;
 
 use super::super::incarnation::is_another_call;
 use super::ReplicatingCallStore;
-use crate::store::{locked, PartitionRole, REPLICA_METADATA, REPLICA_REFUSALS};
+use crate::store::{
+    locked, PartitionRole, REPLICA_METADATA, REPLICA_REFUSALS, RESURRECTION_TOMBSTONES,
+};
 
 impl ReplicatingCallStore {
     /// Refuse the replica of call `incarnation` on `call_ref` of `primary` at
     /// this backup's ceiling (ADR-0037 item 4), or for a write of it that could
-    /// not be applied: its writes are refused until the refusal lapses, once the writes in flight have arrived.
+    /// not be applied: its writes are refused until the refusal lapses, once the
+    /// writes in flight have arrived.
     pub fn refuse_replica(&self, call_ref: &str, primary: &str, incarnation: Option<&str>) {
         let now = self.clock.now_ms();
         locked(&self.refusals, REPLICA_REFUSALS).replicas.refuse(
@@ -42,6 +45,27 @@ impl ReplicatingCallStore {
             self.inner.remove_body(gone.role, &gone.primary, call_ref, &gone.meta.indexes);
         }
         self.changelog.forget(primary, Partition::Pri, call_ref);
+    }
+
+    /// A write of call `incarnation` on `call_ref` of `primary` could not be
+    /// applied: drop the replica this backup holds on the ref. An earlier call's
+    /// goes as if the write had replaced it, its delete being in that write (one
+    /// changelog entry a ref).
+    pub fn drop_written_past(&self, call_ref: &str, primary: &str, incarnation: Option<&str>) {
+        {
+            let mut meta = locked(&self.meta, REPLICA_METADATA);
+            let Some(held) = meta.get(call_ref) else { return };
+            if held.role == PartitionRole::Backup
+                && is_another_call(held.meta.incarnation.as_deref(), incarnation)
+            {
+                let mut tombstones = locked(&self.tombstones, RESURRECTION_TOMBSTONES);
+                self.displace(&mut meta, &mut tombstones, call_ref, self.clock.now_ms());
+                drop(tombstones);
+                drop(meta);
+                return self.changelog.forget(primary, Partition::Pri, call_ref);
+            }
+        }
+        self.drop_replica(call_ref, primary, incarnation);
     }
 
     /// Whether this backup refused the replica of call `incarnation` on
@@ -113,22 +137,21 @@ impl ReplicatingCallStore {
     /// not reach the backup (its body does not encode, or its frame is refused
     /// unsent), so the call has no backup from here on (ADR-0055 §3). The
     /// call's entry toward `backup` becomes a delete, so a replica the backup
-    /// holds of an earlier write goes, and no scan offers the call again. A call
-    /// this node does not hold as primary is left unbacked all the same.
+    /// holds of an earlier write goes, and no scan offers the call again. The
+    /// delete names no call: the entry it takes the place of may hold the delete
+    /// of an earlier call on the ref. A call this node does not hold as primary is
+    /// left unbacked all the same.
     pub fn abandon_backup(&self, backup: &str, call_ref: &str) {
-        let incarnation = {
+        {
             let mut meta = locked(&self.meta, REPLICA_METADATA);
             locked(&self.refusals, REPLICA_REFUSALS).unbacked.insert(call_ref);
-            match meta.get_mut(call_ref) {
-                Some(m) if m.role == PartitionRole::Primary => {
+            if let Some(m) = meta.get_mut(call_ref) {
+                if m.role == PartitionRole::Primary {
                     m.backup = None;
-                    m.meta.incarnation.clone()
                 }
-                _ => None,
             }
-        };
-        let bak = repl_net::frame::Partition::Bak;
+        }
         let stated = crate::repl::changelog::DeleteStated::default();
-        self.changelog.bump_delete(backup, call_ref, bak, stated, incarnation);
+        self.changelog.bump_delete(backup, call_ref, Partition::Bak, stated, None);
     }
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::incarnation::is_another_call;
-use super::super::resurrection::Burial;
+use super::super::resurrection::{Burial, ResurrectionTombstones};
 use super::{CallMeta, ReplicatingCallStore};
 use crate::store::{
     locked, PartitionRole, PropagateDirection, DISPLACED_BODIES, RESURRECTION_TOMBSTONES,
@@ -48,11 +48,6 @@ impl ReplicatingCallStore {
         write: Write,
     ) -> bool {
         let mut tombstones = locked(&self.tombstones, RESURRECTION_TOMBSTONES);
-        let keep_for_reap = |incarnation: Option<&str>, body: &Arc<[u8]>| {
-            if let Some(id) = incarnation {
-                locked(&self.displaced, DISPLACED_BODIES).insert(id.to_string(), body.clone());
-            }
-        };
         match tombstones.burial(call_ref, incarnation, write.now) {
             Some(Burial::Deleted) => return false,
             Some(Burial::Replaced) => {
@@ -62,7 +57,7 @@ impl ReplicatingCallStore {
                     tombstones.bury(call_ref, Some(id.to_string()), Burial::Replaced, write.now);
                 }
                 if write.role == PartitionRole::Backup {
-                    keep_for_reap(incarnation, body);
+                    self.keep_for_reap(incarnation, body);
                 }
                 return false;
             }
@@ -76,23 +71,39 @@ impl ReplicatingCallStore {
             let owned = incarnation.map(str::to_string);
             tombstones.bury(call_ref, owned, Burial::Replaced, write.now);
             if write.role == PartitionRole::Backup {
-                keep_for_reap(incarnation, body);
+                self.keep_for_reap(incarnation, body);
             }
             return false;
         }
-        if let Some(gone) = meta.remove(call_ref) {
-            self.account_role(Some(gone.role), None);
-            let removed =
-                self.inner.remove_body(gone.role, &gone.primary, call_ref, &gone.meta.indexes);
-            tombstones.bury(call_ref, gone.meta.incarnation.clone(), Burial::Replaced, write.now);
-            let written_here_as_backup =
-                gone.meta.call_bgen > 0 && gone.meta.skew_offset_ms.is_none();
-            if let (PartitionRole::Backup, true, Some(removed)) =
-                (gone.role, written_here_as_backup, removed)
-            {
-                keep_for_reap(gone.meta.incarnation.as_deref(), &removed);
-            }
-        }
+        self.displace(meta, &mut tombstones, call_ref, write.now);
         true
+    }
+
+    /// The call held on `call_ref` gives way to another one, as
+    /// [`admits`](Self::admits) states.
+    pub(super) fn displace(
+        &self,
+        meta: &mut HashMap<String, CallMeta>,
+        tombstones: &mut ResurrectionTombstones,
+        call_ref: &str,
+        now: i64,
+    ) {
+        let Some(gone) = meta.remove(call_ref) else { return };
+        self.account_role(Some(gone.role), None);
+        let removed =
+            self.inner.remove_body(gone.role, &gone.primary, call_ref, &gone.meta.indexes);
+        tombstones.bury(call_ref, gone.meta.incarnation.clone(), Burial::Replaced, now);
+        let written_here_as_backup = gone.meta.call_bgen > 0 && gone.meta.skew_offset_ms.is_none();
+        if let (PartitionRole::Backup, true, Some(removed)) =
+            (gone.role, written_here_as_backup, removed)
+        {
+            self.keep_for_reap(gone.meta.incarnation.as_deref(), &removed);
+        }
+    }
+
+    fn keep_for_reap(&self, incarnation: Option<&str>, body: &Arc<[u8]>) {
+        if let Some(id) = incarnation {
+            locked(&self.displaced, DISPLACED_BODIES).insert(id.to_string(), body.clone());
+        }
     }
 }

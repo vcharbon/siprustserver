@@ -110,7 +110,8 @@ What a panic outside a call's own task costs, each counted once:
 - one record off a peer's replication stream (`repl/puller/record.rs`): the stream goes on past
   it. On the Backup flow a `Put` leaves the call with no backup for life, as a replica refused at
   a ceiling does: the copy held is dropped and the primary told, so no copy the primary wrote past
-  is taken over. A `Delete` drops the copy, but one that states no answer over a copy a takeover
+  is taken over. An earlier call's copy on the ref goes too, displaced as by a write that applies:
+  the delete that call had is in this write, one entry a ref. A `Delete` drops the copy, but one that states no answer over a copy a takeover
   copy wrote, whose primary published none, leaves it to a takeover or its TTL, as the guard of
   ADR-0031 D3 may owe. A live takeover copy hears nothing of the record and plays on until it is
   quiesced. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
@@ -121,7 +122,8 @@ What a panic outside a call's own task costs, each counted once:
   from the first key.
 
 - one entry a replication server sends (`repl/server/panicked.rs`): the stream goes on past it. On
-  the Backup flow its call is left without a backup, on the Reclaim flow with the replica alone. A
+  the Backup flow its call is left without a backup, told by a delete that names no call, so an
+  earlier call's copy goes too; on the Reclaim flow with the replica alone. A
   scan that panics is read again past the entry it was at;
 - one call's timer (`timers/driver.rs`): that timer is lost, and its call ends at its other timers
   or as stale at the reaper. A timer leaves the driver's tables ahead of its queue entry and enters

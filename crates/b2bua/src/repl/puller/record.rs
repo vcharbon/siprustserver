@@ -3,8 +3,8 @@
 //! counted, and the stream goes on past it.
 //!
 //! No copy such a record left stale passes for a current one. On the Backup
-//! flow the replica held here goes and the primary is told, so the call has no
-//! backup for life (ADR-0055 §3); a live takeover copy plays on until it is
+//! flow the replica held on the ref goes, an earlier call's too, and the primary
+//! is told, so the call has no backup for life (ADR-0055 §3); a live takeover copy plays on until it is
 //! quiesced. On the Reclaim flow a call of this node is held here all the same:
 //! the record is stored undecoded, unless the copy held is not one it follows,
 //! and the call's own turn reads it.
@@ -127,8 +127,11 @@ impl Puller {
             {
                 return;
             }
+            self.store.drop_replica(call_ref, self.peer_ordinal(), record.incarnation.as_deref());
+        } else {
+            let incarnation = record.incarnation.as_deref();
+            self.store.drop_written_past(call_ref, self.peer_ordinal(), incarnation);
         }
-        self.store.drop_replica(call_ref, self.peer_ordinal(), record.incarnation.as_deref());
     }
 
     /// Store a backup's `Put` of a call of this node with its body unread;
