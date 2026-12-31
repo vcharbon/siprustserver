@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
+use connections_lab::node::clock;
 use serde_json::Value;
 use tokio::time::sleep;
 
