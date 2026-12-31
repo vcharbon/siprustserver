@@ -28,7 +28,7 @@ pub enum Handled {
 }
 
 /// The calls whose message the loop panicked on since it last served another, each panic at
-/// most [`RUN_SPACING`] behind the one before. A call counts once for each name its loop reads
+/// most 64·T1 behind the one before. A call counts once for each name its loop reads
 /// it by, however many of its messages panic, so none ends the loop the others share; what no
 /// call reads of counts as one. A message served of a call outside the run ends it. What
 /// reaches a loop that serves no other call leaves it as it stands: the rest of a call of the
@@ -113,10 +113,10 @@ mod tests {
         let mut run = PanicRun::new("it ends");
         assert!(run.outlives(0..31));
         run.note(Handled::Served, || name(100));
-        assert!(run.outlives(0..31));
+        assert!(run.outlives(31..62), "the call served ended the run");
         run.note(Handled::Taken, || name(100));
-        run.note(Handled::Served, || name(7));
-        assert!(!run.outlives(31..32), "neither ended the run");
+        run.note(Handled::Served, || name(37));
+        assert!(!run.outlives(62..63), "neither ended the run");
     }
 
     /// Panics more than 64·T1 behind the last one are another run.
