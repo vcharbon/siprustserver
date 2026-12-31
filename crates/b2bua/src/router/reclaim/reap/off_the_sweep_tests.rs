@@ -191,3 +191,51 @@ async fn a_live_call_waits_for_no_ending_of_another() {
     assert!(waits.held.load(Ordering::SeqCst) > 0, "endings run meanwhile");
     assert!(refs.iter().all(|r| ctx.state.contains(r)), "the live calls go on");
 }
+
+/// The bodies that wait for a slot hold no lock: a turn of each gets its own at once. While
+/// more turns than there are slots keep theirs, each body ends as its own turn lets go: none of
+/// the others holds a slot.
+#[tokio::test(start_paused = true)]
+async fn an_ending_that_waits_for_a_slot_holds_no_lock_and_no_slot_waits_for_one() {
+    const BODIES: usize = 100;
+    let net = SimulatedSignalingNetwork::new(1);
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let tune = |c: &mut crate::config::B2buaConfig| c.reaper_sweep_interval_sec = 1;
+    let waits = Arc::new(Waits::default());
+    let probes = TurnProbes::new(waits.clone());
+    let n = node_probed(&net, "w1", decision, tune, Vec::new(), probes).await;
+    let ctx = n.core.router_ctx();
+    joined(&n).await;
+    let ghosts: Vec<Call> =
+        (0..BODIES).map(|nth| answered("w0", "w1", &format!("ghost{nth}"))).collect();
+    for ghost in &ghosts {
+        expiring(&n, ghost).await;
+    }
+    n.membership.remove("w0");
+    while waits.held.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let ending = waits.held.load(Ordering::SeqCst);
+    let mut turns = Vec::new();
+    for ghost in &ghosts {
+        let turn = ctx.state.lock(&ghost.call_ref);
+        turns.extend(tokio::time::timeout(Duration::from_millis(1), turn).await.ok());
+    }
+    assert_eq!(turns.len(), BODIES - ending, "each body that waits for a slot lets its lock go");
+
+    tokio::time::sleep(2 * ENDING).await;
+    let all = turns.split_off(10);
+    for (nth, turn) in turns.into_iter().enumerate() {
+        assert_eq!(n.cdr.snapshot().len(), ending + nth, "those whose turn let go, and no other");
+        drop(turn);
+        tokio::time::sleep(ENDING + Duration::from_millis(100)).await;
+    }
+
+    drop(all);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut ended: Vec<_> = n.cdr.snapshot().into_iter().map(|c| c.call_ref).collect();
+    ended.sort();
+    ended.dedup();
+    assert_eq!((n.cdr.snapshot().len(), ended.len()), (BODIES, BODIES), "every ghost ends once");
+    assert_eq!(ctx.state.lock_count(), 0, "no lock entry is left behind");
+}
