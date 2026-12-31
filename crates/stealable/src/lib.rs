@@ -6,7 +6,7 @@
 //! polled it (tokio's `scheduler/defer.rs`), once every task ready there ran
 //! and the thread looked at its sockets and timers: no other thread takes it
 //! up, so it waits for as long as the next poll of that thread lasts. [`run`]
-//! and [`yield_now`] wait there no longer than [`OWN_THREAD_WITHIN`]: a timer
+//! and [`yield_now`] wait there no longer than 1 ms: a timer
 //! then wakes them on the thread that drives the timers, a free one while
 //! there is one. A task that woke itself would be stolen at once, and would
 //! hold off, for as long as its input lasts, what waits on that list and the
@@ -32,6 +32,8 @@
 )]
 
 use std::future::{poll_fn, Future};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -60,13 +62,20 @@ pub fn run<F: Future>(loop_: F) -> impl Future<Output = F::Output> {
 }
 
 /// Let the other tasks run, as `tokio::task::yield_now` does, then be taken up
-/// by any free thread.
+/// by any free thread, whatever budget is left. A `tokio::select!` it is
+/// awaited in polls nothing once the task is out of its budget, so no timer is
+/// armed there: the task then waits for its own thread, unless it runs under
+/// [`run`].
 pub async fn yield_now() {
-    tokio::select! {
-        biased;
-        () = tokio::task::yield_now() => {}
-        () = woken_elsewhere() => {}
-    }
+    let mut own_thread = pin!(tokio::task::yield_now());
+    let mut elsewhere = pin!(woken_elsewhere());
+    poll_fn(|cx| {
+        if own_thread.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(());
+        }
+        elsewhere.as_mut().poll(cx)
+    })
+    .await;
 }
 
 /// The timer that takes a loop off its thread, whatever budget is left.
