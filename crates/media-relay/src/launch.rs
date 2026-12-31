@@ -49,9 +49,9 @@ pub fn spawn_with_owners(
 ) -> (RelayHandle, mpsc::Receiver<RelayNotice>) {
     let Tasks { control, owners, handle, notices } = tasks(net, config, owners);
     for mut owner in owners {
-        tokio::spawn(async move { owner.run().await });
+        tokio::spawn(stealable::run(async move { owner.run().await }));
     }
-    tokio::spawn(control.run());
+    tokio::spawn(stealable::run(control.run()));
     (handle, notices)
 }
 

@@ -75,10 +75,10 @@ impl BoundPort {
     /// of the bind numbered `bind`.
     pub(crate) fn read(&mut self, place: Place, bind: u64, arrivals: mpsc::Sender<Arrival>) {
         let endpoint = self.endpoint.clone();
-        self.reader = Some(tokio::spawn(async move {
+        self.reader = Some(tokio::spawn(stealable::run(async move {
             let _ = contained_task(hand_over(endpoint, place, bind, &arrivals)).await;
             let _ = arrivals.send(Arrival { place, bind, datagram: None }).await;
-        }));
+        })));
     }
 
     /// The datagrams that found no room at the port, its socket's included.

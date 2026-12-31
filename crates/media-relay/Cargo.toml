@@ -22,7 +22,7 @@ testkit = []
 [dependencies]
 media-relay-core = { path = "../media-relay-core" }
 sip-net = { path = "../sip-net" }
-# The relay task is taken up by any free thread.
+# The relay's tasks are taken up by any free thread.
 stealable = { path = "../stealable" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
