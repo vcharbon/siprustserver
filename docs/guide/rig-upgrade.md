@@ -35,7 +35,7 @@ SIPRIG_WORKSPACE=<workspace> ts/siprig/node_modules/.bin/tsx ts/siprig/src/store
 ## For a version up to d5398af33 (2026-12-31)
 
 **You have nothing to change** if you use the image with its wrapper, no case file of yours exports
-the name `checks`, no two of your lanes state the same address, and you wrote no collector, no part
+the name `checks` or imports a package that your workspace does not have, no two of your lanes state the same address, and you wrote no collector, no part
 and no program that starts or stops a run. [The workspace and its store](#the-workspace-and-its-store)
 tells what the first start does.
 
@@ -73,6 +73,21 @@ its `checks` is no plain record of functions by case: write `export const checks
 its `checks` names <x>, which is no case of it: its cases are …
 its check of <case> is no function
 ```
+
+**A case file of the workspace gets the packages that the rig offers.** They are `effect`,
+`@sip/basic-case`, the modules that the pack names in `[modules] imports`, and those of node. This has two
+effects on a file that imports by name.
+
+- `effect` is the rig's, also where your workspace has its own. Yours is used only for a module that
+  the rig's does not have. If you need a function of another version, import it by a relative path.
+- A package that only the rig has, not offered, is refused. Install it in your workspace, or import what
+  is offered:
+
+  ```
+  Cannot find <name>. A case file imports by name effect, @sip/basic-case, … and node's own modules
+  ```
+
+An import of your own packages and of an alias of your `tsconfig.json` does not change.
 
 ### Lanes and parts
 
