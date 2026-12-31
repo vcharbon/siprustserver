@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{poison, CallState, Inner};
+use crate::loop_waits;
 
 /// A call's lock entry: its mutex, and whether a guard dropping it must check
 /// whether the entry goes.
@@ -115,6 +116,7 @@ impl Inner {
 impl CallState {
     /// Acquire `call_ref`'s lock, held across a handler run.
     pub async fn lock(&self, call_ref: &str) -> CallGuard {
+        loop_waits::entered(loop_waits::CALL_LOCK, call_ref);
         let (mut guard, mutex) = self.lock_entry(call_ref);
         guard.held = Some(mutex.lock_owned().await);
         guard

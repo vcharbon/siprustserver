@@ -104,6 +104,18 @@ export const freeAddresses = async (kinds: ReadonlyArray<"udp" | "tcp">): Promis
   return picked.map((port) => `127.0.0.1:${port}`)
 }
 
+/** A loopback address free on this box as it was picked, with the port before and the port after it, picked as {@link freeAddresses} picks. */
+const freeWithNeighbours = async (): Promise<string> => {
+  const { floor, ceiling } = pickRange()
+  for (let tried = 0; tried < TRIES; tried++) {
+    const middle = floor + 1 + Math.floor(Math.random() * (ceiling - floor - 2))
+    const held = await Promise.all([middle - 1, middle, middle + 1].map((port) => hold("udp", port)))
+    await Promise.all(held.map((release) => release?.()))
+    if (held.every((release) => release !== undefined)) return `127.0.0.1:${middle}`
+  }
+  throw new Error(`no three free udp ports in a row below ${ceiling} after ${TRIES} tries`)
+}
+
 /** What a hosted workspace's runner writes: its log, its pid file, its packet capture and its call records. */
 export interface Written {
   readonly log: string
@@ -113,14 +125,14 @@ export interface Written {
 }
 
 /**
- * A job collector failing the cell of `bob is busy` (`fail-busy`), so the
- * job's `on-failure` collectors run over that cell alone.
+ * A batch collector failing the cell of `bob is busy` (`fail-busy`), so the
+ * batch's `on-failure` collectors run over that cell alone.
  */
 const FAIL_BUSY = {
   "collector.toml": [
     `schema = "collector.v1"`,
     `name = "fail-busy"`,
-    `scope = "job"`,
+    `scope = "batch"`,
     `[run]`,
     `collect = "./run"`,
     ``
@@ -155,7 +167,8 @@ export const CALLS_ENDED_DELAY_S = 5
 export const hostedWorkspace = async (pack: string, dir: string, written: Written, failing = false, tail = ""): Promise<string> => {
   const [ingress, metrics, admin] = await freeAddresses(["udp", "tcp", "tcp"])
   const lane = fs.readFileSync(path.join(pack, "lanes", "reference.toml"), "utf8")
-    .replaceAll(`"127.0.0.1:5160"`, `"${ingress}"`) +
+    .replaceAll(`"127.0.0.1:5160"`, `"${ingress}"`)
+    .replace(`"127.0.0.1:5171"`, `"${await freeWithNeighbours()}"`) +
     `\n[collectors.calls-ended]\ndelay_s = ${CALLS_ENDED_DELAY_S}\n${tail}`
   fs.mkdirSync(path.join(dir, "lanes"), { recursive: true })
   fs.writeFileSync(path.join(dir, "lanes", "reference.toml"), lane)

@@ -12,6 +12,8 @@ use std::path::Path;
 use sip_clock::Clock;
 
 use crate::media::director::{Director, LegRun};
+use crate::media::keep;
+use crate::media::listeners::{self, RunClock};
 use crate::media::plane::MediaPlane;
 use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane};
 use crate::{Case, Failure};
@@ -40,7 +42,7 @@ impl MediaLane<'_> {
     /// audio.
     pub fn clear(&self) -> Result<(), Failure> {
         crate::media::report::clear(self.out_dir)?;
-        crate::media::keep::clear(self.out_dir)
+        keep::clear(self.out_dir)
     }
 
     /// The shape-mode endpoints of `case`, one per leg, each on the IP of
@@ -82,17 +84,19 @@ impl MediaLane<'_> {
     }
 
     /// The cell's media judged off `plane`'s recording: where the lane keeps
-    /// audio, what each listener heard written into the bundle and named in
-    /// the report; `media.json` written there; each stream cut or lost past
-    /// the failing threshold a failure of `verdict`, and a file that cannot
-    /// be written one too.
+    /// audio, what each listener heard written into the bundle, a file per
+    /// stream and one per leg over the whole call, and named in the report;
+    /// `media.json` written there; each stream cut or lost past the failing
+    /// threshold a failure of `outcome`'s verdict, and a file that cannot be
+    /// written one too.
     pub fn judge(
         &self,
         plane: &dyn MediaPlane,
         runs: &[LegRun],
         case: &Case,
-        verdict: &mut pivot_interpreter::RunVerdict,
+        outcome: &mut pivot_interpreter::Outcome,
     ) {
+        let verdict = &mut outcome.verdict;
         let (trace, kept_out) = crate::media::path::entered(&plane.media_trace(), runs);
         let negotiated = plane.negotiated_media();
         let (mut report, failures) = crate::media::report::judge(
@@ -109,7 +113,10 @@ impl MediaLane<'_> {
         let kept = match self.audio.level {
             KeepAudio::None => Ok(()),
             KeepAudio::Failing | KeepAudio::All => {
-                crate::media::keep::keep(self.out_dir, &mut report, &trace, runs, self.audio)
+                keep::keep(self.out_dir, &mut report, &trace, runs, self.audio).and_then(|()| {
+                    let clock = RunClock::of(&outcome.recording.legs());
+                    listeners::keep(self.out_dir, &mut report, &trace, runs, &clock)
+                })
             }
         };
         if let Err(detail) = kept {

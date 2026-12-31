@@ -99,7 +99,7 @@ pub use leg::{
     carrying_dialog, dialog_with_peer, dialog_with_peer_mut, find_b_leg, find_b_leg_by_call_id,
     find_leg, is_adopted, is_fully_resolved, leg_call_id_number, leg_is_going_away,
     leg_is_resolved, leg_kind, leg_own_tag, mark_rang, next_b_leg_id, own_dialog,
-    record_dialled_provisional, same_leg,
+    record_dialled_provisional, same_leg, LegsById,
 };
 pub use leg_end::{
     abandon_leg, cancel_early_dialogs, record_cancel_sent, record_cancelled_invite,
@@ -125,8 +125,8 @@ pub use prack_disposition::{
 pub use record::{add_cdr_event, add_originated_b_leg, deactivate_rule, dump_cursors};
 pub use reliable::{
     acknowledge_shown, admits_reliable_provisional, advance_shown_ladder, arrival,
-    cease_shown_ladder, described_before, leg_shown, note_responder_ack, provisional,
-    record_provisional, responder_of, show_provisional, shown_as, shown_emission,
+    cease_shown_ladder, cease_shown_ladders, described_before, leg_shown, note_responder_ack,
+    provisional, record_provisional, responder_of, show_provisional, shown_as, shown_emission,
     start_shown_ladder, starts_shown_sequence, Arrival,
 };
 pub use request_records::{

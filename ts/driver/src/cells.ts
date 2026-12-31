@@ -24,9 +24,11 @@
  *
  * A cell is INTERRUPTIBLE: an interruption reaches the interpreter's process
  * (SIGTERM, then SIGKILL after the toolchain's grace), and the cell leaves
- * `error.txt` saying `interrupted` where its bundle would have been. It
+ * `error.txt` saying `interrupted`. It
  * answers nothing — its fiber is interrupted — so the caller counts it from
- * what it admitted and what landed.
+ * what it admitted and what landed. A cell its interpreter says was told to
+ * hang up leaves the same word, whatever its bundle says, and answers an
+ * error marked {@link CellRun.stopped}.
  */
 import { Bundle, Campaign, CellHits, Confrontation, E2e, Pivot, Tokens, Verification } from "@sip/contracts"
 import { Classifier, Confront, Reclassifier } from "@sip/pipeline"
@@ -104,6 +106,8 @@ export interface CellRun {
   readonly summary: E2e.CellSummary
   /** Non-empty exactly where something is worth reading — a refusal, a stack. */
   readonly detail: string
+  /** Set where the interpreter was told to hang up: a caller that asked the stop counts the cell interrupted, not landed. */
+  readonly stopped?: true
 }
 
 /** What an interrupted cell leaves in its `error.txt`. */
@@ -161,7 +165,8 @@ export const runCell = Effect.fn("Driver.runCell")(function* (
       ...(outcome.restatedLines === undefined ? {} : { restatedLines: outcome.restatedLines }),
       ...(outcome.pending === undefined ? {} : { pending: outcome.pending })
     },
-    detail: outcome.detail
+    detail: outcome.detail,
+    ...(outcome.stopped === undefined ? {} : { stopped: outcome.stopped })
   } satisfies CellRun
 })
 
@@ -181,6 +186,8 @@ interface CellOutcome {
   readonly detail: string
   /** Whether the cell never reached a result at all. */
   readonly crashed: boolean
+  /** The interpreter was told to hang up. */
+  readonly stopped?: true
   /** What the interpreter wrote on stderr, where the cell ran one; kept beside a cell that did not pass. */
   readonly stderr?: string
   /**
@@ -274,6 +281,15 @@ const runPivotReplay = Effect.fn("Driver.runPivotReplay")(function* (
   )
 
   const report = yield* replay.run(specPath)
+  if (report.outcome._tag === "stopped") {
+    return {
+      passed: false,
+      detail: `${INTERRUPTED}: ${report.stderr}`,
+      crashed: true,
+      stderr: report.stderr,
+      stopped: true
+    } satisfies CellOutcome
+  }
   if (!ReplayCli.leftABundle(report.outcome)) {
     return {
       passed: false,

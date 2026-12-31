@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use b2bua_sdk::model::RuleAction;
-use call::helpers::{keep_dialogs, raise_sequences};
+use call::helpers::{keep_dialogs, raise_sequences, LegsById};
 use call::{Call, RelayOwner, RequestRecord};
 
 use super::super::commit::{behind_the_write, Rider};
@@ -86,17 +86,18 @@ fn rounds_answered(rounds: Vec<(String, i64)>) -> Vec<RuleAction> {
 /// The re-INVITE relays worker `by` made that `record` holds open, not
 /// CANCELled: those `ending` holds CANCELled, and the `(leg, outbound CSeq)`
 /// of the others.
-fn own_open_rounds(
+pub(super) fn own_open_rounds(
     record: &Call,
     ending: &Call,
     by: &RelayOwner,
 ) -> (Vec<RequestRecord>, Vec<(String, i64)>) {
     let legs = || std::iter::once(&record.a_leg).chain(record.b_legs.iter());
     let (mut answered_there, mut ours) = (Vec::new(), Vec::new());
+    let their_legs = LegsById::of(ending);
     for leg in legs() {
-        let theirs = call::helpers::find_leg(ending, &leg.leg_id);
+        let theirs = their_legs.same_as(leg).map(|l| l.dialogs.indexed());
         for d in leg.dialogs.iter() {
-            let held = theirs.and_then(|l| l.dialogs.by_tags(&d.our_tag, &d.peer_tag));
+            let held = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
             let open =
                 call::helpers::invite_relay(d).filter(|p| !p.cancelled && p.relayed_by == *by);
             if let Some(p) = open {

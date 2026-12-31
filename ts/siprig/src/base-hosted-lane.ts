@@ -35,8 +35,9 @@
  * - `runner-pid` ({@link PID_PART}): the file naming the runner's pid while
  *   it runs, where an operation acting on the runner finds it.
  * - `sip-capture` ({@link CAPTURE_PART}): the runner appends each SIP
- *   datagram to it (`B2BUA_CAPTURE`), where a collector cutting the capture
- *   reads it; refused on an unspecified ingress.
+ *   datagram to it (`B2BUA_CAPTURE`), started afresh as the runner stands,
+ *   where a collector cutting the capture reads it; refused on an
+ *   unspecified ingress.
  * - `cdr-file` ({@link CDR_PART}): the runner appends each call's record to
  *   it, a JSON line each (`B2BUA_CDR_FILE`), where a collector of the call
  *   records reads them.
@@ -51,7 +52,7 @@ import * as Schema from "effect/Schema"
 import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { spawn } from "node:child_process"
 import { createSocket } from "node:dgram"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { isIPv4, isIPv6 } from "node:net"
 import * as path from "node:path"
 
@@ -253,7 +254,12 @@ const WRITTEN = ["B2BUA_CAPTURE", "B2BUA_CDR_FILE"] as const
 const partOrFail = (lane: LaneView.Hosted) =>
   Effect.fromResult(Result.mapError(runnerPartOf(lane), (why) => new Error(why)))
 
-/** How the base stands the runner of a managed lane, the binary at `runner`. */
+/**
+ * How the base stands the runner of a managed lane, the binary at `runner`.
+ * Its packet capture starts afresh at each stand, which the lane is held for,
+ * and never while a system writes it; a runner stood again within a stand
+ * appends a section to it.
+ */
 export const sutPackOf = (runner: string): Sut.SutPack<LaneView.View, never> => ({
   worker: "b2bua-runner",
   metricsOf: (lane) => Result.getOrUndefined(runnerPartOf(lane))?.metrics,
@@ -267,6 +273,8 @@ export const sutPackOf = (runner: string): Sut.SutPack<LaneView.View, never> => 
         const file = env[variable]
         if (file !== undefined) yield* Effect.try(() => mkdirSync(path.dirname(file), { recursive: true }))
       }
+      const capture = env["B2BUA_CAPTURE"]
+      if (capture !== undefined) yield* Effect.try(() => rmSync(capture, { force: true }))
       return ChildProcess.make(runner, [], {
         env: { ...env, ...extraEnv },
         extendEnv: true,
@@ -305,7 +313,7 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
     const workDir = yield* fs.makeTempDirectory({ directory: under, prefix: "batch-" })
     const specPath = path.join(workDir, "batch-spec.json")
     yield* fs.writeFileString(specPath, JSON.stringify(Batch.batchSpec(lane, { ...wiringOf(part), ...correlationOf(lane) }, workDir, undefined), null, 2) + "\n")
-    const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], { stdio: ["pipe", "pipe", "pipe"] }))
+    const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], Batch.SPAWNED))
     const attached = Batch.attach(child, lane.id, { endWithin: END_WITHIN_MS, servedLine: () => "no backend served" })
     yield* attached.ready
     return attached.host

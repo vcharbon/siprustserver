@@ -35,6 +35,9 @@ impl FailedAt {
     pub const ENDING: &'static str = "ending";
     /// The barrier every leg terminated holds at.
     pub const TORN_DOWN: &'static str = "torn_down";
+    /// The pseudo-barrier of a call its run's stop ended
+    /// ([`RunStop`](crate::realcall::RunStop)).
+    pub const STOPPED: &'static str = "stopped";
     /// The scenario's build refused the call before any datagram.
     pub const BUILD: FailedAt = FailedAt::at_barrier("build");
 

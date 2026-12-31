@@ -12,5 +12,5 @@ const read = (...at: ReadonlyArray<string>): string => fs.readFileSync(path.join
 
 it("shows the sources the checks run", () => {
   const shown = [...read("..", "basic-case", "README.md").matchAll(/```ts\n([\s\S]*?)```/g)].map((block) => block[1])
-  expect(shown).toEqual([read("calls", "near-raw.ts"), read("calls", "raw-invite.ts")])
+  expect(shown).toEqual([read("calls", "near-raw.ts"), read("calls", "raw-invite.ts"), read("calls", "ring-in-time.ts")])
 })

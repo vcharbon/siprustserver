@@ -16,7 +16,7 @@
  * read of a cell and the pre-checks a run asks for are the pack's.
  */
 import { Verification } from "@sip/contracts"
-import { type CollectedCells, JobCollectors, PreChecks } from "@sip/corpus"
+import { type CollectedCells, JobCollectors, type Locks, PreChecks } from "@sip/corpus"
 import { CollectorRun, type Context as RigContext } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import { type Cell, type CellResult, withCollected } from "./cell.js"
@@ -32,6 +32,8 @@ export interface Job {
   readonly root: string
   /** The catalog lane id of a lane (`lanes.ts` `resolve`). */
   readonly idOf: (lane: string) => string
+  /** Told whom a collector's lock waits for, and `undefined` once it waits no more. */
+  readonly watch?: Locks.Watch | undefined
 }
 
 /** What of the pack the job's collectors read: the claims of a cell. */
@@ -164,7 +166,8 @@ export const preChecks = (pack: Pick<CampaignPack, "preChecks">, job: Job) =>
     job: job.record.jobId,
     dir: job.root,
     lanes: job.record.lanes.map((row) => job.idOf(row.lane)),
-    asked: pack.preChecks
+    asked: pack.preChecks,
+    ...(job.watch === undefined ? {} : { watch: job.watch })
   })
 
 /** `replays` of `cells`, every lane's kept results, with the job's collectors around them, `cells` on each lane stated planned. */
@@ -184,6 +187,7 @@ export const around = <C extends Cell, E, R>(
       dir: job.root,
       lanes: job.record.lanes.map((row) => job.idOf(row.lane)),
       planned: plannedOf(pack, job, cells),
+      ...(job.watch === undefined ? {} : { watch: job.watch }),
       cells: (results) => landedOf(pack, job, results),
       answered: (cells, collected) =>
         Effect.sync(() => {

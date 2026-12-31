@@ -102,6 +102,19 @@ impl PartialEq for HeaderKey<'_> {
 
 impl Eq for HeaderKey<'_> {}
 
+/// Two keys that compare equal hash alike, so a set of keys answers what a
+/// scan of header names does.
+impl std::hash::Hash for HeaderKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            HeaderKey::Known(id) => id.hash(state),
+            HeaderKey::Extension(name) => {
+                expanded_name(name).bytes().for_each(|b| b.to_ascii_lowercase().hash(state));
+            }
+        }
+    }
+}
+
 /// Whether two extension names name one header: their long names, a compact
 /// form expanded, alike but for ASCII case.
 fn same_extension(a: &str, b: &str) -> bool {

@@ -23,7 +23,10 @@
 //!   deadline of a service's HTTP request, which sending that request again
 //!   moves. The request itself is compared.
 
-use std::collections::BTreeSet;
+use std::collections::VecDeque;
+use std::hash::Hash;
+
+use lookup_map::LookupMap;
 
 use crate::model::{
     Call, CdrEvent, Dialog, EarlierAck, InviteExchange, Ladder, Leg, MessageEntry, MessageRing,
@@ -31,6 +34,7 @@ use crate::model::{
 };
 
 use super::instants::REANCHOR_DEADBAND_MS;
+use super::leg::LegsById;
 use super::sequence::raise_sequences;
 
 /// Whether `a` and `b` agree on every compared field.
@@ -384,9 +388,10 @@ fn same_provisional(a: &Provisional, b: &Provisional) -> bool {
 /// field is the container's.
 pub fn merge_exempt(container: Call, other: &Call) -> Call {
     let mut merged = raise_sequences(container, other);
-    raise_copy_counts(&mut merged.a_leg, other);
+    let their_legs = LegsById::of(other);
+    raise_copy_counts(&mut merged.a_leg, &their_legs);
     for leg in merged.b_legs.iter_mut() {
-        raise_copy_counts(leg, other);
+        raise_copy_counts(leg, &their_legs);
     }
     merged.timer_generation = merged.timer_generation.max(other.timer_generation);
     merged.limiter.merge_change(&other.limiter);
@@ -395,11 +400,13 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
     merged.message_count = merged.message_count.max(other.message_count);
     merged.event_count = merged.event_count.max(other.event_count);
     merged.cdr_events =
-        union_one_for_one(&merged.cdr_events, &other.cdr_events, same_event, |e| e.timestamp);
-    let theirs = |leg_id: &str| super::leg::find_leg(other, leg_id).map(|l| &l.messages);
-    merged.a_leg.messages = union_ring(&merged.a_leg.messages, theirs(&merged.a_leg.leg_id));
+        union_one_for_one(&merged.cdr_events, &other.cdr_events, event_but_instant, |e| {
+            e.timestamp
+        });
+    let theirs = |leg: &Leg| their_legs.same_as(leg).map(|l| &l.messages);
+    merged.a_leg.messages = union_ring(&merged.a_leg.messages, theirs(&merged.a_leg));
     for leg in merged.b_legs.iter_mut() {
-        leg.messages = union_ring(&leg.messages, theirs(&leg.leg_id));
+        leg.messages = union_ring(&leg.messages, theirs(leg));
     }
     merged
 }
@@ -409,10 +416,11 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
 /// INVITE keeps — the higher count of that 2xx's copies and the later of the
 /// copies the two re-ACKed, wherever each copy counts it: one copy may have
 /// sent a later INVITE while the other has not.
-fn raise_copy_counts(leg: &mut Leg, other: &Call) {
-    let Some(theirs) = super::leg::find_leg(other, &leg.leg_id) else { return };
+fn raise_copy_counts(leg: &mut Leg, other: &LegsById<'_>) {
+    let Some(theirs) = other.same_as(leg) else { return };
+    let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
-        let Some(t) = theirs.dialogs.by_tags(&d.our_tag, &d.peer_tag) else { continue };
+        let Some(t) = theirs.same_as(d) else { continue };
         let (Some(mine), Some(their_invite)) = (d.sent_invite.as_mut(), t.sent_invite.as_ref())
         else {
             continue;
@@ -482,57 +490,65 @@ pub fn with_later_answer_deadlines(mut taken: Call, live: &Call) -> Call {
 /// by the call-wide sequence; the higher eviction count.
 fn union_ring(ours: &MessageRing, theirs: Option<&MessageRing>) -> MessageRing {
     let Some(theirs) = theirs else { return ours.clone() };
-    let mut entries = union_one_for_one(&ours.entries, &theirs.entries, same_entry, |e| e.at_ms);
+    let mut entries =
+        union_one_for_one(&ours.entries, &theirs.entries, entry_but_instant, |e| e.at_ms);
     entries.sort_by_key(|e| (e.seq, e.at_ms));
     MessageRing { entries, dropped: ours.dropped.max(theirs.dropped) }
 }
 
 /// `ours`, then each item of `theirs` no item of `ours` stands for, one for
-/// one. An item stands for another `same` as it whose instant (`at`) reads at
-/// most twice [`REANCHOR_DEADBAND_MS`] apart: one event read through two
-/// re-anchored clock frames (ADR-0055 §9). Taken in instant order, each item
-/// of `theirs` pairs with the earliest unpaired one of `ours` it may stand
-/// for, which pairs as many as can be.
-fn union_one_for_one<T: Clone>(
-    ours: &[T],
-    theirs: &[T],
-    same: impl Fn(&T, &T) -> bool,
+/// one. An item stands for another equal to it but for the instant
+/// (`but_instant`) whose instant (`at`) reads at most twice
+/// [`REANCHOR_DEADBAND_MS`] apart: one event read through two re-anchored
+/// clock frames (ADR-0055 §9). Taken in instant order, each item of `theirs`
+/// pairs with the earliest unpaired one of `ours` it may stand for, which
+/// pairs as many as can be.
+fn union_one_for_one<'a, T: Clone, K: Hash + Eq>(
+    ours: &'a [T],
+    theirs: &'a [T],
+    but_instant: impl Fn(&'a T) -> K,
     at: impl Fn(&T) -> i64,
 ) -> Vec<T> {
-    let window = REANCHOR_DEADBAND_MS.unsigned_abs().saturating_mul(2);
-    let mut in_order: Vec<&T> = theirs.iter().collect();
-    in_order.sort_by_key(|t| at(t));
-    let mut paired = BTreeSet::new();
+    let mut unpaired: LookupMap<K, VecDeque<i64>> = LookupMap::new();
+    for item in in_instant_order(ours, &at) {
+        unpaired.entry(but_instant(item)).or_default().push_back(at(item));
+    }
     let mut union = ours.to_vec();
-    for item in in_order {
-        let partner = ours
-            .iter()
-            .enumerate()
-            .filter(|(i, o)| !paired.contains(i) && same(o, item))
-            .filter(|(_, o)| at(o).abs_diff(at(item)) <= window)
-            .min_by_key(|(_, o)| at(o));
-        match partner {
-            Some((i, _)) => {
-                paired.insert(i);
-            }
-            None => union.push(item.clone()),
+    for item in in_instant_order(theirs, &at) {
+        let alike = unpaired.get_mut(&but_instant(item));
+        if !alike.is_some_and(|instants| pair_earliest(instants, at(item))) {
+            union.push(item.clone());
         }
     }
     union
 }
 
-/// Whether two CDR events are one, their instants set aside.
-fn same_event(a: &CdrEvent, b: &CdrEvent) -> bool {
-    let CdrEvent { event_type, timestamp: _, leg_id, status_code, reason, decision_ordinal } = a;
-    *event_type == b.event_type
-        && *leg_id == b.leg_id
-        && *status_code == b.status_code
-        && *reason == b.reason
-        && *decision_ordinal == b.decision_ordinal
+fn in_instant_order<T>(items: &[T], at: impl Fn(&T) -> i64) -> Vec<&T> {
+    let mut in_order: Vec<&T> = items.iter().collect();
+    in_order.sort_by_key(|t| at(t));
+    in_order
 }
 
-/// Whether two message-ring entries are one, their instants set aside.
-fn same_entry(a: &MessageEntry, b: &MessageEntry) -> bool {
+/// Take the earliest of `unpaired`, instants in order, an item read `at` may
+/// stand for; `false` where there is none. The ones too early for `at` are
+/// dropped: no later item stands for them either.
+fn pair_earliest(unpaired: &mut VecDeque<i64>, at: i64) -> bool {
+    let window = REANCHOR_DEADBAND_MS.unsigned_abs().saturating_mul(2);
+    let near = |instant: &i64| instant.abs_diff(at) <= window;
+    let too_early = unpaired.iter().take_while(|i| **i < at && !near(i)).count();
+    unpaired.drain(..too_early);
+    unpaired.front().is_some_and(near) && unpaired.pop_front().is_some()
+}
+
+/// All of a CDR event but its instant.
+fn event_but_instant(event: &CdrEvent) -> impl Hash + Eq + '_ {
+    let CdrEvent { event_type, timestamp: _, leg_id, status_code, reason, decision_ordinal } =
+        event;
+    (event_type, leg_id, status_code, reason, decision_ordinal)
+}
+
+/// All of a message-ring entry but its instant.
+fn entry_but_instant(entry: &MessageEntry) -> impl Hash + Eq + '_ {
     let MessageEntry {
         seq,
         at_ms: _,
@@ -545,17 +561,9 @@ fn same_entry(a: &MessageEntry, b: &MessageEntry) -> bool {
         decision_ordinal,
         headers,
         turn,
-    } = a;
-    *seq == b.seq
-        && *direction == b.direction
-        && *method == b.method
-        && *cseq == b.cseq
-        && *code == b.code
-        && *to_tag == b.to_tag
-        && *from_tag == b.from_tag
-        && *decision_ordinal == b.decision_ordinal
-        && *headers == b.headers
-        && *turn == b.turn
+    } = entry;
+    let message = (direction, method, cseq, code, to_tag, from_tag, headers);
+    (seq, message, decision_ordinal, turn)
 }
 
 /// Whether `timer` is an exempt ledger entry: the keepalive, the limiter

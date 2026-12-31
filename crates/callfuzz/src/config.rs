@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::dims::{Dim, Rates};
 use crate::gap::Gap;
-use crate::Only;
+use crate::{Only, Stretch};
 
 /// What a fuzz run draws and how far it may push a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +96,8 @@ pub struct FuzzConfig {
     /// The parties of an answered generated cell probe their dialog with an
     /// `OPTIONS`, whose answer names the party that took it.
     pub probe: bool,
+    /// What a generated cell is drawn out by, beside its draw.
+    pub stretch: Stretch,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -154,7 +156,7 @@ impl Default for FuzzConfig {
     /// every party free to send an odd INFO, strays from the callees `bob` and
     /// `bob2`, a message lost by name on the caller's leg or `bob`'s, a
     /// network that loses nothing, a system that remembers an ended call for
-    /// 300 s, and every cell, its dialog probed.
+    /// 300 s, and every cell, its dialog probed, none drawn out.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
@@ -187,6 +189,7 @@ impl Default for FuzzConfig {
             identity_memory: Duration::from_secs(300),
             cells: "",
             probe: true,
+            stretch: Stretch::default(),
         }
     }
 }

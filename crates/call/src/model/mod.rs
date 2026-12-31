@@ -96,7 +96,7 @@ pub use decision_log::{DecisionKind, DecisionMark};
 pub use dialog::{
     Dialog, DialogEnd, DialogId, DialogState, Direction, EndingBy, PeerDialog, RefusedInvite,
 };
-pub use dialogs::Dialogs;
+pub use dialogs::{Dialogs, DialogsByTags};
 pub use emission::{Repeat, Repeated, RetainedEmission};
 pub use invite_exchange::{
     EarlierAck, InviteExchange, ReAckedCopy, Unacked2xx, EARLIER_ACKS_PER_CALL,

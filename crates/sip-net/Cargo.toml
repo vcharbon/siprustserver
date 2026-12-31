@@ -42,6 +42,8 @@ rustix = { version = "1", features = ["process"] }
 sip-clock = { path = "../sip-clock" }
 # The packet queue's lock, recovered and counted when a panic poisons it.
 lock-poison = { path = "../lock-poison" }
+# The loops and connections many calls share are taken up by any free thread.
+stealable = { path = "../stealable" }
 # The family its lock recoveries are rendered under.
 metric-catalogue = { path = "../metric-catalogue" }
 # The IP-literal readers the socket addresses are built with (re-exported);
@@ -55,3 +57,5 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 # The capture tests read what the endpoint wrote with the capture decoder.
 sip-pcap = { path = "../sip-pcap" }
+# A loop beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }

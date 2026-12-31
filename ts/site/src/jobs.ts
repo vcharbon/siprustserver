@@ -208,15 +208,23 @@ export const layer = Layer.effect(
         ? new Refused({ detail: `no triage block in ${config.configPath}: there is no store to act on a job in` })
         : pathsOf(pack, config.triage)
 
+    const closedStopped = (row: Jobs.Row) =>
+      Job.closedStopped(row).pipe(Effect.orDie, Effect.provideService(Jobs.Service, jobs), Effect.provide(host))
+
     const list = Effect.fn("JobConsole.list")(function*(query: ListQuery) {
       const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(query.limit)))
       const offset = Math.max(0, Math.floor(query.offset))
-      const page = yield* jobs.page({ status: query.status, limit, offset }).pipe(Effect.orDie)
+      const asked = jobs.page({ status: query.status, limit, offset }).pipe(Effect.orDie)
+      const found = yield* asked
+      const closed = yield* Effect.forEach(found.rows, closedStopped)
+      const page = closed.includes(true) ? yield* asked : found
       return { rows: page.rows.map(listedOf), total: page.total, limit, offset } satisfies Page
     })
 
     const detail = Effect.fn("JobConsole.detail")(function*(id: number) {
-      const shown = yield* jobs.show(id).pipe(Effect.orDie)
+      const asked = jobs.show(id).pipe(Effect.orDie)
+      const found = yield* asked
+      const shown = found !== null && (yield* closedStopped(found.job)) ? yield* asked : found
       if (shown === null) return yield* new Missing({ id })
       return shown
     })

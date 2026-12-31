@@ -2,13 +2,16 @@
  * A case source (ADR-0060 appendix §16): a module `pack.toml`'s
  * `[cases] sources` names, whose default export is the compiled cells it
  * yields, an array of {@link CompiledCell.CompiledCell}. How a source builds
- * them is its own: the base imports the module and reads the array.
+ * them is its own: the base imports the module and reads the array. Its
+ * `checks` export, where it has one, holds a check in code by case
+ * (ADR-0092 item 13), which each cell of that case carries.
  *
  * A source is refused, naming its file, when it does not load, when its
  * default export is no array, when a cell does not decode or does not hold
- * (`compiled-cell.ts`), and when two of its cells state one id. A cut's
- * output directory is read as a source too ({@link ofCut}): what a capture
- * was cut into replays as the cells of a campaign.
+ * (`compiled-cell.ts`), when two of its cells state one id, and when its
+ * `checks` is no plain record, holds what is no function or names no case of
+ * its cells. A cut's output directory is read as a source too ({@link ofCut}):
+ * what a capture was cut into replays as the cells of a campaign.
  */
 import { Pivot } from "@sip/contracts"
 import * as Effect from "effect/Effect"
@@ -16,6 +19,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
+import type { CaseCheck } from "./call-view.js"
 import * as CompiledCell from "./compiled-cell.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
 import * as Pack from "./pack.js"
@@ -38,8 +42,40 @@ export const namedBy = (root: string): Effect.Effect<ReadonlyArray<Named>, Refus
 
 const decodeCell = decoderOf(CompiledCell.CompiledCell)
 
-/** The cells `value`, the default export of the source module `file`, states, or why the source is refused. */
-export const cellsOf = (file: string, value: unknown): Result.Result<ReadonlyArray<CompiledCell.CompiledCell>, Refusal> => {
+/** What the base reads of a source module's exports. */
+export interface Exported {
+  readonly default?: unknown
+  readonly checks?: unknown
+}
+
+/** Whether `value` holds what it states as its own fields: a plain object, or a module read as one; no list, map or class. */
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== "object" || value === null) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || prototype === Object.prototype
+}
+
+const isCheck = (value: unknown): value is CaseCheck => typeof value === "function"
+
+/** `cells` with the checks `stated`, a source's `checks` export, holds for their cases, or why it does not hold. */
+const checked = (cells: ReadonlyArray<CompiledCell.CompiledCell>, stated: unknown): Result.Result<ReadonlyArray<CompiledCell.CompiledCell>, string> => {
+  if (stated === undefined) return Result.succeed(cells)
+  if (!isRecord(stated)) return Result.fail("its `checks` is no plain record of functions by case: write `export const checks: Checks = { \"<case>\": (call) => [] }`")
+  const checks = new Map<string, CaseCheck>()
+  const cases = [...new Set(cells.map((cell) => cell.case))]
+  for (const [name, check] of Object.entries(stated)) {
+    if (!cases.includes(name)) return Result.fail(`its \`checks\` names ${name}, which is no case of it: its cases are ${cases.join(", ")}`)
+    if (!isCheck(check)) return Result.fail(`its check of ${name} is no function`)
+    checks.set(name, check)
+  }
+  return Result.succeed(cells.map((cell) => {
+    const check = checks.get(cell.case)
+    return check === undefined ? cell : { ...cell, check }
+  }))
+}
+
+/** The cells the source module `file` yields by its exports, each with its case's check, or why the source is refused. */
+export const cellsOf = (file: string, { checks, default: value }: Exported): Result.Result<ReadonlyArray<CompiledCell.CompiledCell>, Refusal> => {
   if (!Array.isArray(value)) return Result.fail(refuse([file], "its default export is no array of compiled cells"))
   const cells: Array<CompiledCell.CompiledCell> = []
   const ids = new Set<string>()
@@ -53,7 +89,7 @@ export const cellsOf = (file: string, value: unknown): Result.Result<ReadonlyArr
     ids.add(cell.id)
     cells.push(cell)
   }
-  return Result.succeed(cells)
+  return Result.mapError(checked(cells, checks), (why) => refuse([file], why))
 }
 
 /** Why a module did not load, on one line. */
@@ -101,12 +137,12 @@ export const ofCut = (
       const planes = cutPlanesOf(document)
       cells.push({ id, case: id, title: id, document, resources, claims: claimsOf(document), ...(planes === undefined ? {} : { planes }) })
     }
-    return yield* Effect.fromResult(cellsOf(dir, cells))
+    return yield* Effect.fromResult(cellsOf(dir, { default: cells }))
   })
 
 /** The cells the source module at `file` yields, or why it is refused. */
 export const load = (file: string): Effect.Effect<ReadonlyArray<CompiledCell.CompiledCell>, Refusal> =>
   Effect.tryPromise({
-    try: async () => ((await import(pathToFileURL(file).href)) as { readonly default?: unknown }).default,
+    try: async () => (await import(pathToFileURL(file).href)) as Exported,
     catch: (error) => refuse([file], `does not load: ${reasonOf(error)}`)
-  }).pipe(Effect.flatMap((value) => Effect.fromResult(cellsOf(file, value))))
+  }).pipe(Effect.flatMap((exported) => Effect.fromResult(cellsOf(file, exported))))

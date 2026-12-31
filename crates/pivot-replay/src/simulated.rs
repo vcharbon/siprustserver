@@ -168,6 +168,7 @@ pub fn run(
             injector: None,
             tap: director.as_ref().map(Director::tap),
             window: pivot_interpreter::Window::NONE,
+            hangup: Default::default(),
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
         let mut ran = catch_unwind(AssertUnwindSafe(|| {
@@ -182,7 +183,7 @@ pub fn run(
         if let Some(director) = director {
             let runs = rt.block_on(director.finish());
             if let (Some(plane), Ok(Ok(outcome))) = (run.media(), &mut ran) {
-                media_lane.judge(plane, &runs, case, &mut outcome.verdict);
+                media_lane.judge(plane, &runs, case, outcome);
             }
         }
         if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {

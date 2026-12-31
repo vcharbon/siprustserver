@@ -60,6 +60,8 @@ export interface ReplayStream {
   readonly lastSentMs: number | undefined
   /** The latest arrival at its listener of a counted packet, in ms after its due instant; undefined where the report states none. */
   readonly lastHeardMs: number | undefined
+  /** Each stretch between the two in which its listener noticed that it heard none of it, in ms after its due instant; absent where the report states none. */
+  readonly silencesMs?: ReadonlyArray<readonly [from: number, to: number]> | undefined
   /** The file keeping what its listener heard; absent where the report names none. */
   readonly audio?: ReplayAudio | undefined
   /** The longest run of counted packets lost after the first heard, in ms; absent where the report states none. */
@@ -246,6 +248,12 @@ const audioOf = (value: unknown): ReplayAudio | undefined => {
 const whole = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined
 
+/** A stream's silence, where it states both its ends. */
+const silenceOf = (value: unknown): (readonly [number, number])[] => {
+  const [from, to] = list(value).map(whole)
+  return from === undefined || to === undefined ? [] : [[from, to]]
+}
+
 /** A stream's sent event, where it states its instant and both counts. */
 const eventOf = (value: unknown): ReplayEvent[] => {
   const entry = record(value)
@@ -270,13 +278,15 @@ const someOf = <T>(value: unknown, read: (entry: unknown) => T[]): readonly T[] 
 }
 
 /** The figures a report states beside those a stream is shown by, each absent where it states none. */
-const extrasOf = (entry: Record<string, unknown>): Pick<ReplayStream, "longestLostMs" | "payloadTypes" | "events" | "unverified"> => {
+const extrasOf = (entry: Record<string, unknown>): Pick<ReplayStream, "longestLostMs" | "silencesMs" | "payloadTypes" | "events" | "unverified"> => {
   const longestLostMs = whole(entry["longest_lost_ms"])
+  const silencesMs = someOf(entry["silences"], silenceOf)
   const payloadTypes = someOf(entry["payload_types"], (pt) => (whole(pt) === undefined ? [] : [pt as number]))
   const events = someOf(entry["events"], eventOf)
   const unverified = str(entry["unverified"])
   return {
     ...(longestLostMs === undefined || longestLostMs === 0 ? {} : { longestLostMs }),
+    ...(silencesMs === undefined ? {} : { silencesMs }),
     ...(payloadTypes === undefined ? {} : { payloadTypes }),
     ...(events === undefined ? {} : { events }),
     ...(unverified === undefined ? {} : { unverified })

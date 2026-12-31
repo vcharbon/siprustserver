@@ -60,19 +60,13 @@ pub(super) async fn offer_refused(
     super::ingress::on_event(ctx, event, Default::default(), None).await;
 }
 
-/// Queue the catch-up write of every call this node is primary of, `peer`
-/// backs and that has an INVITE transaction to serve, behind the flushes of
-/// `peer` the router queued before ([`announce_caught_up`]); the others open
-/// no queue.
-pub(super) async fn offer_caught_up(ctx: &Arc<RouterCtx>, peer: &str) {
-    for call_ref in ctx.state.backed_by(&ctx.config.self_ordinal, peer) {
-        let serving = ctx
-            .state
-            .resident(&call_ref)
-            .is_some_and(|call| may_be_taken_over_for_an_invite(&call));
-        if !serving {
-            continue;
-        }
+/// Queue the catch-up write of `call_ref`, a call this node is primary of and
+/// whose backup it caught up with, behind the flushes of that backup the
+/// router queued before ([`announce_caught_up`]); one with no INVITE
+/// transaction to serve opens no queue.
+pub(super) async fn offer_caught_up(ctx: &Arc<RouterCtx>, call_ref: String) {
+    let resident = ctx.state.resident(&call_ref);
+    if resident.is_some_and(|call| may_be_taken_over_for_an_invite(&call)) {
         let event = notice(call_ref, CAUGHT_UP, 0, Vec::new());
         super::ingress::on_event(ctx, event, Default::default(), None).await;
     }
@@ -108,7 +102,7 @@ pub(super) async fn flush_turn(ctx: &Arc<RouterCtx>, event: &CallEvent) {
         REFUSED_FORWARD => {
             meet_refused_flush(ctx, FlushDirection::Forward, call_ref, body, origin_now_ms).await
         }
-        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref).await,
+        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref),
         _ => {}
     }
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {

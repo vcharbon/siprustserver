@@ -64,6 +64,7 @@ mod seed_rejected;
 mod seed_timer_b;
 mod settled_non_invite;
 mod shared_refusals;
+mod slow_poll;
 mod stateless_answer;
 mod stateless_options;
 mod stream_gate;

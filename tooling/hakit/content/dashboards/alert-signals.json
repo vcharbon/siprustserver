@@ -1888,13 +1888,18 @@
           "legendFormat": "sip_proxy_parse_panics_total {{pod}}"
         },
         {
-          "expr": "sum by (pod) (increase(sip_proxy_udp_pre_ingress_panics_total[$__rate_interval]))",
+          "expr": "sum by (pod) (increase(sip_proxy_handling_panics_total[$__rate_interval]))",
           "refId": "H",
+          "legendFormat": "sip_proxy_handling_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_udp_pre_ingress_panics_total[$__rate_interval]))",
+          "refId": "I",
           "legendFormat": "sip_proxy_udp_pre_ingress_panics_total {{pod}}"
         },
         {
           "expr": "sum by (pod) (increase(panics_repeated_total[$__rate_interval]))",
-          "refId": "I",
+          "refId": "J",
           "legendFormat": "panics_repeated_total {{pod}}"
         }
       ],

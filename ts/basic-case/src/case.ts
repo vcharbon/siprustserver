@@ -66,7 +66,7 @@ const Common = {
   claims: Schema.optionalKey(Schema.Record(Name, Schema.Unknown)),
   /** The campaign tags the case carries; a case stating a step carries one stating alone, or its campaign refuses it. */
   tags: Schema.optionalKey(Schema.Array(Name)),
-  /** What the case injects around the system (`@sip/rig` `Planes`): its signalling alone where it states none. */
+  /** What the case injects around the system (`@sip/rig` `Planes`): its signalling alone where it states none. With `["signalling", "media"]` both parties of an answered call talk while it is up. */
   planes: Schema.optionalKey(Planes.Stated),
   /** The operations injected as steps of the call, one per point. */
   steps: Schema.optionalKey(Schema.Array(OperationStep))
@@ -76,11 +76,18 @@ const Common = {
 export const Ender = Schema.Literals(["caller", "callee"])
 export type Ender = typeof Ender.Type
 
-/** The callee answers; the call is held, then `ends` (the caller by default) hangs up. */
+/** A length of time, in ms. */
+const Ms = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/** The callee rings for `ringsMs`, 40 by default, and answers. The call stays up for `holdsMs`, 200 by default, then `ends`, the caller by default, hangs up. */
 export const BasicCall = Schema.Struct({
   ...Common,
   shape: Schema.Literal("basic_call"),
-  params: Schema.optionalKey(Schema.Struct({ ends: Schema.optionalKey(Ender) }))
+  params: Schema.optionalKey(Schema.Struct({
+    ends: Schema.optionalKey(Ender),
+    ringsMs: Schema.optionalKey(Ms),
+    holdsMs: Schema.optionalKey(Ms)
+  }))
 })
 export interface BasicCall extends Schema.Schema.Type<typeof BasicCall> {}
 

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use scenario_harness::actor::ScenarioVerdict;
-use scenario_harness::realcall::ScenarioId;
+use scenario_harness::realcall::{RunStop, ScenarioId};
 use scenario_harness::WaiverScope;
 use sip_clock::Clock;
 use sip_net_testkit::NamedLoss;
@@ -49,6 +49,9 @@ pub use one_call::{LossViews, OneCall};
 pub(crate) use one_call::{LossViewsSlot, SettledSlot};
 use record::record_unrun;
 use seeds::{next_seed, xorshift};
+
+/// How long a stopped run waits for its calls to end.
+pub const STOP_BOUND: Duration = Duration::from_secs(10);
 
 /// The mux transport the driver binds calls on.
 pub struct MuxTransport {
@@ -117,6 +120,8 @@ pub(crate) struct Run {
     pub(crate) copy_tap: Option<Arc<dyn CopyTap>>,
     /// What the run's product runs beside each call.
     pub(crate) beside: Option<Arc<dyn Beside>>,
+    /// The run's stop, each call's own.
+    pub(crate) stop: RunStop,
 }
 
 /// The faults of one call's simulated network, beside the rates its tuning
@@ -186,6 +191,7 @@ impl Driver {
                 faults_of: None,
                 copy_tap: None,
                 beside: None,
+                stop: RunStop::new(),
             },
         }
     }
@@ -235,6 +241,13 @@ impl Driver {
         self.rate.clone()
     }
 
+    /// The run's stop: raised, no further call is placed and each call in
+    /// flight ends on both its sides by the caller's CANCEL or BYE, the run
+    /// finishing within [`STOP_BOUND`].
+    pub fn stop_handle(&self) -> RunStop {
+        self.run.stop.clone()
+    }
+
     fn pick(&self, rng: &mut u64) -> &MixEntry {
         let r = (xorshift(rng) as f64 / u64::MAX as f64) * self.total_weight;
         let mut acc = 0.0;
@@ -261,7 +274,7 @@ impl Driver {
         let mut governor = Governor::new(self.rate.clone(), self.duration);
         let run = Arc::new(self.run.clone());
 
-        while governor.next_slot().await.is_some() {
+        while self.next_slot(&mut governor).await.is_some() {
             let entry = self.pick(&mut rng).clone();
             if let Some(sink) = &run.outcomes {
                 sink.offered(entry.id);
@@ -283,11 +296,30 @@ impl Driver {
         self.drain().await;
     }
 
+    /// The governor's next slot, `None` too once the run is stopped.
+    async fn next_slot(&self, governor: &mut Governor) -> Option<()> {
+        tokio::select! {
+            slot = governor.next_slot() => slot,
+            _ = self.run.stop.stopped() => None,
+        }
+    }
+
     /// Wait for every in-flight call (its permit), then every held call's
-    /// release (the `tails` lock).
+    /// release (the `tails` lock); on a stopped run, [`STOP_BOUND`] at most
+    /// from its stop.
     async fn drain(&self) {
-        let _ = self.sem.acquire_many(self.max_in_flight as u32).await;
-        let _ = self.run.tails.write().await;
+        let ended = async {
+            let _ = self.sem.acquire_many(self.max_in_flight as u32).await;
+            let _ = self.run.tails.write().await;
+        };
+        let given_up = async {
+            self.run.stop.stopped().await;
+            tokio::time::sleep(STOP_BOUND).await;
+        };
+        tokio::select! {
+            _ = ended => {}
+            _ = given_up => {}
+        }
     }
 }
 
@@ -340,7 +372,7 @@ pub(crate) async fn run_one(
     let mut draw = 0;
     let losses = LossStore::new(tuning.loses_copies() || faults_of.is_some(), wire.clone());
     let copies = copy_taps(&losses, &run);
-    let ctx = CallCtx::new().with_loss_notes(losses.notes());
+    let ctx = CallCtx::new().with_loss_notes(losses.notes()).with_stop(run.stop.clone());
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));
     let (core, dwells, bound, token, net, binder, alice, callee_agents) = loop {

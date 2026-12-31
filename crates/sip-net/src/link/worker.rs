@@ -112,7 +112,7 @@ impl WorkerLinks {
             named: Mutex::default(),
             is_leaving: AtomicBool::default(),
         });
-        let accepting = tokio::spawn(accept(shared.clone(), listener));
+        let accepting = tokio::spawn(stealable::run(accept(shared.clone(), listener)));
         Ok(Self(Arc::new(Own { shared, accepting })))
     }
 
@@ -165,7 +165,7 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
             continue;
         }
         let shared = shared.clone();
-        tokio::spawn(async move { shared.serve(stream, proxy).await });
+        tokio::spawn(stealable::run(async move { shared.serve(stream, proxy).await }));
     }
 }
 

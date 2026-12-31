@@ -2,8 +2,9 @@
  * Jobs started: a REPLAY of a request, an INGEST over paths on the box, a CUT
  * over a capture list, a RETIRE of sources, a DELETE of runs, a CAMPAIGN
  * run (its lanes, all its cases or one, the system's data rebuilt first or
- * not) and an INBOX take (the files of one capture from the deployment's
- * inbox into its pcap root). Each is a row
+ * not), an INBOX take (the files of one capture from the deployment's
+ * inbox into its pcap root) and a FUZZ (calls drawn from a seed on a lane).
+ * Each is a row
  * made `queued`, the deployment's entry point for its kind (`Launcher`)
  * launched detached (`job.ts`) with `--job <id>`, so the process runs as that
  * row, and the row marked `running` with what the launcher knows. A command
@@ -14,8 +15,9 @@
  * launches the same; the absolute paths and the captures they came to for an
  * ingest; the list's words and the mode for a cut; the captures for a retire;
  * the selector for a delete; the lanes, the case and the rebuild for a
- * campaign; the files, each as it stood when taken, for an inbox take. Only a
- * replay drives one lane, so only its row has one.
+ * campaign; the files, each as it stood when taken, for an inbox take; the
+ * calls and their seed for a fuzz. A replay and a fuzz drive one lane, which
+ * their row names.
  */
 import { Jobs, type Removal, type Requests } from "@sip/store"
 import * as Effect from "effect/Effect"
@@ -211,7 +213,9 @@ const deleteArgs = (id: number, request: DeleteRequest): ReadonlyArray<string> =
  * test id) and one of its sub-cases or every case, whether the system's data
  * is rebuilt from scratch before the run, the case tags it takes on the
  * lanes that exclude them, and its collection level (`null`, the level its
- * entry point provides, else the workspace's default).
+ * entry point provides, else the workspace's default). Where `sources` states
+ * case files, the run reads those and is of no named campaign: `capture` is
+ * the name it is recorded under.
  */
 export interface CampaignRequest {
   readonly capture: string
@@ -221,6 +225,20 @@ export interface CampaignRequest {
   readonly rebuild: boolean
   readonly allow: ReadonlyArray<string>
   readonly collection: string | null
+  readonly sources?: ReadonlyArray<string>
+}
+
+/** What a fuzz job is asked: calls drawn from `seed` among the cells that `cells` words, on a lane. */
+export interface FuzzRequest {
+  readonly lane: string
+  /** Every cell where empty. */
+  readonly cells: string
+  readonly calls: number
+  /** Calls a second. */
+  readonly cps: number
+  readonly seed: string
+  /** Whether the parties talk and what each heard is judged. */
+  readonly audio: boolean
 }
 
 /** One inbox file as an inbox take found it: what tells a later copy over it from the one taken. */
@@ -251,8 +269,7 @@ export const inboxArgs = (id: number, request: InboxRequest): ReadonlyArray<stri
 export const campaignArgs = (id: number, request: CampaignRequest): ReadonlyArray<string> => [
   "--job",
   String(id),
-  "--campaign",
-  request.capture,
+  ...(request.sources === undefined ? ["--campaign", request.capture] : ["--sources", request.sources.join(",")]),
   "--lanes",
   request.lanes.join(","),
   ...(request.case === null ? [] : ["--case", request.case]),
@@ -260,6 +277,22 @@ export const campaignArgs = (id: number, request: CampaignRequest): ReadonlyArra
   ...(request.rebuild ? ["--recreate"] : []),
   ...(request.allow.length === 0 ? [] : ["--allow", request.allow.join(",")]),
   ...(request.collection === null ? [] : ["--collection", request.collection])
+]
+
+/** The entry point's arguments of a fuzz job. */
+export const fuzzArgs = (id: number, request: FuzzRequest): ReadonlyArray<string> => [
+  "--job",
+  String(id),
+  "--lane",
+  request.lane,
+  ...(request.cells === "" ? [] : ["--cells", request.cells]),
+  "--calls",
+  String(request.calls),
+  "--cps",
+  String(request.cps),
+  "--seed",
+  request.seed,
+  ...(request.audio ? ["--audio"] : [])
 ]
 
 /** The row, then the process; a launch that made no process closes the row `failed`. */
@@ -320,6 +353,10 @@ export const deleteRuns = (sessions: string, request: DeleteRequest) =>
 
 export const campaign = (sessions: string, request: CampaignRequest) =>
   start(sessions, "campaign", { ...request }, (id) => campaignArgs(id, request))
+
+/** A fuzz of a lane; its row plans its calls. */
+export const fuzz = (sessions: string, request: FuzzRequest) =>
+  start(sessions, "fuzz", { ...request }, (id) => fuzzArgs(id, request), { lane: request.lane, planned: request.calls })
 
 /** An inbox take of one capture; its row plans the capture as its one unit. */
 export const inbox = (sessions: string, request: InboxRequest) =>

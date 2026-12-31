@@ -121,8 +121,8 @@ pub(crate) fn check_caps(caps: &CallCaps) -> Result<(), String> {
     if caps.record_bytes > LONGEST_RECORD_BYTES {
         out.push(format!(
             "B2BUA_CAP_RECORD_BYTES={} > {LONGEST_RECORD_BYTES}: a record at the cap, with its \
-             envelope and index keys, would not always frame for its backup (half the \
-             replication frame's cap)",
+             envelope, would not always frame for its backup (half the replication frame's \
+             cap)",
             caps.record_bytes
         ));
     }

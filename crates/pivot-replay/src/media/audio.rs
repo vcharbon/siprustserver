@@ -38,7 +38,9 @@ use scenario_harness::ListenerQuality;
 
 use super::director::LegRun;
 use super::events;
-use super::figures::{missed, unheard_until, Band, Figures, Missed, Peers, StreamFigures};
+use super::figures::{
+    missed, silences, unheard_until, Band, Figures, Missed, Peers, StreamFigures,
+};
 use super::fold::Start;
 use super::listening::{listening, Listening};
 use super::sent_audio::{sent_audio, Sent};
@@ -116,6 +118,7 @@ fn unverified(s: StreamFigures, why: String) -> StreamFigures {
         longest_lost_ms: 0,
         first_heard_ms: None,
         last_heard_ms: None,
+        silences: Vec::new(),
         ..s
     }
 }
@@ -193,6 +196,11 @@ fn judged_stream(
         longest_lost_ms: ms(longest_lost),
         first_heard_ms: played_ms.iter().min().map(|at| at.saturating_sub(due_ms)),
         last_heard_ms: played_ms.iter().max().map(|at| at.saturating_sub(due_ms)),
+        silences: silences(
+            played_ms.iter().map(|at| at.saturating_sub(due_ms)),
+            s.ptime_ms,
+            quality,
+        ),
         ..s
     }
 }

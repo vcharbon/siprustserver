@@ -7,9 +7,11 @@
 //! came from. `seed` is where a cell's ids come from on any lane.
 //! `correlated` and `multiplexed` hold a lane whose cells share its fixed
 //! called addresses: the keys a cell holds, and the batch's one multiplexer
-//! that binds it there in turn.
+//! that binds it there in turn. `call_state` tells how a cell's calls stand
+//! while it runs.
 
 pub mod bind;
+pub mod call_state;
 pub mod correlated;
 pub mod media;
 pub mod multiplexed;

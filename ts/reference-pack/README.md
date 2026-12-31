@@ -23,8 +23,9 @@ the image's `siprig-campaign run`).
 | `call-records` (collector) | `collectors/call-records/`, `parts/cdr-file.schema.json`, `targets/cdr-file/reference.toml` | a batch collector naming a judge: `open` empties the file the runner appends each call's record to (`B2BUA_CDR_FILE`, the lane's `cdr-file` part), `collect` waits up to `settle_s` (`[params]`) for a record of each cell's call and answers each record keyed by its a-leg's Call-ID, which the base joins on `call_id` (`[join] key`); a box-wide lock keeps every other batch's collector off the file |
 | `sut-log` | `collectors/sut-log/` | a batch collector bracketing its batch (`open` notes the runner's log length in its state directory, `collect` reads what the batch appended, then empties the log, so it holds one batch's lines at most), the batch's log and each cell's share of it as `log` attachments; a box-wide lock keeps every other batch's collector off the log; an executable with no library, run by node with its types stripped |
 | `restart-worker` | `operations/restart-worker/`, `lanes/reference.toml` (`[operations]`) | an operation needing the `b2bua-runner` and `runner-pid` parts, so a lane naming neither part, or only one, cannot bind it: `inject` stops the runner the `runner-pid` part's file names (the base names there the runner it stands, while it runs) with the `signal` of its `[params]` and awaits its exit, its orchestrator, the base on this lane, standing the next one; it refuses to signal a process unless the runner answering `GET /admin/cordon` at the `b2bua-runner` part's `admin` states its readiness and that pid (a stale pid file may name another process); `heal` ends a stop an interrupted inject left, after the same check, `probe` answers once the stopped runner is gone and, as a case's step, once another runner answers at `admin`. It `stops` the system: its inject names the runner it stopped in `SIPRIG_OUT/stopped`, the one death the base claims as the step's. Named in a run's setup (`siprig-campaign run --setup restart-worker`), it stops a runner an earlier job left on the lane's addresses before the job's first batch stands its own; the lane binds it by name for a case to ask for |
-| `capture` | `collectors/capture/`, `parts/sip-capture.schema.json`, `targets/sip-capture/reference.toml` | a job collector, `on-failure`: `open` starts the job's capture, emptying the file the runner captures to (`B2BUA_CAPTURE`, the lane's `sip-capture` part) before the job's first batch stands it, so the file holds one job's capture at most; a box-wide lock keeps every other job's capture off it; `collect` runs only where a cell failed and attaches to each failed cell its calls' packets as a `file` attachment, a pcapng of its own, and a `table` of them, a row per packet |
+| `capture` | `collectors/capture/`, `parts/sip-capture.schema.json`, `targets/sip-capture/reference.toml` | a batch collector, `on-failure`: the runner captures to the file of the lane's `sip-capture` part (`B2BUA_CAPTURE`), which the base starts afresh each time it stands one; `collect` runs only where a cell failed and attaches to each failed cell its calls' packets as a `file` attachment, a pcapng of its own, and a `table` of them, a row per packet |
 | the reference capture | `capture/forked-reliable.ts`, `capture/forked-reliable.pcapng` | a capture recorded through the upstream B2BUA and replayed: ingested with the identity extraction, cut by the base's case generator and replayed as a case source (see below) |
+| the session module | `session.ts`, `session-surface.ts` | what a pack adds to an agent's session (`pack.toml` `[modules] session`): one shape, `callerCancels`, a call cancelled while it rings, its help in the doc comment, and one example that runs it |
 | the recorded samples | `capture/answered-call.ts`, `capture/{basic,emergency,reinvite}-call.{ts,pcapng}` | three more captures recorded and replayed the same way: a basic answered call, an emergency call and a call held by a re-INVITE, between parties with display names and numbers (see below) |
 | the vendored captures | `capture/third-party/` | two captures another stack produced, ingested and cut but not replayed: a proxied blind transfer, cut into a case, and a B2BUA's calls the default leg rules join, each cut into a case (see below) |
 | `calls-ended` | `collectors/calls-ended/` | a delayed cell collector: `delay_s` after each call it lists the runner's live calls (`GET /admin/calls` at the part's `admin`), while the lane runs its next cells (the lane not held), and answers the cell's `calls-ended` per call (`pass` where none of the cell's Call-IDs is listed, `fail` where one is, whatever the other cells' calls); it attaches what it read as `json` and where it read it as a `link` |
@@ -58,17 +59,30 @@ name.
 | `called-party-hangs-up.ts` | answered; Bob hangs up (and a call where Bob first sends a re-INVITE of his own, `sendrecv` both ways, then hangs up) (RFC 3261 §15) | each 600 ms from its leg's answer |
 | `media-matrix.ts` | 37 calls, one per media corner case, on numbers of their own: an SSRC, a timestamp or a sequence number that changes with and without a re-INVITE, a port that moves, digits across each, early media and two forks under 100rel, a stranger's RTP, lossy and translated paths | each case's timelines (`calls/shared/media/`, `docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3) |
 | `near-raw.ts`, `raw-invite.ts`, `raw-messages.ts` | messages no stack writes, one cell per mechanism (`basic-case/README.md`): a stated line, a line left out, a whole INVITE, BYE, CANCEL and 486, bytes that are no SIP | nobody |
+| `ring-in-time.ts` | Bob rings and answers; Alice hangs up; a check in code reads how long the 180 took to cross (`basic-case/README.md`) | nobody |
 
 `calls/shared/media/kit.ts` is what a media case is written with: `MediaCall` tells the call,
 `says` a party's talks one after another, and `cell` the network each crosses and what each leg
 must hear. `mediaMatrix({ reinvites: "answered" })` gives the same cases for a system that answers
-a re-INVITE itself.
+a re-INVITE itself. A pack that depends on `@sip/reference-pack` offers these modules to its sessions
+and to the case files of a workspace by naming them in `[modules] imports`, as this one does.
 
-A pack names one by its absolute path, which the base's campaign run takes as named
+A pack names a source by its absolute path, which the base's campaign run takes as named
 (`siprig-campaign run --sources /opt/siprig/ts/reference-pack/calls/hold-and-resume.ts` in an
 image of the base). A source resolves `@sip/basic-case` through this package's dependencies. On
 the simulated lane each cell passes, its signalling replayed and the media it asks for not
 exercised there (`test/calls-campaign.test.ts`).
+
+## The image
+
+`just reference-image` builds the base image and this pack's, `reference-rig:<sha>`, which holds the
+B2BUA runner (`image/build/`, build output git ignores). Its wrapper is `rigref`, at
+`/opt/siprig/image/wrapper` in the image.
+
+The reference lane states `media = false`, so a case's parties are not asked to talk: the runner
+relays no RTP, and six cases of `calls/media-matrix.ts` need a system that does. A workspace whose
+own copy of the lane states `media = true` has the parties send their RTP to each other, which is
+enough for a call with audio.
 
 ## The reference capture
 

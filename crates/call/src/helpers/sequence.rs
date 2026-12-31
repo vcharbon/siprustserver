@@ -6,10 +6,12 @@
 //! copy relays or takes moves one of them; the next request either copy sends
 //! on a dialog continues from the higher of the two.
 
-use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord};
+use std::collections::BTreeMap;
+
+use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord, Subscribed};
 
 use super::invite_records::{invite_awaits_final, invite_image, invite_relay};
-use super::leg::{every_leg, find_leg};
+use super::leg::{every_leg, LegsById};
 
 /// Does `held` — a record, or none — hold every request record the worker
 /// `by` keeps open in `other`, a retired dialog's included? A
@@ -33,10 +35,12 @@ use super::leg::{every_leg, find_leg};
 /// an INVITE whose 2xx is taken awaits no final (its ACK follows the route
 /// set, not the node).
 pub fn holds_records_of(held: Option<&Call>, other: &Call, by: &RelayOwner) -> bool {
+    let held_legs = held.map(LegsById::of);
     every_leg(other).all(|other_leg| {
-        let held_leg = held.and_then(|h| find_leg(h, &other_leg.leg_id));
+        let held_leg = held_legs.as_ref().and_then(|held| held.same_as(other_leg));
+        let held_dialogs = held_leg.map(|l| l.dialogs.indexed());
         other_leg.dialogs.iter().all(|o| {
-            let ours = held_leg.and_then(|l| l.dialogs.by_tags(&o.our_tag, &o.peer_tag));
+            let ours = held_dialogs.as_ref().and_then(|held| held.same_as(o));
             let holds = |p: &RequestRecord| match p.is_keepalive() {
                 true => ours.is_none_or(|d| strays_final_of(d, p)),
                 false => ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))),
@@ -90,12 +94,12 @@ fn holds_invite_relay(
 /// dialog `other` lacks.
 pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
     let mut settled = Vec::new();
+    let their_legs = LegsById::of(other);
     for leg in every_leg(live) {
-        let Some(their_leg) = find_leg(other, &leg.leg_id) else { continue };
+        let Some(their_leg) = their_legs.same_as(leg) else { continue };
+        let their_dialogs = their_leg.dialogs.indexed();
         for d in leg.dialogs.iter() {
-            let Some(theirs) = their_leg.dialogs.by_tags(&d.our_tag, &d.peer_tag) else {
-                continue;
-            };
+            let Some(theirs) = their_dialogs.same_as(d) else { continue };
             let open = |r: &RequestRecord| theirs.requests.iter().any(|t| same_record(t, r));
             let sent = |r: &RequestRecord| r.method != "INVITE" && r.sent.is_some();
             settled.extend(d.requests.iter().filter(|r| sent(r) && !open(r)));
@@ -124,9 +128,10 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
 /// sequences and of the two remote sequences, and nothing else of
 /// `incoming`.
 pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
-    raise_leg(&mut held.a_leg, incoming);
+    let incoming = LegsById::of(incoming);
+    raise_leg(&mut held.a_leg, &incoming);
     for leg in held.b_legs.iter_mut() {
-        raise_leg(leg, incoming);
+        raise_leg(leg, &incoming);
     }
     held
 }
@@ -134,17 +139,19 @@ pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
 /// Whether `other` sent a request on a dialog both hold past the last one
 /// `held` counts there: `held`'s own sequence rises in [`raise_sequences`].
 pub fn sent_past(held: &Call, other: &Call) -> bool {
+    let held = LegsById::of(held);
     every_leg(other).any(|leg| {
-        let Some(ours) = find_leg(held, &leg.leg_id) else { return false };
-        let counts = |d: &Dialog| ours.dialogs.by_tags(&d.our_tag, &d.peer_tag);
-        leg.dialogs.iter().any(|d| counts(d).is_some_and(|o| d.our_cseq > o.our_cseq))
+        let Some(ours) = held.same_as(leg) else { return false };
+        let ours = ours.dialogs.indexed();
+        leg.dialogs.iter().any(|d| ours.same_as(d).is_some_and(|o| d.our_cseq > o.our_cseq))
     })
 }
 
-fn raise_leg(leg: &mut Leg, incoming: &Call) {
-    let Some(theirs) = find_leg(incoming, &leg.leg_id) else { return };
+fn raise_leg(leg: &mut Leg, incoming: &LegsById<'_>) {
+    let Some(theirs) = incoming.same_as(leg) else { return };
+    let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
-        if let Some(t) = theirs.dialogs.by_tags(&d.our_tag, &d.peer_tag) {
+        if let Some(t) = theirs.same_as(d) {
             d.our_cseq = d.our_cseq.max(t.our_cseq);
             d.peer_cseq = d.peer_cseq.max(t.peer_cseq);
         }
@@ -157,14 +164,10 @@ fn raise_leg(leg: &mut Leg, incoming: &Call) {
 /// names every dialog either copy opened (ADR-0055 §7) and every REFER either
 /// copy sent or took on it.
 pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
+    let held = LegsById::of(held);
     let keep = |leg: &mut Leg| {
-        let Some(mine) = find_leg(held, &leg.leg_id) else { return };
-        for d in mine.dialogs.iter() {
-            match leg.dialogs.by_tags_mut(&d.our_tag, &d.peer_tag) {
-                Some(ours) => union_refers(ours, d),
-                None => leg.dialogs.insert(d.clone()),
-            }
-        }
+        let Some(mine) = held.same_as(leg) else { return };
+        leg.dialogs.unite(&mine.dialogs, union_refers);
     };
     keep(&mut ending.a_leg);
     ending.b_legs.iter_mut().for_each(keep);
@@ -177,13 +180,16 @@ pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
 /// `id` reports the first (RFC 3515 §2.4.4, §2.4.6); ended where either copy
 /// ended it (RFC 6665 §4.1.3); and the lower of the two peer first REFERs.
 pub fn union_refers(ours: &mut Dialog, theirs: &Dialog) {
-    for t in &theirs.subscribed {
-        match ours.subscribed.iter_mut().find(|s| s.refer_cseq == t.refer_cseq) {
-            Some(s) => s.ended |= t.ended,
-            None => ours.subscribed.push(*t),
+    if !theirs.subscribed.is_empty() {
+        let mut by_refer = BTreeMap::new();
+        for s in ours.subscribed.iter().chain(&theirs.subscribed) {
+            by_refer
+                .entry(s.refer_cseq)
+                .and_modify(|kept: &mut Subscribed| kept.ended |= s.ended)
+                .or_insert(*s);
         }
+        ours.subscribed = by_refer.into_values().collect();
     }
-    ours.subscribed.sort_by_key(|s| s.refer_cseq);
     ours.peer_first_refer = match (ours.peer_first_refer, theirs.peer_first_refer) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

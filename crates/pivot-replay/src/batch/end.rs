@@ -1,7 +1,8 @@
-//! The batch's end, once every cell ended ([`Host::finish`]): the backend
-//! double's last exchange waited out, the registered gates
+//! The batch's gates, run at each ask of the harness and at the batch's end
+//! ([`Host::finish`]), each time over the cells placed since the last: the
+//! backend double's last exchange waited out, the registered gates
 //! ([`Registered::end`]), every recorded cell handed back to the product,
-//! and every cell's lines the end answers settled. Each step names itself in
+//! and every cell's lines the gates answer settled. Each step names itself in
 //! the batch's wait line (`waiting`) before it starts, each wait with its
 //! bound.
 
@@ -31,7 +32,8 @@ pub struct Ended<R> {
     pub report: R,
 }
 
-/// What the batch's end came to, as the `end` line states it.
+/// What a run of the batch's gates came to, as the `end` line and the answer to
+/// an ask state it.
 #[derive(Debug, Serialize)]
 pub struct End<R> {
     /// What the SUT still held once every cell ended, `None` when clean: the
@@ -50,7 +52,8 @@ pub struct End<R> {
 }
 
 impl<P: Registered> Host<P> {
-    /// The batch's end, once every cell ended.
+    /// The batch's gates over every cell placed since they last ran, once each
+    /// of them ended. A cell they answered is out of every later run.
     pub async fn finish(&self) -> End<P::Report> {
         if self.backend.relays() {
             self.waiting.step(format!(
@@ -61,7 +64,7 @@ impl<P: Registered> Host<P> {
                 eprintln!("replay batch: the relay still carries an exchange at batch end");
             }
         }
-        let placed = self.placed();
+        let placed = self.unjudged();
         let Ended { gates, charged, settled, report } = P::end(self, &placed).await;
         let dirty = dirty_of(&gates);
         let times: Vec<Option<u64>> =

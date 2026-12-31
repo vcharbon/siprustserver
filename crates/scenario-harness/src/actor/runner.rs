@@ -262,6 +262,8 @@ pub struct ActorState<'c> {
     /// The goal a failure is attributed to when it is not the pending one (a
     /// final to the establishing INVITE fails [`Self::invite_goal`]).
     pub(super) failed_goal: Option<(&'static str, u16)>,
+    /// The run is stopped and this endpoint ends its leg ([`super::stop`]).
+    pub(super) stopping: bool,
     /// Where this actor's inbound comes from: its own UA (the unshared default)
     /// or the shared endpoint's pump. Taken by [`run_actor`] at entry.
     inbox: Option<Inbox>,
@@ -361,6 +363,7 @@ impl<'c> ActorState<'c> {
             accepts: Expect::NONE,
             invite_goal: None,
             failed_goal: None,
+            stopping: false,
             inbox: None,
             endpoint: None,
         }
@@ -499,7 +502,12 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
     // Inbound source: this actor's own UA, or — when several actors share the
     // endpoint — the seat its pump delivers to. Same vocabulary either way.
     let mut inbox = st.inbox.take().unwrap_or_else(|| Inbox::Own(Box::new(st.agent.clone())));
+    let ctx = st.ctx;
+    let mut stopped = ctx.stop().stopped().boxed();
     loop {
+        if st.stopping {
+            Box::pin(super::stop::end(st)).await?;
+        }
         super::side_acts::note_passed_strays(st);
         let give_up_at = give_up::due(st);
         let retransmit_at = st.retransmit_due(); // a request awaiting its answer, or a final its ACK
@@ -520,6 +528,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                     Err(e) => return Err(e),
                 }
             }
+            () = &mut stopped, if !st.stopping => Box::pin(super::stop::begin(st)).await?,
             // Reception goals are additionally gated on their consumable being
             // observable (a new response fact / a matching parked request / a
             // bound transaction) — the wait rides THIS arm, never `drive_goal`
@@ -543,7 +552,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // The answer is due: first react to whatever landed with it, so a
             // CANCEL that arrived at the same instant 487s the INVITE and the
             // dropped answer never sends a 2xx after it (RFC 3261 §9.2).
-            _ = armed(st.pending_answer.as_ref().map(|a| a.at), sleep_until), if st.pending_answer.is_some() => {
+            _ = armed(st.pending_answer.as_ref().map(|a| a.at), sleep_until), if st.pending_answer.is_some() && !st.stopping => {
                 tokio::task::yield_now().await;
                 Box::pin(react_queued(st, &mut inbox, |st| st.pending_answer.is_some())).await?;
                 Box::pin(fire_timed_answer(st)).await?;

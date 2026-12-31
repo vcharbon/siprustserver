@@ -4,7 +4,8 @@
 //! datagram preflight, the cell's own runtime, the endpoints bound on real
 //! sockets with ids seeded from the batch seed and the cell's ordinal, the
 //! URI composer and the identities, the run configuration, and the
-//! interpreter's run under `catch_unwind`. A SUT taking SIP from each side at
+//! interpreter's run under `catch_unwind`. A cell told to hang up is finished
+//! as any other, then ends as [`Failure::Stopped`], naming what it left open. A SUT taking SIP from each side at
 //! an address of its own has each leg's requests sent to its side and the
 //! source of each request it sent checked (`crate::lanes::sides`,
 //! `crate::lanes::sources`). The product's registered system
@@ -26,13 +27,17 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pivot_interpreter::{Booking, DialogIdentity, Injector, Lane, LaneEvents, Window};
+use pivot_interpreter::{
+    Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, LegTap, Outcome, Window,
+};
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
+use sip_mux::RELEASE_HOLD;
 
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
+use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
@@ -97,6 +102,11 @@ pub struct HostedLane<'a> {
     /// addresses (`crate::lanes::multiplexed`); `None` on any other lane,
     /// whose cells bind every endpoint on a socket of their own.
     pub multiplexed: Option<&'a Multiplexed>,
+    /// What tells the cell to hang up (`crate::batch::Host::hangup`).
+    pub hangup: HangUp,
+    /// What is told how the cell's calls stand
+    /// (`crate::batch::Host::on_call_state`); `None` where nobody asks.
+    pub on_call_state: Option<OnCallState>,
 }
 
 impl HostedLane<'_> {
@@ -279,7 +289,7 @@ fn body(
                 nonce: &nonce,
                 trunk: lane.trunk,
             };
-            bind_multiplexed(multiplexed, &rt, &parts, ids, clock.clone())?
+            bind_multiplexed(multiplexed, &rt, &parts, ids, clock.clone(), &lane.hangup)?
         }
     };
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
@@ -315,6 +325,10 @@ fn body(
         .into_iter()
         .fold(config, |config, (call, (name, value))| config.with_call_header(call, name, value));
     let (config, events) = run.directed(config);
+    let states = lane
+        .on_call_state
+        .clone()
+        .map(|tell| Arc::new(CallStates::of(&case.document, tell)) as Arc<dyn LegTap>);
     let lane_cfg = Lane {
         reader: run.reader(&agents)?,
         agents,
@@ -328,11 +342,12 @@ fn body(
         composer: &composer,
         events,
         injector: run.injector(),
-        tap: director.as_ref().map(Director::tap),
+        tap: call_state::all([director.as_ref().map(Director::tap), states]),
         window: match lane.multiplexed {
             Some(multiplexed) => Window { span: multiplexed.window(), opened: run.settled() },
             None => Window::NONE,
         },
+        hangup: lane.hangup.clone(),
     };
     let sut = HostedSut { metrics: lane.metrics };
     let http_epoch_ms = now_ms();
@@ -345,11 +360,15 @@ fn body(
             lane.out_dir,
         ))
     }));
-    bound.release(matches!(&ran, Ok(Ok(outcome)) if outcome.verdict.passed()));
+    let window = lane.multiplexed.map_or(Duration::ZERO, Multiplexed::window);
+    bound.release(match &ran {
+        Ok(Ok(outcome)) => keys_cool_for(outcome, window),
+        _ => RELEASE_HOLD,
+    });
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
-            media_lane.judge(&binder, &runs, case, &mut outcome.verdict);
+            media_lane.judge(&binder, &runs, case, outcome);
         }
     }
     let judged = sides.as_ref().filter(|_| run.sends_from_its_sides());
@@ -359,7 +378,37 @@ fn body(
         sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
     }
     let wire = Wire { binder: &binder, case, addrs: &addrs };
-    run.finish(ran, http_epoch_ms, wire)
+    let hung_up = match &mut ran {
+        Ok(Ok(outcome)) => outcome.hung_up.take(),
+        _ => None,
+    };
+    let finished = run.finish(ran, http_epoch_ms, wire)?;
+    match hung_up {
+        Some(open) => Err(stopped(&open)),
+        None => Ok(finished),
+    }
+}
+
+/// How long the keys of a cell that ended as `outcome` cool: not at all where
+/// its call passed and its `window` ran to its end; for the window where it
+/// was told to hang up with nothing left open, what may come late being what
+/// the window waits for; else 64·T1, its call having a leg outstanding.
+fn keys_cool_for(outcome: &Outcome, window: Duration) -> Duration {
+    match &outcome.hung_up {
+        _ if !outcome.verdict.passed() => RELEASE_HOLD,
+        None => Duration::ZERO,
+        Some(open) if open.is_empty() => window,
+        Some(_) => RELEASE_HOLD,
+    }
+}
+
+/// The outcome of a cell told to hang up, `open` what its calls left open.
+fn stopped(open: &[String]) -> Failure {
+    Failure::Stopped(if open.is_empty() {
+        "told to hang up; no call left open".to_string()
+    } else {
+        format!("told to hang up; still open: {}", open.join("; "))
+    })
 }
 
 /// The cell of `parts` bound on `multiplexed`, in its turn on its keys, its
@@ -372,6 +421,7 @@ fn bind_multiplexed(
     parts: &CellParts<'_>,
     ids: u64,
     clock: Clock,
+    hangup: &HangUp,
 ) -> Result<(AgentBinder, Bound, Stamps), Failure> {
     let case = parts.case;
     if let Some(refused) = multiplexed.refusal(case) {
@@ -388,6 +438,7 @@ fn bind_multiplexed(
         seed: ids,
         clock,
         timeout: ENDPOINT_TIMEOUT,
+        hangup,
     };
     let (binder, bound) = multiplexed.bind(rt, &cell)?;
     Ok((binder, bound, keys.stamps))

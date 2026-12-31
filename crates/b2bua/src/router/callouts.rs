@@ -392,6 +392,9 @@ pub(super) fn spawn_release_callout(
 /// The `ServiceHttpRequest` effect fields, regrouped for dispatch.
 pub(super) struct ServiceHttpCallout {
     pub(super) to: Caller,
+    /// The call's a-leg Call-ID: whom the backend's breaker counts the
+    /// request for, as it counts the call's decision consults.
+    pub(super) call_id: String,
     pub(super) correlation_id: String,
     pub(super) endpoint: String,
     pub(super) method: String,
@@ -441,7 +444,7 @@ pub(super) fn spawn_service_http_callout(ctx: &Arc<RouterCtx>, c: ServiceHttpCal
             req.headers.push(("Content-Type".to_string(), ct));
         }
         let (outcome, payload, body): (&str, serde_json::Value, Vec<u8>) =
-            match port.client.send_with_retry(req, budgets).await {
+            match port.client.asked_by(&c.call_id).send_with_retry(req, budgets).await {
                 Ok(resp) => {
                     let http_net::HttpResponse { status, headers, body } = resp;
                     (

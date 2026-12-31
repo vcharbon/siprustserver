@@ -13,11 +13,12 @@
  * records and its
  * judges, the main
  * of a process that runs them, the cell description, the compiled cells a
- * case source yields and the planes a case injects. `defineCollector`, which a collector module runs as its
+ * case source yields, a call as a case's check reads it, and the planes a case injects. `defineCollector`, which a collector module runs as its
  * main, is `@sip/rig/define-collector`.
  */
 export * as Attached from "./attached.js"
 export * as Capability from "./capability.js"
+export type * as CallView from "./call-view.js"
 export * as CaseSource from "./case-source.js"
 export * as Cell from "./cell.js"
 export * as CellCollectors from "./cell-collectors.js"
@@ -42,8 +43,11 @@ export * as JudgeRun from "./judge-run.js"
 export * as Lane from "./lane.js"
 export * as LaneCatalog from "./lane-catalog.js"
 export * as LaneDifferences from "./lane-differences.js"
+
+export * as LaneFuzz from "./lane-fuzz.js"
 export * as LaneView from "./lane-view.js"
 export * as Lanes from "./lanes.js"
+export * as LockName from "./lock-name.js"
 export * as ManifestFile from "./manifest-file.js"
 export * as Operation from "./operation.js"
 export * as OperationRun from "./operation-run.js"

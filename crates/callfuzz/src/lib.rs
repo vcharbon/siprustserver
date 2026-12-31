@@ -67,6 +67,7 @@ pub mod rerun;
 mod rng;
 pub mod stamp;
 mod stray;
+pub mod stretch;
 pub mod switched;
 pub mod tel;
 pub mod train;
@@ -83,6 +84,7 @@ pub use only::Only;
 pub use perturb::perturb;
 pub use rng::{call_seed, stable_hash, Rng};
 pub use stamp::{drawn, seal, seal_bounded, take_drawn, Drawn, Refusal, Requester, FINAL_BOUND};
+pub use stretch::Stretch;
 pub use train::draw_trains;
 pub use wrap::{wrapped_id, wrapped_shapes, FuzzWrap, Policy};
 

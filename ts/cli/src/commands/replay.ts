@@ -39,19 +39,22 @@
  * A request's replay is a JOB: `--job <id>` names the row `job start` made and
  * launched this process for; without it the process makes its own row,
  * `running` under its own pid, so a foreground replay is in the queue too. Its
- * pre-checks run once the lane is held, before any call (`@sip/corpus`
+ * pre-checks run before any call (`@sip/corpus`
  * `pre-checks.ts`), a work list's too: a refusal of theirs exits 2 with its
  * message, the job's row closed with it. The job-scope collectors the deployment wires on the lane bracket its passes
- * once the lane is held (`@sip/corpus` `job-collectors.ts`), its lock waits
+ * (`@sip/corpus` `job-collectors.ts`), its lock waits
  * show on the row, and the row closes with the exit code on the way out.
  *
- * A job STOPS on SIGTERM (`job stop`): the phase admits no new cell, waits the
+ * A job STOPS on SIGTERM (`job stop`): the phase admits no new cell, has the
+ * lane's batch process hang up its running calls, waits the
  * grace the stop wrote on the row (else `DEFAULT_GRACE`) for the cells in
  * flight, interrupts what is left, closes its open run rows `interrupted`,
  * gives the SUT and the lane's batch process back; the locks release with the
  * scope; the row closes `interrupted` and the process exits
  * `INTERRUPTED_EXIT`. A second SIGTERM changes nothing; only SIGKILL cuts the
- * wind-down, and `reap` then closes what it left. `--unran` (`job restart
+ * wind-down. The lane's batch process leads a group of its own, so it outlives
+ * a kill of the job's group, hangs up its calls and ends; `reap` closes what
+ * else the job left. `--unran` (`job restart
  * --resume`) replays the request's cells no job of it ran, every capture as a
  * `cases` set. `--after <job>` waits for that job to end before the prep is
  * pinned — the cut queued ahead of this replay — with the row saying whom it
@@ -59,8 +62,10 @@
  *
  * Runs in PARALLEL with other replays and with a cut — nothing it writes is
  * anybody else's — so several lanes are several invocations at once over one
- * cut. A lane the deployment states exclusive (a host-wide singleton SUT)
- * still takes itself alone, and a second invocation on it waits by name.
+ * cut. A real-clock lane is held batch by batch while it is used, so a second
+ * invocation on it, or on a lane sharing an address with it, waits by name. A
+ * large replay takes the box's load limit besides (`@sip/corpus`
+ * `session.ts`).
  *
  * Every invocation appends a new `run<id>` per capture and records a row,
  * including the ones that break: a capture the pinned prep never cut, or one
@@ -81,7 +86,7 @@ import { errorsFail, type Options } from "@sip/corpus/options"
 import * as Population from "@sip/corpus/population"
 import * as ReplayBuild from "@sip/corpus/replay/build"
 import * as FirstCut from "@sip/corpus/replay/first-cut"
-import { pin, planRequest, planWork } from "@sip/corpus/replay/plan"
+import { cellsOf as plannedCellsOf, pin, planRequest, planWork } from "@sip/corpus/replay/plan"
 import { INTERRUPTED_EXIT, phase, type Replay, report, type Stop } from "@sip/corpus/replay/replay"
 import * as CensusCells from "@sip/corpus/report/census-cells"
 import * as ReplaySummary from "@sip/corpus/report/replay-summary"
@@ -160,6 +165,10 @@ const noPrep = (facts: CliFacts, named: number | undefined): string =>
 const cellsOf = (resolution: Requests.Resolution): number =>
   resolution.captures.reduce((sum, one) => sum + one.planned.length + one.gone.length, 0)
 
+/** The cells one pass of the resolution runs. */
+const plannedOf = (resolution: Requests.Resolution): number =>
+  resolution.captures.reduce((sum, one) => sum + one.planned.length, 0)
+
 /**
  * The job row this replay runs as: the one named on the line, checked to
  * exist, else one made now for this foreground process.
@@ -219,13 +228,13 @@ const closing = (code: number): Jobs.CloseRequest =>
 const LAB_LEFT_CHANGED_EXIT = 1
 
 /**
- * Where a stop that came in before any pass ran found the job: waiting for
- * the lane, for a lock a job collector names (and who holds it), or in its
- * collectors' `open`.
+ * Where a stop that came in before any pass ran found the job: being made
+ * ready, waiting for a lock a job collector names (and who holds it), or in
+ * its collectors' `open`.
  */
-const stoppedWhere = (opening: { readonly laneTaken: boolean; readonly lockHeldBy: string | undefined }): string =>
-  !opening.laneTaken
-    ? "before the lane was taken and its pre-checks passed"
+const stoppedWhere = (opening: { readonly ready: boolean; readonly lockHeldBy: string | undefined }): string =>
+  !opening.ready
+    ? "before its tools were built, its pre-checks passed and the load limit let it through"
     : opening.lockHeldBy !== undefined
     ? `while its collectors waited for a lock held by ${opening.lockHeldBy}`
     : "while its collectors opened"
@@ -239,14 +248,14 @@ const graceOf = Effect.fn("Replay.grace")(function*(jobId: number) {
 
 /**
  * A request replayed as a job: resolved against the pin, the phase under the
- * lane's locks with the row saying whom it waits for and the job's collectors
+ * load limit where it is large, with the row saying whom it waits for and the job's collectors
  * around its passes, the row closed on the way out — with the exit code, or
  * `failed` when the process failed before it had one.
  *
  * The whole of it runs MASKED: a SIGTERM (the runtime interrupts the main
- * fiber) lands in one of three places — the wait for the lane or the job
+ * fiber) lands in one of three places: the wait for the load limit or the job
  * collectors' opening (a lock wait, an `open`), which simply end, or the wait
- * on the phase, which asks it to stop and waits for its answer — and the
+ * on the phase, which asks it to stop and waits for its answer. The
  * collectors' close and the row are written whatever came in. The fiber ends
  * interrupted once the mask is left, so the process exits `INTERRUPTED_EXIT`
  * as the row says. A job collector whose `close` left the lab changed raises
@@ -308,7 +317,7 @@ const requestMasked = Effect.fn("Replay.requestMasked")(function*(
     yield* Console.error(`[replay] refused: there is no job ${Option.getOrThrow(input.job)}`)
     return 2
   }
-  // The row states its cells before the lane is waited for: `job_cells` are written under the lane.
+  // The row states its cells before anything is waited for: `job_cells` are written by the phase.
   yield* jobs.planned(jobId, cellsOf(resolution))
   const watch = (holder: string | undefined) => jobs.waiting(jobId, holder ?? null).pipe(Effect.ignore)
   const stop: Stop = yield* Deferred.make<number>()
@@ -330,17 +339,16 @@ const requestMasked = Effect.fn("Replay.requestMasked")(function*(
       yield* Deferred.succeed(stop, grace)
       return yield* Fiber.join(work)
     })
-  const opening = { laneTaken: false, lockHeldBy: undefined as string | undefined }
+  const opening = { ready: false, lockHeldBy: undefined as string | undefined }
   const collectorWatch = (holder: string | undefined) =>
     Effect.andThen(Effect.sync(() => void (opening.lockHeldBy = holder)), watch(holder))
   let leftChanged: ReadonlyArray<string> = []
   const ran = yield* Effect.exit(
     Effect.scoped(Effect.gen(function*() {
-      yield* restore(ReplayBuild.session(options, `job ${jobId}: replaying request ${id} on ${options.lane}`, {
-        watch,
-        job: { id: jobId, dir: Job.jobDir(options.paths.sessions, jobId) }
-      }))
-      opening.laneTaken = true
+      yield* restore(ReplayBuild.ready(options, { watch, job: { id: jobId, dir: Job.jobDir(options.paths.sessions, jobId) } }))
+      const what = `job ${jobId}: replaying request ${id} on ${options.lane}`
+      yield* restore(Session.forLoad({ lanes: [options.lane], patience: options.patience }, plannedOf(resolution), what, watch))
+      opening.ready = true
       const passed = Effect.gen(function*() {
         const done: Array<Replay> = []
         for (let at = 0; at < passes; at++) {
@@ -364,7 +372,7 @@ const requestMasked = Effect.fn("Replay.requestMasked")(function*(
           )
       }, passed)
     })).pipe(
-      Effect.catchTag("Session.Held", (held) => Effect.succeed(held.held)),
+      Effect.catchTag("Session.Held", (held) => Effect.succeed(held.message)),
       Effect.catchTag("PreChecks.Refused", (refused) => Effect.succeed(refused.reason))
     )
   )
@@ -384,8 +392,8 @@ const requestMasked = Effect.fn("Replay.requestMasked")(function*(
   yield* jobs.close(jobId, closing(code))
   if (typeof replays === "string") return code
   if (input.summary) for (const line of yield* ReplaySummary.read(`@job:${jobId}`, options.lane)) yield* Console.log(line)
-  // After the lane is given back, never under it: a sweep must not be what the
-  // next one queues behind while it tidies.
+  // After the locks are given back, never under them: a sweep must not be what
+  // the next one queues behind while it tidies.
   yield* afterSweep(options, replays.at(-1)?.outcomes.length ?? 0)
   return code
 })
@@ -465,7 +473,7 @@ const workOf = Effect.fn("Replay.workOf")(function*(facts: CliFacts, input: Inpu
   return { _tag: "named", options: named, work } as const
 })
 
-/** A work list replayed: planned off the cut store, then the phase under the lane's locks. */
+/** A work list replayed: planned off the cut store, then the phase, under the load limit where it is large. */
 const workMain = Effect.fn("Replay.work")(function*(facts: CliFacts, input: Input) {
   const fit = yield* Refusals.laneFit(input.lane, input.force)
   if (fit.refused !== null) {
@@ -492,7 +500,7 @@ const workMain = Effect.fn("Replay.work")(function*(facts: CliFacts, input: Inpu
     for (const work of captures) yield* Console.log(label(work))
     return 0
   }
-  // Pinned before the lane: which cut this invocation answers is settled once,
+  // Pinned before any wait: which cut this invocation answers is settled once,
   // for every capture, and a store with no cut to read is a refusal not a sweep.
   const prep = yield* pin(options.prep)
   if (prep === null) {
@@ -500,11 +508,13 @@ const workMain = Effect.fn("Replay.work")(function*(facts: CliFacts, input: Inpu
     return 2
   }
   const replay = yield* Effect.scoped(Effect.gen(function*() {
-    yield* ReplayBuild.session(options, `replaying ${captures.length} capture(s) on ${options.lane}`)
+    yield* ReplayBuild.ready(options)
     const plans = yield* planWork(captures, prep, options.concurrency)
+    const what = `replaying ${captures.length} capture(s) on ${options.lane}`
+    yield* Session.forLoad({ lanes: [options.lane], patience: options.patience }, plannedCellsOf(plans).length, what)
     return yield* phase({ captures: plans, options, prepId: prep })
   })).pipe(
-    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.held)),
+    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.message)),
     Effect.catchTag("PreChecks.Refused", (refused) => Effect.succeed(refused.reason)),
     Effect.catchTag("ReplayDb.UnknownCases", (unknown) => Effect.succeed(unknown.message))
   )

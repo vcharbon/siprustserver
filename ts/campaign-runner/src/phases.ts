@@ -10,7 +10,13 @@
  * `failing` level, `kept-audio.ts`), each
  * lane's replay under its run row's bundle (`replay.ts`), and the report
  * (`report.ts`). A retry's batch (`run.ts`) adds its cells to the cells a
- * campaign job plans.
+ * campaign job plans. A run of more than `Session.SMALL_RUN_CELLS` cells over
+ * its lanes takes the load limit (`@sip/corpus` `session.ts`), a quick one
+ * never; then the pack's environment is held. What its lanes run is built
+ * before either (`LaneHosting.ready`). The environment is given back once no
+ * batch is left to run (`run.ts` `Hold.callsEnded`), where the run has no setup
+ * operation to heal and its job's collectors are all of
+ * `Filled.environmentFree`; else once the job's collectors closed.
  *
  * A cell is skipped on a lane, never replayed and never an error, where a tag
  * leaves it out of a campaign on its lane (`excluded: …`, `selection.ts`),
@@ -27,11 +33,13 @@
  * cells claim of a `required` collector nothing on the lane answers is
  * refused before any call (`claims.ts`).
  */
-import { Collectors } from "@sip/corpus"
-import { CollectorPlan, type LaneCatalog, type LaneView, type OperationRun } from "@sip/rig"
+import { Collectors, Locks, Session } from "@sip/corpus"
+import { CollectorPlan, type LaneCatalog, type LaneView, type OperationRun, PreCheck } from "@sip/rig"
 import * as Cause from "effect/Cause"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Scope from "effect/Scope"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import { callRecordsUnwiredOf, requestedOn, requiredUnansweredOf } from "./claims.js"
 import * as JobScope from "./job-collectors.js"
@@ -85,14 +93,19 @@ export interface Options<L extends LaneView.View = LaneView.View> {
   readonly audio?: KeptAudio.Level | undefined
 }
 
-/** A campaign job's counts: its planned cells, the judged ones so far. */
+/** What a campaign job's row shows: its planned cells, the judged ones so far, whom the run waits for. */
 export interface Progress {
   readonly planned: (cells: number) => Effect.Effect<void>
   readonly judged: (cells: number) => Effect.Effect<void>
+  readonly waiting: Locks.Watch
 }
 
 /** What a pack fills of a run's phases over its cells `C` on its lanes `L`. */
 export interface Filled<C extends Cell, L extends LaneView.View, R> {
+  /** The environment the run provisions held for the caller's scope (`exclusive.ts`), told whom it waits for; nothing where it provisions none. */
+  readonly environment: (watch: Locks.Watch | undefined) => Effect.Effect<void, PhaseFailed, R | Scope.Scope>
+  /** The job-scope collectors that touch nothing of the environment once the calls ended, by name; any other keeps it held until it closed. */
+  readonly environmentFree: ReadonlyArray<string>
   readonly provision: Effect.Effect<void, PhaseFailed, R>
   readonly compile: Effect.Effect<CompiledCells<C>, PhaseFailed, R>
   readonly laneKept: (lane: Lane, kept: ReadonlyArray<CellResult<C>>) => Effect.Effect<void, never, R>
@@ -115,6 +128,8 @@ export interface Packs<C extends Cell, L extends LaneView.View, X extends Result
 /** What a run's phases run on: the pack's filled phases' `R`, its hosting's `RH`, its store's `RS`, and the runner's. */
 export type Needs<C extends Cell, L extends LaneView.View, RH, RS, R> =
   | R
+  | RH
+  | Exclude<Effect.Services<ReturnType<typeof Session.forLoad>>, Scope.Scope>
   | RS
   | Effect.Services<ReturnType<typeof replayLane<C, L, RH>>>
   | Effect.Services<ReturnType<typeof wiredOn>>
@@ -170,10 +185,11 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
       Effect.catchCause((cause) => Console.error(`${campaign.verb}: the lab left changed not recorded on the run: ${Cause.pretty(cause)}`))
     )
   const idOf = (lane: string) => resolve(hosting.prefix, options.catalog, lane)
-  const job = { record: options.record, root: options.root, idOf }
+  const watch = options.progress?.waiting
+  const job = { record: options.record, root: options.root, idOf, watch }
   const preChecked = Effect.flatMap(JobScope.preChecks(campaign, job), (refused) =>
     refused === undefined ? Effect.void : Effect.fail(new PhaseFailed({ phase: "pre-checks", reason: refused })))
-  const replay = (lane: Lane, stated: ReadonlyArray<C>, attempt: number) =>
+  const replay = (lane: Lane, stated: ReadonlyArray<C>, attempt: number, ended: Effect.Effect<void>) =>
     Effect.flatMap(wiredOn(idOf(lane)), (wired) => {
       const found = catalogLane(hosting.prefix, options.catalog, lane)
       const claimed = stated.flatMap((cell) => cell.notRequested ?? [])
@@ -200,7 +216,7 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
         : Effect.suspend(() => options.progress!.planned(planned += cells.length))
       const replayed: Effect.Effect<LaneOutcome<C>, PhaseFailed, Effect.Services<ReturnType<typeof replayLane<C, L, RH>>>> =
         runnable.length === 0
-        ? Effect.succeed({ results: [] })
+        ? Effect.as(ended, { results: [] })
         : replayLane(campaign, hosting, lane, runnable, {
           catalog: options.catalog,
           root: options.root,
@@ -209,6 +225,8 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
           quick: options.quick,
           attempt,
           job: options.record.jobId,
+          ...(watch === undefined ? {} : { watch }),
+          ended,
           overlays: options.overlays,
           landed: () => options.progress === undefined ? Effect.void : Effect.suspend(() => options.progress!.judged(++judged))
         })
@@ -222,7 +240,38 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
         Effect.map(replayed, (outcome) => ({ ...outcome, results: [...unrunnable, ...outcome.results].map(asStated) }))
       )
     })
+  const underLoadLimit = (cells: ReadonlyArray<C>) =>
+    options.quick ? Effect.void : Session.forLoad(
+      { lanes: options.record.lanes.map((row) => idOf(row.lane)), patience: { waitMs: Locks.DEFAULT_WAIT_MS } },
+      cells.length * options.record.lanes.length,
+      `${campaign.verb} ${options.root}`,
+      watch
+    ).pipe(Effect.mapError((e) => new PhaseFailed({ phase: "load limit", reason: e.message })))
+  const found = options.record.lanes.flatMap((row) => catalogLane(hosting.prefix, options.catalog, row.lane) ?? [])
+  const ready = hosting.ready(found, watch).pipe(
+    Effect.mapError((e) => new PhaseFailed({ phase: "build", reason: e.message }))
+  )
+  /** Whether a collector of the job may still use the environment once the calls ended. */
+  const usedAfterCalls = Effect.gen(function*() {
+    const seam = yield* Collectors.Service
+    const wired = yield* seam.job(options.record.lanes.map((row) => idOf(row.lane)), "", "")
+    return wired.some((one) => !PreCheck.isPreCheck(one) && !filled.environmentFree.includes(one.collector.name))
+  })
+  const hold = (cells: ReadonlyArray<C>) =>
+    Effect.gen(function*() {
+      yield* ready
+      const held = yield* Scope.fork(yield* Effect.scope)
+      yield* underLoadLimit(cells).pipe(Scope.provide(held))
+      const environment = yield* Scope.fork(held)
+      yield* filled.environment(watch).pipe(Scope.provide(environment))
+      if (options.setup.instances.length > 0) return { callsEnded: Effect.void, afterCalls: Effect.void }
+      return {
+        callsEnded: (yield* usedAfterCalls) ? Effect.void : Scope.close(environment, Exit.void),
+        afterCalls: Scope.close(held, Exit.void)
+      }
+    })
   return {
+    hold,
     provision: Effect.andThen(preChecked, filled.provision),
     setup: (body) => setupOf(options.setup.instances, options.setup.sink, (left) => leftOnRecord(leftChangedOf(left)))(body),
     collectors: (cells, replays) =>

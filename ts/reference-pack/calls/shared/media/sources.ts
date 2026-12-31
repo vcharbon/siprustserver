@@ -5,7 +5,7 @@
  * whoever made it (§5.1), so a system that relays under an SSRC of its own owes its listener the
  * numbering it states. The called party talks throughout: the other way is never disturbed.
  */
-import type { CompiledCell } from "@sip/rig"
+import type { Case } from "@sip/basic-case"
 import { type LegExpectations, MediaCall, numberOf, type System, type Talking } from "./kit.ts"
 
 /** One answered call in which the caller says `talks` in order and the called party talks as long. */
@@ -16,7 +16,7 @@ const said = (
   note: string,
   talks: ReadonlyArray<Talking>,
   hears: LegExpectations = {}
-): CompiledCell.CompiledCell => {
+): Case => {
   const call = new MediaCall(system, numberOf(n))
   const { answered, acked } = call.connect()
   const caller = call.says("A", answered)
@@ -30,7 +30,7 @@ const said = (
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 
-export const sourceCases = (system: System): ReadonlyArray<CompiledCell.CompiledCell> => {
+export const sourceCases = (system: System): ReadonlyArray<Case> => {
   const two = [{ ms: SECOND }, { ms: SECOND, source: "second" }]
   const leaping = (leap: NonNullable<Talking["leap"]>, marker?: boolean): ReadonlyArray<Talking> => [
     { ms: SECOND },

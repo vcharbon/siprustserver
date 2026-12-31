@@ -2,6 +2,7 @@
 
 use crate::agent::WonInvite;
 use crate::{ClientInvite, Dialog};
+use sip_message::SipResponse;
 
 /// The confirmed dialog(s) + pending INVITE transaction an endpoint owns. Deliberately minimal: one
 /// caller INVITE, one confirmed dialog — enough for every current body incl. the realign flows,
@@ -20,4 +21,7 @@ pub(super) struct DialogTable {
     /// this seed ([`WonInvite::fork_dialog`]), never from the confirmed
     /// (winner) one. The INVITE request and datagram are not kept.
     pub(super) won_invite: Option<Box<WonInvite>>,
+    /// The 2xx of the establishing INVITE whose ACK a declared automatic
+    /// withholds (§13.3.1.4), until that ACK goes after all.
+    pub(super) unacked: Option<Box<SipResponse>>,
 }

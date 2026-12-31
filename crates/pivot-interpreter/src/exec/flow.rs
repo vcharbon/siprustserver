@@ -26,6 +26,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             return false;
         }
         loop {
+            if self.hanging_up() {
+                return false;
+            }
             if let Some(failure) = stall.check("the flow", || self.instance.cursor().frontier()) {
                 self.instance.fail(failure);
                 self.end_script(None, None);
@@ -72,6 +75,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                         return false;
                     }
                 }
+                Wake::HungUp => {}
                 Wake::Event(event) => {
                     if let Some(events) = self.lane.events.as_mut() {
                         events.record(event);
@@ -254,7 +258,8 @@ impl<'a, 'p> Runner<'a, 'p> {
         soonest
     }
 
-    /// Wait for the first of: a datagram on any bound socket, or `wake`.
+    /// Wait for the first of: the order to hang up, a datagram on any bound
+    /// socket, what the lane reports or answers, or `wake`.
     pub(super) async fn wait(&mut self, wake: Instant) -> Wake {
         let mut pumps = FuturesUnordered::new();
         // One receive future per distinct UA stack: two actors on one socket
@@ -280,6 +285,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         };
         tokio::select! {
             biased;
+            () = self.lane.hangup.told(), if self.hung_up.is_none() => Wake::HungUp,
             Some((actor, inbound)) = pumps.next() => match inbound {
                 Ok(HarnessInbound::Request(txn)) => Wake::Message {
                     actor,
@@ -354,6 +360,8 @@ pub(super) enum Wake {
     Closed { actor: String, detail: String },
     /// The lane reported one occurrence of an event (§6.7g).
     Event(String),
+    /// The run is told to hang up.
+    HungUp,
     /// The lane's injector answered an `inject` (§6.6).
     Injected(super::injects::Answer),
 }

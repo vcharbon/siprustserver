@@ -9,7 +9,8 @@
 //!
 //! Exit codes: 0 pass, 1 failed run (verdict, post-run cleanup or RFC audit), 2
 //! refused (lint / compile / spec, a lane no system is registered under), 3
-//! environment, 4 panicked run.
+//! environment, 4 panicked run. A cell of a batch also ends 5, told to hang
+//! up, and a batch stopped from outside ends 143.
 
 use crate::register::SimulatedSut;
 use crate::spec::{LaneSpec, RunSpec};

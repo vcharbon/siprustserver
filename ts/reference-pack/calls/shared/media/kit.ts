@@ -1,18 +1,11 @@
 /**
- * The parts a call's media is declared with (`PCAP2TEST_PIVOT_V3.md` §12.2, §12.3), beside the call
- * kit of `../call.ts`. Three things are stated apart, none knowing the others:
- *
- * - what a party says, a {@link Timeline} of one leg: one talk after another, each from a named
- *   source (an SSRC of its own), from a named socket, with the leaps its numbering makes, and how
- *   much of it is to be heard;
- * - the network it crosses, `paths` of {@link MediaCall.cell}: an ordered list of hops;
- * - what a leg must hear, {@link LegExpectations}.
- *
- * A call's flow is written once for a {@link System} that relays a re-INVITE to the other party and
- * for one that answers it itself.
+ * Writes a call with audio part by part: `MediaCall` tells the call, `says` what a party says. What
+ * each talk states: its source, its socket, how much of it is to be heard; what `cell` states: the
+ * network the audio crosses (`paths`), what a leg must hear. The same call serves a `System` that
+ * passes a re-INVITE on to the other party and one that answers it itself
+ * (`PCAP2TEST_PIVOT_V3.md` §12.2, §12.3).
  */
-import { CallFlow } from "@sip/basic-case"
-import type { CompiledCell } from "@sip/rig"
+import { CallFlow, type Case } from "@sip/basic-case"
 import {
   type Answered,
   answer,
@@ -97,6 +90,7 @@ export class Timeline {
     return this
   }
 
+  /** It talks for `talking.ms` after the talk before. */
   talk(talking: Talking): this {
     this.source = talking.source ?? this.source
     const { ssrc, known } = this.ssrcOf(this.source)
@@ -273,7 +267,7 @@ export class MediaCall {
   }
 
   /** The call as a cell. A case whose re-INVITE the system answers is another one than where it relays it, and says so in its title. */
-  cell(cell: MediaCell): CompiledCell.CompiledCell {
+  cell(cell: MediaCell): Case {
     const answered = this.reoffered && this.system.reinvites === "answered"
     const title = answered ? `${cell.title}, the system answering` : cell.title
     const call = cellOf({ title, note: cell.note, flow: this.flow, descriptions: this.descriptions, talks: [] })

@@ -14,6 +14,7 @@ use super::unscripted::{refuses, OWED_BYE_FINAL, OWED_FINAL_ACK};
 use super::Runner;
 use crate::close::Owed;
 use crate::gate::Inbound;
+use crate::hangup::HANG_UP_WITHIN;
 use crate::resolve::Resolver;
 use crate::settle::{self, Sut};
 
@@ -61,6 +62,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             );
             return;
         }
+        let leg = self.claims_late(actor, &inbound).unwrap_or(leg);
         // A declared ladder's tail legitimately lands in the settle window: it is
         // counted and recorded there exactly as it is mid-flow, and it is not the
         // late arrival that fails a completed flow.
@@ -159,9 +161,10 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Fail the run on any datagram arriving in the silence the document
     /// states, one the settle would absorb included, but a `background`
-    /// policy's.
+    /// policy's. A run told to hang up states no silence any more.
     fn break_silence(&mut self, actor: &str, leg: &str, inbound: &Inbound) {
-        if self.silent_until.is_none_or(|until| Instant::now() >= until) {
+        let over = self.silent_until.is_none_or(|until| Instant::now() >= until);
+        if over || self.hung_up.is_some() {
             return;
         }
         let policy = inbound
@@ -204,6 +207,10 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// both from the settle's start, have passed, each arrival judged as above; it is settled at the first instant it
     /// settled, the window's `opened` told then, and the budget bounds only
     /// the time until it does.
+    ///
+    /// Told to hang up, before the settle or within it, the run settles as one
+    /// whose script ended, inside [`HANG_UP_WITHIN`] of the order whatever its
+    /// budget, and holds no window past it.
     pub(super) async fn settle(
         &mut self,
         sut: &dyn Sut,
@@ -211,16 +218,20 @@ impl<'a, 'p> Runner<'a, 'p> {
         flow_ok: bool,
     ) -> Option<u64> {
         let post = self.instance.plan().document().postconditions.clone();
-        let deadline = Instant::now() + Duration::from_millis(budget_ms);
+        let started = Instant::now();
         let silent = post.as_ref().and_then(|post| post.silent_ms).filter(|_| flow_ok);
         let silence = Duration::from_millis(silent.map_or(0, |ms| ms.get()));
-        self.silent_until = silent.map(|_| Instant::now() + silence);
+        self.silent_until = silent.map(|_| started + silence);
         let hold = self.lane.window.span.max(silence);
-        let held_until = Instant::now() + hold;
         let mut settled_at = None;
         let mut timed_out = false;
         let mut stall = Stall::new(self.wall_ceiling() + hold);
         loop {
+            let flow_ok = !self.hanging_up() && flow_ok;
+            let (budget_ms, deadline, held_until) = match self.hung_up {
+                Some(told) => (HANG_UP_WITHIN.as_millis() as u64, told + HANG_UP_WITHIN, told),
+                None => (budget_ms, started + Duration::from_millis(budget_ms), started + hold),
+            };
             if let Some(failure) = stall.check("settle", || {
                 let done = self.instance.cursor().is_done() || self.abandoned.is_some();
                 let mut open = settle::open_reasons(done, sut);
@@ -300,7 +311,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
             match self.wait(wake).await {
                 // An event past the flow releases nothing: no send is left.
-                Wake::Timer | Wake::Event(_) | Wake::Injected(_) => {}
+                Wake::Timer | Wake::HungUp | Wake::Event(_) | Wake::Injected(_) => {}
                 Wake::Message { actor, message } => {
                     self.record_during_settle(&actor, *message, flow_ok).await;
                 }

@@ -1,7 +1,7 @@
 /**
  * How a run's reports state a cell's verification lines: a line's side (its
  * detail's, null where it states none), its label (its name and its message),
- * its expected and seen, and the type of a failure, which the pack's
+ * its expected and seen, the two together, and the type of a failure, which the pack's
  * {@link FailureType} reads off the sides of the lines failing the cell.
  */
 import { Verification } from "@sip/contracts"
@@ -30,4 +30,11 @@ export const valuesOf = (line: Line): { readonly expected: string | null; readon
   return check !== undefined
     ? { expected: check.expected, seen: check.seen }
     : { expected: text(line.detail?.["expected"]), seen: text(line.detail?.["seen"]) }
+}
+
+/** The label of a failing line, then its expected and seen; the label alone where they say nothing beyond its message, as those of a case's check in code. */
+export const statedOf = (line: Line): string => {
+  const { expected, seen } = valuesOf(line)
+  if (expected === null && seen !== null && seen === line.message) return labelOf(line)
+  return `${labelOf(line)}: expected ${expected ?? "(no value)"}, seen ${seen ?? "(absent)"}`
 }

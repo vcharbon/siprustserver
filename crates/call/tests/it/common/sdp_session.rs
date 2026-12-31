@@ -1,6 +1,8 @@
 //! The proptest strategies of a dialog's session state ([`DialogSdpSession`])
 //! and of a leg's facts ([`LegSdpFacts`]).
 
+use std::sync::Arc;
+
 use call::model::{
     DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription, StreamLayout,
 };
@@ -41,20 +43,20 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
                 owned,
             )| {
                 DialogSdpSession {
-                    sent_origin,
+                    sent_origin: sent_origin.map(Into::into),
                     sent_digest,
                     sent_canonical,
-                    sent_description: sent_description.map(Box::new),
-                    held_description: held_description.map(Box::new),
-                    sent_media,
-                    sent_slots,
+                    sent_description: sent_description.map(Arc::new),
+                    held_description: held_description.map(Arc::new),
+                    sent_media: sent_media.into(),
+                    sent_slots: sent_slots.into(),
                     sent_slots_author,
-                    restated_from,
+                    restated_from: restated_from.map(Into::into),
                     session_author,
-                    session_id,
+                    session_id: session_id.map(Into::into),
                     restated,
                     restated_in_place,
-                    author_origin,
+                    author_origin: author_origin.map(Into::into),
                     owned: owned.map(|(origin, digest)| OwnedSent { origin, digest }),
                 }
             },
@@ -98,7 +100,11 @@ fn arb_stream_layout() -> impl Strategy<Value = StreamLayout> {
         proptest::collection::vec(proptest::option::of(0u32..4), 0..3),
         proptest::option::of("(a|b-[0-9]{1,2})"),
     )
-        .prop_map(|(media, slots, slots_author)| StreamLayout { media, slots, slots_author })
+        .prop_map(|(media, slots, slots_author)| StreamLayout {
+            media: media.into(),
+            slots: slots.into(),
+            slots_author,
+        })
 }
 
 fn arb_peer_described() -> impl Strategy<Value = PeerDescribed> {

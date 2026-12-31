@@ -83,8 +83,8 @@ export const durationText = (seconds: number): string => {
   return `${s}s`
 }
 
-/** The unit a job counts: cells for a replay, runs for a delete, captures otherwise. */
-export const unitOf = (kind: string): string => (kind === "replay" ? "cell" : kind === "delete" ? "run" : "capture")
+/** The unit a job counts: cells for a replay, runs for a delete, calls for a fuzz, captures otherwise. */
+export const unitOf = (kind: string): string => (kind === "replay" ? "cell" : kind === "delete" ? "run" : kind === "fuzz" ? "call" : "capture")
 
 /** A list row's counts as a progress: what the compact bar draws — landed, red among them, gone. */
 export const progressOfListed = (

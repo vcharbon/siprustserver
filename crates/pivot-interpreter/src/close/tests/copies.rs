@@ -11,7 +11,7 @@ fn copy(text: &str) -> String {
 fn owed_by_a(entries: &[(Dir, String)]) -> Owed {
     let entries: Vec<_> = entries.iter().map(|(d, r)| (*d, r.clone(), false)).collect();
     let own = |_: &str| Some("call-a".to_string());
-    obligations(&record(&entries), own).remove("A").expect("the leg was recorded")
+    obligations(&record(&entries), own, Teardown::Opener).remove("A").expect("the leg was recorded")
 }
 
 /// The refusal of the copy is owed its ACK, and the ringing INVITE its CANCEL

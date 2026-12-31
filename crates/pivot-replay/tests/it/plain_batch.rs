@@ -270,8 +270,8 @@ fn files_of(out: &Path) -> Vec<String> {
 }
 
 /// A lane stating no correlation writes the batch's lines it always wrote,
-/// a `ready` line, a `cell` line per cell and an `end` line, and no
-/// `settled` one; and each cell's bundle holds the files it always held.
+/// a `ready` line, a `cell` line per cell and an `end` line beside the
+/// `calls` ones, and no `settled` one; and each cell's bundle holds the files it always held.
 #[test]
 fn a_lane_stating_no_correlation_writes_no_settled_line_and_the_bundles_it_always_wrote() {
     let ran = hosted_batch(
@@ -287,6 +287,7 @@ fn a_lane_stating_no_correlation_writes_no_settled_line_and_the_bundles_it_alway
         .lines
         .iter()
         .flat_map(|line| line.as_object().expect("a JSON object").keys().cloned())
+        .filter(|key| key != "calls")
         .collect();
     assert_eq!(keys, ["ready", "cell", "cell", "end"], "{:?}", ran.lines);
     for out in &ran.bundles {

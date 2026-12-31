@@ -11,6 +11,7 @@ use sip_message::header::HeaderValue;
 use sip_message::types::SipHeader;
 use sip_message::{Method, SipRequest, SipResponse};
 
+use crate::cancel_lru::retransmit_key;
 use crate::observability::metrics::{Direction, MessageResult, NoTargetDrop, RoutingDecisionKind};
 use crate::refusals::Repeat;
 use crate::strategy::SelectError;
@@ -33,7 +34,8 @@ pub(super) fn extra_header(value: impl HeaderValue) -> SipHeader {
 impl ProxyCore {
     /// Reject `req` locally: answer it with `status`, counted under `metric`,
     /// remembered so its copies draw it on their sender's schedule and are
-    /// absorbed past it (ADR-0063 §1), counted `copy_past_schedule`.
+    /// absorbed past it (ADR-0063 §1), counted `copy_past_schedule`. It is remembered only once
+    /// it left: a request in that memo has its final ([`has_left_before`](Self::has_left_before)).
     /// An ACK is never answered (RFC 3261 §17), so a rejected ACK is dropped,
     /// counted `ack_not_answered`.
     pub(in crate::core) async fn reply_reject(
@@ -45,15 +47,23 @@ impl ProxyCore {
         extra: &[SipHeader],
         metric: &str,
     ) -> RouteOutcome {
+        let rejected = RouteOutcome { decision: RoutingDecisionKind::Reject, target: None };
         if req.method() == Method::Ack {
             self.metrics.record_reject("ack_not_answered");
-        } else if self.refusals.preflight(req, self.now_ms()) {
-            self.reply(req, arrival, status, reason, extra).await;
-            self.metrics.record_reject(metric);
-        } else {
-            self.metrics.record_reject(COPY_PAST_SCHEDULE);
+            return rejected;
         }
-        RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
+        let now_ms = self.now_ms();
+        let repeat = self.refusals.repeat_reject(req, now_ms);
+        if repeat == Some(false) {
+            self.metrics.record_reject(COPY_PAST_SCHEDULE);
+            return rejected;
+        }
+        self.reply(req, arrival, status, reason, extra).await;
+        if repeat.is_none() {
+            self.refusals.remember_reject(req, now_ms);
+        }
+        self.metrics.record_reject(metric);
+        rejected
     }
 
     /// A request whose forward the socket refused as past the largest UDP
@@ -122,6 +132,45 @@ impl ProxyCore {
         }
         self.metrics.record_reject(metric);
         RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
+    }
+
+    /// Tell the sender of `req` that its handling panicked, before anything left for it
+    /// (ADR-0051 §5): the bare 503 to a new INVITE, whose previous hop reroutes it, and, on a
+    /// connection, which brings no copy, what a request nobody takes draws there (ADR-0090
+    /// §4). A copy of a request already refused draws that refusal, and one of a request
+    /// forwarded or rejected nothing. Any other datagram is dropped for its next copy, and an
+    /// ACK is never answered.
+    pub(in crate::core) async fn refuse_panicked(&self, req: &SipRequest, arrival: Arrival<'_>) {
+        let opens_a_call = *req.method() == Method::Invite && req.to().tag().is_none();
+        if *req.method() == Method::Ack || !(opens_a_call || arrival.on.is_some()) {
+            return;
+        }
+        if self.repeat_refusal(req, arrival).await.is_none() {
+            if self.has_left_before(req) {
+                return;
+            }
+            self.refuse_undelivered(req, arrival, "handling_panicked").await;
+        }
+        if opens_a_call {
+            self.traces.close(req.call_id().as_str());
+        }
+    }
+
+    /// Whether something left for an earlier copy of `req`, whose own handling sent nothing: a
+    /// reject, or a forward, whose hop is remembered on the point of leaving
+    /// ([`route_request`](Self::route_request)). A CANCEL's hop is not remembered: its final
+    /// says nothing of its INVITE (RFC 3261 §9.1).
+    fn has_left_before(&self, req: &SipRequest) -> bool {
+        let from = req.from();
+        let key = retransmit_key(
+            req.top_via(),
+            req.call_id().as_str(),
+            from.tag(),
+            req.method().as_str(),
+            req.cseq().seq(),
+        );
+        self.refusals.repeat_reject(req, self.now_ms()).is_some()
+            || self.cancel_lru.lookup(&key).is_some()
     }
 
     /// Answer a copy of a refused request with that refusal's bytes on its

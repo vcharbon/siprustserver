@@ -40,11 +40,29 @@ RUN --mount=type=cache,id=siprig-cargo-registry,target=/usr/local/cargo/registry
  && cargo build --release -p sip-pcap --bin sipflow \
  && cargo build --release -p pivot-schema --bin pivot-schema \
  && cargo build --release -p pivot-replay --bin pivot-replay \
+ && cargo build --release -p callfuzz-load --bin callfuzz-loadgen \
+ && cargo build --release -p callfuzz --bin callfuzz-out \
  && mkdir -p /out \
- && cp target/release/sipflow target/release/pivot-schema /out/ \
+ && cp target/release/sipflow target/release/pivot-schema target/release/callfuzz-loadgen target/release/callfuzz-out /out/ \
  && cp target/release/pivot-replay /out/replay
 # The line tables stay (file:line in panic backtraces), zlib-compressed.
 RUN for bin in /out/*; do objcopy --compress-debug-sections=zlib-gabi "$bin"; done
+
+# ── The reference pack's system ────────────────────────────────────────────
+# The B2BUA runner the reference pack's lane stands, exported by
+# `--target reference-binaries --output` into the directory that pack's
+# `[image] binaries` names (`just reference-image`). The base image holds none.
+FROM rust AS reference-runner
+RUN --mount=type=cache,id=siprig-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=siprig-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=siprig-target-by-content,target=/src/target,sharing=locked \
+    tooling/siprig/content-mtimes /src /src/target \
+ && cargo build --release -p b2bua-runner --bin b2bua-runner \
+ && mkdir -p /reference \
+ && objcopy --compress-debug-sections=zlib-gabi target/release/b2bua-runner /reference/b2bua-runner
+
+FROM scratch AS reference-binaries
+COPY --from=reference-runner /reference/ /
 
 # ── Downloaded parts: s6-overlay and the docker CLI ────────────────────────
 FROM debian:trixie-slim AS fetch

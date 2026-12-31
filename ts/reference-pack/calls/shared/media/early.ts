@@ -4,7 +4,7 @@
  * from another source or another port; and two forks of one INVITE, each a reliable early dialog
  * (RFC 3262) with a description and media of its own.
  */
-import type { CompiledCell } from "@sip/rig"
+import type { Case } from "@sip/basic-case"
 import { CAPABILITIES } from "../call.ts"
 import { MediaCall, numberOf, type System } from "./kit.ts"
 
@@ -30,7 +30,7 @@ const announced = (
   title: string,
   note: string,
   how: { readonly authorized?: "sendrecv" | "inactive"; readonly socket?: string }
-): CompiledCell.CompiledCell => {
+): Case => {
   const call = new MediaCall(system, numberOf(n))
   const { sent } = early(call, call.dial(), how.authorized)
   const socket = how.socket === undefined ? {} : { socket: how.socket }
@@ -43,7 +43,7 @@ const announced = (
 }
 
 /** The caller's INVITE offering reliable provisionals, on which two forks each state a port of their own and talk at once. */
-const twoForks = (system: System, n: number): CompiledCell.CompiledCell => {
+const twoForks = (system: System, n: number): Case => {
   const call = new MediaCall(system, numberOf(n))
   const { flow } = call
   const reliable = [...CAPABILITIES.filter(({ name }) => name !== "Supported"), { name: "Supported", value: "100rel" }]
@@ -94,7 +94,7 @@ const twoForks = (system: System, n: number): CompiledCell.CompiledCell => {
   })
 }
 
-export const earlyCases = (system: System): ReadonlyArray<CompiledCell.CompiledCell> => [
+export const earlyCases = (system: System): ReadonlyArray<Case> => [
   announced(system, 60, "early media", "an announcement on the 183, then the party under another source", {}),
   announced(system, 61, "early media authorized", "the 183 states P-Early-Media: sendrecv", { authorized: "sendrecv" }),
   announced(system, 62, "early media not authorized", "the 183 states P-Early-Media: inactive, so the announcement may be kept out: shown, not judged", {

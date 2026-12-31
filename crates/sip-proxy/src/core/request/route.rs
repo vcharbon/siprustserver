@@ -27,6 +27,7 @@ use crate::self_gate::BypassKind;
 use crate::strategy::SelectOpts;
 use sip_message::received::observed_source;
 
+use super::super::whose_call::call_of;
 use super::super::ProxyCore;
 use super::classify::Classified;
 use super::reply::extra_header;
@@ -100,6 +101,8 @@ impl ProxyCore {
     /// - An INVITE's entry keeps the cookie a CANCEL re-resolves a dead worker
     ///   through: the verified one its Route carried, else the one its
     ///   Record-Route was minted with. A worker-outbound INVITE keeps none.
+    /// - The hop is remembered on the point of leaving, once nothing is left to ask of the
+    ///   strategy or the registry: a remembered hop is one a copy left for, or is about to.
     pub(in crate::core) async fn route_request(
         &self,
         msg: &SipMessage,
@@ -294,14 +297,15 @@ impl ProxyCore {
             via_cookie,
             settled: first.is_some_and(|found| found.settled),
         };
-        let memo_keys = self.remember_hop(msg, req, &c, rtx_key, entry);
 
         let Ok(bytes) = draft.freeze_bytes() else { return self.unforwardable(req, arrival).await };
-        let on_sent = self.settle_on_send(&target, memo_keys);
         let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
         let stated = c.cookie.as_ref().or(invite_cookie);
         let whose = self.whose_request(msg, arrival, (egress, &target), stated);
-        let refused = self.send_to(&bytes, &target, egress, on_sent, &whose).await;
+        let call = call_of(c.worker_outbound.then(|| req.top_via()), call_id.as_str());
+        let memo_keys = self.remember_hop(msg, req, &c, rtx_key, entry);
+        let on_sent = self.settle_on_send(&target, memo_keys);
+        let refused = self.send_to(&bytes, &target, call, egress, on_sent, &whose).await;
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;
         }
@@ -313,6 +317,7 @@ impl ProxyCore {
 
         RouteOutcome { decision, target: Some(target) }
     }
+
     /// Where `req` goes, by what classified it as `c` and what the hops of its transaction
     /// were, and the cookie of the target it was given; or how it was answered.
     async fn choose_target(
@@ -387,7 +392,8 @@ impl ProxyCore {
     }
 
     /// Remembers `entry`, where `req` went, for its copies (ADR-0050 §4) under `rtx_key`
-    /// and, for an INVITE, for its CANCEL and ACK; under which keys.
+    /// and, for an INVITE, for its CANCEL and ACK; under which keys. The strategy is asked
+    /// before anything is remembered.
     fn remember_hop(
         &self,
         msg: &SipMessage,
@@ -396,15 +402,17 @@ impl ProxyCore {
         rtx_key: String,
         entry: CancelEntry,
     ) -> Vec<String> {
+        let is_invite = *req.method() == Method::Invite;
+        let carried = c.cookie.as_ref().filter(|_| is_invite);
+        let carried = carried.and_then(|cookie| self.strategy.verified_cookie(cookie, msg));
         let mut keys = Vec::with_capacity(2);
         if *req.method() != Method::Cancel {
             self.cancel_lru.remember(&rtx_key, entry.clone(), Lifetime::Retransmission);
             keys.push(rtx_key);
         }
-        if *req.method() == Method::Invite {
+        if is_invite {
             let (from, cseq) = (req.from(), req.cseq());
             let key = invite_txn_key(req.top_via(), req.call_id().as_str(), from.tag(), cseq.seq());
-            let carried = c.cookie.as_ref().and_then(|p| self.strategy.verified_cookie(p, msg));
             let minted = entry.minted.clone();
             let stickiness = if c.worker_outbound { None } else { carried.or(minted) };
             let entry = CancelEntry { stickiness, minted: None, ..entry };

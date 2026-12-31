@@ -647,7 +647,7 @@ export class CaptureRefused extends Schema.TaggedError<CaptureRefused>()(
  */
 export const LaneView = Schema.Struct({
   lane: Schema.String,
-  /** A box-wide singleton SUT: one replay at a time, the next waits by name. */
+  /** One run at a time drives its addresses; the next waits, saying for whom. */
   exclusive: Schema.Boolean,
   /** Cells at once the lane tolerates; null = no ceiling of its own. */
   cellCeiling: Schema.NullOr(Schema.Number),
@@ -1148,7 +1148,7 @@ export const JobStartRequest = Schema.Union([
       memoryMax: Schema.optional(Schema.String),
       startsPerSecond: Schema.optional(Schema.Number),
       cleanup: Schema.optional(Schema.Boolean),
-      /** Seconds to wait for a held lane or box; absent = the default patience. */
+      /** Seconds to wait for a held lane or for the load limit; absent = the default patience. */
       wait: Schema.optional(Schema.Number),
       /** The collection level the replay takes; absent = the pack's `capture` level (`DeploymentConfig.CAPTURE_LEVEL`). */
       collection: Schema.optional(Schema.String)

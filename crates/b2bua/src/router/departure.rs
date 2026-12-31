@@ -184,7 +184,7 @@ async fn sweep<F, Fut>(
     let mut released = 0usize;
     for (i, call_ref) in refs.into_iter().enumerate() {
         if i % YIELD_EVERY == YIELD_EVERY - 1 {
-            tokio::task::yield_now().await;
+            stealable::yield_now().await;
         }
         ctx.turn_probe.sweep_step(&ctx.config.self_ordinal).await;
         let mut run = AbortOnDrop(observe::spawn_keeping_node(step(ctx.clone(), call_ref.clone())));

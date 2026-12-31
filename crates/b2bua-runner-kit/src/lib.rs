@@ -517,7 +517,7 @@ impl RunnerBase {
                 refresh_timeout_ms = self.env.limiter_refresh_timeout_ms,
                 release_timeout_ms = self.env.limiter_release_timeout_ms,
                 refresh_sec = self.env.limiter_refresh_sec,
-                breaker_requests = self.env.limiter_backend.breaker.min_sent,
+                breaker_requests = self.env.limiter_backend.breaker.min_askers,
                 breaker_window_ms = millis_u64(self.env.limiter_backend.breaker.window),
                 breaker_probe_ms = millis_u64(self.env.limiter_backend.breaker.probe_period),
                 max_in_flight = self.env.limiter_backend.client.max_in_flight,

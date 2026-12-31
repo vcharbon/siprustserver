@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./layout": "./src/layout/index.ts",
     "./recording": "./src/recording/index.ts",
+    "./compare": "./src/compare/align.ts",
     "./components": "./src/components/index.ts",
     "./ladder.css": "./src/components/ladder.css",
     "./schema/pivot-v3.schema.json": "./schema/pivot-v3.schema.json",

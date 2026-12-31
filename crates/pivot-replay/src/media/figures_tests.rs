@@ -106,6 +106,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
                 ssrc: Some(0xA),
                 withheld: 0,
             }],
+            first_ms: Some(0),
             ended_ms: 10_000,
             tape: Default::default(),
             heard_events: Vec::new(),
@@ -120,6 +121,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             local: addr(BOB),
             stated: stated(RELAY_B),
             starts: Vec::new(),
+            first_ms: Some(0),
             ended_ms: bob_ended_ms,
             tape: Default::default(),
             heard_events: Vec::new(),
@@ -353,6 +355,21 @@ fn the_last_heard_is_of_a_counted_packet_where_the_listener_s_dialog_ended_first
         serde_json::json!([1, 101, 180]),
         "counted to 100 ms, packet 5 arriving at 101 ms; the packets relayed after are not heard"
     );
+}
+
+#[test]
+fn a_stretch_its_listener_heard_nothing_in_is_stated_where_a_listener_notices_it() {
+    let heard_but = |missing: std::ops::Range<u16>| -> serde_json::Value {
+        let heard: Vec<u16> = (0..40).filter(|n| !missing.contains(n)).collect();
+        let figures = figures_of(&trace(&sent_and_relayed(40, &heard)), &runs(10_000));
+        serde_json::to_value(&figures.streams[0]).unwrap()["silences"].clone()
+    };
+    assert_eq!(
+        heard_but(5..21),
+        serde_json::json!([[81, 421]]),
+        "packet 4 arriving at 81 ms and packet 21 at 421 ms, none between"
+    );
+    assert_eq!(heard_but(5..15), serde_json::Value::Null, "200 ms pass unnoticed");
 }
 
 #[test]

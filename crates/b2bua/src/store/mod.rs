@@ -15,6 +15,7 @@ pub mod containment;
 mod discharging;
 pub mod envelope;
 mod faults;
+mod flush;
 mod flush_body;
 #[cfg(test)]
 mod gauges_tests;
@@ -23,6 +24,7 @@ mod local_release;
 mod materialise;
 mod measured;
 mod memory;
+mod own_record;
 mod parked;
 mod poison;
 mod reap;
@@ -450,13 +452,7 @@ impl CallState {
         let keys = call_index_keys(&call);
         let mut inner = self.locked();
         if let Some(t) = inner.topologies.get_mut(&call.call_ref) {
-            match role_of(&self.self_ordinal, &call.call_ref) {
-                PartitionRole::Primary => t.gen += 1,
-                PartitionRole::Backup => t.bak_gen += 1,
-            }
-            if changed {
-                t.stamp_vector();
-            }
+            self.count_write(t, &call.call_ref, changed);
         }
         let released = self.replace_locked(&mut inner, call, keys);
         drop(inner);
@@ -688,37 +684,9 @@ impl CallState {
     /// Like [`flush_with_ttl`](Self::flush_with_ttl), the body written around
     /// `inner` when the caller holds the codec's body of `call`.
     fn flush_carrying(&self, call: &Call, ttl_ms: i64, inner: Option<Vec<u8>>) {
-        let Some(repl) = self.repl.as_ref() else {
-            return;
-        };
-        let indexes = call_index_keys(call);
         // The authoritative envelope is the store's (bumped by `update`).
         let stored = self.topology(&call.call_ref);
-        let (call_gen, call_bgen) = stored.as_ref().map(|t| (t.gen, t.bak_gen)).unwrap_or((0, 0));
-        let (role, primary, mut opts) = self.store_target(&call.call_ref);
-        let Some(body) = flush_body::encode(&self.codec, &self.metrics, call, &stored, inner)
-        else {
-            return self.abandon_backup(&opts, &call.call_ref);
-        };
-        opts.incarnation = Some(call.incarnation().to_string());
-        // Observability: a propagating flush is one whose call carries a backup
-        // peer (topology.bak from the proxy cookie). Rising on the PRIMARY proves
-        // the b2bua is attempting replication — distinguishing a cookie/topology
-        // gap (stays 0) from a downstream changelog/puller delivery gap.
-        if self.backup_of(&call.call_ref).is_some() {
-            self.metrics.bump_repl_flush_propagated();
-        }
-        let _ = repl.write_put(
-            role,
-            &primary,
-            &call.call_ref,
-            body,
-            &indexes,
-            ttl_ms,
-            call_gen,
-            call_bgen,
-            &opts,
-        );
+        let _ = self.flush_at(call, ttl_ms, inner, stored, None);
     }
 
     pub fn active_count(&self) -> usize {

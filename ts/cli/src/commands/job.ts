@@ -29,8 +29,8 @@
  * says, its open runs with it.
  *
  * `stop` writes the stop and its grace on the row, then TERMs the job's
- * process group: the replay admits no new cell, waits the grace for the cells
- * in flight, closes its rows `interrupted` and exits 130. `restart` is a NEW
+ * process group: the replay admits no new cell, hangs up the calls a batch
+ * process runs, waits the grace for the cells in flight, closes its rows `interrupted` and exits 130. `restart` is a NEW
  * job over the same request with the old job's knobs: `--resume` replays the
  * request's cells no job of it ran, every capture as a `cases` set;
  * `--again` replays every cell as the request resolves. Both re-resolve
@@ -94,7 +94,7 @@ const startFlags = {
     Flag.withDescription("Run the retention pass after the replay; --no-cleanup keeps the tree as it left it"),
     Flag.withDefault(DEFAULT_CLEANUP)
   ),
-  wait: Flag.float("wait").pipe(Flag.withDescription("Seconds to wait for a held lane or box"), Flag.optional),
+  wait: Flag.float("wait").pipe(Flag.withDescription("Seconds to wait for a held lane, or for memory beside another large replay"), Flag.optional),
   collection: collectionFlag,
   // An ingest's paths or a cut's captures, and the words of each.
   items: Argument.string("item").pipe(
@@ -349,6 +349,10 @@ const startCommand = (facts: CliFacts, root: Root) =>
         if (kind === "delete") return yield* startDelete(facts, input, yield* pathsFrom(root))
         if (kind === "campaign") {
           yield* Console.error("[job] refused: a campaign job is started from the campaign page, or run in the foreground by the deployment's campaign command")
+          return yield* exit(2)
+        }
+        if (kind === "fuzz") {
+          yield* Console.error("[job] refused: a fuzz job is started from a session of an agent, or run in the foreground by the deployment's fuzz command")
           return yield* exit(2)
         }
         if (kind === "inbox") {

@@ -96,6 +96,11 @@ Read [Call logic: how to extend it](docs/guide/services.md) and
 
 Read [Engineering rules of the critical code](docs/guide/engineering-rules.md).
 
+### Tests by an AI agent
+
+The test rig lets an AI agent write calls, run them on your system and read each message and what
+each party heard. Read [Test with an AI agent](docs/guide/agent-on-the-rig.md).
+
 ## Before a deployment
 
 Two pages are required reading:
@@ -252,6 +257,7 @@ It needs the lab cluster of [deploy/README.md](deploy/README.md).
 | Your own routing and services | [docs/guide/services.md](docs/guide/services.md) |
 | How to write a service: events, state machine, timers | [docs/guide/service-model.md](docs/guide/service-model.md) |
 | How the code is kept correct | [docs/guide/engineering-rules.md](docs/guide/engineering-rules.md) |
+| Test a system with an AI agent | [docs/guide/agent-on-the-rig.md](docs/guide/agent-on-the-rig.md) |
 | Each setting, its relations and its effect | [docs/TUNING.md](docs/TUNING.md) |
 | Deployment and the lab cluster | [deploy/README.md](deploy/README.md) |
 | Logs, traces and sampling | [docs/observability.md](docs/observability.md) |

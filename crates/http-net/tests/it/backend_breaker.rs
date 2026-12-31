@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use http_net::backend::metrics;
 use http_net::{
-    AttemptError, BreakerConfig, ClientSettings, HttpRequest, HttpTransport, LOOKUP_BOUND,
+    AttemptError, BreakerConfig, ClientSettings, HttpRequest, HttpResponse, HttpTransport,
+    LOOKUP_BOUND,
 };
 use http_net_testkit::{Behaviour, Fault, SimulatedHttpNetwork};
 use sip_clock::testkit::{advance_settled, settle};
 
-use crate::backend::{Backend, Rig, ATTEMPT};
+use crate::backend::{budgets, Backend, Rig, ATTEMPT};
 
 /// Three requests sent at once to a hung backend, nothing else: each attempt
 /// times out at 2.5 s, past the 2 s window, and the breaker opens all the
@@ -35,6 +36,53 @@ async fn a_hung_backend_under_a_burst_opens_the_breaker() {
     }
     assert!(rig.client.is_open(), "three requests, no response for 2.5 s");
     assert_eq!(rig.transport.sent(), 3, "the opening timeouts are not retried");
+}
+
+/// One asker sends six requests to a silent backend, one every 100 ms, each
+/// sent once more after its first attempt: twelve requests and no answer
+/// leave the breaker closed, and another asker's request is sent at once.
+#[tokio::test(start_paused = true)]
+async fn one_asker_never_opens_the_breaker() {
+    let rig = Arc::new(Rig::new("one-asker:8080", ClientSettings::default()).await);
+    rig.behave(Behaviour::Silent);
+    let mut requests = Vec::new();
+    for _ in 0..6 {
+        requests.push(tokio::spawn(asked(rig.clone(), "call-1")));
+        advance_settled(Duration::from_millis(100)).await;
+    }
+    for request in requests {
+        assert_eq!(request.await.unwrap(), Err(AttemptError::Timeout));
+    }
+    assert!(!rig.client.is_open(), "one asker, however many requests");
+    assert_eq!(rig.transport.sent(), 12, "each request and its retry");
+
+    rig.behave(Behaviour::Answer);
+    assert_eq!(asked(rig.clone(), "call-2").await.map(|r| r.status), Ok(200));
+}
+
+/// A refusing backend: two askers sending six requests between them, retries
+/// included, leave the breaker closed; the third asker's first request opens
+/// it.
+#[tokio::test(start_paused = true)]
+async fn the_configured_number_of_askers_opens_the_breaker() {
+    let rig = Arc::new(Rig::new("three-askers:8080", ClientSettings::default()).await);
+    rig.behave(Behaviour::Refuse);
+    for asker in ["call-1", "call-2", "call-1"] {
+        assert!(asked(rig.clone(), asker).await.is_err());
+        assert!(!rig.client.is_open(), "{asker}: two askers so far");
+        advance_settled(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.transport.sent(), 6);
+    assert!(asked(rig.clone(), "call-3").await.is_err());
+    assert!(rig.client.is_open(), "three askers inside the window, none answered");
+    assert_eq!(rig.transport.sent(), 7, "the opening request is not retried");
+}
+
+/// One request sent for `asker` through the rig's client, under the generic
+/// retry rule.
+async fn asked(rig: Arc<Rig>, asker: &str) -> Result<HttpResponse, AttemptError> {
+    let request = HttpRequest::post("/call", Vec::new());
+    rig.client.asked_by(asker).send_with_retry(request, budgets()).await
 }
 
 /// Cap 1, the backend blackholed (its connects never complete within any

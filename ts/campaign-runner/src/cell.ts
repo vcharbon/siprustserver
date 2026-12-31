@@ -8,7 +8,7 @@
  * the pack's own.
  */
 import { Verification } from "@sip/contracts"
-import type { Planes } from "@sip/rig"
+import type { CallView, Planes } from "@sip/rig"
 import type * as LaneDifferences from "@sip/rig/lane-differences"
 import type { Check } from "@sip/store/campaign-results"
 import type { DeltaList } from "./deltas.js"
@@ -84,6 +84,8 @@ export interface Cell {
    * them; absent where there is none.
    */
   readonly notRequested?: ReadonlyArray<string>
+  /** Its case's check in code, run once its call is judged (`case-check.ts`); absent where it has none. */
+  readonly check?: CallView.CaseCheck
 }
 
 /**

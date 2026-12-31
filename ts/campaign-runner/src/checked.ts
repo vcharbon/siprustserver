@@ -11,8 +11,10 @@
  *
  * then the gates every cell runs, as the pack's case compiler states them
  * (`cases.ts` `CaseCompiler.gates`): the post-run cleanup and the RFC audit
- * (`*`: any field at the anchor) this module states, and any its SUT adds.
+ * (`*`: any field at the anchor) this module states, and any its SUT adds; last,
+ * the case's own check in code where it has one.
  */
+import { Verification } from "@sip/contracts"
 import { anchorOf, stepsOf } from "./anchors.js"
 import type { Checked } from "./cell.js"
 
@@ -43,6 +45,16 @@ export const RFC_GATE: Checked = {
   op: "audit",
   expected: "no gating finding",
   line: "rfc-audit"
+}
+
+/** The case's check in code: it finds nothing wrong with the finished call. */
+export const CASE_CHECK_GATE: Checked = {
+  step: null,
+  anchor: Verification.CASE_CHECK,
+  field: "*",
+  op: "finds",
+  expected: "nothing wrong",
+  line: Verification.CASE_CHECK
 }
 
 /** `text` with each `${num:<identity>:<form>}` bound to the identity's number and each leg address named. */

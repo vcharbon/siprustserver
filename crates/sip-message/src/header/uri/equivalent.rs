@@ -4,6 +4,7 @@ use crate::char_class::is_reserved;
 use crate::cursor::items;
 use crate::ip_literal::ip_host;
 use crate::sip_str::SipStr;
+use lookup_map::LookupMap;
 
 use super::super::params::{ParamValue, Params};
 use super::Uri;
@@ -58,11 +59,11 @@ impl Uri {
     /// §12.2.1.1 places the remote target URI in the Request-URI): order, case
     /// and escaping are free, a parameter dropped or added is not.
     pub fn reproduces(&self, other: &Uri) -> bool {
-        let named_in =
-            |from: &Params, to: &Params| from.iter().all(|(name, _)| lookup(to, name).is_some());
-        self.equivalent(other)
-            && named_in(&self.params, &other.params)
-            && named_in(&other.params, &self.params)
+        let (mine, theirs) = (Named::of(&self.params), Named::of(&other.params));
+        let named_in = |from: &Named, to: &Named| {
+            from.firsts.iter().all(|(name, _)| to.by_name.contains_key(name.as_str()))
+        };
+        self.equivalent(other) && named_in(&mine, &theirs) && named_in(&theirs, &mine)
     }
 }
 
@@ -129,25 +130,36 @@ fn same_value(a: &ParamValue, b: &ParamValue) -> bool {
     same_part(a.as_str(), b.as_str(), Case::Insensitive)
 }
 
-/// The value of the first parameter of `params` named `name`, as
-/// [`Uri::same_uri_param`] tells names.
-fn lookup<'a>(params: &'a Params, name: &str) -> Option<&'a ParamValue> {
-    params.iter().find(|(n, _)| Uri::same_uri_param(n, name)).map(|(_, v)| v)
+/// A parameter list by name, told as [`Uri::same_uri_param`] tells names: the
+/// first parameter of each.
+struct Named<'a> {
+    firsts: Vec<(String, &'a ParamValue)>,
+    by_name: LookupMap<String, &'a ParamValue>,
+}
+
+impl<'a> Named<'a> {
+    fn of(params: &'a Params) -> Self {
+        let mut named = Self { firsts: Vec::new(), by_name: LookupMap::new() };
+        for (name, value) in params.iter() {
+            let name = Uri::uri_param_name(name);
+            if !named.by_name.contains_key(&name) {
+                named.by_name.insert(name.clone(), value);
+                named.firsts.push((name, value));
+            }
+        }
+        named
+    }
 }
 
 fn params_equivalent(a: &Params, b: &Params) -> bool {
-    let one_way = |from: &Params, to: &Params| {
-        from.iter().all(|(name, value)| {
-            // A repeat compares through its first occurrence.
-            let first = lookup(from, name).is_some_and(|v| std::ptr::eq(v, value));
-            !first
-                || match lookup(to, name) {
-                    Some(other) => same_value(value, other),
-                    None => !DEFAULT_BEARING_PARAMS.iter().any(|p| Uri::same_uri_param(name, p)),
-                }
+    let one_way = |from: &Named, to: &Named| {
+        from.firsts.iter().all(|(name, value)| match to.by_name.get(name) {
+            Some(other) => same_value(value, other),
+            None => !DEFAULT_BEARING_PARAMS.contains(&name.as_str()),
         })
     };
-    one_way(a, b) && one_way(b, a)
+    let (a, b) = (Named::of(a), Named::of(b));
+    one_way(&a, &b) && one_way(&b, &a)
 }
 
 /// The escaped headers of two URIs, as sets: each of one matches a distinct
@@ -156,22 +168,27 @@ fn headers_equivalent(a: &[(SipStr, Option<SipStr>)], b: &[(SipStr, Option<SipSt
     if a.len() != b.len() {
         return false;
     }
-    let mut taken = vec![false; b.len()];
+    let mut unmatched: LookupMap<HeaderKey, usize> = LookupMap::new();
+    for (name, value) in b {
+        let count = unmatched.entry(header_key(name, value.as_deref())).or_default();
+        *count = count.saturating_add(1);
+    }
     a.iter().all(|(name, value)| {
-        let case = if is_call_id(name) { Case::Sensitive } else { Case::Insensitive };
-        let found = b.iter().zip(taken.iter_mut()).find(|((n, v), taken)| {
-            !**taken
-                && same_text(name, n, Case::Insensitive)
-                && same_part(value.as_deref(), v.as_deref(), case)
-        });
-        match found {
-            Some((_, taken)) => {
-                *taken = true;
-                true
-            }
-            None => false,
-        }
+        let left = unmatched.get_mut(&header_key(name, value.as_deref())).filter(|n| **n > 0);
+        left.map(|n| *n = n.saturating_sub(1)).is_some()
     })
+}
+
+/// What two escaped headers that match have in common: the units of the name
+/// and of the value, letter case aside where §20 compares without it.
+type HeaderKey = (Vec<Unit>, Option<Vec<Unit>>);
+
+fn header_key(name: &str, value: Option<&str>) -> HeaderKey {
+    let lowered = |text: &str| -> Vec<Unit> {
+        units(text).into_iter().map(|(b, escaped)| (b.to_ascii_lowercase(), escaped)).collect()
+    };
+    let value = value.map(|v| if is_call_id(name) { units(v) } else { lowered(v) });
+    (lowered(name), value)
 }
 
 /// Whether an escaped header's name is Call-ID, long or compact form.

@@ -1,16 +1,16 @@
 //! A turn's record measured for the record-size cap (ADR-0057) before its
-//! write: by the codec's body of the record when the call has a backup, the
-//! body the write then carries, so the record is encoded once; by a count of
-//! that body, which builds nothing, when the write replicates nothing.
+//! write: its index keys, and its body as the codec encodes it. The body is
+//! built when the call has a backup, for the write to carry, so the record is
+//! encoded once; counted alone when the write replicates nothing.
 
 use std::sync::Arc;
 
-use call::{Call, CallBodyCodec};
+use call::Call;
 
 use super::CallState;
 
-/// The size of a record's body as the codec encodes it, with the body itself
-/// when the record's write carries one.
+/// The size of a record, its body as the codec encodes it and its index keys,
+/// with the body itself when the record's write carries one.
 #[derive(Debug)]
 pub struct Measured {
     bytes: u64,
@@ -18,7 +18,8 @@ pub struct Measured {
 }
 
 impl Measured {
-    /// The body's length in bytes.
+    /// The length in bytes of the body and the index keys; past the limit it
+    /// was measured under, some length past it.
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
@@ -26,17 +27,27 @@ impl Measured {
 
 impl CallState {
     /// `call`, a turn's record of a resident call, measured as its write
-    /// encodes it. A record the codec refuses is counted without its depth
-    /// bound, and its write's flush meets the refusal; one the serializer
-    /// refuses outright reads `0`.
-    pub fn measure(&self, call: &Call) -> Measured {
+    /// encodes it, and no further than `limit` bytes. A record the codec
+    /// refuses is counted without its depth bound, and its write's flush meets
+    /// the refusal; one the serializer refuses outright reads its index keys
+    /// alone.
+    pub fn measure(&self, call: &Call, limit: u64) -> Measured {
+        let keys = call::index_keys_len_within(call, limit);
+        let Some(left) = limit.checked_sub(keys) else {
+            return Measured { bytes: keys, body: None };
+        };
         if self.backup_of(&call.call_ref).is_some() {
-            if let Ok(body) = self.codec.encode(call) {
-                let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
-                return Measured { bytes, body: Some(body) };
+            match self.codec.encode_within(call, left) {
+                Ok(Some(body)) => {
+                    let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX).saturating_add(keys);
+                    return Measured { bytes, body: Some(body) };
+                }
+                Ok(None) => return Measured { bytes: limit.saturating_add(1), body: None },
+                Err(_) => {}
             }
         }
-        Measured { bytes: self.codec.encoded_len(call).unwrap_or(0), body: None }
+        let body = self.codec.encoded_len_within(call, left).unwrap_or(0);
+        Measured { bytes: body.saturating_add(keys), body: None }
     }
 
     /// [`write`](Self::write) `call`, the record `measured` measured: a flush

@@ -549,7 +549,7 @@ impl http_net::NameResolver for Hanging {
 async fn a_hanging_resolver_bounds_each_request_and_then_fails_at_once() {
     let net = SimulatedHttpNetwork::new();
     let target = Arc::new(ResolvedTarget::name_with("dns-hang:8080", Arc::new(Hanging)));
-    let breaker = BreakerConfig { min_sent: 100, ..BreakerConfig::probing("/") };
+    let breaker = BreakerConfig { min_askers: 100, ..BreakerConfig::probing("/") };
     let client = BackendClient::new(Arc::new(net), target, ClientSettings::default(), breaker);
     for n in 0..=http_net::MAX_STUCK {
         let start = Instant::now();

@@ -16,6 +16,7 @@
 //!
 //! Pure and deterministic: no clocks, no randomness, no I/O.
 
+use crate::sdp_connection::rejected_connection;
 use crate::sdp_doc::{
     media_line, parse_origin, parse_origin_value, parse_sdp_body, MediaLine, Section, Sections,
 };
@@ -75,8 +76,9 @@ pub struct Restated {
 ///
 /// A slot no stream takes keeps its position rejected: its stated `m=` line
 /// (the layout's stub under [`Placement::Given`]) with port 0, no attribute
-/// (§8.2), and the author's first stream-level `c=` where the description
-/// states no session-level one (RFC 4566 §5.7).
+/// (§8.2), and the address of the author's first stream-level `c=`
+/// (`rejected_connection`) where the description states no session-level one
+/// (RFC 8866 §5.7).
 pub fn restate(sdp: &[u8], origin: OriginLine<'_>, placement: Placement<'_>) -> Option<Restated> {
     let (stated_media, origin_line) = match origin {
         OriginLine::Next(stated) => {
@@ -195,8 +197,11 @@ fn restate_under(
     let mut out =
         with_line_end(&authored.session.replacen(&current.raw_origin_line, &next_origin, 1), eol);
     let session_c = parse_sdp_body(sdp).and_then(|d| d.c_line);
-    let stub_c =
-        session_c.is_none().then(|| described.iter().find_map(|m| m.c_line.clone())).flatten();
+    let stub_c = session_c
+        .is_none()
+        .then(|| described.iter().find_map(|m| m.c_line.as_deref()))
+        .flatten()
+        .map(rejected_connection);
     for (i, slot) in slots.iter().enumerate() {
         match slot {
             Some(j) => {

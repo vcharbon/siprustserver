@@ -8,7 +8,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use scenario_harness::realcall::RunStop;
 use sip_clock::Clock;
+use tokio::signal::unix::{signal, SignalKind};
 
 use crate::case::CaseLoader;
 use crate::outcome::OutcomeSink;
@@ -54,13 +56,53 @@ fn call_config(args: &Args, via: SocketAddr, egress: EgressPolicy) -> CallConfig
 /// SIGUSR1 drains the run, as `POST /drain` does: no new call, the calls in
 /// flight end, then the run finishes as at its duration.
 fn drain_on_usr1(rate: RateHandle) -> std::io::Result<()> {
-    let mut usr1 = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+    let mut usr1 = signal(SignalKind::user_defined1())?;
     tokio::spawn(async move {
         if usr1.recv().await.is_some() {
             rate.drain();
         }
     });
     Ok(())
+}
+
+/// SIGTERM or SIGINT stops the run: no new call, each call in flight ended
+/// by CANCEL or BYE, then the run finishes as at its duration, its linger
+/// left out. A second one ends the process at once.
+fn stop_on_term(rate: RateHandle, stop: RunStop) -> std::io::Result<()> {
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    tokio::spawn(async move {
+        let mut asked = false;
+        loop {
+            let code = tokio::select! {
+                Some(()) = term.recv() => 143,
+                Some(()) = int.recv() => 130,
+                else => return,
+            };
+            if asked {
+                std::process::exit(code);
+            }
+            asked = true;
+            rate.drain();
+            stop.stop();
+        }
+    });
+    Ok(())
+}
+
+/// What the signals do to the run: [`drain_on_usr1`], [`stop_on_term`].
+fn on_signals(rate: &RateHandle, stop: &RunStop) -> std::io::Result<()> {
+    drain_on_usr1(rate.clone())?;
+    stop_on_term(rate.clone(), stop.clone())
+}
+
+/// Keep the sockets open for `seconds` after the run, or until it is stopped.
+async fn linger(name: &str, seconds: u64, stop: &RunStop) {
+    eprintln!("[{name}] lingering {seconds} s, the sockets open");
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_secs(seconds)) => {}
+        _ = stop.stopped() => {}
+    }
 }
 
 /// The parties of `roles`, alice, bob and charlie, bound on `fabric`: a port-0 request
@@ -236,7 +278,8 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     // re-targets it and the governor re-anchors its grid; exported as the
     // `loadgen_target_cps` gauge.
     let rate = driver.rate_handle();
-    drain_on_usr1(rate.clone())?;
+    let stop = driver.stop_handle();
+    on_signals(&rate, &stop)?;
 
     // The run as its report states it: the index every report page renders
     // from, built from the reporter, the mux, the rate and the outcome sink.
@@ -338,8 +381,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     println!("{}", reporter.render_prometheus());
     println!("{}", core.render_prometheus());
     if args.linger_s > 0 {
-        eprintln!("[{name}] lingering {} s, the sockets open", args.linger_s);
-        tokio::time::sleep(Duration::from_secs(args.linger_s)).await;
+        linger(name, args.linger_s, &stop).await;
     }
     Ok(())
 }

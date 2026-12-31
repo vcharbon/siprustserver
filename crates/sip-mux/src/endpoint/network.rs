@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::super::retransmit::CallTxns;
 use super::super::rtt::RttSink;
 use super::super::tally::CallTally;
 use super::super::taps::{CopyTap, WireTap};
-use super::super::{routing, CallGate, CallRouting, MuxCore, TargetedDrop};
+use super::super::{routing, CallGate, CallRouting, MuxCore, TargetedDrop, RELEASE_HOLD};
 use super::MuxNetwork;
 
 /// How a call's binds were answered on its keys: granted on some socket (a
@@ -29,20 +30,26 @@ impl MuxNetwork {
     /// at the system (every leg's exchanges completed), so it cools none of
     /// them, and a cooling another release started on one of them lasts to
     /// its deadline. Otherwise each key cools for
-    /// [`RELEASE_HOLD`](crate::RELEASE_HOLD) from now, under one deadline: a
+    /// [`RELEASE_HOLD`] from now, under one deadline: a
     /// bind claiming one meanwhile is refused `HeldBack`, so a new leg the
     /// system dials late for this call reaches no later call. A call refused
     /// its keys and never granted them cools none: they are another call's.
     pub fn release_keys(&self, clean: bool) {
-        if clean {
-            return;
+        if !clean {
+            self.cool_keys(RELEASE_HOLD);
         }
+    }
+
+    /// [`release_keys`](Self::release_keys) of a call that ended with nothing
+    /// outstanding but late copies, which its user awaits no longer than
+    /// `hold`: each key cools for it.
+    pub fn cool_keys(&self, hold: Duration) {
         let refused = self.key_bind.refused.load(Ordering::Relaxed);
         if refused && !self.key_bind.granted.load(Ordering::Relaxed) {
             return;
         }
         let keys = std::iter::once(&self.token).chain(&self.keys).map(String::as_str);
-        self.core.cool(keys);
+        self.core.cool(keys, hold);
     }
 
     /// Bind every endpoint at an address the mux defines none at on `others`

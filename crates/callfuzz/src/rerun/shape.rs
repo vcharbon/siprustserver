@@ -44,6 +44,11 @@ impl Shape {
         compatible_cells().iter().find(|cell| cell.to_string() == words).copied().map(Self)
     }
 
+    /// The plainest call: every word of it plain.
+    pub(super) fn plainest() -> Option<Self> {
+        shapes().iter().find(|(_, odd)| odd.is_empty()).map(|(shape, _)| *shape)
+    }
+
     /// The words that are not plain, in the order they are taken away.
     pub(super) fn odd(&self) -> Vec<String> {
         let text = self.0.to_string();

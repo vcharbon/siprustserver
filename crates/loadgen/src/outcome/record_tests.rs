@@ -407,6 +407,22 @@ fn a_protocol_stop_after_answer_is_failed_whatever_the_teardown() {
     assert_eq!(record(&crossing, &ok())["ending"], "answered");
 }
 
+/// A detail over its bound ends after a whole word, marked as cut; one within
+/// it is whole.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_detail_cut_at_its_bound_says_so() {
+    let stated = |detail: String| {
+        let r = record(&answered(), &step(StepError::Transport { who: "alice".into(), detail }));
+        r["failures"][0]["detail"].as_str().expect("a detail").to_owned()
+    };
+    let cut = stated("réponse ".repeat(40));
+    assert!(cut.ends_with("réponse ..."), "{cut}");
+    assert!(cut.len() <= 160, "{} bytes: {cut}", cut.len());
+    let whole = stated("refused".into());
+    assert!(!whole.ends_with("..."), "{whole}");
+}
+
 /// A leg's own failed in-dialog requests ride the record's failures, naming
 /// the leg; one still unanswered at the end is charged at the record's end.
 #[test]

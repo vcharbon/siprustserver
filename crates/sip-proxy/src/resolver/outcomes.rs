@@ -9,9 +9,19 @@ pub(crate) mod outcome {
     /// No resolve could hold the packet: its name's wait is full, the
     /// in-flight cap is reached, or its name's lookup is past its bound.
     pub const DROPPED_IN_FLIGHT: &str = "dropped_in_flight";
+    /// The packet's call holds its share of the running lookups, or of the
+    /// wait on the name.
+    pub const DROPPED_CALL_SHARE: &str = "dropped_call_share";
     pub const LOOKUP_TIMED_OUT: &str = "lookup_timed_out";
-    pub const ALL: [&str; 6] =
-        [CACHED, RESOLVED, RESOLVE_FAILED, DROPPED_NEGATIVE, DROPPED_IN_FLIGHT, LOOKUP_TIMED_OUT];
+    pub const ALL: [&str; 7] = [
+        CACHED,
+        RESOLVED,
+        RESOLVE_FAILED,
+        DROPPED_NEGATIVE,
+        DROPPED_IN_FLIGHT,
+        DROPPED_CALL_SHARE,
+        LOOKUP_TIMED_OUT,
+    ];
 }
 
 /// Outcome labels for `sip_proxy_resolver_refresh_total{outcome}` (proactive

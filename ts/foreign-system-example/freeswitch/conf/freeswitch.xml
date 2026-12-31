@@ -2,18 +2,18 @@
 <!--
   The whole configuration of the example's FreeSWITCH: one SIP profile on
   loopback, no authentication, PCMU only, media through FreeSWITCH, and a
-  dialplan sending each of the two numbers the cases dial to the called
-  endpoint's fixed address. The README states why each setting is there.
+  dialplan sending each number the cases dial, and each drawn call, to the
+  called endpoint's fixed address. The README states why each setting is there.
 -->
 <document type="freeswitch/xml">
   <section name="configuration">
     <configuration name="switch.conf" description="the core">
       <settings>
-        <param name="max-sessions" value="20"/>
-        <param name="sessions-per-second" value="20"/>
+        <param name="max-sessions" value="1000"/>
+        <param name="sessions-per-second" value="200"/>
         <param name="loglevel" value="debug"/>
         <param name="rtp-start-port" value="30000"/>
-        <param name="rtp-end-port" value="30199"/>
+        <param name="rtp-end-port" value="31999"/>
       </settings>
     </configuration>
 
@@ -75,6 +75,11 @@
     <context name="example">
       <extension name="the-called-endpoint">
         <condition field="destination_number" expression="^(55501\d\d|55502\d\d)$">
+          <action application="bridge" data="sofia/example/$1@127.0.0.1:5382"/>
+        </condition>
+      </extension>
+      <extension name="a-drawn-call">
+        <condition field="${sip_to_user}" expression="^(lg[0-9a-f]{32})$">
           <action application="bridge" data="sofia/example/$1@127.0.0.1:5382"/>
         </condition>
       </extension>

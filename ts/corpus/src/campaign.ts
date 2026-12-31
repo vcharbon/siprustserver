@@ -28,7 +28,8 @@ import * as Extract from "./ingest/extract.js"
 import * as Source from "./ingest/source.js"
 import type { Options } from "./options.js"
 import * as ReplayBuild from "./replay/build.js"
-import { pin, planWork } from "./replay/plan.js"
+import { cellsOf, pin, planWork } from "./replay/plan.js"
+import * as Session from "./session.js"
 import { phase as replay, report } from "./replay/replay.js"
 import { isPartial, type PartialWork, standing, type Work, workList } from "./universe.js"
 
@@ -194,9 +195,10 @@ const cutPhase = Effect.fn("Campaign.cut")(function*(request: Request, plan: Pla
 })
 
 /**
- * The lane driven over the pinned cut, under whatever locks the lane takes,
- * once its preflight passed and, under the lane, its job pre-checks
- * (`ReplayBuild.session`); a refusal of either is the lane's not being ready.
+ * The lane driven over the pinned cut, under the load limit where it is
+ * large, once its preflight passed, asked while the lane is held so another
+ * run's use of its addresses is waited out, and its job pre-checks
+ * (`ReplayBuild.ready`); a refusal of either is the lane's not being ready.
  */
 const replayPhase = Effect.fn("Campaign.replay")(function*(
   request: Request,
@@ -204,18 +206,18 @@ const replayPhase = Effect.fn("Campaign.replay")(function*(
   captures: ReadonlyArray<Work>,
   prep: number
 ) {
-  const refused = yield* Effect.flatMap(LaneHosting.Service, (hosting) => hosting.preflight(lane))
-  if (refused !== null) {
-    yield* Console.error(`[campaign] refused: ${lane} is not ready — ${refused}`)
-    return 2
-  }
   const options = { ...request.options, lane }
+  const what = `campaign over ${captures.length} capture(s) on ${lane}`
   const replayed = yield* Effect.scoped(Effect.gen(function*() {
-    yield* ReplayBuild.session(options, `campaign over ${captures.length} capture(s) on ${lane}`)
+    const preflight = Effect.flatMap(LaneHosting.Service, (hosting) => hosting.preflight(lane))
+    const refused = yield* Effect.scoped(Effect.andThen(Session.forLane(options, what), preflight))
+    if (refused !== null) return `${lane} is not ready — ${refused}`
+    yield* ReplayBuild.ready(options)
     const plans = yield* planWork(captures, prep, options.concurrency)
+    yield* Session.forLoad({ lanes: [lane], patience: options.patience }, cellsOf(plans).length, what)
     return yield* replay({ captures: plans, options, prepId: prep })
   })).pipe(
-    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.held)),
+    Effect.catchTag("Session.Held", (held) => Effect.succeed(held.message)),
     Effect.catchTag("PreChecks.Refused", (refused) => Effect.succeed(`${lane} is not ready — ${refused.reason}`)),
     Effect.catchTag("ReplayDb.UnknownCases", (unknown) => Effect.succeed(unknown.message))
   )

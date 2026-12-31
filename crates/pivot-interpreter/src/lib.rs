@@ -43,6 +43,7 @@
 //! - `gate` — what an `expect` gates on, and what it does with a datagram
 //!   that does not match.
 //! - `claim` — how a UAS claims its inbound INVITE.
+//! - `hangup` — what tells a run from outside to stop and end its calls.
 //! - `cancel` — the answer to a CANCEL sent after its INVITE's non-2xx
 //!   final.
 //! - `cursor` — the scheduler: readiness, `after`, dwell, `alt` commit,
@@ -90,6 +91,7 @@ pub(crate) mod early;
 pub(crate) mod events;
 pub(crate) mod exec;
 pub(crate) mod gate;
+pub(crate) mod hangup;
 pub(crate) mod injector;
 pub(crate) mod instance;
 pub(crate) mod media;
@@ -115,6 +117,7 @@ pub(crate) mod window;
 
 pub use events::{LaneEventSender, LaneEvents};
 pub use exec::{Lane, Outcome};
+pub use hangup::{HangUp, HANG_UP_WITHIN};
 pub use injector::{InjectRequest, Injection, Injector};
 pub use instance::mint_nonce;
 pub use media::{Booking, MediaMode};

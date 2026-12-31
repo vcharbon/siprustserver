@@ -4,7 +4,8 @@
  *
  * The exit vocabulary IS the contract, so this adapter maps it and stops there:
  * 0 passed, 1 the run failed (verdict or post-run cleanup), 2 refused (lint /
- * compile / spec), 3 environment, 4 the run body panicked. The bundle is on
+ * compile / spec), 3 environment, 4 the run body panicked, 5 the run was told
+ * to hang up and ended its calls. The bundle is on
  * disk either way — even a panicked run leaves the ladder under a `RunUnwound`
  * verdict — so the caller reads it with `@sip/contracts`, and nothing here
  * tries to summarise what it will find.
@@ -36,13 +37,15 @@ export type RunOutcome =
   | { readonly _tag: "environment" }
   /** Exit 4: the run body panicked; the armed bundle writer still committed. */
   | { readonly _tag: "panicked" }
+  /** Exit 5: told from outside to hang up; its summary names what stayed open. Neither a pass nor a failure of the system. */
+  | { readonly _tag: "stopped" }
   /** An exit code the vocabulary does not name. Never seen from a healthy binary. */
   | { readonly _tag: "unknown"; readonly exitCode: number }
 
 /** How long an interrupted run's binary has after SIGTERM before it is SIGKILLed. */
 export const INTERRUPT_GRACE: Duration.Duration = Duration.seconds(5)
 
-const OUTCOMES: ReadonlyArray<RunOutcome["_tag"]> = ["passed", "failed", "refused", "environment", "panicked"]
+const OUTCOMES: ReadonlyArray<RunOutcome["_tag"]> = ["passed", "failed", "refused", "environment", "panicked", "stopped"]
 
 /** The outcome an exit code names. */
 export const outcomeOf = (exitCode: number): RunOutcome => {
@@ -50,7 +53,7 @@ export const outcomeOf = (exitCode: number): RunOutcome => {
   return tag === undefined ? { _tag: "unknown", exitCode } : ({ _tag: tag } as RunOutcome)
 }
 
-/** Whether the run reached a bundle a reader can judge — every outcome but a host failure. */
+/** Whether the run reached a bundle a reader can judge: every outcome but a host failure and a run stopped before its end. */
 export const leftABundle = (outcome: RunOutcome): boolean =>
   outcome._tag === "passed" || outcome._tag === "failed" || outcome._tag === "panicked"
 

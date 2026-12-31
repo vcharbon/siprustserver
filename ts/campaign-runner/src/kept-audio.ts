@@ -2,15 +2,17 @@
  * The audio a run keeps of its cells (`pivot-replay` `KeepAudio`, a hosted
  * lane block's `keep_audio`): `none`, the default, keeps none; `all` keeps
  * what each listener of every shape-mode cell heard, one WAV file per stream
- * under its bundle's `media/`, named in its `media.json`; `failing` has every
- * cell's replay write them too, a cell's final status being known only once
- * its lane and the job's collectors answered, and then removes the files of
- * every bundle of a cell whose final status, as its stored lines read it,
- * passes (with stated differences or none). The removal leaves each
- * `media.json` as written: a reader takes a file it names and does not find
- * as removed, rather than the runner rewriting the replay's own report. It
- * removes only what the replay keeps, `stream-<index>.wav` files of a
- * `media/` that is a directory, never one reached through a link.
+ * and one per listener over the whole call, under its bundle's `media/`,
+ * named in its `media.json`; `failing` has every cell's replay write them
+ * too, a cell's final status being known only once its lane and the job's
+ * collectors answered, and then removes, in a campaign and in a run of a
+ * session alike, the files of every bundle of a cell whose final status, as
+ * its stored lines read it, passes (with stated differences or none). The
+ * removal leaves each `media.json` as written: a reader takes a file it names
+ * and does not find as removed, rather than the runner rewriting the replay's
+ * own report. It removes only what the replay keeps, `stream-<index>.wav` and
+ * `heard-by-<leg>.wav` files of a `media/` that is a directory, never one
+ * reached through a link.
  */
 import { Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"
@@ -28,8 +30,8 @@ export type Level = (typeof LEVELS)[number]
 /** The bundle's directory of kept audio (`pivot-replay` `media::keep::DIR`). */
 export const DIR = "media"
 
-/** A file of kept audio: `stream-<index>.wav`. */
-const KEPT = /^stream-\d+\.wav$/
+/** A file of kept audio: `stream-<index>.wav`, `heard-by-<leg>.wav`. */
+const KEPT = /^(?:stream-\d+|heard-by-[\w.-]+)\.wav$/
 
 /** Whether `stated` is a level. */
 export const isLevel = (stated: string): stated is Level => (LEVELS as ReadonlyArray<string>).includes(stated)
@@ -56,7 +58,7 @@ export const prunedOf = (
 ): ReadonlyArray<string> =>
   level !== "failing" ? [] : [...new Set(results.filter((result) => passes(own, result)).flatMap(bundlesOf))]
 
-/** The kept audio of each bundle {@link prunedOf} names removed: its `stream-<index>.wav` files, then its `media/` where nothing else is left; a `media/` that is a link is left as it is. */
+/** The kept audio of each bundle {@link prunedOf} names removed: its files, then its `media/` where nothing else is left; a `media/` that is a link is left as it is. */
 export const prune = (level: Level | undefined, own: CheckLines.Own, results: ReadonlyArray<CellResult<Cell>>) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem

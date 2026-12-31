@@ -266,6 +266,23 @@ impl ReplicatingCallStore {
         self.inner.get_call(role, primary, call_ref).await.ok().flatten()
     }
 
+    /// Body and metadata under the metadata lock, the lock every write holds,
+    /// so the two are of one write. An expired body reads as absent.
+    pub(crate) fn entry(
+        &self,
+        role: PartitionRole,
+        primary: &str,
+        call_ref: &str,
+    ) -> Option<(Arc<[u8]>, RefMeta)> {
+        let now = self.clock.now_ms();
+        let meta = locked(&self.meta, REPLICA_METADATA);
+        let m = meta.get(call_ref)?;
+        if matches!(m.expiry_at_ms, Some(e) if now >= e) {
+            return None;
+        }
+        Some((self.inner.body(role, primary, call_ref)?, m.meta.clone()))
+    }
+
     /// Re-establish the denormalised `CallMeta.backup` for a `pri:{self}` call
     /// from the authoritative `topology.bak` (ADR-0014). `backup` is normally
     /// captured on the Forward flush, but the **reboot-reclaim** hydration path
@@ -545,21 +562,13 @@ impl BodySource for ReplicatingCallStore {
         locked(&self.meta, REPLICA_METADATA).get(call_ref).map(|m| m.meta.clone())
     }
 
-    /// Body and metadata under the metadata lock, the lock every write holds,
-    /// so the two are of one write. An expired body reads as absent.
     async fn read_entry(
         &self,
         role: PartitionRole,
         primary: &str,
         call_ref: &str,
     ) -> Option<(Arc<[u8]>, RefMeta)> {
-        let now = self.clock.now_ms();
-        let meta = locked(&self.meta, REPLICA_METADATA);
-        let m = meta.get(call_ref)?;
-        if matches!(m.expiry_at_ms, Some(e) if now >= e) {
-            return None;
-        }
-        Some((self.inner.body(role, primary, call_ref)?, m.meta.clone()))
+        self.entry(role, primary, call_ref)
     }
 
     fn scan_refs(&self, role: PartitionRole, primary: &str) -> Vec<String> {

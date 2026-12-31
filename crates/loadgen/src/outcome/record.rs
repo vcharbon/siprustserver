@@ -42,20 +42,34 @@ pub const STEP_TIMEOUT: &str = "step-timeout";
 /// The `rule` of an answered call that failed with its dialog unreleased.
 pub const NEVER_RELEASED: &str = "never-released";
 
-/// The bound on a failure's `detail` text.
+/// The bound on a failure's `detail` text, in bytes.
 const DETAIL_MAX: usize = 160;
+
+/// What ends a `detail` cut at its bound.
+const CUT: &str = " ...";
+
+/// `detail` within [`DETAIL_MAX`]: one over it ends at its last whole word
+/// that fits, then [`CUT`].
+fn bounded(mut detail: String) -> String {
+    if detail.len() > DETAIL_MAX {
+        let room = DETAIL_MAX - CUT.len();
+        let fits = (0..=room).rev().find(|&i| detail.is_char_boundary(i)).unwrap_or(0);
+        let word = match detail[fits..].starts_with(char::is_whitespace) {
+            true => fits,
+            false => detail[..fits].rfind(char::is_whitespace).unwrap_or(fits),
+        };
+        detail.truncate(word);
+        detail.truncate(detail.trim_end().len());
+        detail.push_str(CUT);
+    }
+    detail
+}
 
 /// One `failures` entry: `method`, `code`, `leg`, `rule`, `step` and
 /// `detail` null until stated; `wire_at_ms` there where an RFC check finding
 /// names the message at fault, its instant ([`audit_failures`]).
 fn failure(at_ms: i64, kind: &str, detail: Option<String>) -> Value {
-    let detail = detail.map(|mut d| {
-        if d.len() > DETAIL_MAX {
-            let cut = (0..=DETAIL_MAX).rev().find(|&i| d.is_char_boundary(i)).unwrap_or(0);
-            d.truncate(cut);
-        }
-        d
-    });
+    let detail = detail.map(bounded);
     json!({
         "at_ms": at_ms,
         "kind": kind,

@@ -12,7 +12,7 @@ use super::deferred_copy_tests::{cancel, Scene};
 use crate::repl::ThawBounds;
 use crate::router::ReplCommand;
 
-const OPTIONS: &str = "OPTIONS sip:127.0.0.2:5080 SIP/2.0\r\n\
+pub(super) const OPTIONS: &str = "OPTIONS sip:127.0.0.2:5080 SIP/2.0\r\n\
      Via: SIP/2.0/UDP 10.0.0.9:5060;branch=z9hG4bK-probe\r\n\
      Max-Forwards: 70\r\n\
      From: <sip:probe@example.com>;tag=probe\r\n\

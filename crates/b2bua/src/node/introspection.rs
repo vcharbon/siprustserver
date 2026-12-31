@@ -58,7 +58,7 @@ impl B2buaCore {
     pub(crate) fn fail_back_sender(
         &self,
     ) -> Option<&tokio::sync::mpsc::UnboundedSender<crate::router::ReplCommand>> {
-        self._repl_tx.as_ref()
+        self.ctx.repl_tx.as_ref()
     }
 
     /// Sample the store + replication map sizes into the memory-attribution

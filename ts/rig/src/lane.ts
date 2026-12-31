@@ -10,7 +10,8 @@
  * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
- * media is judged (`[media]`, `lane-media.ts`), the checks it does not make
+ * media is judged (`[media]`, `lane-media.ts`), where its system sends the
+ * calls the generator draws (`[fuzz]`, `lane-fuzz.ts`), the checks it does not make
  * (`[not_checked]`, never the call's nor the base's own lines,
  * `Verification.ALWAYS_CHECKED`), why the site starts no replay on it
  * (`site_refusal`), its order, its tags;
@@ -28,7 +29,9 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
+import { HostPort, hostOf, portOf } from "./host-port.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneFuzz from "./lane-fuzz.js"
 import * as LaneMedia from "./lane-media.js"
 import { filled } from "./lane-defaults.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
@@ -51,21 +54,6 @@ export type Lifecycle = (typeof LIFECYCLES)[number]
 export const BACKEND_MODES = ["served", "proxied", "none"] as const
 export type BackendMode = (typeof BACKEND_MODES)[number]
 
-/** The highest port a socket address names. */
-const MAX_PORT = 65535
-
-/** A `host:port` socket address, an IPv6 host bracketed, its port at most {@link MAX_PORT}. */
-export const HostPort = Schema.String.check(
-  Schema.isPattern(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, { title: "host:port" }),
-  Schema.makeFilter((address) => Number(/\d+$/.exec(address)?.[0] ?? 0) <= MAX_PORT || `a port of at most ${MAX_PORT}`)
-)
-
-/** The host of the socket address `address`, brackets off an IPv6 one. */
-const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
-
-/** The port of the socket address `address`. */
-const portOf = (address: string): number => Number(address.slice(address.lastIndexOf(":") + 1))
-
 /** Whether `host` is the unspecified address, IPv4's or IPv6's. */
 const unspecified = (host: string): boolean =>
   isIPv4(host) ? host.split(".").every((octet) => Number(octet) === 0) : isIPv6(host) && host.split(":").every((group) => /^0*$/.test(group))
@@ -81,7 +69,11 @@ const TimerName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/, { ti
 
 const Sip = Schema.Struct({
   lifecycle: Schema.Literals(LIFECYCLES),
-  /** Whether one invocation at a time may drive it; default true. */
+  /**
+   * Whether one run at a time may drive it; default true. On a real clock the
+   * run then locks each address the file states, so a lane sharing one waits
+   * too; a lane stating no address is locked by its name.
+   */
   exclusive: Schema.optionalKey(Schema.Boolean),
   /** What brings a standing system up, said where nothing takes SIP at its address. */
   up: Schema.optionalKey(Text)
@@ -237,6 +229,8 @@ const LaneShape = Schema.Struct({
   differences: Schema.optionalKey(LaneDifferences.Table),
   /** How its shape-mode media is judged (`lane-media.ts`). */
   media: Schema.optionalKey(LaneMedia.Table),
+  /** Where its system sends the calls the generator draws (`lane-fuzz.ts`). */
+  fuzz: Schema.optionalKey(LaneFuzz.Table),
   /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
   not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
   /**
@@ -319,7 +313,7 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
 /**
  * The rules of a real lane's `[target]`: an address per side of each
  * element, both ends stated, fixed called addresses distinct, bindable, and
- * held by one invocation at a time, and by one cell at a time unless the
+ * held by one run at a time, and by one cell at a time unless the
  * lane states a `[correlation]`.
  */
 const realTargetOf = (lane: LaneFile): string | undefined => {
@@ -379,6 +373,8 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
   const differences = lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
   if (differences !== undefined) return differences
+  const fuzz = lane.fuzz === undefined ? undefined : LaneFuzz.meaningOf(lane.fuzz)
+  if (fuzz !== undefined) return fuzz
   const always = Object.keys(lane.not_checked ?? {}).find((name) => Verification.ALWAYS_CHECKED.includes(name))
   if (always !== undefined) return `not_checked.${always}: every lane checks ${always}`
   return undefined

@@ -8,14 +8,20 @@ pub struct ResolverConfig {
     pub negative_ttl_ms: u64,
     /// Cache size cap (names are wire-influenceable; see [`crate::resolver`]).
     pub max_entries: usize,
-    /// Max concurrent in-flight resolve tasks (each can park for the full
-    /// resolver timeout, so this also bounds spawned-task buildup).
+    /// The most lookups running for names with no address yet, each counted
+    /// until it returns, past its bound included. The refresh of a name in use
+    /// is not one of them: its number is bounded by the names cached.
     pub max_in_flight: usize,
+    /// The most lookups running for one call, the refreshes of the names it
+    /// alone uses included.
+    pub max_per_call: usize,
     /// The bound on one name lookup (see [`crate::resolver`]).
     pub lookup_timeout_ms: u64,
     /// The most packets held on one name's in-flight resolve, the one that
     /// started it included.
     pub max_waiting_per_name: usize,
+    /// The most of them that are one call's.
+    pub max_waiting_per_call: usize,
 }
 
 impl Default for ResolverConfig {
@@ -25,8 +31,10 @@ impl Default for ResolverConfig {
             negative_ttl_ms: 5_000,
             max_entries: 4096,
             max_in_flight: 64,
+            max_per_call: 4,
             lookup_timeout_ms: 2_000,
             max_waiting_per_name: 32,
+            max_waiting_per_call: 8,
         }
     }
 }

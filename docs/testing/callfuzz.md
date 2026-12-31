@@ -29,6 +29,24 @@ CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
   relays the `X-Loadgen-Id` header.
 - A new directory per run: its files are appended to.
 
+### On a lane of the rig
+
+A lane whose file states `[fuzz]` (ADR-0060 appendix, the lane file) runs the same calls as a job:
+`called` is the address its system routes them to, `match` how a call is told from another there
+(`to-user`, `header`, `call-id`), and `black_box = true` stands for a system you do not run. The table
+also leaves out the calls its system cannot pass: `cells = "end!=keepalive-unanswered"` where it pings
+no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The words are those of
+`--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
+all the same. The job places them from `called` and its two neighbour ports, and its directory is a run as below.
+
+```bash
+siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
+```
+
+In an agent's session (ADR-0092), `fuzz({ lane })` starts the job, and each of its `failures()`
+reads, places again and reduces its call. The binaries are those of `CALLFUZZ_BIN_DIR`, else the
+checkout's release build.
+
 ## What `--fuzz-black-box` leaves out
 
 What a compliant element may fail. A `--fuzz-rate` holds over it, and so does a `=` term of
@@ -152,12 +170,32 @@ Both verbs place calls: the element is still running, the generator's run has en
   3. 1xx=reliable kept: 0 of 3 without it, 3 of 3 with
   4. decor(bob):cseq-tab kept: 0 of 3 without it, 3 of 3 with
   5. 3 of 3 once more, what is left
+  6. 0 of 3 with a plain call held 1.6 s
+  7. 0 of 3 with a plain call of 22 messages
 needs: decor(bob):cseq-tab, 1xx=reliable
+tried in their place: a plain call held 1.6 s failed so in 0 of 3; a plain call of 22 messages failed so in 0 of 3
 ```
 
-- `needs:` is the cause: here a tab in the CSeq of what bob sends, on a call whose ring is
-  reliable. With shape words alone, the element fails a call written plainly. Write that call by
-  hand, with the piece and without, before a report.
+- `needs:` is what the failure needs: here a tab in the CSeq of what bob sends, on a call whose ring
+  is reliable. With shape words alone, the element fails a call written plainly.
+- A word may only make the call longer or add messages, so `minimise` tries two plain calls in
+  place of the words. One lasts 0.5 s longer than what is left did, up to its first BYE or CANCEL.
+  The other has about as many messages, with ringings repeated before the answer and INFOs after
+  it. The count is of the datagrams the element took or sent on both legs. Its teardown of the call
+  counts, a message sent again does not.
+- A plain call that fails as often takes the place of the words, where its own messages show why:
+  `needs: nothing it drew: a plain call held 3.2 s fails so`, or `a plain call of 18 messages fails
+  so`.
+  - The length needs a call that lasted longer than the plainest one, which is held 1 s. It is a
+    length that fails, not the shortest: try others with `replay --fuzz-stretch talk-ms=2000`.
+    Where the call ends because the element gave up waiting, the length runs up to that end.
+  - The count needs a call that took as many of the added ringings or INFOs as what is left sent
+    itself, one at least, and failed at a later one.
+- Otherwise the words stay, and the line under them says what each plain call showed. `a plain call
+  fails so at the first INFO added to it` blames the INFO, not the count. `3 failed another way`
+  leaves the length or the count open.
+- `(no CANCEL was sent)` beside a word: no failing call sent the request it names.
+- No plain call is tried for a shape other than `fz_cell`, and the line under `needs:` says so.
 - `drop-rate=0.03` there, the flag's or the `drop=` of `--scenario`: the call fails only under
   that rate, and `[DROPPED]` in its ladder is what was lost.
 - A piece goes while the failure shows at least half as often as in step 1. `behind another
@@ -168,12 +206,14 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - What is left is placed once more, then printed as the shortest `replay` and as the generator's
   own command, which writes a new directory, for a report to whoever runs the element.
 - A step lasts as long as the failure's timer: seconds in all for a refusal, two to four minutes
-  where the timer is 15 to 32 s, up to ten where `TRIAGE.md` tells no word of that failure.
+  where the timer is 15 to 32 s, up to ten where `TRIAGE.md` tells no word of that failure. The two
+  plain calls add two steps, one of them as long as the call itself.
 
-What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
+What is left is stated by flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
 `hdr:emoji`, `decor(bob):cseq-tab`, `lost-message:bye`; `none` keeps no dimension), and
-`--fuzz-cells` pins the shape. `replay` takes a fault rate away by `--fuzz-rate drop-rate=0`.
+`--fuzz-cells` pins the shape. A plain call is drawn out by `--fuzz-stretch
+ring-ms=5000,talk-ms=3000,rings=4,infos=2`, any of the four words alone too. `replay` takes a fault rate away by `--fuzz-rate drop-rate=0`.
 Three draws depend on others: the jitter differs once a `cancel`, `refer` or `move` is taken out,
 the digits once a `source`, `leap`, `silence` or `marker` is, the instant of a `cancel` or a
 `stray-late` once the call loses nothing any more. No flag takes away a callee held

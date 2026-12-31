@@ -9,6 +9,7 @@ mod common;
 
 mod active_active;
 mod backup_named_while_away;
+mod contained_panic;
 mod first_ingress_bound;
 mod first_view;
 mod flooded_shard;
@@ -17,6 +18,7 @@ mod ingress_trust;
 mod intake_shed_sender;
 mod load_balancer;
 mod load_balancer_routing;
+mod named_lookup_share;
 mod no_panic_lane;
 mod options_e2e;
 mod own_final_destination;

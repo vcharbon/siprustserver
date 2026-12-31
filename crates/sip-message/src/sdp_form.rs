@@ -6,7 +6,7 @@
 //! compare (`ts/pipeline/src/sdpfold.ts`) reads each description of
 //! `tests/fixtures/sdp-form-order.txt` as equal to its form.
 
-use crate::sdp_doc::{direction_of, media_line, Sections};
+use crate::sdp_doc::{direction_of, media_line, SdpDirection, Sections};
 use lookup_map::LookupMap;
 
 /// `sdp` in canonical form, or `None` where it already is one, states no
@@ -16,8 +16,8 @@ use lookup_map::LookupMap;
 /// its other non-attribute lines as written, each format's `a=rtpmap` then its
 /// `a=fmtp` in the `m=` format order, the other attributes as written, then
 /// the direction attribute (RFC 3264 §6.1). A live media section that states
-/// none states the one it takes by default, explicitly: the session-level
-/// direction attribute, else `a=sendrecv` (RFC 4566 §6). A section with port
+/// none states the one it takes by default, explicitly: the token of the
+/// session-level direction attribute, else `a=sendrecv` (RFC 4566 §6). A section with port
 /// 0 gains none: a rejected stream's attributes carry no meaning (RFC 3264
 /// §6), and a `bundle-only` section (RFC 8843), also port 0, is read the same
 /// way.
@@ -36,11 +36,13 @@ pub fn canonical_form(sdp: &[u8]) -> Option<Vec<u8>> {
     }
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let session_lines = lines(sections.session);
-    let session_direction =
-        session_lines.iter().find(|l| is_direction(l)).copied().unwrap_or("a=sendrecv");
+    let session_direction = format!(
+        "a={}",
+        session_lines.iter().find_map(|l| direction(l)).unwrap_or(SdpDirection::SendRecv).token()
+    );
     let mut out: Vec<&str> = session_lines;
     for media in &sections.media {
-        out.extend(media_in_form(media.text, session_direction));
+        out.extend(media_in_form(media.text, &session_direction));
     }
     let mut form = String::with_capacity(text.len() + 16);
     for line in out {
@@ -104,8 +106,12 @@ fn format_of<'a>(attribute: &'a str, prefix: &str) -> Option<&'a str> {
     crate::whitespace::split(attribute.strip_prefix(prefix)?).next()
 }
 
+fn direction(line: &str) -> Option<SdpDirection> {
+    line.strip_prefix("a=").and_then(direction_of)
+}
+
 fn is_direction(line: &str) -> bool {
-    line.strip_prefix("a=").and_then(direction_of).is_some()
+    direction(line).is_some()
 }
 
 /// The lines of `text`, line endings dropped, blank lines left out.

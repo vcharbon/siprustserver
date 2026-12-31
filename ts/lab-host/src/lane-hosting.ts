@@ -2,11 +2,33 @@
  * What a lane states to the orchestrator (`@sip/corpus` `LaneHosting.Lane`),
  * off its catalog view: the built-in simulated lane is the neutral lane, each
  * cell on its own on a paused clock; a hosted lane runs on the real clock,
- * exclusive unless its SIP target says otherwise, with the target's ceilings,
- * default knobs and lifecycle. Its capabilities are the catalog's, sorted.
+ * exclusive unless its SIP target says otherwise, with the addresses its file
+ * and its parts state, the target's ceilings, default knobs and lifecycle. Its capabilities are the catalog's, sorted.
  */
 import { LaneHosting } from "@sip/corpus"
-import type { LaneView } from "@sip/rig"
+import { LaneFuzz, type LaneView } from "@sip/rig"
+
+/** Whether `address` names a port: port 0 is the OS's to place. */
+const placed = (address: string): boolean => !address.endsWith(":0")
+
+/**
+ * The addresses `lane` states it binds or drives, each once and sorted: every
+ * element's two sides, the called endpoints' fixed ones, the generator's of a
+ * drawn call, where the rig serves or relays the backend, and those its parts state of its system
+ * (`@sip/rig` `Part.addressesOf`).
+ */
+export const addressesOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
+  const { called } = lane.sip
+  const { fuzz } = lane.loaded.lane
+  const stated = [
+    ...lane.chain.elements.flatMap((element) => [element.caller_side, element.called_side]),
+    ...(called.kind === "fixed" ? called.addresses : []),
+    ...(fuzz === undefined ? [] : LaneFuzz.addressesOf(fuzz)),
+    lane.backendListen,
+    ...(lane.loaded.partAddresses ?? [])
+  ]
+  return [...new Set(stated.filter((address): address is string => address !== undefined && placed(address)))].sort()
+}
 
 /** What `lane` states to the orchestrator. */
 export const laneOf = (lane: LaneView.View): LaneHosting.Lane => {
@@ -22,6 +44,7 @@ export const laneOf = (lane: LaneView.View): LaneHosting.Lane => {
   return {
     clock: "real",
     exclusive: sip.exclusive ?? true,
+    addresses: addressesOf(lane),
     ...(sip.ceilings?.cells === undefined ? {} : { cellCeiling: sip.ceilings.cells }),
     ...(sip.ceilings?.starts_per_second === undefined ? {} : { startCeiling: sip.ceilings.starts_per_second }),
     ...(defaults === undefined ? {} : { defaults }),

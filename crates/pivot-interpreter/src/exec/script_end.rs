@@ -6,7 +6,7 @@ use pivot_schema::bundle::{Abandoned, CloseAct, Dir, Failure};
 use sip_message::{Method, SipMessage};
 
 use super::Runner;
-use crate::close::{self, Owed};
+use crate::close::{self, Owed, Teardown};
 use crate::stack::reason_for;
 
 impl<'a, 'p> Runner<'a, 'p> {
@@ -45,15 +45,25 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// terminal. An INVITE awaiting its final is the settle floor's to hold
     /// ([`settle::floor`](crate::settle::floor)), bounded by its own timers.
     pub(super) fn close_obligations(&self) -> BTreeMap<String, Owed> {
+        let mut owed = self.open_obligations();
+        owed.retain(|leg, _| self.agent_of_leg(leg).is_some());
+        owed
+    }
+
+    /// [`close_obligations`](Self::close_obligations), those of a ladder no
+    /// agent plays included.
+    pub(super) fn open_obligations(&self) -> BTreeMap<String, Owed> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
+        let teardown = match self.hung_up {
+            Some(_) => Teardown::EachLeg,
+            None => Teardown::Opener,
+        };
         let own = |leg: &str| self.stacks.get(leg).map(|stack| stack.call_id().to_string());
-        close::obligations(&self.instance.recording(), own)
+        close::obligations(&self.instance.recording(), own, teardown)
             .into_iter()
-            .filter(|(leg, owed)| {
-                owed.open() && *owed != Owed::AwaitFinal && self.agent_of_leg(leg).is_some()
-            })
+            .filter(|(_, owed)| owed.open() && *owed != Owed::AwaitFinal)
             .collect()
     }
 
@@ -159,7 +169,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             ),
             // Nothing to compose: the caller filtered these out by asking for the
             // act first, and a match without them would be a wildcard.
-            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown => {
+            Owed::Nothing | Owed::AwaitFinal | Owed::AwaitTeardown | Owed::AwaitByeFinal => {
                 return Err(Box::new(fail(format!("{owed} puts no message on the wire"))))
             }
         };

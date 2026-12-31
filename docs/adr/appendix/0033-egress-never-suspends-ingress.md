@@ -94,16 +94,14 @@ a drain whose grace ends first returns by its own bound, which reads nothing
 of the router. No router turn waits on a call's lock, whose holder may hold
 it across its decision round trip (`B2BUA_CALL_CONTROL_TIMEOUT_MS`): a bulk
 reclaim defers a call whose lock a turn holds to that call's own queue
-(ADR-0010 X2), so neither threshold depends on that timeout. No router turn
-but one waits for a backup's thaw catch-up (ADR-0045 item 12), whose answer the
-router itself reads: a reclaimed call that ends undecided, and a stored one read
-ended, end on turns of their own queue. A stored call that ends between the bulk
-park's two reads of it is discharged on the router's: that waits at most the bound
-twice, before the write and before the effects leave, and the sync cap, 4.1 s at
-the defaults, of the time the node ran. Boot refuses a stall
-threshold not above that wait by 500 ms, for late wakes and the turn's own
-work, and, with or without replication, one not above four ticks of an idle
-router, 1 s. The stall threshold defaults to 10 s: a lower one would read a
+(ADR-0010 X2). None waits for a backup's thaw catch-up (ADR-0045 item 12),
+whose answer the router itself reads, nor for a call's outbox: a reclaimed call
+that ends undecided, and a stored one read ended, end on turns of their own.
+What a router turn waits for is a round trip to the transaction owner, which
+waits on no call, or to the timer driver, which waits on none either; what it
+reads of the store is an in-memory map behind a lock held for the read. So
+neither threshold depends on a per-call bound. Boot refuses a stall threshold
+not above four ticks of an idle router, 1 s. The stall threshold defaults to 10 s: a lower one would read a
 CPU-starved worker that still serves its calls not ready; a lower exit
 threshold would end it. A bulk reclaim beats the router's pulse per call. Under the `cpu_starve` chaos the 0.5 CPU
 quota is shared by every runnable thread: with N runtime threads busy, a
@@ -113,7 +111,13 @@ timer firing or sweep takes milliseconds); a process frozen past the
 threshold wakes on one reading of a turn it then finishes, which exits
 nothing. The pulse cannot see a loop that is waiting yet never scheduled
 while input is queued for it: a starved runtime reads as idle, and only the
-probe's own timeout catches it.
+probe's own timeout catches it. A loop is left so only while every thread of the
+runtime is held, two at least. One out of its cooperative budget waits for the
+thread it ran on, behind what is ready there, for 1 ms at most: a timer then wakes
+it on a free one (`stealable`). The thread that drives the sockets and timers runs the
+task they wake, and tokio wakes no other for one task alone: held by that task, it
+would leave them undriven while the others sleep, so a task from the control
+thread wakes one of those every 10 ms, which then drives.
 
 A stalled router still draws the proxy's dead verdict, which its backup
 refutes on the heartbeats it still hears; the flip of its endpoint at the

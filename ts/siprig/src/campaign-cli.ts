@@ -18,10 +18,10 @@
  *     [--case <ref> [--subcase <id>]] [--allow <tag,tag>] [--recreate]
  *   siprig-campaign validate [--out <dir> [--expand]] [--sources <module,module>]
  *
- * `--campaign` names a campaign the pack's manifest declares
- * (`base-campaigns.ts`): the run is recorded under its name, and reads its
- * sources and takes its lanes where the line names none; a name it does not
- * declare refuses the line. With none named, the run is recorded under the
+ * `--campaign` names a campaign of the pack's manifest or of the workspace's
+ * configuration file (`base-campaigns.ts`): the run is recorded under its
+ * name, and reads its sources and takes its lanes and its setup where the line
+ * names none, its tags allowed; a name neither declares refuses the line. With none named, the run is recorded under the
  * pack's name, over its manifest's case sources. `--case` (and `--subcase`)
  * keep one case's cells, the run recorded partial under that scope;
  * `--allow` names the tags the run takes on the lanes that exclude them;
@@ -39,13 +39,15 @@
  * compiles for that cell on that lane (`@sip/campaign-runner` `overlays`):
  * the headers a pack stamps on one call's dial, say.
  * `--audio` names what each cell played in shape mode keeps of what its
- * listeners heard: one WAV per stream in its bundle, `none` (the default)
- * keeping none, `failing` those of a cell whose final status fails, `all`
- * every cell's (`@sip/campaign-runner` `kept-audio`); another word refuses
- * the line.
+ * listeners heard, one WAV per stream and one per listener in its bundle:
+ * `none` (the default) keeping none, `failing` those of a cell whose final
+ * status fails, `all` every cell's (`@sip/campaign-runner` `kept-audio`);
+ * another word refuses the line.
  * `--setup` names the operations of the rig path the run injects before its
  * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
+ * A case file of the workspace imports by name what a session offers it, with
+ * no package beside it (`case-imports.ts`).
  *
  * Exit 0 every cell passed, 1 one failed, 2 one errored, a phase did not run,
  * the line or the configuration was refused, or the store was unreachable.
@@ -56,6 +58,7 @@ import { onlyOf } from "@sip/campaign-runner/scope"
 import { allowOf } from "@sip/campaign-runner/selection"
 import { siteOf } from "@sip/campaign-runner/site"
 import { collectionFlag } from "@sip/cli/flags"
+import { importsOf } from "@sip/rig/pack"
 import { SchemaState, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
 import * as Console from "effect/Console"
@@ -71,8 +74,9 @@ import { namedOf } from "./base-campaigns.ts"
 import { layerOf } from "./base-campaign-services.ts"
 import { runnerBinaryOf } from "./base-hosted-lane.ts"
 import { BIN_DIR_VARIABLE, replayBinaryOf } from "./base-lane-hosting.ts"
-import { CHECKOUT, LAB } from "./base-site-pack.ts"
+import { CHECKOUT, LAB, sessionsOf } from "./base-site-pack.ts"
 import { apply, of, PACK, packDirOf } from "./base-workspace.ts"
+import { offerImports } from "./case-imports.ts"
 
 const VERB = "siprig-campaign run"
 const VALIDATE = "siprig-campaign validate"
@@ -106,11 +110,11 @@ const run = Command.make("run", {
     Flag.optional
   ),
   audio: Flag.string("audio").pipe(
-    Flag.withDescription("What each listener of a shape-mode cell heard, kept as one WAV per stream in its bundle: none (the default), failing or all"),
+    Flag.withDescription("What each listener of a shape-mode cell heard, kept in its bundle as one WAV per stream and one per listener, as long as the call: none (the default), failing or all"),
     Flag.optional
   ),
   campaign: Flag.string("campaign").pipe(
-    Flag.withDescription("The campaign the pack declares that the run is recorded under, its sources and lanes where none is named (the pack's name, its manifest's sources and every lane where none is named)"),
+    Flag.withDescription("The campaign of the pack or of the workspace that the run is recorded under, its sources and lanes where none is named (the pack's name, its manifest's sources and every lane where none is named)"),
     Flag.optional
   ),
   case: Flag.string("case").pipe(Flag.withDescription("Run this case alone, by its ref"), Flag.optional),
@@ -139,14 +143,16 @@ const run = Command.make("run", {
     if (pack === undefined) return yield* fail("SIPRIG_PACK names no pack")
     const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
     if (manifest._tag === "Failure") return yield* fail(manifest.failure)
+    offerImports(of(process.env)?.root, importsOf(path.resolve(pack), manifest.success))
     const named = Option.getOrUndefined(input.campaign)
-    const campaign = named === undefined ? undefined : namedOf(manifest.success, named)
-    if (typeof campaign === "string") return yield* fail(campaign)
     const layout = of(process.env)
+    const found = named === undefined ? undefined : yield* namedOf(manifest.success, layout?.root, named).pipe(Effect.result)
+    if (found?._tag === "Failure") return yield* fail(found.failure)
+    const campaign = found?.success
     const site = yield* siteOf({ ...PACK.variables, defaultPort: PACK.sitePort }, process.env).pipe(Effect.result)
     if (site._tag === "Failure") return yield* fail(site.failure)
     const env = process.env[LAB.variables.environment] || "siprig"
-    const sessions = layout?.runs ?? process.env[PACK.variables.sessions] ?? LAB.roots.sessions
+    const sessions = sessionsOf(process.env)
     const client = SchemaState.guarded(Client.layer).pipe(Layer.provide(StoreBinding.layer))
     const code = yield* BaseCampaign.run({
       pack: path.resolve(pack),
@@ -163,12 +169,12 @@ const run = Command.make("run", {
       runner: runnerBinaryOf(process.env, process.env[BIN_DIR_VARIABLE], CHECKOUT),
       pivotSchema: pivotSchemaOf(process.env, CHECKOUT),
       collection: Option.getOrUndefined(input.collection),
-      setup: namesOf(Option.getOrUndefined(input.setup)),
+      setup: Option.getOrUndefined(Option.map(input.setup, namesOf)) ?? campaign?.setup ?? [],
       sources: Option.getOrUndefined(Option.map(input.sources, namesOf)) ?? campaign?.cases,
       overlays: Option.getOrUndefined(input.overlays),
       audio,
       only,
-      allow: allowOf(Option.getOrElse(input.allow, () => ""))
+      allow: [...new Set([...(campaign?.allow ?? []), ...allowOf(Option.getOrElse(input.allow, () => ""))])]
     }).pipe(
       Effect.provide(layerOf(client, sessions, { env, checkout: CHECKOUT, pack: { dir: path.resolve(pack), manifest: manifest.success } })),
       Effect.catchCause((cause) => Effect.as(Console.error(`${VERB}: the store: ${String(cause)}`), 2 as const))
@@ -198,6 +204,9 @@ const validate = Command.make("validate", {
     if (applied === undefined) return
     const pack = packDirOf(process.env)
     if (pack === undefined) return yield* refuse("SIPRIG_PACK names no pack")
+    const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
+    if (manifest._tag === "Failure") return yield* refuse(manifest.failure)
+    offerImports(of(process.env)?.root, importsOf(path.resolve(pack), manifest.success))
     const code = yield* BaseCampaignValidate.validate({
       pack: path.resolve(pack),
       workspace: of(process.env)?.root,

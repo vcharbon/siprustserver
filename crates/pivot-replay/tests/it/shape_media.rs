@@ -280,7 +280,12 @@ fn shape() -> Cell {
 
 /// The samples of the WAV file `stream` names in the bundle at `out`.
 fn kept(out: &Path, stream: &serde_json::Value) -> Vec<i16> {
-    let file = stream["audio"]["file"].as_str().unwrap_or_else(|| panic!("a file: {stream}"));
+    samples_of(out, &stream["audio"])
+}
+
+/// The samples of the WAV file `audio` names in the bundle at `out`.
+fn samples_of(out: &Path, audio: &serde_json::Value) -> Vec<i16> {
+    let file = audio["file"].as_str().unwrap_or_else(|| panic!("a file: {audio}"));
     let bytes = std::fs::read(out.join(file)).expect("the file it names");
     assert_eq!(&bytes[..4], b"RIFF", "{file}");
     bytes[44..].chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect()
@@ -360,10 +365,32 @@ fn each_endpoint_hears_the_other_through_the_relay_and_its_figures_are_the_relay
     for hop in media["hops"].as_array().expect("its hops") {
         assert_eq!(hop["forwarded"], hop["sent"], "{hop}");
     }
+    let listeners = media["audio_kept"]["listeners"].clone();
     assert_eq!(
         media["audio_kept"],
-        serde_json::json!({"level": "all", "max_bytes": 8 << 20, "dropped_streams": 0})
+        serde_json::json!({
+            "level": "all",
+            "max_bytes": 8 << 20,
+            "dropped_streams": 0,
+            "listeners": listeners
+        })
     );
+    let of_legs = listeners.as_array().expect("one a leg");
+    assert_eq!(of_legs.len(), 2, "{listeners}");
+    for (leg, listener) in ["A", "B"].into_iter().zip(of_legs) {
+        let audio = &listener["audio"];
+        assert_eq!((&listener["leg"], listener.get("lacks")), (&leg.into(), None), "{listeners}");
+        assert_eq!(audio["file"], format!("media/heard-by-{leg}.wav"), "{listeners}");
+        let samples = samples_of(&bundles[0], audio);
+        assert_eq!(audio["samples"].as_u64(), Some(samples.len() as u64), "{listeners}");
+        let heard = frames(&samples);
+        let voiced = heard.trim_matches('.');
+        assert!(
+            !voiced.contains('.') && [30, 31].contains(&voiced.len()),
+            "its 30 packets: {heard}"
+        );
+        assert!(heard.starts_with('.') && heard.ends_with('.'), "silent around them: {heard}");
+    }
     for s in streams {
         let samples = kept(&bundles[0], s);
         assert_eq!(s["audio"]["samples"].as_u64(), Some(30 * 160), "its 30 packets: {s}");
@@ -471,6 +498,14 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
     assert!(said.contains("; 2 stream(s) of G.729 carry opaque frames"), "{said}");
     assert!(!bundles[0].join("media").exists(), "opaque frames are never kept");
     assert_eq!(media["audio_kept"]["dropped_streams"], 0, "{media:#}");
+    let why = "30 packet(s) of payload type 18, which the rig does not decode";
+    assert_eq!(
+        media["audio_kept"]["listeners"],
+        serde_json::json!([
+            { "leg": "A", "lacks": [{ "why": why, "streams": [1] }] },
+            { "leg": "B", "lacks": [{ "why": why, "streams": [0] }] }
+        ])
+    );
     assert!(streams.iter().all(|s| s.get("audio").is_none()), "{media:#}");
 }
 

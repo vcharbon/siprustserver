@@ -45,6 +45,10 @@ case "$case_path" in
     printf 'refused before any bundle\n' >&2
     exit 2
     ;;
+  *stopped*)
+    printf 'stopped: told to hang up; no call left open\n' >&2
+    exit 5
+    ;;
   *panics*)
     # The run body panicked after a green verdict was written.
     cat > "$out_dir/verdict.json" <<JSON

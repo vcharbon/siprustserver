@@ -23,6 +23,8 @@ http-net = { path = "../http-net" }
 lock-poison = { path = "../lock-poison" }
 rtpengine-ng = { path = "../rtpengine-ng" }
 sip-net = { path = "../sip-net" }
+# The reader of the replies is taken up by any free thread.
+stealable = { path = "../stealable" }
 task-restart = { path = "../task-restart" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
@@ -37,4 +39,6 @@ http-net-testkit = { path = "../http-net-testkit" }
 observe-testkit = { path = "../observe-testkit" }
 scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The reply reader beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }

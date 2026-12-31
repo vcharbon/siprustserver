@@ -14,6 +14,7 @@ members = [
     "crates/sip-clock",
     "crates/lock-poison",
     "crates/task-restart",
+    "crates/stealable",
     "crates/poll-watchdog",
     "crates/sip-retransmit",
     "crates/load-shed",
@@ -140,7 +141,9 @@ async-trait = "0.1"
 # keeps field names off the wire (smallest + least CPU); `serde_bytes` keeps
 # SDP/INVITE byte fields as msgpack `bin`, not an int array. `serde_json::Value`
 # carries the per-service opaque `ext` slices losslessly. See ADR-0008.
-serde = { version = "1", features = ["derive"] }
+# `rc`: the early dialogs of a leg hold one copy of its opening session
+# (`call::DialogSdpSession`), each written in full.
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # The stack left on the running thread, read by a depth guard (`bounds`, ADR-0057 §5).
 stacker = "0.1"

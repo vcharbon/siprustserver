@@ -88,6 +88,7 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
         local: "127.0.0.2:40000".parse().unwrap(),
         stated: fold.stated().to_vec(),
         starts: fold.starts().to_vec(),
+        first_ms: fold.first_ms(),
         ended_ms,
         tape: Default::default(),
         heard_events: Vec::new(),

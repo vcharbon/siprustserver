@@ -247,6 +247,25 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     reattempt::fire(st).await
 }
 
+/// Drop the acts `st` still owes and forget the probes it sent: its call
+/// leaves its scenario. A re-attempt whose INVITE is out runs to its end.
+pub(super) fn abandon(st: &mut ActorState<'_>) {
+    st.side.expect.retain(|_, e| !matches!(e, Expect::Probe(_)));
+    if st.side.late_stray.take().is_some() {
+        close(st, LATE_STRAY);
+    }
+    if st.side.copy.take().is_some() {
+        close(st, LATE_COPY);
+    }
+    if matches!(
+        st.side.reattempt,
+        Some(reattempt::Stage::Owed(_) | reattempt::Stage::Planned { .. })
+    ) {
+        st.side.reattempt = None;
+        close(st, REATTEMPT);
+    }
+}
+
 /// Send the in-call `stray`, the goal at the cursor.
 pub(super) async fn send_stray(st: &mut ActorState<'_>, stray: Stray) -> Result<(), StepError> {
     let ordinal = u32::try_from(st.goals.position()).unwrap_or(REATTEMPT - 1).min(REATTEMPT - 1);

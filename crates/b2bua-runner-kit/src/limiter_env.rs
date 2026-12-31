@@ -167,7 +167,7 @@ mod tests {
                 queue_cap: 10,
                 backend: {
                     let mut b = BackendConfig::new(16, Duration::from_millis(100), "/v1/health");
-                    b.breaker.min_sent = 5;
+                    b.breaker.min_askers = 5;
                     b.breaker.window = Duration::from_secs(3);
                     b.breaker.probe_period = Duration::from_millis(250);
                     b.client.rotation = Duration::from_secs(30);

@@ -69,7 +69,8 @@ its family.
   proxy black-holing a face) and failing on the first `EADDRINUSE` (a crash loop on every fast
   recreation).
 - **A task that ends ends the process.** A recv shard or the health probe task that ends, by
-  panic or by return, exits the process non-zero so the container restarts. Restarting it in
+  panic or by return, exits the process non-zero so the container restarts. A recv shard ends by
+  panic only once it does nothing else (ADR-0051 §5). Restarting it in
   process was rejected: a dead recv loop leaves `/healthz` green while the flows hashed to its
   socket are black-holed. The process exits in its outermost function after the log writer
   drains, since `process::exit` runs no destructor and the fatal line would die queued.
@@ -92,4 +93,5 @@ address, a missing key), `discovery::tests` (a kube client that fails then build
 no stand-in worker, then the pool fills; a watch that restarts quietly ends its broken episode),
 `readiness::tests` (a stalled shard fails `/healthz` and `/readyz`, a proxy with none passes
 them; before the first worker view `/readyz` fails); `sip-proxy` `resolver::tests` (a lookup past
-its bound, no candidate past the deadline, a name's first address in the socket's family).
+its bound, no candidate past the deadline, a name's first address in the socket's family),
+`named_lookup_share` (a call past its share, the refresh of a name in use).

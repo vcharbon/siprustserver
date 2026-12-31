@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use crate::loop_waits;
 use crate::setup_budget::SetupBudget;
 
 /// An engine round trip as the port's `async_trait` methods return it, boxed.
@@ -138,6 +139,7 @@ impl DeadlineDecisionEngine {
         bound: Duration,
         ask: impl Future<Output = Result<T, CallDecisionError>>,
     ) -> Result<T, CallDecisionError> {
+        loop_waits::entered(loop_waits::DECISION, method);
         if bound.is_zero() {
             return Err(expired(method, bound));
         }

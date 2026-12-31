@@ -3,6 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use crate::sdp_connection::address_type;
 use crate::sdp_doc::MediaLine;
 
 /// The IP a `c=` value `IN <addrtype> <address>` states, when it is an IP
@@ -16,14 +17,6 @@ pub(crate) fn connection_ip(value: &str) -> Option<IpAddr> {
     };
     let ip: IpAddr = address.parse().ok()?;
     (kind == address_type(ip)).then_some(ip)
-}
-
-/// The `c=` address type of `ip` (RFC 4566 §5.7).
-pub(crate) fn address_type(ip: IpAddr) -> &'static str {
-    match ip {
-        IpAddr::V4(_) => "IP4",
-        IpAddr::V6(_) => "IP6",
-    }
 }
 
 /// The value of `media`'s first attribute named `name`, case-insensitive,

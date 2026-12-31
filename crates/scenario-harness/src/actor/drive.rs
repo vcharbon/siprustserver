@@ -186,7 +186,11 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         GoalStep::EveryOptions { cadence, hold } => {
             let start = Instant::now();
             while start.elapsed() < hold {
-                tokio::time::sleep_until(st.dwell(Dwell::Keepalive, cadence)).await;
+                let next = st.dwell(Dwell::Keepalive, cadence);
+                tokio::select! {
+                    () = tokio::time::sleep_until(next) => {}
+                    () = st.ctx.stop().stopped() => break,
+                }
                 ping_options_once(st).await?;
             }
         }
@@ -250,7 +254,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
 /// `Bye` alone yields to a peer whose BYE ended the dialog first
 /// ([`peer_ended_dialog`]), `ByeIfConfirmed` to a leg that never confirmed
 /// one; `ByeWith` states a deviation its test needs sent, so it never yields.
-async fn hang_up(
+pub(super) async fn hang_up(
     st: &mut ActorState<'_>,
     headers: &[(String, String)],
     goal: &str,

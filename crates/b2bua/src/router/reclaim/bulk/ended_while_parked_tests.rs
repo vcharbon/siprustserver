@@ -20,7 +20,7 @@ use crate::store::{CallStore, CallTopology, Enveloped, PartitionRole, PutOpts};
 
 /// `call` as the backup's takeover copy ended it, the 480 it sent the caller
 /// recorded, its vector past the parked copy's.
-fn rejected_by_the_backup(mut call: call::Call) -> Enveloped {
+pub(super) fn rejected_by_the_backup(mut call: call::Call) -> Enveloped {
     let opts = GenerateResponseOpts::default();
     let refused =
         generate_response(&invite("w0", "w1", CID), 480, "Temporarily Unavailable", &opts).unwrap();

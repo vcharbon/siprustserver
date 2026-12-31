@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::lost::{LossNotes, LostMessage};
+use super::stop::RunStop;
 use crate::anchors::{AnchorKeys, AnchorTag};
 use crate::Agent;
 
@@ -49,6 +50,8 @@ pub struct CallCtx {
     lost_provisionals: AtomicBool,
     /// The datagrams of the call a simulated loss model dropped.
     losses: LossNotes,
+    /// The stop of the run the call is part of.
+    stop: RunStop,
 }
 
 /// What a call runs at the instant its verdict resolves.
@@ -68,6 +71,7 @@ impl CallCtx {
             clean_ends: AtomicBool::new(false),
             lost_provisionals: AtomicBool::new(false),
             losses: LossNotes::default(),
+            stop: RunStop::default(),
         }
     }
 
@@ -75,6 +79,17 @@ impl CallCtx {
     /// of a store that keeps them ([`LossNotes::read_from`]).
     pub fn with_loss_notes(self, losses: LossNotes) -> Self {
         Self { losses, ..self }
+    }
+
+    /// The same recorder, its call part of the run `stop` stops.
+    pub fn with_stop(self, stop: RunStop) -> Self {
+        Self { stop, ..self }
+    }
+
+    /// The stop of the run the call is part of; one nothing raises for a
+    /// call of no run.
+    pub fn stop(&self) -> &RunStop {
+        &self.stop
     }
 
     /// From now on, a party the system under test ends cleanly — a non-2xx

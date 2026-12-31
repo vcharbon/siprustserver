@@ -23,12 +23,16 @@ rmp-serde = { workspace = true }
 thiserror = { workspace = true }
 # The class a replicated ladder paces by (ADR-0032 X3); `serde` so it rides the body.
 sip-retransmit = { path = "../sip-retransmit", features = ["serde"] }
+# The dialogs of a leg by their tags (ADR-0051: no iteration in hash-seed order).
+lookup-map = { path = "../lookup-map" }
 
 [features]
 # `CallLimiterState::from_parts`, for tests that set an exact admission state.
 testkit = []
 
 [dev-dependencies]
+# The instruction count behind the tests that state how work grows.
+insn-counter = { path = "../insn-counter" }
 # The crate's own integration tests build exact admission states.
 call = { path = ".", features = ["testkit"] }
 proptest = { workspace = true }

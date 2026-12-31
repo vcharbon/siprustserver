@@ -21,6 +21,8 @@ b2bua = { path = "../b2bua", features = ["media"] }
 lock-poison = { path = "../lock-poison" }
 media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
+# The forwarder of the relay's notices is taken up by any free thread.
+stealable = { path = "../stealable" }
 tokio = { workspace = true }
 
 [dev-dependencies]

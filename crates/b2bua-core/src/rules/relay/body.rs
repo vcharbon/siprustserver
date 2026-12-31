@@ -2,7 +2,8 @@
 //! bodies, so the header describing one is the stack's to state (§16.6); these
 //! are the readers every emission site shares.
 
-use sip_message::header::{HeaderName, HeaderValue, MediaType};
+use lookup_map::LookupSet;
+use sip_message::header::{HeaderKey, HeaderName, HeaderValue, MediaType};
 use sip_message::multipart::MultipartError;
 use sip_message::{
     generators, DescriptionAt, MultipartPart, SipHeader, SipRequest, SipResponse, SipStr,
@@ -115,11 +116,19 @@ pub fn describe_body(headers: &mut Vec<SipHeader>, sent: &[u8], descriptors: &[S
     if sent.is_empty() {
         return;
     }
-    let stated: Vec<HeaderName> =
+    let described = unstated(headers, descriptors.to_vec());
+    headers.extend(described);
+}
+
+/// The lines of `more` whose name no line of `headers` states, in order. Its
+/// cost is linear in the lines of the two.
+pub(super) fn unstated(headers: &[SipHeader], more: Vec<SipHeader>) -> Vec<SipHeader> {
+    let names: Vec<HeaderName> =
         headers.iter().map(|h| HeaderName::from(h.name.as_str())).collect();
-    headers.extend(
-        descriptors.iter().filter(|d| !stated.iter().any(|name| name.matches(&d.name))).cloned(),
-    );
+    let stated: LookupSet<HeaderKey<'_>> = names.iter().map(HeaderName::key).collect();
+    more.into_iter()
+        .filter(|line| !stated.contains(&HeaderName::from(line.name.as_str()).key()))
+        .collect()
 }
 
 /// `resp`'s body with the session description `sdp` beside it, `resp` carrying

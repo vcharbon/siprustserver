@@ -59,6 +59,9 @@ pub struct LegRun {
     /// Each stream's outcome, in the order they started or ended; a stream
     /// whose step never came is last, not played for that reason.
     pub starts: Vec<Start>,
+    /// The recording's instant of the leg's first datagram; `None` where none
+    /// crossed it.
+    pub first_ms: Option<u64>,
     /// The recording's instant the leg's dialog ended at, or the run's end.
     pub ended_ms: u64,
     /// The G.711 packets its endpoint heard, where the director taped them;
@@ -430,6 +433,7 @@ impl Director {
                 stated: fold.stated().to_vec(),
                 starts,
                 shut: fold.shut().to_vec(),
+                first_ms: fold.first_ms(),
                 ended_ms,
                 tape,
                 heard_events,

@@ -1,5 +1,5 @@
-//! The record-size cap (ADR-0057): the record a turn lands, measured as its
-//! write encodes it ([`crate::store::Measured`]), past
+//! The record-size cap (ADR-0057): the record a turn lands, its encoded body
+//! and its index keys as its write carries them ([`crate::store::Measured`]), past
 //! `B2BUA_CAP_RECORD_BYTES` trips the turn before the write: the turn's
 //! record is neither stored nor replicated, and its effects never leave.
 //! Only a write of a live call is held: a quiet turn writes nothing, and a
@@ -26,8 +26,8 @@ use crate::store::Measured;
 
 /// `call`, the record a turn on `trigger` lands, held to the record-size cap
 /// when the turn writes it as a live call (`writes_live`): `Err` past the
-/// cap; the measured record when held, for the write to carry; `None` when
-/// the cap is off for the turn.
+/// cap, the record read no further than it; the measured record when held, for
+/// the write to carry; `None` when the cap is off for the turn.
 pub(super) fn hold(
     ctx: &RouterCtx,
     call: &Call,
@@ -37,8 +37,9 @@ pub(super) fn hold(
     if !writes_live || is_verdict(trigger) || is_bye(trigger) {
         return Ok(None);
     }
-    let measured = ctx.state.measure(call);
-    let (bytes, limit) = (measured.bytes(), ctx.config.caps.record_bytes);
+    let limit = ctx.config.caps.record_bytes;
+    let measured = ctx.state.measure(call, limit);
+    let bytes = measured.bytes();
     if bytes > limit {
         return Err(Tripped { cap: Cap::RecordBytes, verdict: false });
     }

@@ -84,11 +84,6 @@ pub struct B2buaCore {
     fence: Arc<fence::Fence>,
     /// The transaction owner and router loops: their pulses and tasks.
     loops: crate::loops::WorkerLoops,
-    /// The X11 fail-back command sender of a wired node, retained so the
-    /// channel the router selects on stays open while the core lives. `None`
-    /// on an unwired node: the receiver is created in the same arm as this
-    /// sender, so the router then has none to poll.
-    _repl_tx: Option<tokio::sync::mpsc::UnboundedSender<router::ReplCommand>>,
     /// The node this core serves: the scope it was spawned under.
     node: NodeScope,
 }
@@ -475,7 +470,9 @@ impl B2buaCore {
             dead_verdicts: Default::default(),
             verdict_bounds,
             outboxes: Arc::new(outboxes),
+            replica_endings: Default::default(),
             reentry_tx,
+            repl_tx,
             // Arc-shared into every per-call `ctx.clone()`, like `decision`;
             // its default no longer than the service HTTP cap (ADR-0057 §2).
             adaptation_http: adaptation_http.map(|p| Arc::new(p.capped(http_cap))),
@@ -486,7 +483,7 @@ impl B2buaCore {
         });
 
         let run = router::run(ctx.clone(), txn_rx, timer_rx, reentry_rx, repl_rx);
-        let router = spawn_keeping_node(run);
+        let router = spawn_keeping_node(stealable::run(crate::loop_waits::watched(run)));
         let owner = (ctx.txn.owner_pulse().clone(), ctx.txn.owner_task());
         let routing = (ctx.router_pulse.clone(), router.abort_handle());
         let loops = vital
@@ -533,7 +530,6 @@ impl B2buaCore {
             tasks,
             fence,
             loops,
-            _repl_tx: repl_tx,
             node,
         })
     }

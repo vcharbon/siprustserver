@@ -13,6 +13,7 @@ use super::super::dialog::{Dialog, InDialogTxn};
 use super::super::step::StepError;
 use super::super::ua::media_type;
 use super::ClientInvite;
+use crate::realcall::RunStop;
 
 impl ClientInvite {
     /// Fallible [`ack_with_stating`](Self::ack_with_stating).
@@ -48,6 +49,18 @@ impl ClientInvite {
                 }
                 (Automatic::AckTo2xx, None) => {}
             }
+        }
+    }
+
+    /// Hold the ACK-to-2xx as declared, until `stop` at most: the ACK sent
+    /// next goes at once.
+    pub(crate) async fn hold_ack(&mut self, stop: &RunStop) {
+        if self.delayed_automatic.is_some() {
+            tokio::select! {
+                () = self.honour_delayed_automatic() => {}
+                () = stop.stopped() => {}
+            }
+            self.delayed_automatic = None;
         }
     }
 

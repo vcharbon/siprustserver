@@ -58,9 +58,9 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
    caller that must not retry uses `BackendClient::attempt`. The adaptation port
    (`AdaptationHttpPort`) follows the rule.
    Detail: [appendix §7](appendix/0043-outbound-backend-client-policy.md#7-retry-rule).
-8. **Breaker** (`WindowBreaker`, one per backend): it opens when at least the configured number
-   of requests were in flight during the last window and not one HTTP response of any status
-   arrived inside it. While open, a request fails at once, and a probe runs every period on a
+8. **Breaker** (`WindowBreaker`, one per backend): it opens when the last window saw requests in
+   flight for the configured number of askers and no HTTP response of any status. A call is one
+   asker whatever it sends. Open, a request fails at once, and a probe runs every period on a
    fresh lookup against the backend's health path. Any HTTP response closes it. Detail:
    [appendix §8](appendix/0043-outbound-backend-client-policy.md#8-breaker).
 9. **Policy while open is the caller's.** The limiter lets the call through uncounted and holds
@@ -72,11 +72,11 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
     (`SIP/2.0 503`). It is no decision and marks nothing in the decision log. Detail:
     [appendix §10](appendix/0043-outbound-backend-client-policy.md#10-a-decision-backend-failure-is-a-bare-503).
 11. **Backend gate on the OPTIONS self-health only** (`Readiness::gate_options_on`): while a
-    gating backend's breaker is open, a `Ready` node answers OPTIONS `503` not-ready, and `200`
-    again once it closes; never latched. `/ready` and the replication membership ignore it. The
-    limiter never gates. Detail: [appendix §11](appendix/0043-outbound-backend-client-policy.md#11-backend-gate-on-the-options-self-health-only).
-12. **Proxy fallback**: `select_for_new_dialog` takes the not-ready workers only when no worker
-    is alive, whatever the cause. In-dialog routing is unchanged. Detail:
+    gating backend's breaker is open, a `Ready` node answers OPTIONS `200` with `X-Readiness:
+    new=refuse; cause=backend`, never latched. `/ready` and the replication membership ignore
+    it. The limiter never gates. Detail: [appendix §11](appendix/0043-outbound-backend-client-policy.md#11-backend-gate-on-the-options-self-health-only).
+12. **Proxy fallback**: `select_for_new_dialog` takes the `Alive` workers that refuse new calls
+    only when none accepts. In-dialog routing reads liveness only. Detail:
     [appendix §12](appendix/0043-outbound-backend-client-policy.md#12-proxy-fallback).
 13. **No blocking lookup on the router task**: per-peer failure attribution reads the outbound
     proxy's kept addresses and starts its lookup off the task. A named hop other than the proxy
@@ -90,7 +90,7 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
 
 Read at boot under the backend's prefix (`BackendConfig::from_lookup`; the limiter's prefix is
 `LIMITER`). Unset takes the default. A value that is not a positive integer, or a health path
-not starting with `/`, refuses boot. At a high call rate the breaker's request threshold
+not starting with `/`, refuses boot. Where an open breaker refuses calls, its threshold
 belongs well above 3. Keys and defaults: [appendix, settings](appendix/0043-outbound-backend-client-policy.md#settings-and-their-env-keys).
 
 ### Other outbound clients (checked, unchanged)
@@ -104,7 +104,7 @@ CDR export over AMQP and OTLP trace export bound every wait of their own. Detail
   at once once its breaker opens, and routes through the backend once the name resolves and a
   probe is answered.
 - Only silence opens the limiter's breaker: a limiter answering every request `5xx` keeps it
-  closed. Refreshes and releases count as requests.
+  closed. The refresh batch is one asker.
 - An unanswered `/call/failure` consult never relays the failed leg's final (ADR-0039).
 
 Tests: [appendix, consequences](appendix/0043-outbound-backend-client-policy.md#consequences).

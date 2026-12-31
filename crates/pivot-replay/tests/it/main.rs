@@ -1,5 +1,6 @@
 mod as_sent;
 mod audio_judged;
+mod batch_lines;
 mod correlated;
 mod media_silences;
 mod media_timeline;
@@ -8,6 +9,9 @@ mod plain_batch;
 mod plain_batch_inject;
 mod plain_binary;
 mod plain_cleanup;
+mod plain_gates;
+mod plain_hangup;
+mod plain_stop;
 mod shape_media;
 mod simulated_media;
 mod simulated_sides;

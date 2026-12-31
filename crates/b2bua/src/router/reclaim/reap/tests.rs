@@ -55,9 +55,12 @@ async fn a_ghost_reap_meeting_a_held_lock_never_stalls_the_reaper() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(n.metrics.reaper_sweeps_total() >= sweeps + 3, "the reaper sweeps on");
     assert!(n.cdr.snapshot().is_empty(), "the ghost waits for the lock");
+    let awaited = n.core.drain_probe().outboxes_waiting;
+    assert_eq!(awaited(), 1, "a drain waits for its end");
 
     drop(held);
     ended_once(&n, &r).await;
+    assert_eq!(awaited(), 0, "a drain waits for nothing");
 }
 
 /// The turn holding the ghost's lock queued its call's release, as a

@@ -25,6 +25,7 @@ use crate::limiter::lease::LimiterLease;
 use crate::limiter::refresh_batch::{RefreshBatch, RefreshBatchConfig};
 use crate::limiter::release_queue::{ReleaseFlush, ReleaseQueue, ReleaseQueueConfig};
 use crate::limiter::{AdmitOutcome, CallLimiter, LimiterReports};
+use crate::loop_waits;
 use crate::metrics::{AdmitSite, B2buaMetrics};
 use b2bua_sdk::event::CallEvent;
 
@@ -107,6 +108,7 @@ impl LimiterWorker {
         entries: Vec<LimiterEntry>,
         release_on_refusal: bool,
     ) -> AdmitReport {
+        loop_waits::entered(loop_waits::LIMITER_ADMIT, key);
         let outcome = self.0.admits.admit(key, change, held, &entries, release_on_refusal).await;
         if outcome == AdmitOutcome::Released {
             self.0.metrics.limiter().count_admit_released(site);

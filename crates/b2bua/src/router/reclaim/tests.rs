@@ -790,8 +790,10 @@ async fn the_end_over_a_cancelled_copy_ends_the_early_dialogs_the_record_holds()
 
 mod dials;
 mod flush_turn;
+mod leg_pairs;
 mod owed_final;
 mod own_records;
+mod union_pairs;
 mod union_refers;
 mod union_target;
 

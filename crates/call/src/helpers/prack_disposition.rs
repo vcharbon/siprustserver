@@ -4,7 +4,11 @@
 //! the `RSeq` there is its own — so it owes the 481 of a PRACK naming nothing
 //! unacknowledged, and the 200 of one whose responder needs no relayed copy.
 
-use crate::model::{CSeq, Call, Ladder, Obligation, Provisional, RSeq};
+use lookup_map::LookupMap;
+
+use super::leg::LegsById;
+use super::reliable::LegsByShownTag;
+use crate::model::{CSeq, Call, Ladder, Leg, Obligation, Provisional, RSeq};
 
 /// The three tokens a PRACK's `RAck` carries (RFC 3262 §7.2), as read off the
 /// request: the response-num, the CSeq-num, and whether the method token is
@@ -76,9 +80,12 @@ fn owed_by_responder(call: &Call, p: &Provisional) -> PrackDisposition {
 /// Whether the responder's dialog of `p` still carries a new request: live,
 /// and not one whose INVITE this side is cancelling or whose BYE is in flight.
 pub fn responder_dialog_carries_prack(call: &Call, p: &Provisional) -> bool {
-    crate::helpers::find_leg(call, &p.id.leg)
-        .and_then(|l| crate::helpers::dialog_with_peer(l, &p.id.responder_tag))
-        .is_some_and(|d| d.carries_requests())
+    crate::helpers::find_leg(call, &p.id.leg).is_some_and(|leg| carries_prack(leg, p))
+}
+
+/// [`responder_dialog_carries_prack`], `leg` being the responder's.
+fn carries_prack(leg: &Leg, p: &Provisional) -> bool {
+    crate::helpers::dialog_with_peer(leg, &p.id.responder_tag).is_some_and(|d| d.carries_requests())
 }
 
 /// One dialog's shown provisionals a PRACK still draws 200 for once the call
@@ -98,26 +105,33 @@ pub struct AnswerableShown {
 /// owed no relayed PRACK. A tag no dialog carries is a caller-facing fork
 /// tag, the a-leg's ([`crate::helpers::leg_shown`]).
 pub fn answerable_shown(call: &Call) -> Vec<AnswerableShown> {
+    let (shown_on, legs) = (LegsByShownTag::of(call), LegsById::of(call));
+    let mut carries: LookupMap<(&str, &str), bool> = LookupMap::new();
+    let mut place: LookupMap<&str, usize> = LookupMap::new();
     let mut out: Vec<AnswerableShown> = Vec::new();
     for p in &call.provisionals {
-        let Some(s) = p.shown.as_ref() else { continue };
-        if s.ladder == Ladder::Acknowledged
-            || owed_by_responder(call, p) != PrackDisposition::Answer200
-        {
+        let Some(s) = p.shown.as_ref().filter(|s| s.ladder != Ladder::Acknowledged) else {
+            continue;
+        };
+        let relayed = p.responder.is_owed()
+            && *carries
+                .entry((p.id.leg.as_str(), p.id.responder_tag.as_str()))
+                .or_insert_with(|| legs.get(&p.id.leg).is_some_and(|leg| carries_prack(leg, p)));
+        if relayed {
             continue;
         }
-        let leg = crate::helpers::leg_shown(call, &s.tag)
-            .and_then(|id| crate::helpers::find_leg(call, id))
-            .unwrap_or(&call.a_leg);
-        let call_id = leg.call_id.clone();
-        match out.iter_mut().find(|u| u.call_id == call_id && u.tag == s.tag) {
-            Some(u) => u.racks.push((s.rseq, s.invite_cseq)),
-            None => out.push(AnswerableShown {
-                call_id,
+        let at = *place.entry(s.tag.as_str()).or_insert(out.len());
+        if at == out.len() {
+            let leg = shown_on.get(&s.tag).unwrap_or(&call.a_leg);
+            out.push(AnswerableShown {
+                call_id: leg.call_id.clone(),
                 tag: s.tag.clone(),
                 peer: leg.with().map(str::to_string),
-                racks: vec![(s.rseq, s.invite_cseq)],
-            }),
+                racks: Vec::new(),
+            });
+        }
+        if let Some(shown) = out.get_mut(at) {
+            shown.racks.push((s.rseq, s.invite_cseq));
         }
     }
     out

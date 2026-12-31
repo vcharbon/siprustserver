@@ -233,10 +233,12 @@ fn call_ref() -> String {
     call::derive_call_ref("w0", CALL_ID, FROM_TAG)
 }
 
-/// The encoded size of the transferred call's live record.
+/// The size of the transferred call's live record, its encoded body and its
+/// index keys.
 fn live_record_bytes(b2bua: &B2buaSut) -> u64 {
     let call = b2bua.live_call(&call_ref()).expect("the call is live");
-    MsgpackCodec::new().encoded_len(&call).expect("the call encodes")
+    let body = MsgpackCodec::new().encoded_len(&call).expect("the call encodes");
+    body + call::index_keys_len_within(&call, u64::MAX)
 }
 
 /// A stack whose calls keep their messages in the record, each entry with

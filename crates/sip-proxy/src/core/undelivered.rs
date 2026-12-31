@@ -110,6 +110,7 @@ impl ProxyCore {
         let endpoint = self.endpoint_of(Face::Internal);
         let to = worker.unwrap_or_else(|| endpoint.local_addr());
         let origin = Origin::Elsewhere(elsewhere);
+        self.sending();
         if endpoint.pass_on(message, to, origin, None).await.is_err() {
             return false;
         }
@@ -131,6 +132,7 @@ impl ProxyCore {
             return self.miss(Missed { message, elsewhere: None });
         };
         let whose = Whose::For(Recipient::Handed(handed));
+        self.sending();
         self.metrics.record_face_egress(Face::External);
         if whose.send(&**endpoint, &message, to).await.is_ok() {
             self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);

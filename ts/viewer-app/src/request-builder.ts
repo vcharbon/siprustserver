@@ -203,7 +203,7 @@ export const ceilingNotes = (knobs: RequestKnobs, lane: LaneView): ReadonlyArray
   ...(lane.startCeiling !== null && (knobs.startsPerSecond === 0 || knobs.startsPerSecond > lane.startCeiling)
     ? [`${lane.lane} paces starts at ${lane.startCeiling}/s`]
     : []),
-  ...(lane.exclusive ? [`${lane.lane} runs one replay at a time; a second waits by name`] : [])
+  ...(lane.exclusive ? [`${lane.lane} takes one run at a time; a second waits, saying for whom`] : [])
 ]
 
 /** The lane's own defaults the untyped knobs take, where they differ from the generic ones; `undefined` where none does. */

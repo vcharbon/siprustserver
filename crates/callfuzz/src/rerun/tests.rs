@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::json;
 
 use super::command::{typed, without, Again};
-use super::minimise::{held_of, needs_of};
+use super::minimise::{held_of, needs_of, words_of};
 use super::place::{answered, Placed};
 use super::reduce::Left;
 use super::*;
@@ -51,8 +52,15 @@ fn recorded(name: &str, argv: &[&str]) -> Result<Recorded, String> {
 fn a_call_is_placed_again_under_the_run_s_command() {
     let run = recorded("again", &RUN).unwrap();
     let rates = ["jitter=0".to_string()];
-    let call =
-        Again { seed: 0xab, shape: "fz_cell", times: 5, rates: &rates, only: &[], cells: None };
+    let call = Again {
+        seed: 0xab,
+        shape: "fz_cell",
+        times: 5,
+        rates: &rates,
+        only: &[],
+        cells: None,
+        stretch: None,
+    };
     let args = run.again(&call, Path::new("r/replay")).unwrap();
     let kept = "--target 192.0.2.5:5060 --fuzz-black-box --fuzz-rate nat=20 --fuzz-cells xfer=none";
     let own = "--scenario fz_cell=3,retransmit --fuzz-call-seed 0x00000000000000ab --cps 5 \
@@ -66,6 +74,10 @@ fn a_call_is_placed_again_under_the_run_s_command() {
     let kept = kept.replace(" --fuzz-cells xfer=none", "");
     let own = format!("{own} --fuzz-only head:fold --fuzz-cells then=bye");
     assert_eq!(args.join(" "), format!("{kept} {own}"), "a second filter is refused");
+    let by = "talk-ms=3200".parse().ok();
+    let stretched = Again { stretch: by, ..restated };
+    let stretched = run.again(&stretched, Path::new("r/replay")).unwrap();
+    assert_eq!(stretched, [&args[..], &["--fuzz-stretch".into(), "talk-ms=3200".into()]].concat());
     let typed = typed(Path::new("bin/callfuzz-loadgen"), &args[..2], Path::new("a run"));
     let expected =
         "CALLFUZZ_DRAWS='a run/draws.jsonl' bin/callfuzz-loadgen --target 192.0.2.5:5060";
@@ -81,7 +93,15 @@ fn a_replay_takes_a_network_fault_of_the_run_away() {
     assert_eq!(run.faults("fz_cell", &[]), ["drop-rate=0.03", "echo-rate=0.05"]);
     assert_eq!(run.faults("fz_cell", &["drop-rate=0".to_string()]), ["echo-rate=0.05"]);
     let rates = ["echo-rate=0.05", "drop-rate=0.03"].map(without);
-    let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &rates, only: &[], cells: None };
+    let call = Again {
+        seed: 1,
+        shape: "fz_cell",
+        times: 1,
+        rates: &rates,
+        only: &[],
+        cells: None,
+        stretch: None,
+    };
     let args = run.again(&call, Path::new("r")).unwrap().join(" ");
     assert!(args.starts_with("--late-rate 0 --scenario"), "{args}");
     assert!(args.ends_with("--echo-rate 0 --drop-rate 0"), "{args}");
@@ -101,7 +121,15 @@ fn a_replay_takes_the_loss_of_the_mix_away() {
     assert_eq!(unstated.faults("fz_failover", &[]), ["drop-rate=0.001"]);
     let gone = [without("drop-rate=0.05")];
     assert!(run.faults("fz_cell", &gone).is_empty());
-    let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &gone, only: &[], cells: None };
+    let call = Again {
+        seed: 1,
+        shape: "fz_cell",
+        times: 1,
+        rates: &gone,
+        only: &[],
+        cells: None,
+        stretch: None,
+    };
     let args = |call| run.again(&call, Path::new("r")).unwrap().join(" ");
     let lossless = args(call.clone());
     assert!(lossless.starts_with("--scenario fz_cell=1,retransmit --fuzz"), "{lossless}");
@@ -121,7 +149,15 @@ fn only_a_run_of_the_fuzzer_states_a_replay() {
     assert_eq!(run.replay().as_deref(), Some(replay));
     let plain = recorded("plain", &["loadgen", "--cps", "5"]).unwrap();
     assert_eq!(plain.replay(), None);
-    let call = Again { seed: 1, shape: "basic_call", times: 1, rates: &[], only: &[], cells: None };
+    let call = Again {
+        seed: 1,
+        shape: "basic_call",
+        times: 1,
+        rates: &[],
+        only: &[],
+        cells: None,
+        stretch: None,
+    };
     assert!(plain.again(&call, Path::new("r")).unwrap_err().contains("drew no call from a seed"));
     assert!(recorded("silent", &[]).unwrap_err().contains("it states no command"));
 }
@@ -170,7 +206,10 @@ fn the_failure_held_is_one_the_call_showed() {
 /// not reduced, and is nothing the call drew only where it holds none.
 #[test]
 fn the_cause_names_what_no_step_takes_away() {
-    let needs = |draw: &str| needs_of(&Left::of(draw, &[]), draw, "fz_basic_call");
+    let needs = |draw: &str| {
+        let left = Left::of(draw, &[]);
+        needs_of(&words_of(&left, draw, None), &left, "fz_basic_call")
+    };
     let held = "held(bob):forks=3 reliable=true winner=Some(Unrung) late200=None";
     let train = "train(bob)[2] 1:180R+~50 2:183 final=race";
     let draw = format!("Wrap | basic_call {held} jitter<50ms {train}");
@@ -185,8 +224,49 @@ fn the_cause_names_what_no_step_takes_away() {
     assert_eq!(failover(""), format!("{cell} (not reduced)"));
     let lost = failover("lost-message:2xx@bob2");
     assert_eq!(lost, format!("lost-message:2xx@bob2, {cell} (not reduced)"));
+    let stretched = needs(&format!("{plainest} stretch:talk-ms=3000"));
+    assert_eq!(stretched, "stretch:talk-ms=3000 (not reduced)");
     let undrawn = "nothing it drew: fz_basic_call fails so undrawn";
     assert_eq!(needs("Wrap | basic_call"), undrawn);
+}
+
+/// A word that names a request says where its parties sent none.
+#[test]
+fn a_word_whose_request_was_not_sent_says_so() {
+    let draw = "Wrap | basic_call cancel+2796ms ack-hold(alice):2230ms jitter<50ms";
+    let words = |sent: &[&str]| {
+        let sent = sent.iter().map(|method| method.to_string()).collect();
+        words_of(&Left::of(draw, &[]), draw, Some(&sent)).join(", ")
+    };
+    let unsent = "cancel+2796ms (no CANCEL was sent), ack-hold(alice):2230ms, jitter<50ms";
+    assert_eq!(words(&["INVITE", "ACK", "BYE"]), unsent);
+    let sent = "cancel+2796ms, ack-hold(alice):2230ms, jitter<50ms";
+    assert_eq!(words(&["INVITE", "ACK", "CANCEL"]), sent);
+}
+
+/// So does a word of a shape, but one that withholds its request.
+#[test]
+fn a_word_of_a_shape_whose_request_was_not_sent_says_so() {
+    let marked = |cell: &str, sent: &[&str]| {
+        let sent: BTreeSet<String> = sent.iter().map(|method| method.to_string()).collect();
+        let shape = callshapes::generator::compatible_cells().iter().map(|cell| cell.to_string());
+        let draw = shape.clone().find(|words| words.contains(cell)).unwrap();
+        let left = Left::of(&draw, &[]);
+        let mut words = words_of(&left, &draw, Some(&sent)).into_iter();
+        words.find(|word| word.starts_with(cell)).unwrap()
+    };
+    let established = ["INVITE", "ACK"];
+    for (word, request) in [
+        ("end=cancel-after-final", "CANCEL"),
+        ("end=callee-bye", "BYE"),
+        ("early=info", "INFO"),
+        ("then=glare-info", "INFO"),
+        ("then=hold-update", "UPDATE"),
+    ] {
+        assert_eq!(marked(word, &established), format!("{word} (no {request} was sent)"));
+        assert_eq!(marked(word, &[request]), word);
+    }
+    assert_eq!(marked("end=ack-withheld", &["INVITE"]), "end=ack-withheld");
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;
@@ -207,13 +287,15 @@ fn a_caller_nothing_came_back_to_was_not_answered() {
 
 #[test]
 fn the_options_are_read_and_a_wrong_one_refused() {
-    let line = "--times 5 --fuzz-rate nat=0 --fuzz-only jitter --fuzz-cells then=bye --sig ab";
+    let line = "--times 5 --fuzz-rate nat=0 --fuzz-only jitter --fuzz-cells then=bye --sig ab \
+                --fuzz-stretch rings=4";
     let options = Options::parse(&line.split(' ').collect::<Vec<_>>()).unwrap();
     let expected = Options {
         times: Some(5),
         rates: vec!["nat=0".into()],
         only: vec!["jitter".into()],
         cells: Some("then=bye".into()),
+        stretch: "rings=4".parse().ok(),
         sig: Some("ab".into()),
     };
     assert_eq!(options, expected);

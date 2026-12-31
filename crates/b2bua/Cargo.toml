@@ -56,6 +56,8 @@ sip-ids = { path = "../sip-ids" }
 # The store's locks recover from poison, counted per named lock (ADR-0051 §7).
 lock-poison = { path = "../lock-poison" }
 task-restart = { path = "../task-restart" }
+# The loops many calls share are taken up by any free thread.
+stealable = { path = "../stealable" }
 # The CDR drainer catches a panic of the sink's write (cdr/buffered/drainer.rs).
 futures-util = "0.3"
 # The class a retained emission's ladder paces by (ADR-0032 X3).
@@ -76,6 +78,8 @@ http-net = { path = "../http-net" }
 call-limiter-wire = { path = "../call-limiter-wire" }
 
 [dev-dependencies]
+# The instruction count behind the tests that state how work grows.
+insn-counter = { path = "../insn-counter" }
 observe-testkit = { path = "../observe-testkit" }
 # Tests that set an exact call admission state (`CallLimiterState::from_parts`).
 call = { path = "../call", features = ["testkit"] }
@@ -93,6 +97,8 @@ sip-net-testkit = { path = "../sip-net-testkit" }
 repl-net-testkit = { path = "../repl-net-testkit" }
 # The fixed-key turns the rule-engine `ActionExecutor` draws from in tests.
 sip-ids = { path = "../sip-ids", features = ["testkit"] }
+# A loop beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }
 # The test caller the shell's tests build their calls from.
 b2bua-core = { path = "../b2bua-core", features = ["testkit"] }
 # ADR-0020 X7 refactor gate: the obligation extraction must be effect-multiset

@@ -38,6 +38,8 @@ load-shed = { path = "../load-shed" }
 topology = { path = "../topology" } # cluster-membership identity substrate (ADR-0002: proxy → topology)
 tokio = { workspace = true }
 tokio-util = { workspace = true }
+# A panic in the handling of one message is caught (ADR-0051 §5).
+futures-util = "0.3"
 async-trait = { workspace = true }
 thiserror = { workspace = true }
 hmac = { workspace = true }

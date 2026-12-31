@@ -29,9 +29,10 @@ addresses (breaker open, failed probe); **refresh** looks the name up again
 and **serves stale** when that lookup finds nothing (client rotation).
 
 **Backend breaker**:
-Opens when its window saw the configured number of requests in flight and no HTTP
-response of any status; a probe of the backend's health path closes it on any
-response. What an open breaker means for a call (fail it, let it through
+Opens when its window saw requests in flight for the configured number of
+**askers** (the call a request is sent for, or the worker's own batch, each
+counted once) and no HTTP response of any status; a probe of the backend's
+health path closes it on any response. What an open breaker means for a call (fail it, let it through
 uncounted) is the caller's **policy**.
 _Avoid_: "circuit open" for a backend answering errors (an answered `5xx` keeps
 it closed).

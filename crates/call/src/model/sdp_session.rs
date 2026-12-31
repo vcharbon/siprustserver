@@ -6,6 +6,8 @@
 //! ([`LegSdpFacts`]): what the leg's peer described and opened, whichever of
 //! the leg's dialogs it rode.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::leg::Leg;
@@ -13,16 +15,17 @@ use super::leg::Leg;
 /// The session state of one dialog of a leg: the leg's own dialog (the one
 /// its opening INVITE created, then the confirmed one), or an early dialog
 /// keeping its own until one confirms. Empty until the first description
-/// crosses the dialog.
+/// crosses the dialog. What a peer sizes in it is shared by its copies: any
+/// number of early dialogs hold the opening state once.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogSdpSession {
     /// The `o=` value of the last description this stack sent on the leg.
-    pub sent_origin: Option<String>,
+    pub sent_origin: Option<Arc<str>>,
     /// The `m=` values of that description, in order; those the dialog carried
     /// before it where it is an offer the peer refused
     /// ([`offer_refused`](Self::offer_refused)), as for
     /// [`sent_slots`](Self::sent_slots) and its author.
-    pub sent_media: Vec<String>,
+    pub sent_media: Arc<[String]>,
     /// A digest (64-bit FNV-1a) of that description apart from its `o=`
     /// line, as composed before its form: a later one with the same digest
     /// repeats it (RFC 3264 §8 keeps a repeat at its version), and one under
@@ -34,10 +37,9 @@ pub struct DialogSdpSession {
     /// the peer receives the same bytes at that version (RFC 3264 §8).
     #[serde(default)]
     pub sent_canonical: bool,
-    /// That description as it left, and whose it is (boxed: a call is held
-    /// across every await of its turn).
+    /// That description as it left, and whose it is.
     #[serde(default)]
-    pub sent_description: Option<Box<SentDescription>>,
+    pub sent_description: Option<Arc<SentDescription>>,
     /// The description the peer holds: the far side of the last offer/answer
     /// exchange completed on the dialog, as the peer received it, an answer
     /// this stack sent or an offer of its that the peer answered (RFC 3264
@@ -45,11 +47,11 @@ pub struct DialogSdpSession {
     /// later response to an INVITE whose offer a reliable provisional already
     /// answered on the dialog repeats it (RFC 3261 §13.2.1).
     #[serde(default)]
-    pub held_description: Option<Box<SentDescription>>,
+    pub held_description: Option<Arc<SentDescription>>,
     /// Where that description restated another author's: for each of its
     /// m-lines, the position of the author's stream it carries (`None` for a
     /// slot kept rejected). Empty when it left as its author wrote it.
-    pub sent_slots: Vec<Option<u32>>,
+    pub sent_slots: Arc<[Option<u32>]>,
     /// The leg whose peer wrote the description `sent_slots` restated: only a
     /// description going back to that leg is put in its stream order.
     pub sent_slots_author: Option<String>,
@@ -60,12 +62,12 @@ pub struct DialogSdpSession {
     /// version in no newer exchange of the peer is a repeat, restated at the
     /// same version; only a response by that author can repeat the recorded
     /// key.
-    pub restated_from: Option<String>,
+    pub restated_from: Option<Arc<str>>,
     /// The leg whose peer's own session the dialog carries; `None` when it is
     /// a session this stack opened (or none yet).
     pub session_author: Option<String>,
     /// That session's sess-id, as its author states it.
-    pub session_id: Option<String>,
+    pub session_id: Option<Arc<str>>,
     /// This stack has stated a version of that session on its own account (a
     /// restatement): the author's own next description no longer continues
     /// the versions the peer holds and is restated too.
@@ -81,7 +83,7 @@ pub struct DialogSdpSession {
     /// The `o=` value of the session author's last description that crossed
     /// the dialog, as the author wrote it.
     #[serde(default)]
-    pub author_origin: Option<String>,
+    pub author_origin: Option<Arc<str>>,
     /// Where the stack owns the origin on the leg: what the last description
     /// it sent on the dialog stated under it ([`OwnedSent`]). `None` until
     /// one leaves, and on a leg under the author's origin. The record's last
@@ -142,9 +144,9 @@ pub struct StatedVersions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamLayout {
     /// Its `m=` values, in order.
-    pub media: Vec<String>,
+    pub media: Arc<[String]>,
     /// Where it restated another author's: the author's stream each carries.
-    pub slots: Vec<Option<u32>>,
+    pub slots: Arc<[Option<u32>]>,
     /// The leg whose peer wrote the description `slots` restated.
     pub slots_author: Option<String>,
 }
@@ -214,7 +216,8 @@ impl DialogSdpSession {
     /// The streams the offer this stack last sent on the dialog displaced, no
     /// longer kept: its exchange is over.
     pub fn take_displaced(&mut self) -> Option<Box<StreamLayout>> {
-        self.sent_description.as_mut()?.displaced.take()
+        let sent = self.sent_description.as_mut().filter(|sent| sent.displaced.is_some())?;
+        Arc::make_mut(sent).displaced.take()
     }
 
     /// The dialog carries again the streams the offer this stack last sent

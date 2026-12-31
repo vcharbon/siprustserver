@@ -43,6 +43,17 @@ const PERF_EVENT_IOC_ENABLE: libc::c_ulong = 0x2400;
 const PERF_EVENT_IOC_DISABLE: libc::c_ulong = 0x2401;
 const PERF_EVENT_IOC_RESET: libc::c_ulong = 0x2403;
 
+/// The instructions `f` retires, the least of three runs: what a test
+/// compares over an input and a longer one.
+pub fn least_of_three<T>(mut f: impl FnMut() -> T) -> io::Result<u64> {
+    let mut counter = InsnCounter::open()?;
+    let mut least = u64::MAX;
+    for _ in 0..3 {
+        least = least.min(counter.measure(|| std::hint::black_box(f()))?.1);
+    }
+    Ok(least)
+}
+
 /// The `PERF_ATTR_SIZE_VER0` layout of `struct perf_event_attr`
 /// (`linux/perf_event.h`).
 #[repr(C)]

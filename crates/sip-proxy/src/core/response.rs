@@ -125,7 +125,8 @@ impl ProxyCore {
             self.whose_response(&msg, arrival, (ours, next), (egress, &target));
         let SipMessage::Response(resp) = msg else { return };
         let next_hop = once_closed.map_or(target, ProxyAddr::from);
-        let _ = self.send_to(&bytes, &next_hop, egress, None, &whose).await;
+        let call_id = resp.call_id().as_str();
+        let _ = self.send_to(&bytes, &next_hop, call_id, egress, None, &whose).await;
         self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
         if let Some(call_id) = &traced {
             emit::relayed(&self.traces, call_id, at_ms, &next_hop, &bytes);

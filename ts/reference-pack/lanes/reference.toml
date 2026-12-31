@@ -31,6 +31,20 @@ host = "127.0.0.1"
 [target.called]
 host = "127.0.0.1"
 
+# Where the generator's called party listens for the calls of a fuzz job, its
+# caller on the port before and its transfer target on the port after. The
+# generator's X-Api-Call pins each call there, and the runner keeps the To.
+# The runner pings a dialog every 300 s, so a callee gone silent ends no call
+# of a run. It passes a PRACK that the callee never answers, but the record of
+# such a call counts the caller's unanswered PRACK as a failure, whatever the
+# system does. It has no backend to route a transfer, so it answers a REFER
+# 501. It relays no RTP, so a party hears what a stranger sends her.
+[fuzz]
+called = "127.0.0.1:5171"
+match = "to-user"
+cells = "end!=keepalive-unanswered|prack-unanswered"
+rates = ["refer=0", "stranger=0"]
+
 [backend]
 mode = "none"
 

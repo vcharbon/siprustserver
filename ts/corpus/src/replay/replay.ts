@@ -37,16 +37,18 @@
  *
  * The phase writes nothing anybody else reads: the bundles are store-named and
  * the cases content-named, so any number of replays run at once over one cut.
- * What a replay does take is its LANE, where the lane is exclusive, and the
- * box's quiet where its clock is real (`session.ts`).
+ * What a replay does take is its LANE, batch by batch and only while the batch
+ * uses it (`lane-use.ts`); its caller takes the load limit around it where the
+ * replay is large (`session.ts`). Between two batches the lane is anybody's.
  *
  * A phase STOPS on request, never by being cut: once its `Stop` is done it
- * admits no cell, gives the cells in flight the grace the stop carries, then
- * interrupts them (the driver's cell SIGTERMs its interpreter, SIGKILL after
- * the toolchain's grace; a batch process is ended with its cells in flight,
- * and takes no cleanup gate), and every run row still open closes
- * `interrupted` over the cells that landed. A cell that never landed stays
- * `planned` on the job, which is what a resume replays.
+ * admits no cell and places no call, and has a batch process hang up the calls
+ * of its running cells (ADR-0092 item 12). It gives the cells in flight the
+ * grace the stop carries, then interrupts them (the driver's cell SIGTERMs its
+ * interpreter, SIGKILL after the toolchain's grace; a batch process that lost
+ * such a cell before its line takes no cleanup gate), and every run row still open closes `interrupted` over the
+ * cells that landed. A cell told to hang up never lands, and one that never
+ * landed stays `planned` on the job, which is what a resume replays.
  */
 import { E2e, type Verification } from "@sip/contracts"
 import { CellCollectors, type CollectorRun } from "@sip/rig"
@@ -63,6 +65,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as path from "node:path"
 import * as Content from "../content/content.js"
@@ -72,6 +75,8 @@ import * as CollectedCells from "./collected-cells.js"
 import * as CollectorIo from "./collector-io.js"
 import * as LaneBatch from "./lane-batch.js"
 import type { StandBatch, StandSut } from "./lane-batch.js"
+import * as LaneUse from "../lane-use.js"
+import * as Locks from "../locks.js"
 import type { Options } from "../options.js"
 import { stemOf } from "../paths.js"
 import * as Provenance from "../provenance.js"
@@ -101,6 +106,14 @@ export type Stop = Deferred.Deferred<number>
  * main fiber, so the exit file and the job row read alike.
  */
 export const INTERRUPTED_EXIT = 130
+
+/** What a cell a stop overtook before its call answers: nothing of it reached the lane. */
+const NOT_PLACED: ReplayCli.RunReport = {
+  outcome: { _tag: "stopped" },
+  exitCode: 5,
+  stdout: "",
+  stderr: "stopped: told to hang up before it placed a call"
+}
 
 /** One line per capture off the run's own records, so the phase reads as a table. */
 export const summarise = (capture: string, name: string, bundle: Bundle.BundleReading): string => {
@@ -218,6 +231,8 @@ export interface Tally {
   outcome: Outcome | undefined
   /** What the rig's collectors answered of its landed cells, merged once the row closed. */
   readonly answered: Array<CollectedCells.Pending>
+  /** What the box was like over the batches a cell of it failed in, repeated on its line. */
+  readonly box: Set<string>
 }
 
 /** What one batch is asked to do. */
@@ -235,6 +250,8 @@ export interface BatchRequest extends Seams {
   readonly ran?: (cell: CellRef) => Effect.Effect<void, unknown>
   /** The batch's number in its sweep, from 1: its collectors' directory. */
   readonly number: number
+  /** Told whom the batch waits for the lane, and `undefined` once it holds it. */
+  readonly watch?: Locks.Watch
 }
 
 /** The answers of `tally`'s landed cells merged, once its row closed. */
@@ -309,7 +326,8 @@ const close = Effect.fn("Replay.close")(function*(tally: Tally, options: Options
   // retention keeps only a (capture, lane)'s latest and last-green one, so a
   // reading deferred to a viewer would answer for the survivors alone.
   yield* ruleHits.record(run.id, (yield* countBundle(run.bundlePath, options.lane)).hits)
-  const line = interrupted ? `${capture}  ${run.name}: INTERRUPTED ${stopped}` : summarise(capture, run.name, bundle)
+  const box = tally.box.size === 0 ? "" : ` (${[...tally.box].join("; ")})`
+  const line = interrupted ? `${capture}  ${run.name}: INTERRUPTED ${stopped}` : `${summarise(capture, run.name, bundle)}${box}`
   yield* Console.log(line)
   tally.outcome = { capture, status: interrupted ? "interrupted" : bundle.status, detail: line }
   yield* mergeAnswered(tally)
@@ -356,15 +374,20 @@ const interpreterEnv = (memoryMax: string, rowsDir: string | undefined) =>
  * collectors, once they answered.
  * A capture a batch cannot materialise breaks: its cells here and in every
  * batch after it are landed unrun, and its row closes `error`. A stop asked
- * for mid-batch admits no further cell, waits the stop's grace for the cells
- * in flight, then interrupts them; the batch's end runs as on any other.
+ * for mid-batch admits no further cell, has a batch process hang up its calls,
+ * waits the stop's grace for the cells in flight, then interrupts them; the
+ * batch's end runs as on any other where every admitted cell landed or wrote
+ * the line of its hang-up.
  * A batch that fails still closes, where no batch process ran it, each row of
  * its collectors whose every cell landed, its cells settled on what its
  * cell-scope collectors answered, and merges those answers into the landed
  * cells whose rows closed, `not checkable` where it cut them short, so no such
  * cell passes unanswered.
  * The batch's row names the cells it drives, the materialised ones; a
- * batch with none files no row.
+ * batch with none files no row and takes no lane. What the box was like while
+ * the batch ran is said, and is a line of each cell of it that failed. A stop
+ * asked for while the batch waits for its lane ends the wait: none of its
+ * cells ran.
  */
 export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) {
   const { options, stop, tallies } = request
@@ -418,6 +441,8 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   /** The cells handed to the driver, and the ones that came back with a result. */
   const admitted = new Set<PlannedCell>()
   const driven: Array<CellRef> = []
+  /** How many admitted cells the stop had hung up, their line in hand. */
+  let hungUp = 0
   /** The cells that ran to a bundle, as the rig's collectors read them. */
   const ranCells: Array<CollectedCells.LandedCell> = []
   const collectors = cells.length === 0 ? undefined : yield* collectorsOf(request, () => ranCells)
@@ -440,12 +465,16 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
        * or once its collectors answered where the batch runs any.
        * The landing is uninterruptible, so a cell whose result is in hand is
        * never half-recorded. The cell as the rig's collectors read it, where
-       * it ran to a bundle.
+       * it ran to a bundle. A cell the phase's stop had hung up does not land.
        */
       const call = (planned: PlannedCell) =>
         Effect.gen(function*() {
           const tally = tallyOf(planned.capture)
           const finished = yield* drive(planned.cell, { runDir: tally.run.bundlePath, tests, mode: "record" })
+          if (finished.stopped === true && (yield* stopping)) {
+            hungUp += 1
+            return undefined
+          }
           yield* trimTerminated(path.join(tally.run.bundlePath, finished.summary.dir), finished.summary.passed)
           return yield* Effect.uninterruptible(Effect.suspend(() => {
             tally.summaries.push(finished.summary)
@@ -488,7 +517,10 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         }))
 
       const inHost = <A, E, R>(self: Effect.Effect<A, E, R>) =>
-        host === undefined ? self : Effect.updateService(self, ReplayCli.Service, (cli) => ({ ...cli, run: host.run }))
+        host === undefined ? self : Effect.updateService(self, ReplayCli.Service, (cli) => ({
+          ...cli,
+          run: (spec: string) => Effect.flatMap(stopping, (is) => (is ? Effect.succeed(NOT_PLACED) : host.run(spec)))
+        }))
       const running = yield* Effect.forkChild(
         Effect.forEach(cells, one, { concurrency: "unbounded", discard: true }).pipe(
           Effect.provideService(ReplayCli.Environment, env),
@@ -506,6 +538,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         yield* Console.log(
           `[replay] stop requested: admitting no new cell; ${inFlight()} cell(s) in flight, waiting up to ${grace} s`
         )
+        if (host !== undefined) yield* Effect.forkChild(host.hangup())
         const finished = yield* Fiber.await(running).pipe(Effect.timeoutOption(Duration.seconds(grace)))
         if (Option.isNone(finished)) {
           yield* Console.log(`[replay] grace over: interrupting ${inFlight()} cell(s)`)
@@ -516,7 +549,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
       if (!stopped && Exit.isFailure(ran)) return yield* Effect.failCause(ran.cause)
       const interrupted = admitted.size - driven.length
       if (interrupted > 0) yield* Console.log(`[replay] ${interrupted} cell(s) interrupted, ${driven.length} landed`)
-      return { value: undefined, interrupted, ...(graceEnd === undefined ? {} : { graceEnd }) } satisfies LaneBatch.Driven<void>
+      return { value: undefined, interrupted, cut: interrupted - hungUp, ...(graceEnd === undefined ? {} : { graceEnd }) } satisfies LaneBatch.Driven<void>
     })
 
   const answeredOf = (collected: ReadonlyArray<CollectorRun.Collected>) => {
@@ -527,8 +560,10 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   let ofCells = CellCollectors.NONE
   let hosted = false
   const touched = () => driven.map((ref) => tallyOf(ref.capture))
+  const held = LaneUse.taken(laterPatient(options, request.number), whatOf(request), request.watch)
   const ended = yield* LaneBatch.run({
     lane: options.lane,
+    ...(cells.length === 0 ? {} : { hold: stop === undefined ? held : Effect.raceFirst(held, Effect.andThen(Deferred.await(stop), Effect.fail(new StoppedWaiting()))) }),
     notChecked: yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, [options.lane], "batch")),
     ...(cells.length === 0 ? {} : { row: { ...request.owner, lane: options.lane, cells: cells.map(cellName) } }),
     stand: merged === undefined
@@ -553,8 +588,10 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
         )
         return Effect.andThen(closing, Effect.forEach(new Set(touched()), mergeAnswered, { discard: true }))
       })
-    )
+    ),
+    Effect.catchTag("Replay.StoppedWaiting", () => Effect.succeed(undefined))
   )
+  if (ended === undefined) return { dirty: undefined, deadHost: undefined, driven, interrupted: 0, ran: ranCells } satisfies Batch
   answeredOf(ended.collected)
   const { deadHost, contexts, interrupted } = ended
   const dirty = [ended.dirty, LaneBatch.leftChangedOf(ended)].filter((said) => said !== undefined).join("; ") || undefined
@@ -578,10 +615,42 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
       if (at >= 0) tally.summaries[at] = { ...tally.summaries[at]!, passed: false }
     }
   }
+  const ran = ranAsEnded(ranCells, ended, tallies)
+  const box = LaneUse.said(ended.box)
+  if (box !== undefined) {
+    yield* Console.log(`[replay] batch ${request.number}: ${box}`)
+    for (const cell of ran.filter((one) => one.failed === true)) {
+      const tally = [...tallies.values()].find((one) => one.run.id === cell.runId)!
+      tally.box.add(box)
+      tally.answered.push({ runId: cell.runId, caseId: cell.caseId, answers: { verifications: ended.box, held: { dir: cell.dir, attachments: [] } } })
+    }
+  }
   if (closesHere) yield* closeLanded(driven.map((ref) => tallyOf(ref.capture)), options)
   for (const tally of new Set(driven.map((ref) => tallyOf(ref.capture)))) yield* mergeAnswered(tally)
-  return { dirty, deadHost, driven, interrupted, ran: ranAsEnded(ranCells, ended, tallies) } satisfies Batch
+  return { dirty, deadHost, driven, interrupted, ran } satisfies Batch
 })
+
+/** The stop of the replay came in while a batch waited for its lane. */
+class StoppedWaiting extends Schema.TaggedError<StoppedWaiting>()("Replay.StoppedWaiting", {}) {
+  override get message(): string {
+    return "stopped while it waited for its lane"
+  }
+}
+
+/**
+ * `options` with how long batch `number` waits for the lane: the first as
+ * long as the caller states; a later one, its replay under way, at least
+ * {@link Locks.DEFAULT_WAIT_MS}, so a run that took the lane between two
+ * batches delays the replay and does not end it.
+ */
+const laterPatient = (options: Options, number: number): Pick<Options, "lane" | "patience"> => ({
+  lane: options.lane,
+  patience: number === 1 ? options.patience : { waitMs: Math.max(options.patience.waitMs, Locks.DEFAULT_WAIT_MS) }
+})
+
+/** The replay a batch is of, as whoever waits for its lane reads it. */
+const whatOf = ({ owner }: BatchRequest): string =>
+  `a replay, ${[owner.jobId === undefined ? undefined : `job ${owner.jobId}`, owner.sweepId === undefined ? undefined : `sweep ${owner.sweepId}`].filter((one) => one !== undefined).join(", ")}`
 
 /** Whether `summary`'s cell failed or errored as it stands: not passed, not skipped, and no line of it still pending. */
 const failedOwn = (summary: E2e.CellSummary): boolean =>
@@ -631,7 +700,7 @@ const collectorsOf = Effect.fn("Replay.collectorsOf")(function*(
     holder,
     options: {
       sink: CollectorIo.sinkOf(owner.jobId === undefined ? undefined : { id: owner.jobId, events }),
-      locker: yield* CollectorIo.locker(),
+      locker: yield* CollectorIo.locker(Locks.DEFAULT_WAIT_MS, request.watch, request.stop === undefined ? undefined : Deferred.await(request.stop)),
       exportJudges: batch.exportJudges
     },
     cells: () => CollectedCells.describe(ran(), batchNameOf(request)),
@@ -783,8 +852,7 @@ export const phase = Effect.fn("Replay.phase")(function*(request: PhaseRequest) 
       `prep${prepId} in ${batches} batch(es) of ${options.batchSize} cell(s), ` +
       `${limits.cells} at once, each capped at ${options.memoryMax}`
   )
-  // The build's lock is the third resource a job can wait on: the row says
-  // whose build, as it says whose lane.
+  /** Tells the job's row whom the job waits for: whose build, whose lane. */
   const watch = (holder: string | undefined) =>
     job === undefined ? Effect.void : jobs.waiting(job.id, holder ?? null).pipe(Effect.ignore)
   yield* (request.binaries ?? ((w: Tools.Watch) =>
@@ -830,7 +898,8 @@ export const phase = Effect.fn("Replay.phase")(function*(request: PhaseRequest) 
       summaries: [],
       broke: undefined,
       outcome: undefined,
-      answered: []
+      answered: [],
+      box: new Set()
     })
   }
 
@@ -849,6 +918,7 @@ export const phase = Effect.fn("Replay.phase")(function*(request: PhaseRequest) 
         tallies,
         owner: job === undefined ? { sweepId: sweep } : { sweepId: sweep, jobId: job.id },
         options,
+        watch,
         ...(stop === undefined ? {} : { stop }),
         ...(job === undefined ? {} : { ran: (cell: CellRef) => requests.ran(job.id, [cell]) }),
         ...(request.drive === undefined ? {} : { drive: request.drive }),
@@ -865,7 +935,19 @@ export const phase = Effect.fn("Replay.phase")(function*(request: PhaseRequest) 
       ran.push(...done.ran)
     }
     return { dirty, deadHosts, ran }
-  }).pipe(Effect.provide(cellHost.services({ interpreter, audit })))
+  }).pipe(
+    Effect.provide(cellHost.services({ interpreter, audit })),
+    Effect.catchTag("Session.Held", (held) =>
+      Effect.gen(function*() {
+        for (const tally of tallies.values()) {
+          if (tally.outcome !== undefined) continue
+          tally.broke = held.message
+          yield* close(tally, options)
+        }
+        yield* sweeps.finish(sweep)
+        return yield* held
+      }))
+  )
   // Stopped: every row still open closes on what landed under it.
   const interrupted = yield* stopping
   if (interrupted) {

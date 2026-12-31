@@ -5,7 +5,9 @@ use sip_message::CustomParser;
 mod calls;
 mod cancel_final;
 mod copies;
+mod each_leg;
 mod messages;
+mod refused_reinvite;
 mod transactions;
 
 use messages::{reply, request, response, taken};
@@ -86,7 +88,9 @@ fn record(entries: &[(Dir, String, bool)]) -> Recording {
 /// A leg's ladder, as `(dir, raw)` pairs in wire order.
 fn leg(entries: &[(Dir, String)]) -> Owed {
     let entries: Vec<_> = entries.iter().map(|(d, r)| (*d, r.clone(), false)).collect();
-    obligations(&record(&entries), |_| None).remove("A").expect("the leg was recorded")
+    obligations(&record(&entries), |_| None, Teardown::Opener)
+        .remove("A")
+        .expect("the leg was recorded")
 }
 
 /// The same ladder, as the recorded messages [`unscripted`] reads.
@@ -112,7 +116,7 @@ fn a_bye_refused_as_naming_no_dialog_ends_nothing() {
     recording.push("A", Dir::Out, 2, request("ACK", "1 ACK"), None, None);
     recording.push("A", Dir::In, 3, foreign_bye, None, Some(FOREIGN_DIALOG));
     recording.push("A", Dir::Out, 4, refusal, None, Some(FOREIGN_DIALOG_481));
-    assert_eq!(obligations(&recording, |_| None).remove("A"), Some(Owed::Bye));
+    assert_eq!(obligations(&recording, |_| None, Teardown::Opener).remove("A"), Some(Owed::Bye));
 }
 
 #[test]
@@ -306,7 +310,10 @@ fn a_repeat_of_an_answered_request_reopens_no_transaction() {
         (Dir::In, prack, true),
         (Dir::Out, response(486, "1 INVITE"), false),
     ]);
-    assert_eq!(obligations(&recording, |_| None).remove("A"), Some(Owed::Nothing));
+    assert_eq!(
+        obligations(&recording, |_| None, Teardown::Opener).remove("A"),
+        Some(Owed::Nothing)
+    );
 }
 
 /// RFC 3262 §3 matches a PRACK within the SAME early dialog as the

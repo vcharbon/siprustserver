@@ -9,16 +9,23 @@
 //! waiting on it are dropped and a negative entry written: a packet leaves
 //! within the bound of the lookup it waits on, or never. The lookup's slot
 //! stays taken until the lookup itself returns (a getaddrinfo thread cannot be
-//! cancelled), so at most `max_in_flight` lookup threads are stuck per
-//! forwarder, and a lookup past its bound starts no further attempt. Of a
-//! name's addresses the first of the egress socket's family is used and kept
-//! for the cache lifetime. Only A/AAAA records are used (ADR-0046 §8, §9).
+//! cancelled), so at most `max_in_flight` threads are stuck per forwarder on
+//! names with no address yet, and a lookup past its bound starts no further
+//! attempt. A lookup counts against the call that opened it, all its legs
+//! together, and a call past its share of them (`max_per_call`) has its packet
+//! dropped (`dropped_call_share`), so the names one call brings never keep
+//! another call's from resolving. A panic of a lookup, or of the send of a
+//! packet that waited on it, costs that lookup or that packet: the name is
+//! free again. Of a name's addresses the first of the egress socket's family
+//! is used and kept for the cache lifetime. Only A/AAAA records are used
+//! (ADR-0046 §8, §9).
 //!
 //! The cache has a positive TTL, a negative TTL and a size cap. A packet that
 //! races an in-flight resolve for its name waits for it, behind the packets
 //! already waiting, and leaves in arrival order to the address the resolve
 //! found, telling its sender that address first ([`OnSent`]), as a cache hit
-//! does. The wait is bounded per name (`max_waiting_per_name`); a packet past
+//! does. The wait is bounded per name (`max_waiting_per_name`), and for each
+//! call within it (`max_waiting_per_call`, `dropped_call_share`); a packet past
 //! it, or one racing a lookup already past its bound, is dropped
 //! (`dropped_in_flight`). Packets waiting on a resolve that fails are each
 //! counted under its outcome.
@@ -27,20 +34,28 @@
 //! name as the fallback. A positive entry used since its last refresh is
 //! re-resolved off-path before its TTL (margin min(ttl/4, 5 s)); an unused one
 //! expires. The refresh set is capped at `max_entries`, names pinned by
-//! [`NamedForwarder::prewarm`] exempt. Refresh and prewarm outcomes are counted
+//! [`NamedForwarder::prewarm`] exempt. A refresh waits behind no new name: it is
+//! outside `max_in_flight`, and counts against a call only where that call
+//! alone used the name. Refresh and prewarm outcomes are counted
 //! in `sip_proxy_resolver_refresh_total{outcome}`; a failed refresh keeps the
 //! positive entry and stores no negative one.
 
 mod cache;
 mod config;
+mod in_flight;
 mod lookup;
 mod outcomes;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
+use std::future::Future;
+use std::hash::BuildHasher;
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use sip_clock::Clock;
 use sip_net::stream::PeerName;
 use sip_net::{SendErrorKind, UdpEndpoint};
@@ -48,9 +63,11 @@ use sip_net::{SendErrorKind, UdpEndpoint};
 use crate::addr::ProxyAddr;
 use crate::observability::ProxyMetrics;
 use crate::poison::{locked, RESOLVER_IN_FLIGHT, RESOLVER_PINS, RESOLVER_REFRESHES};
+use crate::supervise::{RESOLVER_LOOKUP, RESTARTS};
 
-use cache::{CacheLookup, NameCache};
+use cache::{CacheLookup, NameCache, Use};
 pub use config::ResolverConfig;
+use in_flight::{Holder, InFlight, Packet, Waiting};
 #[cfg(test)]
 use lookup::{resolution_candidates, resolve_first};
 pub use lookup::{HostResolver, SystemResolver};
@@ -65,20 +82,14 @@ pub type OnSent = Arc<dyn Fn(SocketAddr) + Send + Sync>;
 /// ([`NamedForwarder::tell_unsent`]).
 type Unsent = Box<dyn Fn(&[u8], Option<&PeerName>) + Send + Sync>;
 
-/// A packet waiting on its name's resolve.
-struct Waiting {
-    bytes: Vec<u8>,
-    on_sent: Option<OnSent>,
-}
-
 struct Inner {
     endpoint: Arc<dyn UdpEndpoint>,
     resolver: Arc<dyn HostResolver>,
     cache: NameCache,
-    /// Names with a resolve task currently running — the single-flight set —
-    /// each with the packets waiting on it in arrival order; `None` once the
-    /// lookup passed its bound, when no packet waits on it any more.
-    in_flight: Mutex<HashMap<String, Option<Vec<Waiting>>>>,
+    /// The names with a resolve task currently running: the single-flight set.
+    in_flight: Mutex<InFlight>,
+    /// Keys a call by its name, which a peer may choose.
+    calls: RandomState,
     /// Names pinned by [`NamedForwarder::prewarm`] — refreshed every cycle
     /// regardless of use (permanently warm).
     pinned: Mutex<HashSet<String>>,
@@ -111,6 +122,27 @@ enum Join {
     Negative,
     /// No resolve can take it.
     Refused,
+    /// Its call holds its share of the lookups, or of the wait on the name.
+    PastShare,
+}
+
+/// How the lookup of a refresh or a prewarm ended.
+enum Refreshed {
+    Found,
+    Nothing,
+    /// Past its bound, where it was counted and armed again.
+    TimedOut,
+}
+
+/// What `step`, of a lookup's task, gives; `None` where it panics, which is counted: the task
+/// goes on.
+async fn caught<T>(step: impl Future<Output = T>) -> Option<T> {
+    let done = AssertUnwindSafe(step).catch_unwind().await;
+    if done.is_err() {
+        let total = RESTARTS.survived(RESOLVER_LOOKUP);
+        tracing::error!(total, "a name lookup, or a send that waited on one, panicked");
+    }
+    done.ok()
 }
 
 impl Inner {
@@ -130,61 +162,63 @@ impl Inner {
         Some(refused.kind)
     }
 
-    /// Join `bytes` (a packet for the name `key`, told where it leaves for by
-    /// `on_sent`, or a refresh with none) to that name's resolve: claim one
-    /// when none runs and the in-flight cap allows, else wait on the running
-    /// one within the per-name bound. A packet finding no resolve reads the
+    /// Join `packet`, for the name `key`, to that name's resolve: open one
+    /// when none runs and the caps allow, else wait on the running one within
+    /// the per-name bounds. A packet finding no resolve reads the
     /// cache again first: a resolve publishes its outcome and frees its slot
     /// in one step under this lock ([`release`](Self::release)), so the
     /// packet sees one or the other.
-    fn join(&self, key: &str, bytes: Option<&[u8]>, on_sent: Option<&OnSent>) -> Join {
-        let waiting_for =
-            |bytes: &[u8]| Waiting { bytes: bytes.to_vec(), on_sent: on_sent.cloned() };
+    fn join(&self, key: &str, packet: Packet<'_>) -> Join {
         let mut in_flight = locked(&self.in_flight, RESOLVER_IN_FLIGHT);
-        if bytes.is_some() && !in_flight.contains_key(key) {
-            match self.cache.lookup(key) {
+        if !in_flight.is_running(key) {
+            match self.cache.lookup(key, packet.call) {
                 CacheLookup::Hit(dst) => return Join::Cached(dst),
                 CacheLookup::NegativeHit => return Join::Negative,
                 CacheLookup::Miss => {}
             }
         }
-        let at_cap = in_flight.len() >= self.cache.cfg.max_in_flight;
-        match in_flight.get_mut(key) {
-            Some(Some(waiting)) if bytes.is_some() => {
-                if waiting.len() >= self.cache.cfg.max_waiting_per_name {
-                    return Join::Refused;
-                }
-                waiting.extend(bytes.map(waiting_for));
-                Join::Waiting
-            }
-            Some(_) => Join::Refused,
-            None if at_cap => Join::Refused,
-            None => {
-                let first = bytes.map(waiting_for).into_iter().collect();
-                in_flight.insert(key.to_string(), Some(first));
-                Join::Claimed
-            }
-        }
+        in_flight.join(key, packet, &self.cache.cfg)
     }
 
     /// `bytes` leaves for nowhere, as `why` says: counted, and told where asked
     /// ([`NamedForwarder::tell_unsent`]).
     fn give_up(&self, why: &'static str, bytes: &[u8]) {
         self.metrics.record_named_send(why);
+        self.told_unsent(bytes);
+    }
+
+    fn told_unsent(&self, bytes: &[u8]) {
         if let Some(told) = self.unsent.get() {
             told(bytes, None);
+        }
+    }
+
+    /// [`give_up`](Self::give_up) each of `waiting`.
+    async fn give_up_all(&self, why: &'static str, waiting: Vec<Waiting>) {
+        for Waiting { bytes, .. } in waiting {
+            tokio::task::consume_budget().await;
+            caught(async { self.give_up(why, &bytes) }).await;
         }
     }
 
     /// Fail the packets waiting on `key`'s lookup, which passed its bound,
     /// each counted `lookup_timed_out`; the slot stays taken until the lookup
     /// returns ([`release`](Self::release)).
-    fn time_out_waiting(&self, key: &str) {
-        let waiting =
-            locked(&self.in_flight, RESOLVER_IN_FLIGHT).get_mut(key).and_then(Option::take);
-        for Waiting { bytes, .. } in waiting.unwrap_or_default() {
-            self.give_up(outcome::LOOKUP_TIMED_OUT, &bytes);
+    async fn time_out_waiting(&self, key: &str) {
+        let waiting = locked(&self.in_flight, RESOLVER_IN_FLIGHT).close(key);
+        self.give_up_all(outcome::LOOKUP_TIMED_OUT, waiting).await;
+    }
+
+    /// Run `lookup`, which holds the claim on the name `key` and ends by
+    /// [`release`](Self::release). Where it panics instead, `None`: the claim is freed, with
+    /// what it counts against, and the packets waiting on it are given up.
+    async fn holding<T>(&self, key: &str, lookup: impl Future<Output = T>) -> Option<T> {
+        let ended = caught(lookup).await;
+        if ended.is_none() {
+            let waiting = locked(&self.in_flight, RESOLVER_IN_FLIGHT).returned(key);
+            self.give_up_all(outcome::RESOLVE_FAILED, waiting).await;
         }
+        ended
     }
 
     /// Settle the packets waiting on `target`'s resolve, then free its slot:
@@ -205,33 +239,43 @@ impl Inner {
         loop {
             let waiting = {
                 let mut in_flight = locked(&self.in_flight, RESOLVER_IN_FLIGHT);
-                let waiting = in_flight
-                    .get_mut(&key)
-                    .and_then(|w| w.as_mut().map(std::mem::take))
-                    .unwrap_or_default();
+                let waiting = in_flight.take_waiting(&key);
                 if waiting.is_empty() {
                     if publish {
                         self.store_and_arm(target, resolved);
                     }
-                    in_flight.remove(&key);
+                    in_flight.returned(&key);
                     return;
                 }
                 waiting
             };
-            for Waiting { bytes, on_sent } in waiting {
+            let Some(dst) = resolved else {
+                self.give_up_all(outcome::RESOLVE_FAILED, waiting).await;
+                continue;
+            };
+            for packet in waiting {
                 tokio::task::consume_budget().await;
-                let Some(dst) = resolved else {
-                    self.give_up(outcome::RESOLVE_FAILED, &bytes);
-                    continue;
-                };
-                self.metrics.record_named_send(outcome::RESOLVED);
-                if let Some(on_sent) = on_sent {
-                    on_sent(dst);
-                }
-                if self.endpoint.send_to(&bytes, dst).await.is_err() {
-                    self.metrics.record_send_failure();
-                }
+                self.send_released(packet, dst).await;
             }
+        }
+    }
+
+    /// Send to `dst` a packet that waited for it, its `on_sent` told first. A panic costs that
+    /// packet, told unsent where it came before the send.
+    async fn send_released(&self, Waiting { bytes, on_sent, .. }: Waiting, dst: SocketAddr) {
+        self.metrics.record_named_send(outcome::RESOLVED);
+        let mut has_left = false;
+        let sending = async {
+            if let Some(on_sent) = &on_sent {
+                on_sent(dst);
+            }
+            has_left = true;
+            if self.endpoint.send_to(&bytes, dst).await.is_err() {
+                self.metrics.record_send_failure();
+            }
+        };
+        if caught(sending).await.is_none() && !has_left {
+            caught(async { self.told_unsent(&bytes) }).await;
         }
     }
 
@@ -294,7 +338,7 @@ impl Inner {
             }
         }
         let (inner, target) = (self.clone(), target.clone());
-        crate::supervise::spawn(crate::supervise::RESOLVER_LOOKUP, move || {
+        crate::supervise::spawn(RESOLVER_LOOKUP, move || {
             inner.clone().refresh_when_due(target.clone(), key.clone())
         });
     }
@@ -303,69 +347,94 @@ impl Inner {
         tokio::time::sleep(Duration::from_millis(self.cache.cfg.refresh_after_ms())).await;
         locked(&self.refresh_armed, RESOLVER_REFRESHES).remove(&key);
         let pinned = locked(&self.pinned, RESOLVER_PINS).contains(&key);
-        let used = self.cache.take_used(&key).unwrap_or(false);
-        if !pinned && !used {
-            self.metrics.record_resolver_refresh(refresh_outcome::IDLE_STOPPED);
-            return;
-        }
-        self.resolve_off_path(&target, refresh_outcome::REFRESHED, refresh_outcome::FAILED).await;
+        let holder = match self.cache.take_use(&key) {
+            _ if pinned => Holder::Refresh,
+            Use::Several => Holder::Refresh,
+            Use::By(call) => Holder::RefreshFor(call),
+            Use::Nobody => {
+                self.metrics.record_resolver_refresh(refresh_outcome::IDLE_STOPPED);
+                return;
+            }
+        };
+        let (ok, fail) = (refresh_outcome::REFRESHED, refresh_outcome::FAILED);
+        self.resolve_off_path(&target, holder, ok, fail).await;
     }
 
     /// The lookup of a send that claimed the name's single flight: the
     /// waiting sends are released to what it finds, or timed out with it.
     async fn look_up_and_release(self: Arc<Self>, target: ProxyAddr, key: String) {
-        let deadline = self.lookup_deadline();
-        let mut lookup = self.resolver.resolve(&target.host, target.port, deadline);
-        let Ok(addrs) = tokio::time::timeout_at(deadline, &mut lookup).await else {
-            self.store_and_arm(&target, None);
-            self.time_out_waiting(&key);
-            lookup.await;
-            self.release(&target, None, false).await;
-            return;
+        let lookup = async {
+            let deadline = self.lookup_deadline();
+            let mut lookup = self.resolver.resolve(&target.host, target.port, deadline);
+            let Ok(addrs) = tokio::time::timeout_at(deadline, &mut lookup).await else {
+                self.store_and_arm(&target, None);
+                self.time_out_waiting(&key).await;
+                lookup.await;
+                return self.release(&target, None, false).await;
+            };
+            let resolved = self.pick(addrs);
+            self.release(&target, resolved, true).await;
         };
-        let resolved = self.pick(addrs);
-        self.release(&target, resolved, true).await;
+        self.holding(&key, lookup).await;
     }
 
     /// Off-path resolve for refresh/prewarm: claim the single-flight slot,
-    /// resolve, re-store + re-arm on success (`ok`); on failure (`fail`) keep
-    /// the existing positive entry (it stays servable until its TTL — a
+    /// counted against `holder`, resolve, re-store + re-arm on success
+    /// (`ok`); on failure (`fail`) keep the existing positive entry (it stays servable until its TTL — a
     /// transient DNS blip must not cold a warm name) and re-arm for a retry.
     /// If the name is already in flight (a concurrent miss-resolve will store
-    /// and re-arm) or the in-flight cap is hot, just re-arm. Never sends.
+    /// and re-arm) or the call it counts against holds its share, just re-arm.
+    /// Never sends.
     async fn resolve_off_path(
         self: &Arc<Self>,
         target: &ProxyAddr,
+        holder: Holder,
         ok: &'static str,
         fail: &'static str,
     ) {
         let key = target.to_string();
-        if !matches!(self.join(&key, None, None), Join::Claimed) {
+        let runs =
+            locked(&self.in_flight, RESOLVER_IN_FLIGHT).refresh(&key, holder, &self.cache.cfg);
+        if !runs {
             self.arm_refresh(target);
             return;
         }
-        let deadline = self.lookup_deadline();
-        let mut lookup = self.resolver.resolve(&target.host, target.port, deadline);
-        let resolved = match tokio::time::timeout_at(deadline, &mut lookup).await {
-            Ok(addrs) => self.pick(addrs),
-            Err(_) => {
-                self.metrics.record_resolver_refresh(fail);
-                self.resolve_failures.record(&key, "timeouts", 1);
-                self.arm_refresh(target);
-                self.time_out_waiting(&key);
-                lookup.await;
-                self.release(target, None, false).await;
-                return;
-            }
-        };
-        self.release(target, resolved, resolved.is_some()).await;
-        match resolved {
-            Some(_) => self.metrics.record_resolver_refresh(ok),
-            None => {
+        match self.holding(&key, self.look_up_off_path(target, &key, fail)).await {
+            Some(Refreshed::Found) => self.metrics.record_resolver_refresh(ok),
+            Some(Refreshed::TimedOut) => {}
+            Some(Refreshed::Nothing) | None => {
                 self.metrics.record_resolver_refresh(fail);
                 self.resolve_failures.record(&key, "failures", 1);
                 self.arm_refresh(target);
             }
+        }
+    }
+
+    /// The lookup of [`resolve_off_path`](Self::resolve_off_path), for `target`, whose name
+    /// `key` it holds the claim on.
+    async fn look_up_off_path(
+        self: &Arc<Self>,
+        target: &ProxyAddr,
+        key: &str,
+        fail: &'static str,
+    ) -> Refreshed {
+        let deadline = self.lookup_deadline();
+        let mut lookup = self.resolver.resolve(&target.host, target.port, deadline);
+        let Ok(addrs) = tokio::time::timeout_at(deadline, &mut lookup).await else {
+            self.metrics.record_resolver_refresh(fail);
+            self.resolve_failures.record(key, "timeouts", 1);
+            self.arm_refresh(target);
+            self.time_out_waiting(key).await;
+            lookup.await;
+            self.release(target, None, false).await;
+            return Refreshed::TimedOut;
+        };
+        let resolved = self.pick(addrs);
+        self.release(target, resolved, resolved.is_some()).await;
+        if resolved.is_some() {
+            Refreshed::Found
+        } else {
+            Refreshed::Nothing
         }
     }
 }
@@ -393,7 +462,8 @@ impl NamedForwarder {
             endpoint,
             resolver,
             cache: NameCache::new(clock, cfg),
-            in_flight: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(InFlight::default()),
+            calls: RandomState::new(),
             pinned: Mutex::new(HashSet::new()),
             refresh_armed: Mutex::new(HashSet::new()),
             metrics,
@@ -421,9 +491,9 @@ impl NamedForwarder {
             locked(&self.0.pinned, RESOLVER_PINS).insert(target.to_string());
             let inner = self.0.clone();
             let (ok, fail) = (refresh_outcome::PREWARMED, refresh_outcome::PREWARM_FAILED);
-            crate::supervise::spawn(crate::supervise::RESOLVER_LOOKUP, move || {
+            crate::supervise::spawn(RESOLVER_LOOKUP, move || {
                 let (inner, target) = (inner.clone(), target.clone());
-                async move { inner.resolve_off_path(&target, ok, fail).await }
+                async move { inner.resolve_off_path(&target, Holder::Refresh, ok, fail).await }
             });
         }
     }
@@ -438,7 +508,8 @@ impl NamedForwarder {
         SendErrorKind::NotConnected
     }
 
-    /// Send `bytes` to a named target. Cache hits go out inline; a miss spawns
+    /// Send `bytes`, a packet of the call named `call`, to a named target.
+    /// Cache hits go out inline; a miss spawns
     /// a single-flight resolve-then-send task, or waits on the one running, so
     /// the caller (the recv loop) never waits on DNS. `on_sent` is told the
     /// address the packet goes to before it is handed to the socket ([`OnSent`]),
@@ -448,17 +519,19 @@ impl NamedForwarder {
         &self,
         bytes: &[u8],
         target: &ProxyAddr,
+        call: &str,
         on_sent: Option<OnSent>,
     ) -> Option<SendErrorKind> {
         let inner = &self.0;
         let key = target.to_string();
-        match inner.cache.lookup(&key) {
+        let packet = Packet { bytes, call: inner.calls.hash_one(call), on_sent: on_sent.as_ref() };
+        match inner.cache.lookup(&key, packet.call) {
             CacheLookup::Hit(dst) => {
                 inner.metrics.record_named_send(outcome::CACHED);
                 return inner.send_inline(bytes, dst, on_sent.as_ref()).await;
             }
             CacheLookup::NegativeHit => inner.give_up(outcome::DROPPED_NEGATIVE, bytes),
-            CacheLookup::Miss => match inner.join(&key, Some(bytes), on_sent.as_ref()) {
+            CacheLookup::Miss => match inner.join(&key, packet) {
                 Join::Waiting => {}
                 Join::Cached(dst) => {
                     inner.metrics.record_named_send(outcome::CACHED);
@@ -466,9 +539,10 @@ impl NamedForwarder {
                 }
                 Join::Negative => inner.give_up(outcome::DROPPED_NEGATIVE, bytes),
                 Join::Refused => inner.give_up(outcome::DROPPED_IN_FLIGHT, bytes),
+                Join::PastShare => inner.give_up(outcome::DROPPED_CALL_SHARE, bytes),
                 Join::Claimed => {
                     let (inner, target) = (self.0.clone(), target.clone());
-                    crate::supervise::spawn(crate::supervise::RESOLVER_LOOKUP, move || {
+                    crate::supervise::spawn(RESOLVER_LOOKUP, move || {
                         inner.clone().look_up_and_release(target.clone(), key.clone())
                     });
                 }

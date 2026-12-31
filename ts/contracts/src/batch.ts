@@ -7,14 +7,18 @@
  * - The batch-spec the process is started on: the lane, its scratch and the
  *   one side-row directory of the batch; a lane's own wiring rides beside it.
  * - The lines: a run-spec path per line in; per line out one of `ready` (the
- *   process serves its lane), `settled` (on a lane whose cells hold a window
+ *   process serves its lane), `calls` (how the calls of one running run-spec
+ *   stand, at each change), `settled` (on a lane whose cells hold a window
  *   past their settle, one run-spec settled: the harness's pace counts it
  *   ended, its `cell` line still to come), `cell` (one run-spec ended, in the `replay
  *   <run-spec>` exit vocabulary), `end` (the batch's cleanup gate, once its
- *   input closed) and `inject` (a cell's run asks an inject, answered on
- *   stdin by an `injected` or `refused` line). A JSON object carrying one of their keys that does not
- *   decode is malformed, never talk; a line that is none of them is the
- *   process's own talk.
+ *   input closed), `gates` (that gate read between two runs, asked on stdin
+ *   by a `gates` line) and `inject` (a cell's run asks an inject, answered on
+ *   stdin by an `injected` or `refused` line). A `hangup` line in stops the
+ *   scripts of running cells, whose calls end before their `cell` lines. A
+ *   JSON object carrying one of the keys out that does not decode is
+ *   malformed, never talk; a line that is none of them is the process's own
+ *   talk.
  * - The contexts report: what the gate read of the SUT's call contexts.
  * - The end's gates: each check the batch's end read, answered apart.
  * - `sut-join.json`: the Call-IDs a real-lane cell minted and the wall-clock
@@ -72,6 +76,18 @@ export const CellLine = Schema.Struct({
 })
 export interface CellLine extends Schema.Schema.Type<typeof CellLine> {}
 
+/**
+ * How the calls of one running run-spec stand from now on, as their callers
+ * see them: `ringing` since a provisional above 100, `up` since a 2xx, `over`
+ * since a failure final or a BYE. Of several calls it says the furthest: `up`
+ * while one is. Progress alone: the verdict is the `cell` line's.
+ */
+export const CallsLine = Schema.Struct({
+  spec: Schema.String,
+  state: Schema.Literals(["ringing", "up", "over"])
+})
+export interface CallsLine extends Schema.Schema.Type<typeof CallsLine> {}
+
 /** One run-spec settled in the process, its window running on: its verdict is its `cell` line's. */
 export const SettledLine = Schema.Struct({
   spec: Schema.String
@@ -99,6 +115,10 @@ export const EndLine = Schema.Struct({
 })
 export interface EndLine extends Schema.Schema.Type<typeof EndLine> {}
 
+/** The end's gates read while the batch goes on, over the cells no earlier ask covered: the answer to the ask numbered `ask`. */
+export const GatesLine = Schema.Struct({ ask: Schema.Number, ...EndLine.fields })
+export interface GatesLine extends Schema.Schema.Type<typeof GatesLine> {}
+
 /**
  * An inject one cell's run asks of the harness (`PCAP2TEST_PIVOT_V3.md`
  * §6.6): the process's own id of the ask, the cell's run-spec, the inject
@@ -119,9 +139,11 @@ export interface InjectLine extends Schema.Schema.Type<typeof InjectLine> {}
 /** One line the process writes: exactly one of its keys is set. */
 export const Line = Schema.Struct({
   ready: Schema.optional(Schema.Unknown),
+  calls: Schema.optional(CallsLine),
   settled: Schema.optional(SettledLine),
   cell: Schema.optional(CellLine),
   end: Schema.optional(EndLine),
+  gates: Schema.optional(GatesLine),
   inject: Schema.optional(InjectLine)
 })
 export interface Line extends Schema.Schema.Type<typeof Line> {}
@@ -136,8 +158,14 @@ export const injectedLine = (ask: Asked): string => JSON.stringify({ injected: {
 export const refusedLine = (ask: Asked, reason: string): string =>
   JSON.stringify({ refused: { ask: ask.ask, spec: ask.spec, node: ask.node, reason } })
 
+/** The stdin line hanging up the calls of the running cells `specs` names by their run-spec, of every one where absent. */
+export const hangupLine = (specs?: ReadonlyArray<string>): string => JSON.stringify({ hangup: specs === undefined ? {} : { specs } })
+
+/** The stdin line asking the gates under the number `ask`, which their {@link GatesLine} echoes. */
+export const gatesLine = (ask: number): string => JSON.stringify({ gates: { ask } })
+
 /** The keys that make a JSON object a protocol line. */
-const KEYS = ["ready", "settled", "cell", "end", "inject"] as const
+const KEYS = ["ready", "calls", "settled", "cell", "end", "gates", "inject"] as const
 
 /**
  * How one line the process wrote reads: a protocol `line`; `malformed`, a JSON

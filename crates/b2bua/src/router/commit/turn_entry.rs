@@ -261,6 +261,7 @@ fn start_callout(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
                 ctx,
                 callouts::ServiceHttpCallout {
                     to: callouts::Caller::of(call_ref, call),
+                    call_id: call.a_leg.call_id.to_string(),
                     correlation_id,
                     endpoint,
                     method,

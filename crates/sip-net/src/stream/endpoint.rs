@@ -383,7 +383,7 @@ impl Shared {
         if let Some(others) = opening {
             self.traffic.met(connection.meant_for.as_ref());
             let (shared, connection) = (self.clone(), connection.clone());
-            tokio::spawn(async move { shared.dial(connection, others, to).await });
+            tokio::spawn(stealable::run(async move { shared.dial(connection, others, to).await }));
         }
         connection
     }
@@ -456,7 +456,7 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
             }
         };
         let shared = shared.clone();
-        tokio::spawn(async move { shared.admit(stream, ends, guest).await });
+        tokio::spawn(stealable::run(async move { shared.admit(stream, ends, guest).await }));
     }
 }
 
@@ -527,7 +527,7 @@ impl StreamEndpoint {
             door,
             peers: PeerKeys::default(),
         });
-        let accepting = tokio::spawn(accept(shared.clone(), listener));
+        let accepting = tokio::spawn(stealable::run(accept(shared.clone(), listener)));
         let kept = shared.securing.as_ref().and_then(|securing| securing.kept());
         let keeping = kept.map(|kept| tokio::spawn(keep(shared.clone(), kept)));
         Ok(Self { shared, accepting, keeping })

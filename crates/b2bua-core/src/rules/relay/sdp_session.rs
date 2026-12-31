@@ -117,6 +117,7 @@
 //! ([`Carried::Outside`]) the dialog's current origin, advancing nothing.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use call::{
     Call, DialogId, DialogSdpSession, Leg, LegSdpFacts, LegState, PeerDescribed, SentDescription,
@@ -398,20 +399,22 @@ fn continue_session(
     let held = at.is_framed().then(|| state.clone());
     let out = match restated {
         Some(r) => {
-            state.sent_slots = r.slots;
+            state.sent_slots = r.slots.into();
             state.sent_slots_author = match author {
                 Author::Leg(from) => Some(from.to_string()),
                 Author::Stack => None,
             };
-            state.restated_from = repeat_key;
+            state.restated_from = repeat_key.map(Into::into);
             state.restated_in_place = in_place;
             state.restated = true;
             Cow::Owned(r.sdp)
         }
         None => {
             (state.sent_slots, state.sent_slots_author) = match (&laid, author) {
-                (Some(laid), Author::Leg(from)) => (laid.slots.clone(), Some(from.to_string())),
-                _ => (Vec::new(), None),
+                (Some(laid), Author::Leg(from)) => {
+                    (laid.slots.as_slice().into(), Some(from.to_string()))
+                }
+                _ => (Arc::default(), None),
             };
             state.restated_from = None;
             if already_stated {
@@ -423,7 +426,7 @@ fn continue_session(
                     Author::Leg(from) => Some(from.to_string()),
                     Author::Stack => None,
                 };
-                state.session_id = Some(session_id.clone());
+                state.session_id = Some(session_id.as_str().into());
                 state.restated = false;
                 state.restated_in_place = false;
             }
@@ -431,7 +434,7 @@ fn continue_session(
         }
     };
     if is_session_author(state, author, &session_id) {
-        state.author_origin = parse_origin(sdp).map(|o| o.value().to_string());
+        state.author_origin = parse_origin(sdp).map(|o| o.value().into());
     }
     let reformed = if keeps_held_version(state, &out) {
         state.sent_canonical
@@ -449,8 +452,8 @@ fn continue_session(
         None => out,
     };
     if let Some((now, composed_digest)) = composed {
-        state.sent_origin = Some(now.origin);
-        state.sent_media = now.media;
+        state.sent_origin = Some(now.origin.into());
+        state.sent_media = now.media.into();
         state.sent_digest = composed_digest;
         state.sent_canonical = reformed;
         note_sent(state, &out, author, !matches!(answers, Answers::Nothing), displaced);
@@ -485,7 +488,7 @@ fn continue_session(
 fn left_unread(call: &mut Call, leg_id: &str, dialog: Option<&DialogId>) {
     if let Some(state) = dialog_session_mut(call, leg_id, dialog) {
         state.take_displaced();
-        state.sent_slots.clear();
+        state.sent_slots = Arc::default();
         state.sent_slots_author = None;
     }
 }
@@ -585,20 +588,20 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> DialogSdpSessio
         return DialogSdpSession::default();
     };
     DialogSdpSession {
-        sent_origin: Some(stated.origin),
-        sent_media: stated.media,
+        sent_origin: Some(stated.origin.into()),
+        sent_media: stated.media.into(),
         sent_digest: Some(digest(&origin.body_excluding_origin)),
-        sent_description: Some(Box::new(SentDescription {
+        sent_description: Some(Arc::new(SentDescription {
             bytes: sdp.to_vec(),
             author: author.leg().map(str::to_string),
             displaced: None,
         })),
-        author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
+        author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().into()),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),
             Author::Stack => None,
         },
-        session_id: Some(origin.session_id),
+        session_id: Some(origin.session_id.into()),
         ..DialogSdpSession::default()
     }
 }
@@ -740,7 +743,8 @@ fn repeats(state: &DialogSdpSession, author: Author<'_>, key: Option<&str>) -> b
 /// What the stack last stated in the dialog whose session state is `state`,
 /// as the next restatement continues it.
 fn stated(state: &DialogSdpSession) -> Option<StatedSession> {
-    Some(StatedSession { origin: state.sent_origin.clone()?, media: state.sent_media.clone() })
+    let origin = state.sent_origin.as_deref()?.to_string();
+    Some(StatedSession { origin, media: state.sent_media.to_vec() })
 }
 
 /// The policy deciding an in-dialog description's form, whether the call had

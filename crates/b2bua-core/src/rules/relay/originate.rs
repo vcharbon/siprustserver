@@ -406,16 +406,12 @@ pub fn build_b_leg_on(
     // alice's rehydrated snapshot). A name stated above is the more specific
     // statement and stands: an explicit `header_updates` value, then this face's
     // advertisement, then the relayed value.
-    let stated = extra_headers.clone();
-    for header in generators::relayable_request_headers(a_leg_invite, scope) {
-        let name = HeaderName::from(header.name.as_str());
-        if !stated.iter().any(|h| name.matches(&h.name))
-            && !removed(header_updates, &name)
+    let relayable = generators::relayable_request_headers(a_leg_invite, scope);
+    let relayed = super::body::unstated(&extra_headers, relayable);
+    extra_headers.extend(relayed.into_iter().filter(|header| {
+        !removed(header_updates, &HeaderName::from(header.name.as_str()))
             && describes_minted_body(scope, header.name.as_str())
-        {
-            extra_headers.push(header);
-        }
-    }
+    }));
 
     // The call's own offer, then its withhold, on the assembled option-tag
     // sets — after every source has stated its lines, so no later mint of the

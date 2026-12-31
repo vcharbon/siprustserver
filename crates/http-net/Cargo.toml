@@ -61,3 +61,5 @@ sip-clock = { path = "../sip-clock", features = ["testkit"] }
 socket2 = { workspace = true }
 # The body cap test measures the largest block the client asks for.
 alloc-counter = { path = "../alloc-counter" }
+# The instruction count behind the test that states how the breaker's work grows.
+insn-counter = { path = "../insn-counter" }

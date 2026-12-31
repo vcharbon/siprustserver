@@ -32,16 +32,23 @@ pub enum KeyKind {
 /// peer it is with, if any.
 pub(crate) type Named<'a> = (&'a str, &'a str, Option<&'a str>);
 
+impl KeyKind {
+    /// What a key of this kind starts with, and whether it names a tag.
+    const fn form(self) -> (&'static str, bool) {
+        match self {
+            KeyKind::ALeg => ("a:", true),
+            KeyKind::BDialog => ("b:", true),
+            KeyKind::BLocal => ("bl:", true),
+            KeyKind::BLeg => ("b:", false),
+        }
+    }
+}
+
 /// Write the `kind` key of `named` into `buf`, replacing its content. A line end,
 /// which neither a Call-ID nor a tag holds, comes before the peer's name.
 pub(crate) fn write_key(buf: &mut String, kind: KeyKind, (call_id, tag, peer): Named<'_>) {
     buf.clear();
-    let (prefix, tagged) = match kind {
-        KeyKind::ALeg => ("a:", true),
-        KeyKind::BDialog => ("b:", true),
-        KeyKind::BLocal => ("bl:", true),
-        KeyKind::BLeg => ("b:", false),
-    };
+    let (prefix, tagged) = kind.form();
     buf.push_str(prefix);
     buf.push_str(call_id);
     if tagged {
@@ -54,36 +61,56 @@ pub(crate) fn write_key(buf: &mut String, kind: KeyKind, (call_id, tag, peer): N
     }
 }
 
+/// The length of the `kind` key of `named`.
+fn key_len(kind: KeyKind, (call_id, tag, peer): Named<'_>) -> usize {
+    let (prefix, tagged) = kind.form();
+    let after = |part: &str| part.len().saturating_add(1);
+    let tag = if tagged { after(tag) } else { 0 };
+    let parts = [prefix.len(), call_id.len(), tag, peer.map_or(0, after)];
+    parts.into_iter().fold(0, usize::saturating_add)
+}
+
 /// The length `write_key` needs at most for `named`.
-pub(crate) fn key_capacity((call_id, tag, peer): Named<'_>) -> usize {
-    let held = [call_id, tag, peer.unwrap_or_default()];
-    held.iter().fold("bl:|\n".len(), |sum, part| sum.saturating_add(part.len()))
+pub(crate) fn key_capacity(named: Named<'_>) -> usize {
+    key_len(KeyKind::BLocal, named)
 }
 
 fn key(kind: KeyKind, named: Named<'_>) -> String {
-    let mut buf = String::with_capacity(key_capacity(named));
+    let mut buf = String::with_capacity(key_len(kind, named));
     write_key(&mut buf, kind, named);
     buf
 }
 
-/// Every index key a call owns.
-pub fn call_index_keys(call: &Call) -> Vec<String> {
+/// What each index key a call owns names, by its kind.
+fn named_by(call: &Call) -> impl Iterator<Item = (KeyKind, Named<'_>)> {
     let a = &call.a_leg;
     let caller = (a.call_id.as_str(), call.a_leg_invite.from_tag.as_str(), a.peer_name());
-    let mut keys = vec![key(KeyKind::ALeg, caller)];
-    for b in &call.b_legs {
-        let own = |kind, tag: &str| key(kind, (&b.call_id, tag, b.peer_name()));
-        if let Some(invite) = b.outbound_invite() {
-            keys.push(own(KeyKind::BLocal, &invite.our_tag));
-        }
-        keys.push(own(KeyKind::BLeg, ""));
-        for d in &b.dialogs {
-            if !d.peer_tag.is_empty() {
-                keys.push(own(KeyKind::BDialog, &d.peer_tag));
-            }
+    let outgoing = call.b_legs.iter().flat_map(|b| {
+        let own = |kind, tag| (kind, (b.call_id.as_str(), tag, b.peer_name()));
+        let local = b.outbound_invite().map(|invite| own(KeyKind::BLocal, invite.our_tag.as_str()));
+        let tags = b.dialogs.iter().map(|d| d.peer_tag.as_str()).filter(|tag| !tag.is_empty());
+        let dialogs = tags.map(move |tag| own(KeyKind::BDialog, tag));
+        local.into_iter().chain(std::iter::once(own(KeyKind::BLeg, ""))).chain(dialogs)
+    });
+    std::iter::once((KeyKind::ALeg, caller)).chain(outgoing)
+}
+
+/// Every index key a call owns.
+pub fn call_index_keys(call: &Call) -> Vec<String> {
+    named_by(call).map(|(kind, named)| key(kind, named)).collect()
+}
+
+/// The bytes of [`call_index_keys`] together, building none; the count ends
+/// once it is past `limit`.
+pub fn index_keys_len_within(call: &Call, limit: u64) -> u64 {
+    let mut sum = 0_u64;
+    for (kind, named) in named_by(call) {
+        sum = sum.saturating_add(u64::try_from(key_len(kind, named)).unwrap_or(u64::MAX));
+        if sum > limit {
+            break;
         }
     }
-    keys
+    sum
 }
 
 /// What a message names its call by, when it carries no `callRef` of ours.

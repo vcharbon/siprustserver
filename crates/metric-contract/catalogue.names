@@ -378,6 +378,7 @@ sip-proxy-runner sip_proxy_resolver_refresh_total counter fixed {outcome}
 sip-proxy-runner sip_proxy_resolver_cache_size gauge fixed {}
 sip-proxy-runner sip_proxy_send_failures_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_panics_total counter fixed {}
+sip-proxy-runner sip_proxy_handling_panics_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_errors_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_refusals_answered_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_refusals_capped_total counter fixed {}

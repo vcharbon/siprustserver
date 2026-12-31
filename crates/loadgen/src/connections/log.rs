@@ -305,8 +305,8 @@ impl AsyncWrite for Noted {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_call_met_the_ends_of_its_own_parties_alone() {
+    #[tokio::test(start_paused = true)]
+    async fn a_call_met_the_ends_of_its_own_parties_alone() {
         let at = |port: u16| SocketAddr::from(([192, 0, 2, 1], port));
         let (alice, bob, charlie, outside) = (at(6000), at(6001), at(6002), at(5060));
         let log = Arc::new(ConnectionLog::new(Clock::test_at(1_000)));

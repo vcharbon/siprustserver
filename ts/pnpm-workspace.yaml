@@ -17,6 +17,7 @@ packages:
   - "workspace"
   - "lab-host"
   - "campaign-runner"
+  - "session"
   - "site"
   - "siprig"
   - "reference-pack"

@@ -8,3 +8,4 @@
 mod capture;
 mod real_loopback;
 mod real_streams;
+mod slow_poll;

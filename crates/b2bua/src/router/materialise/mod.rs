@@ -36,7 +36,9 @@
 //!    deadline of an unanswered leg that opened a dialog with no ring on
 //!    record: step 8 does not send its INVITE again;
 //! 5. the residency insert through the store; a parking reclaim stops here,
-//!    the call parked unarmed until [`arm`] runs the rest;
+//!    the call parked unarmed until [`arm`] runs the rest. The bulk park reads
+//!    and judges the body itself and enters at the bounds of step 4
+//!    ([`place_parked`]): it waits for nothing;
 //! 6. `timers.restore`;
 //! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
 //!    took, sent again within 64·T1 of the turn that composed it
@@ -257,39 +259,16 @@ pub(super) async fn materialise_after(
     if !super::unrecoverable::copy_recoverable(ctx, call_ref, &copy, origin.into(), now_ms).await {
         return Materialised::Refused(Reason::Unrecoverable);
     }
-    let Enveloped { mut call, topology } = copy;
-    // A takeover's other owner is the dead primary; a reclaim's, the live backup.
-    let other_alive = !matches!(origin, Origin::Takeover);
-    let _ = forget_keepalive_probes(&mut call, now_ms, &ctx.relay_owner.ordinal, other_alive);
-    sanitize_restored_timers(
-        &mut call.timers,
-        call_ref,
-        now_ms,
-        ctx.config.keepalive_interval_sec.saturating_mul(1000),
-        None,
-    );
-    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call, seeds::drew_provisional);
-    // A copy acting on a call another node created mints its legs from a
-    // space of its own; the creating node, reclaiming it, from the call's.
-    call.leg_space = match origin {
-        Origin::Takeover => call::LegSpace::Other,
-        Origin::Reclaim | Origin::Park => call::LegSpace::Creator,
-    };
-    let pb = format_pb(topology.as_ref());
     if let Origin::Park = origin {
-        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Insert(call_ref));
+        return place_parked(ctx, copy, now_ms);
     }
+    let Enveloped { call, topology } = restored(ctx, copy, origin, now_ms);
+    let pb = format_pb(topology.as_ref());
     if !ctx.state.materialize_if_absent(Enveloped::new(call.clone(), topology), origin.into()) {
         return Materialised::Resident(ctx.state.peek(call_ref).unwrap_or(call));
     }
-    if let (Origin::Reclaim | Origin::Park, Some(fence)) = (origin, &ctx.thaw) {
+    if let (Origin::Reclaim, Some(fence)) = (origin, &ctx.thaw) {
         fence.reclaimed(call_ref);
-    }
-    if let Origin::Park = origin {
-        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Placed(call_ref));
-        ctx.state.park(call_ref);
-        ctx.metrics.bump_repl_reclaimed();
-        return Materialised::Parked(ctx.state.peek(call_ref).unwrap_or(call));
     }
     let seeded = serve(ctx, call_ref, &call, now_ms, origin, &trigger).await;
     match origin {
@@ -318,6 +297,58 @@ pub(super) async fn materialise_after(
     // The resident copy is the authoritative one: it carries this node's own
     // root span ids when the call is traced (ADR-0026 §5).
     Materialised::Served { call: ctx.state.peek(call_ref).unwrap_or(call), seeded }
+}
+
+/// `copy`, read from the partition `origin` names and fit to serve, as this
+/// node serves it from `now_ms` on: the keepalive probes it cannot carry on
+/// forgotten, its timers sanitized, its ring deadline owed, and its leg-id
+/// space the creating node's on a reclaim, one of its own on a takeover, whose
+/// other owner is the dead primary.
+fn restored(ctx: &RouterCtx, copy: Enveloped, origin: Origin, now_ms: i64) -> Enveloped {
+    let Enveloped { mut call, topology } = copy;
+    let (other_alive, leg_space) = match origin {
+        Origin::Takeover => (false, call::LegSpace::Other),
+        Origin::Reclaim | Origin::Park => (true, call::LegSpace::Creator),
+    };
+    let _ = forget_keepalive_probes(&mut call, now_ms, &ctx.relay_owner.ordinal, other_alive);
+    let call_ref = call.call_ref.clone();
+    sanitize_restored_timers(
+        &mut call.timers,
+        &call_ref,
+        now_ms,
+        ctx.config.keepalive_interval_sec.saturating_mul(1000),
+        None,
+    );
+    crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call, seeds::drew_provisional);
+    call.leg_space = leg_space;
+    Enveloped::new(call, topology)
+}
+
+/// Make `copy`, this node's own call read from its partition, resident and
+/// parked, nothing armed: `Parked`, or `Resident` when it is live already. The
+/// caller holds the call's lock, found the copy live and readable
+/// ([`record_reads`](super::unrecoverable::record_reads)), its instants in this
+/// node's frame, and owes its unrecorded admit
+/// ([`owe_unrecorded_admit`](super::undecided::owe_unrecorded_admit)).
+pub(super) fn place_parked(ctx: &RouterCtx, copy: Enveloped, now_ms: i64) -> Materialised {
+    let copy = restored(ctx, copy, Origin::Park, now_ms);
+    let (call, call_ref) = (copy.call.clone(), copy.call.call_ref.clone());
+    let step = |step: SharedStep<'_>| ctx.turn_probe.shared_step(&ctx.config.self_ordinal, step);
+    step(SharedStep::Insert(&call_ref));
+    let placed = ctx.state.materialize_if_absent(copy, Origin::Park.into());
+    if placed {
+        if let Some(fence) = &ctx.thaw {
+            fence.reclaimed(&call_ref);
+        }
+        step(SharedStep::Placed(&call_ref));
+        ctx.state.park(&call_ref);
+        ctx.metrics.bump_repl_reclaimed();
+    }
+    let resident = ctx.state.peek(&call_ref).unwrap_or(call);
+    match placed {
+        true => Materialised::Parked(resident),
+        false => Materialised::Resident(resident),
+    }
 }
 
 /// Arm the resident `call` this node now serves: its ledger re-armed in the

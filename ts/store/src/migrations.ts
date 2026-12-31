@@ -1188,6 +1188,19 @@ const statedLines = Effect.gen(function*() {
 /** The key of the migration that marks a line a stated difference. */
 export const STATED_LINES = "27_stated_lines"
 
+/** A fuzz job is a job kind of its own: calls drawn at random on a lane. */
+const fuzzJobs = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check`
+  yield* sql`
+    ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check
+    CHECK (kind IN ('replay', 'cut', 'ingest', 'retire', 'delete', 'campaign', 'inbox', 'fuzz'))
+  `
+})
+
+/** The key of the migration that admits fuzz jobs. */
+export const FUZZ_JOBS = "28_fuzz_jobs"
+
 /**
  * The migrations a branch of the store numbered otherwise before they took
  * their number here, by the key a store that ran them records: their earlier
@@ -1228,7 +1241,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [NOT_CHECKED]: notChecked,
   [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes,
   [ERROR_HEADERS]: errorHeaders,
-  [STATED_LINES]: statedLines
+  [STATED_LINES]: statedLines,
+  [FUZZ_JOBS]: fuzzJobs
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)

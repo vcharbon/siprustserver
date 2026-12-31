@@ -81,7 +81,11 @@ fn sources_taken(local: SocketAddr, trace: &MediaTrace) -> usize {
 /// median, over the packets its tape holds, of the instant the trace shows
 /// the packet arriving less the one the tape read it at; `None` where the
 /// trace shows none of them.
-fn clock_shift_us(tape: &Tape, hearing: &BTreeSet<SocketAddr>, trace: &MediaTrace) -> Option<i128> {
+pub(super) fn clock_shift_us(
+    tape: &Tape,
+    hearing: &BTreeSet<SocketAddr>,
+    trace: &MediaTrace,
+) -> Option<i128> {
     let mut arrived: BTreeMap<Numbered, u64> = BTreeMap::new();
     for record in trace.records().iter().filter(|r| hearing.contains(&r.to)) {
         if let Some(n) = numbered(record) {

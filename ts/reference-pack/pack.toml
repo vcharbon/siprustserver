@@ -12,3 +12,15 @@ sources = ["./cases.ts"]
 
 [modules]
 lanes = "./lanes"
+session = "./session.ts"
+imports = [
+  "@sip/reference-pack/calls/shared/call.ts",
+  "@sip/reference-pack/calls/shared/media/kit.ts",
+  "@sip/reference-pack/calls/shared/media/matrix.ts",
+]
+
+# The image (`just reference-image`): `binaries`, ignored by git, holds the
+# B2BUA runner the reference lane stands.
+[image]
+binaries = "./image/build"
+setup = "./image/setup"

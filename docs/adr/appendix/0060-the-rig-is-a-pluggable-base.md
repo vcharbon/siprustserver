@@ -126,6 +126,7 @@ scope_only = false             # true: it answers its scope's lines alone, never
 judge    = "call-records"      # optional
 claimed  = false               # true: runs only where a planned cell claims under its name
 locks    = ["records-chain"]   # box-wide, held from open to close; never at cell scope
+locks_on = ["cdr-file.file"]   # the same, on what a field of a part it needs holds on the lane
 delay_s  = 10                  # cell scope: wall clock, after the cell ended
 holds_cell_locks = true        # cell scope: the cell's own locks are kept until it answered
 
@@ -185,7 +186,9 @@ Rules:
 - `locks` are taken per scope: the union of its collectors' locks, once, before its first
   `open`, given back after its last `close`, so collectors of one scope naming one lock share
   it. Where they are refused, each collector naming one runs none of its steps and answers
-  `not checkable`. A lock named by collectors of two scopes is refused at load: the outer
+  `not checkable`. `locks_on` names the lock after the value a part's field holds on the lane, so
+  two lanes wait for each other only where they name one file or one queue.
+  A lock, or a field of `locks_on`, named by collectors of two scopes is refused at load: the outer
   scope's would hold it while the inner one's waits. So is a lock a cell-scope collector
   names: its scope lasts past the call to its delayed `collect`, over the lane's next cells.
 - A collector or judge named like a source the base (`interpreter`, `rfc audit`, `driver`, `rig`) answers lines
@@ -529,7 +532,7 @@ clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
-exclusive = true               # whether one invocation at a time may drive it; true where absent
+exclusive = true               # whether one run at a time may drive its addresses; true where absent
 up = "…"                       # how the system is brought up, said when nothing is bound at it
 [[target.chain]]               # the target's elements in order, the caller's side first
 name = "b2bua"
@@ -588,6 +591,14 @@ reason = "…"
 [media]                        # a hosted lane whose target carries media: how its media is judged
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
+[fuzz]                         # where its system sends the calls the generator draws; absent, it runs none
+called = "127.0.0.1:5171"      # the generator's called party; its caller is on the port before, its transfer target on the port after
+match = "to-user"              # what tells its calls apart there: to-user | header | call-id
+# header = "X-Correlation"      # with header: the one the system copies to the called side
+# extract = "^[^-]+-(.*)$"      # with call-id: the pattern whose first group is the caller's Call-ID
+# black_box = true             # a system that is not the reference one: only calls no compliant system may fail
+# cells = "end!=keepalive-unanswered"   # the calls its system can pass, as `--fuzz-cells` states them; a run's own `=` on a dimension holds over it
+# rates = ["refer=0"]          # the share of the calls a part of the draw takes, as `--fuzz-rate` states it
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
 # site_refusal = "…"            # top level: why the site starts no replay on this lane (a capture's,
@@ -671,7 +682,9 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   never a busy loop. A cell releases its keys not clean where the interpreter's verdict on its
   call (its signalling, read before the media and source checks) did not pass, and each such key
   cools for 64·T1, so a late leg of its call reaches no later cell: a cell held back on a
-  cooling key waits it out. A cell failing on media alone completed its call and releases clean.
+  cooling key waits it out. A cell failing on media alone completed its call and releases clean. A
+  cell told to hang up in its window, its call passed and nothing left open, cools its keys for
+  `window_ms`: the window is how long a late leg is awaited.
 - **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
   the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
   the cell's, recorded in its recording and judged as within its settle. A retransmitted request,
@@ -765,6 +778,11 @@ where stated. The table says nothing on a lane whose target carries no media, an
 `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
 its block as before.
 
+`[fuzz]` lets a fuzz job run on a lane on the real clock (ADR-0092 item 15, `docs/testing/callfuzz.md`).
+The lane's locks cover the three addresses of the generator. The generator pins each call to the called
+address by `X-Api-Call`, but on a standing lane with fixed called addresses and no `b2bua-runner` part, whose
+system routes the call itself.
+
 ```toml
 [media]
 judged_by = "audio"            # packets | audio
@@ -804,7 +822,7 @@ on the lane's cells and batches (§8). A name is one a collector or judge of the
 or one the pack's lanes answer in process that its replay neither runs nor charges on such a
 lane (the pack's lane reading states them; the plain replay binary runs its `cleanup` on every
 lane and states none); any other name says nothing. The lane is refused for `call`,
-`rfc-audit` and the base's own lines (`run`, `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
+`rfc-audit` and the base's own lines (`case-check`, `run`, `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
 collector or pre-check: the lane says so, and the details show it.
 
 ## 13. The registration seam
@@ -833,10 +851,11 @@ b-leg pinned to its cell's callee by the dial's `X-Api-Call`. Each file the runn
 `runner-log` part's file takes the runner's output; the `runner-pid` part's names the runner
 while it runs, where an operation acting on it finds it; the `sip-capture` part's pcapng file
 takes each SIP datagram (`B2BUA_CAPTURE`, `sip-net` `CaptureEndpoint`), a packet capture with no
-privilege and no tool; the `cdr-file` part's takes each call's record, a JSON line each
+privilege and no tool, started afresh as the base stands the runner on the lane it holds; the `cdr-file` part's takes each call's record, a JSON line each
 (`B2BUA_CDR_FILE`, `b2bua-runner-kit` `FileCdrWriter`). The base's
-campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, or one
-its manifest declares (§16 `[campaign.<name>]`); the run names its setup (`--setup`).
+campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, one
+its manifest declares (§16 `[campaign.<name>]`), or one of the workspace's `rig.toml`, which stands
+in place of the pack's of its name; the run names its setup (`--setup`) where the campaign states none.
 
 ## 14. The minimal case form
 
@@ -846,6 +865,7 @@ defineBasicCase({
   shape: "basic_call",          // or "invite_reject"
   caller: "sip:alice@atlanta.example.com",
   callee: "sip:bob@biloxi.example.com",
+  params: { ringsMs: 40, holdsMs: 200, ends: "caller" },   // optional, the defaults
   final: [{ field: "status", eq: 200 }],
   claims: { "call-records": { count: 1 } },
   tags: ["disruptive"],                                    // optional
@@ -857,8 +877,9 @@ defineBasicCase({
 `@sip/basic-case` compiles it to one cell: a pivot v3 document between a caller
 leg `A` and a callee leg `B`, its id the title's slug, replayable on every lane
 (`lanes: {"*": "ok"}`), its CDR expectation left to the claims
-(`postconditions.cdr.absent: "claims"`). `basic_call` rings, answers, ACKs and
-ends with a BYE from the party `params.ends` names (the caller by default);
+(`postconditions.cdr.absent: "claims"`). `basic_call` rings for `params.ringsMs`, answers, ACKs,
+stays up for `params.holdsMs` (650 ms by default where it asks for media: both parties talk until
+just before the end) and ends with a BYE from the party `params.ends` names (the caller by default);
 `invite_reject` answers the INVITE with `params.status` (486 by default), a
 status RFC 3261 lets stand without a header beside it and a proxy relays as
 sent (never 503, relayed as 500, §16.7). The `final` checks land
@@ -893,12 +914,17 @@ lanes = ["reference"]          # absent, every lane
 [modules]
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
+session = "./session.ts"       # what the pack adds to an agent's session (ADR-0092 item 16)
+imports = ["@example/pack/kit.ts"] # its modules a session and a case file import by name
 [deltas]
 lists = "./deltas"             # the lane lists of the ready classifier over the generic delta rows (ADR-0062)
 [decides]
 extraction = ["./anonymiser"]  # the pack's paths whose content decides an extraction
 cut = ["./rules"]              # and a cut: a change under one re-runs the step
 ```
+
+A module of `imports` is stated by its name, `<package>/<path>`, resolved from the pack's directory: the
+pack's own package, which exports it, or one it depends on.
 
 Every path the manifest names exists in the pack's tree when the rig path loads it, but a
 campaign's sources: a pack's own campaign verb may resolve them itself.
@@ -917,7 +943,8 @@ A case source is a module whose default export is an array of compiled cells
 its resources by path, its claims, its tags, its planes). `CaseSource.load` refuses, naming the
 module, one that does not load, an export that is no such array, a cell that
 does not decode, a body naming a resource the cell does not carry, and two
-cells of one id. A module, not a glob: a pack keeps its own case form and
+cells of one id. The module may export `checks` beside them, a check in code by case (ADR-0092
+item 13). A module, not a glob: a pack keeps its own case form and
 compiler behind the module, and the runner reads compiled cells alone.
 
 ## 17. The reference pack
@@ -925,12 +952,13 @@ compiler behind the module, and the runner reads compiled cells alone.
 | Sample | Seam it exercises |
 |---|---|
 | `sut-log`, a batch collector cutting the B2BUA's log per cell | bracket, state directory, a lock, `log` attachment |
-| `capture`, a job collector: `open` starts a packet capture, `collect` cuts it per cell | a lock, `file` and `table` attachments, `on-failure` |
+| `capture`, a batch collector cutting the B2BUA's packet capture per failed cell | `file` and `table` attachments, `on-failure` |
 | `call-records`, a batch collector reading the B2BUA's record file, with its judge | claim, join, judge, `records` and `diff` attachments, a lock |
 | `calls-ended`, a delayed cell collector reading whether the worker still serves the cell's calls | delay, the lane not held, `json` and `link` attachments |
 | `restart-worker`, an operation on the reference lane | operation, `setup`, a case step |
 | `alice-calls-bob` and `bob-is-busy` | the minimal case form and both shapes |
 | a simulated lane exporting its records | export, the plain replay binary |
+| `session`, a shape and an example for an agent's session; the call kits | the session module and `imports` (ADR-0092 item 16) |
 | one capture of a forked call with reliable provisionals, recorded through the B2BUA runner, the forking made by the callee side | ingest with the identity extraction, cut by the base's case generator, replay of the cut as a case source |
 
 Names, numbers and addresses are those the RFCs reserve for examples.

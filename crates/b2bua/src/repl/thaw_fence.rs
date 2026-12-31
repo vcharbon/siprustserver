@@ -40,6 +40,7 @@
 //! [`ReplCommand::CaughtUp`]: crate::router::ReplCommand::CaughtUp
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,6 +48,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::awake::{Awake, BEAT};
+use crate::loop_waits;
 use crate::store::CallState;
 
 /// `B2BUA_FREEZE_GAP_MS`, as it defaults.
@@ -241,9 +243,20 @@ impl ThawFence {
 
     /// Whether the router holds the events of `call_ref` now: its backup's
     /// catch-up is held.
+    #[cfg(test)]
     pub(crate) fn holds(&self, call_ref: &str) -> bool {
+        self.holding(call_ref).is_some()
+    }
+
+    /// The backup whose catch-up holds the events of `call_ref` now.
+    pub(crate) fn holding(&self, call_ref: &str) -> Option<String> {
+        self.backup_of(call_ref).filter(|backup| self.holds_for(backup))
+    }
+
+    /// Whether the router holds the events of the calls `backup` backs now.
+    pub(crate) fn holds_for(&self, backup: &str) -> bool {
         self.heartbeat_gap();
-        self.backup_of(call_ref).is_some_and(|peer| self.held_until(&peer).is_some())
+        self.held_until(backup).is_some()
     }
 
     /// Whether a turn of `call_ref` reads the call's stored record before it
@@ -316,6 +329,7 @@ impl ThawFence {
     /// answered or past its bound, and the node running again or this wait
     /// past the catch-up bound of running time.
     pub(crate) async fn cleared(&self, call_ref: &str) {
+        loop_waits::entered(loop_waits::THAW_FENCE, call_ref);
         let Some(peer) = self.backup_of(call_ref) else { return };
         let from = Instant::now();
         let mut rx = self.0.state.subscribe();
@@ -344,11 +358,13 @@ impl ThawFence {
         self.0.state.borrow().peers.values().filter_map(|e| e.holds_until(now)).min()
     }
 
-    /// Resolves on the next change of any catch-up.
-    pub(crate) async fn changed(&self) {
+    /// Resolves on the next change of any catch-up from this call on.
+    pub(crate) fn changed(&self) -> impl Future<Output = ()> {
         let mut rx = self.0.state.subscribe();
-        if rx.changed().await.is_err() {
-            std::future::pending::<()>().await;
+        async move {
+            if rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
         }
     }
 

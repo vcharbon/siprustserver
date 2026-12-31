@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Whose message an entry records: the peer's, one this stack forwarded from
 /// another leg (RFC 3261 §16 semantics on a B2BUA), or one this stack minted
 /// on its own account (a UAS/UAC-authored request or response).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageDirection {
     Received,
@@ -22,7 +22,7 @@ pub enum MessageDirection {
 /// One header line an entry keeps of its message. `truncated` says that a
 /// bound on what an entry keeps left out the end of `value`, or later lines of
 /// the same name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EntryHeader {
     /// The header's canonical name.
     pub name: String,

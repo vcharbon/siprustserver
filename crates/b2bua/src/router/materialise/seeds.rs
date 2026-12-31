@@ -75,7 +75,8 @@ pub(in crate::router) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     seeds_reading(call, now_ms, &ImageReads::default())
 }
 
-/// [`seeds_for`], its image reads met by `reads`.
+/// [`seeds_for`], its image reads met by `reads`. The image of a dialling
+/// INVITE is read once, whatever the dialogs it created.
 pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec<TxnSeed> {
     let mut seeds = Vec::new();
     let mut branches = HashSet::new();
@@ -87,7 +88,15 @@ pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec
                 .chain(d.requests.iter())
                 .map(move |r| (Some(d), r))
         });
+        let dialled = leg.dialled_sent().map(|sent| (false, sent.branch.to_ascii_lowercase()));
         for (dialog, record) in leg.invite.iter().map(|r| (None, r)).chain(dialog_records) {
+            let shares_dialled = dialog.is_some()
+                && record.sent.is_none()
+                && record.is_own()
+                && is_dialling_invite(leg, record);
+            if shares_dialled && dialled.as_ref().is_some_and(|d| branches.contains(d)) {
+                continue;
+            }
             for seed in record_seeds(call, leg, dialog, record, now_ms, reads) {
                 // A client and a server transaction are told apart (RFC 3261
                 // §17.1.3, §17.2.3): one of each may share a branch.

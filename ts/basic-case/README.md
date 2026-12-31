@@ -10,6 +10,13 @@ the called party's, from it. The stack writes what a message needs beyond what i
 - `auto: true` marks what a stack sends unasked (a 100, the ACK of a final): on an `expect` it is
   recorded, never required.
 - `ANSWER` is the form's SDP answer, and `REWRITE` puts the lane's own address and port in it.
+- `cseq` is stated on an `auto` step alone. The stack counts the others.
+
+`params` of a `basic_call` says how long it rings and lasts, and who hangs up:
+`{ ringsMs: 2_000, holdsMs: 30_000, ends: "callee" }`. With `planes: ["signalling", "media"]` both
+parties talk while it is up, on a lane that carries media. A call held past the system's keepalive
+interval receives an in-dialog OPTIONS, which no `basic_call` expects: write that call on `CallFlow`.
+A hold and a resume, digits, audio before the answer: `reference-pack/calls/`.
 
 ```sh
 export SIPRIG_PACK=<pack directory>   # its lanes run the case; reference-pack/ is one
@@ -118,6 +125,49 @@ In a `sip` template:
 
 `lines` may be a function too: `lines: (own) => ({ Via: ... own.branch ... })`. A line cannot hold
 a literal `${`: write that message whole.
+
+## What no `expect` says
+
+A relation between two messages, a delay, a call seen whole: a check in code. The module exports
+`checks` beside its cells, by their `case` (the title). Each is a function over the finished call:
+its `legs`, its `messages`, what each party `heard`, its `ladder()`, never its status. It answers a
+text for each thing wrong, and none is a pass.
+
+```ts
+import { type Checks, defineBasicCase } from "@sip/basic-case"
+
+export default [
+  defineBasicCase({
+    title: "ring in time",
+    shape: "basic_call",
+    caller: "sip:alice@atlanta.example.com",
+    callee: "sip:bob@biloxi.example.com",
+    final: [{ field: "status", eq: 200 }],
+    claims: { "call-records": { count: 1 } }
+  })
+]
+
+export const checks: Checks = {
+  "ring in time": (call) => {
+    const ringing = call.messages.filter(({ status }) => status === 180)
+    const rung = ringing.find(({ direction }) => direction === "sent")
+    const heard = ringing.find(({ direction }) => direction === "received")
+    if (rung === undefined || heard === undefined) return ["the ring does not reach the caller"]
+    const ms = Math.round((heard.at - rung.at) * 1000)
+    return ms <= 500 ? [] : [`the ring reaches the caller after ${ms} ms`]
+  }
+}
+```
+
+- `messages` holds each message as it crossed the wire, `sent` by a party of the test or `received`
+  by it. A retransmission is one more message: `find` takes the first.
+- Its line, `case-check`, stands beside the others and replaces none: a call that fails otherwise
+  still fails. It runs on every lane, and never on a call that did not run.
+- One that throws, or answers no list of strings, fails its line. It waits for nothing: no promise.
+- A name that is no case of the module refuses the module, and so do `checks` that are no plain object.
+- In a session, `load` the file: an `import` brings its cases without their checks. `checked` of a
+  result has `case-check` where the check ran, and a pass prints it.
+- Nothing bounds it: one that never returns holds its run, or its session, until you kill the process.
 
 ## The run's values
 

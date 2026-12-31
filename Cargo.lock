@@ -451,6 +451,7 @@ dependencies = [
  "futures-util",
  "http-net",
  "http-net-testkit",
+ "insn-counter",
  "load-shed",
  "lock-poison",
  "metric-catalogue",
@@ -471,6 +472,7 @@ dependencies = [
  "sip-net-testkit",
  "sip-retransmit",
  "sip-txn",
+ "stealable",
  "task-restart",
  "thiserror 2.0.21",
  "tokio",
@@ -483,10 +485,12 @@ dependencies = [
 name = "b2bua-core"
 version = "0.1.0"
 dependencies = [
+ "alloc-counter",
  "b2bua-core",
  "b2bua-sdk",
  "bounds",
  "call",
+ "insn-counter",
  "lookup-map",
  "proptest",
  "serde",
@@ -807,6 +811,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "call",
+ "insn-counter",
+ "lookup-map",
  "proptest",
  "rmp-serde",
  "serde",
@@ -878,7 +884,9 @@ name = "callfuzz-load"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "b2bua",
  "b2bua-harness",
+ "call",
  "callfuzz",
  "callshapes",
  "clap",
@@ -2139,6 +2147,7 @@ dependencies = [
  "http-net-testkit",
  "hyper",
  "hyper-util",
+ "insn-counter",
  "lock-poison",
  "metric-catalogue",
  "metric-values",
@@ -2896,6 +2905,7 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-pcap",
+ "stealable",
  "tokio",
 ]
 
@@ -2928,6 +2938,7 @@ dependencies = [
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
+ "stealable",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -2954,6 +2965,7 @@ dependencies = [
  "scenario-harness",
  "sip-net",
  "sip-net-testkit",
+ "stealable",
  "task-restart",
  "thiserror 2.0.21",
  "tokio",
@@ -4905,6 +4917,7 @@ dependencies = [
  "sip-message",
  "sip-pcap",
  "socket2",
+ "stealable",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4955,6 +4968,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "call",
+ "futures-util",
  "hmac 0.13.0",
  "layer-harness",
  "load-shed",
@@ -5089,6 +5103,7 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-retransmit",
+ "stealable",
  "tokio",
  "tokio-util",
  "tracing",
@@ -5162,6 +5177,13 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "stealable"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

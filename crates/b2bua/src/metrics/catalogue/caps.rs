@@ -76,7 +76,7 @@ pub const CAP_NEAR: Family = Family::counter(
 pub const CAP_PEAK: Family = Family::gauge(
     "b2bua_cap_peak",
     Labels::Product(&[Dim::new("cap", &ALL_CAPS)]),
-    "the largest reading of each per-call cap since the process started (ADR-0057 §9), by cap: what a turn held to its caps left its call holding (a collection's length, a service's encoded ext value in bytes, the call record's encoded body in bytes) and the actions it returned. A tripped turn reads nothing, nor does the router's own ending of a call. Each default is the largest reading over valid traffic times a factor set by what the cap costs: 20 for what a call holds at once, 100 for legs, 1000 for attempts, hundreds and more for the fuel; a cap on what grows with a call's age is a base and a rate (b2bua_cap_peak_per_hour)",
+    "the largest reading of each per-call cap since the process started (ADR-0057 §9), by cap: what a turn held to its caps left its call holding (a collection's length, a service's encoded ext value in bytes, the call record's encoded body and index keys in bytes) and the actions it returned. A tripped turn reads nothing, nor does the router's own ending of a call. Each default is the largest reading over valid traffic times a factor set by what the cap costs: 20 for what a call holds at once, 100 for legs, 1000 for attempts, hundreds and more for the fuel; a cap on what grows with a call's age is a base and a rate (b2bua_cap_peak_per_hour)",
 );
 
 pub const CAP_PEAK_PER_HOUR: Family = Family::gauge(
@@ -88,7 +88,7 @@ pub const CAP_PEAK_PER_HOUR: Family = Family::gauge(
 pub const CALL_RECORD_BYTES: Family = Family::histogram(
     "b2bua_call_record_bytes",
     Labels::None,
-    "the call record's encoded body, in bytes, at each write of a live call the record-size cap holds (B2BUA_CAP_RECORD_BYTES, ADR-0057): how large live calls grow against the cap. A tripped turn's record is not observed",
+    "the call record's encoded body and index keys, in bytes, at each write of a live call the record-size cap holds (B2BUA_CAP_RECORD_BYTES, ADR-0057): how large live calls grow against the cap. A tripped turn's record is not observed",
 );
 
 pub const CALL_WINDOW_MESSAGES: Family = Family::histogram(

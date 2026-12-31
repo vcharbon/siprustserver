@@ -19,6 +19,8 @@
 //! offerless INVITE it carries no description, PRACKed or not, a second offer
 //! being barred there (RFC 3261 §13.2.1).
 
+use std::sync::Arc;
+
 use call::helpers::RecordHolder;
 use call::{Call, DialogId, DialogSdpSession, RequestRecord, SentDescription, StreamLayout};
 use sip_message::Method;
@@ -80,7 +82,7 @@ pub(super) fn note_sent(
     completes: bool,
     displaced: Option<Box<StreamLayout>>,
 ) {
-    let sent = Box::new(SentDescription {
+    let sent = Arc::new(SentDescription {
         bytes: bytes.to_vec(),
         author: author.leg().map(str::to_string),
         displaced,

@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use call::features::{
     FeatureActivations, KeepaliveActivation, PlatformActivations, RelayFirst18xStrategy,
@@ -72,7 +73,7 @@ fn dialog(
         offered: true,
         offer_crossed: Some(Box::new(PeerDescribed {
             origin: "alice 101 5 IN IP4 198.51.100.7".into(),
-            media: vec!["audio 10000 RTP/AVP 8".into()],
+            media: ["audio 10000 RTP/AVP 8".into()].into(),
             order: vec![Some(0)],
         })),
         ..RequestRecord::relayed("INVITE", cseq + 9, cseq + 9)
@@ -163,24 +164,24 @@ fn representative_a_leg() -> Leg {
         messages: Default::default(),
         sdp_session: DialogSdpSession {
             sent_origin: Some("bob 202 3 IN IP4 203.0.113.42".into()),
-            sent_media: vec!["audio 20000 RTP/AVP 8".into(), "video 0 RTP/AVP 96".into()],
+            sent_media: ["audio 20000 RTP/AVP 8".into(), "video 0 RTP/AVP 96".into()].into(),
             sent_digest: Some(0x5eed_d16e_5700_0001),
             sent_canonical: true,
-            sent_description: Some(Box::new(SentDescription {
+            sent_description: Some(Arc::new(SentDescription {
                 bytes: b"v=0\r\no=bob 202 3 IN IP4 203.0.113.42\r\n".to_vec(),
                 author: Some("b-3".into()),
                 displaced: Some(Box::new(call::StreamLayout {
-                    media: vec!["audio 20000 RTP/AVP 8".into()],
-                    slots: vec![Some(0)],
+                    media: ["audio 20000 RTP/AVP 8".into()].into(),
+                    slots: [Some(0)].into(),
                     slots_author: Some("b-3".into()),
                 })),
             })),
-            held_description: Some(Box::new(SentDescription {
+            held_description: Some(Arc::new(SentDescription {
                 bytes: b"v=0\r\no=bob 202 2 IN IP4 203.0.113.42\r\n".to_vec(),
                 author: None,
                 displaced: None,
             })),
-            sent_slots: vec![Some(0), None],
+            sent_slots: [Some(0), None].into(),
             sent_slots_author: Some("b-3".into()),
             restated_from: Some("1 carol 303 1 IN IP4 192.0.2.3".into()),
             session_author: Some("b-2".into()),

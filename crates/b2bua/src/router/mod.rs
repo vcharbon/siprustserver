@@ -48,6 +48,7 @@ mod callouts;
 mod cancel_crossing_tests;
 mod cancel_in_consult;
 mod cannot_leave;
+mod caught_up;
 mod commit;
 mod cut_short;
 mod dead_verdict;
@@ -132,6 +133,8 @@ mod sender;
 mod session_gone_gate;
 #[cfg(all(test, feature = "media"))]
 mod session_gone_gate_tests;
+#[cfg(test)]
+mod slow_turn_tests;
 mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;
@@ -144,6 +147,8 @@ pub(crate) mod takeover_window;
 pub(crate) mod test_relay;
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(test)]
+mod thaw_flood_tests;
 mod thaw_hold;
 pub(crate) mod topology_cookie;
 #[cfg(test)]
@@ -293,6 +298,10 @@ pub struct RouterCtx {
     /// answer per request the call sent: every internal event waits past all
     /// of the call's dispatch bounds (`dispatch::class`).
     pub reentry_tx: mpsc::UnboundedSender<CallEvent>,
+    /// The router's own replication commands, taken in as the pullers' are,
+    /// behind the readmission gate. `None` on an unwired node: the receiver is
+    /// created with this sender, so the router then has none to poll.
+    pub(crate) repl_tx: Option<mpsc::UnboundedSender<ReplCommand>>,
     /// Keepalive-failure burst aggregation keyed by the failed leg's egress hop
     /// (ADR-0026): a peer going away is ONE episode — rising edge, ~5 s
     /// summaries, falling-edge totals — not one line per dead call.
@@ -318,6 +327,8 @@ pub struct RouterCtx {
     pub(crate) verdict_bounds: crate::repl::VerdictBounds,
     /// Every call's ordered outbox, released by the sync level (ADR-0055 §3).
     pub(crate) outboxes: Arc<Outboxes>,
+    /// The tasks of the replica reap still ending calls (`reclaim::reap`).
+    pub(crate) replica_endings: std::sync::atomic::AtomicUsize,
     /// Host-injected generic async-HTTP capability (ADR-0016 seam). `Arc`-shared
     /// into every per-call `ctx.clone()` exactly like `decision`/`limiter`;
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`
@@ -444,7 +455,10 @@ pub enum ReplCommand {
     ReclaimAll,
     /// **Reactive reclaim** of one call a backup just reverse-flushed to us — the
     /// flip-race straggler an acting-backup took over *after* the bulk sweep.
-    /// Held with the bulk reclaim while the node's own endpoint does not read ready.
+    /// Asked by the router itself for a call whose announce met a write of its
+    /// backup (`reclaim::announce_reclaim`): a write a bootstrap scan stored
+    /// draws no other command. Held with the bulk reclaim while the node's own
+    /// endpoint does not read ready.
     ReclaimCall(String),
     /// A backup's reverse flush the store did not take — the stored copy
     /// contains it or the two diverged — or one the store already read: the
@@ -505,7 +519,8 @@ enum Work {
     /// What `readmission` held: the arming of parked calls, then the reclaim
     /// commands in arrival order.
     Released(readmission::Released),
-    /// The next batch of the bulk reclaim's pass in progress.
+    /// The next batch of the bulk reclaim's pass in progress, and of the
+    /// writes a catch-up drew.
     BulkBatch,
     /// The thaw fence changed or a catch-up bound passed: the events it held
     /// may be free (`thaw_hold`).
@@ -524,7 +539,7 @@ enum Work {
 /// long the loop stood since its last stamp, takes in first the events the
 /// fence no longer holds, and holds its own event while the fence holds its
 /// call (`thaw_hold`). An event whose intake panics costs that event, and
-/// a run of them ends the loop (`intake`).
+/// a run of them, each of another call, ends the loop (`intake`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,
@@ -537,21 +552,25 @@ pub async fn run(
     let mut bulk = BulkReclaim::default();
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
+    let mut caught_up = caught_up::CaughtUpWrites::default();
     let mut panics = intake::PanicRun::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
-        let work = match inbox.next(&ctx, &mut readmission, &thaw, bulk.due()).await {
-            inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
-            inbox::Taken::Work(work) => work,
-            inbox::Taken::Closed => break,
-        };
+        let work =
+            match inbox.next(&ctx, &mut readmission, &thaw, bulk.due() || caught_up.due()).await {
+                inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
+                inbox::Taken::Work(work) => work,
+                inbox::Taken::Closed => break,
+            };
         let idle = pulse.age();
         pulse.turning();
         ctx.turn_probe.router_turn(&ctx.config.self_ordinal).await;
         if let Some(fence) = &ctx.thaw {
             fence.router_woke(idle.saturating_add(pulse.age()));
         }
-        for (ev, arrival) in thaw.released(&ctx) {
+        for _ in 0..thaw_hold::FREED_PER_TURN {
+            let freed = ctx.thaw.as_ref().and_then(|fence| thaw.next_free(fence));
+            let Some((ev, arrival)) = freed else { break };
             let reclaiming = intake::Reclaiming {
                 bulk: &mut bulk,
                 readmission: &mut readmission,
@@ -591,10 +610,15 @@ pub async fn run(
                     cmds = released.cmds;
                 }
             }
-            Work::BulkBatch => cmds = bulk.step(&ctx, &mut readmission, &mut parks).await,
+            Work::BulkBatch => {
+                caught_up.step(&ctx).await;
+                if bulk.due() {
+                    cmds = bulk.step(&ctx, &mut readmission, &mut parks).await;
+                }
+            }
         }
         for cmd in cmds {
-            on_repl_command(&ctx, cmd, &mut readmission, &mut bulk).await
+            on_repl_command(&ctx, cmd, &mut readmission, &mut bulk, &mut caught_up).await
         }
         pulse.waiting();
     }
@@ -602,12 +626,14 @@ pub async fn run(
 
 /// Interpret a replication-driven [`ReplCommand`] (ADR-0011 X11 / ADR-0014);
 /// a `ReclaimAll` starts the bulk reclaim's park pass in `bulk`, which holds
-/// the gate `readmission` while it runs.
+/// the gate `readmission` while it runs, and a `CaughtUp` the writes it draws
+/// in `caught_up`.
 async fn on_repl_command(
     ctx: &Arc<RouterCtx>,
     cmd: ReplCommand,
     readmission: &mut ReadmissionGate,
     bulk: &mut BulkReclaim,
+    caught_up: &mut caught_up::CaughtUpWrites,
 ) {
     match cmd {
         ReplCommand::ReclaimAll => bulk.reclaim_all(ctx, readmission),
@@ -632,8 +658,8 @@ async fn on_repl_command(
         }
         ReplCommand::CaughtUp { peer, asked } => {
             if let Some(fence) = &ctx.thaw {
-                flush_turn::offer_caught_up(ctx, &peer).await;
                 fence.caught_up(&peer, asked);
+                caught_up.owed_to(ctx, &peer);
             }
         }
     }

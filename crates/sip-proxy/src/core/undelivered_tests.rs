@@ -444,3 +444,100 @@ async fn an_answer_with_no_connection_left_is_told_as_missed() {
     assert_eq!(elsewhere.peer, handed_to_the_carrier().peer);
     assert!(missed.message.starts_with(b"SIP/2.0 486"));
 }
+
+/// The request of a worker as another proxy handed it on to be written here.
+fn handed(message: &SipMessage) -> UdpPacket {
+    UdpPacket {
+        handed: Some(Box::new(handed_to_the_carrier())),
+        ..UdpPacket::unparsed(message.image().clone(), at(WORKER), 0)
+    }
+}
+
+/// The INVITE of the call `call` as `pop` sent it to its worker, whose link gives it back.
+async fn given_back(pop: &Pop, call: &str) -> UdpPacket {
+    let invite = asks("INVITE", "", "").image().clone();
+    let invite = String::from_utf8(invite.to_vec()).expect("text").replace("undelivered", call);
+    let on = on_connection(41, CARRIER);
+    let from = (CALLER, Face::External);
+    let (_, _, worker, forwarded) = pop.proxy.takes(parsed(invite.as_bytes()), from, on).await;
+    UdpPacket { unreached: true, ..UdpPacket::unparsed(forwarded.image().clone(), worker, 0) }
+}
+
+/// The INFO of the call `call`, of the worker, for a name that leads nowhere.
+fn to_no_address(call: &str) -> UdpPacket {
+    let info = format!(
+        "INFO sip:carol@gone.example.com SIP/2.0\r\n\
+         Via: SIP/2.0/TCP {WORKER};branch=z9hG4bKw-{call}\r\n\
+         Max-Forwards: 70\r\nFrom: <sip:svc@example.com>;tag=s\r\n\
+         To: <sip:carol@example.com>;tag=c\r\nCall-ID: {call}\r\n\
+         CSeq: 1 INFO\r\nRoute: <sip:{INSIDE};lr;outbound>\r\n\
+         Contact: <sip:svc@{OUTSIDE}>\r\nContent-Length: 0\r\n\r\n"
+    );
+    UdpPacket {
+        connection: Some(sip_net::ConnectionId::new(900)),
+        ..UdpPacket::unparsed(info.into_bytes(), at(WORKER), 0)
+    }
+}
+
+/// For whom each message left, and the status of an answer.
+fn whose(sent: Vec<Sent>) -> Vec<(String, Option<u16>)> {
+    let status = |msg: &SipMessage| match msg {
+        SipMessage::Response(resp) => Some(resp.status()),
+        SipMessage::Request(_) => None,
+    };
+    sent.into_iter().map(|(_, whose, _, msg)| (whose, status(&msg))).collect()
+}
+
+/// A panic behind what left for a message another proxy handed on, one a link gives back or
+/// one no name leads anywhere for is counted, and the loop serves the next message alike.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_what_reached_nobody_leaves_the_loop_serving() {
+    let pop = pop(FirstView::given());
+    let metrics = pop.proxy.core.metrics();
+    *pop.proxy.panics.lock().unwrap() = Some(Panics::Sent(Face::External));
+    let [request, _] = written();
+    let sent = pop.proxy.reads_inside(vec![handed(&request), handed(&request)]).await;
+    assert_eq!(sent.len(), 2, "both are written");
+    assert_eq!(metrics.handling_panics(), 1);
+
+    let pop = self::pop(FirstView::given());
+    let metrics = pop.proxy.core.metrics();
+    let back = vec![given_back(&pop, "one").await, given_back(&pop, "other").await];
+    *pop.proxy.panics.lock().unwrap() = Some(Panics::Sent(Face::External));
+    let sent = pop.proxy.reads_inside(back).await;
+    assert_eq!(whose(sent), vec![("connection 41".to_string(), Some(503)); 2]);
+    assert_eq!(metrics.handling_panics(), 1);
+
+    let worker = ProxyAddr::from(at(WORKER));
+    let workers = vec![WorkerEntry::alive("w1", worker.clone())];
+    let registry = Arc::new(StaticWorkerRegistry::from_entries(workers));
+    let strategy = Arc::new(ForwardAllStrategy::new(worker));
+    let core = ProxyCoreBuilder::for_test(ProxyAddr::from(at(INSIDE)), strategy, registry);
+    let proxy = built(core.resolver(Arc::new(NoAddress)), Transport::Tls, 7);
+    let metrics = proxy.core.metrics();
+    *proxy.panics.lock().unwrap() = Some(Panics::Sent(Face::Internal));
+    let sent = proxy.reads_inside(vec![to_no_address("one"), to_no_address("other")]).await;
+    assert_eq!(whose(sent), vec![("nobody was reached".to_string(), Some(503)); 2]);
+    assert_eq!(metrics.handling_panics(), 1);
+}
+
+/// A message on its way to nobody whose handling panics before anything left is refused all
+/// the same: to the worker it is of, or to the peer whose request a link gives back.
+#[tokio::test(start_paused = true)]
+async fn what_reached_nobody_is_refused_though_its_handling_panics() {
+    let pop = pop(FirstView::given());
+    *pop.proxy.panics.lock().unwrap() = Some(Panics::Asked);
+    let [request, answer] = written();
+    let sent = pop.proxy.reads_inside(vec![handed(&request)]).await;
+    assert_eq!(whose(sent), [("nobody was reached".to_string(), Some(503))]);
+
+    let pop = self::pop(FirstView::given());
+    *pop.proxy.panics.lock().unwrap() = Some(Panics::Asked);
+    assert_eq!(pop.proxy.reads_inside(vec![handed(&answer)]).await.len(), 0);
+
+    let pop = self::pop(FirstView::given());
+    let back = given_back(&pop, "one").await;
+    *pop.proxy.panics.lock().unwrap() = Some(Panics::Asked);
+    let sent = pop.proxy.reads_inside(vec![back]).await;
+    assert_eq!(whose(sent), [("connection 41".to_string(), Some(503))]);
+}

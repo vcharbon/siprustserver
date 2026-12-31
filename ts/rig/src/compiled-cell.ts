@@ -2,8 +2,9 @@
  * A compiled cell (ADR-0060 appendix §16): what a case source yields for one
  * cell. Its id names its directory, the case and sub-case it plays name its
  * results, the pivot document is what the interpreter runs, the resources are
- * the files the document names, and the claims (§4) and the tags its
- * case carries ride beside the document, never in it. The operations a cell
+ * the files the document names, and the claims (§4), the tags its case
+ * carries and its check in code ride beside the document, never in it: the
+ * check is a function, which no file of the cell's directory holds. The operations a cell
  * asks for are its document's operation steps' (`operation-step.ts`).
  *
  * A cell is refused when a resource path leaves its directory, when its
@@ -16,6 +17,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
 import * as path from "node:path"
+import type { CaseCheck } from "./call-view.js"
 import { Name, RelativePath, Text } from "./manifest-file.js"
 import * as OperationStep from "./operation-step.js"
 import * as Planes from "./planes.js"
@@ -43,7 +45,9 @@ export const CompiledCell = Schema.Struct({
   /** The campaign tags its case carries: one stating alone runs the cell with nothing else on its lane. */
   tags: Schema.optionalKey(Schema.Array(Name)),
   /** What its case injects around the lane's target (`planes.ts`): its signalling alone where it states none. */
-  planes: Schema.optionalKey(Planes.Stated)
+  planes: Schema.optionalKey(Planes.Stated),
+  /** Its case's check in code (`call-view.ts`): a source states it in its `checks` (`case-source.ts`). */
+  check: Schema.optionalKey(Schema.declare((value: unknown): value is CaseCheck => typeof value === "function"))
 })
 export interface CompiledCell extends Schema.Schema.Type<typeof CompiledCell> {}
 

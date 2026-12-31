@@ -1,14 +1,14 @@
 /**
- * A replay's session with its tools brought up to date FIRST: a build is a
- * precondition of the run, never part of the window a real-clock lane is
- * measured in. The interpreter, and the SUT where the lane manages its own,
- * are built before the lane and the box are taken; every later call in the
- * process finds them current (`Tools.ready`).
+ * A replay made ready: its tools brought up to date, a precondition of the run
+ * and never part of the window a real-clock lane is measured in, then its job
+ * pre-checks. The interpreter, and the SUT where the lane manages its own, are
+ * built here; every later call in the process finds them current
+ * (`Tools.ready`). No lock of the run is held yet: the lane is taken batch by
+ * batch (`lane-batch.ts` `hold`).
  *
  * A build that compiled leaves the box loaded for a while after it ends, and a
  * real-clock lane reads that load as a SUT that never answered. So such a lane
- * waits {@link SETTLE_MS}, counted from the moment it holds the lane and the
- * box quiet — nothing else loads the box from then on — and the run says so
+ * waits {@link SETTLE_MS} before its first cell, and the run says so
  * on a `[timing]` line (`replay.settle`), so a rate taken across a build is
  * recognised rather than believed. What counts as the build is the build's
  * own time (`Tools.compileMs`): waiting for another process's build to finish
@@ -19,7 +19,6 @@ import * as Effect from "effect/Effect"
 import { LaneHosting, Tools } from "../deployment/index.js"
 import type * as Locks from "../locks.js"
 import type { Options } from "../options.js"
-import * as Session from "../session.js"
 import * as Timing from "../timing.js"
 import * as PreChecks from "./pre-checks.js"
 
@@ -54,7 +53,7 @@ export interface Seams {
   readonly sleep?: (ms: number) => Effect.Effect<void>
 }
 
-/** What a session is opened with beside its options. */
+/** What a replay is made ready with beside its options. */
 export interface With {
   /** Told whom a lock waits for, and `undefined` once it is taken. */
   readonly watch?: Locks.Watch
@@ -64,13 +63,12 @@ export interface With {
 }
 
 /**
- * The lane read first — a lane the deployment does not state is refused before
- * any build or lock — then the tools built, then {@link Session.forReplay}
- * held for the caller's scope, then the replay's job pre-checks run under it
+ * The lane read first (one the deployment does not state is refused before any
+ * build), then the tools built, then the replay's job pre-checks run
  * (`pre-checks.ts`, failing `PreChecks.Refused`), then the settle a
  * real-clock lane owes a build that compiled.
  */
-export const session = (options: Options, what: string, given: With = {}) =>
+export const ready = (options: Options, given: With = {}) =>
   Effect.gen(function*() {
     const watch = given.watch ?? (() => Effect.void)
     const seams = given.seams ?? {}
@@ -78,7 +76,6 @@ export const session = (options: Options, what: string, given: With = {}) =>
     const built = seams.build === undefined
       ? yield* forLane(options.lane, watch)
       : yield* seams.build(options.lane, watch)
-    yield* Session.forReplay(options, what, watch)
     yield* PreChecks.forReplay(options.paths.sessions, options.lane, given.job, watch)
     const settle = yield* settleAfter(options.lane, built)
     if (settle === 0) return

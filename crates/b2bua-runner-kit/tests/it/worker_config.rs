@@ -1,13 +1,10 @@
 //! The worker's configuration an environment states: read through a lookup,
 //! not the process's environment, and yielded without a socket bound; the
 //! configuration the bind gives the worker is that one, and what the bind
-//! and the spawn refuse of it is refused with nothing bound. Addresses are
+//! refuses of it is refused with nothing bound. Addresses are
 //! RFC 5737's and the loopback.
 
-use std::sync::Arc;
-
-use b2bua::decision::ScriptedDecisionEngine;
-use b2bua_runner_kit::{ConfigCheck, FurtherHome, RunnerEnv};
+use b2bua_runner_kit::{FurtherHome, RunnerEnv};
 
 /// An environment stating a standalone worker at `advertise`, its listen
 /// address `listen`, and a keepalive no default states.
@@ -119,33 +116,4 @@ async fn the_bind_configures_the_worker_as_its_environment_states_it() {
     let stated = read().worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
     let base = read().bind("worker-config").await.unwrap_or_else(|refusal| panic!("{refusal}"));
     assert_eq!(format!("{:?}", base.config), format!("{stated:?}"));
-}
-
-/// The stall threshold unset, 10000, under a stated catch-up and sync cap.
-#[tokio::test]
-async fn a_replicating_worker_whose_stall_threshold_a_router_turn_may_wait_out_does_not_start() {
-    let stated = |name: &str| match name {
-        "B2BUA_MODE" => Some("proxied".to_string()),
-        "B2BUA_OUTBOUND_PROXY" => Some("192.0.2.20:5060".to_string()),
-        "B2BUA_CONTACT_ADDRESS" => Some("198.51.100.1:5060".to_string()),
-        "B2BUA_CLUSTER_KEY" => Some("00".repeat(32)),
-        "B2BUA_REPL" => Some("on".to_string()),
-        "B2BUA_REPL_LISTEN" => Some("127.0.0.1:0".to_string()),
-        "B2BUA_PEERS" => Some("w1@127.0.0.1".to_string()),
-        "B2BUA_THAW_CATCHUP_MS" => Some("5000".to_string()),
-        "B2BUA_REPL_SYNC_CAP_MS" => Some("150".to_string()),
-        _ => stated("127.0.0.1:5070", "127.0.0.1:0")(name),
-    };
-    let env = RunnerEnv::from_lookup(stated).unwrap_or_else(|refusal| panic!("{refusal}"));
-    let base = env.bind("worker-config").await.unwrap_or_else(|refusal| panic!("{refusal}"));
-    let engine = ScriptedDecisionEngine::builder().build();
-    let mut deps = base.deps(Arc::new(engine), None).await;
-    deps.replication =
-        base.replication_setup_from_env().await.unwrap_or_else(|refusal| panic!("{refusal}"));
-    let refused = base.spawn(deps, Vec::new(), ConfigCheck::new()).err();
-    let refused = refused.unwrap_or_else(|| panic!("the worker started"));
-    assert!(refused.starts_with("invalid configuration: B2BUA_LOOP_STALL_MS=10000 "), "{refused}");
-    for stated in ["B2BUA_THAW_CATCHUP_MS=5000", "B2BUA_REPL_SYNC_CAP_MS=150"] {
-        assert!(refused.contains(stated), "{stated} missing from: {refused}");
-    }
 }

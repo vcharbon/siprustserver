@@ -708,7 +708,8 @@ is judged by no rule. Lint: `ref/violation-*`.
 **A failure does not end a run; being unable to go on does**, and the generic close then ends what
 the scripted legs still hold (§14). Where a replaying SUT answers a source's non-compliance
 differently from the source's own platform, the run fails on that difference and a lane's delta
-rule may accept it; the document states only what the capture holds.
+rule may accept it; the document states only what the capture holds. A run told from outside to
+hang up (§14) fails the steps it never reached.
 
 ## 12. media
 
@@ -871,12 +872,31 @@ for it plays one PCMU stream each way.
   WAV header states, or bears a name already written; `untaped`, where not 0: packets heard
   past an endpoint's tape bound, silent in the files). A file that cannot be written ends
   the keeping and fails the cell: it is removed, the files before it stay named, and
-  `audio_kept` is stated. The keeping owns the `stream-<index>.wav` files of a `media/` that
-  is a directory of the bundle's own: a `media/` that is a link is refused, and a cell clears only
-  those files, then `media/` where that leaves it empty. Under `failing` the campaign
+  `audio_kept` is stated. The keeping owns its files, of streams and of listeners (below), in a `media/`
+  that is a directory of the bundle's own: a `media/` that is a link is refused, and a cell clears
+  only those files, then `media/` where that leaves it empty. Under `failing` the campaign
   removes the files of a cell whose final status, as its stored lines read it, passes (with
   stated differences or none), following no link, and leaves `media.json` as written: a
   reader takes a file it names and does not find as removed.
+- **The audio of a listener**, beside the files per stream and kept with them: one WAV file per
+  leg, `media/heard-by-<leg>.wav`, of all the G.711 packets that the leg's endpoint took over the
+  whole call, whoever sent them: a stream that the system relayed, renumbered or changed, and
+  sources of its own. Its first sample is the start of the run, the zero of the recording's
+  `at_us`, and its last the last message recorded, or the end of the audio heard past it, so that
+  second 2 of the file is second 2 of the ladder. A source's first packet stands at the instant it
+  arrived, `playout_depth_ms` later under the audio model, and each next one where its timestamp
+  puts it from there; one that arrived over 200 ms from there stands at its arrival, never over
+  what its source said before. Two sources heard at once are added. The rest is silent, telephone
+  events too, and a leg that took nothing has a silent file. A character of the leg's id that is no
+  letter, digit, `-`, `_` or `.` is written `_`. `audio_kept` states `listeners`, one entry a
+  `leg`: its `audio` (`file`, `samples`, `rate`), absent where there is no file, and `lacks`, each
+  thing its endpoint took that the file does not hold: `why`, and the `streams` some of it is of,
+  by index. It lacks a payload type that the rig does not decode, packets past the bound of the
+  endpoint's tape, the sources past the 16 that an endpoint reads. There is no file where the
+  endpoint took such packets alone, where the file would pass `audio_max_bytes` (which the
+  listeners' files share apart from the streams'), where another leg has its name and where the
+  packets have no place on the clock of the messages. A cell in which no endpoint said or took
+  anything states no listener.
 - **The audio heard**: the site serves stream `<index>`'s file at
   `/api/triage/<capture>/cells/<run>/<cell>/audio/<index>` and `/api/runs/<id>/audio/<index>`,
   only where the bundle's own `media.json` states `shape` and `synthetic` and names
@@ -1040,6 +1060,13 @@ arrival that leaves the tail uncomposable (`crates/pivot-interpreter/src/progres
 what it holds by the RFC's own rules, read off its recording and composed by its own stack, inside
 the settle budget (`crates/pivot-interpreter/src/close.rs`). Abandoned steps raise no
 `flow-incomplete`; the verdict's `abandoned` section names them.
+
+**A run told from outside to hang up** (`crates/pivot-interpreter/src/hangup.rs`) stops its script
+where it stands and closes the same way, with three differences. Every leg ends its own dialog,
+the one that answered included, and one whose INVITE arrives after the order refuses it 480. The
+run has 10 s for it, whatever the document's budget. The steps that never ran are a
+`flow-incomplete`. A run told after its last step keeps the verdict its flow earned: that it was
+stopped is said by its outcome (`Outcome::hung_up`), never by the verdict.
 
 What the interpreter never does: read `calls` beyond leg sequencing and per-call directive
 placement, read `case.annotations`, `case.requires` or `observed`, choose a matching strictness,

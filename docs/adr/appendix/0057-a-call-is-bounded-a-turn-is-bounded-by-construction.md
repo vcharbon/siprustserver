@@ -376,8 +376,8 @@ settings' documentation, on by default. Startup refuses:
   not be torn down. A teardown takes one action per unresolved leg, far fewer
   than the legs a granted call may have dialled;
 - `B2BUA_CAP_RECORD_BYTES` above half the replication frame's cap: the frame
-  that carries a record at the cap also carries its envelope and its index
-  keys, which repeat the identifiers of the dialogs the record holds.
+  that carries a record at the cap, its body and its index keys, also carries
+  its envelope, and a record stored past the cap still fits.
 
 The upstream defaults are constants stated with their derivation from the
 scenario catalogue's heaviest shapes; a deployment sets its own from measurement

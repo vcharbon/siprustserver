@@ -22,6 +22,7 @@ fuzz
 tooling/hakit
 tooling/site-scan
 ts/viewer-app/dist
+ts/reference-pack/image/build
 tmp/abnf-fuzz-out
 **/.worktrees
 **/_TODOS.md

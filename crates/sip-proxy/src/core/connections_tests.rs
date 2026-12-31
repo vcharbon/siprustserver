@@ -33,6 +33,15 @@ pub(in crate::core) fn at(addr: &str) -> SocketAddr {
 /// What left a face: the face, for whom, to where, and the message.
 pub(in crate::core) type Sent = (Face, String, SocketAddr, SipMessage);
 
+/// Where a face panics, once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::core) enum Panics {
+    /// As it is asked which connection or which box a message goes to.
+    Asked,
+    /// Behind a message that left by this face.
+    Sent(Face),
+}
+
 struct Tap {
     face: Face,
     addr: SocketAddr,
@@ -45,15 +54,22 @@ struct Tap {
     boxes: Vec<SocketAddr>,
     /// The connections that ended.
     ended: Arc<Mutex<Vec<u64>>>,
+    panics: Arc<Mutex<Option<Panics>>>,
 }
 
 impl Tap {
+    fn panics_if_due(&self, here: Panics) {
+        let is_due = self.panics.lock().unwrap().take_if(|due| *due == here).is_some();
+        assert!(!is_due, "expected: injected");
+    }
+
     fn took(&self, whose: String, dst: SocketAddr, buf: &[u8]) -> Result<(), SendError> {
         if *self.closed.lock().unwrap() == Some(self.face) {
             let kind = sip_net::SendErrorKind::NotConnected;
             return Err(SendError { message: "no connection".into(), kind });
         }
         self.sent.lock().unwrap().push((self.face, whose, dst, parsed(buf)));
+        self.panics_if_due(Panics::Sent(self.face));
         Ok(())
     }
 }
@@ -97,9 +113,11 @@ impl UdpEndpoint for Tap {
         self.took(whose, dst, buf)
     }
     fn connection_of(&self, number: u64, _: Option<&PeerName>) -> Option<ConnectionId> {
+        self.panics_if_due(Panics::Asked);
         Some(ConnectionId::new(number))
     }
     fn is_open_to(&self, _: &PeerName, at: OpenAt) -> bool {
+        self.panics_if_due(Panics::Asked);
         match at {
             OpenAt::On(connection) => !self.ended.lock().unwrap().contains(&connection.number()),
             OpenAt::Exactly(address) => self.boxes.contains(&address),
@@ -147,8 +165,11 @@ pub(in crate::core) struct Proxy {
     pub closed: Arc<Mutex<Option<Face>>>,
     /// What its inside face reads, once the core runs.
     pub arriving_inside: Arc<Mutex<Vec<UdpPacket>>>,
+    /// What its outside face reads, once the core runs.
+    arriving_outside: Arc<Mutex<Vec<UdpPacket>>>,
     /// The connections that ended.
     ended: Arc<Mutex<Vec<u64>>>,
+    pub panics: Arc<Mutex<Option<Panics>>>,
 }
 
 /// A proxy whose outside face is over `transport`; `run` tells one start from another.
@@ -166,11 +187,13 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
     let sent = Arc::<Mutex<Vec<Sent>>>::default();
     let closed = Arc::<Mutex<Option<Face>>>::default();
     let arriving_inside = Arc::<Mutex<Vec<UdpPacket>>>::default();
+    let arriving_outside = Arc::<Mutex<Vec<UdpPacket>>>::default();
     let ended = Arc::<Mutex<Vec<u64>>>::default();
+    let panics = Arc::<Mutex<Option<Panics>>>::default();
     let tap = |face, addr| {
         let (sent, closed, ended) = (sent.clone(), closed.clone(), ended.clone());
         let arriving =
-            if face == Face::Internal { arriving_inside.clone() } else { Arc::default() };
+            if face == Face::Internal { &arriving_inside } else { &arriving_outside }.clone();
         Box::new(Tap {
             face,
             addr: at(addr),
@@ -180,6 +203,7 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
             arriving,
             boxes: vec![],
             ended,
+            panics: panics.clone(),
         })
     };
     let mut core = core
@@ -190,7 +214,7 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
         })
         .build(tap(Face::Internal, INSIDE));
     core.run = run;
-    Proxy { core, sent, closed, arriving_inside, ended }
+    Proxy { core, sent, closed, arriving_inside, arriving_outside, ended, panics }
 }
 
 impl Proxy {
@@ -207,6 +231,7 @@ impl Proxy {
             arriving: Arc::default(),
             boxes: boxes.iter().map(|addr| at(addr)).collect(),
             ended: self.ended.clone(),
+            panics: self.panics.clone(),
         };
         let outside = self.core.external.as_mut().expect("an outside face");
         outside.endpoint = Arc::new(tap(OUTSIDE, own, self.sent.clone()));
@@ -237,6 +262,16 @@ impl Proxy {
     /// What leaves as the core reads `packets` on its inside face.
     pub async fn reads_inside(self, packets: Vec<UdpPacket>) -> Vec<Sent> {
         *self.arriving_inside.lock().unwrap() = packets;
+        self.runs().await
+    }
+
+    /// What leaves as the core reads `packets` on its outside face.
+    pub async fn reads_outside(self, packets: Vec<UdpPacket>) -> Vec<Sent> {
+        *self.arriving_outside.lock().unwrap() = packets;
+        self.runs().await
+    }
+
+    async fn runs(self) -> Vec<Sent> {
         let Self { core, sent, .. } = self;
         let _ = tokio::time::timeout(std::time::Duration::from_secs(1), core.run()).await;
         let mut sent = sent.lock().unwrap();

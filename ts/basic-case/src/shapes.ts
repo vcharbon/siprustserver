@@ -4,9 +4,9 @@
  * the callee's, from it. Both open with the caller's INVITE (offer in its
  * body), the system's 100 Trying recorded, and the INVITE reaching the callee.
  *
- * - `basic_call`: the callee rings (180), answers (200, its answer in the
- *   body), both ACKs pass, and after the hold the party `ends` names sends
- *   BYE, which the other answers 200 (RFC 3261 §13, §15).
+ * - `basic_call`: the callee rings (180) for `ringsMs`, answers (200, its
+ *   answer in the body), both ACKs pass, and after `holdsMs` the party `ends`
+ *   names sends BYE, which the other answers 200 (RFC 3261 §13, §15).
  * - `invite_reject`: the callee answers the INVITE with the shape's status,
  *   the system ACKs it on leg B, the caller receives the final and ACKs it
  *   (RFC 3261 §17.1.1.3).
@@ -17,8 +17,9 @@
  * that forgets the call ends it on 481s: the hanging-up party's BYE answered
  * 481, then the other party's own BYE answered 481 (RFC 3261 §15.1.2).
  *
- * A `basic_call` asking for media is held {@link MEDIA_HOLD_MS}, and each
- * party talks from its leg's answer (`streams.ts`); an `invite_reject`
+ * A `basic_call` asking for media is held {@link MEDIA_HOLD_MS} where it
+ * states no time, and each party talks from its leg's answer until just before
+ * the hang-up (`streams.ts`); an `invite_reject`
  * answers no call, so it plays none.
  */
 import type { CaseMedia, Check, Msg } from "@sip/contracts"
@@ -41,8 +42,11 @@ const CAPABILITIES: ReadonlyArray<Msg.Header> = [
 const RING_MS = 40
 const HOLD_MS = 200
 
-/** How long an answered call asking for media is held, in ms: past the end of each party's stream (`streams.ts`). */
+/** How long an answered call asking for media is held where its case states no time, in ms: past the end of each party's stream (`streams.ts`). */
 export const MEDIA_HOLD_MS = 650
+
+/** How long the answered call of `c` is held, in ms. */
+const holdOf = (c: BasicCall): number => c.params?.holdsMs ?? (asksMedia(c) ? MEDIA_HOLD_MS : HOLD_MS)
 
 /** Whether `c` asks for its media beside its signalling. */
 const asksMedia = (c: BasicCase): boolean => c.planes?.includes("media") === true
@@ -90,7 +94,7 @@ const basicCall = (flow: CallFlow, c: BasicCall): Talks => {
     "cseq-method": "INVITE",
     headers: [...CAPABILITIES],
     body: { ref: ANSWER, rewrite: [...REWRITE] }
-  }, { from: ringing, ms: RING_MS })
+  }, { from: ringing, ms: c.params?.ringsMs ?? RING_MS })
   const answered = flow.expect("A", { status: 200, reason: "OK", "cseq-method": "INVITE", body: { mode: "sdp-present" } }, {
     from: ok,
     checks: finalChecksOf(c)
@@ -99,7 +103,7 @@ const basicCall = (flow: CallFlow, c: BasicCall): Talks => {
   const acked = flow.expect("B", { method: "ACK", cseq: 1 }, { from: ack, auto: true })
   stepAt(flow, c, "answered", acked)
   const [ender, other] = (c.params?.ends ?? "caller") === "caller" ? ["A", "B"] : ["B", "A"]
-  const bye = flow.send(ender, { method: "BYE" }, { from: acked, ms: asksMedia(c) ? MEDIA_HOLD_MS : HOLD_MS })
+  const bye = flow.send(ender, { method: "BYE" }, { from: acked, ms: holdOf(c) })
   const talks = { caller: answered, callee: acked }
   if ((c.steps ?? []).some((step) => step.at === "answered" && step.forgets === true)) {
     forgotten(flow, ender, other, bye)
@@ -147,5 +151,5 @@ export const flowOf = (c: BasicCase): Shaped => {
     return { flow }
   }
   const talks = basicCall(flow, c)
-  return asksMedia(c) ? { flow, media: streamsOf(talks) } : { flow }
+  return asksMedia(c) ? { flow, media: streamsOf(talks, holdOf(c)) } : { flow }
 }

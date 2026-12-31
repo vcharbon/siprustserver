@@ -4,14 +4,17 @@
 //! deferred terminal of any other primary released on the limiter with its CDR
 //! counted lost.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use call::CallModelState;
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use tokio::sync::Semaphore;
 
 use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
 use crate::metrics::ReapedReplica;
-use crate::store::Enveloped;
+use crate::store::{CallGuard, Enveloped};
 use crate::turn_probe::SharedStep;
 
 /// Periodic replica-store maintenance: `reap_replica` evicts every expired
@@ -36,19 +39,23 @@ use crate::turn_probe::SharedStep;
 /// `b2bua_core`.
 ///
 /// The pass shares its task with the call reaper's sweep, whose aborts free a
-/// hung turn, so it waits on no call's lock: a body whose lock a turn holds
-/// is ended by a task of its own once that turn let the lock go
-/// ([`end_after_its_holder`]). Each body is paid in a boxed future of its
-/// own, so the pass holds no body across an await, its decode included behind
-/// panic boundaries of its own ([`panicked`]), so one that panics costs no
-/// other its end.
+/// hung turn, so it waits on no call: it judges each body and evicts, and the
+/// bodies this node ends, which wait on their call's lock and on their write's
+/// replication, are settled by one task beside it ([`end_off_the_sweep`]). Each
+/// body is judged and paid in a boxed future of its own, behind panic
+/// boundaries of its own, its decode included ([`panicked`]), so one that
+/// panics costs no other its end.
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
-    for stored in &reaped.expired {
-        if let Some(body) = decoded(ctx, stored).await {
-            Box::pin(settle_expired(ctx, body, now_ms)).await;
+    let mut gone = Vec::new();
+    for stored in reaped.expired {
+        let Some(body) = decoded(ctx, &stored).await else { continue };
+        let call_ref = body.call.call_ref.clone();
+        if Box::pin(ended_here(ctx, body, now_ms)).await.is_some() {
+            gone.push(Expired { call_ref, stored });
         }
     }
+    end_off_the_sweep(ctx, gone);
     for stored in &reaped.displaced {
         if let Some(terminal) = decoded(ctx, stored).await.filter(ended_or_ending) {
             Box::pin(evict(ctx, terminal, now_ms)).await;
@@ -71,21 +78,23 @@ async fn decoded(ctx: &RouterCtx, stored: &[u8]) -> Option<Enveloped> {
     body
 }
 
-/// Settle the expired `body`, a ghost or a deferred terminal, as its primary
-/// is gone or may still serve the call ([`reap_expired_replicas`]). A
-/// judgement that panics is made once more; a second panic leaves the body
-/// alone as one whose primary may serve the call, its CDR counted lost.
-async fn settle_expired(ctx: &Arc<RouterCtx>, body: Enveloped, now_ms: i64) {
+/// The expired `body`, a ghost or a deferred terminal, when its primary is
+/// gone and this node ends it; `None` when that primary may still serve the
+/// call ([`reap_expired_replicas`]): the terminal is then evicted. A judgement
+/// that panics is made once more; a second panic leaves the body alone as one
+/// whose primary may serve the call, its CDR counted lost.
+async fn ended_here(ctx: &Arc<RouterCtx>, body: Enveloped, now_ms: i64) -> Option<Reaped> {
     let kind = match ended_or_ending(&body) {
         true => ReapedReplica::DeferredTerminal,
         false => ReapedReplica::Ghost,
     };
     match (judge(ctx, &body).await, kind) {
-        (Some(Some(gone)), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
+        (Some(Some(gone)), _) => return Some(Reaped { body, kind, gone }),
         (_, ReapedReplica::DeferredTerminal) => Box::pin(evict(ctx, body, now_ms)).await,
         (Some(None), ReapedReplica::Ghost) => {}
         (None, ReapedReplica::Ghost) => ctx.metrics.bump_repl_terminal_lost(),
     }
+    None
 }
 
 /// Whether `body` is of a call that ended or is ending.
@@ -139,15 +148,86 @@ struct Reaped {
     gone: Gone,
 }
 
-/// End `reaped` under its call's lock: at once when the lock is free, else on
-/// a task of its own once its holder let it go.
-async fn end(ctx: &Arc<RouterCtx>, reaped: Reaped, now_ms: i64) {
-    let call_ref = reaped.body.call.call_ref.clone();
-    let Some(_guard) = ctx.state.try_lock(&call_ref) else {
-        end_after_its_holder(ctx, reaped);
+/// The endings of one pass that run at a time.
+const ENDINGS: usize = 16;
+
+/// An evicted body this node is to end, as it was stored: decoded again as it
+/// is ended, so a pass that evicts many holds few decoded at a time.
+struct Expired {
+    call_ref: String,
+    stored: Arc<[u8]>,
+}
+
+/// A task of the reap ending calls, counted in
+/// [`RouterCtx::replica_endings`] while it stands.
+struct Ending(Arc<RouterCtx>);
+
+impl Ending {
+    fn new(ctx: &Arc<RouterCtx>) -> Self {
+        ctx.replica_endings.fetch_add(1, Ordering::SeqCst);
+        Self(ctx.clone())
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.replica_endings.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Settle the bodies `gone` on one task beside the sweep, each as
+/// [`settle`] does, all polled together: a call's lock is handed to the first
+/// that waits for it, polled or not, so a wait left unpolled would hold a live
+/// call's next turn. The bodies were evicted, so this task is all that is left
+/// to end them. The dispatcher tracks it before it starts, so a crash of the
+/// node stops it with the call work it runs, however close the crash; a drain
+/// waits for it, within its ceiling.
+fn end_off_the_sweep(ctx: &Arc<RouterCtx>, gone: Vec<Expired>) {
+    if gone.is_empty() {
         return;
-    };
-    Box::pin(end_locked(ctx, &call_ref, reaped, now_ms)).await;
+    }
+    let ending = Ending::new(ctx);
+    let (tracked, start) = tokio::sync::oneshot::channel::<()>();
+    let task = observe::spawn_keeping_node(stealable::run(async move {
+        if start.await.is_err() {
+            return;
+        }
+        let slots = Semaphore::const_new(ENDINGS);
+        let settling = gone.into_iter().map(|expired| settle(&ending.0, &slots, expired));
+        let mut settling: FuturesUnordered<_> = settling.collect();
+        while settling.next().await.is_some() {}
+    }));
+    ctx.dispatcher.track(task.abort_handle());
+    let _ = tracked.send(());
+}
+
+/// Settle `expired` once the turn that holds its call's lock lets it go: at
+/// once while a copy of the call is live here, whose next turn waits for the
+/// lock, else at one of the `slots`. No slot is waited for with the lock held,
+/// nor the lock with a slot held: a call's own messages wait for no ending of
+/// another, and no ending waits for another call's turn.
+async fn settle(ctx: &Arc<RouterCtx>, slots: &Semaphore, expired: Expired) {
+    loop {
+        let guard = ctx.state.lock(&expired.call_ref).await;
+        if ctx.state.contains(&expired.call_ref) {
+            return Box::pin(end(ctx, guard, expired)).await;
+        }
+        drop(guard);
+        let _slot = slots.acquire().await;
+        if let Some(guard) = ctx.state.try_lock(&expired.call_ref) {
+            return Box::pin(end(ctx, guard, expired)).await;
+        }
+    }
+}
+
+/// End `expired` under its call's lock, `_guard`, its primary judged again:
+/// one that came back since the pass judged it may serve the call.
+async fn end(ctx: &Arc<RouterCtx>, _guard: CallGuard, expired: Expired) {
+    let Some(body) = decoded(ctx, &expired.stored).await else { return };
+    let now_ms = ctx.clock.now_ms();
+    if let Some(reaped) = ended_here(ctx, body, now_ms).await {
+        end_locked(ctx, &expired.call_ref, reaped, now_ms).await;
+    }
 }
 
 /// End `reaped`, its call's lock held, unless a copy of the call is live here:
@@ -196,27 +276,10 @@ async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     ctx.metrics.bump_repl_terminal_lost();
 }
 
-/// End `reaped` on a task of its own, under its call's lock once the turn
-/// holding it let it go ([`end_locked`]). The body was evicted, so this task
-/// is all that is left to end it. The dispatcher tracks it before it starts,
-/// so a crash of the node stops it with the call work it runs, however close
-/// the crash.
-fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
-    let task_ctx = ctx.clone();
-    let (tracked, start) = tokio::sync::oneshot::channel::<()>();
-    let task = observe::spawn_keeping_node(async move {
-        if start.await.is_err() {
-            return;
-        }
-        let ctx = &task_ctx;
-        let call_ref = reaped.body.call.call_ref.clone();
-        let _guard = ctx.state.lock(&call_ref).await;
-        end_locked(ctx, &call_ref, reaped, ctx.clock.now_ms()).await;
-    });
-    ctx.dispatcher.track(task.abort_handle());
-    let _ = tracked.send(());
-}
-
+#[cfg(test)]
+mod held_locks_tests;
+#[cfg(test)]
+mod off_the_sweep_tests;
 mod panicked;
 #[cfg(test)]
 mod panicked_entry_tests;

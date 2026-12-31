@@ -13,6 +13,7 @@ use crate::initial_invite::build_initial_call;
 use crate::router::materialise::rejected_dialled_seeds;
 
 mod dead_hop;
+mod forked_leg;
 mod held_cancel;
 mod invite_left;
 mod settled_reinvite;

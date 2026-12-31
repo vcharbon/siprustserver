@@ -25,6 +25,7 @@ use crate::header::{
 use crate::parser::custom::structured_headers::top_level_comma_entries;
 use crate::sip_str::SipStr;
 use crate::types::SipHeader;
+use lookup_map::LookupSet;
 
 /// RFC 3261 §13.2.1 / §20.5 — the methods the stack accepts, on a message it
 /// answers on its own behalf: every method it relays or answers in a dialog
@@ -264,11 +265,12 @@ fn accept_value(received: &[SipHeader]) -> Option<Vec<AcceptRange>> {
     let name = HeaderName::Accept;
     let mut seen = false;
     let mut ranges: Vec<AcceptRange> = Vec::new();
+    let mut stated: LookupSet<String> = LookupSet::new();
     for line in received.iter().filter(|h| name.matches(&h.name)) {
         seen = true;
         for entry in top_level_comma_entries(line.value.as_str()) {
             let Ok(range) = AcceptRange::parse(&line.value.reslice(entry)) else { continue };
-            if !ranges.iter().any(|r| r.to_wire().eq_ignore_ascii_case(&range.to_wire())) {
+            if stated.insert(range.to_wire().to_ascii_lowercase()) {
                 ranges.push(range);
             }
         }

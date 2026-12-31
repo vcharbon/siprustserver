@@ -85,6 +85,9 @@ Four more rules cover what a lint cannot see:
 **The second line of defence.** If a defect passes these rules, the damage stays local.
 
 - The parse of a datagram runs inside `catch_unwind`. A panic there drops one datagram.
+- The proxy handles each message inside `catch_unwind`. A panic there loses one message, and
+  a new INVITE gets 503. The proxy exits only if the messages of 32 calls panic in a row
+  and it serves no other call between them.
 - A panic in the logic of one call ends that call with a normal teardown. The other calls
   continue.
 - A supervisor starts a long-lived task again when it stops.

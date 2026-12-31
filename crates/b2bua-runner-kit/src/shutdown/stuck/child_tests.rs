@@ -45,6 +45,9 @@ use crate::shutdown::serve_until_stop;
 /// Set in the child's environment, naming its [`Spin`]: the child test runs
 /// only there.
 const CHILD: &str = "POLL_WATCHDOG_CHILD";
+/// Set in the child's environment: the workers of its runtime, one in some
+/// cases, which no process of the product runs on.
+const WORKERS: &str = "POLL_WATCHDOG_WORKERS";
 /// Set in the child's environment: the hard exit bound, in place of the
 /// stuck exit's.
 const HARD_EXIT_MS: &str = "POLL_WATCHDOG_HARD_EXIT_MS";
@@ -175,7 +178,7 @@ fn run_child(spin: Spin, workers: usize, hard_exit: Option<Duration>) -> Output 
     command
         .args(["shutdown::stuck::child_tests::child", "--exact", "--ignored", "--nocapture"])
         .env(CHILD, spin.name())
-        .env("TOKIO_WORKER_THREADS", workers.to_string())
+        .env(WORKERS, workers.to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(bound) = hard_exit {
@@ -323,7 +326,8 @@ fn child() {
     let log = observe::init_production("stuck-child").expect("the log writer starts");
     let watchdog = Watchdog::process();
     crate::threads::start().expect("the runtime threads start");
-    let runtime = crate::runtime::runtime().expect("the runtime builds");
+    let workers = std::env::var(WORKERS).expect("the parent states it").parse().expect("a count");
+    let runtime = crate::runtime::runtime_of(workers).expect("the runtime builds");
     let code = runtime.block_on(async {
         let pair = Pair::start(spin).await;
         let call_ref = pair.ringing_call().await;

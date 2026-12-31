@@ -247,7 +247,7 @@ time is left, each request gets 200 ms. If the backend does not answer in that t
 
 | Backend | Bound | When it does not answer | Effect on calls |
 |---|---|---|---|
-| Decision service | 5 s in total for a call setup | The worker stops sending when 3 requests in 2 s get no answer of any kind. It probes each second. | New calls get 503. Calls in progress continue. |
+| Decision service | 5 s in total for a call setup | The worker stops sending when the requests of 3 calls in 2 s get no answer of any kind (`<P>_BREAKER_REQUESTS`). It probes each second. | New calls get 503. Calls in progress continue. |
 | Call limiter | 150 ms for an admit | The call is admitted without a count. | No call is refused. A limit can be passed during the failure. |
 | CDR sink | A queue of 1 024 records | The worker drops the record and counts the drop. | None on calls. |
 
@@ -304,6 +304,7 @@ A call cannot stay in a worker with no owner.
 | The event loop still does not turn | 15 s | The process exits. With HA, the backups take the calls. |
 | One call spends 10 s of CPU in one step | A watchdog thread reads the CPU time of each runtime thread | The worker leaves that call to its parties and exits with code 70. |
 | A long-lived task panics | Immediate | The task starts again after 1 s. |
+| The proxy panics on a message | Immediate | That message is lost. A new INVITE gets 503. The other calls continue. If the messages of 32 calls panic in a row and it serves no other call between them, the process exits. |
 | The logic of one call panics | Immediate | That call is torn down on the wire and released. The other calls continue. |
 
 An overload is none of these faults. A UDP input queue that never empties holds no event loop:

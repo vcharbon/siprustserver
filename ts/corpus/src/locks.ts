@@ -3,17 +3,16 @@
  *
  * What is shared is the BOX, never the session tree: run bundles are named by
  * the store, cases by their content and a prep number comes from a sequence,
- * so no two commands write over each other's files. Two kinds of thing are
- * left, shared differently:
+ * so no two commands write over each other's files. Two locks are left, and a
+ * wait says which of the two it is:
  *
- * - **a box-wide singleton** — a lane whose SUT is one per host, a build that
- *   one host can run once at a time — takes a named exclusive lock under the
- *   deployment's lock root (`Roots.locks`), outside every checkout, so two
- *   checkouts contend for it too;
- * - **the box's QUIET**, the one shared thing that is about CPU: a real-clock
- *   lane measures wall time, so a neighbour's cells would time its cells out.
- *   The box takes a readers-writer lock: a real-clock replay holds it alone,
- *   every other replay holds it with the rest.
+ * - **the needed lock** ({@link exclusive}) is on a thing two commands cannot
+ *   use at once: an address a lane binds or drives, a build one host runs once
+ *   at a time. It is named under the deployment's lock root (`Roots.locks`),
+ *   outside every checkout, so two checkouts contend for it too;
+ * - **the load limit** ({@link largeAlone}, {@link largeTogether}) keeps large
+ *   replays from filling the box's memory together, and nothing else. It is a
+ *   readers-writer lock that large replays alone take (`session.ts`).
  *
  * A readers-writer lock is writer-preferring: the writer's marker goes in
  * first and holds new readers off, then the readers already in are waited out.
@@ -24,8 +23,8 @@
  *
  * Taking a lock polls on the fiber; the caller's `watch` hears each blocker
  * as it changes, and `undefined` once the lock is taken or refused, so a
- * job's row can say whom it waits for. The blocker is printed every
- * {@link REPORT_MS} besides.
+ * job's row can say whom it waits for. The blocker is printed as it changes,
+ * then every {@link REPORT_MS}.
  */
 import { Liveness } from "@sip/toolchain"
 import * as Console from "effect/Console"
@@ -92,8 +91,8 @@ const liveHolder = Effect.fn("Locks.liveHolder")(function*(file: string) {
   return undefined
 })
 
-const describe = (holder: Holder, what: string): string =>
-  `pid ${holder.pid} has ${what} (${holder.what}, since ${holder.since})`
+/** `holder` as a wait or a refusal names it. */
+const named = (holder: Holder): string => `pid ${holder.pid} (${holder.what}, since ${holder.since})`
 
 /** The lock on `file`, released by removing it. */
 const takenOn = (fs: FileSystem.FileSystem, file: string): Taken => ({
@@ -110,9 +109,10 @@ const draftOf = (file: string): string => `${file}.${process.pid}.${++drafts}.dr
  * Take `file`, or say who has it. The holder is written whole to a draft of
  * its own, then hard-linked into place — the link fails where the file
  * exists — so two callers racing for one lock cannot both win it, and no
- * reader ever finds a holder's file half written.
+ * reader ever finds a holder's file half written. `thing` is what a refusal
+ * calls what the file locks.
  */
-const claim = Effect.fn("Locks.claim")(function*(file: string, what: string, now: string) {
+const claim = Effect.fn("Locks.claim")(function*(file: string, what: string, now: string, thing: string = file) {
   const fs = yield* FileSystem.FileSystem
   yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(Effect.ignore)
   const draft = draftOf(file)
@@ -125,7 +125,7 @@ const claim = Effect.fn("Locks.claim")(function*(file: string, what: string, now
   return yield* Effect.gen(function*() {
     if (yield* linked) return takenOn(fs, file) as Taken | Held
     const holder = yield* liveHolder(file)
-    if (holder !== undefined) return { held: describe(holder, file) } satisfies Held
+    if (holder !== undefined) return { held: `${thing}, held by ${named(holder)}` } satisfies Held
     if (yield* linked) return takenOn(fs, file)
     return { held: `${file} could not be locked` } satisfies Held
   }).pipe(Effect.ensuring(fs.remove(draft, { force: true }).pipe(Effect.ignore)))
@@ -134,58 +134,81 @@ const claim = Effect.fn("Locks.claim")(function*(file: string, what: string, now
 /**
  * Attempt until nothing is in the way or the patience runs out, sleeping on
  * the fiber between attempts. Answers the blocker it gave up on, so a refusal
- * always names whom it waited for, and `undefined` on success.
+ * always names whom it waited for, and `undefined` on success; `watch` hears
+ * that the wait ended however it did, an interruption included.
  */
 const waitFor = <R>(
   attempt: Effect.Effect<string | undefined, never, R>,
   patience: Patience,
   watch: Watch
 ): Effect.Effect<string | undefined, never, R> =>
-  Effect.gen(function*() {
+  Effect.suspend(() => {
     const started = Date.now()
-    let said = 0
+    let said = started
     let last: string | undefined
-    for (;;) {
-      const who = yield* attempt
-      if (who === undefined || Date.now() - started >= patience.waitMs) {
-        if (last !== undefined) yield* watch(undefined)
-        return who
+    const wait = Effect.gen(function*() {
+      for (;;) {
+        const who = yield* attempt
+        if (who === undefined || Date.now() - started >= patience.waitMs) return who
+        const changed = who !== last
+        if (changed) {
+          last = who
+          yield* watch(who)
+        }
+        if (changed || Date.now() - said >= REPORT_MS) {
+          said = Date.now()
+          yield* Console.log(`[lock] waiting for ${who}`)
+        }
+        yield* Effect.sleep(POLL_MS)
       }
-      if (who !== last) {
-        last = who
-        yield* watch(who)
-      }
-      const waited = Date.now() - started
-      if (waited - said >= REPORT_MS) {
-        said = waited
-        yield* Console.log(`[lock] waiting for ${who}`)
-      }
-      yield* Effect.sleep(POLL_MS)
-    }
+    })
+    return Effect.ensuring(wait, Effect.suspend(() => (last === undefined ? Effect.void : watch(undefined))))
   })
 
-/** One readers-writer lock: where its holders live, and what a refusal calls it. */
-interface Guarded {
-  readonly dir: string
-  readonly name: string
-}
+/**
+ * What `attempt` takes, waited for as {@link waitFor} does, or who holds it.
+ * Each attempt is uninterruptible and what it took is given back where the
+ * take is interrupted, so an interrupted take holds nothing, wherever the
+ * interruption lands. `unnamed` is said of a refusal naming nobody.
+ */
+const takenOf = <R>(
+  attempt: Effect.Effect<Taken | Held, never, R>,
+  patience: Patience,
+  watch: Watch,
+  unnamed: string
+): Effect.Effect<Taken | Held, never, R> =>
+  Effect.suspend(() => {
+    let taken: Taken | undefined
+    const attempted = Effect.map(attempt, (outcome) => {
+      if ("held" in outcome) return outcome.held
+      taken = outcome
+      return undefined
+    })
+    return waitFor(Effect.uninterruptible(attempted), patience, watch).pipe(
+      Effect.map((blocked): Taken | Held => taken ?? { held: blocked ?? unnamed }),
+      Effect.onInterrupt(() => taken?.release ?? Effect.void)
+    )
+  })
 
-/** The box's lock under the deployment's lock root, so two checkouts share one box. */
-const boxGuard: Effect.Effect<Guarded, Roots.RootsUnstated, Roots.Service> = Effect.map(
+/** Where the load limit's holders live, under the deployment's lock root, so two checkouts share one box. */
+const limitDir: Effect.Effect<string, Roots.RootsUnstated, Roots.Service> = Effect.map(
   Effect.flatMap(Roots.Service, (roots) => roots.locks),
-  (root) => ({ dir: path.join(root, "box.lock.d"), name: "the box" })
+  (root) => path.join(root, "load-limit.d")
 )
 
-const writerFile = (guarded: Guarded): string => path.join(guarded.dir, "writer.json")
-const readerDir = (guarded: Guarded): string => path.join(guarded.dir, "readers")
+const writerFile = (dir: string): string => path.join(dir, "writer.json")
+const readerDir = (dir: string): string => path.join(dir, "readers")
 
-/** The live readers of a guarded thing, the dead ones swept out on the way past. */
-const readers = Effect.fn("Locks.readers")(function*(guarded: Guarded) {
+/** The load limit held alone by `holder`, as whoever it keeps waiting names it. */
+const heldAlone = (holder: Holder): string => `memory: a large replay runs, ${named(holder)}`
+
+/** The live large replays sharing the load limit, the dead ones swept out on the way past. */
+const readers = Effect.fn("Locks.readers")(function*(dir: string) {
   const fs = yield* FileSystem.FileSystem
-  const entries = yield* fs.readDirectory(readerDir(guarded)).pipe(Effect.orElseSucceed(() => [] as Array<string>))
+  const entries = yield* fs.readDirectory(readerDir(dir)).pipe(Effect.orElseSucceed(() => [] as Array<string>))
   const live: Array<Holder> = []
   for (const entry of entries.filter((name) => name.endsWith(".json"))) {
-    const holder = yield* liveHolder(path.join(readerDir(guarded), entry))
+    const holder = yield* liveHolder(path.join(readerDir(dir), entry))
     if (holder !== undefined) live.push(holder)
   }
   return live as ReadonlyArray<Holder>
@@ -200,35 +223,31 @@ const stamp = (): string => new Date().toISOString()
  * back, so a refused caller leaves the thing exactly as it found it.
  */
 const takeAlone = Effect.fn("Locks.takeAlone")(function*(
-  guarded: Guarded,
+  dir: string,
   what: string,
   patience: Patience,
   watch: Watch
 ) {
   const now = stamp()
-  let taken: Taken | undefined
-  const blocked = yield* waitFor(
-    Effect.map(claim(writerFile(guarded), what, now), (claimed) => {
-      if ("held" in claimed) return claimed.held
-      taken = claimed
-      return undefined
+  const marker = yield* takenOf(
+    Effect.gen(function*() {
+      const writer = yield* liveHolder(writerFile(dir))
+      if (writer !== undefined) return { held: heldAlone(writer) }
+      return yield* claim(writerFile(dir), what, now)
     }),
     patience,
-    watch
+    watch,
+    `the load limit under ${dir} could not be taken`
   )
-  if (blocked !== undefined || taken === undefined) {
-    return { held: blocked ?? `${guarded.name} could not be locked` } as Taken | Held
-  }
-  const marker = taken
+  if ("held" in marker) return marker
   const busy = yield* waitFor(
-    Effect.map(readers(guarded), (live) =>
+    Effect.map(readers(dir), (live) =>
       live.length === 0
         ? undefined
-        : `${live.length} replay(s) still holding ${guarded.name}: ` +
-          live.map((holder) => `pid ${holder.pid} (${holder.what})`).join(", ")),
+        : `memory: ${live.length} large replay(s) run, ${live.map(named).join(", ")}`),
     patience,
     watch
-  )
+  ).pipe(Effect.onInterrupt(() => marker.release))
   if (busy !== undefined) {
     yield* marker.release
     return { held: busy } as Taken | Held
@@ -245,90 +264,71 @@ let seq = 0
  * backs out rather than run under a thing being rewritten beneath it.
  */
 const takeWithOthers = Effect.fn("Locks.takeWithOthers")(function*(
-  guarded: Guarded,
+  dir: string,
   what: string,
   patience: Patience,
   watch: Watch
 ) {
   const now = stamp()
-  const file = path.join(readerDir(guarded), `${process.pid}.${++seq}.json`)
-  let taken: Taken | undefined
-  const blocked = yield* waitFor(
+  const file = path.join(readerDir(dir), `${process.pid}.${++seq}.json`)
+  return yield* takenOf(
     Effect.gen(function*() {
-      const writer = yield* liveHolder(writerFile(guarded))
-      if (writer !== undefined) return describe(writer, guarded.name)
+      const writer = yield* liveHolder(writerFile(dir))
+      if (writer !== undefined) return { held: heldAlone(writer) }
       const claimed = yield* claim(file, what, now)
-      if ("held" in claimed) return claimed.held
-      const raced = yield* liveHolder(writerFile(guarded))
-      if (raced === undefined) {
-        taken = claimed
-        return undefined
-      }
+      if ("held" in claimed) return claimed
+      const raced = yield* liveHolder(writerFile(dir))
+      if (raced === undefined) return claimed
       yield* claimed.release
-      return describe(raced, guarded.name)
+      return { held: heldAlone(raced) }
     }),
     patience,
-    watch
+    watch,
+    `the load limit under ${dir} could not be shared`
   )
-  if (blocked !== undefined || taken === undefined) {
-    return { held: blocked ?? `${guarded.name} could not be read-locked` } as Taken | Held
-  }
-  return taken as Taken | Held
 })
 
-/**
- * The box held QUIET, for a replay whose expectations are wall-clock
- * deadlines: alone box-wide, so no neighbour's cells can time a real-clock
- * cell out.
- */
-export const quiet = (
+/** The load limit taken ALONE, for a large replay on a real clock: no other large one runs beside it. */
+export const largeAlone = (
   what: string,
   patience: Patience,
   watch: Watch = unwatched
 ): Effect.Effect<Taken | Held, Roots.RootsUnstated, Requirements> =>
-  Effect.flatMap(boxGuard, (guarded) => takeAlone(guarded, what, patience, watch))
+  Effect.flatMap(limitDir, (dir) => takeAlone(dir, what, patience, watch))
 
-/**
- * The box put under LOAD, for a replay that measures no wall time: many at
- * once, and none while a real-clock replay holds the box quiet.
- */
-export const load = (
+/** The load limit SHARED, for a large simulated replay: many at once, and none while a large real-clock one runs. */
+export const largeTogether = (
   what: string,
   patience: Patience,
   watch: Watch = unwatched
 ): Effect.Effect<Taken | Held, Roots.RootsUnstated, Requirements> =>
-  Effect.flatMap(boxGuard, (guarded) => takeWithOthers(guarded, what, patience, watch))
+  Effect.flatMap(limitDir, (dir) => takeWithOthers(dir, what, patience, watch))
 
 /**
- * A box-wide singleton, by name: a build, or a lane whose SUT is one per
- * host. Named under the lock root, so two checkouts queue for the same ports
- * rather than fight over them. Each attempt is uninterruptible, so a take
- * interrupted while it waits holds nothing: a lock it got is given back.
+ * The needed lock on one thing of the box, by name: a build, an address. Named
+ * under the lock root, so two checkouts queue for the same ports rather than
+ * fight over them. A wait and a refusal call it `thing`, its file where
+ * unstated.
  */
 export const exclusive = (
   name: string,
   what: string,
   patience: Patience,
-  watch: Watch = unwatched
+  watch: Watch = unwatched,
+  thing?: string
 ): Effect.Effect<Taken | Held, Roots.RootsUnstated, Requirements> =>
   Effect.gen(function*() {
     const root = yield* Effect.flatMap(Roots.Service, (roots) => roots.locks)
     const file = path.join(root, `${name}.json`)
-    const now = stamp()
-    let taken: Taken | undefined
-    const blocked = yield* waitFor(
-      Effect.uninterruptible(Effect.map(claim(file, what, now), (claimed) => {
-        if ("held" in claimed) return claimed.held
-        taken = claimed
-        return undefined
-      })),
-      patience,
-      watch
-    ).pipe(Effect.onInterrupt(() => taken?.release ?? Effect.void))
-    if (blocked !== undefined || taken === undefined) {
-      return { held: blocked ?? `${file} could not be locked` } as Taken | Held
-    }
-    return taken as Taken | Held
+    return yield* takenOf(claim(file, what, stamp(), thing), patience, watch, `${file} could not be locked`)
+  })
+
+/** Who holds the needed lock `name`, as a wait names it; undefined where nobody does. */
+export const heldBy = (name: string): Effect.Effect<string | undefined, Roots.RootsUnstated, Requirements> =>
+  Effect.gen(function*() {
+    const root = yield* Effect.flatMap(Roots.Service, (roots) => roots.locks)
+    const holder = yield* liveHolder(path.join(root, `${name}.json`))
+    return holder === undefined ? undefined : named(holder)
   })
 
 /** Whether a take came back as the lock rather than a refusal. */

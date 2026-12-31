@@ -31,11 +31,19 @@ pub(super) fn given_up_seeds(call: &Call, now_ms: i64, reads: &ImageReads) -> Ve
 
 /// Whether `call` holds at `now_ms`, for a provisional of its hop, the CANCEL
 /// of an INVITE that left on `branch`: a re-INVITE's, in flight or sent no
-/// more, or that of a dialling INVITE Timer B ended.
+/// more, or that of a dialling INVITE Timer B ended. No image is read for a
+/// branch no INVITE of the call left on.
 pub(in crate::router) fn holds_cancel_on(call: &Call, branch: &str, now_ms: i64) -> bool {
     let on_branch = |b: &str| same_branch(b, branch);
+    let on_dialog = |l: &Leg, d: &Dialog| {
+        call::helpers::sent_invite_image(l, d).is_some_and(|s| on_branch(&s.branch))
+    };
+    let legs = || std::iter::once(&call.a_leg).chain(&call.b_legs);
     let dialling =
         call.b_legs.iter().any(|l| l.dialled_sent().is_some_and(|s| on_branch(&s.branch)));
+    if !dialling && !legs().any(|l| l.dialogs.iter().any(|d| on_dialog(l, d))) {
+        return false;
+    }
     let in_flight = if dialling { Vec::new() } else { seeds_for(call, now_ms) };
     let given_up = given_up_seeds(call, now_ms, &ImageReads::default());
     in_flight.iter().chain(&given_up).any(|seed| match seed {

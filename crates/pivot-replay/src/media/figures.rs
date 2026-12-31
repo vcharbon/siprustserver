@@ -128,6 +128,13 @@ pub struct StreamFigures {
     pub last_heard_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_sent_ms: Option<u64>,
+    /// Each stretch between the first and the last heard in which its
+    /// listener heard none of it for longer than passes unnoticed
+    /// ([`Band::Normal`]), whatever left it silent: a loss, a hold, a pause
+    /// of the speaker. From the arrival before it to the one after it, each
+    /// in ms after its due instant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silences: Vec<(u64, u64)>,
     /// The file that keeps what its listener heard, where the cell kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<StreamAudio>,
@@ -463,6 +470,7 @@ fn judged(
         counted.iter().filter_map(|(_, n)| got.and_then(|got| got.get(*n))).copied().collect();
     let first_heard_ms = arrivals.iter().min().map(|at_ms| after_due(*at_ms));
     let last_heard_ms = arrivals.iter().max().map(|at_ms| after_due(*at_ms));
+    let silences = silences(arrivals.iter().map(|at_ms| after_due(*at_ms)), ptime_ms, quality);
     let Missed { cut: cut_packets, heard: heard_count, lost: lost_packets, longest_lost } =
         missed(&counted, ptime_ms, |n| was_heard(n));
     let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
@@ -508,11 +516,28 @@ fn judged(
         first_heard_ms,
         last_heard_ms,
         last_sent_ms: sent.last().map(|(at_ms, _, _)| after_due(*at_ms)),
+        silences,
         audio: None,
         unverified: None,
         expected,
         on_socket,
     }
+}
+
+/// The [`StreamFigures::silences`] of what a listener heard at `heard_ms`,
+/// each `ptime_ms` long.
+pub(crate) fn silences(
+    heard_ms: impl IntoIterator<Item = u64>,
+    ptime_ms: u16,
+    quality: ListenerQuality,
+) -> Vec<(u64, u64)> {
+    let mut heard: Vec<u64> = heard_ms.into_iter().collect();
+    heard.sort_unstable();
+    let silent = |&(last, next): &(u64, u64)| {
+        let ms = next.saturating_sub(last).saturating_sub(u64::from(ptime_ms));
+        Band::of(ms, quality) != Band::Normal
+    };
+    heard.iter().copied().zip(heard.iter().copied().skip(1)).filter(silent).collect()
 }
 
 /// How long the system's description alone kept `run`'s endpoint from

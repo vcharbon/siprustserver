@@ -56,6 +56,7 @@ import { JobConsole } from "@sip/site/jobs"
 import { JobLaunch } from "@sip/site/launch"
 import { Links } from "@sip/site/links"
 import { LlmsRoute } from "@sip/site/llms-route"
+import { McpRoute } from "@sip/site/mcp-route"
 import { PcapList } from "@sip/site/pcaps"
 import { Reports } from "@sip/site/reports"
 import { RequestBuilder } from "@sip/site/requests"
@@ -77,6 +78,7 @@ import { createServer } from "node:http"
 import * as path from "node:path"
 import { BaseCampaignRuns } from "./base-campaign-runs.ts"
 import { BaseDeployment } from "./base-deployment.ts"
+import { sessionModulesOf } from "./base-session-modules.ts"
 import { sitePackOf } from "./base-site-catalog.ts"
 import { apply as applyWorkspace } from "./base-workspace.ts"
 
@@ -88,9 +90,10 @@ const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/openapi.json" }
 const ServerLayer = Layer.unwrap(
   Effect.gen(function*() {
     const config = yield* ViewerConfig.Service
+    const served = yield* BaseDeployment.servedOf(process.env)
     yield* Effect.logInfo(`site on ${config.publicUrl} (bound to ${config.bind} port ${config.port}) · config ${config.configPath}`)
     return HttpRouter.serve(
-      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression),
+      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, McpRoute.layer(sessionModulesOf(served?.pack)), ShellRoutes, StaticRoutes, Compression),
       { routerConfig }
     ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
   })

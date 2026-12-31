@@ -53,6 +53,7 @@ import { JobConsole } from "../src/jobs.ts"
 import { JobLaunch } from "../src/launch.ts"
 import { Links } from "../src/links.ts"
 import { LlmsRoute } from "../src/llms-route.ts"
+import { McpRoute } from "../src/mcp-route.ts"
 import { PcapList } from "../src/pcaps.ts"
 import { Reports } from "../src/reports.ts"
 import { RequestBuilder } from "../src/requests.ts"
@@ -100,6 +101,8 @@ export const stub = <I, S extends object>(
 
 /** What a test states of the store, the campaign runs and the campaign cases: per service, the members it answers. */
 export interface Members {
+  /** The files of the functions a session of `/mcp` is offered beside the general ones. */
+  readonly sessionModules?: ReadonlyArray<string>
   /** The deployment's tools; none built, with nothing deciding an extraction or a cut, where unstated. */
   readonly tools?: Layer.Layer<Tools.Service>
   readonly attachments?: Partial<ShapeOf<typeof Attachments.Service>>
@@ -227,6 +230,7 @@ export const site = (config: ViewerConfig.Values, members: Members = {}, session
       AttachmentFile.layer,
       BundleAudio.layer,
       LlmsRoute,
+      McpRoute.layer(members.sessionModules),
       ShellRoutes,
       StaticRoutes,
       Compression

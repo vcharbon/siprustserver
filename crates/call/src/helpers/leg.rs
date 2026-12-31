@@ -3,6 +3,8 @@
 //! predicates. What a leg's INVITE and dialogs record as they end lives in
 //! [`super::leg_end`].
 
+use lookup_map::LookupMap;
+
 use crate::model::{Call, CallModelState, Dialog, Leg, LegKind, LegState};
 
 /// Resolve a leg's role, defaulting from `legId` when `kind` is absent.
@@ -183,6 +185,26 @@ pub fn find_leg<'a>(call: &'a Call, leg_id: &str) -> Option<&'a Leg> {
         Some(&call.a_leg)
     } else {
         find_b_leg(call, leg_id)
+    }
+}
+
+/// The legs of a call by id, read once: what a walk over many leg ids, or over
+/// the legs of another copy of the call, meets each leg in.
+pub struct LegsById<'a>(LookupMap<&'a str, &'a Leg>);
+
+impl<'a> LegsById<'a> {
+    pub fn of(call: &'a Call) -> Self {
+        Self(every_leg(call).map(|leg| (leg.leg_id.as_str(), leg)).collect())
+    }
+
+    /// The leg `leg_id` names ([`find_leg`]).
+    pub fn get(&self, leg_id: &str) -> Option<&'a Leg> {
+        self.0.get(leg_id).copied()
+    }
+
+    /// The leg of `leg`'s id.
+    pub fn same_as(&self, leg: &Leg) -> Option<&'a Leg> {
+        self.get(&leg.leg_id)
     }
 }
 

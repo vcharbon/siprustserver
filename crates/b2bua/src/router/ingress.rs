@@ -98,16 +98,7 @@ pub(super) async fn judge(
         return;
     }
     ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Event(event));
-    // Per-method / per-(method,code) data-path counters. Every inbound SIP
-    // message lands here once, so this is the single chokepoint to meter them.
-    if let CallEvent::Sip { message, .. } = event {
-        match message.as_ref() {
-            SipMessage::Request(req) => ctx.metrics.record_request(req.method().as_str()),
-            SipMessage::Response(resp) => {
-                ctx.metrics.record_response(resp.cseq().method().as_str(), resp.status())
-            }
-        }
-    }
+    meter(ctx, event);
 
     // Per-peer timeout attribution (observability only;
     // b2bua_peer_failures_total{peer,scope,kind}). A client transaction gave up
@@ -235,20 +226,9 @@ pub(super) async fn judge(
         }
     }
 
-    let Some(class) = DispatchClass::of(event, matched_client_txn) else { return };
-    let class = match event {
-        CallEvent::Sip { home, .. } if ctx.txn.is_over_connections(sip_txn::HomeId::new(*home)) => {
-            class.received_once(event, ctx.dispatcher.has_queue(&call_ref))
-        }
-        _ => class,
-    };
-    // A copy of a replicated call's INVITE opens no call: it queues as a
-    // request of that call.
-    let class = if class.is_new_call() && !res.initial_invite {
-        DispatchClass::InDialogInvite
-    } else {
-        class
-    };
+    let queued = || ctx.dispatcher.has_queue(&call_ref);
+    let class = class_of(ctx, event, matched_client_txn, queued, res.initial_invite);
+    let Some(class) = class else { return };
     // A new INVITE is judged unless it is a copy of a call already here (live,
     // or admitted and not born yet, on the same CSeq). The check and the offer
     // run with no await between them.
@@ -310,6 +290,38 @@ pub(super) async fn judge(
             ctx.state.retain_setup_cancelled(&call_ref, |cseq| ctx.unborn.holds(&call_ref, cseq));
         }
         OwedAnswer::on(ctx, &call_ref).render(event, why, owed, admitted).await;
+    }
+}
+
+/// The dispatch class of `event`, received for a call that has a queue as
+/// `queued` states; an INVITE that `opens` no call, a copy of a replicated
+/// call's, is a request of that call.
+pub(super) fn class_of(
+    ctx: &RouterCtx,
+    event: &CallEvent,
+    matched_client_txn: bool,
+    queued: impl FnOnce() -> bool,
+    opens: bool,
+) -> Option<DispatchClass> {
+    let class = DispatchClass::of(event, matched_client_txn)?;
+    let class = match event {
+        CallEvent::Sip { home, .. } if ctx.txn.is_over_connections(sip_txn::HomeId::new(*home)) => {
+            class.received_once(event, queued())
+        }
+        _ => class,
+    };
+    Some(if class.is_new_call() && !opens { DispatchClass::InDialogInvite } else { class })
+}
+
+/// Meter `event`, a SIP message, by method or by method and status: each one
+/// received is once.
+pub(super) fn meter(ctx: &RouterCtx, event: &CallEvent) {
+    let CallEvent::Sip { message, .. } = event else { return };
+    match message.as_ref() {
+        SipMessage::Request(req) => ctx.metrics.record_request(req.method().as_str()),
+        SipMessage::Response(resp) => {
+            ctx.metrics.record_response(resp.cseq().method().as_str(), resp.status())
+        }
     }
 }
 

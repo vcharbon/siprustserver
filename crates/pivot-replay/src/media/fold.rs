@@ -46,6 +46,8 @@ pub struct LegFold {
     plan: LegPlan,
     stated: Vec<Stated>,
     met: BTreeSet<String>,
+    /// The instant of the first datagram that crossed the leg.
+    first_ms: Option<u64>,
     dialog: Dialog,
     ended_ms: Option<u64>,
     /// The instant of the refusal standing on the initial INVITE.
@@ -123,6 +125,7 @@ impl LegFold {
             plan,
             stated: Vec::new(),
             met: BTreeSet::new(),
+            first_ms: None,
             dialog: Dialog::default(),
             ended_ms: None,
             refused_ms: None,
@@ -160,6 +163,11 @@ impl LegFold {
         &self.shut
     }
 
+    /// The instant of the first datagram that crossed the leg, `None` before.
+    pub fn first_ms(&self) -> Option<u64> {
+        self.first_ms
+    }
+
     /// The instant the leg's dialog ended at, `None` while it goes on.
     pub fn ended_ms(&self) -> Option<u64> {
         self.ended_ms
@@ -167,6 +175,7 @@ impl LegFold {
 
     /// `wire` crossed the leg in `dir` at `now_ms`.
     pub fn datagram(&mut self, dir: Dir, wire: &[u8], now_ms: u64) -> Vec<Act> {
+        self.first_ms.get_or_insert(now_ms);
         if self.ended_ms.is_some() {
             return Vec::new();
         }

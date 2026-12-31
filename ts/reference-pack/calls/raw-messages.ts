@@ -6,34 +6,33 @@
  * 481 (§12.2.2); bytes that are no SIP; and two raw messages inside a call the stack plays, the
  * caller's CANCEL (§9.1) and the called party's 486.
  */
-import { bytes, CallFlow, defineFlow, sip } from "@sip/basic-case"
-import type { CompiledCell } from "@sip/rig"
+import { bytes, CallFlow, type Case, defineFlow, sip } from "@sip/basic-case"
 import { CALLEE, CALLER, Descriptions, dial, provisional } from "./shared/call.ts"
 
 /** How long nothing may come, in ms: past the 32 s of a transaction (64·T1, §17.1.1.2). */
 const SILENCE_MS = 33_000
 
 /** The cell of `flow`, claiming `records` call records. */
-const cell = (title: string, note: string, flow: CallFlow, records: number, resources: Descriptions["resources"] = {}): CompiledCell.CompiledCell =>
+const cell = (title: string, note: string, flow: CallFlow, records: number, resources: Descriptions["resources"] = {}): Case =>
   defineFlow({ title, caller: CALLER, callee: CALLEE, note }, flow, { resources, claims: { "call-records": { count: records } } })
 
 const OPENS = { ruri: { frozen: CALLEE }, from: { frozen: CALLER }, to: { frozen: CALLEE } }
 
-const withoutMaxForwards = (): CompiledCell.CompiledCell => {
+const withoutMaxForwards = (): Case => {
   const flow = new CallFlow()
   const options = flow.send("A", { method: "OPTIONS", ...OPENS }, { omit: ["Max-Forwards"], breaks: ["max-forwards"] })
   flow.expect("A", { status: 400, "cseq-method": "OPTIONS" }, { from: options })
   return cell("no max forwards", "an OPTIONS without Max-Forwards", flow, 0)
 }
 
-const withoutCallId = (): CompiledCell.CompiledCell => {
+const withoutCallId = (): Case => {
   const flow = new CallFlow()
   flow.send("A", { method: "OPTIONS", ...OPENS }, { omit: ["Call-ID"] })
   flow.silence(SILENCE_MS)
   return cell("no call id", "an OPTIONS without a Call-ID, which nothing answers", flow, 0)
 }
 
-const strayBye = (): CompiledCell.CompiledCell => {
+const strayBye = (): Case => {
   const flow = new CallFlow()
   const a = flow.leg("A")
   const bye = flow.sendRaw("A", { method: "BYE" }, (own) => sip`BYE sip:bob@${a.system} SIP/2.0
@@ -50,7 +49,7 @@ Content-Length: 0
   return cell("stray bye", "a BYE of a dialog the system does not hold", flow, 0)
 }
 
-const noSip = (): CompiledCell.CompiledCell => {
+const noSip = (): Case => {
   const flow = new CallFlow()
   flow.sendRaw("A", { method: "INVITE" }, () => sip`${bytes(0, 0xff, 0xfe)} INVITE
 not: sip
@@ -60,7 +59,7 @@ not: sip
   return cell("no sip", "bytes that are no SIP message, which nothing answers", flow, 0)
 }
 
-const rawCancel = (): CompiledCell.CompiledCell => {
+const rawCancel = (): Case => {
   const flow = new CallFlow()
   const descriptions = new Descriptions()
   const a = flow.leg("A")
@@ -87,7 +86,7 @@ Content-Length: 0
   return cell("raw cancel", "the CANCEL of a ringing INVITE, written whole", flow, 1, descriptions.resources)
 }
 
-const rawRefusal = (): CompiledCell.CompiledCell => {
+const rawRefusal = (): Case => {
   const flow = new CallFlow()
   const descriptions = new Descriptions()
   const { reached } = dial(flow, descriptions.of("caller", { version: 1, direction: "sendrecv" }))

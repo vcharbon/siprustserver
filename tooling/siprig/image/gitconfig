@@ -1,0 +1,9 @@
+# The git configuration every other one overrides (image/bin/git): the workspace's own repository first.
+# The repository's other worktrees are not in the container, so a gc there never takes one for deleted.
+[user]
+	name = siprig
+	email = siprig@localhost
+[safe]
+	directory = *
+[gc]
+	worktreePruneExpire = never

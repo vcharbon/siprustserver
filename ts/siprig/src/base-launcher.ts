@@ -28,7 +28,8 @@ export const ENTRIES: Partial<Record<Launcher.JobKind, readonly [string, ...Read
   cut: ["cut-cli.ts"],
   retire: ["retire-cli.ts"],
   delete: ["delete-cli.ts"],
-  inbox: ["inbox-cli.ts"]
+  inbox: ["inbox-cli.ts"],
+  fuzz: ["fuzz-cli.ts"]
 }
 
 /** The command a pack's own campaign verb is, in the directory of its image's binaries. */

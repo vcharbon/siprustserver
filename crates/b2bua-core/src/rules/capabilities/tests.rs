@@ -376,3 +376,22 @@ fn a_kind_naming_the_dialled_invite_is_read_before_a_service_dials() {
     });
     assert!(unserved_before_a_service_dials_in(Some(&features)).iter().any(|t| t == "timer"));
 }
+
+/// The set of a face that declares many media ranges is read in linear time.
+#[test]
+fn the_declared_ranges_are_read_in_linear_time() {
+    let cost = |n: usize| {
+        let ranges: Vec<String> = (0..n).map(|k| format!("application/x{k:06}")).collect();
+        let features = declaring(AdvertisedCapabilities {
+            allow: None,
+            supported: None,
+            accept: Some(ranges),
+        });
+        insn_counter::least_of_three(|| {
+            assert_eq!(originated(&features).accept().map(<[_]>::len), Some(n), "all are kept");
+        })
+        .expect("a user-space instruction counter")
+    };
+    let (few, many) = (cost(100), cost(400));
+    assert!(many <= 5 * few, "{few} instructions over 100 ranges, {many} over 400");
+}

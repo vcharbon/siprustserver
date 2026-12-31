@@ -34,7 +34,9 @@ impl ReplicatingCallStore {
     /// [`CallStore::put_call`](crate::store::CallStore::put_call),
     /// synchronously: the body and its metadata are stored and the changelog
     /// entry for `opts.peer` moved in this call, so a turn's write is in the
-    /// change log before any of its effects leaves (ADR-0055 §3).
+    /// change log before any of its effects leaves (ADR-0055 §3). A write made
+    /// from a version the call's backup wrote past
+    /// ([`PutOpts::read_bak_gen`]) moves neither.
     #[allow(clippy::too_many_arguments)]
     pub fn write_put(
         &self,
@@ -88,6 +90,16 @@ impl ReplicatingCallStore {
                 .incarnation
                 .take()
                 .or_else(|| meta.get(call_ref).and_then(|m| m.meta.incarnation.clone()));
+            let backup_wrote_since = meta.get(call_ref).is_some_and(|m| {
+                opts.read_bak_gen.is_some_and(|read| m.meta.call_bgen > read)
+                    && !is_another_call(
+                        m.meta.incarnation.as_deref(),
+                        ref_meta.incarnation.as_deref(),
+                    )
+            });
+            if backup_wrote_since {
+                return Err(StoreError::BackupWroteSince);
+            }
             let write = Write { role, direction: opts.direction, now };
             if !self.admits(&mut meta, call_ref, ref_meta.incarnation.as_deref(), &body, write) {
                 return Ok(());

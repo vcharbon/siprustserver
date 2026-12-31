@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use callfuzz::failover::FAILOVER_ID;
 use callfuzz::out::parse_seed;
-use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Gap, Only, Policy};
+use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Gap, Only, Policy, Stretch};
 use e2e_model::ShapeRegistry;
 use loadgen::app::{Args, Product, RunLayout};
 use loadgen::{Beside, CallFaults, FaultsOf};
@@ -87,6 +87,12 @@ pub struct FuzzFlags {
     /// element that answers an in-dialog request in the peer's place.
     #[arg(long)]
     pub fuzz_no_probe: bool,
+    /// Every `fz_cell` call drawn out, in the words `ring-ms=5000,talk-ms=3000,rings=4,infos=2`:
+    /// the callee answers no sooner than 5 s after it rang, the BYE goes no
+    /// sooner than 3 s after the act before it, the callee rings 4 times more
+    /// and the party that hangs up first sends 2 INFOs. No callee rings a train.
+    #[arg(long)]
+    pub fuzz_stretch: Option<Stretch>,
     /// The parties of a `fz_cell` call talk, and what each heard is written in
     /// this directory, which `callfuzz-out judge` reads. Every call must be recorded (`--background-record-every 1`).
     #[arg(long)]
@@ -144,9 +150,10 @@ impl FuzzFlags {
             only: Only::parse(&self.fuzz_only)?,
             call_seed: self.fuzz_call_seed.as_deref().map(seed).transpose()?,
             all_chars: self.fuzz_all_chars,
-            train: self.fuzz_train,
+            train: self.fuzz_train && self.fuzz_stretch.is_none(),
             change_gap: self.change_gap_ms,
             probe: base.probe && !self.fuzz_no_probe,
+            stretch: self.fuzz_stretch.unwrap_or_default(),
             ..base
         };
         for rate in &self.fuzz_rate {

@@ -217,8 +217,8 @@ interface Opening {
   failure: string | undefined
 }
 
-/** The locks `instance`'s manifest names. */
-const locksOf = (instance: Instance): ReadonlyArray<string> => instance.collector.manifest.locks ?? []
+/** The box-wide locks `instance` holds on its lane. */
+const locksOf = (instance: Instance): ReadonlyArray<string> => Collector.locksOf(instance.collector.manifest, instance.lane?.parts)
 
 /** The locks of a scope of `instances`: the union of theirs, sorted, and the labels of those naming one as their holder. */
 const scopeLocksOf =(instances: ReadonlyArray<Instance>) => ({

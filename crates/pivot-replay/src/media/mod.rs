@@ -34,7 +34,8 @@
 //!   clock, only what its own player sent; pure. `wave`: the WAV file of
 //!   such samples; pure. `keep`: those files written into the bundle, where
 //!   the lane asks for them, under its bound; under the audio model, what
-//!   the listener played out.
+//!   the listener played out. `listeners`: one more file per leg, all
+//!   that its endpoint took over the whole call (`received`).
 //!
 //! The audio is synthetic (a reference voice of `media-harness`); no
 //! payload of a capture is read.
@@ -51,11 +52,13 @@ pub mod figures;
 pub mod fold;
 pub mod keep;
 mod leaps;
+pub mod listeners;
 mod listening;
 mod outcome;
 pub mod path;
 pub mod plan;
 pub mod plane;
+pub mod received;
 pub mod report;
 mod said;
 pub mod script;

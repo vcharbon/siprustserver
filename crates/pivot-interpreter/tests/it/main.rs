@@ -13,6 +13,8 @@ mod bound_address;
 mod crossing_final;
 mod document_faults;
 mod foreign_dialog;
+mod hung_up;
+mod hung_up_silent;
 mod lane_events;
 mod mscml_echo;
 mod plan_compilation;

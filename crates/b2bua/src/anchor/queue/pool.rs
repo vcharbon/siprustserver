@@ -184,15 +184,16 @@ async fn until(due: Option<Instant>) {
     }
 }
 
-/// Run the task `body` makes until it ends; each time it panics, `recover`
-/// runs and `body` makes it again. The task dies with the supervisor.
+/// Run the task `body` makes until it ends, taken up by any free thread; each
+/// time it panics, `recover` runs and `body` makes it again. The task dies with
+/// the supervisor.
 pub(crate) async fn supervised<F, Fut>(mut body: F, mut recover: impl FnMut())
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = ()> + Send + 'static,
 {
     loop {
-        let mut task = AbortOnDrop(observe::spawn_keeping_node(body()));
+        let mut task = AbortOnDrop(observe::spawn_keeping_node(stealable::run(body())));
         match (&mut task.0).await {
             Err(error) if error.is_panic() => recover(),
             _ => return,

@@ -537,3 +537,18 @@ fn provisionals_of_two_forks_pair_in_instant_order() {
     let instants: Vec<i64> = merged.cdr_events.iter().map(|e| e.timestamp).collect();
     assert_eq!(instants, [0, 900], "two provisionals, as each copy holds");
 }
+
+/// An event pairs within its frames' reach alone: one the other copy lacks,
+/// too early for any of the other's, takes none of them, and one past the
+/// reach of the last is the other's own.
+#[test]
+fn an_event_out_of_reach_pairs_with_none() {
+    let mut container = call();
+    container.cdr_events = vec![at(bye_event("a"), 5_000), at(bye_event("a"), 0)];
+    let mut other = call();
+    other.cdr_events = vec![at(bye_event("a"), 7_001), at(bye_event("a"), 7_000)];
+
+    let merged = merge_exempt(container, &other);
+    let instants: Vec<i64> = merged.cdr_events.iter().map(|e| e.timestamp).collect();
+    assert_eq!(instants, [5_000, 0, 7_001], "7000 is 5000 in the other's frame");
+}

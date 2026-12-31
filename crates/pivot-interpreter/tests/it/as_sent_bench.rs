@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use pivot_interpreter::{
-    Booking, ClockMode, Dir, Lane, Outcome, RunConfig, Sut, UriComposer, VerdictStatus,
+    Booking, ClockMode, Dir, HangUp, Lane, Outcome, RunConfig, Sut, UriComposer, VerdictStatus,
 };
 use pivot_schema::bundle::RecordedMessage;
 use pivot_schema::PivotV3;
@@ -41,6 +41,7 @@ pub struct Bench {
     pub h: Harness,
     pub alice: Agent,
     pub sys: Agent,
+    pub hangup: HangUp,
     dir: PathBuf,
 }
 
@@ -51,7 +52,7 @@ impl Bench {
         let sys = h.agent("sys", "127.0.0.1:5193").await;
         let dir = std::env::temp_dir().join(format!("pivot-as-sent-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("resources")).expect("the case directory");
-        Bench { h, alice, sys, dir }
+        Bench { h, alice, sys, hangup: HangUp::default(), dir }
     }
 
     /// Store `bytes` as the resource `name` of the case.
@@ -96,6 +97,7 @@ impl Bench {
             injector: None,
             tap: None,
             window: pivot_interpreter::Window::NONE,
+            hangup: self.hangup.clone(),
             reader: std::sync::Arc::new(sip_message::CustomParser::built()),
         };
         pivot_interpreter::replay(document, config, lane, &Idle, &self.dir.join("bundle"))

@@ -36,6 +36,8 @@ export interface Pacing {
   readonly concurrency: number
   /** The least time between two starts; none when unset. */
   readonly startIntervalMs?: number
+  /** Whether the starts left are spaced no more: a stop was asked, so they place no call. */
+  readonly hurried?: (() => boolean) | undefined
 }
 
 /**
@@ -61,7 +63,7 @@ export const schedule = <C extends Locked, A, E, R>(
     const starts = yield* Semaphore.make(1)
     let nextStart = 0
     const paced = Effect.gen(function*() {
-      if (pacing.startIntervalMs === undefined) return
+      if (pacing.startIntervalMs === undefined || pacing.hurried?.() === true) return
       const now = yield* Clock.currentTimeMillis
       const at = Math.max(now, nextStart)
       nextStart = at + pacing.startIntervalMs
