@@ -682,6 +682,11 @@ const FORK_TAG: &str = "fork-b";
 /// The callee's 180 under To-tag `tag` to the INVITE that dialled `b-1`
 /// ([`call::testkit::dialled_leg`]: From-tag `ours`, CSeq 1).
 fn callee_180(tag: &str) -> SipMessage {
+    callee_180_stating(tag, "")
+}
+
+/// [`callee_180`] stating `lines`, each with its line end.
+fn callee_180_stating(tag: &str, lines: &str) -> SipMessage {
     let raw = format!(
         "SIP/2.0 180 Ringing\r\n\
          Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-dial\r\n\
@@ -690,7 +695,7 @@ fn callee_180(tag: &str) -> SipMessage {
          Call-ID: b-1-call-id\r\n\
          CSeq: 1 INVITE\r\n\
          Contact: <sip:5550100@192.0.2.20:5060>\r\n\
-         Content-Length: 0\r\n\r\n"
+         {lines}Content-Length: 0\r\n\r\n"
     );
     CustomParser::new().parse(raw.as_bytes()).expect("a readable 180")
 }
@@ -740,4 +745,26 @@ fn a_callee_1xx_after_its_invites_non_2xx_final_reaches_no_rule() {
         [(RING_TAG, Verdict::LateProvisional), (FORK_TAG, Verdict::LateProvisional)],
         "after the 603, each 180 is a late provisional"
     );
+}
+
+/// On a call going away an unreliable 1xx that would open a further early
+/// dialog on its leg reaches no rule. The leg's first provisional does (it
+/// frees the CANCEL held for it, RFC 3261 §9.1), and so do one of a dialog
+/// held and a reliable one, owed its PRACK (RFC 3262 §4).
+#[test]
+fn a_new_ring_on_a_call_going_away_reaches_no_rule() {
+    let mut going = call_with_callee_rung(None);
+    going.state = CallModelState::Terminating;
+    assert_eq!(callee_180_verdict(&going, FORK_TAG), Verdict::LateProvisional);
+    assert!(matches!(callee_180_verdict(&going, RING_TAG), Verdict::Pass(_)), "a dialog held");
+    let reliable = callee_180_stating(FORK_TAG, "Require: 100rel\r\nRSeq: 7\r\n");
+    let event = CallEvent::sip(reliable, src());
+    let read = verdict(&going, "b-1", &event, &B2buaConfig::default(), || false);
+    assert!(matches!(read, Verdict::Pass(_)), "a reliable one: {read:?}");
+    let mut silent = call_with_caller_dialog(true);
+    let leg = call::testkit::dialled_leg("b-1", "ours");
+    call::helpers::add_originated_b_leg(&mut silent, leg, 0);
+    silent.state = CallModelState::Terminating;
+    let first = callee_180_verdict(&silent, FORK_TAG);
+    assert!(matches!(first, Verdict::Pass(_)), "the leg's first: {first:?}");
 }
