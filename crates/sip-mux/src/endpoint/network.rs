@@ -155,6 +155,9 @@ impl MuxCore {
     ///   Timer G 2xx-until-ACK for answers) and absorbs the resulting duplicates,
     ///   so a rare drop is recovered instead of failing the call.
     ///
+    /// An endpoint on connections loses, holds and copies nothing, and its engine sends
+    /// nothing again hop by hop.
+    ///
     /// `seed` seeds each endpoint's loss RNG (derive it from the per-call id seed
     /// for reproducibility).
     /// `drop_nth` optionally adds the DETERMINISTIC targeted drop

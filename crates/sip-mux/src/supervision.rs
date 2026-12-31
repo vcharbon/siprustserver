@@ -13,11 +13,12 @@ use super::{MuxCore, MuxSocket};
 const CALL_ID: &str = "mux-supervision-";
 
 impl MuxCore {
-    /// From now on, each endpoint sends an OPTIONS to each of `to`, now and `every` so
-    /// often. Its answers are for nobody, and no orphans.
-    pub fn supervise(&self, to: &[SocketAddr], every: Duration) {
-        for socket in self.endpoints.values() {
-            tokio::spawn(sends(std::sync::Arc::downgrade(socket), to.to_vec(), every));
+    /// From now on, the endpoint requested at `from` sends an OPTIONS to each of `to`, now
+    /// and `every` so often. Its answers are for nobody, and no orphans.
+    pub fn supervise(&self, from: SocketAddr, to: Vec<SocketAddr>, every: Duration) {
+        let bound = self.local_addr(from).and_then(|at| self.endpoints.get(&at));
+        if let Some(socket) = bound.filter(|_| !to.is_empty()) {
+            tokio::spawn(sends(std::sync::Arc::downgrade(socket), to, every));
         }
     }
 }

@@ -59,7 +59,6 @@ mod call_task;
 pub mod case;
 pub mod catalogue;
 pub mod class;
-pub mod connections;
 pub mod ctx;
 pub mod driver;
 #[cfg(test)]

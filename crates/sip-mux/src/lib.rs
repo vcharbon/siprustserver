@@ -92,6 +92,7 @@
 
 mod buffers;
 pub mod catalogue;
+pub mod connections;
 mod correlation;
 mod datagram;
 mod demux;

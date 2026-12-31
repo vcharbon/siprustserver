@@ -212,6 +212,9 @@ pub struct Canaries {
     /// 200 or 481 (§9.2). None is an orphan.
     #[serde(default)]
     pub late_answered: u64,
+    /// Connections the SUT opened to a party that takes none, each refused.
+    #[serde(default)]
+    pub connections_refused: u64,
     /// Calls that reached the ring→answer step (the 18x-delivery denominator).
     pub ringing_expected: u64,
     /// Of those, how many saw the 18x ringing provisional (numerator). A dropped
@@ -414,6 +417,7 @@ mod tests {
                 drops_out: 5,
                 inbox_drops: 0,
                 late_answered: 2,
+                connections_refused: 1,
                 ringing_expected: 1185,
                 ringing_received: 1184,
             },

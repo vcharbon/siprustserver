@@ -41,6 +41,8 @@ pub const RELEASE_HOLD: Duration = T1_64;
 /// Covered directions (the "full bidirectional" robustness contract):
 /// - **our requests**: retransmitted (Timer A/E) until the matching response
 ///   arrives.
+/// - over connections, nothing goes again hop by hop, neither a request nor a non-2xx
+///   final (RFC 3261 §17.1.1.2, §17.1.2.2, §17.2.1): a request is held to its timeout alone.
 /// - **our INVITE answers** (2xx): retransmitted (Timer G) until the ACK
 ///   arrives — recovers a lost 2xx OR a lost ACK.
 /// - **our RELIABLE provisionals** (1xx with `Require: 100rel` + `RSeq`,
@@ -179,6 +181,11 @@ impl CallTxns {
         let _ = self.sendtap.set(tap);
     }
 
+    /// Whether what a transaction owes its next hop alone goes again until it is answered.
+    fn repeats_hop_by_hop(&self) -> bool {
+        !self.endpoint.transport().is_reliable()
+    }
+
     /// Where this engine reports its re-sends.
     fn reports(&self) -> Reports {
         Reports { sendtap: self.sendtap.clone(), taps: self.taps.clone() }
@@ -273,7 +280,7 @@ impl CallTxns {
             // SUT hop-ACK is RECOVERED (the SUT's txn layer re-ACKs each resend,
             // §17.1.1.2) instead of stranding the reject as an unACKed final. In
             // no-loss runs the ACK arrives first and this never fires.
-            if (300..700).contains(&status) {
+            if (300..700).contains(&status) && self.repeats_hop_by_hop() {
                 g.invite_non2xx
                     .entry(server)
                     .or_insert_with(|| self.spawn_response_resender(d, dst));
@@ -304,6 +311,9 @@ impl CallTxns {
         let ctl = ResendCtl::new();
         if let Some(old) = g.client.insert(txn_key(branch, method), ctl.clone()) {
             old.stop();
+        }
+        if !self.repeats_hop_by_hop() {
+            return;
         }
         spawn_resender(
             ctl,

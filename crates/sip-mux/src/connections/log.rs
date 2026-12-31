@@ -1,5 +1,6 @@
 //! When each connection of a party opened and ended, and how it ended: what tells a peer
-//! that reconnected at once from one that was late.
+//! that reconnected at once from one that was late. And each one the system opened to a
+//! party that does not listen.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -16,6 +17,8 @@ use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 
+use super::ConnectedParty;
+
 /// The most events kept: a run whose peers flap past it says how many it left out.
 const KEPT: usize = 10_000;
 
@@ -30,6 +33,8 @@ pub enum Happened {
     Broken,
     /// This side let it go.
     Dropped,
+    /// The other end opened it to a party that does not listen: closed, nothing of it read.
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,6 +62,7 @@ pub struct ConnectionEnd {
 struct Events {
     kept: Vec<ConnectionEvent>,
     left_out: u64,
+    refused: u64,
 }
 
 pub struct ConnectionLog {
@@ -81,6 +87,9 @@ impl ConnectionLog {
             });
         }
         let mut events = self.events.lock().expect("the events");
+        if happened == Happened::Refused {
+            events.refused = events.refused.saturating_add(1);
+        }
         if events.kept.len() < KEPT {
             events.kept.push(event);
         } else {
@@ -92,6 +101,11 @@ impl ConnectionLog {
     pub fn events(&self) -> (Vec<ConnectionEvent>, u64) {
         let events = self.events.lock().expect("the events");
         (events.kept.clone(), events.left_out)
+    }
+
+    /// How many times the system connected to a party that does not listen.
+    pub fn refused(&self) -> u64 {
+        self.events.lock().expect("the events").refused
     }
 
     /// Each end, from `since` to `until`, of a connection one of `parties` opened.
@@ -172,21 +186,21 @@ struct Whose {
     is_own: bool,
 }
 
-/// `inner`, each connection it secures noted.
+/// What secures `party`, each connection noted, and each one opened to it refused where it
+/// does not listen.
 pub(super) struct Noting {
-    inner: Arc<dyn Securing>,
+    party: ConnectedParty,
     log: Arc<ConnectionLog>,
-    party: SocketAddr,
 }
 
 impl Noting {
-    /// Those of the endpoint bound at `party`.
-    pub fn new(inner: Arc<dyn Securing>, log: Arc<ConnectionLog>, party: SocketAddr) -> Self {
-        Self { inner, log, party }
+    pub fn new(party: ConnectedParty, log: Arc<ConnectionLog>) -> Self {
+        Self { party, log }
     }
 
     fn noted(&self, secured: Secured, ends: Ends, is_own: bool) -> Secured {
-        let (log, whose) = (self.log.clone(), Whose { party: self.party, to: ends.peer, is_own });
+        let whose = Whose { party: self.party.at, to: ends.peer, is_own };
+        let log = self.log.clone();
         log.note(whose, Happened::Opened);
         let stream = Noted { inner: secured.stream, log, whose, has_ended: false };
         Secured { stream: Box::new(stream), ..secured }
@@ -196,7 +210,13 @@ impl Noting {
 #[async_trait]
 impl Securing for Noting {
     async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.inner.accept(stream, ends).await.map(|secured| self.noted(secured, ends, false))
+        if !self.party.listens {
+            let whose = Whose { party: self.party.at, to: ends.peer, is_own: false };
+            self.log.note(whose, Happened::Refused);
+            return Err(Insecure::Unnamed);
+        }
+        let secured = self.party.securing.accept(stream, ends).await;
+        secured.map(|secured| self.noted(secured, ends, false))
     }
 
     async fn connect(
@@ -205,35 +225,36 @@ impl Securing for Noting {
         ends: Ends,
         to: &PeerName,
     ) -> Result<Secured, Insecure> {
-        self.inner.connect(stream, ends, to).await.map(|secured| self.noted(secured, ends, true))
+        let secured = self.party.securing.connect(stream, ends, to).await;
+        secured.map(|secured| self.noted(secured, ends, true))
     }
 
     fn transport(&self) -> Transport {
-        self.inner.transport()
+        self.party.securing.transport()
     }
 
     fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
-        self.inner.expected(address)
+        self.party.securing.expected(address)
     }
 
     fn named_by(&self, address: SocketAddr) -> Option<PeerName> {
-        self.inner.named_by(address)
+        self.party.securing.named_by(address)
     }
 
     fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
-        self.inner.places(peer)
+        self.party.securing.places(peer)
     }
 
     fn knows(&self, address: IpAddr) -> bool {
-        self.inner.knows(address)
+        self.party.securing.knows(address)
     }
 
     fn own_ends_at(&self) -> Option<Duration> {
-        self.inner.own_ends_at()
+        self.party.securing.own_ends_at()
     }
 
     fn kept(&self) -> Option<watch::Receiver<Arc<[PeerName]>>> {
-        self.inner.kept()
+        self.party.securing.kept()
     }
 }
 

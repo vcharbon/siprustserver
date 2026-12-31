@@ -32,7 +32,7 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
     } else {
         "running"
     };
-    let rows = [
+    let mut rows = vec![
         (
             "elapsed",
             format!(
@@ -112,6 +112,10 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
             ),
         ),
     ];
+    if c.connections_refused > 0 {
+        let refused = flagged("refused by a party that does not listen", c.connections_refused);
+        rows.push(("connections", refused));
+    }
     out.push_str("<h2>Headline</h2><table>");
     for (label, value) in rows {
         let _ = write!(out, "<tr><th>{label}</th><td>{value}</td></tr>");

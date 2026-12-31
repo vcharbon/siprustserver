@@ -19,7 +19,7 @@ use crate::catalogue::{
     CALLS_OFFERED, GENERATOR_FAILURES, MESSAGE_RECORDS_DROPPED, NOT_PLACED, OUTCOME_RECORDS,
     RECORDS_DROPPED, RECORDS_PUSH_FAILED,
 };
-use crate::connections::PartyConnections;
+use crate::mux::connections::PartyConnections;
 
 /// The bound on each step of a push (connect, write, read the answer).
 const POST_TIMEOUT: Duration = Duration::from_secs(2);

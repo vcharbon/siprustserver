@@ -57,9 +57,9 @@ pub struct CallTuning {
 }
 
 impl CallTuning {
-    /// Whether any datagram is lost, copied, delayed or sent again.
+    /// Whether any datagram is lost, copied or delayed.
     pub fn changes_datagrams(&self) -> bool {
-        self.loses_copies() || self.retransmit || self.faults.dup_rate > 0.0
+        self.loses_copies() || self.faults.dup_rate > 0.0
     }
 
     /// Whether the call's loss model may lose or hold a copy: a drop rate, a

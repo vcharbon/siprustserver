@@ -155,11 +155,14 @@ impl SignalingNetwork for MuxNetwork {
         });
         let leg = uas.as_ref().map(|(label, _)| label.as_str());
         let seed = self.next_drop_seed();
-        let drop = Arc::new(
+        let is_faulty = !mux.endpoint.transport().is_reliable();
+        let drop = Arc::new(if is_faulty {
             DropModel::new(self.drop_rate, seed, drop_nth)
                 .with_faults(self.faults, !seed)
-                .losing(self.named_loss.filter(|lost| lost.leg == leg).map(|lost| lost.message)),
-        );
+                .losing(self.named_loss.filter(|lost| lost.leg == leg).map(|lost| lost.message))
+        } else {
+            DropModel::new(0.0, seed, None)
+        });
         let lane = Lane::new(opts.addr, opts.lane_label.as_deref(), leg);
         let taps = Taps::new(
             self.rtt_sink.clone(),

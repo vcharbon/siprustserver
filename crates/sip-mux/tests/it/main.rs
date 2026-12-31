@@ -6,6 +6,7 @@
 
 mod beside;
 mod callers;
+mod connections;
 mod gate;
 mod keys;
 mod lifetime;

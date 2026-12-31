@@ -30,7 +30,7 @@ pub use args::Args;
 use args::{base_tuning, correlation, endpoint_config, outcome_sink};
 pub use mix::check_from_user_mix;
 use mix::{resolve_mix, Mix};
-pub use over::{Over, OverArgs, CONNECTIONS_FILE};
+pub use over::{Over, OverArgs, PartyOver, CONNECTIONS_FILE};
 pub use product::{command, main, parse_from, NoFlags, Product, RunLayout, Shipped};
 use view::RunView;
 
@@ -289,6 +289,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         core: core.clone(),
         rate: rate.clone(),
         outcomes: outcomes.clone(),
+        connections: fabric.log(),
         clock: clock.clone(),
         meta: LoadRunMeta {
             started_ms,
@@ -367,7 +368,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         metrics_body(&reporter, &core, &rate, &outcomes),
     )?;
     eprintln!(
-        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}{}; \
+        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}{}{}; \
          registry_size={}; report at {}",
         outcomes.offered_total(),
         outcomes.records_written(),
@@ -375,6 +376,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         outcomes.generator_failures_total(),
         if outcomes.reconciles() { "" } else { " (UNACCOUNTED calls)" },
         lost_messages(&outcomes),
+        refused_connections(&view),
         core.registry_size(),
         args.out_dir.display()
     );
@@ -392,6 +394,15 @@ fn lost_messages(outcomes: &OutcomeSink) -> String {
     match outcomes.messages.as_ref().map_or(0, |log| log.dropped()) {
         0 => String::new(),
         n => format!(", {n} message log lines LOST"),
+    }
+}
+
+/// The connections the system opened to a party that does not listen, as the run's last
+/// line states them; empty when there is none.
+fn refused_connections(view: &RunView) -> String {
+    match view.refused_connections() {
+        0 => String::new(),
+        n => format!(", {n} connections REFUSED by a party that does not listen"),
     }
 }
 

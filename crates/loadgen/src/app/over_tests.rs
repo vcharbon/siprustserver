@@ -1,0 +1,76 @@
+use super::*;
+use clap::Parser;
+
+#[derive(Parser)]
+struct Line {
+    #[command(flatten)]
+    over: OverArgs,
+}
+
+fn at(port: u16) -> SocketAddr {
+    SocketAddr::from(([192, 0, 2, 9], port))
+}
+
+fn stated(line: &str) -> OverArgs {
+    let line = Line::try_parse_from(["loadgen"].into_iter().chain(line.split_whitespace()));
+    line.unwrap_or_else(|refused| panic!("{refused}")).over
+}
+
+/// Why the flags `line` are refused to parties at `ports`, toward 192.0.2.1:5060.
+fn refusal(line: &str, ports: [u16; 3], changes_datagrams: bool) -> Option<String> {
+    let [alice, bob, charlie] = ports.map(at);
+    let roles = [("alice", alice), ("bob", bob), ("charlie", charlie)];
+    let target = "192.0.2.1:5060".parse().expect("an address");
+    let fabric = fabric(&stated(line), &roles, target, changes_datagrams, &Clock::test_at(0));
+    fabric.err().map(|refused| refused.to_string())
+}
+
+const APART: [u16; 3] = [6000, 6001, 6002];
+const SHARED: [u16; 3] = [6000, 6000, 6000];
+const TO: &str = "--outside sip1.example@192.0.2.1:5060";
+const TO_ANOTHER: &str = "--outside sip2.example@192.0.2.1:5061";
+
+#[test]
+fn a_run_goes_where_every_party_can() {
+    for (line, ports, changes_datagrams) in [
+        (String::new(), APART, true),
+        (format!("--transport tcp {TO}"), APART, false),
+        (format!("--transport tcp {TO}"), SHARED, false),
+        (format!("--party-transport alice=tcp {TO}"), APART, true),
+        (format!("--party-transport bob=tcp {TO_ANOTHER} --no-listen bob"), APART, false),
+        (format!("--transport tcp --party-transport alice=udp,bob=udp {TO_ANOTHER}"), APART, false),
+    ] {
+        assert_eq!(refusal(&line, ports, changes_datagrams), None, "{line}");
+    }
+}
+
+#[test]
+fn what_no_party_can_do_is_refused_before_a_socket_is_bound() {
+    for (line, ports, changes_datagrams, says) in [
+        ("--transport tcp".to_string(), APART, false, "--target 192.0.2.1:5060 is no --outside"),
+        (format!("--party-transport alice=tcp {TO_ANOTHER}"), APART, false, "is no --outside"),
+        (format!("--party-transport alice=tcp {TO}/tls"), APART, false, "is no --outside"),
+        ("--party-transport bob=tcp".to_string(), APART, false, "no --outside address is for it"),
+        (format!("--transport tcp {TO}"), APART, true, "no party is on UDP"),
+        (format!("--transport tls {TO}"), APART, false, "--tls-dir"),
+        (format!("--party-transport bob=tcp {TO}"), SHARED, false, "one endpoint"),
+        (format!("--transport tcp --no-listen bob {TO}"), SHARED, false, "one endpoint"),
+        ("--no-listen bob".to_string(), APART, false, "on udp"),
+        ("--party-transport dave=udp".to_string(), APART, false, "\"dave\" is no party"),
+        ("--no-listen dave".to_string(), APART, false, "\"dave\" is no party"),
+    ] {
+        let why = refusal(&line, ports, changes_datagrams).unwrap_or_default();
+        assert!(why.contains(says), "{line}: {why:?}");
+    }
+}
+
+#[test]
+fn an_outside_address_is_for_every_party_on_connections_or_those_of_one_transport() {
+    let args = stated("--outside a.example@192.0.2.1:5060/tcp,b.example@192.0.2.1:5061/tls,c.example@192.0.2.2:5060");
+    let names = |over| args.outsides_of(over).into_iter().map(|one| one.name).collect::<Vec<_>>();
+    assert_eq!(names(Over::Tcp), ["a.example", "c.example"]);
+    assert_eq!(names(Over::Tls), ["b.example", "c.example"]);
+    for wrong in ["a.example@192.0.2.1:5060/udp", "a.example", "/tls"] {
+        assert!(wrong.parse::<Outside>().is_err(), "{wrong:?}");
+    }
+}
