@@ -54,6 +54,10 @@ export interface Heard {
   /** Seconds from the start of the case. */
   readonly from: number
   readonly to: number
+  /** Where the audio is kept, a WAV file of all that the listener heard in the whole call, silent elsewhere: its second 2 is second 2 of `from`, `to` and the messages. */
+  readonly file?: string
+  /** Why the audio kept does not hold this stretch. */
+  readonly noFile?: string
 }
 
 /** A check of a case in code: one line of text for each thing wrong with the finished call, none where nothing is. */

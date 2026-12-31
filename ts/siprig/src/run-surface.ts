@@ -78,7 +78,7 @@ export interface CaseResult extends CallView {
   readonly checked: ReadonlyArray<string>
   /** Calls or legs still open when the case was stopped. */
   readonly leftOpen: ReadonlyArray<string>
-  /** The directory of the run's files: recording, logs, `verdict.json`, which says `failed` of a call that was stopped. Where `audio` was asked for, `media/` has a WAV file for each stretch of talk and not one for each party: its index in the `media.json` of the directory is its name. */
+  /** The directory of the run's files: recording, logs, `verdict.json`, which says `failed` of a call that was stopped. Where `audio` was asked for, `media/` has the WAV file of all that each party heard (`file` in `heard`), and one for each stretch of talk, its index in the `media.json` of the directory in its name. */
   readonly bundle: string
 }
 

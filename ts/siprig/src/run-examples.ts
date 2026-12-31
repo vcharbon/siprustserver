@@ -79,8 +79,7 @@ const talk = defineBasicCase({
 })
 const spoken = yield* run(talk, { lane: "${lane}", audio: "all" })
 print(spoken, spoken.notes, spoken.results[0]?.heard)
-// media/ of this directory holds a WAV file for each stretch of talk, media.json who heard it
-print(spoken.results[0]?.bundle)
+// \`file\` of an entry is a WAV of all that its listener heard, as long as the call: its second 2 is second 2 of \`from\`, \`to\` and the messages
 // For digits or audio before the answer, start from the calls written in
 // ${CALLS}: telephone-events.ts, early-media.ts`
   },

@@ -14,12 +14,14 @@ const ACK = JSON.stringify({
   step: "s9"
 })
 
-/** Bob's stream as Alice heard it for 2 s, silent for her where `silences` says, each in ms after its start. */
-const heard = (silences?: ReadonlyArray<readonly [number, number]>) =>
+/** Bob's stream as Alice heard it for 2 s, silent for her where `silences` says, each in ms after its start, its audio kept as `kept` says in the files `audio`. */
+const heard = (silences?: ReadonlyArray<readonly [number, number]>, kept?: Readonly<Record<string, unknown>>, audio: ReadonlyArray<string> = []) =>
   new RecordedCall({
+    audio,
     recording: { B: ACK },
     pivot: { media: { streams: [{ leg: "B", sender: "peer", start: { step: "s9", after_us: 20_000 } }] } },
     media: {
+      ...(kept === undefined ? {} : { audio_kept: { level: "all", max_bytes: 9000, dropped_streams: 0, ...kept } }),
       figures: {
         legs: [],
         streams: [{
@@ -52,4 +54,16 @@ test("a hold cuts what the other party heard in two stretches", () => {
     { listener: "A", speaker: "B", from: 0.12, to: 0.72 },
     { listener: "A", speaker: "B", from: 1.52, to: 2.1 }
   ])
+})
+
+test("a stretch names the file of all that its listener heard, where it is there, or why no file holds it", () => {
+  const listeners = [{ leg: "A", file: "media/heard-by-A.wav", samples: 8000, rate: 8000 }]
+  const file = "/runs/1/media/heard-by-A.wav"
+  const said = (kept: Readonly<Record<string, unknown>>, audio: ReadonlyArray<string>) => heard(undefined, kept, audio)[0]
+  const stretch = { listener: "A", speaker: "B", from: 0.12, to: 2.1 }
+  expect(said({ listeners }, [file, "/runs/1/media/stream-0.wav"])).toEqual({ ...stretch, file })
+  expect(said({ listeners }, []), "removed since").toEqual(stretch)
+  expect(said({}, ["/runs/1/media/stream-0.wav"]), "a report of the streams alone").toEqual(stretch)
+  expect(said({ listeners, left_out: [{ stream: 0, why: "its codec" }] }, [file])).toEqual({ ...stretch, noFile: "its codec" })
+  expect(said({ dropped_listeners: ["A"] }, [])).toEqual({ ...stretch, noFile: "the audio of one case is held to 9000 bytes" })
 })

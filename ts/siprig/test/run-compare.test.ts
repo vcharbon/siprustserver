@@ -53,7 +53,7 @@ const message = (made: Made, method: string, { body = "", headers = [], start, t
 /** A result of the lane `lane` whose leg A holds `messages`, or that failed for `failures`. */
 const result = (messages: ReadonlyArray<string>, failures: ReadonlyArray<Failure> = [], config: unknown = null, lane = "lab"): CaseResult => {
   const recording = { A: messages.map((raw, at) => JSON.stringify({ dir: "out", at_us: at * 1000, seq: at + 1, leg: "A", raw })).join("\n") }
-  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, config }, "call"), lane)
+  return new CaseRun("call", failures.length === 0 ? "pass" : "failure", failures, [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, audio: [], config }, "call"), lane)
 }
 
 const INVITE = "INVITE sip:bob@biloxi.example.com SIP/2.0"

@@ -48,7 +48,7 @@ const call = (lane: string, dial: Dial, uri: string, relayed: ReadonlyArray<stri
     ].join("\n")
   }
   const config = { injected_headers: { "X-Nonce": dial.nonce }, call_headers: { c1: { "X-Pin": pinOf(dial) } } }
-  return new CaseRun("call", "pass", [], [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, config }, "call"), lane)
+  return new CaseRun("call", "pass", [], [], "/runs/1/bundles/call", new Evidenced({ recording, pivot: null, media: null, audio: [], config }, "call"), lane)
 }
 
 const pinned = ({ port }: Dial): string => `sip:192.0.2.30:${port}`

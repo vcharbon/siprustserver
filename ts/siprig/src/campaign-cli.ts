@@ -39,16 +39,15 @@
  * compiles for that cell on that lane (`@sip/campaign-runner` `overlays`):
  * the headers a pack stamps on one call's dial, say.
  * `--audio` names what each cell played in shape mode keeps of what its
- * listeners heard: one WAV per stream in its bundle, `none` (the default)
- * keeping none, `failing` those of a cell whose final status fails, `all`
- * every cell's (`@sip/campaign-runner` `kept-audio`); another word refuses
- * the line.
+ * listeners heard, one WAV per stream and one per listener in its bundle:
+ * `none` (the default) keeping none, `failing` those of a cell whose final
+ * status fails, `all` every cell's (`@sip/campaign-runner` `kept-audio`);
+ * another word refuses the line.
  * `--setup` names the operations of the rig path the run injects before its
  * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
- * A case file of the workspace imports the case form `@sip/basic-case`, and
- * the modules the pack declares (`[modules] imports`), with no package beside
- * it (`case-imports.ts`).
+ * A case file of the workspace imports by name what a session offers it, with
+ * no package beside it (`case-imports.ts`).
  *
  * Exit 0 every cell passed, 1 one failed, 2 one errored, a phase did not run,
  * the line or the configuration was refused, or the store was unreachable.
@@ -111,7 +110,7 @@ const run = Command.make("run", {
     Flag.optional
   ),
   audio: Flag.string("audio").pipe(
-    Flag.withDescription("What each listener of a shape-mode cell heard, kept as one WAV per stream in its bundle: none (the default), failing or all"),
+    Flag.withDescription("What each listener of a shape-mode cell heard, kept in its bundle as one WAV per stream and one per listener, as long as the call: none (the default), failing or all"),
     Flag.optional
   ),
   campaign: Flag.string("campaign").pipe(

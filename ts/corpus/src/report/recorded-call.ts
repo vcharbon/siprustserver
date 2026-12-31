@@ -14,12 +14,22 @@ import * as path from "node:path"
 import { inspect } from "node:util"
 import { type CellRecording, readCellRecording } from "./call-evidence.js"
 import { pivotOf, replayLadder } from "./call-ladders.js"
+import * as ListenerAudio from "./listener-audio.js"
 
 /** A bundle's files on its calls. */
 export interface Evidence extends CellRecording {
   /** Its media report; null where it holds none. */
   readonly media: unknown
+  /** The files of its kept audio, absolute. */
+  readonly audio: ReadonlyArray<string>
 }
+
+/** The files of the directory `dir`, absolute; none where it does not read. */
+const filesOf = (dir: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory(dir)).pipe(
+    Effect.map((names) => names.map((name) => path.resolve(dir, name))),
+    Effect.orElseSucceed((): ReadonlyArray<string> => [])
+  )
 
 /** The JSON at `file`; null where it does not read. */
 export const jsonAt = (file: string) =>
@@ -30,7 +40,10 @@ export const jsonAt = (file: string) =>
 
 /** What the bundle at `dir` holds of its calls. */
 export const evidenceOf = (dir: string) =>
-  Effect.map(Effect.all([readCellRecording(dir), jsonAt(path.join(dir, "media.json"))]), ([recorded, media]): Evidence => ({ ...recorded, media }))
+  Effect.map(
+    Effect.all([readCellRecording(dir), jsonAt(path.join(dir, "media.json")), filesOf(path.join(dir, ListenerAudio.DIR))]),
+    ([recorded, media, audio]): Evidence => ({ ...recorded, media, audio })
+  )
 
 const text = new TextDecoder()
 
@@ -125,19 +138,20 @@ const legsOf = (recording: RunRecording, pivot: unknown): ReadonlyArray<Leg> => 
 const seconds = (us: number): number => Math.round(us / 1000) / 1000
 
 /** Each stretch of audio that a party of the case heard, on the clock of its messages. */
-const heardOf = (recording: RunRecording, { media, pivot }: Evidence): ReadonlyArray<Heard> => {
+const heardOf = (recording: RunRecording, { audio, media, pivot }: Evidence): ReadonlyArray<Heard> => {
   const report = media === null ? undefined : readReplayMedia(media, [])
   if (report === undefined) return []
   const instants = stepInstants(recording.messages)
+  const heardIn = ListenerAudio.heardIn(media, audio)
   return replayedStreams(pivot, report, []).flatMap((one) => {
     const due = runDueUs(instants, one)
     if (one.outcome.kind !== "judged" || due === undefined) return []
-    const { firstHeardMs, fromLeg, lastHeardMs, silencesMs = [], toLeg } = one.outcome.figures
+    const { firstHeardMs, fromLeg, lastHeardMs, silencesMs = [], stream, toLeg } = one.outcome.figures
     if (toLeg === undefined || firstHeardMs === undefined || lastHeardMs === undefined) return []
     const at = (ms: number) => seconds(due + ms * 1000)
     const starts = [firstHeardMs, ...silencesMs.map(([, to]) => to)]
     const ends = [...silencesMs.map(([from]) => from), lastHeardMs]
-    return starts.map((from, n) => ({ listener: toLeg, speaker: fromLeg, from: at(from), to: at(ends[n] ?? lastHeardMs) }))
+    return starts.map((from, n) => ({ listener: toLeg, speaker: fromLeg, from: at(from), to: at(ends[n] ?? lastHeardMs), ...heardIn(toLeg, stream) }))
   })
 }
 

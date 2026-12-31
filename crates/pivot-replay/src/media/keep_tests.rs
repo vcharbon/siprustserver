@@ -9,10 +9,10 @@ use crate::media::report::judge;
 use crate::spec::{MediaJudging, DEFAULT_AUDIO_MAX_BYTES};
 
 /// A bundle directory of its own for `label`, empty, removed when dropped.
-struct Bundle(PathBuf);
+pub(in crate::media) struct Bundle(pub(in crate::media) PathBuf);
 
 impl Bundle {
-    fn new(label: &str) -> Self {
+    pub(in crate::media) fn new(label: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("pivot-replay-keep-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -25,7 +25,7 @@ impl Bundle {
     }
 
     /// The names under its [`DIR`], sorted.
-    fn kept(&self) -> Vec<String> {
+    pub(in crate::media) fn kept(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(self.media())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -67,7 +67,7 @@ fn judged(heard: &[u16]) -> (MediaTrace, Vec<LegRun>, MediaReport) {
 
 /// Alice playing two streams to Bob, 0 from source 0xA and 1 from 0xB, ten
 /// packets each, every one relayed to Bob and on his tape, judged.
-fn two_streams() -> (MediaTrace, Vec<LegRun>, MediaReport) {
+pub(in crate::media) fn two_streams() -> (MediaTrace, Vec<LegRun>, MediaReport) {
     let all: Vec<u16> = (0..10).collect();
     let first = sent_and_relayed(10, &all);
     let second = first.iter().map(|&(from, to, _, seq, at)| (from, to, 0xB, seq, at));
@@ -94,11 +94,11 @@ fn two_streams() -> (MediaTrace, Vec<LegRun>, MediaReport) {
     (trace, runs, report)
 }
 
-fn keeping(max_bytes: u64) -> AudioKeeping {
+pub(in crate::media) fn keeping(max_bytes: u64) -> AudioKeeping {
     AudioKeeping { level: KeepAudio::All, max_bytes }
 }
 
-fn samples_of(file: &Path) -> Vec<i16> {
+pub(in crate::media) fn samples_of(file: &Path) -> Vec<i16> {
     let bytes = std::fs::read(file).unwrap();
     bytes[44..].chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect()
 }
@@ -138,7 +138,10 @@ fn each_taped_stream_is_one_wav_named_on_its_stream_with_its_offset_and_length()
             level: KeepAudio::All,
             max_bytes: DEFAULT_AUDIO_MAX_BYTES,
             dropped_streams: 0,
-            untaped: 0
+            untaped: 0,
+            listeners: Vec::new(),
+            dropped_listeners: Vec::new(),
+            left_out: Vec::new(),
         })
     );
     assert_eq!(out.kept(), ["stream-0.wav"], "the files written are those named");
@@ -257,12 +260,13 @@ fn clearing_a_bundle_removes_the_audio_a_previous_cell_kept_and_nothing_else() {
     clear(&out.0).unwrap();
     assert!(!out.media().exists());
     clear(&out.0).unwrap();
-    for name in ["notes.txt", "stream-1.wav.bak", "stream-.wav", "stream-x.wav", "stream-2.wav"] {
+    let left = ["heard-by-.wav", "notes.txt", "stream-.wav", "stream-1.wav.bak", "stream-x.wav"];
+    for name in ["stream-2.wav", "heard-by-A.wav"].into_iter().chain(left) {
         std::fs::create_dir_all(out.media()).unwrap();
         std::fs::write(out.media().join(name), b"x").unwrap();
     }
     clear(&out.0).unwrap();
-    assert_eq!(out.kept(), ["notes.txt", "stream-.wav", "stream-1.wav.bak", "stream-x.wav"]);
+    assert_eq!(out.kept(), left);
 }
 
 #[test]

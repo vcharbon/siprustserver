@@ -15,7 +15,7 @@ export interface Evidence extends CallEvidence {
 }
 
 /** What a case that wrote no bundle holds. */
-export const NONE: Evidence = { recording: {}, pivot: null, media: null, config: null }
+export const NONE: Evidence = { recording: {}, pivot: null, media: null, audio: [], config: null }
 
 /** What the bundle at `dir` holds; nothing where its case wrote none. */
 export const evidenceOf = (dir: string | undefined) =>

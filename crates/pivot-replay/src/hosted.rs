@@ -368,7 +368,7 @@ fn body(
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
-            media_lane.judge(&binder, &runs, case, &mut outcome.verdict);
+            media_lane.judge(&binder, &runs, case, outcome);
         }
     }
     let judged = sides.as_ref().filter(|_| run.sends_from_its_sides());

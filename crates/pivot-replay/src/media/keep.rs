@@ -14,8 +14,9 @@
 //! played, any source of the system's own mixed in; a stream it left
 //! unverified keeps no file. A cell's files together
 //! hold the lane's byte bound at most:
-//! a stream whose file would pass it is not written, and counted. The
-//! keeping owns its `stream-<index>.wav` files under a [`DIR`] that is a
+//! a stream whose file would pass it is not written, and counted. Beside
+//! them stands one file per listener ([`super::listeners`]). The
+//! keeping owns the files of both kinds under a [`DIR`] that is a
 //! directory of the bundle's own, never a link, and nothing else there.
 
 use std::collections::BTreeSet;
@@ -27,6 +28,8 @@ use rtp_trace::MediaTrace;
 use serde::{Deserialize, Serialize};
 
 use super::director::LegRun;
+use super::figures::StreamFigures;
+use super::listeners::{self, LeftOut, ListenerAudio};
 use super::report::MediaReport;
 use super::voice::Voice;
 use super::{audio, tape, wave};
@@ -52,7 +55,10 @@ pub struct StreamAudio {
 /// written, each one whose file would pass that bound, would pass the 4 GiB
 /// a WAV header states, or bears a name already written; and `untaped`
 /// packets its listeners heard past their tape's bound, silent in the
-/// files. Under `failing` the campaign removes the files of a cell whose
+/// files. `listeners` are the files of all that each leg heard, `max_bytes`
+/// together too, `dropped_listeners` the legs whose file is not written for
+/// the reasons a stream's is not, and `left_out` the streams heard that no
+/// listener's file holds. Under `failing` the campaign removes the files of a cell whose
 /// final status passes and leaves this report as written: a file it names
 /// may be gone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +68,12 @@ pub struct AudioKept {
     pub dropped_streams: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub untaped: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<ListenerAudio>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_listeners: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<LeftOut>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -93,6 +105,9 @@ pub fn keep(
         max_bytes: keeping.max_bytes,
         dropped_streams: dropped,
         untaped,
+        listeners: Vec::new(),
+        dropped_listeners: Vec::new(),
+        left_out: Vec::new(),
     });
     written
 }
@@ -127,9 +142,8 @@ fn write(
 ) -> Result<(), String> {
     let mut used = 0u64;
     let mut written: BTreeSet<String> = BTreeSet::new();
-    let played_out = played_out_at(report);
     for taped in tape::taped(&report.figures, trace, runs) {
-        let Some(stream) = report.figures.streams.get_mut(taped.at) else { continue };
+        let Some(stream) = report.figures.streams.get(taped.at) else { continue };
         if stream.unverified.is_some() {
             continue;
         }
@@ -138,12 +152,8 @@ fn write(
         let span = taped.span();
         let bytes = wave::file_bytes(span);
         let fits = used.saturating_add(bytes) <= max_bytes;
-        let heard = match played_out {
-            _ if !fits => None,
-            Some(depth) => audio::kept(stream, (trace, runs, depth), span),
-            None => Some((stream.first_sent_ms.unwrap_or(0), taped.heard(trace))),
-        };
-        let Some((starts_after_due_ms, samples)) = heard else {
+        let kept = fits.then(|| heard(report, stream, &taped, (trace, runs))).flatten();
+        let Some((starts_after_due_ms, samples)) = kept else {
             *dropped = dropped.saturating_add(1);
             continue;
         };
@@ -152,12 +162,9 @@ fn write(
             *dropped = dropped.saturating_add(1);
             continue;
         };
-        let path = own_dir(out_dir)?.join(name);
-        if let Err(e) = std::fs::write(&path, wav) {
-            std::fs::remove_file(&path).ok();
-            return Err(format!("keep audio: write {file}: {e}"));
-        }
+        write_file(out_dir, &name, &wav)?;
         used = used.saturating_add(bytes);
+        let Some(stream) = report.figures.streams.get_mut(taped.at) else { continue };
         stream.audio = Some(StreamAudio {
             file: file.clone(),
             starts_after_due_ms,
@@ -167,6 +174,31 @@ fn write(
         written.insert(file);
     }
     Ok(())
+}
+
+/// What the listener of `stream`, `taped`, heard of it, silent where it heard
+/// none, and the instant of the first sample in ms after the stream's due
+/// instant; `None` where the audio model finds the playout not whole.
+pub(super) fn heard(
+    report: &MediaReport,
+    stream: &StreamFigures,
+    taped: &tape::Taped<'_>,
+    (trace, runs): (&MediaTrace, &[LegRun]),
+) -> Option<(u64, Vec<i16>)> {
+    match played_out_at(report) {
+        Some(depth) => audio::kept(stream, (trace, runs, depth), taped.span()),
+        None => Some((stream.first_sent_ms.unwrap_or(0), taped.heard(trace))),
+    }
+}
+
+/// `wav` written as `name` under the [`DIR`] of the bundle at `out_dir`; the
+/// file removed where that fails.
+pub(super) fn write_file(out_dir: &Path, name: &str, wav: &[u8]) -> Result<(), String> {
+    let path = own_dir(out_dir)?.join(name);
+    std::fs::write(&path, wav).map_err(|e| {
+        std::fs::remove_file(&path).ok();
+        format!("keep audio: write {DIR}/{name}: {e}")
+    })
 }
 
 /// The playout depth the audio model judged `report` at, where it did: its
@@ -196,7 +228,7 @@ fn own_dir(out_dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Removes the audio a previous cell kept in the bundle at `out_dir`: each
-/// `stream-<index>.wav` file of its [`DIR`], then the directory where that
+/// file the keeping writes in its [`DIR`], then the directory where that
 /// leaves it empty. Nothing else is touched: a [`DIR`] that is no directory
 /// (a file, a link) stands as it is, and so does any other file in it.
 pub fn clear(out_dir: &Path) -> Result<(), Failure> {
@@ -218,8 +250,13 @@ pub fn clear(out_dir: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Whether `name` is one the keeping writes: `stream-<digits>.wav`.
+/// Whether `name` is one the keeping writes: `stream-<digits>.wav`, or a
+/// listener's.
 fn is_kept(name: &str) -> bool {
+    listeners::is_kept(name) || is_a_stream_s(name)
+}
+
+fn is_a_stream_s(name: &str) -> bool {
     name.strip_prefix("stream-")
         .and_then(|rest| rest.strip_suffix(".wav"))
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
@@ -227,4 +264,4 @@ fn is_kept(name: &str) -> bool {
 
 #[cfg(test)]
 #[path = "keep_tests.rs"]
-mod tests;
+pub(super) mod tests;

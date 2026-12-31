@@ -872,12 +872,25 @@ for it plays one PCMU stream each way.
   WAV header states, or bears a name already written; `untaped`, where not 0: packets heard
   past an endpoint's tape bound, silent in the files). A file that cannot be written ends
   the keeping and fails the cell: it is removed, the files before it stay named, and
-  `audio_kept` is stated. The keeping owns the `stream-<index>.wav` files of a `media/` that
-  is a directory of the bundle's own: a `media/` that is a link is refused, and a cell clears only
-  those files, then `media/` where that leaves it empty. Under `failing` the campaign
+  `audio_kept` is stated. The keeping owns its files, of streams and of listeners (below), in a `media/`
+  that is a directory of the bundle's own: a `media/` that is a link is refused, and a cell clears
+  only those files, then `media/` where that leaves it empty. Under `failing` the campaign
   removes the files of a cell whose final status, as its stored lines read it, passes (with
   stated differences or none), following no link, and leaves `media.json` as written: a
   reader takes a file it names and does not find as removed.
+- **The audio of a listener**, beside the files per stream and kept with them: one WAV file per
+  leg with an endpoint, `media/heard-by-<leg>.wav`, of all that the leg heard over the whole call.
+  Its first sample is the start of the run, the zero of the recording's `at_us`, and its last
+  the last message recorded, or the end of the audio heard past it, so that second 2 of the file
+  is second 2 of the ladder. Each stream stands where its start step's first message, its offset
+  and its own file's `starts_after_due_ms` put it; the rest is silent, and a leg that heard
+  nothing has a silent file. Streams heard at once are added. A character of the leg's id that is
+  no letter, digit, `-`, `_` or `.` is written `_`. `audio_kept` states `listeners` (`leg`,
+  `file`, `samples`, `rate`), `dropped_listeners` (the legs whose file would pass
+  `audio_max_bytes`, which the listeners' files share apart from the streams', or bears a name
+  already written) and `left_out` (each `stream` heard that no such file holds, and `why`: a codec
+  the rig does not decode, audio the system changed on its way, a playout that is not whole),
+  each absent where empty. A cell with no decodable audio writes no file.
 - **The audio heard**: the site serves stream `<index>`'s file at
   `/api/triage/<capture>/cells/<run>/<cell>/audio/<index>` and `/api/runs/<id>/audio/<index>`,
   only where the bundle's own `media.json` states `shape` and `synthetic` and names

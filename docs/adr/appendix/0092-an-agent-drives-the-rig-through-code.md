@@ -134,7 +134,8 @@ interface CaseResult extends CallView {
 }
 interface CallView {
   legs: ReadonlyArray<Leg>; messages: ReadonlyArray<Message>
-  heard: ReadonlyArray<{ listener: string; speaker: string; from: number; to: number }>
+  heard: ReadonlyArray<{ listener: string; speaker: string; from: number; to: number
+    file?: string /* WAV of all its listener heard */; noFile?: string /* why it holds none of this */ }>
   ladder(): string
 }
 ```
@@ -147,6 +148,9 @@ shows the claim. A case that claims nothing of its call records is not judged on
 end with the last call of the run. A run that is stopped answers what it has: its calls ended by the
 close of item 12, the cases it did not reach `stopped`. The id of its call gives that result for as long as
 the session lasts (§5). `lanes()` has it as `last` until the next run on that lane ends.
+
+Where `audio` is kept, each party has one WAV file, as long as the call and on the clock of `from`, `to`
+and the messages. It is silent where the party heard nothing.
 
 A reason names the message by its leg (`A final status: expected 404, seen 486`), in the same words on
 every lane. The first reason of an `error` is why nothing was judged.

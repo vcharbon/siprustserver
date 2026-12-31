@@ -204,7 +204,11 @@ system you test and what you want at the end.
 **A call with audio.**
 
 > Make a call where the caller puts the callee on hold and then resumes. Tell me who heard what,
-> and when.
+> and when, and give me what each one heard as a file.
+
+The answer names one WAV file for each party. It holds all that the party heard, it is as long as
+the call, and it is silent where the party heard nothing. Second 2 of the file is second 2 of the
+messages.
 
 **Many runs, and a stop in the middle.**
 
@@ -212,7 +216,8 @@ system you test and what you want at the end.
 > each. Stop the calls of 40 seconds while they are up, and tell me how they ended.
 
 Then check the answer. Ask for the case file, and for the directory of the run: it holds the
-messages of each call, and the audio as WAV files. Run the new case on a system without the fault
+messages of each call, and in `media/` the audio, one file for each party (`heard-by-A.wav`) and
+one for each stretch of talk. Run the new case on a system without the fault
 too. A case that fails on each system shows nothing. Read the reason that the agent gives as an
 opinion: the messages are the evidence.
 
