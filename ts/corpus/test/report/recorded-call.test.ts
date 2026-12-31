@@ -88,3 +88,10 @@ test("a file that is gone since is said to be, on the party and on what it heard
   expect(removed.audio).toEqual([{ listener: "A", lacks: [expect.stringContaining("was removed")] }])
   expect(removed.heard).toEqual([{ ...STRETCH, lacks: expect.stringContaining("was removed") }])
 })
+
+test("what a file lacks of no party's stream is said of the party, and of no stretch beside the file", () => {
+  const ofSystem = { why: "50 packet(s) of the system's own" }
+  const { audio, heard: [stretch] } = called(undefined, { listeners: [{ leg: "A", audio: KEPT, lacks: [ofSystem] }] }, [FILE])
+  expect(audio).toEqual([{ listener: "A", file: FILE, lacks: [ofSystem.why] }])
+  expect(stretch).toEqual({ ...STRETCH, file: FILE })
+})
