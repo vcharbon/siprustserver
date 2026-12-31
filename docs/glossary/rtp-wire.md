@@ -2,7 +2,7 @@
 
 Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "RTP wire vocabulary".
 `rtp-wire` holds them: a pure crate that reads and writes RTP and RTCP headers and RFC 4733
-events, and reads no codec and no SRTP.
+events, and reads no codec. `srtp` protects what it reads and writes.
 
 **Serial number**:
 An RTP sequence number (`Seq`, 16 bits) or timestamp (`Timestamp`, 32 bits).
@@ -73,3 +73,14 @@ header shows those values only with the payload types 64 to 95, which a
 shared port does not use. A datagram of another version than 2, such as STUN
 or DTLS on a bundled port (RFC 7983), is neither.
 _Avoid_: "muxed port", which also names the BUNDLE of several streams.
+
+**Packet index**:
+What a source's packet is counted by under one SRTP master key (RFC 3711
+§3.3.1): the 16-bit sequence number with a 32-bit rollover counter above it.
+The counter is on no packet: each end counts it from 0 by itself, so a receiver
+that first hears a source after a rollover never joins it. An SRTCP packet
+carries its own 31-bit index. One index is used once per key and source: the
+sender refuses the packet that would use it again, and the receiver the one
+that did, as it refuses an index too far behind the highest to tell.
+_Avoid_: "extended sequence number", which counts from any first value and may
+be negative.
