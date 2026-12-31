@@ -12,6 +12,8 @@ pub(crate) const ADMIT_BY_CALL: &str = "admit_by_call";
 #[cfg(feature = "media")]
 pub(crate) const ANCHOR_COMMANDS: &str = "anchor_commands";
 #[cfg(feature = "media")]
+pub(crate) const ANCHOR_KEYS: &str = "anchor_keys";
+#[cfg(feature = "media")]
 pub(crate) const ANCHOR_OPEN_BREAKER: &str = "anchor_open_breaker";
 pub(crate) const BACKEND_GATE: &str = "backend_gate";
 pub(crate) const CAPACITY_LIMITS: &str = "capacity_limits";
@@ -43,13 +45,15 @@ pub(crate) const TRACE_SPANS: &str = "trace_spans";
 pub(crate) const UNHELD_ANSWERS: &str = "unheld_answers";
 
 /// The locks of the media relay a worker may be given.
-const MEDIA_LOCKS: usize = if cfg!(feature = "media") { 2 } else { 0 };
+const MEDIA_LOCKS: usize = if cfg!(feature = "media") { 3 } else { 0 };
 
 /// Every lock name, in counter order: the `lock` label's values.
 pub const LOCKS: [&str; 29 + MEDIA_LOCKS] = [
     ADMIT_BY_CALL,
     #[cfg(feature = "media")]
     ANCHOR_COMMANDS,
+    #[cfg(feature = "media")]
+    ANCHOR_KEYS,
     #[cfg(feature = "media")]
     ANCHOR_OPEN_BREAKER,
     BACKEND_GATE,

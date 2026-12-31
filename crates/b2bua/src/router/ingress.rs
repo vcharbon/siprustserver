@@ -54,7 +54,17 @@ pub(super) fn queue_notice(ctx: &Arc<RouterCtx>, event: CallEvent) -> bool {
     let Some(call_ref) = res.call_ref.clone() else { return false };
     let class = DispatchClass::of(&event, false).unwrap_or(DispatchClass::Internal);
     let (matched_client_txn, unborn, budget) = (false, None, SetupBudget::NONE);
-    let turn = Turn { ctx: ctx.clone(), event, matched_client_txn, res, class, unborn, budget };
+    let turn = Turn {
+        ctx: ctx.clone(),
+        event,
+        matched_client_txn,
+        #[cfg(feature = "media")]
+        keys: None,
+        res,
+        class,
+        unborn,
+        budget,
+    };
     matches!(ctx.dispatcher.offer(&call_ref, turn, class).outcome, Outcome::Queued)
 }
 
@@ -264,7 +274,17 @@ pub(super) async fn judge(
         SetupBudget::NONE
     };
     let Some(event) = held.take() else { return };
-    let turn = Turn { ctx: ctx.clone(), event, matched_client_txn, res, class, unborn, budget };
+    let turn = Turn {
+        ctx: ctx.clone(),
+        event,
+        matched_client_txn,
+        #[cfg(feature = "media")]
+        keys: arrival.keys.clone(),
+        res,
+        class,
+        unborn,
+        budget,
+    };
     let offer = ctx.dispatcher.offer(&call_ref, turn, class);
     if admitted && matches!(offer.outcome, Outcome::Queued) {
         admit::queued(ctx);

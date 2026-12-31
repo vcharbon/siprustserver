@@ -20,11 +20,11 @@ use std::sync::{Arc, Mutex};
 
 use call::Call;
 use sip_message::{SipRequest, SipResponse};
-use sip_txn::TransactionLayer;
 
 use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
 use super::sender::Sender;
+use super::wire::Wire;
 use super::RouterCtx;
 use crate::admission::{class_of, first_refusal, Refusals, RouterReadings};
 use crate::capacity::{CapacityReading, Occupancy};
@@ -297,7 +297,7 @@ pub(super) fn queued(ctx: &RouterCtx) {
 /// ([`reply_to`](super::reply_to::reply_to)). The caller counts it. A request
 /// whose lines no response can echo is left to its transaction's lifetime.
 pub(super) async fn answer(
-    txn: &TransactionLayer,
+    txn: &Wire,
     refusals: &Refusals,
     req: &SipRequest,
     arrival: (SocketAddr, u8),
@@ -329,7 +329,7 @@ pub(super) async fn refuse_unborn(
 /// home at place `home`, through its server transaction
 /// ([`reply_to`](super::reply_to::reply_to)), from that home.
 pub(super) async fn send(
-    txn: &TransactionLayer,
+    txn: &Wire,
     resp: SipResponse,
     req: &SipRequest,
     (src, home): (SocketAddr, u8),

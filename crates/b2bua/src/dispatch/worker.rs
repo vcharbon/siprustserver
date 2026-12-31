@@ -51,12 +51,16 @@ impl Runnable for DispatchBody {
 /// a per-call cap and was discarded, reported by the router (ADR-0057 §4);
 /// `PastDescription` = the turn's message states a description past this part
 /// of its bound and could not be refused, reported by the router.
+/// `KeyMayNotLeave` = a message of the call states a media key that may not
+/// leave on its leg and was not sent, reported by the router (ADR-0095).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandlerFailure {
     Panicked,
     Aborted,
     Tripped(b2bua_core::caps::Tripped),
     PastDescription(sip_message::PastDescription),
+    #[cfg(feature = "media")]
+    KeyMayNotLeave,
 }
 
 /// Notified from the per-call worker when a handler body failed — after the

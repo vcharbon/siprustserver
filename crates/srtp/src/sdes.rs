@@ -80,6 +80,12 @@ impl KeyParams {
     }
 }
 
+impl AsRef<str> for KeyParams {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl fmt::Debug for KeyParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeyParams").finish_non_exhaustive()

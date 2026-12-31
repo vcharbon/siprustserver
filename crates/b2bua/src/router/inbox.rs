@@ -182,7 +182,7 @@ impl Inbox {
                 Next::Keepalive(None) => self.keepalive = None,
                 Next::Unattributed(Some(ev)) => {
                     (self.after_keepalive, self.after_batch) = (false, false);
-                    return Taken::Work(txn_event::work(ev, ctx.clock.now_ms()));
+                    return Taken::Work(txn_event::taken(ctx, ev));
                 }
                 Next::Unattributed(None) => self.unattributed = None,
                 Next::Work(work) => {
@@ -234,7 +234,7 @@ async fn next_other(
                 if let Some(gate) = ctx.readiness.queue_gate() {
                     gate.read();
                 }
-                Next::Work(txn_event::work(ev, ctx.clock.now_ms()))
+                Next::Work(txn_event::taken(ctx, ev))
             }
             None => Next::TxnClosed,
         },

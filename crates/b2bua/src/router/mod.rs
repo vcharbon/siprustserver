@@ -176,6 +176,7 @@ mod unrecoverable;
 mod unrecoverable_tests;
 mod unrestored;
 mod unroutable;
+mod wire;
 mod wrong_home;
 
 use bulk_reclaim::BulkReclaim;
@@ -193,7 +194,7 @@ pub(crate) use responses::build_options_health_response;
 use std::sync::Arc;
 
 use sip_clock::Clock;
-use sip_txn::{IdGen, TransactionLayer};
+use sip_txn::IdGen;
 use tokio::sync::mpsc;
 
 use crate::cdr::CdrWriter;
@@ -211,6 +212,10 @@ use b2bua_sdk::event::CallEvent;
 
 pub use b2bua_decision::AdaptationHttpPort;
 pub use inbox::ROUTER_TICK;
+#[cfg(feature = "media")]
+pub use wire::Wire;
+#[cfg(not(feature = "media"))]
+use wire::Wire;
 
 /// Everything a handler body and the turn commit need. Shared via `Arc`.
 pub struct RouterCtx {
@@ -232,7 +237,7 @@ pub struct RouterCtx {
     /// Turn-point seam (ADR-0055 §13): reached at a turn's sub-points;
     /// default = no probe.
     pub turn_probe: crate::turn_probe::TurnProbes,
-    pub txn: TransactionLayer,
+    pub txn: Wire,
     /// The router loop's pulse: stamped per turn, and per call by a turn that
     /// works through many (the bulk reboot reclaim).
     pub router_pulse: Arc<sip_txn::LoopPulse>,
@@ -532,6 +537,9 @@ enum Work {
     /// The thaw fence changed or a catch-up bound passed: the events it held
     /// may be free (`thaw_hold`).
     Thawed,
+    /// A message whose media keys could not be sealed, dropped (ADR-0095).
+    #[cfg(feature = "media")]
+    Unsealable,
 }
 
 /// Run the router loop over the txn-event + timer-fire channels until both close.
@@ -565,7 +573,7 @@ pub async fn run(
     loop {
         let work =
             match inbox.next(&ctx, &mut readmission, &thaw, bulk.due() || caught_up.due()).await {
-                inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
+                inbox::Taken::Keepalive(ev) => txn_event::taken(&ctx, ev),
                 inbox::Taken::Work(work) => work,
                 inbox::Taken::Closed => break,
             };
@@ -608,6 +616,8 @@ pub async fn run(
                 }
             }
             Work::Thawed => {}
+            #[cfg(feature = "media")]
+            Work::Unsealable => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
             Work::Repl(cmd) => cmds.extend(readmission::admit(&ctx, &mut readmission, cmd)),
             Work::Released(released) => {

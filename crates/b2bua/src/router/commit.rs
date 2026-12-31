@@ -387,6 +387,10 @@ async fn write_and_send(
     }
     let written = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
     let Ok(wrote) = written else { return false };
+    #[cfg(feature = "media")]
+    if let Some(keys) = ctx.anchor.as_ref().and_then(|relay| relay.keys()) {
+        keys.settle(&call);
+    }
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     super::quiesced::rearm_after_answer(ctx, call_ref, awaited_before, &call).await;

@@ -1,18 +1,27 @@
 //! A message's bytes with another body: its head as written, line for line,
-//! but the `Content-Length` it states.
+//! but the `Content-Length` it states ([`rebodied`]), and where that body
+//! stands ([`body_of`]).
 
 use crate::header::HeaderName;
 use crate::parser::custom::scanner::header_block;
 use crate::whitespace::{is_wsp, trim_bytes};
 
+/// What follows the blank line that ends the head of `image`, a message's
+/// bytes; `None` where none does.
+pub fn body_of(image: &[u8]) -> Option<&[u8]> {
+    image.get(head_of(image)?.len()..)
+}
+
+fn head_of(image: &[u8]) -> Option<&[u8]> {
+    let head = image.get(..header_block(image).ok()?.end)?;
+    [&b"\r\n\r\n"[..], b"\n\n", b"\r\r"].iter().any(|end| head.ends_with(end)).then_some(head)
+}
+
 /// `image`, a message's bytes, with `body` in place of what follows its
 /// blank line, its `Content-Length`, where it states one, restated. `None`
 /// where no blank line ends its head.
 pub fn rebodied(image: &[u8], body: &[u8]) -> Option<Vec<u8>> {
-    let head = image.get(..header_block(image).ok()?.end)?;
-    if !head.ends_with(b"\r\n\r\n") {
-        return None;
-    }
+    let head = head_of(image)?;
     let mut out = Vec::with_capacity(image.len().saturating_add(body.len()));
     let mut in_length = false;
     for line in head.split_inclusive(|byte| *byte == b'\n') {

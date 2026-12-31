@@ -108,6 +108,10 @@ impl AnchorPort for Named {
     fn learns_sources(&self) -> bool {
         self.port.learns_sources()
     }
+
+    fn secures_media(&self) -> bool {
+        self.port.secures_media()
+    }
 }
 
 impl Anchored {
@@ -417,5 +421,9 @@ impl AnchorPort for Pairing {
 
     fn learns_sources(&self) -> bool {
         self.inner.learns_sources()
+    }
+
+    fn secures_media(&self) -> bool {
+        self.inner.secures_media()
     }
 }

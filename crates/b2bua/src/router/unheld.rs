@@ -17,9 +17,10 @@ use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
 use sip_net::PeerAt;
-use sip_txn::{HomeId, NextHop, TransactionLayer};
+use sip_txn::{HomeId, NextHop};
 
 use super::dialled_peer::sender_of;
+use super::wire::Wire;
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
@@ -67,9 +68,9 @@ pub(super) async fn answer(
 
 /// Hand `resp`, a response `txn` handed up for a call no longer here, back to
 /// it when it is a 2xx to an INVITE: its ACK is the layer's once the call
-/// released the INVITE's transaction ([`TransactionLayer::take_back_2xx`]).
+/// released the INVITE's transaction ([`take_back_2xx`](sip_txn::TransactionLayer::take_back_2xx)).
 /// Any other response is owed nothing. Returns whether the layer took it.
-pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) -> bool {
+pub(super) async fn hand_back(txn: &Wire, resp: &SipResponse) -> bool {
     (200..300).contains(&resp.status())
         && resp.cseq().method() == Method::Invite
         && txn.take_back_2xx(resp.clone()).await.unwrap_or(false)

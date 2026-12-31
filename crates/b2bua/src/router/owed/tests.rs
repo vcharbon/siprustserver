@@ -79,7 +79,7 @@ fn retry_after(resp: &SipResponse) -> Option<u32> {
 }
 
 struct Rig {
-    txn: TransactionLayer,
+    txn: crate::router::wire::Wire,
     events: sip_txn::TransactionEvents,
     peer: Box<dyn UdpEndpoint>,
     dispatcher: PerCallDispatcher<DispatchBody>,
@@ -97,7 +97,8 @@ async fn rig() -> Rig {
     let peer = net.bind_udp(BindUdpOpts::new(addr(PEER), 64)).await.unwrap();
     let id_gen = Arc::new(IdGen::seeded(7));
     let config = TransactionConfig::new(id_gen.clone());
-    let (txn, events) = TransactionLayer::spawn(ep, Arc::new(CustomParser::new()), config);
+    let (txn, events) = sip_txn::TransactionLayer::spawn(ep, Arc::new(CustomParser::new()), config);
+    let txn = crate::router::wire::sealing_none(txn);
     let metrics = B2buaMetrics::new();
     let dispatcher = PerCallDispatcher::new(8, 64, 1024, metrics.clone());
     let refusals = Refusals::new(16, &id_gen);

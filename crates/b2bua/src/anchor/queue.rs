@@ -141,6 +141,9 @@ pub struct RelayCounts {
     /// full: dropped, their calls going on until a far address of theirs is
     /// answered not held or they end by other means.
     pub notices_dropped: u64,
+    /// Messages not sent because they state a media key that may not leave
+    /// on their leg, each a defect of the call that composed it (ADR-0095).
+    pub keys_stopped: u64,
     /// Media records the sink wrote.
     pub records_written: u64,
     /// Media records dropped because the worker's record buffer was full:

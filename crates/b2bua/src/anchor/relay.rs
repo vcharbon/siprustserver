@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
 use super::gone::{GoneOutcome, GoneSource};
+use super::keys::Keys;
 use super::notices::NoticeInbox;
 use super::opening::OpenRefused;
 use super::queue::{CommandQueue, GonePost, RelayBacklog, RelayCounts, BACKOFF_MAX};
@@ -191,6 +192,7 @@ pub(crate) struct WorkerRelay {
     queue: Arc<CommandQueue>,
     breaker: OpenBreaker,
     notices_dropped: Arc<AtomicU64>,
+    keys: Option<Arc<Keys>>,
 }
 
 impl WorkerRelay {
@@ -233,8 +235,19 @@ impl WorkerRelay {
             tokio::join!(dispatcher, drain, writer);
         });
         let breaker = OpenBreaker::new(bounds.breaker_misses, bounds.breaker_open);
-        let worker = Self { port, notices, bounds, queue, breaker, notices_dropped };
+        let worker = Self { port, notices, bounds, queue, breaker, notices_dropped, keys: None };
         (worker, task)
+    }
+
+    /// This hold, the keys of the worker's messages sealed in `keys` where
+    /// its relay secures media.
+    pub(crate) fn with_keys(self, keys: Option<Arc<Keys>>) -> Self {
+        Self { keys, ..self }
+    }
+
+    /// The table of the worker's keys, where its relay secures media.
+    pub(crate) fn keys(&self) -> Option<&Arc<Keys>> {
+        self.keys.as_ref()
     }
 
     /// The name of the relay pair the worker's port drives.
@@ -253,10 +266,14 @@ impl WorkerRelay {
     }
 
     /// Queue `command`, a far address stating this worker's notice
-    /// address; never waits for the relay.
+    /// address, a release forgetting the session's keys; never waits for the
+    /// relay.
     pub(crate) fn hand_over(&self, mut command: AnchorCommand) {
         if let AnchorCommand::Far(far) = &mut command {
             far.notices = Some(self.notices.clone());
+        }
+        if let (AnchorCommand::Release(release), Some(keys)) = (&command, &self.keys) {
+            keys.forget(&release.session);
         }
         self.queue.push(command);
     }
@@ -282,11 +299,12 @@ impl WorkerRelay {
         self.queue.unsent()
     }
 
-    /// What the worker's command queue, its notice inbox and its record
-    /// buffer counted so far.
+    /// What the worker's command queue, its notice inbox, its record buffer
+    /// and its keys counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
         let notices_dropped = self.notices_dropped.load(Ordering::Relaxed);
-        RelayCounts { notices_dropped, ..self.queue.counts() }
+        let keys_stopped = self.keys.as_ref().map_or(0, |keys| keys.stopped());
+        RelayCounts { notices_dropped, keys_stopped, ..self.queue.counts() }
     }
 
     /// A session found gone, learnt from `source`, came to `outcome` at the
@@ -300,9 +318,13 @@ impl WorkerRelay {
         self.queue.backlog()
     }
 
-    /// The worker crashed: its queued commands are lost as they stand, and
-    /// every opening still awaited for its late answer is dropped.
+    /// The worker crashed: its queued commands are lost as they stand, every
+    /// opening still awaited for its late answer is dropped, and its keys are
+    /// forgotten.
     pub(crate) fn stop(&self) {
+        if let Some(keys) = &self.keys {
+            keys.clear();
+        }
         self.queue.stop();
     }
 }

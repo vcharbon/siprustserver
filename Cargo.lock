@@ -510,6 +510,7 @@ dependencies = [
  "sip-net-testkit",
  "sip-retransmit",
  "sip-txn",
+ "srtp",
  "task-restart",
  "thiserror 2.0.21",
  "tokio",
@@ -2982,6 +2983,7 @@ dependencies = [
  "media-harness",
  "media-relay",
  "media-relay-core",
+ "observe-testkit",
  "rtp-rules",
  "rtp-trace",
  "rtp-wire",
@@ -2992,6 +2994,7 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-pcap",
+ "srtp",
  "tokio",
 ]
 

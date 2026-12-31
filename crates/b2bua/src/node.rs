@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "media")]
+use crate::anchor::keys::Keys;
 use observe::{spawn_keeping_node, NodeScope};
 use sip_message::SipParser;
 use sip_net::UdpEndpoint;
@@ -213,6 +215,8 @@ impl B2buaCore {
         #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
+        #[cfg(feature = "media")]
+        homes_refused::check_keys(&deps, anchor.as_ref())?;
         let stated = deps.config.home_count();
         let is_alone = deps.config.front == Front::Standalone;
         if stated > 1 && is_alone && deps.replication.is_some() {
@@ -264,6 +268,8 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         homes_refused::check_one_endpoint(&deps.config)?;
+        #[cfg(feature = "media")]
+        homes_refused::check_keys(&deps, anchor.as_ref())?;
         homes_refused::check_transports(&deps.config, std::iter::once(&*endpoint))?;
         let layer = |_: &B2buaConfig, home, parser, txn_config| {
             Ok(TransactionLayer::spawn_on(home, parser, txn_config))
@@ -420,11 +426,14 @@ impl B2buaCore {
         let obligations = crate::anchor::obligations(anchor.is_some());
         #[cfg(feature = "media")]
         let anchor = anchor.map(|given| {
+            let keys = given.port.secures_media().then(|| Arc::new(Keys::drawn(&id_gen)));
             let (relay, sender) =
                 crate::anchor::WorkerRelay::start(given, reentry_tx.clone(), clock.clone());
             tasks.push(sender);
-            relay
+            relay.with_keys(keys)
         });
+        #[cfg(feature = "media")]
+        let txn = crate::router::Wire::new(txn, anchor.as_ref().and_then(|a| a.keys().cloned()));
         #[cfg(not(feature = "media"))]
         let obligations = crate::obligations::ObligationSet::core();
         let ctx = Arc::new(RouterCtx {

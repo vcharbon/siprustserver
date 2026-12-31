@@ -8,11 +8,12 @@ use std::sync::Arc;
 
 use sip_message::generators::GenerateError;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
-use sip_txn::{HomeId, IdGen, ServerTxnKey, TransactionLayer};
+use sip_txn::{HomeId, IdGen, ServerTxnKey};
 
 use super::admit;
 use super::reply_to::reply_to;
 use super::responses::{build_200, build_420, build_481, build_retry_later_500};
+use super::wire::Wire;
 use super::RouterCtx;
 use crate::admission::{class_of, Refusals};
 use crate::dispatch::{Discard, Owed};
@@ -27,7 +28,7 @@ use call::Call;
 /// there first — keeps it, and the layer drops this one (RFC 3261 §17.2.1);
 /// it is counted all the same.
 pub(super) struct OwedAnswer<'a> {
-    pub(super) txn: &'a TransactionLayer,
+    pub(super) txn: &'a Wire,
     pub(super) id_gen: &'a Arc<IdGen>,
     pub(super) metrics: &'a B2buaMetrics,
     pub(super) refusals: &'a Refusals,
@@ -182,8 +183,8 @@ impl TxnKey {
     }
 
     /// Forget the transaction while it has sent nothing
-    /// ([`TransactionLayer::forget_unanswered`]); a no-op once it has.
-    pub(super) fn forget(&self, txn: &TransactionLayer) {
+    /// ([`forget_unanswered`](sip_txn::TransactionLayer::forget_unanswered)); a no-op once it has.
+    pub(super) fn forget(&self, txn: &Wire) {
         txn.forget_unanswered(&self.server, &self.call_id, &self.from_tag);
     }
 }

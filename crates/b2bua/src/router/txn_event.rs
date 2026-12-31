@@ -11,7 +11,9 @@ use sip_net::stream::{PeerIdentity, PeerName, TlsVersion};
 use sip_txn::{SentFor, TransactionEvent};
 use tokio::time::Instant;
 
-use super::Work;
+use super::{RouterCtx, Work};
+#[cfg(feature = "media")]
+use crate::anchor::keys::{StatedKeys, Unsealable};
 
 /// What the transaction layer states of an event, beside the event. An event
 /// the node raised itself states nothing.
@@ -27,6 +29,9 @@ pub(crate) struct Arrival {
     pub(crate) opened_at: Option<Instant>,
     /// The authenticated peer that left a request unanswered, for a timeout.
     pub(crate) silent: Option<PeerName>,
+    /// The media keys the message states, sealed in it.
+    #[cfg(feature = "media")]
+    pub(crate) keys: Option<Arc<StatedKeys>>,
 }
 
 impl Arrival {
@@ -65,6 +70,31 @@ fn name_of(peer: Option<Arc<PeerIdentity>>) -> Option<Arc<str>> {
     peer.map(|peer| peer.name.shared())
 }
 
+/// `event`, the transaction layer's, as the router of `ctx` takes it
+/// ([`work`]), now, the media keys its message states sealed on a worker
+/// whose relay secures media.
+pub(super) fn taken(ctx: &RouterCtx, event: TransactionEvent) -> Work {
+    let now_ms = ctx.clock.now_ms();
+    #[cfg(feature = "media")]
+    if let Some(keys) = ctx.anchor.as_ref().and_then(|relay| relay.keys()) {
+        let mut event = event;
+        let TransactionEvent::Message { message, datagram, .. } = &mut event else {
+            return work(event, now_ms);
+        };
+        return match keys.seal(message, datagram) {
+            Err(Unsealable) => {
+                tracing::error!("a message whose media keys cannot be sealed: dropped");
+                Work::Unsealable
+            }
+            Ok(keys) => match work(event, now_ms) {
+                Work::Event(event, arrival) => Work::Event(event, Arrival { keys, ..arrival }),
+                other => other,
+            },
+        };
+    }
+    work(event, now_ms)
+}
+
 /// `event`, the transaction layer's, as the router's work: a Call-ID's budget
 /// trip as itself, every other event as a [`CallEvent`] and its [`Arrival`].
 /// A timeout names the incarnation its Via marked, and the notice that a
@@ -85,7 +115,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             zone,
             opened_at,
         } => {
-            let arrival = Arrival { matched_client_txn, sent_for, opened_at, silent: None };
+            let arrival = Arrival { matched_client_txn, sent_for, opened_at, ..Default::default() };
             let home = home.index();
             let caller = caller_of(&message, peer.as_deref());
             let wrote_from = peer.as_ref().map_or(src, |peer| peer.ends.peer);

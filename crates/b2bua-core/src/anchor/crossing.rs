@@ -77,8 +77,9 @@ fn unstatable(why: &dyn std::fmt::Display) -> UnreadableAddress {
 
 /// `sdp`, standing `carried`, moved onto the side of `call`'s anchor facing
 /// `leg_id`, the side facing a peer `author` noting what it states inside
-/// the early dialog `early` where it spoke in one ([`super::exchange`]);
-/// `None` when `call` carries no anchor.
+/// the early dialog `early` where it spoke in one ([`super::exchange`]). Its
+/// author's keys are left out of it on a node that seals them. `None` when
+/// `call` carries no anchor.
 fn anchored(
     call: &mut Call,
     leg_id: &str,

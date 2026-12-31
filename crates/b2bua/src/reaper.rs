@@ -161,8 +161,8 @@ impl Reaper {
     /// none past it: the sweep, paced, has what is left (ADR-0020 X6). An abort
     /// the overflow ladder asked for strikes nothing; a trip strikes only a
     /// call not struck yet, or the verdict's own turn, its verdict naming the
-    /// cap (ADR-0057 §4); a description past its bound strikes only a call not
-    /// struck yet. A trip that forces the end of a call going away
+    /// cap (ADR-0057 §4); a description past its bound and a key that may
+    /// not leave strike only a call not struck yet. A trip that forces the end of a call going away
     /// ([`b2bua_core::caps::Tripped::forces_the_end`]) strikes nothing: one
     /// `fatal-error` verdict ends the call, what it held to send leaving, which
     /// a discharge would drop.
@@ -185,6 +185,8 @@ impl Reaper {
             let once = match failure {
                 HandlerFailure::Tripped(t) => !t.verdict,
                 HandlerFailure::PastDescription(_) => true,
+                #[cfg(feature = "media")]
+                HandlerFailure::KeyMayNotLeave => true,
                 HandlerFailure::Panicked | HandlerFailure::Aborted => false,
             };
             if once && struck {
@@ -206,6 +208,10 @@ impl Reaper {
             }
             HandlerFailure::PastDescription(past) => {
                 serde_json::json!({ "strike": strike, "description": past.label() })
+            }
+            #[cfg(feature = "media")]
+            HandlerFailure::KeyMayNotLeave => {
+                serde_json::json!({ "strike": strike, "key": "may-not-leave" })
             }
             HandlerFailure::Panicked => serde_json::json!({ "strike": strike, "panicked": true }),
             HandlerFailure::Aborted => serde_json::json!({ "strike": strike }),

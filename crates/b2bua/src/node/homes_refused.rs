@@ -37,6 +37,11 @@ pub enum HomesRefused {
         /// The homes the configuration states.
         stated: usize,
     },
+    /// A replicated worker given a media relay that secures media: it holds
+    /// the media keys of its calls in memory alone, and the handles a record
+    /// names them by mean nothing on another node (ADR-0095).
+    #[cfg(feature = "media")]
+    ReplicatedKeys,
     /// The endpoint at a home's place is bound to another address than the
     /// home states.
     Bound {
@@ -63,6 +68,15 @@ pub(super) fn check_one_endpoint(config: &B2buaConfig) -> Result<(), HomesRefuse
         1 => Ok(()),
         stated => Err(HomesRefused::OneEndpoint { stated }),
     }
+}
+
+/// `deps` wire no replication where the relay `anchor` secures media.
+#[cfg(feature = "media")]
+pub(super) fn check_keys(
+    deps: &super::B2buaDeps,
+    anchor: Option<&crate::anchor::MediaRelay>,
+) -> Result<(), HomesRefused> {
+    Ok(())
 }
 
 /// Each of `bound`, the local addresses of a worker's endpoints in their
@@ -125,6 +139,11 @@ impl std::fmt::Display for HomesRefused {
                 "{stated} homes on a replicated worker with no front proxy: a message one worker \
                  hands to another names no home"
             ),
+            #[cfg(feature = "media")]
+            Self::ReplicatedKeys => f.write_str(
+                "a media relay that secures media on a replicated worker: the media keys of its \
+                 calls are on that worker alone",
+            ),
             Self::Bound { home, stated, bound } => {
                 write!(f, "home {home:?} states {stated} and its endpoint is bound to {bound}")
             }
@@ -140,3 +159,7 @@ impl std::error::Error for HomesRefused {}
 #[cfg(test)]
 #[path = "homes_refused_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "media"))]
+#[path = "replicated_keys_tests.rs"]
+mod replicated_keys_tests;

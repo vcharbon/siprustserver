@@ -292,6 +292,8 @@ async fn an_arming_dropped_before_its_first_poll_is_armed_again() {
         ctx: ctx.clone(),
         event,
         matched_client_txn: false,
+        #[cfg(feature = "media")]
+        keys: None,
         res,
         class: DispatchClass::Internal,
         unborn: None,

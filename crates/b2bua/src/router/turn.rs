@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use sip_message::SipMessage;
-use sip_txn::TransactionLayer;
 use tokio::time::Instant;
 
 use super::admit::UnbornCall;
@@ -18,6 +17,7 @@ use super::owed::TxnKey;
 use super::panicked::{settle_and_resume, Failed};
 use super::process::process;
 use super::resolve::Resolution;
+use super::wire::Wire;
 use super::RouterCtx;
 use crate::dispatch::{DispatchBody, DispatchClass, Owed, Runnable};
 use crate::setup_budget::SetupBudget;
@@ -29,6 +29,9 @@ pub(crate) struct Turn {
     /// A response the event carries answered a client transaction the
     /// transaction layer holds.
     pub(super) matched_client_txn: bool,
+    /// The media keys the event's message states.
+    #[cfg(feature = "media")]
+    pub(super) keys: Option<Arc<crate::anchor::keys::StatedKeys>>,
     pub(super) res: Resolution,
     pub(super) class: DispatchClass,
     /// A new call admitted at ingress, counted until its turn creates it.
@@ -90,6 +93,11 @@ impl Runnable for Turn {
                 }
                 _ => {}
             }
+            #[cfg(feature = "media")]
+            let _heard =
+                self.keys.zip(self.res.call_ref.as_deref()).and_then(|(keys, call_ref)| {
+                    Some(self.ctx.anchor.as_ref()?.keys()?.heard(call_ref, keys))
+                });
             let matched = self.matched_client_txn;
             let new_call = self.unborn.is_some();
             let admitted = self.unborn.map(|unborn| (unborn, self.budget));
@@ -112,7 +120,7 @@ impl Runnable for Turn {
 /// a discard ([`Owed::Forget`]). Disarmed once the body runs: from then on
 /// the body owns the answer.
 struct UnpolledForget {
-    txn: TransactionLayer,
+    txn: Wire,
     /// `None` once disarmed, or for an event owed no forget.
     key: Option<TxnKey>,
 }
@@ -120,7 +128,7 @@ struct UnpolledForget {
 impl UnpolledForget {
     /// Armed for a request of `class` whose row owes a forget when it never
     /// runs.
-    fn arm(txn: &TransactionLayer, event: &CallEvent, class: DispatchClass) -> Self {
+    fn arm(txn: &Wire, event: &CallEvent, class: DispatchClass) -> Self {
         let key = match event {
             CallEvent::Sip { message, .. } if class.row().unrun == Owed::Forget => {
                 match message.as_ref() {
@@ -195,7 +203,17 @@ mod tests {
         let res = resolve(&ctx, &event, None);
         assert_eq!(res.call_ref.as_deref(), Some("c"));
         let budget = SetupBudget::NONE;
-        let turn = Turn { ctx, event, matched_client_txn: false, res, class, unborn: None, budget };
+        let turn = Turn {
+            ctx,
+            event,
+            matched_client_txn: false,
+            #[cfg(feature = "media")]
+            keys: None,
+            res,
+            class,
+            unborn: None,
+            budget,
+        };
         (node, peer, held, turn)
     }
 
@@ -297,6 +315,8 @@ mod tests {
             ctx: ctx.clone(),
             event,
             matched_client_txn: false,
+            #[cfg(feature = "media")]
+            keys: None,
             res,
             class,
             unborn: None,

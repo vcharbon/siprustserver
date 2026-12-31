@@ -27,6 +27,7 @@ use crate::router::callouts;
 use crate::router::cannot_leave::{self, CannotLeave};
 use crate::router::cut_short;
 use crate::router::turn_mark::{reach, TurnKind};
+use crate::router::wire::{self, Toward};
 use crate::router::RouterCtx;
 use crate::turn_probe::{EntryStep, Released, TurnPoint};
 
@@ -352,7 +353,7 @@ pub(in crate::router) async fn emit(
     // Traced call: the message as it leaves, raw (ADR-0026). A typed message
     // is recorded as its image — the datagram the transaction layer sends —
     // and a retained datagram as the bytes it is, so a recorded rung is
-    // what left the socket, never a re-render of it.
+    // what left the socket, never a re-render of it. ADR-0095
     if crate::trace::sampled(call) {
         let wire: &[u8] = match &eff.body {
             OutboundBody::Request(req) => req.image(),
@@ -361,6 +362,7 @@ pub(in crate::router) async fn emit(
         };
         crate::trace::emit::sip_out(call, now_ms, dest, wire);
     }
+    let out = wire::toward(ctx, call, eff.leg_id.as_deref());
     match (&eff.body, &eff.mode) {
         // A retained emission's repeat (RFC 3261 §13.3.1.4 / §13.2.2.4,
         // RFC 3262 §3): the bytes as they are, past every transaction — the
@@ -375,7 +377,7 @@ pub(in crate::router) async fn emit(
                 repeated.code(),
             );
             let (wire, _) = emission.wire();
-            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), hop, home);
+            let sent = out.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), hop, home);
             if let Err(HomeSendError::Unserved(_)) = sent.await {
                 unserved();
             }
@@ -395,9 +397,9 @@ pub(in crate::router) async fn emit(
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
             let sent = if refusal_awaiting_ack(call, eff, resp) {
-                ctx.txn.send_refusal_awaiting_ack_on(resp.clone(), dest, home).await
+                out.send_refusal_awaiting_ack_on(resp.clone(), dest, home).await
             } else {
-                ctx.txn.send_response_on(resp.clone(), dest, home).await
+                out.send_response_on(resp.clone(), dest, home).await
             };
             match sent {
                 Ok(sent) => debug_assert!(
@@ -411,7 +413,7 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(kind)) => {
             if let Err(HomeSendError::Unserved(_)) =
-                ctx.txn.send_request_on(req.clone(), hop, *kind, home).await
+                out.send_request_on(req.clone(), hop, *kind, home).await
             {
                 unserved();
             }
@@ -425,9 +427,9 @@ pub(in crate::router) async fn emit(
             // INVITE client txn of its 2xx keeps it, and replays it to a
             // repeat of that 2xx once this call is released (RFC 6026 §7.2).
             let sent = if matches!(*req.method(), Method::Ack | Method::Cancel) {
-                ctx.txn.send_request_on(req.clone(), hop, TxnKind::Invite, home).await.map(drop)
+                out.send_request_on(req.clone(), hop, TxnKind::Invite, home).await.map(drop)
             } else {
-                send_raw_request(ctx, req, hop, home).await
+                send_raw_request(&out, req, hop, home).await
             };
             if let Err(HomeSendError::Unserved(_)) = sent {
                 unserved();
@@ -435,21 +437,21 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
-            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, hop, home).await {
+            if let Err(HomeSendError::Unserved(_)) = send_raw_request(&out, req, hop, home).await {
                 unserved();
             }
         }
     }
 }
 
-/// Send `req` raw to `hop` from `home`, counted under its own Call-ID.
+/// Send `req` raw by `out` to `hop` from `home`, counted under its own Call-ID.
 async fn send_raw_request(
-    ctx: &RouterCtx,
+    out: &Toward<'_>,
     req: &SipRequest,
     hop: NextHop,
     home: HomeId,
 ) -> Result<(), HomeSendError> {
-    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), hop, home).await
+    out.send_raw_on(req.call_id().as_str(), req.image().to_vec(), hop, home).await
 }
 
 /// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose

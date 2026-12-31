@@ -151,4 +151,12 @@ pub trait AnchorPort: Send + Sync {
     fn learns_sources(&self) -> bool {
         false
     }
+
+    /// Whether the relay can secure a side's media with SRTP keyed by the
+    /// descriptions (RFC 4568). A worker given one that can seals every key a
+    /// message states (ADR-0095), and is not replicated. A port that wraps another
+    /// answers what the wrapped one answers.
+    fn secures_media(&self) -> bool {
+        false
+    }
 }

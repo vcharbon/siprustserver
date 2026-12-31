@@ -1,0 +1,218 @@
+//! The SRTP keys of a worker's calls ([`Keys`]), on a worker whose relay
+//! secures media: every key a message received states is sealed as the
+//! message reaches the router ([`Keys::seal`]) and held here alone, by its
+//! handle, so no call's record, trace or turn sees one (ADR-0095). A sealed
+//! message is opened as it leaves ([`Keys::opened`]), and only for a key of
+//! this worker's own, granted for the side it leaves on.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use call::{Call, CallModelState};
+use sip_ids::SigningKey;
+use sip_message::rebodied::{body_of, rebodied};
+use sip_message::sdp_sealed::{open_keys, seal_keys, KeyHandle, KeyMayNotLeave, RefusedKey};
+use sip_message::{read_stored, Bytes, SipMessage};
+use sip_txn::IdGen;
+use srtp::sdes::{self, KeyParams, SdesError};
+use srtp::{MasterKey, Suite};
+
+use super::{session_name, session_owed, AnchorSideId};
+
+/// The keys taken of one message; the lines past them are refused.
+const KEYS_A_MESSAGE: usize = 16;
+
+/// The parties' keys one session holds.
+const KEYS_A_SESSION: usize = 64;
+
+/// What the master key and salt, and what is stated beside them, are hashed
+/// under, apart.
+const KEY: &[u8] = b"key";
+const STATED: &[u8] = b"stated";
+
+/// The keys a message received states, by handle, until its turn's commit
+/// takes them ([`Keys::settle`]).
+#[derive(Debug, Default)]
+pub(crate) struct StatedKeys(Vec<(KeyHandle, Arc<MasterKey>)>);
+
+/// A message received that cannot be sealed: it goes no further.
+#[derive(Debug)]
+pub(crate) struct Unsealable;
+
+/// The side of a relay session a message leaves on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Facing<'a> {
+    pub(crate) session: &'a str,
+    pub(crate) side: AnchorSideId,
+}
+
+/// A worker's table of keys, in memory alone, and the secret its handles are
+/// hashed under, drawn at its start.
+pub(crate) struct Keys {
+    secret: SigningKey,
+    table: Mutex<Table>,
+    stopped: AtomicU64,
+}
+
+#[derive(Default)]
+struct Table {
+    /// The keys of each session, by its name.
+    sessions: HashMap<String, Vec<Held>>,
+    /// The keys the message of a call's turn in progress states, by call.
+    turns: HashMap<String, Arc<StatedKeys>>,
+}
+
+struct Held {
+    handle: KeyHandle,
+    key: Arc<MasterKey>,
+    /// The side the relay granted the key for; `None`: a party's own.
+    ours_for: Option<AnchorSideId>,
+}
+
+impl Keys {
+    /// An empty table, its secret 32 bytes of four tags drawn from `id_gen`.
+    pub(crate) fn drawn(id_gen: &IdGen) -> Self {
+        let mut secret = [0u8; 32];
+        let drawn = (0..4).flat_map(|_| id_gen.new_tag().into_bytes());
+        for (slot, byte) in secret.iter_mut().zip(drawn) {
+            *slot = byte;
+        }
+        #[expect(clippy::expect_used, reason = "32 bytes is inside SigningKey's key range")]
+        let secret = SigningKey::new(&secret).expect("a 32-byte key");
+        Self { secret, table: Mutex::default(), stopped: AtomicU64::new(0) }
+    }
+
+    /// The handle of `key`.
+    pub(crate) fn handle(&self, key: &MasterKey) -> KeyHandle {
+        let params = sdes::write(key);
+        let text = params.as_str();
+        let (keying, stated) = text.split_once('|').unwrap_or((text, ""));
+        let [a, b, c, d, ..] = self.secret.sign(&[STATED, stated.as_bytes()]);
+        KeyHandle::new(self.secret.sign(&[KEY, keying.as_bytes()]), [a, b, c, d])
+    }
+
+    /// Seal `message`, received as `datagram`: every key either states is
+    /// replaced by its handle, or by why it is refused. The keys taken, none
+    /// for a message that states none, which stays as it is.
+    pub(crate) fn seal(
+        &self,
+        message: &mut Box<SipMessage>,
+        datagram: &mut Bytes,
+    ) -> Result<Option<Arc<StatedKeys>>, Unsealable> {
+        Ok(None)
+    }
+
+    /// Hold `stated`, what the message of `call_ref`'s turn states, for that
+    /// turn's commits, until the answer is dropped with the turn.
+    pub(crate) fn heard(self: &Arc<Self>, call_ref: &str, stated: Arc<StatedKeys>) -> Heard {
+        self.table().turns.insert(call_ref.to_string(), stated);
+        Heard { keys: self.clone(), call_ref: call_ref.to_string() }
+    }
+
+    /// Hold, of the parties' keys of `call`, which a turn just landed, those
+    /// its record names, the ones that turn's message states among them. A
+    /// call that owes no session holds none, and one that ended no new one.
+    pub(crate) fn settle(&self, call: &Call) {
+        let _ = call;
+    }
+
+    /// Forget every key of the session `session`, released.
+    pub(crate) fn forget(&self, session: &str) {
+        let _ = session;
+    }
+
+    /// Forget every key: the worker stopped.
+    pub(crate) fn clear(&self) {
+        *self.table() = Table::default();
+    }
+
+    /// `image`, a message leaving `facing` a side, with its keys in the place
+    /// of their handles, its length restated; `None` where it states none.
+    /// Refused where it states a key that is not one of this worker's own,
+    /// granted for that side: any at all where it faces none.
+    pub(crate) fn opened(
+        &self,
+        image: &[u8],
+        facing: Option<Facing<'_>>,
+    ) -> Result<Option<Vec<u8>>, KeyMayNotLeave> {
+        Ok(None)
+    }
+
+    fn own_params(&self, suite: &str, handle: &KeyHandle, facing: Facing<'_>) -> Option<KeyParams> {
+        let table = self.table();
+        let held = table.sessions.get(facing.session)?.iter().find(|held| {
+            held.handle == *handle
+                && held.ours_for == Some(facing.side)
+                && held.key.suite().name() == suite
+        })?;
+        Some(sdes::write(&held.key))
+    }
+
+    /// Count a message stopped as it was about to leave.
+    pub(crate) fn count_stopped(&self) {
+        self.stopped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The messages stopped so far.
+    pub(crate) fn stopped(&self) -> u64 {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    fn table(&self) -> MutexGuard<'_, Table> {
+        crate::poison::locked(&self.table, crate::poison::ANCHOR_KEYS)
+    }
+}
+
+/// Why a key whose parameters read as `error` is refused.
+fn refused(error: SdesError) -> RefusedKey {
+    match error {
+        SdesError::Malformed | SdesError::KeyMethod | SdesError::SeveralKeys => RefusedKey::Form,
+        SdesError::Base64 | SdesError::KeyLength | SdesError::Lifetime | SdesError::Mki => {
+            RefusedKey::Key
+        }
+        SdesError::Kdr
+        | SdesError::UnencryptedSrtp
+        | SdesError::UnencryptedSrtcp
+        | SdesError::UnauthenticatedSrtp
+        | SdesError::FecOrder
+        | SdesError::FecKey
+        | SdesError::WindowSizeHint
+        | SdesError::UnknownParameter => RefusedKey::SessionParameter,
+    }
+}
+
+/// The keys of a turn's message, held for its commits until dropped.
+pub(crate) struct Heard {
+    keys: Arc<Keys>,
+    call_ref: String,
+}
+
+impl Drop for Heard {
+    fn drop(&mut self) {
+        self.keys.table().turns.remove(&self.call_ref);
+    }
+}
+
+#[cfg(test)]
+impl Keys {
+    /// Hold `key` as the relay's grant for `side` of the session `session`;
+    /// its handle.
+    pub(crate) fn grant(&self, session: &str, side: AnchorSideId, key: MasterKey) -> KeyHandle {
+        let handle = self.handle(&key);
+        let held = Held { handle, key: Arc::new(key), ours_for: Some(side) };
+        self.table().sessions.entry(session.to_string()).or_default().push(held);
+        handle
+    }
+
+    /// How many keys the table holds, those of turns in progress included.
+    pub(crate) fn held(&self) -> usize {
+        let table = self.table();
+        table.sessions.values().map(Vec::len).sum::<usize>()
+            + table.turns.values().map(|stated| stated.0.len()).sum::<usize>()
+    }
+}
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;

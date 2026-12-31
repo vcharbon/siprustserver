@@ -13,7 +13,7 @@ use super::RouterCtx;
 use crate::config::B2buaConfig;
 
 /// Hand the layer `seeds`, transactions the record `call` names, each where its leg
-/// lives; how many went in, `None` from a layer that is closed.
+/// lives; how many went in, `None`, and none, where [`wire`](super::wire::seed_over) says.
 pub(super) async fn seed(ctx: &RouterCtx, call: &Call, seeds: Vec<TxnSeed>) -> Option<usize> {
     seed_over(ctx, call, seeds, None).await
 }
@@ -34,7 +34,7 @@ pub(super) async fn seed_over(
         placed.map(|seed| HomedSeed { bye: seeded_bye(ctx, call, &seed.txn), ..seed })
     };
     let seeds: Vec<HomedSeed> = seeds.into_iter().filter_map(place).collect();
-    ctx.txn.seed_over(&call.call_ref, seeds, over).await.ok()
+    super::wire::seed_over(ctx, call, seeds, over).await
 }
 
 /// `txn` on the home its leg of `call` lives on under `config`, a server one on that its
@@ -93,7 +93,7 @@ fn seeded_bye(ctx: &RouterCtx, call: &Call, txn: &TxnSeed) -> SeededBye {
 
 /// The leg of `call` that `txn` is of: the one it names, else the one that holds its
 /// Call-ID and this stack's tag in it.
-fn leg_of<'a>(call: &'a Call, txn: &TxnSeed) -> Option<&'a Leg> {
+pub(super) fn leg_of<'a>(call: &'a Call, txn: &TxnSeed) -> Option<&'a Leg> {
     let named = txn.leg_id().and_then(|leg_id| call::helpers::find_leg(call, &leg_id));
     named.or_else(|| {
         let (call_id, own_tag) = txn.dialog();

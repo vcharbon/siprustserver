@@ -32,6 +32,7 @@ mod breaker;
 #[cfg(test)]
 mod drain_tests;
 pub(crate) mod gone;
+pub(crate) mod keys;
 mod notices;
 mod opening;
 mod port;
@@ -98,7 +99,9 @@ impl<'a> Anchoring<'a> {
         let open = opening(session_name(call), pair, interfaces);
         match self.relay.open(open, budget).await {
             Ok(grant) => {
-                grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
+                let granted = CallAnchor::granted(grant.caller, grant.callee);
+                let keys_sealed = self.relay.keys().is_some();
+                grant_session(call, pair, &CallAnchor { keys_sealed, ..granted });
                 Ok(())
             }
             Err(refused) => {

@@ -77,6 +77,10 @@ pub struct CallAnchor {
     /// early dialogs' table is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
+    /// Whether the node seals the media keys of the call's messages
+    /// (ADR-0095): no description then crosses with one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keys_sealed: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -227,6 +231,7 @@ impl CallAnchor {
             early: Vec::new(),
             ranked: 0,
             answered: false,
+            keys_sealed: false,
         }
     }
 
@@ -337,7 +342,7 @@ pub fn relay_address_facing(call: &Call, leg_id: &str) -> Option<std::net::IpAdd
 }
 
 /// The side of the session facing `leg_id`.
-fn facing(call: &Call, leg_id: &str) -> AnchorSideId {
+pub fn facing(call: &Call, leg_id: &str) -> AnchorSideId {
     if call.a_leg.leg_id == leg_id {
         AnchorSideId::Caller
     } else {
