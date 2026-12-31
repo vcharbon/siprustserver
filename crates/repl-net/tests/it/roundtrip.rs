@@ -436,10 +436,7 @@ fn watermark_gen_is_high_word() {
 
 /// A hostile/desynced Data frame whose `indexes` array
 /// advertises a huge `Array32` count with no following elements must decode to a
-/// typed error WITHOUT a pathological pre-allocation. The decoder clamps its
-/// `Vec::with_capacity` to the bytes actually present (each element costs >= 1
-/// byte), so `u32::MAX` indexes cannot force a multi-GB allocation; the read loop
-/// then errors on the first missing element.
+/// typed error; what it reserves is `tests/corrupt_frame_alloc.rs`'s.
 #[test]
 fn err_data_inflated_indexes_count_is_typed_error_not_oom() {
     let mut b = Vec::new();
