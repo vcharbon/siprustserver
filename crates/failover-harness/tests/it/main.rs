@@ -19,6 +19,7 @@ mod sdp;
 mod transfer;
 
 mod a_returned_primary_serves_its_dialogs;
+mod a_ring_behind_the_cancel_is_no_write;
 mod abandoned_callee_via_lb;
 mod ack_sent_again_within_64t1;
 mod anchored_dialled_invite_resent;

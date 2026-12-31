@@ -43,7 +43,11 @@ pub(super) fn hold(
     }
     let going_away = match call.state {
         CallModelState::Active => false,
-        CallModelState::Terminating if answers_an_invite(trigger) => true,
+        CallModelState::Terminating
+            if answers_an_invite(trigger) && was_going_away(ctx, &call.call_ref) =>
+        {
+            true
+        }
         CallModelState::Terminating | CallModelState::Terminated => return Ok(None),
     };
     let cap = ctx.config.caps.record_bytes;
@@ -68,6 +72,12 @@ pub(super) fn hold(
 fn is_verdict(trigger: Option<&CallEvent>) -> bool {
     matches!(trigger, Some(CallEvent::InternalEvent { topic, .. })
         if topic == crate::reaper_verdict::REAPER_TOPIC)
+}
+
+/// Whether the call `call_ref` was going away before this turn: the turn that
+/// begins a teardown is never held, or its BYEs would not leave.
+fn was_going_away(ctx: &RouterCtx, call_ref: &str) -> bool {
+    ctx.state.peek(call_ref).is_some_and(|held| held.state != CallModelState::Active)
 }
 
 /// Whether `trigger` is a provisional or a 2xx to an INVITE: what may open a
