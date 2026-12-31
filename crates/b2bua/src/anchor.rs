@@ -40,6 +40,7 @@ mod port;
 mod queue;
 mod record;
 mod relay;
+mod renewing;
 
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
@@ -139,14 +140,8 @@ impl<'a> Anchoring<'a> {
         suites: &[SrtpSuite],
         keys: &[RelayKey],
     ) -> Vec<OurKey> {
-        let Some(table) = self.relay.keys() else { return Vec::new() };
-        let suites = suites.iter().zip(keys);
-        let ours = suites.map(|(suite, granted)| OurKey {
-            suite: *suite,
-            handle: table.grant(session, side, &granted.key),
-            relay_tag: granted.tag,
-        });
-        ours.collect()
+        let table = self.relay.keys();
+        table.map(|table| table.grant_all(session, side, suites, keys)).unwrap_or_default()
     }
 }
 

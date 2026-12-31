@@ -106,6 +106,11 @@ pub(super) async fn end_unread(
         Unusable::KeysRefused(why) => {
             ("media.keys_refused", why.label().to_string(), HandlerFailure::KeysRefused(why))
         }
+        #[cfg(feature = "media")]
+        Unusable::KeysNotRenewed => {
+            let detail = "the relay renewed no key for a party that moved";
+            ("media.keys_not_renewed", detail.to_string(), HandlerFailure::KeysNotRenewed)
+        }
     };
     let fact = crate::turn_notes::TraceFact {
         kind,

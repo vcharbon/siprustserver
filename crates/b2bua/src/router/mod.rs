@@ -122,6 +122,8 @@ mod refused_request;
 #[cfg(test)]
 mod refused_request_tests;
 mod release;
+#[cfg(feature = "media")]
+mod renewed_turn;
 mod reply_to;
 mod resend;
 mod resolve;

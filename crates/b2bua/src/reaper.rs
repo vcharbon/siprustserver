@@ -187,7 +187,9 @@ impl Reaper {
                 HandlerFailure::Tripped(t) => !t.verdict,
                 HandlerFailure::PastDescription(_) => true,
                 #[cfg(feature = "media")]
-                HandlerFailure::KeyMayNotLeave | HandlerFailure::KeysRefused(_) => true,
+                HandlerFailure::KeyMayNotLeave
+                | HandlerFailure::KeysRefused(_)
+                | HandlerFailure::KeysNotRenewed => true,
                 HandlerFailure::Panicked | HandlerFailure::Aborted => false,
             };
             if once && struck {
@@ -217,6 +219,10 @@ impl Reaper {
             #[cfg(feature = "media")]
             HandlerFailure::KeysRefused(why) => {
                 serde_json::json!({ "strike": strike, "negotiation": why.label() })
+            }
+            #[cfg(feature = "media")]
+            HandlerFailure::KeysNotRenewed => {
+                serde_json::json!({ "strike": strike, "renewal": "refused" })
             }
             HandlerFailure::Panicked => serde_json::json!({ "strike": strike, "panicked": true }),
             HandlerFailure::Aborted => serde_json::json!({ "strike": strike }),

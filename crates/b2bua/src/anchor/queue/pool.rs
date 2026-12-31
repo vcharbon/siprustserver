@@ -42,6 +42,7 @@ impl CommandQueue {
         self.settled_if_empty(&state);
         let given_up = state.take_given_up();
         drop(state);
+        self.ended.notify_waiters();
         self.record_given_up(given_up);
         tracing::error!(in_flight, "relay command dispatcher panicked; restarting it");
     }
@@ -117,6 +118,7 @@ impl CommandQueue {
         self.settled_if_empty(&state);
         let given_up = state.take_given_up();
         drop(state);
+        self.ended.notify_waiters();
         if read.gone {
             self.post_gone(&name, GoneSource::NotHeld);
         }

@@ -28,9 +28,9 @@ use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
 /// Why an opening of a secured side is refused on a relay that secures none.
-const UNSECURED: &str = "the relay does not secure media";
+pub(super) const UNSECURED: &str = "the relay does not secure media";
 /// Why a grant is refused whose keys are not those its opening asked.
-const MISKEYED: &str = "the relay's grant does not key the session as asked";
+pub(super) const MISKEYED: &str = "the relay's grant does not key the session as asked";
 
 /// The longest a planned exit's flush that gave commands up waits past its
 /// bound for the media records of those give-ups: 100 ms.
@@ -255,6 +255,26 @@ impl WorkerRelay {
     /// The table of the worker's keys, where its relay secures media.
     pub(crate) fn keys(&self) -> Option<&Arc<Keys>> {
         self.keys.as_ref()
+    }
+
+    /// The port the worker drives its relay through.
+    pub(super) fn port(&self) -> &Arc<dyn AnchorPort> {
+        &self.port
+    }
+
+    /// The worker's bounds on its relay.
+    pub(super) fn bounds(&self) -> &RelayBounds {
+        &self.bounds
+    }
+
+    /// The worker's command queue.
+    pub(super) fn queue(&self) -> &Arc<CommandQueue> {
+        &self.queue
+    }
+
+    /// The breaker on what a call awaits of the relay.
+    pub(super) fn breaker(&self) -> &OpenBreaker {
+        &self.breaker
     }
 
     /// The name of the relay pair the worker's port drives.

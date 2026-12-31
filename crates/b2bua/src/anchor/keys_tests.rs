@@ -186,3 +186,22 @@ fn a_debug_print_of_what_a_message_states_holds_no_key() {
     let secret = params(1);
     assert!(!printed.contains(secret.strip_prefix("inline:").unwrap()), "{printed}");
 }
+
+/// A key granted stays until a record first names it, and from then on for as
+/// long as one does: a renewed side's old key goes with the last message kept
+/// that states it.
+#[test]
+fn a_key_granted_goes_once_no_record_names_it_any_more() {
+    let worker = keys();
+    let mut call = answered("w0", "w1", "renewed");
+    owe_session(&mut call, "pair-a");
+    let ours = MasterKey::new(Suite::AesCm128HmacSha1_80, &[9; 16], &[9; 14]).unwrap();
+    let handle = worker.grant(session_name(&call), AnchorSideId::Callee, &Arc::new(ours));
+    let line = CryptoLine { tag: "1".into(), suite: SHA1_80.into(), key: Ok(handle) };
+    worker.settle(&call);
+    assert_eq!(worker.held(), 1, "granted, its turn not landed");
+    worker.settle(&keeping(call.clone(), &line));
+    assert_eq!(worker.held(), 1, "named");
+    worker.settle(&call);
+    assert_eq!(worker.held(), 0, "named no more");
+}

@@ -113,7 +113,11 @@ pub(crate) async fn open(
 /// Await `opening`, missed, off the call for one retry bound, or until the
 /// queue abandons it; a grant landing then is released by `name`, queued
 /// before the opening stops counting as awaited.
-fn await_late(mut late: LateOpen, name: String, opening: Opening) {
+pub(super) fn await_late<G: Send>(
+    mut late: LateOpen,
+    name: String,
+    opening: impl Future<Output = Result<G, AnchorRefused>> + Send + Unpin + 'static,
+) {
     observe::spawn_keeping_node(async move {
         let retry = late.queue().retry();
         let landed = tokio::select! {

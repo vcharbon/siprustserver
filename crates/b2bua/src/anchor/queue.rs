@@ -6,7 +6,9 @@
 //! newer replacing the older, so a burst is sent once; a `Release` drops
 //! every statement queued for its name, and nothing handed over for the name
 //! after it is queued. A name's commands leave in the order a call states
-//! them: the caller side's, then the callee side's, then the release.
+//! them: the caller side's, then the callee side's, then the release; but a
+//! secured side stated while the other had nothing to send leaves first. A
+//! name held ([`CommandQueue::hold`]) sends nothing until it is let go.
 //!
 //! The dispatcher ([`CommandQueue::run`], `pool`) sends up to `in_flight`
 //! commands at once, at most one per name, so a name's order holds and a
@@ -131,6 +133,11 @@ pub struct RelayCounts {
     pub refused_budget_spent: u64,
     /// Openings the relay answered with a refusal.
     pub refused_by_relay: u64,
+    /// Renewals of a side's keys the relay granted.
+    pub renewals_granted: u64,
+    /// Renewals of a side's keys refused, unanswered in time or not asked:
+    /// the leg to dial was refused, or the call ended.
+    pub renewals_refused: u64,
     /// Far addresses and unaddressed sides the relay refused: the call goes
     /// on, the relay keeping what that side stated before.
     pub statements_refused: u64,
@@ -236,6 +243,8 @@ pub(crate) struct CommandQueue {
     wake: Notify,
     /// Woken each time nothing is left to flush.
     settled: Notify,
+    /// Woken each time a send ends.
+    ended: Notify,
     /// Moved on each time the late openings awaited are given up.
     abandoned: watch::Sender<u64>,
     /// The episodes of refused openings, keyed by the relay pair, each
@@ -279,6 +288,7 @@ impl CommandQueue {
             state: Mutex::new(State::default()),
             wake: Notify::new(),
             settled: Notify::new(),
+            ended: Notify::new(),
             abandoned: watch::Sender::new(0),
             refusals: crate::lifecycle::backend_waves("media-relay"),
             gone,
@@ -310,6 +320,21 @@ impl CommandQueue {
         state.push(command, Instant::now());
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// Hold the commands of the session `name`, dropping what is queued for it,
+    /// until the guard goes.
+    pub(crate) fn hold(self: &Arc<Self>, name: &str) -> Hold {
+        self.lock().hold(name);
+        Hold { queue: self.clone(), name: Arc::from(name) }
+    }
+
+    /// The renewal of a side's keys settled, `granted` or not.
+    pub(crate) fn count_renewal(&self, granted: bool) {
+        let counts = &mut self.lock().counts;
+        let count =
+            if granted { &mut counts.renewals_granted } else { &mut counts.renewals_refused };
+        *count += 1;
     }
 
     /// Whether a new opening may be tried now; a refusal is counted and
@@ -510,6 +535,35 @@ impl CommandQueue {
         if state.unsent() == 0 {
             self.settled.notify_waiters();
         }
+    }
+}
+
+/// The commands of one session held: while it stands none leaves, one
+/// handed over, its release included, waiting for it to go.
+pub(crate) struct Hold {
+    queue: Arc<CommandQueue>,
+    name: Arc<str>,
+}
+
+impl Hold {
+    /// Resolves once no command of the session is in flight.
+    pub(crate) async fn quiet(&self) {
+        loop {
+            let ended = self.queue.ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
+            if !self.queue.lock().is_sending(&self.name) {
+                return;
+            }
+            ended.await;
+        }
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.queue.lock().let_go(&self.name);
+        self.queue.wake.notify_one();
     }
 }
 

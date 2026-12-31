@@ -52,7 +52,8 @@ impl Runnable for DispatchBody {
 /// `PastDescription` = the turn's message states a description past this part
 /// of its bound and could not be refused, reported by the router.
 /// `KeysRefused` = the turn's message breaks the negotiation of its party's
-/// media keys and nothing can refuse it, so the call ends; and
+/// media keys and nothing can refuse it, so the call ends, as it does for
+/// `KeysNotRenewed`, a party's move the relay renewed no key for; and
 /// `KeyMayNotLeave` = a message of the call states a media key that may not
 /// leave on its leg and was not sent, reported by the router (ADR-0095).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,8 @@ pub enum HandlerFailure {
     KeyMayNotLeave,
     #[cfg(feature = "media")]
     KeysRefused(b2bua_core::anchor::KeysRefused),
+    #[cfg(feature = "media")]
+    KeysNotRenewed,
 }
 
 /// Notified from the per-call worker when a handler body failed — after the

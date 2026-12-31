@@ -16,6 +16,8 @@ use sip_message::SipMessage;
 
 use super::admit::UnbornCall;
 use super::commit::{behind_the_write, Rider};
+#[cfg(feature = "media")]
+use super::dialog_gate::Unusable;
 use super::incarnation_gate::of_another_incarnation;
 
 use super::materialise::{
@@ -27,6 +29,8 @@ use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
 use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
+#[cfg(feature = "media")]
+use super::renewed_turn::run_rules;
 use super::resolve::Resolution;
 use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
@@ -39,7 +43,7 @@ use super::RouterCtx;
 use crate::caps::Tripped;
 use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
-use crate::rule_chain::{fired, rule_chain_turn, TurnInput};
+use crate::rule_chain::{fired, TurnInput};
 use crate::setup_budget::SetupBudget;
 use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
@@ -261,8 +265,7 @@ pub(super) async fn process(
                     now_ms,
                     owners: ctx.owners(&call_ref),
                 };
-                let framework = ctx.framework_under(&config);
-                Handled::Ran(rule_chain_turn(&framework, call, input, &mut turn))
+                Box::pin(run_rules(ctx, &config, call, input, &mut turn)).await
             }
         }
     };
@@ -301,6 +304,13 @@ pub(super) async fn process(
             Box::pin(ending).await;
             return false;
         }
+        #[cfg(feature = "media")]
+        Handled::Unrenewed => {
+            let (arrived, why) = ((event, res.source_leg_id.as_str()), Unusable::KeysNotRenewed);
+            let end = super::tripped::end_unread(ctx, &call_ref, arrived, why, now_ms, &mut turn);
+            Box::pin(end).await;
+            return false;
+        }
     };
 
     if probe_failed {
@@ -314,12 +324,30 @@ pub(super) async fn process(
 
 /// What a turn's handler came to.
 #[expect(clippy::large_enum_variant, reason = "Ran is every turn's; boxing it allocates per turn")]
-enum Handled {
+pub(super) enum Handled {
     /// The handler ran: its result, or the cap it crossed.
     Ran(Result<HandlerResult, Tripped>),
     /// The live call pins a generation this node does not hold: no handler
     /// runs, the call is ended ([`super::generation_missing`]).
     Missing(Box<Call>),
+    /// The relay renewed no key for a party that moved: the turn is
+    /// discarded and the call ends.
+    #[cfg(feature = "media")]
+    Unrenewed,
+}
+
+/// Run the rules of `input` on `call`: a worker built without the `media`
+/// feature renews no key.
+#[cfg(not(feature = "media"))]
+async fn run_rules(
+    ctx: &RouterCtx,
+    config: &TurnConfig<'_>,
+    call: Call,
+    input: TurnInput<'_>,
+    turn: &mut TurnScope,
+) -> Handled {
+    let framework = ctx.framework_under(config);
+    Handled::Ran(crate::rule_chain::rule_chain_turn(&framework, call, input, turn))
 }
 
 /// How a pre-handler gate resolved the event.

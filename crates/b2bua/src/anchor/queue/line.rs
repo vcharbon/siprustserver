@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use super::{OpeningRefused, RelayBacklog, RelayCounts};
 use crate::anchor::relay::RelayBounds;
-use crate::anchor::{AnchorCommand, AnchorSideId, Far, Release, Unaddressed};
+use crate::anchor::{AnchorCommand, AnchorSideId, Far, FarSecurity, Release, Unaddressed};
 
 /// The wait before the first send after a failed send.
 pub(super) const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
@@ -55,6 +55,11 @@ struct Pending {
     /// A release was handed over: it is queued or in flight, and no
     /// statement is queued after it.
     released: bool,
+    /// Nothing of it is sent, and no statement whose send fails is queued
+    /// again, until it is let go.
+    held: bool,
+    /// The side whose statement leaves first; `None`: the caller's.
+    lead: Option<AnchorSideId>,
     sending: Option<Sending>,
     /// The name's own failed sends in a row, the first of them at
     /// `failing_since`, and no send of it before `cool_until`.
@@ -96,6 +101,8 @@ impl Pending {
             callee: None,
             release: None,
             released: false,
+            held: false,
+            lead: None,
             sending: None,
             failures: 0,
             failing_since: None,
@@ -149,6 +156,10 @@ impl Pending {
             }
             AnchorCommand::Far(far) => {
                 let side = far.side;
+                let secured = matches!(far.security, FarSecurity::Secured(_));
+                if secured && !self.owes(side.other()) {
+                    self.lead = Some(side);
+                }
                 *self.side(side) = Some((Statement::Far(far), at));
             }
             AnchorCommand::Unaddressed(unaddressed) => {
@@ -157,7 +168,18 @@ impl Pending {
         }
     }
 
-    /// Its next command, the caller side's statement, then the callee
+    /// Whether a statement of `side` is queued or in flight.
+    fn owes(&self, side: AnchorSideId) -> bool {
+        let sending = self.sending.as_ref().map(|sending| &sending.command);
+        let in_flight = match sending {
+            Some(AnchorCommand::Far(far)) => far.side == side,
+            Some(AnchorCommand::Unaddressed(unaddressed)) => unaddressed.side == side,
+            Some(AnchorCommand::Release(_)) | None => false,
+        };
+        in_flight || self.stated(side)
+    }
+
+    /// Its next command, the statement of the side that leads, then the other
     /// side's, then the release, put in flight as `ticket`.
     fn send_next(&mut self, name: &str, now: Instant, ticket: u64) -> Option<AnchorCommand> {
         let (command, at) = self.next_command(name)?;
@@ -168,7 +190,8 @@ impl Pending {
     }
 
     fn next_command(&mut self, name: &str) -> Option<(AnchorCommand, Instant)> {
-        for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
+        let first = self.lead.unwrap_or(AnchorSideId::Caller);
+        for side in [first, first.other()] {
             if let Some((statement, at)) = self.side(side).take() {
                 let command = match statement {
                     Statement::Far(far) => AnchorCommand::Far(far),
@@ -185,11 +208,11 @@ impl Pending {
 
     /// Whether `command`, whose send failed, is still to be sent: a release
     /// always, a statement unless a newer statement of its side or the
-    /// name's release took its place.
+    /// name's release took its place, or the name is held.
     fn still_owed(&self, command: &AnchorCommand) -> bool {
         match command {
             AnchorCommand::Release(_) => true,
-            _ if self.released => false,
+            _ if self.released || self.held => false,
             AnchorCommand::Far(far) => !self.stated(far.side),
             AnchorCommand::Unaddressed(unaddressed) => !self.stated(unaddressed.side),
         }
@@ -247,7 +270,8 @@ impl Pending {
         let Some(mut sending) = self.sending.take() else { return false };
         sending.abandoned = true;
         let released = matches!(sending.command, AnchorCommand::Release(_));
-        *self = Self { released, sending: Some(sending), ..Self::new(self.seq) };
+        let held = self.held;
+        *self = Self { released, held, sending: Some(sending), ..Self::new(self.seq) };
         true
     }
 }
@@ -330,10 +354,10 @@ impl State {
         let Some(pending) = self.pending.get_mut(name) else { return };
         let oldest = pending.oldest();
         let age = oldest.map(|at| (at, pending.seq));
-        let sendable = oldest.filter(|_| pending.sending.is_none());
+        let sendable = oldest.filter(|_| pending.sending.is_none() && !pending.held);
         let ready =
             sendable.map(|at| (pending.cool_until.map_or(at, |until| until.max(at)), pending.seq));
-        let idle = oldest.is_none() && pending.sending.is_none();
+        let idle = oldest.is_none() && pending.sending.is_none() && !pending.held;
         let old_age = std::mem::replace(&mut pending.age_key, age);
         let old_ready = std::mem::replace(&mut pending.ready_key, ready);
         rekey(&mut self.ages, old_age, age, name);
@@ -345,16 +369,39 @@ impl State {
 
     /// Queue `command`, handed over at `now`.
     pub(super) fn push(&mut self, command: AnchorCommand, now: Instant) {
-        let name = match self.pending.get_key_value(command.session()) {
-            Some((name, _)) => name.clone(),
-            None => {
-                let name: Arc<str> = Arc::from(command.session());
-                let seq = self.next_seq();
-                self.pending.insert(name.clone(), Pending::new(seq));
-                name
-            }
-        };
+        let name = self.entry(command.session());
         self.edit(&name, |pending| pending.take(command, now));
+    }
+
+    /// The name of `session`, its entry made where it has none.
+    fn entry(&mut self, session: &str) -> Arc<str> {
+        if let Some((name, _)) = self.pending.get_key_value(session) {
+            return name.clone();
+        }
+        let name: Arc<str> = Arc::from(session);
+        let seq = self.next_seq();
+        self.pending.insert(name.clone(), Pending::new(seq));
+        name
+    }
+
+    /// Hold `session`'s commands, its queued statements dropped.
+    pub(super) fn hold(&mut self, session: &str) {
+        let name = self.entry(session);
+        self.edit(&name, |pending| {
+            pending.held = true;
+            pending.caller = None;
+            pending.callee = None;
+        });
+    }
+
+    /// Let `name`'s commands go.
+    pub(super) fn let_go(&mut self, name: &Arc<str>) {
+        self.edit(name, |pending| pending.held = false);
+    }
+
+    /// Whether `name` has a command in flight.
+    pub(super) fn is_sending(&self, name: &str) -> bool {
+        self.pending.get(name).is_some_and(|pending| pending.sending.is_some())
     }
 
     /// The next command to send at `now` with at most `limit` in flight, or

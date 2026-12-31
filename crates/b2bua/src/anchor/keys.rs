@@ -19,7 +19,9 @@ use sip_txn::IdGen;
 use srtp::sdes::{self, KeyParams, SdesError};
 use srtp::{MasterKey, Suite};
 
-use super::{session_name, session_owed, AnchorSideId, Far, FarSecurity};
+use super::{
+    session_name, session_owed, AnchorSideId, Far, FarSecurity, OurKey, RelayKey, SrtpSuite,
+};
 
 /// The keys taken of one message; the lines past them are refused.
 const KEYS_A_MESSAGE: usize = 16;
@@ -70,6 +72,8 @@ struct Held {
     key: Arc<MasterKey>,
     /// The side the relay granted the key for; `None`: a party's own.
     ours_for: Option<AnchorSideId>,
+    /// A record of the call named the key.
+    landed: bool,
 }
 
 impl Keys {
@@ -140,7 +144,9 @@ impl Keys {
     }
 
     /// Hold, of the parties' keys of `call`, which a turn just landed, those
-    /// its record names anywhere in it, the ones that turn's message states among them. A
+    /// its record names anywhere in it, the ones that turn's message states among
+    /// them; and of the relay's, those it names or no record named yet, so a
+    /// renewed side's old keys go once nothing it holds states them. A
     /// call that owes no session holds none, and one that ended no new one.
     pub(crate) fn settle(&self, call: &Call) {
         if !session_owed(call) || call.state == CallModelState::Terminated {
@@ -158,13 +164,19 @@ impl Keys {
         let held = sessions.entry(session.to_string()).or_default();
         for (handle, key) in stated.iter().flat_map(|stated| &stated.0) {
             if held.iter().all(|held| held.handle != *handle) {
-                held.push(Held { handle: *handle, key: key.clone(), ours_for: None });
+                held.push(Held { handle: *handle, key: key.clone(), ours_for: None, landed: true });
             }
         }
         let mut room = KEYS_A_SESSION;
-        held.retain(|held| {
-            let kept = held.ours_for.is_some() || (named.contains(&held.handle) && room > 0);
-            if kept && held.ours_for.is_none() {
+        held.retain_mut(|held| {
+            let named = named.contains(&held.handle);
+            if held.ours_for.is_some() {
+                let kept = named || !held.landed;
+                held.landed |= named;
+                return kept;
+            }
+            let kept = named && room > 0;
+            if kept {
                 room = room.saturating_sub(1);
             }
             kept
@@ -186,9 +198,34 @@ impl Keys {
         let mut table = self.table();
         let held = table.sessions.entry(session.to_string()).or_default();
         if held.iter().all(|held| held.handle != handle || held.ours_for != Some(side)) {
-            held.push(Held { handle, key: key.clone(), ours_for: Some(side) });
+            held.push(Held { handle, key: key.clone(), ours_for: Some(side), landed: false });
         }
         handle
+    }
+
+    /// `keys`, granted `side` of `session` for `suites`, held ([`grant`](Self::grant)),
+    /// as the call names them.
+    pub(crate) fn grant_all(
+        &self,
+        session: &str,
+        side: AnchorSideId,
+        suites: &[SrtpSuite],
+        keys: &[RelayKey],
+    ) -> Vec<OurKey> {
+        let suites = suites.iter().zip(keys);
+        let ours = suites.map(|(suite, granted)| OurKey {
+            suite: *suite,
+            handle: self.grant(session, side, &granted.key),
+            relay_tag: granted.tag,
+        });
+        ours.collect()
+    }
+
+    /// Whether the session `session` holds `key`, granted or a party's.
+    pub(crate) fn holds(&self, session: &str, key: &MasterKey) -> bool {
+        let handle = self.handle(key);
+        let table = self.table();
+        table.sessions.get(session).is_some_and(|held| held.iter().any(|h| h.handle == handle))
     }
 
     /// The keys of `far`, a far address of a secured side, beside their

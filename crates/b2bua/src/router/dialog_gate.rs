@@ -35,6 +35,9 @@ pub(super) enum Unusable {
     /// It breaks the negotiation of its party's media keys.
     #[cfg(feature = "media")]
     KeysRefused(b2bua_core::anchor::KeysRefused),
+    /// Its party moved, and the relay renewed no key to answer it with.
+    #[cfg(feature = "media")]
+    KeysNotRenewed,
 }
 
 /// What the gate made of an event.
