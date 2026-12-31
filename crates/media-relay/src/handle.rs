@@ -72,7 +72,7 @@ pub enum AllocateFailure {
     NoticesUnread,
     /// The session ended while the side was allocated, on a panic or a port
     /// that ceased to receive; the relay holds nothing for it.
-    #[error("the session ended on a panic")]
+    #[error("the session ended while the side was allocated")]
     Gone,
     #[error(transparent)]
     Closed(#[from] RelayClosed),

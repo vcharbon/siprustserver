@@ -110,6 +110,9 @@ impl UdpEndpoint for CostlyEndpoint {
         }
         self.inner.send_to(buf, dst).await
     }
+    async fn close(&self) {
+        self.inner.close().await
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         let packet = self.inner.recv().await;
         let port = self.inner.local_addr().port();

@@ -21,21 +21,18 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Whether a datagram of `len` bytes has room, in bytes, behind the
-    /// `depth` that wait: those before them were read since. One past the
-    /// count is let through, for the queue to refuse.
+    /// Whether a datagram of `len` bytes has room, in number and in bytes,
+    /// behind the `depth` that wait: those before them were read since.
     fn has_room(&mut self, len: usize, depth: usize) -> bool {
         let read = self.lengths.len().saturating_sub(depth);
         let read: usize = self.lengths.drain(..read).sum();
         self.bytes = self.bytes.saturating_sub(read);
         let bytes = self.bytes.saturating_add(len);
-        if bytes > BYTES_MAX {
+        if depth >= DATAGRAMS_MAX || bytes > BYTES_MAX {
             return false;
         }
-        if depth < DATAGRAMS_MAX {
-            self.lengths.push_back(len);
-            self.bytes = bytes;
-        }
+        self.lengths.push_back(len);
+        self.bytes = bytes;
         true
     }
 }

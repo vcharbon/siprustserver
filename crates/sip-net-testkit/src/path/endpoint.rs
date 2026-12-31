@@ -91,7 +91,9 @@ impl UdpEndpoint for PathEndpoint {
     }
 
     async fn close(&self) {
-        self.current().1.close().await
+        for public in &self.public {
+            public.close().await;
+        }
     }
 
     async fn recv(&self) -> Option<UdpPacket> {

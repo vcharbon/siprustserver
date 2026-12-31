@@ -87,6 +87,9 @@ impl UdpEndpoint for AlteringEndpoint {
         }
         Ok(())
     }
+    async fn close(&self) {
+        self.inner.close().await
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         self.inner.recv().await
     }
