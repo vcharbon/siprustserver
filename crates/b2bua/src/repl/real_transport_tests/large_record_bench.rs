@@ -50,7 +50,7 @@ async fn waits(large: Option<(&(String, Vec<u8>), Duration)>) -> Vec<Duration> {
     let writer = large.map(|((call_ref, body), every)| {
         let (store, call_ref, body) = (w0.clone(), call_ref.clone(), body.clone());
         shared_loop::AbortOnDrop(tokio::spawn(async move {
-            for gen in 1.. {
+            for gen in 1..=i64::MAX {
                 store
                     .put_call(PRI, "w0", &call_ref, body.clone(), &[], 600_000, gen, 0, &fwd("w1"))
                     .await
