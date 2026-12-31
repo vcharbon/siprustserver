@@ -10,7 +10,7 @@ use std::time::Duration;
 use b2bua::config::Cap;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::Harness;
+use scenario_harness::{ClientInvite, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 /// The messages a live call takes in a window.
@@ -127,15 +127,20 @@ async fn a_referrer_who_leaves_a_notify_unanswered_takes_his_bye_as_the_call_is_
     let _ = s.finish().await;
 }
 
-/// alice withholds her ACK and fills the record past its cap, so the call is
-/// torn down: bob's BYE leaves, hers waits for the ACK. A proxy that forked
-/// his INVITE then answers under one long tag after another, past twice the
-/// cap: her BYE leaves as the call ends. The answer that passed it was read
-/// by no call: its next copy is ACKed and BYEd (§13.3.1.4).
-#[tokio::test(start_paused = true)]
-async fn a_call_torn_down_for_its_record_sends_the_bye_it_held_past_twice_the_cap() {
-    b2bua_harness::one_worker("an ended call's INVITE transaction is held by the process");
-    let s = B2buaScene::on_harness(harness("forced-end-record-cap"), |bob_port| {
+/// alice withheld her ACK and filled the record past its cap, so the call was
+/// torn down: bob's BYE left, hers waited for the ACK. A proxy that forked his
+/// INVITE then answered under one long tag after another, past twice the cap:
+/// the call was forced to its end, the last answer read by no call.
+struct RecordFull {
+    s: B2buaScene,
+    call: ClientInvite,
+    uas: ServerTxn,
+    /// The To-tag of the last answer.
+    last: String,
+}
+
+async fn record_full(name: &str) -> RecordFull {
+    let s = B2buaScene::on_harness(harness(name), |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.cdr.message_ring = 32;
             c.caps.record_bytes = RECORD_CAP;
@@ -171,6 +176,29 @@ async fn a_call_torn_down_for_its_record_sends_the_bye_it_held_past_twice_the_ca
     }
     assert_eq!(tripped(), 2, "past twice the cap");
     assert_forced(&s);
+    RecordFull { s, call, uas, last }
+}
+
+/// Her BYE leaves as the call ends. bob, whose last answer draws no ACK, ends
+/// its dialog 64·T1 later (§13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_call_torn_down_for_its_record_sends_the_bye_it_held_past_twice_the_cap() {
+    let RecordFull { s, mut call, uas, .. } = record_full("forced-end-record-cap").await;
+    let why = "the answer that passed twice the cap is read by no call";
+    s.h.waive(WaiverScope::rule("no-ack-to-dialog-creating-2xx", why).on_party("b2bua"));
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    call.ack().await;
+    s.bob.drain_expecting(HOPS, &["BYE"]).await;
+    s.h.advance(Duration::from_secs(32)).await;
+    uas.dialog().bye().await.expect(481).await;
+    let _ = s.finish().await;
+}
+
+/// The next copy of the last answer is ACKed and BYEd (§13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn the_answer_that_ended_a_call_for_its_record_is_acked_and_byed_at_its_next_copy() {
+    b2bua_harness::one_worker("an ended call's INVITE transaction is held by the process");
+    let RecordFull { s, mut call, mut uas, last } = record_full("forced-end-last-fork").await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
     call.ack().await;
     s.bob.drain_expecting(HOPS, &["BYE"]).await;
