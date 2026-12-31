@@ -26,27 +26,27 @@ fn forked(n: usize) -> Call {
     call_with(LegState::Trying, leg)
 }
 
-/// Asserts that `op` over a leg of 100 early dialogs retires at most twice
-/// what it does over one.
-fn assert_one_read(name: &str, op: impl Fn(&Call)) {
-    let cost = |n: usize| {
-        let call = forked(n);
-        least_of_three(|| op(&call)).expect("a user-space instruction counter")
-    };
-    let (one, many) = (cost(1), cost(100));
-    assert!(many <= 2 * one, "{name}: {one} instructions for one dialog, {many} for 100");
+/// The instructions `op` retires over a leg of `n` early dialogs.
+fn cost(n: usize, op: impl Fn(&Call)) -> u64 {
+    let call = forked(n);
+    least_of_three(|| op(&call)).expect("a user-space instruction counter")
+}
+
+/// What the seeds of a leg of one dialog cost: one read of its INVITE.
+fn one_read() -> u64 {
+    cost(1, |call| assert_eq!(client_branches(&seeds_for(call, 0)), [B_BRANCH]))
 }
 
 #[test]
 fn the_seeds_of_a_forked_leg_read_its_invite_once() {
-    assert_one_read("seeds_for", |call| {
-        assert_eq!(client_branches(&seeds_for(call, 0)), [B_BRANCH]);
-    });
+    let many = cost(100, |call| assert_eq!(client_branches(&seeds_for(call, 0)), [B_BRANCH]));
+    let one = one_read();
+    assert!(many <= 2 * one, "{one} instructions for one dialog, {many} for 100");
 }
 
 #[test]
 fn a_branch_the_call_never_sent_reads_no_invite() {
-    assert_one_read("holds_cancel_on", |call| {
-        assert!(!holds_cancel_on(call, "z9hG4bK-another", 0));
-    });
+    let many = cost(100, |call| assert!(!holds_cancel_on(call, "z9hG4bK-another", 0)));
+    let one = one_read();
+    assert!(many < one, "{many} instructions over 100 dialogs, {one} for one read");
 }

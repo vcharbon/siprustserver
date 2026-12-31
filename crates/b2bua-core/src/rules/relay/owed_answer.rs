@@ -18,12 +18,14 @@ use crate::config::SdpFormPolicy;
 /// whose INVITE this stack cannot read is never taken for an offer.
 pub(crate) fn invite_carried_offer(call: &Call, leg_id: &str, invite_cseq: i64) -> bool {
     let Some(leg) = call::helpers::find_leg(call, leg_id) else { return true };
-    leg.dialled_sent()
-        .into_iter()
-        .chain(leg.dialogs.iter().filter_map(|d| call::helpers::sent_invite_image(leg, d)))
-        .filter_map(|sent| parse_request(&sent.image))
-        .find(|r| i64::from(r.cseq().seq()) == invite_cseq)
-        .is_none_or(|r| r.sdp().is_some())
+    let dialled = leg.dialled_sent().filter(|_| leg.dialled_cseq() == Some(invite_cseq));
+    let on_dialog = || {
+        let sent = leg.dialogs.iter().filter_map(|d| d.sent_invite.as_ref());
+        let named = sent.filter(|r| r.outbound_cseq == invite_cseq);
+        named.filter_map(|r| call::helpers::invite_image(leg, r)).next()
+    };
+    let invite = dialled.or_else(on_dialog).and_then(|sent| parse_request(&sent.image));
+    invite.is_none_or(|r| r.sdp().is_some())
 }
 
 /// The answer `resp`, a 2xx from `leg_id` carrying no session description to
