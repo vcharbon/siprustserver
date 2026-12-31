@@ -3,7 +3,8 @@
 **Status:** accepted. Amends ADR-0026 §2: the wire bytes a trace holds have their media keys sealed.
 
 **Owner:** `crates/b2bua/src/anchor/keys.rs` (the table), `crates/b2bua/src/router/wire/sealed.rs`
-(the ways out), `crates/sip-message/src/sdp_sealed.rs` (the sealed line).
+(the ways out), `crates/sip-message/src/sdp_sealed.rs` (the sealed line),
+`crates/b2bua-core/src/anchor/negotiated.rs` (the refusals).
 
 ## Context
 
@@ -31,7 +32,12 @@ give one party's media to the other.
 6. **The relay draws our keys**, one a suite for each secured side (`AnchorGrant::keys`); a grant that
    repeats one, or misses one, opens no call. A command names both keys of a side by handle, and the
    shell puts the keys beside them as it hands the command over (`Keys::put_in`).
-7. **One node holds the keys.** A replicated worker is refused a relay that secures media
+7. **No best effort.** A side is secured, or plain, as the route states it
+   (`call::features::MediaSecurity`). An offer that would have it otherwise is refused 488, its reason
+   phrase naming why. A description nothing can refuse (an answer, an offer in a 2xx, a reliable
+   provisional or a PRACK) ends the call. An unreliable provisional does neither: its final decides,
+   and until then its side stays closed.
+8. **One node holds the keys.** A replicated worker is refused a relay that secures media
    (`HomesRefused::ReplicatedKeys`): its handles mean nothing on another node.
 
 A worker whose relay secures nothing seals nothing. The parties' keys are then their own, end to end,

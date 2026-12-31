@@ -42,6 +42,16 @@ an undecided call opens the session on the interfaces its own route
 states, whatever an earlier owner's opening of it named.
 The simulated relay has one address, whatever the interface.
 
+**Secured side**:
+A relay side whose media is SRTP under keys exchanged by SDES, in the suites
+its route states in order of preference (`call::features::MediaSecurity`,
+one `SideSecurity` a side), read at the opening alone as its interface is. A
+side stated secured never carries clear media: until its party's line is
+taken the relay is told it closed (`FarSecurity::Secured(None)`). A side a
+route leaves unstated is plain, and on a worker that seals keys its party's
+offer of SRTP is refused. What a refusal does is ADR-0095's.
+_Avoid_: "encrypted leg" (a leg's signalling may be TLS on its own).
+
 **Port pair**:
 A relay side's local ports: RTP on an even port, RTCP on the odd port above it
 (RFC 3550 §11). The relay hands out the lowest pair of its configured range
@@ -355,9 +365,10 @@ What a worker asks of a media relay and what the relay answers
 (`b2bua::anchor::AnchorPort`), a session known by its name alone, from any
 node and any port on the relay pair:
 
-- `Open` names the session and the relay pair, with an interface per side
-  (none yet: the relay's choice). It is awaited at the call's opening and
-  answers the grant, the relay's address of each side, or a refusal; a
+- `Open` names the session and the relay pair, with an interface and the
+  security of each side. It is awaited at the call's opening and answers the
+  grant, the relay's address of each side and, for a secured side, one key of
+  ours a suite asked, or a refusal; a
   repeated `Open` answers the grant again. A far address stated before an
   `Open`, a repeated one included, may not stand after it: the controller
   states both sides after every `Open`.
@@ -368,8 +379,9 @@ node and any port on the relay pair:
   direction stated for the side (`sendrecv`, `sendonly`, `recvonly`,
   `inactive`; a party at `0.0.0.0` keeps its address and receives nothing;
   before the answer, the early media direction), the side's media source,
-  and the commanding node's notice address, a value the host gives the
-  worker with its relay.
+  the side's security (the party's key and ours, or closed), and the
+  commanding node's notice address, a value the host gives the worker with
+  its relay.
 - `learns_sources` says whether the relay can learn a side's source; a
   port that wraps another answers what the wrapped one answers, and the
   default is no.
@@ -382,7 +394,7 @@ node and any port on the relay pair:
 - `secures_media` says whether the relay takes and grants SRTP keys; the
   default is no, and a wrapping port answers what the wrapped one does. On a
   yes the worker seals the media keys of its calls' messages (ADR-0095).
-- Stream slots, transport profile, codec policy, keys, ICE and DTLS
+- Stream slots, codec policy, ICE and DTLS
   material are declared and never set.
 
 No command carries a step or an epoch, and no node tests locally whether
