@@ -1774,6 +1774,7 @@ name = "sip-tls-testkit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64",
  "rcgen",
  "rustls-pki-types",
  "sip-tls",

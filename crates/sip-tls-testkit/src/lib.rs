@@ -4,6 +4,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateRevocationListParams, CrlDistributionPoint,
     CrlIssuingDistributionPoint, CrlScope, DistinguishedName, DnType, GeneralSubtree, IsCa, Issuer,
@@ -192,6 +194,11 @@ impl TestAuthority {
         self.certificate.clone()
     }
 
+    /// [`certificate`](Self::certificate) in PEM (RFC 7468).
+    pub fn certificate_pem(&self) -> String {
+        pem("CERTIFICATE", &self.certificate)
+    }
+
     /// This authority vouched for by `other` too, under a certificate of its
     /// own.
     pub fn also_under(&self, other: &Self, name: &str) -> CertificateDer<'static> {
@@ -320,7 +327,25 @@ impl TestAuthority {
 #[derive(Debug, Clone, Copy)]
 pub struct Serial<'a>(&'a SerialNumber);
 
+/// `der` in PEM (RFC 7468 §3), labelled `label`.
+fn pem(label: &str, der: &[u8]) -> String {
+    let text = BASE64.encode(der);
+    let lines = text.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).expect("ASCII"));
+    let body: String = lines.flat_map(|line| [line, "\n"]).collect();
+    format!("-----BEGIN {label}-----\n{body}-----END {label}-----\n")
+}
+
 impl Issued {
+    /// The chain in PEM, its holder's certificate first.
+    pub fn chain_pem(&self) -> String {
+        self.chain.iter().map(|certificate| pem("CERTIFICATE", certificate)).collect()
+    }
+
+    /// The key in PEM.
+    pub fn key_pem(&self) -> String {
+        pem("PRIVATE KEY", self.key.secret_der())
+    }
+
     /// Its holder, who shows `chain`.
     pub fn showing(&self, chain: Vec<CertificateDer<'static>>) -> Self {
         Self { chain, key: self.key.clone_key(), serial: self.serial.clone() }

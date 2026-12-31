@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use layer_harness::{NetworkTag, TransportKind};
 use sip_clock::Clock;
@@ -104,6 +105,37 @@ impl Harness {
         securing: sip_net_testkit::SecuringAt,
     ) -> Self {
         Self::on_streams(scenario_name, net, Some(StreamBinds::all().secured(securing)))
+    }
+
+    /// [`over_connections_at`](Self::over_connections_at), those of the listener at
+    /// each of `addrs` secured by what `securing` gives it.
+    pub fn over_connections_secured_by_at(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        securing: sip_net_testkit::SecuringAt,
+        addrs: &[&str],
+    ) -> Self {
+        let binds = StreamBinds::at(parsed(addrs)).secured(securing);
+        Self::on_streams(scenario_name, net, Some(binds))
+    }
+
+    /// [`with_network_and_clock`](Self::with_network_and_clock), its SIP over
+    /// connections at the binds `streams` names and over UDP elsewhere, whatever
+    /// the environment asks. On real sockets a connection comes from a port of
+    /// the system's choice at its party's IP: what arrives on it is recorded
+    /// from that port, which is on no lane, and what its party sent there from
+    /// the party's own address, so a message between two parties of this harness
+    /// is recorded once as sent and once as arrived.
+    pub fn with_network_and_streams(
+        scenario_name: impl Into<String>,
+        network: Arc<dyn SignalingNetwork>,
+        streams: StreamBinds,
+        clock: Clock,
+        transport_kind: TransportKind,
+        recv_timeout: Duration,
+    ) -> Self {
+        let name = scenario_name.into();
+        Self::build(name, network, Some(streams), clock, transport_kind, recv_timeout)
     }
 
     /// [`over_connections`](Self::over_connections), at `addrs` alone where it names any,

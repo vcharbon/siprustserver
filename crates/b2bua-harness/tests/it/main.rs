@@ -120,6 +120,7 @@ mod generation_values;
 mod going_away_gate;
 mod header_lines;
 mod held_request;
+mod homes_over_udp_and_tls;
 mod hop_ack_of_a_callees_final;
 mod in_dialog_challenge_relay;
 mod in_dialog_identity;
