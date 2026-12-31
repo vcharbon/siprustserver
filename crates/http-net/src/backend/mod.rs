@@ -325,7 +325,7 @@ impl Inner {
         tracing::warn!(
             backend = %self.peer,
             window_ms = u64::try_from(self.config.window.as_millis()).unwrap_or(u64::MAX),
-            min_sent = self.config.min_sent,
+            min_askers = self.config.min_askers,
             "backend breaker open: requests fail at once until a probe of {} is answered",
             self.config.health_path
         );

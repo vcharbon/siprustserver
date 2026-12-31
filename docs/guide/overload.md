@@ -247,7 +247,7 @@ time is left, each request gets 200 ms. If the backend does not answer in that t
 
 | Backend | Bound | When it does not answer | Effect on calls |
 |---|---|---|---|
-| Decision service | 5 s in total for a call setup | The worker stops sending when 3 requests in 2 s get no answer of any kind. It probes each second. | New calls get 503. Calls in progress continue. |
+| Decision service | 5 s in total for a call setup | The worker stops sending when the requests of 3 calls in 2 s get no answer of any kind (`<P>_BREAKER_REQUESTS`). It probes each second. | New calls get 503. Calls in progress continue. |
 | Call limiter | 150 ms for an admit | The call is admitted without a count. | No call is refused. A limit can be passed during the failure. |
 | CDR sink | A queue of 1 024 records | The worker drops the record and counts the drop. | None on calls. |
 

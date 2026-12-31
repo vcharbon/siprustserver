@@ -6,7 +6,7 @@
 //! | variable (`<P>` the backend's prefix) | meaning | default |
 //! |---|---|---|
 //! | `<P>_TIMEOUT_MS` | one attempt's budget, its slot wait included | per backend |
-//! | `<P>_BREAKER_REQUESTS` | requests in flight during the window, none answered, that open the breaker | 3 |
+//! | `<P>_BREAKER_REQUESTS` | askers of the requests in flight during the window, none answered, that open the breaker | 3 |
 //! | `<P>_BREAKER_WINDOW_MS` | the window the breaker looks back over | 2000 |
 //! | `<P>_BREAKER_PROBE_MS` | the probe period while open | 1000 |
 //! | `<P>_BREAKER_PROBE_TIMEOUT_MS` | one probe request's budget, after its lookup | the attempt budget, at most the probe period |
@@ -77,7 +77,7 @@ impl BackendConfig {
             client: ClientSettings::read(&mut env, &defaults.client),
             breaker: BreakerConfig {
                 window: env.ms("BREAKER_WINDOW_MS", d.window),
-                min_sent: env.count("BREAKER_REQUESTS", 1, d.min_sent),
+                min_askers: env.count("BREAKER_REQUESTS", 1, d.min_askers),
                 probe_period: env.ms("BREAKER_PROBE_MS", d.probe_period),
                 probe_timeout: env.ms("BREAKER_PROBE_TIMEOUT_MS", d.probe_timeout),
                 health_path,
@@ -112,7 +112,7 @@ mod tests {
     fn unset_takes_the_defaults() {
         let config = from(&[]).unwrap();
         assert_eq!(config, defaults());
-        assert_eq!(config.breaker.min_sent, 3);
+        assert_eq!(config.breaker.min_askers, 3);
         assert_eq!(config.breaker.window, Duration::from_secs(2));
         assert_eq!(config.breaker.probe_period, Duration::from_secs(1));
         assert_eq!(config.breaker.probe_timeout, Duration::from_secs(1), "at most the period");
@@ -139,7 +139,7 @@ mod tests {
             config.breaker,
             BreakerConfig {
                 window: Duration::from_secs(3),
-                min_sent: 50,
+                min_askers: 50,
                 probe_period: Duration::from_millis(500),
                 probe_timeout: Duration::from_millis(400),
                 health_path: "/ready".into(),

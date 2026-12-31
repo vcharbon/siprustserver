@@ -58,9 +58,9 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
    caller that must not retry uses `BackendClient::attempt`. The adaptation port
    (`AdaptationHttpPort`) follows the rule.
    Detail: [appendix §7](appendix/0043-outbound-backend-client-policy.md#7-retry-rule).
-8. **Breaker** (`WindowBreaker`, one per backend): it opens when at least the configured number
-   of requests were in flight during the last window and not one HTTP response of any status
-   arrived inside it. While open, a request fails at once, and a probe runs every period on a
+8. **Breaker** (`WindowBreaker`, one per backend): it opens when the last window saw requests in
+   flight for the configured number of askers and no HTTP response of any status. A call is one
+   asker whatever it sends. Open, a request fails at once, and a probe runs every period on a
    fresh lookup against the backend's health path. Any HTTP response closes it. Detail:
    [appendix §8](appendix/0043-outbound-backend-client-policy.md#8-breaker).
 9. **Policy while open is the caller's.** The limiter lets the call through uncounted and holds

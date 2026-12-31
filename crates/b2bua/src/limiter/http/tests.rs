@@ -97,7 +97,7 @@ async fn admits_during_a_lookup_slower_than_the_budget_fail_and_the_lookup_still
     let target = ResolvedTarget::name_with("limiter:8080", names.clone());
     // Five admits failing at once on a first lookup open the default
     // breaker (five in flight, none answered); this test reads the lookup.
-    let breaker = BreakerConfig { min_sent: 100, ..breaker_config(BUDGET) };
+    let breaker = BreakerConfig { min_askers: 100, ..breaker_config(BUDGET) };
     let client = BackendClient::new(
         Arc::new(net),
         Arc::new(target),

@@ -70,19 +70,29 @@ the port's attempt budget inside the request's own.
 
 ### 8. Breaker
 
-`WindowBreaker`, one per backend, opens when at least
-the configured number of requests were in flight during the last window
-(sent inside it, or sent before it and unanswered when it began) and not
+`WindowBreaker`, one per backend, opens when the requests in flight during
+the last window (sent inside it, or sent before it and unanswered when it
+began) were sent for at least the configured number of askers and not
 one HTTP response of any status arrived inside it, evaluated each time a
-request ends without one. One dead peer among several never opens it (the
+request ends without one. A request names its asker
+(`BackendClient::asked_by`), and an asker counts once whatever it sends: a
+call's decision consults and its services' requests are asked by its a-leg
+Call-ID, a limiter admit by its call key, the limiter's refreshes and
+releases each by the worker's one batch or queue. So one call, or one batch
+sent again and again, never fails the requests of the others. A request that
+names no asker is one of its own. Below the threshold a dead backend leaves
+the breaker closed and each request waits out its own budget, so a threshold
+is weighed against the lowest call rate it must open at.
+
+One dead peer among several never opens it (the
 others answer); a total outage or a hung application does, whatever the
 attempt budget against the window. A request never sent (no slot) is not
 counted; one its caller gives up on stays counted but opens nothing.
 Bounded residual: a consult cut at a short remaining budget (6) is such a
 request, though the backend may have been about to answer. With the default
-rule, two cuts then one attempt really lost, on a node that had no other answer
-inside the window, open the breaker on a healthy backend: the node's
-consults fail at once until the next probe is answered, about one period. An
+rule, two calls' cuts then a third call's attempt really lost, on a node that
+had no other answer inside the window, open the breaker on a healthy backend:
+the node's consults fail at once until the next probe is answered, about one period. An
 answer whose body the client refused past its cap (14) is a response: a
 backend answering bodies past the cap is alive, and opening on it would
 fail every request at once and gate the node's OPTIONS (11). While
@@ -204,7 +214,7 @@ framing aside: no `Accept` unless the caller sets one (the `reqwest` client befo
 | `<P>_CONN_SHED_CLOSE_AFTER` | the run of shed answers that closes a connection | 3 |
 | `<P>_ERROR_CLOSES_PER_S` | closes on answers per second and client, 0 never | 20 |
 | `<P>_MAX_BODY_BYTES` | the largest answer body read, at least 1024 | 10485760 |
-| `<P>_BREAKER_REQUESTS` | requests in the window, none answered, that open the breaker | 3 |
+| `<P>_BREAKER_REQUESTS` | askers of the window's requests, none answered, that open the breaker | 3 |
 | `<P>_BREAKER_WINDOW_MS` | the breaker window | 2000 |
 | `<P>_BREAKER_PROBE_MS` | probe period while open | 1000 |
 | `<P>_BREAKER_PROBE_TIMEOUT_MS` | one probe request, after its lookup | the attempt budget, at most the probe period |
@@ -212,8 +222,8 @@ framing aside: no `Accept` unless the caller sets one (the `reqwest` client befo
 | `<P>_LOOKUP_TIMEOUT_MS` | one name lookup | 2000 |
 | `<P>_LOOKUP_MAX_STUCK` | lookups past their bound before none starts | 4 |
 
-At a high call rate the breaker's request threshold belongs well above 3: a
-burst of a few lost requests should not open it. A set that does not read
+Where an open breaker refuses calls, its threshold belongs well above 3: a
+few failing calls should not open it. A set that does not read
 refuses boot with one error naming every variable involved.
 
 ### Other outbound clients (checked, unchanged)

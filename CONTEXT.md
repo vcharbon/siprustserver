@@ -129,7 +129,7 @@ Definitions: [outbound-backend.md](docs/glossary/outbound-backend.md).
 
 - **Backend client**: one backend's rotated pooled client.
 - **Resolved target**: a backend's address, or its name looked up on the request path.
-- **Backend breaker**: opens on a window of requests sent with no HTTP response.
+- **Backend breaker**: opens on a window of askers left with no HTTP response.
 - **Decision backend failure**: no usable answer from the decision backend.
 - **Backend gate** (OPTIONS): an open backend breaker refusing new calls on a Ready node.
 

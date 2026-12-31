@@ -1,14 +1,16 @@
 //! [`WindowBreaker`] — the rule that opens a backend's circuit breaker
-//! (ADR-0043): it opens when at least [`BreakerConfig::min_sent`] requests
-//! were in flight during the last [`BreakerConfig::window`] (sent inside it,
-//! or sent before it and still unanswered when it began) and not one HTTP
-//! response, of any status, arrived inside it. One dead peer among several
-//! never opens it (the others answer); a total outage or a hung application
-//! does, whatever the attempt budget against the window. The rule is
-//! evaluated each time a request ends without a response. Pure: the caller
-//! feeds it the instants.
+//! (ADR-0043): it opens when the requests in flight during the last
+//! [`BreakerConfig::window`] (sent inside it, or sent before it and still
+//! unanswered when it began) were sent for at least
+//! [`BreakerConfig::min_askers`] askers and not one HTTP response, of any
+//! status, arrived inside it. An asker counts once whatever it sends: one
+//! call's retries and further requests never open the breaker the others use.
+//! One dead peer among several never opens it (the others answer); a total
+//! outage or a hung application does, whatever the attempt budget against
+//! the window. The rule is evaluated each time a request ends without a
+//! response. Pure: the caller feeds it the instants.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,8 +21,9 @@ use tokio::time::Instant;
 pub struct BreakerConfig {
     /// The window the rule looks back over.
     pub window: Duration,
-    /// Requests in flight during the window, none answered, that open it.
-    pub min_sent: usize,
+    /// Askers of the requests in flight during the window, none answered, that
+    /// open it.
+    pub min_askers: usize,
     /// The probe period while open.
     pub probe_period: Duration,
     /// The budget of one probe's request, after its lookup.
@@ -30,12 +33,12 @@ pub struct BreakerConfig {
 }
 
 impl BreakerConfig {
-    /// The default rule (3 requests, 2 s, a probe every 1 s under 1 s)
+    /// The default rule (3 askers, 2 s, a probe every 1 s under 1 s)
     /// probing `GET health_path`.
     pub fn probing(health_path: impl Into<String>) -> Self {
         Self {
             window: Duration::from_secs(2),
-            min_sent: 3,
+            min_askers: 3,
             probe_period: Duration::from_secs(1),
             probe_timeout: Duration::from_secs(1),
             health_path: health_path.into(),
@@ -44,8 +47,17 @@ impl BreakerConfig {
 }
 
 /// One request the breaker counts, from [`WindowBreaker::sent`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Sent(u64);
+
+/// Whom a request is sent for.
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Asker {
+    /// The asker the request names.
+    Named(Arc<str>),
+    /// The request itself, which names none.
+    Itself(Sent),
+}
 
 /// The breaker's state under the window rule. An answered request is
 /// dropped at once: an answer inside the window keeps the breaker closed
@@ -54,12 +66,12 @@ pub struct Sent(u64);
 #[derive(Debug)]
 pub struct WindowBreaker {
     window: Duration,
-    min_sent: usize,
-    /// The requests in flight.
-    in_flight: HashSet<u64>,
-    /// When each request that ended unanswered inside the window ended,
-    /// oldest first.
-    unanswered: VecDeque<Instant>,
+    min_askers: usize,
+    /// The requests in flight and whom each is sent for.
+    in_flight: HashMap<Sent, Asker>,
+    /// When each request that ended unanswered inside the window ended and
+    /// whom it was sent for, oldest first.
+    unanswered: VecDeque<(Instant, Asker)>,
     next: u64,
     /// The last HTTP response.
     answered: Option<Instant>,
@@ -71,8 +83,8 @@ impl WindowBreaker {
     pub fn new(config: &BreakerConfig) -> Self {
         Self {
             window: config.window,
-            min_sent: config.min_sent.max(1),
-            in_flight: HashSet::new(),
+            min_askers: config.min_askers.max(1),
+            in_flight: HashMap::new(),
             unanswered: VecDeque::new(),
             next: 0,
             answered: None,
@@ -85,21 +97,20 @@ impl WindowBreaker {
         self.open
     }
 
-    /// A request `asker` stands behind left at `now`; `None` for a request
-    /// that names no asker.
+    /// A request sent for `asker` left at `now`; one that names no asker is an
+    /// asker of its own.
     pub fn sent(&mut self, now: Instant, asker: Option<Arc<str>>) -> Sent {
-        let _ = asker;
         self.forget_before(now);
-        let id = self.next;
+        let request = Sent(self.next);
         self.next += 1;
-        self.in_flight.insert(id);
-        Sent(id)
+        self.in_flight.insert(request, asker.map_or(Asker::Itself(request), Asker::Named));
+        request
     }
 
     /// `request` got an HTTP response, of any status, at `now`.
     pub fn answered(&mut self, request: Sent, now: Instant) {
         self.answered = Some(now);
-        self.in_flight.remove(&request.0);
+        self.in_flight.remove(&request);
     }
 
     /// `request` ended at `now`, its caller having given up on it: it stays
@@ -117,7 +128,7 @@ impl WindowBreaker {
         }
         self.forget_before(now);
         let answered_inside = self.answered.is_some_and(|t| now.duration_since(t) <= self.window);
-        if self.in_flight.len() + self.unanswered.len() < self.min_sent || answered_inside {
+        if answered_inside || !self.asked_by_enough() {
             return false;
         }
         self.open = true;
@@ -141,14 +152,25 @@ impl WindowBreaker {
     /// `request` ended without an answer: counted while inside the window.
     /// A request the breaker no longer holds (a close forgot it) is not.
     fn ended_unanswered(&mut self, request: Sent, now: Instant) {
-        if self.in_flight.remove(&request.0) {
-            self.unanswered.push_back(now);
+        if let Some(asker) = self.in_flight.remove(&request) {
+            self.unanswered.push_back((now, asker));
         }
+    }
+
+    /// Whether the requests kept were sent for at least the rule's askers.
+    fn asked_by_enough(&self) -> bool {
+        let mut kept =
+            self.in_flight.values().chain(self.unanswered.iter().map(|(_, asker)| asker));
+        let mut askers = HashSet::new();
+        kept.any(|asker| {
+            askers.insert(asker);
+            askers.len() >= self.min_askers
+        })
     }
 
     /// Drop the unanswered requests that ended before the window.
     fn forget_before(&mut self, now: Instant) {
-        while self.unanswered.front().is_some_and(|t| now.duration_since(*t) > self.window) {
+        while self.unanswered.front().is_some_and(|(t, _)| now.duration_since(*t) > self.window) {
             self.unanswered.pop_front();
         }
     }
