@@ -11,7 +11,12 @@
 //! carries: that of a provisional or a 2xx to an INVITE, which may open a
 //! dialog under a tag of any length. The record a
 //! request refused before the rules leaves is held as a live call's write is
-//! ([`super::refused_request`]), a BYE naming no dialog included. A record
+//! ([`super::refused_request`]), a BYE naming no dialog included; on a call
+//! going away, whose teardown such a request never fails, its entry on the ring
+//! is kept only while the record [`holds_going_away`]. What the other turns of
+//! a call going away add is bounded without the cap: the requests of its
+//! dialogs are answered before the rules, a final settles one transaction, and
+//! a fire carries nothing of a peer's. A record
 //! past the cap is thus stored by such a turn, by the union of two diverged
 //! copies, or on a node whose cap is lower than the writer's (a takeover, a
 //! reclaim); the call's next held write trips and ends it. A held write's
@@ -50,8 +55,7 @@ pub(super) fn hold(
         }
         CallModelState::Terminating | CallModelState::Terminated => return Ok(None),
     };
-    let cap = ctx.config.caps.record_bytes;
-    let limit = if going_away { cap.saturating_mul(2) } else { cap };
+    let limit = if going_away { going_away_limit(ctx) } else { ctx.config.caps.record_bytes };
     let measured = ctx.state.measure(call, limit);
     let bytes = measured.bytes();
     if bytes > limit {
@@ -66,6 +70,17 @@ pub(super) fn hold(
     ctx.metrics.record_cap_reading(Cap::RecordBytes, bytes, 0);
     ctx.metrics.observe_call_record_bytes(bytes);
     Ok(Some(measured))
+}
+
+/// Whether the record of `call`, going away, is within what holds it there.
+pub(super) fn holds_going_away(ctx: &RouterCtx, call: &Call) -> bool {
+    let limit = going_away_limit(ctx);
+    ctx.state.measure(call, limit).bytes() <= limit
+}
+
+/// The most a record of a call going away takes: twice the cap.
+fn going_away_limit(ctx: &RouterCtx) -> u64 {
+    ctx.config.caps.record_bytes.saturating_mul(2)
 }
 
 /// Whether `trigger` is a reaper verdict.
