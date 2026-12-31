@@ -83,7 +83,7 @@ pub(super) fn taken(ctx: &RouterCtx, event: TransactionEvent) -> Work {
         };
         return match keys.seal(message, datagram) {
             Err(Unsealable) => {
-                tracing::error!("a message whose media keys cannot be sealed: dropped");
+                keys.unsealable();
                 Work::Unsealable
             }
             Ok(keys) => match work(event, now_ms) {

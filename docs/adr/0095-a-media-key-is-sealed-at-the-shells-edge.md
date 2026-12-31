@@ -1,0 +1,49 @@
+# A media key is sealed at the shell's edge
+
+**Status:** accepted. Amends ADR-0026 §2: the wire bytes a trace holds have their media keys sealed.
+
+**Owner:** `crates/b2bua/src/anchor/keys.rs` (the table), `crates/b2bua/src/router/wire/sealed.rs`
+(the ways out), `crates/sip-message/src/sdp_sealed.rs` (the sealed line).
+
+## Context
+
+A description secured by SDES (RFC 4568) carries its SRTP master keys in the clear. The B2BUA keeps
+the messages of a call to repeat them, replicates its record, traces its datagrams and sends its
+decision service the INVITE. Each would hold the keys of the call, and a key relayed by mistake would
+give one party's media to the other.
+
+## Decision
+
+1. **Sealed on arrival.** On a worker whose relay secures media (`AnchorPort::secures_media`), every
+   key a message states is replaced as the message leaves the transaction layer, before it is
+   traced or routed: by its handle, `sealed:<handle>`, or by why it is refused, `refused:<reason>`.
+   What states a key in any other form (`k=`, `a=key-mgmt`, a capability) is left out. The core, the
+   record, the trace, the log and the decision service see the sealed message only.
+2. **A handle is a keyed hash** of the key, under a secret of the worker's life. It tells two keys
+   apart and says nothing of either. A handle a peer writes itself is refused.
+3. **The keys are in one table, in memory.** A party's key is held while a message its call keeps
+   names it, 16 a message and 64 a session at most; a key of our own until its session is released.
+4. **Opened on the way out, for one side.** A message leaves the router through `Wire`, which puts
+   back a key only if the relay granted it for the side the message leaves on. The record keeps the
+   sealed form, so a repeated message is opened again, to the same bytes.
+5. **The last guard.** A message that states any other key, or one on no leg of a call, is not sent.
+   It is counted (`keys_stopped`), and its call ends.
+6. **One node holds the keys.** A replicated worker is refused a relay that secures media
+   (`HomesRefused::ReplicatedKeys`): its handles mean nothing on another node.
+
+A worker whose relay secures nothing seals nothing. The parties' keys are then their own, end to end,
+and cross as they were written.
+
+## Rejected
+
+- Keys in the record, encrypted: every reader of the record then needs a rule on who may open it.
+- Redaction in the trace and the log only: the record and the decision service still hold the keys.
+
+## Limits
+
+- The message stopped by the last guard has been numbered and recorded as sent. A stopped request
+  leaves a gap in its dialog's CSeq before the BYE, and a stopped answer leaves its request to the
+  sender's own timeout.
+- The bound on a message's size is judged on the sealed form, which is shorter than the opened one by
+  under 20 bytes a key.
+- A key inside an encoded body part is not seen, in or out.

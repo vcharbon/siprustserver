@@ -172,6 +172,25 @@ pub fn unsent_waves() -> Arc<WaveSet<Unsent>> {
     })
 }
 
+/// Messages a worker that seals media keys held back for one (ADR-0095),
+/// keyed by where: on a leg of a call, on none, or as they arrived. Each line
+/// names the latest call, `-` for a message of none. At error: a stop on the
+/// way out is a defect, though a peer may repeat what meets it.
+#[cfg(feature = "media")]
+pub fn key_waves() -> Arc<WaveSet<String>> {
+    WaveSet::with_payload(|place: &str, r: &WaveReport, call_ref: &String| {
+        tracing::error!(
+            node = observe::node(),
+            place,
+            %call_ref,
+            edge = %r.edge,
+            elapsed_ms = r.elapsed_ms,
+            totals = %r.tally,
+            "a message held back for its media keys"
+        );
+    })
+}
+
 /// Messages and events that resolved to no call (`router::unroutable`), keyed
 /// by class (`wire:ACK`, `wire:BYE:481`, `internal:timeout:OPTIONS`, …). Each
 /// line names the class, why it resolved to nothing, and the most recent

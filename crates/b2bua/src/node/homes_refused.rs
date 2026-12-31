@@ -76,6 +76,10 @@ pub(super) fn check_keys(
     deps: &super::B2buaDeps,
     anchor: Option<&crate::anchor::MediaRelay>,
 ) -> Result<(), HomesRefused> {
+    let secures = anchor.is_some_and(|given| given.port.secures_media());
+    if secures && deps.replication.is_some() {
+        return Err(HomesRefused::ReplicatedKeys);
+    }
     Ok(())
 }
 

@@ -38,7 +38,8 @@ Detail: [appendix §1](appendix/0026-observability-logging-tracing.md#1-lifecycl
 ### 2. Per-call traces: sampled, OTLP, explicit-guard
 
 - One root span per call per process, closed at terminal state or reap. Detail is span events
-  with their original timestamps: SIP messages in and out (raw wire bytes), rule-engine
+  with their original timestamps: SIP messages in and out (raw wire bytes, their media keys
+  sealed where the node seals them, ADR-0095), rule-engine
   transitions, context transitions, limiter admit/refresh/release. Child spans exist only for
   decision-engine and limiter HTTP round trips.
 - Every span carries `sip.call_id` plus the From/To tags.

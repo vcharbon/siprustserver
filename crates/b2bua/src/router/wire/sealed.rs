@@ -48,8 +48,7 @@ impl Wire {
         let Some(keys) = &self.keys else { return true };
         let none = matches!(keys.opened(image, None), Ok(None));
         if !none {
-            keys.count_stopped();
-            tracing::error!("a message on no leg of a call states a media key: not sent");
+            keys.stop(None);
         }
         none
     }
@@ -244,9 +243,7 @@ impl Toward<'_> {
         match keys.opened(image, self.facing) {
             Ok(opened) => Some(opened),
             Err(KeyMayNotLeave) => {
-                keys.count_stopped();
-                tracing::error!(call_ref = %self.call.call_ref,
-                    "a message states a media key that may not leave on its leg: not sent, the call ends");
+                keys.stop(Some(&self.call.call_ref));
                 self.ctx.reaper.report(&self.call.call_ref, HandlerFailure::KeyMayNotLeave);
                 None
             }

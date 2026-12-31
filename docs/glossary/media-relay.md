@@ -379,6 +379,9 @@ node and any port on the relay pair:
   leak check, answers those names and how many named sessions the relay
   granted and released over its life: the relay keeps a name only while it
   holds its session.
+- `secures_media` says whether the relay takes and grants SRTP keys; the
+  default is no, and a wrapping port answers what the wrapped one does. On a
+  yes the worker seals the media keys of its calls' messages (ADR-0095).
 - Stream slots, transport profile, codec policy, keys, ICE and DTLS
   material are declared and never set.
 

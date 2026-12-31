@@ -3,6 +3,7 @@
 //! author's side ([`sip_message::anchored_stream`], [`super::exchange`]).
 
 use call::{Call, DialogId, Leg};
+use sip_message::sdp_sealed::without_keys;
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
@@ -89,6 +90,8 @@ fn anchored(
     sdp: &[u8],
 ) -> Option<Vec<u8>> {
     let mut anchor = anchor_of(call)?;
+    let keyless = if anchor.keys_sealed { without_keys(sdp) } else { None };
+    let sdp = keyless.as_deref().unwrap_or(sdp);
     let moved = anchor_description(sdp, anchor.side(facing(call, leg_id)).local);
     if let Author::Leg(from) = author {
         let before = anchor.clone();

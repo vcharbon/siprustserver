@@ -162,7 +162,8 @@ impl Reaper {
     /// the overflow ladder asked for strikes nothing; a trip strikes only a
     /// call not struck yet, or the verdict's own turn, its verdict naming the
     /// cap (ADR-0057 §4); a description past its bound and a key that may
-    /// not leave strike only a call not struck yet. A trip that forces the end of a call going away
+    /// not leave strike only a call not struck yet. A trip that forces the end
+    /// of a call going away
     /// ([`b2bua_core::caps::Tripped::forces_the_end`]) strikes nothing: one
     /// `fatal-error` verdict ends the call, what it held to send leaving, which
     /// a discharge would drop.

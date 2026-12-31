@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use call::{Call, CallModelState};
+use observe::WaveSet;
 use sip_ids::SigningKey;
 use sip_message::rebodied::{body_of, rebodied};
 use sip_message::sdp_sealed::{open_keys, seal_keys, KeyHandle, KeyMayNotLeave, RefusedKey};
@@ -53,6 +54,7 @@ pub(crate) struct Keys {
     secret: SigningKey,
     table: Mutex<Table>,
     stopped: AtomicU64,
+    held_back: Arc<WaveSet<String>>,
 }
 
 #[derive(Default)]
@@ -80,7 +82,12 @@ impl Keys {
         }
         #[expect(clippy::expect_used, reason = "32 bytes is inside SigningKey's key range")]
         let secret = SigningKey::new(&secret).expect("a 32-byte key");
-        Self { secret, table: Mutex::default(), stopped: AtomicU64::new(0) }
+        Self {
+            secret,
+            table: Mutex::default(),
+            stopped: AtomicU64::new(0),
+            held_back: crate::lifecycle::key_waves(),
+        }
     }
 
     /// The handle of `key`.
@@ -100,7 +107,22 @@ impl Keys {
         message: &mut Box<SipMessage>,
         datagram: &mut Bytes,
     ) -> Result<Option<Arc<StatedKeys>>, Unsealable> {
-        Ok(None)
+        let mut stated = StatedKeys::default();
+        let sealed = seal_keys(message.body(), |suite, params| {
+            if stated.0.len() >= KEYS_A_MESSAGE {
+                return Err(RefusedKey::TooMany);
+            }
+            let suite = Suite::from_name(suite).ok_or(RefusedKey::Suite)?;
+            let key = sdes::read(suite, params).map_err(refused)?.key;
+            let handle = self.handle(&key);
+            stated.0.push((handle, Arc::new(key)));
+            Ok((suite.name(), handle))
+        });
+        let Some(body) = sealed else { return Ok(None) };
+        let image = rebodied(message.image(), &body).ok_or(Unsealable)?;
+        **message = read_stored(&image).map_err(|_| Unsealable)?;
+        *datagram = rebodied(datagram, &body).unwrap_or(image).into();
+        Ok(Some(Arc::new(stated)))
     }
 
     /// Hold `stated`, what the message of `call_ref`'s turn states, for that
@@ -114,12 +136,42 @@ impl Keys {
     /// its record names, the ones that turn's message states among them. A
     /// call that owes no session holds none, and one that ended no new one.
     pub(crate) fn settle(&self, call: &Call) {
-        let _ = call;
+        if !session_owed(call) || call.state == CallModelState::Terminated {
+            return;
+        }
+        let mut table = self.table();
+        let Table { sessions, turns } = &mut *table;
+        let stated = turns.get(&call.call_ref);
+        let session = session_name(call);
+        if stated.is_none() && !sessions.contains_key(session) {
+            return;
+        }
+        let named: std::collections::HashSet<KeyHandle> = call::helpers::stored_images(call)
+            .into_iter()
+            .flat_map(|image| KeyHandle::named_in(body_of(image).unwrap_or_default()))
+            .collect();
+        let held = sessions.entry(session.to_string()).or_default();
+        for (handle, key) in stated.iter().flat_map(|stated| &stated.0) {
+            if held.iter().all(|held| held.handle != *handle) {
+                held.push(Held { handle: *handle, key: key.clone(), ours_for: None });
+            }
+        }
+        let mut room = KEYS_A_SESSION;
+        held.retain(|held| {
+            let kept = held.ours_for.is_some() || (named.contains(&held.handle) && room > 0);
+            if kept && held.ours_for.is_none() {
+                room = room.saturating_sub(1);
+            }
+            kept
+        });
+        if held.is_empty() {
+            sessions.remove(session);
+        }
     }
 
     /// Forget every key of the session `session`, released.
     pub(crate) fn forget(&self, session: &str) {
-        let _ = session;
+        self.table().sessions.remove(session);
     }
 
     /// Forget every key: the worker stopped.
@@ -136,7 +188,12 @@ impl Keys {
         image: &[u8],
         facing: Option<Facing<'_>>,
     ) -> Result<Option<Vec<u8>>, KeyMayNotLeave> {
-        Ok(None)
+        let Some(body) = body_of(image) else { return Ok(None) };
+        let params = |suite: &str, handle: &KeyHandle| self.own_params(suite, handle, facing?);
+        match open_keys(body, params)? {
+            Some(body) => rebodied(image, &body).map(Some).ok_or(KeyMayNotLeave),
+            None => Ok(None),
+        }
     }
 
     fn own_params(&self, suite: &str, handle: &KeyHandle, facing: Facing<'_>) -> Option<KeyParams> {
@@ -149,9 +206,17 @@ impl Keys {
         Some(sdes::write(&held.key))
     }
 
-    /// Count a message stopped as it was about to leave.
-    pub(crate) fn count_stopped(&self) {
+    /// Count, and log in its episode, a message stopped as it was about to
+    /// leave on a leg of the call `call_ref`, or on none.
+    pub(crate) fn stop(&self, call_ref: Option<&str>) {
         self.stopped.fetch_add(1, Ordering::Relaxed);
+        let place = if call_ref.is_some() { "leg" } else { "no-leg" };
+        self.held_back.record_with(place, "stopped", 1, call_ref.unwrap_or("-").to_string());
+    }
+
+    /// Log in its episode a message dropped as it arrived ([`Unsealable`]).
+    pub(crate) fn unsealable(&self) {
+        self.held_back.record_with("arrival", "dropped", 1, "-".to_string());
     }
 
     /// The messages stopped so far.
