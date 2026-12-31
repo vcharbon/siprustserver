@@ -182,13 +182,15 @@ impl<I: Ord + Clone> SendOrder<I> {
                 Doubted { calls, refused_alone: 0 }
             }
             Lane::Doubted => {
-                let mut sent = self.doubted.pop_front()?;
-                let fits = self.fits(sent.calls.iter().map(|call| bytes(call).unwrap_or(0)));
-                let rest = sent.calls.split_off(fits.min(sent.calls.len()));
+                let Doubted { calls, refused_alone } = self.doubted.pop_front()?;
+                let fits = self.fits(calls.iter().map(|call| bytes(call).unwrap_or(0)));
+                let mut waiting = calls.into_iter();
+                let calls = waiting.by_ref().take(fits).collect();
+                let rest: Vec<I> = waiting.collect();
                 if !rest.is_empty() {
                     self.doubted.push_front(Doubted { calls: rest, refused_alone: 0 });
                 }
-                sent
+                Doubted { calls, refused_alone }
             }
         };
         let calls = sent.calls.clone();
