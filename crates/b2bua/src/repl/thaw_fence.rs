@@ -260,15 +260,15 @@ impl ThawFence {
     }
 
     /// Whether a turn of `call_ref` reads the call's stored record before it
-    /// lands: the call's backup answered a catch-up, or this node reclaimed the
-    /// call, since a turn of it last found no write of that backup past its
-    /// live copy.
+    /// lands: the call's backup answered a catch-up, this node reclaimed the
+    /// call, or a write of it gave way to that backup's, since a turn that
+    /// found no write of that backup past its live copy last wrote it.
     pub(crate) fn rechecks(&self, call_ref: &str) -> bool {
         self.0.state.borrow().rechecked.contains_key(call_ref)
     }
 
-    /// A turn of `call_ref` found no write of its backup past its live copy.
-    /// No waiter is woken: none waits on the rechecks.
+    /// A turn of `call_ref` that found no write of its backup past its live copy
+    /// writes the call. No waiter is woken: none waits on the rechecks.
     pub(crate) fn recheck_passed(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
             s.rechecked.remove(call_ref);

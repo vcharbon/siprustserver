@@ -90,13 +90,12 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    meanwhile: the backup's write is the record. A turn's outbox entry queued
    before that write sends none of the turn's SIP.
    After the answer, each call the backup backs or this node reclaims keeps
-   that check until a turn finds no backup write past its live copy.
-   Unchecked too, a turn's write gives way to such a write. The copies
-   also meet at the start of such a turn, under its lock, so an event nobody
-   repeats is served. A request whose turn lands nothing has its server
-   transaction relinquished: its next copy is served on the met
-   call. A timer whose turn lands nothing stays on the ledger, and the meeting
-   arms it again.
+   that check until a turn that finds no backup write past its live copy
+   writes it. The copies also meet at the start of a checked turn, under its
+   lock. Checked or not, a turn gives way to a backup write landing during it,
+   its message lost: a request, let go, and a 2xx to an INVITE are repeated by
+   their sender, a CANCEL and any other final are not. A timer whose turn lands
+   nothing stays on the ledger, and the meeting arms it again.
    What the router holds of one call costs the others nothing (`router::thaw_hold`).
    Its events stay in order; past 32 they move to its own queue and its
    bounds, its turn waiting at the commit on a dispatcher permit: one call per

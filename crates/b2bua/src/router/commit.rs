@@ -196,9 +196,8 @@ pub(super) async fn commit_turn(
     trigger: Option<&CallEvent>,
     notes: Option<&mut TurnScope>,
 ) -> bool {
-    if thaw_landing::reads_the_store(ctx, call_ref)
-        && Box::pin(thaw_landing::superseded(ctx, call_ref)).await
-    {
+    let checked = thaw_landing::reads_the_store(ctx, call_ref);
+    if checked && Box::pin(thaw_landing::superseded(ctx, call_ref)).await {
         drop(result);
         if let Some(scope) = notes {
             super::notes::drain_discarded(ctx, scope);
@@ -212,6 +211,9 @@ pub(super) async fn commit_turn(
     };
     match super::record_cap::hold(ctx, &prepared.call, prepared.writes_live(), trigger) {
         Ok(measured) => {
+            if checked && !matches!(prepared.commit, CommitKind::Quiet(_)) {
+                thaw_landing::records(ctx, call_ref);
+            }
             report_model(ctx, call_ref, &prepared, turn);
             drain_notes(ctx, call_ref, notes);
             let landed = write_and_send(ctx, call_ref, prepared, measured, now_ms).await;

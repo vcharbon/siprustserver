@@ -13,8 +13,9 @@ use crate::store::{Measured, StoreError};
 /// built, unless its backup's stored write, its ending included, is past the
 /// live copy ([`write_unless_backup_wrote`]). The two then meet ahead of the
 /// call's next turn ([`super::meet_ahead`]), or on one asked for here
-/// ([`ReplCommand::ReclaimCall`]), which the readmission gate may hold. `Ok`
-/// says whether the write was logged.
+/// ([`ReplCommand::ReclaimCall`]), which the readmission gate may hold: a write
+/// a bootstrap scan stored draws no other command. `Ok` says whether the write
+/// was logged.
 ///
 /// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
 pub(in crate::router) fn write_or_meet(

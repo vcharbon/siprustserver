@@ -32,7 +32,7 @@ pub(super) fn reads_the_store(ctx: &RouterCtx, call_ref: &str) -> bool {
 /// when the call's backup then wrote it past the live copy the turn read
 /// ([`ThawFence::backup_wrote_since`](crate::repl::ThawFence)), so the turn
 /// lands nothing. `false` at once for a call that does not
-/// [`reads_the_store`].
+/// [`reads_the_store`]. The call stays rechecked until [`records`].
 pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(fence) = &ctx.thaw else { return false };
     if !reads_the_store(ctx, call_ref) {
@@ -50,10 +50,19 @@ pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
             call_ref,
             "thaw: a turn lands nothing; the call's backup wrote it meanwhile"
         );
-    } else {
-        fence.recheck_passed(call_ref);
     }
     wrote
+}
+
+/// A turn of `call_ref` that [`superseded`] checked and let land is about to
+/// write or end the call's record: the call is rechecked no longer. Never of a
+/// turn that read no store, nor of a quiet turn: it writes nothing a takeover
+/// copy could stand down on, so the copy may write again, and the next turn
+/// meets that write first.
+pub(super) fn records(ctx: &RouterCtx, call_ref: &str) {
+    if let Some(fence) = &ctx.thaw {
+        fence.recheck_passed(call_ref);
+    }
 }
 
 /// Let go of the request `trigger` carries, as of a message left to another worker
