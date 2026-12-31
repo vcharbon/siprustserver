@@ -108,6 +108,7 @@ mod failure_header_relay;
 mod fake_prack;
 mod fake_prack_answer;
 mod flooded_listener;
+mod forced_end;
 mod foreign_dialog_tag;
 mod fork_straggler_no_leak;
 mod forked_2xx_after_first_fork_ended;

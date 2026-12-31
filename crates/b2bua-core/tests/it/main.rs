@@ -10,6 +10,7 @@ mod caps_trip;
 mod ended_dialog_2xx_rules;
 mod evidence_rules;
 mod evidence_triggers;
+mod forced_end;
 mod fork_straggler_rules;
 mod homes;
 mod http_answers;
