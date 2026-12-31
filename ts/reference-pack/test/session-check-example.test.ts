@@ -55,7 +55,7 @@ describe.skipIf(!served || skipping)("the example of a check in code", () => {
       Effect.gen(function*() {
         const { id } = yield* opened(place)
         const help = yield* printed(place, id, "help(run)")
-        for (const told of [`examples("check")`, "interface CallView", "interface Message", "interface Heard"]) expect(help).toContain(told)
+        for (const told of [`examples("check")`, "interface CallView", "interface Message", "interface Heard", "interface ListenerAudio"]) expect(help).toContain(told)
         expect(yield* printed(place, id, "help(load)")).toContain("`checks: Checks`")
       })))
 

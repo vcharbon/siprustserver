@@ -894,8 +894,9 @@ for it plays one PCMU stream each way.
   by index. It lacks a payload type that the rig does not decode, packets past the bound of the
   endpoint's tape, the sources past the 16 that an endpoint reads. There is no file where the
   endpoint took such packets alone, where the file would pass `audio_max_bytes` (which the
-  listeners' files share apart from the streams') and where another leg has its name. A cell in
-  which no endpoint said or took anything states no listener.
+  listeners' files share apart from the streams'), where another leg has its name and where the
+  packets have no place on the clock of the messages. A cell in which no endpoint said or took
+  anything states no listener.
 - **The audio heard**: the site serves stream `<index>`'s file at
   `/api/triage/<capture>/cells/<run>/<cell>/audio/<index>` and `/api/runs/<id>/audio/<index>`,
   only where the bundle's own `media.json` states `shape` and `synthetic` and names

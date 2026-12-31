@@ -15,7 +15,7 @@ export type HeardIn = Pick<Heard, "file" | "lacks">
 
 interface Lack {
   readonly why: string
-  /** The streams that some of it is of; none where it is of the whole file. */
+  /** The streams that some of it is of; none where it is of no party's, or why there is no file. */
   readonly streams?: ReadonlyArray<number>
 }
 
@@ -50,7 +50,7 @@ export const heardIn = (media: unknown, present: ReadonlyArray<string>) => {
   return (listener: string, stream: number): HeardIn => {
     const found = listeners.find(({ leg }) => leg === listener)
     if (found === undefined) return {}
-    const lacks = found.lacks.filter(({ streams }) => streams?.includes(stream) ?? true).map(({ why }) => why)
+    const lacks = found.lacks.filter(({ streams }) => streams?.includes(stream) ?? found.file === undefined).map(({ why }) => why)
     return { ...(found.file === undefined ? {} : { file: found.file }), ...(lacks.length === 0 ? {} : { lacks: lacks.join("; ") }) }
   }
 }
