@@ -9,3 +9,4 @@ mod no_panic_lane;
 mod property;
 mod roundtrip;
 mod wire_batch;
+mod writer_reader_bounds;
