@@ -375,7 +375,11 @@ fn each_endpoint_hears_the_other_through_the_relay_and_its_figures_are_the_relay
             "listeners": listeners
         })
     );
-    for (leg, audio) in ["A", "B"].into_iter().zip(listeners.as_array().expect("one a leg")) {
+    let of_legs = listeners.as_array().expect("one a leg");
+    assert_eq!(of_legs.len(), 2, "{listeners}");
+    for (leg, listener) in ["A", "B"].into_iter().zip(of_legs) {
+        let audio = &listener["audio"];
+        assert_eq!((&listener["leg"], listener.get("lacks")), (&leg.into(), None), "{listeners}");
         assert_eq!(audio["file"], format!("media/heard-by-{leg}.wav"), "{listeners}");
         let samples = samples_of(&bundles[0], audio);
         assert_eq!(audio["samples"].as_u64(), Some(samples.len() as u64), "{listeners}");
@@ -494,10 +498,14 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
     assert!(said.contains("; 2 stream(s) of G.729 carry opaque frames"), "{said}");
     assert!(!bundles[0].join("media").exists(), "opaque frames are never kept");
     assert_eq!(media["audio_kept"]["dropped_streams"], 0, "{media:#}");
-    for left_out in media["audio_kept"]["left_out"].as_array().expect("both streams") {
-        let why = left_out["why"].as_str().expect("why");
-        assert!(why.contains("a codec that the rig does not decode"), "{media:#}");
-    }
+    let why = "30 packet(s) of payload type 18, which the rig does not decode";
+    assert_eq!(
+        media["audio_kept"]["listeners"],
+        serde_json::json!([
+            { "leg": "A", "lacks": [{ "why": why, "streams": [1] }] },
+            { "leg": "B", "lacks": [{ "why": why, "streams": [0] }] }
+        ])
+    );
     assert!(streams.iter().all(|s| s.get("audio").is_none()), "{media:#}");
 }
 

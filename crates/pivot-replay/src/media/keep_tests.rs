@@ -140,8 +140,6 @@ fn each_taped_stream_is_one_wav_named_on_its_stream_with_its_offset_and_length()
             dropped_streams: 0,
             untaped: 0,
             listeners: Vec::new(),
-            dropped_listeners: Vec::new(),
-            left_out: Vec::new(),
         })
     );
     assert_eq!(out.kept(), ["stream-0.wav"], "the files written are those named");

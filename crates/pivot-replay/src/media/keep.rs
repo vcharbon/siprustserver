@@ -4,18 +4,18 @@
 //! stream's index in the document, each file named in `media.json` once it
 //! is written.
 //!
-//! Only the replay's own synthetic audio is ever kept: the writer refuses a
-//! cell played under any mode but shape mode, or one a leg of which said
-//! anything but the synthetic voice ([`super::voice`]), each decided by an
-//! exhaustive match; and the tape places nothing but what the stream's own
-//! player sent. Under the audio model a file keeps instead what the
+//! The writer refuses a cell played under any mode but shape mode, or one a
+//! leg of which said anything but the synthetic voice ([`super::voice`]),
+//! each decided by an exhaustive match; and a stream's file places nothing
+//! but what the stream's own player sent. Under the audio model a file keeps instead what the
 //! stream's listener played out, the receiver's output (`media::audio`),
 //! from the instant the stream's first frame plays: what the endpoint
 //! played, any source of the system's own mixed in; a stream it left
 //! unverified keeps no file. A cell's files together
 //! hold the lane's byte bound at most:
 //! a stream whose file would pass it is not written, and counted. Beside
-//! them stands one file per listener ([`super::listeners`]). The
+//! them stands one file per listener ([`super::listeners`]), the system's own
+//! sources in it. The
 //! keeping owns the files of both kinds under a [`DIR`] that is a
 //! directory of the bundle's own, never a link, and nothing else there.
 
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::director::LegRun;
 use super::figures::StreamFigures;
-use super::listeners::{self, LeftOut, ListenerAudio};
+use super::listeners::{self, ListenerAudio};
 use super::report::MediaReport;
 use super::voice::Voice;
 use super::{audio, tape, wave};
@@ -55,12 +55,10 @@ pub struct StreamAudio {
 /// written, each one whose file would pass that bound, would pass the 4 GiB
 /// a WAV header states, or bears a name already written; and `untaped`
 /// packets its listeners heard past their tape's bound, silent in the
-/// files. `listeners` are the files of all that each leg heard, `max_bytes`
-/// together too, `dropped_listeners` the legs whose file is not written for
-/// the reasons a stream's is not, and `left_out` the streams heard that no
-/// listener's file holds. Under `failing` the campaign removes the files of a cell whose
-/// final status passes and leaves this report as written: a file it names
-/// may be gone.
+/// files. `listeners` is the audio of each leg over the whole call, its files
+/// `max_bytes` together too. Under `failing` the run that knows a cell's final
+/// status removes the files of one that passes and leaves this report as
+/// written: a file it names may be gone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioKept {
     pub level: KeepAudio,
@@ -70,10 +68,6 @@ pub struct AudioKept {
     pub untaped: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listeners: Vec<ListenerAudio>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dropped_listeners: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<LeftOut>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -106,8 +100,6 @@ pub fn keep(
         dropped_streams: dropped,
         untaped,
         listeners: Vec::new(),
-        dropped_listeners: Vec::new(),
-        left_out: Vec::new(),
     });
     written
 }
@@ -179,7 +171,7 @@ fn write(
 /// What the listener of `stream`, `taped`, heard of it, silent where it heard
 /// none, and the instant of the first sample in ms after the stream's due
 /// instant; `None` where the audio model finds the playout not whole.
-pub(super) fn heard(
+fn heard(
     report: &MediaReport,
     stream: &StreamFigures,
     taped: &tape::Taped<'_>,

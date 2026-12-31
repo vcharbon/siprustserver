@@ -879,18 +879,23 @@ for it plays one PCMU stream each way.
   stated differences or none), following no link, and leaves `media.json` as written: a
   reader takes a file it names and does not find as removed.
 - **The audio of a listener**, beside the files per stream and kept with them: one WAV file per
-  leg with an endpoint, `media/heard-by-<leg>.wav`, of all that the leg heard over the whole call.
-  Its first sample is the start of the run, the zero of the recording's `at_us`, and its last
-  the last message recorded, or the end of the audio heard past it, so that second 2 of the file
-  is second 2 of the ladder. Each stream stands where its start step's first message, its offset
-  and its own file's `starts_after_due_ms` put it; the rest is silent, and a leg that heard
-  nothing has a silent file. Streams heard at once are added. A character of the leg's id that is
-  no letter, digit, `-`, `_` or `.` is written `_`. `audio_kept` states `listeners` (`leg`,
-  `file`, `samples`, `rate`), `dropped_listeners` (the legs whose file would pass
-  `audio_max_bytes`, which the listeners' files share apart from the streams', or bears a name
-  already written) and `left_out` (each `stream` heard that no such file holds, and `why`: a codec
-  the rig does not decode, audio the system changed on its way, a playout that is not whole),
-  each absent where empty. A cell with no decodable audio writes no file.
+  leg, `media/heard-by-<leg>.wav`, of all the G.711 packets that the leg's endpoint took over the
+  whole call, whoever sent them: a stream that the system relayed, renumbered or changed, and
+  sources of its own. Its first sample is the start of the run, the zero of the recording's
+  `at_us`, and its last the last message recorded, or the end of the audio heard past it, so that
+  second 2 of the file is second 2 of the ladder. A source's first packet stands at the instant it
+  arrived, `playout_depth_ms` later under the audio model, and each next one where its timestamp
+  puts it from there; one that arrived over 200 ms from there stands at its arrival, never over
+  what its source said before. Two sources heard at once are added. The rest is silent, telephone
+  events too, and a leg that took nothing has a silent file. A character of the leg's id that is no
+  letter, digit, `-`, `_` or `.` is written `_`. `audio_kept` states `listeners`, one entry a
+  `leg`: its `audio` (`file`, `samples`, `rate`), absent where there is no file, and `lacks`, each
+  thing its endpoint took that the file does not hold: `why`, and the `streams` some of it is of,
+  by index. It lacks a payload type that the rig does not decode, packets past the bound of the
+  endpoint's tape, the sources past the 16 that an endpoint reads. There is no file where the
+  endpoint took such packets alone, where the file would pass `audio_max_bytes` (which the
+  listeners' files share apart from the streams') and where another leg has its name. A cell in
+  which no endpoint said or took anything states no listener.
 - **The audio heard**: the site serves stream `<index>`'s file at
   `/api/triage/<capture>/cells/<run>/<cell>/audio/<index>` and `/api/runs/<id>/audio/<index>`,
   only where the bundle's own `media.json` states `shape` and `synthetic` and names
