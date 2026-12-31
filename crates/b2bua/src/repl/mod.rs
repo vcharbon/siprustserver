@@ -130,6 +130,9 @@ mod frame_cap_tests;
 mod panicked_entry_tests;
 
 #[cfg(test)]
+mod reused_ref_tests;
+
+#[cfg(test)]
 mod bootstrap_link_rate_tests;
 
 #[cfg(test)]
