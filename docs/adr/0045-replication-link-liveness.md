@@ -1,8 +1,8 @@
 # Replication link liveness
 
 **Status:** accepted. Amended by ADR-0055 §3 (the hold of the ACK and the first
-provisional reads the applied position). The `Noop` is a 500 ms heartbeat and the idle bound
-2 s, so the stream confirms a dead verdict on a silent peer within 2 s (ADR-0047 D1).
+provisional reads the applied position). The stream confirms a dead verdict on a
+silent peer within the idle bound (ADR-0047 D1).
 
 Owner modules, the full settings table and the test pins are in the
 [appendix](appendix/0045-replication-link-liveness.md).
@@ -19,10 +19,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 
 1. **Connect bound and backoff ceiling.** A puller gives up a connect attempt,
    lookup and connect together, after `connect_timeout_ms` (2 s) in every
-   phase, bootstrap or not, and backs off
-   from 100 ms doubling to `backoff_max_ms` (2 s). One attempt costs at most
-   one connect bound, so the low ceiling is cheap, and it bounds how long a
-   healed link waits for its next reconnect.
+   phase, and backs off from 100 ms doubling to `backoff_max_ms` (2 s). The low
+   ceiling bounds how long a healed link waits for its next reconnect.
 2. **Idle bound.** The server sends a `Noop` at least every `noop_interval`
    (500 ms, the heartbeat) on a caught-up stream, every stream alike. A
    puller that receives nothing for `idle_timeout_ms` (2 s) leaves the stream
@@ -67,14 +65,12 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    empty and unsynced until the informer lists.
 9. **Readiness over an unsynced view.** `membership_settled` holds readiness
    while the view is unsynced, for at most the bootstrap hard timer from the
-   supervisor's start. Past it the worker goes Ready with the view it has and
-   peers join as the informer fills it: the risk an unreachable peer already
-   carries under the same timer (a rebooting worker may serve before its
-   reclaim pullers exist).
+   supervisor's start. Past it the worker goes Ready with the view it has, the
+   risk an unreachable peer carries under the same timer, and peers join as
+   the informer fills it.
 10. **Peer errors are expected.** A DNS or connect error toward a peer is the
-   ordinary state after a reboot and is never a configuration error. It never
-   gates readiness: peers stay excused by the bootstrap hard timer, and
-   replication never gates readiness after the latch.
+   ordinary state after a reboot, never a configuration error, and never gates
+   readiness past the bootstrap hard timer.
 11. **Running time.** The connect and idle bounds, a confirmation's wait on
    an open stream and how recent a frame is for the peer to be heard count
    the node's running time: the wall time less the gaps a 100 ms heartbeat on
@@ -100,27 +96,21 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    transaction unanswered and relinquished: its next copy is served on the met
    call. A timer whose turn lands nothing stays on the ledger, and the meeting
    arms it again.
-   What the router holds of one call costs the others nothing. Its events stay
-   in order. A call with 32 held moves: they, then its later ones, go to its
-   own queue, whose bounds and refusals are theirs, and its turn waits at the
-   commit. That turn has a dispatcher permit, so one call per 8 permits moves
-   at a time; past those a full call keeps what no peer sends again (timers,
-   transaction outcomes, its own notices, a CANCEL answered) and the rest is
-   refused as at a full queue. After the answer, the loop takes 64 held events
-   per turn, one per call in turn, reading the fence again for each.
+   What the router holds of one call costs the others nothing (`router::thaw_hold`).
+   Its events stay in order; past 32 they move to its own queue and its
+   bounds, its turn waiting at the commit on a dispatcher permit: one call per
+   8 permits at a time, past which it refuses what a full queue would. Freed
+   events are taken 64 per turn of the loop.
    An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
-   backup wrote nothing of, 128 calls looked at per turn of the loop once the
-   held work is free: a copy taken over on the verdict stands down on
-   it (ADR-0047 D7).
+   backup wrote nothing of, a batch of calls per turn of the loop: a copy taken
+   over on the verdict stands down on it (ADR-0047 D7).
 
 ### Settings and their env keys
 
-Read at boot (`LinkSettings::from_lookup`). Unset takes the default. A value that is not a
-positive integer refuses the boot. The idle timeout is at least twice the `Noop` interval,
-and since a node's pullers read its peers' `Noop`s, a change raises the idle timeout first
-and the interval after.
+Read at boot (`LinkSettings::from_lookup`). A node's pullers read its peers' `Noop`s, so a
+change raises the idle timeout first and the interval after.
 
 Keys, meanings, bounds and defaults: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
 
