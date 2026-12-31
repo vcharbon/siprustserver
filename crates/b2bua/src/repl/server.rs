@@ -338,8 +338,8 @@ impl ReplServer {
                 .changelog
                 .drain(caller, partition, w, BATCH, self.source.as_ref(), role, &primary)
                 .await;
-            for call_ref in &drained.lost {
-                self.lose_entry(caller, partition, call_ref);
+            for (call_ref, at) in &drained.lost {
+                self.lose_entry(caller, partition, call_ref, *at);
             }
             for frame in drained.frames {
                 if self.send_or_skip(conn, frame, caller, flow).await.is_err() {
@@ -381,7 +381,7 @@ impl ReplServer {
 
     /// Send `frame`; one the transport refuses is logged, counted and skipped,
     /// so the stream goes on past it, and the call of a refused Backup `Put`
-    /// has no backup from then on.
+    /// has no backup from then on, unless it was written again since.
     pub(super) async fn send_or_skip(
         &self,
         conn: &dyn ReplicationConnection,
@@ -390,10 +390,11 @@ impl ReplServer {
         flow: &'static str,
     ) -> Result<(), Unsent> {
         let (call_ref, backed_up) = match &frame {
-            Frame::Data { call_ref, partition, op, .. } => {
-                (call_ref.clone(), *partition == Partition::Bak && *op == Op::Put)
+            Frame::Data { at, call_ref, partition, op, .. } => {
+                let backed_up = *partition == Partition::Bak && *op == Op::Put;
+                (call_ref.clone(), backed_up.then_some(*at))
             }
-            _ => (String::new(), false),
+            _ => (String::new(), None),
         };
         match self.send(conn, frame, caller, flow).await {
             Err(Unsent::Refused(why)) => {
@@ -410,8 +411,8 @@ impl ReplServer {
                 );
                 // A call whose write cannot reach its backup has none from
                 // here on, never a backup that silently lacks it.
-                if backed_up {
-                    self.source.abandon_backup(caller, &call_ref);
+                if let Some(at) = backed_up {
+                    self.abandon_unless_moved(caller, &call_ref, at);
                 }
                 Ok(())
             }

@@ -4,17 +4,23 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use repl_net::frame::Partition;
+use repl_net::frame::{Partition, Watermark};
 use tokio::task::JoinError;
 
 use super::ReplServer;
 
 impl ReplServer {
-    /// The entry of `call_ref`, due on `caller`'s flow of `partition`, could not
-    /// be read. On the Backup flow the call has no backup from here on, never one
+    /// The entry of `call_ref` at `at`, due on `caller`'s flow of `partition`,
+    /// could not be read. On the Backup flow the call has no backup from here on, never one
     /// that silently lacks the write (ADR-0055 §3). On the Reclaim flow its owner
     /// is told nothing: what is held of the call stays here.
-    pub(super) fn lose_entry(&self, caller: &str, partition: Partition, call_ref: &str) {
+    pub(super) fn lose_entry(
+        &self,
+        caller: &str,
+        partition: Partition,
+        call_ref: &str,
+        at: Watermark,
+    ) {
         self.count_entry_panic();
         tracing::error!(
             node = observe::node(),
@@ -24,7 +30,17 @@ impl ReplServer {
             "the read of a replicated entry panicked; the stream goes on past it"
         );
         if partition == Partition::Bak {
-            self.contained(call_ref, || self.source.abandon_backup(caller, call_ref));
+            self.contained(call_ref, || self.abandon_unless_moved(caller, call_ref, at));
+        }
+    }
+
+    /// The write of `call_ref` at `at` cannot reach `backup`: the call has no
+    /// backup from here on, unless its entry moved since. The later write carries
+    /// the whole call, or its end, and goes in its turn.
+    pub(super) fn abandon_unless_moved(&self, backup: &str, call_ref: &str, at: Watermark) {
+        let now = self.changelog.position_of(backup, Partition::Bak, call_ref);
+        if now.is_none_or(|now| now <= at) {
+            self.source.abandon_backup(backup, call_ref);
         }
     }
 

@@ -18,8 +18,9 @@ pub struct Drained {
     /// `Noop` states: never a head read apart, a write landing behind the drain's
     /// snapshot being below it, so no later drain would carry it.
     pub through: Option<Watermark>,
-    /// The calls whose entry's read panicked: no frame states them.
-    pub lost: Vec<String>,
+    /// The calls whose entry's read panicked, each with the position of that
+    /// entry: no frame states them.
+    pub lost: Vec<(String, Watermark)>,
 }
 
 impl Changelog {
@@ -86,7 +87,7 @@ impl Changelog {
             // receiver re-anchors them against the clock that wrote them.
             let read = read_behind_a_boundary(source, role, primary, &call_ref).await;
             let Ok(entry) = read else {
-                lost.push(call_ref);
+                lost.push((call_ref, at));
                 continue;
             };
             match entry {

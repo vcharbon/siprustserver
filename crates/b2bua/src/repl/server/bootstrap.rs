@@ -126,7 +126,7 @@ impl ReplServer {
     async fn bootstrap_frame(&self, key: &str, scan: &Scan<'_>) -> Option<Frame> {
         let read = read_behind_a_boundary(&*self.source, scan.role, scan.primary, key).await;
         let Ok(entry) = read else {
-            self.lose_entry(scan.caller, scan.partition, key);
+            self.lose_entry(scan.caller, scan.partition, key, scan.w);
             return None;
         };
         let (body, meta) = entry?;
