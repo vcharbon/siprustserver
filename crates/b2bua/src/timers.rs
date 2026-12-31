@@ -60,6 +60,7 @@ use tokio_util::time::{delay_queue::Key, DelayQueue};
 use call::{TimerEntry, TimerKey};
 
 use crate::metrics::B2buaMetrics;
+use crate::turn_probe::{SharedStep, TurnProbes};
 use b2bua_sdk::event::CallEvent;
 
 /// The commands the driver's channel holds before a sender waits.
@@ -104,6 +105,16 @@ impl TimerService {
         clock: Clock,
         metrics: B2buaMetrics,
     ) -> (Self, mpsc::UnboundedReceiver<CallEvent>) {
+        Self::spawn_probed(clock, metrics, (TurnProbes::default(), String::new()))
+    }
+
+    /// [`spawn_with_metrics`](Self::spawn_with_metrics) on the node `probed`
+    /// names, its probe told of each [`SharedStep`] of the driver.
+    pub(crate) fn spawn_probed(
+        clock: Clock,
+        metrics: B2buaMetrics,
+        probed: (TurnProbes, String),
+    ) -> (Self, mpsc::UnboundedReceiver<CallEvent>) {
         #[expect(clippy::disallowed_methods, reason = "COMMAND_BACKLOG is not zero")]
         let (cmd_tx, cmd_rx) = mpsc::channel(COMMAND_BACKLOG);
         // The fire channel is UNBOUNDED on purpose: timer fires are already bounded
@@ -117,8 +128,9 @@ impl TimerService {
         // its task with the cmd channel, so blocking on a full fire channel would
         // deadlock against the router draining via cmd.
         let (fire_tx, fire_rx) = mpsc::unbounded_channel();
-        let driver =
-            observe::spawn_keeping_node(shared_loop::run(driver(clock, cmd_rx, fire_tx, metrics)));
+        let driver = observe::spawn_keeping_node(shared_loop::run(driver(
+            clock, cmd_rx, fire_tx, metrics, probed,
+        )));
         (Self { cmd_tx, driver: driver.abort_handle() }, fire_rx)
     }
 
@@ -197,6 +209,7 @@ async fn driver(
     mut cmd_rx: mpsc::Receiver<TimerCmd>,
     fire_tx: mpsc::UnboundedSender<CallEvent>,
     metrics: B2buaMetrics,
+    (probe, node): (TurnProbes, String),
 ) {
     let mut queue: DelayQueue<Fired> = DelayQueue::new();
     // The live `(epoch, Key)` per timer, keyed by `(call_ref, timer key)`. The
@@ -246,6 +259,7 @@ async fn driver(
                     if let Some(&(_, old_key)) = active.get(&akey) {
                         queue.try_remove(&old_key);
                     }
+                    probe.shared_step(&node, SharedStep::Arming(&call_ref));
                     by_call.entry(call_ref.clone()).or_default().insert(entry.key.clone());
                     // Rebuild the monotonic delay from the absolute wall deadline.
                     // Within a process this cancels — the rule minted `fire_at`
@@ -303,6 +317,7 @@ async fn driver(
                 // cancellation a surviving tombstone is rare (a removal missed),
                 // but the epoch backstop still drops it. (Not a `continue`: the
                 // gauge update below must run on every iteration.)
+                probe.shared_step(&node, SharedStep::Firing(&expired.call_ref));
                 let akey = (expired.call_ref.clone(), expired.key.clone());
                 if active.get(&akey).map(|&(e, _)| e) == Some(expired.epoch) {
                     active.remove(&akey);
@@ -355,5 +370,7 @@ async fn next_expired(q: &mut DelayQueue<Fired>) -> Option<Fired> {
     std::future::poll_fn(|cx| q.poll_expired(cx)).await.map(|e| e.into_inner())
 }
 
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

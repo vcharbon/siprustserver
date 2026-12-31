@@ -337,7 +337,8 @@ impl B2buaCore {
         let realm = config.homes.first().and_then(|home| home.realm.clone());
         let home = Home { endpoint, advertised, peers_over: None, realm };
         let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
-        let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
+        let probed = (turn_probe.clone(), config.self_ordinal.clone());
+        let (timers, timer_rx) = TimerService::spawn_probed(clock.clone(), metrics.clone(), probed);
 
         let state =
             CallState::new(config.self_ordinal.clone(), metrics.clone()).with_clock(clock.clone());
