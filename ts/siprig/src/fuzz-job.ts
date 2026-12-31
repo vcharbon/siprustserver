@@ -45,6 +45,7 @@ export const run = Effect.fn("FuzzJob.run")(function*(
   const { fuzz, lane } = fuzzed
   const progress = progressOf(jobs, id)
   yield* (yield* FileSystem.FileSystem).makeDirectory(dir, { recursive: true })
+  yield* FuzzGenerator.prepared(lane, fuzz, dir)
   yield* progress.planned(ask.calls)
   yield* say(`${counted(ask.calls, "call", "calls")} at ${ask.cps} a second on ${lane.id}, seed ${ask.seed}${ask.cells === "" ? "" : `, cells ${ask.cells}`}: ${dir}`)
   const waits = (whom: string | undefined) => Effect.andThen(progress.waiting(whom), whom === undefined ? Effect.void : say(`waits for ${whom}`))

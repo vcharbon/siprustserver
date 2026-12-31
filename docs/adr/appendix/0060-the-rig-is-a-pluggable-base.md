@@ -592,7 +592,9 @@ reason = "…"
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
 [fuzz]                         # where its system sends the calls the generator draws; absent, it runs none
-called = "127.0.0.1:5171"      # the generator's called party; its caller is on the port before, its transfer target on the port after
+called = "127.0.0.1:5171"      # where the generator binds the called party, by IP address
+# caller = "127.0.0.2:5171"    # where it binds the caller; absent, the port before `called`
+# transfer = "127.0.0.3:5171"  # where it binds the transfer target; absent, the port after `called`
 match = "to-user"              # what tells its calls apart there: to-user | header | call-id
 # header = "X-Correlation"      # with header: the one the system copies to the called side
 # extract = "^[^-]+-(.*)$"      # with call-id: the pattern whose first group is the caller's Call-ID
@@ -779,7 +781,8 @@ where stated. The table says nothing on a lane whose target carries no media, an
 its block as before.
 
 `[fuzz]` lets a fuzz job run on a lane on the real clock (ADR-0092 item 15, `docs/testing/callfuzz.md`).
-The lane's locks cover the three addresses of the generator. The generator pins each call to the called
+The lane's locks cover the three addresses of the generator; two of them on one address, or one on port 0, refuse
+the file. The generator pins each call to the called
 address by `X-Api-Call`, but on a standing lane with fixed called addresses and no `b2bua-runner` part, whose
 system routes the call itself.
 

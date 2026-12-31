@@ -1,6 +1,7 @@
 /**
  * The jobs of a session over the reference lane (ADR-0092 items 7, 14 to 16):
- * a fuzz run that fails, its failure placed again and reduced; a fuzz run
+ * a fuzz run that fails, its failure placed again and reduced, on the address
+ * the lane states for each party; a fuzz run
  * stopped; campaigns of the workspace; the functions a pack adds. The suite
  * builds and drops its own database (`@sip/store/test-server`), and its
  * generator is that of `CALLFUZZ_BIN_DIR`. `TOOLCHAIN_TEST_SKIP=1` skips the
@@ -51,6 +52,20 @@ const jobOf = (place: Place, id: string, code: string) =>
 const callsWith = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
   new Set(blocksOf(fs.readFileSync(capture)).filter((block) => block.type === 6).map(payloadOf).filter((payload) => holds(startLineOf(payload))).map(callIdOf))
 
+/** The source and the destination of each INVITE among the packets of `place`'s system, as `<ip:port> > <ip:port>`. */
+const invitesOf = ({ capture }: Place): ReadonlyArray<string> =>
+  blocksOf(fs.readFileSync(capture))
+    .filter((block) => block.type === 6 && startLineOf(payloadOf(block)).startsWith("INVITE "))
+    .map(({ bytes }) => {
+      const packet = Buffer.from(bytes.subarray(28))
+      const ports = (packet[0]! & 0x0f) * 4
+      const side = (ip: number, port: number) => `${packet.subarray(ip, ip + 4).join(".")}:${packet.readUInt16BE(port)}`
+      return `${side(12, ports)} > ${side(16, ports + 2)}`
+    })
+
+/** The address the lane file `text` states for `key`. */
+const addressIn = (text: string, key: string): string => new RegExp(`^${key} = "([^"]+)"`, "m").exec(text)![1]!
+
 describe.skipIf(!served || skipping)("the jobs of a session", () => {
   it("fuzz a lane the session holds idle, then place a failing call again and reduce it", () =>
     failing(() =>
@@ -89,6 +104,25 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           expect(said).toBe("the calls placed again on reference are stopped")
           expect(yield* valued(place, id, `const reduced = yield* wait("${call}")`, "[reduced._tag, reduced._tag === 'Failed' ? reduced.error.tag : '']")).toEqual(["Failed", "LaneUnready"])
         }))))
+
+  it("place the drawn calls, and a failing one again, from the address the lane states for each party", () =>
+    failing(() =>
+      onReference((place) =>
+        Effect.gen(function*() {
+          const { id } = yield* opened(place)
+          const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye,talk=short", calls: 2, seed: 1 })`)
+          yield* valued(place, id, `const [worst] = yield* (yield* (yield* job(${job})).ended()).failures()`, "worst!.seed")
+          const lane = fs.readFileSync(place.lane, "utf8")
+          const [system, caller, called] = ["caller_side", "caller", "called"].map((key) => addressIn(lane, key))
+          const parties = new Set([`${caller} > ${system}`, `${system} > ${called}`])
+          expect(new Set(invitesOf(place))).toEqual(parties)
+
+          for (const again of ["replay", "minimise"]) {
+            fs.rmSync(place.capture)
+            yield* valued(place, id, `yield* worst!.${again}()`, "0")
+            expect(new Set(invitesOf(place)), again).toEqual(parties)
+          }
+        }), (lane) => lane.replace(/(\n\[fuzz\]\ncalled = "127\.0\.0\.)1:(\d+)"/, `$11:$2"\ncaller = "127.0.0.2:$2"\ntransfer = "127.0.0.3:$2"`))))
 
   it("stop a fuzz run, whose calls end by a BYE or a CANCEL", () =>
     onReference((place) =>
