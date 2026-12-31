@@ -1,6 +1,7 @@
 //! The relay's rules, one module per rule, over the public API alone.
 //! Addresses are RFC 5737's; time is a `Duration` since the relay's origin.
 
+mod closed_side;
 mod config;
 mod direction;
 mod far_change;
