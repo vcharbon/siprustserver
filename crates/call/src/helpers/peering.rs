@@ -5,8 +5,7 @@
 use crate::model::{ActivePeer, Call, Dialog, DialogId, Leg, LegState};
 
 use super::leg::{
-    callee_dialog, caller_dialog, every_leg, find_b_leg, find_leg, is_adopted, leg_is_going_away,
-    LegsById,
+    callee_dialog, caller_dialog, find_b_leg, find_leg, is_adopted, leg_is_going_away, LegsById,
 };
 
 // ── Caller-facing fronts ────────────────────────────────────────────────────
@@ -73,11 +72,6 @@ pub fn carries_call(call: &Call, leg_id: &str) -> bool {
         Some(peer) => peer == leg_id,
         None => is_adopted(leg),
     }
-}
-
-/// Every leg [`carries_call`] holds, the originator's first.
-pub fn call_carrying_legs(call: &Call) -> Vec<&str> {
-    every_leg(call).map(|l| l.leg_id.as_str()).filter(|id| carries_call(call, id)).collect()
 }
 
 /// The leg the originator's leg is bridged to, while it is not going away.

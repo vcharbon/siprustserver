@@ -171,11 +171,6 @@ impl<'a> RuleCall<'a> {
     pub fn bridged_peer(&self) -> Option<&'a str> {
         call::helpers::bridged_peer(self.0)
     }
-    /// The legs that carry the call ([`call::helpers::call_carrying_legs`]),
-    /// the originator's first.
-    pub fn call_carrying_legs(&self) -> Vec<&'a str> {
-        call::helpers::call_carrying_legs(self.0)
-    }
     /// What holds an INVITE transaction in progress on the dialog a re-INVITE
     /// of this stack toward `leg_id` rides ([`call::helpers::carrying_dialog`]),
     /// as that re-INVITE's own guard reads it (RFC 3261 §14.1,

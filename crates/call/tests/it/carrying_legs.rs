@@ -23,14 +23,18 @@ fn call_with_side_legs() -> Call {
     call
 }
 
+/// The legs of `call` that carry it, the caller's first.
+fn carrying(call: &Call) -> Vec<&str> {
+    let legs = std::iter::once(&call.a_leg).chain(&call.b_legs);
+    legs.map(|leg| leg.leg_id.as_str()).filter(|leg_id| carries_call(call, leg_id)).collect()
+}
+
 /// The caller's leg and the leg it is bridged to carry the call; a media leg
 /// and a leg dialled beside the bridge do not.
 #[test]
 fn the_bridged_legs_carry_the_call() {
     let call = call_with_side_legs();
-    assert_eq!(call_carrying_legs(&call), vec!["a", "b-1"]);
-    assert!(!carries_call(&call, "b-2"), "a media leg");
-    assert!(!carries_call(&call, "b-3"), "a leg dialled beside the bridge");
+    assert_eq!(carrying(&call), vec!["a", "b-1"]);
     assert!(!carries_call(&call, "b-9"), "no such leg");
 }
 
@@ -40,12 +44,12 @@ fn the_bridged_legs_carry_the_call() {
 #[test]
 fn with_no_live_bridge_the_adopted_legs_carry_the_call() {
     let call = end_dialog(call_with_side_legs(), "b-1", DialogState::Ended(DialogEnd::PeerBye));
-    assert_eq!(call_carrying_legs(&call), vec!["a", "b-3"], "the bridged peer went away");
+    assert_eq!(carrying(&call), vec!["a", "b-3"], "the bridged peer went away");
 
     let mut call = call_with_side_legs();
     split_leg(&mut call, "a");
-    assert_eq!(call_carrying_legs(&call), vec!["a", "b-1", "b-3"], "no bridge yet");
+    assert_eq!(carrying(&call), vec!["a", "b-1", "b-3"], "no bridge yet");
 
     call.state = CallModelState::Terminating;
-    assert!(call_carrying_legs(&call).is_empty(), "a terminating call");
+    assert!(carrying(&call).is_empty(), "a terminating call");
 }
