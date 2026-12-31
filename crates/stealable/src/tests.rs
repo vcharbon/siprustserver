@@ -40,3 +40,18 @@ fn a_loop_out_of_its_budget_goes_on_while_its_thread_is_held() {
 fn a_loop_that_yields_goes_on_while_its_thread_is_held() {
     assert!(goes_on_behind_a_slow_poll!(std::convert::identity, super::yield_now()));
 }
+
+/// The task spends what is left of its budget.
+async fn spend() {
+    while tokio::task::coop::has_budget_remaining() {
+        tokio::task::consume_budget().await;
+    }
+}
+
+#[test]
+fn a_loop_that_yields_out_of_its_budget_goes_on_while_its_thread_is_held() {
+    assert!(goes_on_behind_a_slow_poll!(std::convert::identity, async {
+        spend().await;
+        super::yield_now().await;
+    }));
+}
