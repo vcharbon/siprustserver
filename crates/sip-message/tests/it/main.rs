@@ -46,6 +46,7 @@ mod sdp_form;
 mod sdp_layout_tie_break;
 mod sdp_layout_transport;
 mod sdp_offer_answer_grammar;
+mod sdp_text_stated_once;
 mod sdp_utils;
 mod serializer_content_length;
 mod sipfrag;

@@ -14,6 +14,7 @@
 
 mod multipart_read;
 mod ops;
+mod peer_lists;
 mod wire;
 
 use alloc_counter::{measure, CountingAlloc};

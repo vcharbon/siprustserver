@@ -54,3 +54,5 @@ sip-ids = { path = "../sip-ids", features = ["testkit"] }
 proptest = { workspace = true }
 # The property lane's SIP text mutations and runner (ADR-0051 §8).
 wire-mutations = { path = "../wire-mutations" }
+# Counting #[global_allocator] behind `tests/dialog_session_alloc.rs`.
+alloc-counter = { path = "../alloc-counter" }
