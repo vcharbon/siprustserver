@@ -22,7 +22,7 @@
 //! - `{"hangup":{"specs":[…]}}`: the cells named, or every running one where
 //!   `specs` is absent, stop their scripts and end their calls, each writing
 //!   its `cell` line under the exit code of a stopped run
-//!   ([`Failure::Stopped`](crate::Failure::Stopped));
+//!   ([`Failure::Stopped`]);
 //! - `{"gates":{"ask":n}}`: the batch's gates, read now over the cells placed
 //!   since they last ran, answered by `{"gates":{"ask":n,…}}` in the form of
 //!   the `end` line, whose own gates then cover only the cells no ask did.

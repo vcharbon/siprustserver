@@ -192,7 +192,7 @@ impl Multiplexed {
     /// multiplexer under its keys, the others on sockets of their own;
     /// each refusal of a key waited out first, on the calling thread,
     /// before `runtime` runs anything of the cell. A cell told to hang up
-    /// while it waits its turn is stopped within [`RECHECK`].
+    /// while it waits its turn is stopped within a second.
     pub fn bind(
         &self,
         runtime: &tokio::runtime::Runtime,
