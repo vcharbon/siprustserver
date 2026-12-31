@@ -16,6 +16,7 @@
 //!
 //! Pure and deterministic: no clocks, no randomness, no I/O.
 
+use crate::sdp_bound::DescriptionBound;
 use crate::sdp_connection::rejected_connection;
 use crate::sdp_doc::{
     media_line, parse_origin, parse_origin_value, parse_sdp_body, MediaLine, Section, Sections,
@@ -120,7 +121,8 @@ pub enum Placement<'a> {
     /// its media type, for a live stream one of its transport first in each,
     /// else a rejected one
     /// (RFC 3264 §8.3.3 lets a slot change type), else a new slot appended
-    /// (§8.1).
+    /// (§8.1), or the first slot not yet taken where the session is at the
+    /// bound on a description's media sections ([`DescriptionBound`]).
     ByKind,
     /// Each stream keeps the slot at its own position, for a description by
     /// the author whose own stream table the stated session carries (a party
@@ -155,6 +157,7 @@ fn placed(
     let mut of_kind = MLineIndex::of(stated.clone());
     let mut stated_rejected: VecDeque<usize> =
         stated.filter(|(_, m)| m.port == Some(0)).map(|(i, _)| i).collect();
+    let mut any: VecDeque<usize> = (0..stated_media.len()).collect();
     let mut slots: Vec<Option<u32>> = vec![None; stated_media.len()];
     for (j, stream) in described.iter().enumerate() {
         let j = u32::try_from(j).ok()?;
@@ -162,7 +165,11 @@ fn placed(
         let slot = live
             .first(stream, free)
             .or_else(|| of_kind.first(stream, free))
-            .or_else(|| first_usable(Some(&mut stated_rejected), free));
+            .or_else(|| first_usable(Some(&mut stated_rejected), free))
+            .or_else(|| {
+                let full = slots.len() >= DescriptionBound::DEFAULT.media;
+                first_usable(full.then_some(&mut any), free)
+            });
         match slot.and_then(|i| slots.get_mut(i)) {
             Some(free) => *free = Some(j),
             None => slots.push(Some(j)),

@@ -206,6 +206,9 @@ ways. Where it is held:
 It reads no description on a leg going away, nor in the 2xx of a fork that lost: that
 message is acknowledged and its dialog ended whatever it carries. A body in no
 offer/answer exchange, an INFO's or a 488's own, is relayed as written.
+A body a decision engine states has none of its own: it is the deployment's, under the
+bound on its answer's bytes. A session this stack restates for a new author grows no
+media section past the 64: the stream takes a slot of another type (RFC 3264 §8.3.3).
 `b2bua_descriptions_past_bound_total{bound}` counts each.
 
 A process states these once, at startup, and every stage that reads its wire holds
