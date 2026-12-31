@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use call::CallModelState;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use tokio::sync::Semaphore;
 
 use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
@@ -40,7 +41,7 @@ use crate::turn_probe::SharedStep;
 /// The pass shares its task with the call reaper's sweep, whose aborts free a
 /// hung turn, so it waits on no call: it judges each body and evicts, and the
 /// bodies this node ends, which wait on their call's lock and on their write's
-/// replication, are ended by one task beside it ([`end_off_the_sweep`]). Each
+/// replication, are settled by one task beside it ([`end_off_the_sweep`]). Each
 /// body is judged and paid in a boxed future of its own, behind panic
 /// boundaries of its own, its decode included ([`panicked`]), so one that
 /// panics costs no other its end.
@@ -174,33 +175,49 @@ impl Drop for Ending {
     }
 }
 
-/// End the bodies `gone` on one task beside the sweep, at most [`ENDINGS`] at
-/// a time, each once its call's lock is held: a body waiting for the turn that
-/// holds its lock takes no other's place. The bodies were evicted, so this
-/// task is all that is left to end them. The dispatcher tracks it before it
-/// starts, so a crash of the node stops it with the call work it runs, however
-/// close the crash; a drain waits for it, within its ceiling.
+/// Settle the bodies `gone` on one task beside the sweep, each as
+/// [`settle`] does, all polled together: a call's lock is handed to the first
+/// that waits for it, polled or not, so a wait left unpolled would hold a live
+/// call's next turn. The bodies were evicted, so this task is all that is left
+/// to end them. The dispatcher tracks it before it starts, so a crash of the
+/// node stops it with the call work it runs, however close the crash; a drain
+/// waits for it, within its ceiling.
 fn end_off_the_sweep(ctx: &Arc<RouterCtx>, gone: Vec<Expired>) {
     if gone.is_empty() {
         return;
     }
     let ending = Ending::new(ctx);
     let (tracked, start) = tokio::sync::oneshot::channel::<()>();
-    let task = observe::spawn_keeping_node(async move {
+    let task = observe::spawn_keeping_node(stealable::run(async move {
         if start.await.is_err() {
             return;
         }
-        let ctx = &ending.0;
-        let locking = gone.into_iter().map(|expired| async move {
-            let guard = ctx.state.lock(&expired.call_ref).await;
-            (guard, expired)
-        });
-        let locked: FuturesUnordered<_> = locking.collect();
-        let end = |(guard, expired)| Box::pin(end(ctx, guard, expired));
-        locked.for_each_concurrent(ENDINGS, end).await;
-    });
+        let slots = Semaphore::const_new(ENDINGS);
+        let settling = gone.into_iter().map(|expired| settle(&ending.0, &slots, expired));
+        let mut settling: FuturesUnordered<_> = settling.collect();
+        while settling.next().await.is_some() {}
+    }));
     ctx.dispatcher.track(task.abort_handle());
     let _ = tracked.send(());
+}
+
+/// Settle `expired` once the turn that holds its call's lock lets it go: at
+/// once while a copy of the call is live here, whose next turn waits for the
+/// lock, else at one of the `slots`. No slot is waited for with the lock held,
+/// nor the lock with a slot held: a call's own messages wait for no ending of
+/// another, and no ending waits for another call's turn.
+async fn settle(ctx: &Arc<RouterCtx>, slots: &Semaphore, expired: Expired) {
+    loop {
+        let guard = ctx.state.lock(&expired.call_ref).await;
+        if ctx.state.contains(&expired.call_ref) {
+            return Box::pin(end(ctx, guard, expired)).await;
+        }
+        drop(guard);
+        let _slot = slots.acquire().await;
+        if let Some(guard) = ctx.state.try_lock(&expired.call_ref) {
+            return Box::pin(end(ctx, guard, expired)).await;
+        }
+    }
 }
 
 /// End `expired` under its call's lock, `_guard`, its primary judged again:
