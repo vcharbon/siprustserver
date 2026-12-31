@@ -211,7 +211,7 @@ pub(super) fn own_records(mut call: Call, live: &Call, by: &RelayOwner) -> Call 
     call
 }
 
-fn union_leg(ours: &mut Leg, theirs: &Leg) {
+pub(super) fn union_leg(ours: &mut Leg, theirs: &Leg) {
     if !call::helpers::same_leg(ours, theirs) {
         return;
     }

@@ -76,6 +76,8 @@ http-net = { path = "../http-net" }
 call-limiter-wire = { path = "../call-limiter-wire" }
 
 [dev-dependencies]
+# The instruction count behind the tests that state how work grows.
+insn-counter = { path = "../insn-counter" }
 observe-testkit = { path = "../observe-testkit" }
 # Tests that set an exact call admission state (`CallLimiterState::from_parts`).
 call = { path = "../call", features = ["testkit"] }

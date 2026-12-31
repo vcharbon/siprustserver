@@ -29,6 +29,8 @@ sip-retransmit = { path = "../sip-retransmit", features = ["serde"] }
 testkit = []
 
 [dev-dependencies]
+# The instruction count behind the tests that state how work grows.
+insn-counter = { path = "../insn-counter" }
 # The crate's own integration tests build exact admission states.
 call = { path = ".", features = ["testkit"] }
 proptest = { workspace = true }

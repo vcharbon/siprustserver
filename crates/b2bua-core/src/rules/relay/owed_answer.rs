@@ -205,3 +205,7 @@ pub(crate) fn offer_owed_in_ack(leg: &Leg) -> Option<&[u8]> {
 pub(crate) fn owes_bare_ack(call: &Call, leg_id: &str) -> bool {
     call::helpers::find_leg(call, leg_id).is_some_and(bare_ack_owed)
 }
+
+#[cfg(test)]
+#[path = "owed_answer_tests.rs"]
+mod tests;

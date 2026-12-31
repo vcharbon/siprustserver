@@ -296,4 +296,24 @@ mod tests {
         }
         assert_eq!(s.lens(), (0, 0), "1000 create→delete cycles leave no residue");
     }
+
+    /// A put replacing a call's index keys costs what it states, not the pairs
+    /// of the keys held and the keys stated.
+    #[test]
+    fn a_put_replaces_the_keys_in_linear_time() {
+        let cost = |n: usize| {
+            let keys: Vec<String> =
+                (0..n).map(|k| format!("bd:{}|{k:06}", "c".repeat(32))).collect();
+            let store = InMemoryCallStore::new();
+            let body: Arc<[u8]> = Arc::from(&b"body"[..]);
+            let put = || {
+                store.store_body(PartitionRole::Backup, "w1", "w1|c|t", Arc::clone(&body), &keys);
+                assert_eq!(store.lens(), (1, n));
+            };
+            put();
+            insn_counter::least_of_three(put).expect("a user-space instruction counter")
+        };
+        let (few, many) = (cost(100), cost(400));
+        assert!(many <= 5 * few, "{few} instructions over 100 keys, {many} over 400");
+    }
 }

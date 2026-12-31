@@ -75,3 +75,23 @@ async fn the_cap_is_off_for_a_write_of_no_live_call_and_for_a_verdict_s_turn() {
     assert!(matches!(hold(ctx, &call, true, Some(&verdict)), Ok(None)), "a verdict's turn");
     assert_eq!(node.metrics.cap_peak_of(Cap::RecordBytes), 0);
 }
+
+/// A record past its cap is measured up to the cap: one of 400 legs costs its
+/// turn what one of 100 does.
+#[tokio::test(start_paused = true)]
+async fn a_record_past_its_cap_is_read_no_further() {
+    let node = node_with("w0", |c| c.caps.record_bytes = 10_000).await;
+    let ctx = node.core.router_ctx();
+    let resident = resident_call(ctx);
+    let cost = |legs: usize| {
+        let mut call = resident.clone();
+        call.b_legs = vec![call.a_leg.clone(); legs];
+        insn_counter::least_of_three(|| {
+            let tripped = hold(ctx, &call, true, None).unwrap_err();
+            assert_eq!(tripped, Tripped { cap: Cap::RecordBytes, verdict: false });
+        })
+        .expect("a user-space instruction counter")
+    };
+    let (few, many) = (cost(100), cost(400));
+    assert!(many <= few + few / 4, "{few} instructions past the cap by 100 legs, {many} by 400");
+}

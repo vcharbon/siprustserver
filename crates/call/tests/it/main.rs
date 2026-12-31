@@ -18,6 +18,7 @@ mod counted_body;
 mod counter_tops;
 mod decode_bounds;
 mod dialled_provisional;
+mod dialog_pairs;
 mod earlier_acks;
 mod ending_keeps;
 mod index_key;

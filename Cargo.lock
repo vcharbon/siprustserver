@@ -451,6 +451,7 @@ dependencies = [
  "futures-util",
  "http-net",
  "http-net-testkit",
+ "insn-counter",
  "load-shed",
  "lock-poison",
  "metric-catalogue",
@@ -488,6 +489,7 @@ dependencies = [
  "b2bua-sdk",
  "bounds",
  "call",
+ "insn-counter",
  "lookup-map",
  "proptest",
  "serde",
@@ -808,6 +810,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "call",
+ "insn-counter",
  "proptest",
  "rmp-serde",
  "serde",

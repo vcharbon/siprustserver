@@ -184,3 +184,7 @@ fn arm_ack_obligation(call: &mut Call, resp: &SipResponse, retired: Retired) {
     });
     relay::owe_answer_in_ack(call, &leg_id, resp, awaited_ack_cseq);
 }
+
+#[cfg(test)]
+#[path = "confirm_tests.rs"]
+mod tests;
