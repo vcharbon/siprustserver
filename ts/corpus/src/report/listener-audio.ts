@@ -1,32 +1,56 @@
 /**
- * The file of all that a party heard over its whole call, as a bundle's
+ * The audio that each party received over its whole call, as a bundle's
  * `media.json` states it (`pivot-replay` `media::listeners`), beside the files
- * per stream. A report that states none, and a file that the campaign removed
- * since, answer nothing.
+ * per stream: its file, and what it received that the file does not hold. A
+ * report that states none answers nothing.
  */
-import type { Heard } from "@sip/rig/call-view"
+import type { Heard, ListenerAudio } from "@sip/rig/call-view"
 import * as path from "node:path"
 
 /** The bundle's directory of kept audio. */
 export const DIR = "media"
 
-/** Where the audio of a stretch is, or why no file holds it. */
-export type HeardIn = Pick<Heard, "file" | "noFile">
+/** Where the audio of a stretch is, and what is missing of it. */
+export type HeardIn = Pick<Heard, "file" | "lacks">
 
-interface Kept {
-  readonly max_bytes?: number
-  readonly listeners?: ReadonlyArray<{ readonly leg: string; readonly file: string }>
-  readonly dropped_listeners?: ReadonlyArray<string>
-  readonly left_out?: ReadonlyArray<{ readonly stream: number; readonly why: string }>
+interface Lack {
+  readonly why: string
+  /** The streams that some of it is of; none where it is of the whole file. */
+  readonly streams?: ReadonlyArray<number>
 }
 
+interface Listener {
+  readonly leg: string
+  readonly audio?: { readonly file: string }
+  readonly lacks?: ReadonlyArray<Lack>
+}
+
+const REMOVED: Lack = { why: "its file was removed: a run asked for the audio of failing cases keeps that of no other" }
+
+/** The listeners `media` states, each with its file where `present` has it. */
+const listenersOf = (media: unknown, present: ReadonlyArray<string>) => {
+  const report = media as { readonly audio_kept?: { readonly listeners?: ReadonlyArray<Listener> } } | null
+  return (report?.audio_kept?.listeners ?? []).map(({ audio, lacks = [], leg }) => {
+    const file = audio === undefined ? undefined : present.find((one) => path.basename(one) === path.basename(audio.file))
+    return { leg, file, lacks: audio !== undefined && file === undefined ? [REMOVED] : lacks }
+  })
+}
+
+/** The audio of each party that `media` states, the report of a bundle that holds the files `present`. */
+export const audioOf = (media: unknown, present: ReadonlyArray<string>): ReadonlyArray<ListenerAudio> =>
+  listenersOf(media, present).map(({ file, lacks, leg }) => ({
+    listener: leg,
+    ...(file === undefined ? {} : { file }),
+    lacks: lacks.map(({ why }) => why)
+  }))
+
 /** What `media`, the report of a bundle that holds the files `present`, says of the audio of stream `stream` that `listener` heard. */
-export const heardIn = (media: unknown, present: ReadonlyArray<string>) => (listener: string, stream: number): HeardIn => {
-  const kept = (media as { readonly audio_kept?: Kept } | null)?.audio_kept
-  const left = kept?.left_out?.find((one) => one.stream === stream)
-  if (left !== undefined) return { noFile: left.why }
-  if (kept?.dropped_listeners?.includes(listener) === true) return { noFile: `the audio of one case is held to ${kept.max_bytes} bytes` }
-  const name = kept?.listeners?.find(({ leg }) => leg === listener)?.file
-  const file = present.find((one) => name !== undefined && path.basename(one) === path.basename(name))
-  return file === undefined ? {} : { file }
+export const heardIn = (media: unknown, present: ReadonlyArray<string>) => {
+  const listeners = listenersOf(media, present)
+  return (listener: string, stream: number): HeardIn => {
+    const found = listeners.find(({ leg }) => leg === listener)
+    if (found === undefined) return {}
+    const lacks = found.lacks.filter(({ streams }) => streams?.includes(stream) ?? true).map(({ why }) => why)
+    return { ...(found.file === undefined ? {} : { file: found.file }), ...(lacks.length === 0 ? {} : { lacks: lacks.join("; ") }) }
+  }
 }

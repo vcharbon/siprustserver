@@ -9,6 +9,8 @@ export interface CallView {
   readonly messages: ReadonlyArray<Message>
   /** What each party heard; empty where no audio was judged. */
   readonly heard: ReadonlyArray<Heard>
+  /** The audio each party received, where the run keeps it; of a party in no entry of `heard` too. */
+  readonly audio: ReadonlyArray<ListenerAudio>
   /** The call as a text diagram. */
   ladder(): string
 }
@@ -54,10 +56,23 @@ export interface Heard {
   /** Seconds from the start of the case. */
   readonly from: number
   readonly to: number
-  /** Where the audio is kept, a WAV file of all that the listener heard in the whole call, silent elsewhere: its second 2 is second 2 of `from`, `to` and the messages. */
+  /** The file of its listener in `audio`. */
   readonly file?: string
-  /** Why the audio kept does not hold this stretch. */
-  readonly noFile?: string
+  /** What the file lacks of what the speaker said, and why; or why there is no file. */
+  readonly lacks?: string
+}
+
+/** All the audio that one party received in the whole call. */
+export interface ListenerAudio {
+  readonly listener: string
+  /**
+   * A WAV file, silent where nothing was received: its second 2 is second 2 of `heard` and of the messages.
+   * It also holds sound that no entry of `heard` has, such as music that the system plays by itself.
+   * It is silent while digits are sent, also within one entry of `heard`.
+   */
+  readonly file?: string
+  /** What was received that the file does not hold, and why, or why there is no file: a codec that the rig does not decode, for one. */
+  readonly lacks: ReadonlyArray<string>
 }
 
 /** A check of a case in code: one line of text for each thing wrong with the finished call, none where nothing is. */

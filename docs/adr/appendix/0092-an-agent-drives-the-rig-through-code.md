@@ -135,7 +135,8 @@ interface CaseResult extends CallView {
 interface CallView {
   legs: ReadonlyArray<Leg>; messages: ReadonlyArray<Message>
   heard: ReadonlyArray<{ listener: string; speaker: string; from: number; to: number
-    file?: string /* WAV of all its listener heard */; noFile?: string /* why it holds none of this */ }>
+    file?: string /* that of its listener */; lacks?: string /* what the file lacks of it, or why there is none */ }>
+  audio: ReadonlyArray<{ listener: string; file?: string /* WAV of all it received */; lacks: ReadonlyArray<string> }>
   ladder(): string
 }
 ```
@@ -150,7 +151,11 @@ close of item 12, the cases it did not reach `stopped`. The id of its call gives
 the session lasts (§5). `lanes()` has it as `last` until the next run on that lane ends.
 
 Where `audio` is kept, each party has one WAV file, as long as the call and on the clock of `from`, `to`
-and the messages. It is silent where the party heard nothing.
+and the messages. It holds what the party's endpoint received, whoever sent it: the system's own music and a
+stream that reached two parties too. The rest is silent, digits too. What the endpoint received and the file does
+not hold is in `lacks`, each with its reason: a codec that the rig does not decode, packets past the bound of what
+it keeps, too many sources. A party that received nothing else has no file. With `audio: "failing"`, the files of
+a case that passes are removed before the result is given.
 
 A reason names the message by its leg (`A final status: expected 404, seen 486`), in the same words on
 every lane. The first reason of an `error` is why nothing was judged.
@@ -175,12 +180,13 @@ which form of a case holds what is left: `defineBasicCase`, `CallFlow` for any o
 claim on its call records, which `run` does not. The campaigns of the workspace's `rig.toml` stand in place of
 the pack's of the same name.
 
-A workspace holds no package, so what its code imports by name is offered: node's own modules, `effect`,
+What the code of a workspace imports by name is offered: node's own modules, `effect`,
 `@sip/basic-case` and each module of `[modules] imports` in `pack.toml`, `<package>/<path>`, resolved from the
 pack's directory. A case file loads with the same names in a session, in a campaign and in
-`siprig-campaign validate`. An import of anything else that the workspace does not hold is refused with the
-names offered. `help()` lists the pack's modules, and `help("<name>")` prints what one declares, with its doc
-comments.
+`siprig-campaign validate`. A name that is not offered, or a module that the offered package does not have, is
+looked for in the workspace: a package of its own, an alias of its `tsconfig.json`. What names nothing is refused
+with the names offered. `help()` lists the pack's modules, and `help("<name>")` prints what one declares, with its
+doc comments.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.

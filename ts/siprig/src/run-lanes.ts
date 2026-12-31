@@ -7,7 +7,7 @@
  */
 import { bundleNameOf } from "@sip/campaign-runner/attempts"
 import type { Cell, CellResult } from "@sip/campaign-runner/cell"
-import type { Level } from "@sip/campaign-runner/kept-audio"
+import * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import { catalogLane, pacingOf } from "@sip/campaign-runner/lanes"
 import type { CampaignPack } from "@sip/campaign-runner/pack"
 import { type LaneHosting as Hosting, replayLane } from "@sip/campaign-runner/replay"
@@ -44,7 +44,7 @@ export interface LanePack<C extends Cell, L extends LaneView.View, R> {
   readonly campaignOf: (lane: L) => Effect.Effect<Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf" | "verb" | "own" | "timerKeys">, string, R>
   /** Why a case of a session does not run on `lane`; undefined where it does. */
   readonly unrunnable: (lane: L, cell: C) => string | undefined
-  readonly hostingOf: (audio: Level | undefined) => Hosting<C, L, R>
+  readonly hostingOf: (audio: KeptAudio.Level | undefined) => Hosting<C, L, R>
   readonly deploymentOf: (catalog: LaneCatalog.Catalog<L>) => Effect.Effect<LaneHosting.Interface, never, R>
   /** The backend that routes the calls (`host:port`); empty where the lanes need none. */
   readonly routing: string
@@ -67,7 +67,7 @@ export interface Placed<C extends Cell, L extends LaneView.View> {
   readonly directory: string
   readonly within: number
   readonly concurrency: number | undefined
-  readonly audio: Level | undefined
+  readonly audio: KeptAudio.Level | undefined
   /** What each cell dials, by its id. */
   readonly dials: ReadonlyMap<string, RunTurns.Dial>
 }
@@ -266,8 +266,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       const campaign = yield* Effect.mapError(pack.campaignOf(found), (message) => unready(id)({ message }))
       const { cells, skipped } = yield* takenOn({ timerKeys: campaign.timerKeys, unrunnable: pack.unrunnable }, catalog, found, placed.cells, placed.declared)
       const read = { within, unanswered: unansweredOn(catalog.rig, found) }
-      const resultOf = (result: CellResult<C>) =>
-        caseRunOf(campaign.own, id, placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result, bundleOf(directory, result.cell), read)
+      const claimed = (result: CellResult<C>) => (placed.unclaimed.has(result.cell.id) ? recordsUnclaimed(result) : result)
+      const resultOf = (result: CellResult<C>) => caseRunOf(campaign.own, id, claimed(result), bundleOf(directory, result.cell), read)
       if (cells.length === 0) return new LaneRun(id, within, yield* Effect.forEach(skipped.values(), resultOf), undefined, notes)
       const taken = Effect.andThen(Effect.mapError(hosting.ready([found], waits), unready(id)), found.kind === "simulated" ? Effect.succeed(undefined) : takes)
       const box = yield* Effect.raceFirst(taken, Effect.as(stop.wait, undefined))
@@ -294,6 +294,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       if (hangUp !== undefined) yield* Fiber.interrupt(hangUp)
       if (outcome.dirty !== undefined) notes.push(outcome.dirty)
       notes.push(...follow.notes())
+      yield* KeptAudio.prune(placed.audio, campaign.own, outcome.results.map(claimed))
       const landed = new Map([...skipped, ...outcome.results.map((result) => [result.cell.id, result] as const)])
       const results = yield* Effect.forEach(placed.cells, (cell) => resultOf(landed.get(cell.id)!), { concurrency: 8 })
       return new LaneRun(id, within, results, ready?.open, notes)

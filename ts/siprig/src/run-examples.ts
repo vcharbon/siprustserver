@@ -78,8 +78,8 @@ const talk = defineBasicCase({
   final: [{ field: "status", eq: 200 }]
 })
 const spoken = yield* run(talk, { lane: "${lane}", audio: "all" })
-print(spoken, spoken.notes, spoken.results[0]?.heard)
-// \`file\` of an entry is a WAV of all that its listener heard, as long as the call: its second 2 is second 2 of \`from\`, \`to\` and the messages
+print(spoken, spoken.notes, spoken.results[0]?.heard, spoken.results[0]?.audio)
+// \`audio\` has one WAV for each party, as long as the call: its second 2 is second 2 of \`from\`, \`to\` and the messages. \`lacks\` says what a file does not hold, and why
 // For digits or audio before the answer, start from the calls written in
 // ${CALLS}: telephone-events.ts, early-media.ts`
   },

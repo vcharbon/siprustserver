@@ -5,7 +5,7 @@
  * code asks.
  */
 import * as HeaderName from "@sip/contracts/header-name"
-import type { CallView, Heard, Leg, Message } from "@sip/rig/call-view"
+import type { CallView, Heard, Leg, ListenerAudio as PartyAudio, Message } from "@sip/rig/call-view"
 import { bodyBytes, readReplayMedia, replayedStreams } from "@sip/viewer-core/flows"
 import { parseRecording, parseSip, type RecordedMessage, runDueUs, type RunRecording, stepInstants } from "@sip/viewer-core/recording"
 import * as Effect from "effect/Effect"
@@ -181,6 +181,10 @@ export class RecordedCall implements CallView {
 
   get heard(): ReadonlyArray<Heard> {
     return heardOf(this.recording, this.#evidence)
+  }
+
+  get audio(): ReadonlyArray<PartyAudio> {
+    return ListenerAudio.audioOf(this.#evidence.media, this.#evidence.audio)
   }
 
   ladder(): string {

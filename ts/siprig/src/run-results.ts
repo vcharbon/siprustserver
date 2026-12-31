@@ -11,7 +11,7 @@ import { inspect } from "node:util"
 import { Evidenced, evidenceOf, NONE } from "./run-messages.ts"
 import { type Read, type Reasoned, reasonsOf, unansweredClaimsOf } from "./run-reasons.ts"
 import type { Stamps } from "./run-reach.ts"
-import type { CaseResult, Failure, Heard, Leg, Message, RunResult } from "./run-surface.ts"
+import type { CaseResult, Failure, Heard, Leg, ListenerAudio, Message, RunResult } from "./run-surface.ts"
 
 /** The most passing cases a result names one by one. */
 const NAMED = 10
@@ -96,6 +96,10 @@ export class CaseRun implements CaseResult {
     return this.#calls.heard
   }
 
+  get audio(): ReadonlyArray<ListenerAudio> {
+    return this.#calls.audio
+  }
+
   ladder(): string {
     return this.#calls.ladder()
   }
@@ -119,7 +123,8 @@ export class CaseRun implements CaseResult {
     const open = this.leftOpen.map((leg) => `  still open: ${leg}`)
     const calls = `  legs ${this.legs.map(({ id }) => id).join(", ") || "none"}, ${this.messages.length} messages: \`ladder()\` draws them. ${this.bundle}`
     const byCode = this.isPassedByCode ? [`  ${CODE_PASSED}`] : []
-    return [`${this.status} ${this.case}`, ...byCode, ...reasons, ...open, calls].join("\n")
+    const lacks = this.audio.flatMap(({ file, lacks, listener }) => lacks.map((why) => `  ${file === undefined ? `no audio file of ${listener}` : `the audio file of ${listener} lacks`}: ${why}`))
+    return [`${this.status} ${this.case}`, ...byCode, ...reasons, ...open, ...lacks, calls].join("\n")
   }
 }
 

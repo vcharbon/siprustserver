@@ -206,9 +206,11 @@ system you test and what you want at the end.
 > Make a call where the caller puts the callee on hold and then resumes. Tell me who heard what,
 > and when, and give me what each one heard as a file.
 
-The answer names one WAV file for each party. It holds all that the party heard, it is as long as
-the call, and it is silent where the party heard nothing. Second 2 of the file is second 2 of the
-messages.
+The answer names one WAV file for each party. It holds the audio that the party received from your
+system, music that the system plays by itself included. It is as long as the call, and it is silent
+where the party received nothing, and while digits are sent. Second 2 of the file is second 2 of
+the messages. The rig reads G.711. If a party received another codec, or more than ten minutes of
+audio, the result says what the file lacks.
 
 **Many runs, and a stop in the middle.**
 

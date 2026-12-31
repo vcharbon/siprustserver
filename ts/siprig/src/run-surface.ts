@@ -7,7 +7,7 @@ import type { CaseBroken, LaneHeld, LaneUnknown, LaneUnready } from "./run-error
 /** One case, as `defineBasicCase` and `load` give it: a call or several, what each party sends, what it expects, and in `check` what its own code finds wrong with the finished call. */
 export type Case = CompiledCell
 
-export type { CallView, CaseCheck, Checks, Heard, Leg, Message } from "@sip/rig/call-view"
+export type { CallView, CaseCheck, Checks, Heard, Leg, ListenerAudio, Message } from "@sip/rig/call-view"
 
 export type { CaseBroken, LaneHeld, LaneUnknown, LaneUnready } from "./run-errors.ts"
 
@@ -78,7 +78,7 @@ export interface CaseResult extends CallView {
   readonly checked: ReadonlyArray<string>
   /** Calls or legs still open when the case was stopped. */
   readonly leftOpen: ReadonlyArray<string>
-  /** The directory of the run's files: recording, logs, `verdict.json`, which says `failed` of a call that was stopped. Where `audio` was asked for, `media/` has the WAV file of all that each party heard (`file` in `heard`), and one for each stretch of talk, its index in the `media.json` of the directory in its name. */
+  /** The directory of the run's files: recording, logs, `verdict.json`, which says `failed` of a call that was stopped. Where `audio` was asked for, `media/` has the WAV file of all that each party received (`audio`), and one for each stretch of talk, its index in the `media.json` of the directory in its name. */
   readonly bundle: string
 }
 

@@ -4,7 +4,7 @@
  * whatever its directory says, or JSON: one snapshot is one module, so an
  * unchanged file is the module already loaded. A package the session offers,
  * imported by its code or by a file of the workspace, resolves from the module
- * that offers it, and any other one from the workspace.
+ * that offers it, and what it lacks, as any other one, from the workspace.
  */
 import { registerHooks } from "node:module"
 import * as path from "node:path"
@@ -13,7 +13,7 @@ import * as vm from "node:vm"
 import ts from "typescript"
 import type { OfferedPackage } from "./session-module.ts"
 import type { Snapshot } from "./snapshots.ts"
-import { inWorkspace, offeredIn } from "./workspace-imports.ts"
+import { inWorkspace, offeredIn, orElse } from "./workspace-imports.ts"
 
 /** One session's workspace, as the resolve hook reads it. */
 export interface Workspace {
@@ -74,6 +74,7 @@ const askedByCode = (asked: string): { readonly root: string; readonly workspace
 
 const COMPILED: ts.CompilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, inlineSourceMap: true, inlineSources: true }
 
+/** Has node resolve and load what `workspaces` serve. A second lookup states its importer again: node writes that of the first into the `context` it was given. */
 const register = (): void => {
   if (registered) return
   registered = true
@@ -82,14 +83,21 @@ const register = (): void => {
       const itself = snapshotOf(asked)
       if (itself !== undefined) return leadingTo(itself)
       const code = askedByCode(asked)
-      if (code !== undefined) return next(code.specifier, { ...context, parentURL: offeredBy(code.workspace, code.specifier) ?? codeAt(code.root) })
-      const parent = fileOf(context.parentURL)
+      if (code !== undefined) {
+        const own = () => next(code.specifier, { ...context, parentURL: codeAt(code.root) })
+        const from = offeredBy(code.workspace, code.specifier)
+        return from === undefined ? own() : orElse(() => next(code.specifier, { ...context, parentURL: from }), own)
+      }
+      const importer = context.parentURL
+      const parent = fileOf(importer)
       const workspace = parent === undefined ? undefined : holding(parent)
       if (workspace === undefined) return next(asked, context)
+      const own = () => {
+        const imported = parent === undefined ? undefined : snapshotOf(importer)?.imports.get(asked) ?? workspace.standing(asked, parent)
+        return imported === undefined ? next(asked, { ...context, parentURL: importer }) : leadingTo(imported)
+      }
       const from = offeredBy(workspace, asked)
-      if (from !== undefined) return next(asked, { ...context, parentURL: from })
-      const imported = parent === undefined ? undefined : snapshotOf(context.parentURL)?.imports.get(asked) ?? workspace.standing(asked, parent)
-      return imported === undefined ? next(asked, context) : leadingTo(imported)
+      return from === undefined ? own() : orElse(() => next(asked, { ...context, parentURL: from }), own)
     },
     load: (url, context, next) => {
       const snapshot = snapshotOf(url)

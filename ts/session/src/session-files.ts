@@ -4,14 +4,15 @@
  * (the compiler's library, the packages) once. An import of a workspace file
  * leads a call's module to the snapshot of that file taken when the call was
  * checked, for as long as the session lasts. A package the session offers
- * resolves from the module that offers it.
+ * resolves from the module that offers it, and what it lacks from the
+ * workspace, the aliases of whose `tsconfig.json` (`paths`) hold.
  */
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import type { OfferedPackage } from "./session-module.ts"
 import { type Snapshot, Snapshots } from "./snapshots.ts"
-import { inWorkspace, offeredIn } from "./workspace-imports.ts"
+import { inWorkspace, offeredIn, packageOf } from "./workspace-imports.ts"
 
 export const OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext,
@@ -87,8 +88,21 @@ export class SessionFiles {
   }
 
   #found(specifier: string, containing: string): ts.ResolvedModuleWithFailedLookupLocations {
-    const offered = inWorkspace(this.workspace, containing) ? offeredIn(this.packages, specifier) : undefined
-    return ts.resolveModuleName(specifier, offered?.from ?? containing, OPTIONS, this.host)
+    const isOwn = inWorkspace(this.workspace, containing)
+    const offered = isOwn ? offeredIn(this.packages, specifier) : undefined
+    const found = ts.resolveModuleName(specifier, offered?.from ?? containing, OPTIONS, this.host)
+    if (found.resolvedModule !== undefined || !isOwn || packageOf(specifier) === undefined) return found
+    const own = ts.resolveModuleName(specifier, containing, { ...OPTIONS, ...this.#aliases() }, this.host)
+    return own.resolvedModule === undefined ? found : own
+  }
+
+  /** The aliases that the workspace's `tsconfig.json` states, as it stands now. */
+  #aliases(): ts.CompilerOptions {
+    const { config } = ts.readConfigFile(path.join(this.workspace, "tsconfig.json"), ts.sys.readFile) as { readonly config?: unknown }
+    if (config === undefined) return {}
+    const { options } = ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, this.workspace)
+    const { baseUrl, paths, pathsBasePath } = options
+    return paths === undefined ? {} : { paths, pathsBasePath, ...(baseUrl === undefined ? {} : { baseUrl }) }
   }
 
   #workspaceFile({ resolvedModule }: ts.ResolvedModuleWithFailedLookupLocations): string | undefined {

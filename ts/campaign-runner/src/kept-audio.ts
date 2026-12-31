@@ -3,15 +3,16 @@
  * lane block's `keep_audio`): `none`, the default, keeps none; `all` keeps
  * what each listener of every shape-mode cell heard, one WAV file per stream
  * and one per listener over the whole call, under its bundle's `media/`,
- * named in its `media.json`; `failing` has every
- * cell's replay write them too, a cell's final status being known only once
- * its lane and the job's collectors answered, and then removes the files of
- * every bundle of a cell whose final status, as its stored lines read it,
- * passes (with stated differences or none). The removal leaves each
- * `media.json` as written: a reader takes a file it names and does not find
- * as removed, rather than the runner rewriting the replay's own report. It
- * removes only what the replay keeps, `stream-<index>.wav` and
- * `heard-by-<leg>.wav` files of a `media/` that is a directory, never one reached through a link.
+ * named in its `media.json`; `failing` has every cell's replay write them
+ * too, a cell's final status being known only once its lane and the job's
+ * collectors answered, and then removes, in a campaign and in a run of a
+ * session alike, the files of every bundle of a cell whose final status, as
+ * its stored lines read it, passes (with stated differences or none). The
+ * removal leaves each `media.json` as written: a reader takes a file it names
+ * and does not find as removed, rather than the runner rewriting the replay's
+ * own report. It removes only what the replay keeps, `stream-<index>.wav` and
+ * `heard-by-<leg>.wav` files of a `media/` that is a directory, never one
+ * reached through a link.
  */
 import { Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"

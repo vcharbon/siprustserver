@@ -1,7 +1,9 @@
 /**
- * What the code of a workspace imports by name. A workspace holds no package
- * of its own, so each name it may import is offered, and resolves from the
- * module that offers it: in a session, in a campaign run and in a check alike.
+ * What the code of a workspace imports by name. A name that is offered
+ * resolves from the module that offers it, and one that is not, or that the
+ * offered package has no such module of, as the workspace itself has it: a
+ * package of its own, an alias of its `tsconfig.json`. It is so in a session,
+ * in a campaign run and in a check alike.
  */
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -26,3 +28,19 @@ export const packageOf = (specifier: string): string | undefined => {
 /** What of `packages` offers the import `specifier`: the package it names, or the module itself. */
 export const offeredIn = (packages: ReadonlyArray<OfferedPackage>, specifier: string): OfferedPackage | undefined =>
   packages.find(({ name }) => name === specifier || name === packageOf(specifier))
+
+/** The codes node gives an import that names nothing. */
+const NOT_FOUND = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"])
+
+/** Whether `error` says that an import names nothing. */
+export const isNotFound = (error: unknown): boolean => error instanceof Error && NOT_FOUND.has((error as NodeJS.ErrnoException).code ?? "")
+
+/** What `first` resolves to, or `second` where it finds nothing. */
+export const orElse = <A>(first: () => A, second: () => A): A => {
+  try {
+    return first()
+  } catch (error) {
+    if (!isNotFound(error)) throw error
+    return second()
+  }
+}
