@@ -40,8 +40,9 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    `/ready` and `/healthz` answer 503 and `b2bua_loop_stalled{loop}` rises (`/healthz` counts
    only the time the control thread ran, so a process frozen whole reads live at its thaw); past
    `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, the process exits non-zero. No router turn
-   waits on a call's lock or a decision, so neither threshold depends on the call-control timeout;
-   a CPU-starved worker's turns run long, so they stand at 10 s, for it to stay ready, and at
+   waits on anything of one call: what one waits for is a round trip to the transaction owner or
+   the timer driver, and a store read is an in-memory map behind a short lock. Neither threshold
+   depends on a per-call bound; a CPU-starved worker's turns run long, so they stand at 10 s, for it to stay ready, and at
    15 s, for it to keep its calls.
    Detail: [appendix §4](appendix/0033-egress-never-suspends-ingress.md#4-a-recv-shard-states-its-liveness).
 5. **The invariant, stated:** an ingress loop awaits nothing whose completion a third party
@@ -60,7 +61,11 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    Each is a current-thread runtime (`b2bua-runner-kit::threads`). `/metrics` is rendered on
    the main runtime; the OPTIONS answer stays on the router's keepalive lane (ADR-0050 §12), so
    the probe witnesses the data path. The poll watchdog watches main, control and repl, never
-   cdr (ADR-0057 §6). A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
+   cdr (ADR-0057 §6). The main runtime's threads are shared: the loops of the worker and every
+   call's turn run on them. A loop out of its cooperative budget, or that yields, waits on a
+   queue any free thread takes from (`stealable`), so a turn that holds one thread delays none
+   of them; all stop once every thread is held. The runtime has two threads at least, and
+   `TOKIO_WORKER_THREADS` stated below that refuses boot. A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
    sink's close waits at most `B2BUA_DRAIN_CDR_FLUSH_MS`; a broker's `connection.blocked` drops
    each record at once, counted `blocked`.
 
