@@ -72,7 +72,8 @@ async fn a_downgrade_in_a_dialog_is_refused_and_the_call_goes_on() {
         ("suite-changed", securing(REOFFER, &[line(1, GCM_128, &key(GCM_128, 0x30))])),
         ("own-key-returned", securing(REOFFER, &[line(1, GCM_256, &ours[0])])),
     ];
-    for (why, offer) in &rows {
+    for (version, (why, offer)) in (2890844527u64..).zip(&rows) {
+        let offer = &offer.replace("2890844527 IN", &format!("{version} IN"));
         let mut reinvite = dialog.reinvite(Some(offer)).await;
         refused(&reinvite.expect(488).await, why);
         let mut update = dialog.request(InDialogMethod::Update, Some(offer)).await;

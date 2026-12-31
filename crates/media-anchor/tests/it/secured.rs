@@ -11,6 +11,7 @@ use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, FakeSecuringPort, ToldSecurity};
 use call::features::FeatureActivations;
 use scenario_harness::run::RunReport;
+use scenario_harness::WaiverScope;
 use srtp::{sdes, MasterKey, Suite};
 
 use crate::scene::Anchored;
@@ -79,8 +80,13 @@ impl Secured {
     /// [`finish`](Self::finish), `party` having answered an offer of SRTP in
     /// the clear.
     pub async fn finish_answered_in_the_clear_by(self, party: SocketAddr) -> RunReport {
+        const RULE: &str = "answer-stream-matches-offer";
         assert_eq!(self.port.refused(), Vec::<String>::new(), "the relay takes every command");
-        self.anchored.finish_with_peer_finding(&[("answer-stream-matches-offer", party)]).await
+        let scene = &self.anchored.scene;
+        let name = if party == scene.bob.addr() { "bob" } else { "alice" };
+        let why = "a party that breaks the negotiation of its keys";
+        scene.h.waive(WaiverScope::rule(RULE, why).on_party(name));
+        self.anchored.finish_with_peer_finding(&[(RULE, party)]).await
     }
 }
 
