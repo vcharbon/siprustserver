@@ -51,9 +51,13 @@ impl ActionExecutor<'_> {
             let guarded = call.timers.iter().filter_map(|t| t.key.obligation_of());
             obligations.extend(guarded.filter(|o| named.insert((*o).clone())).cloned());
         }
-        let (pracks, obligations): (Vec<Obligation>, Vec<Obligation>) =
-            obligations.into_iter().partition(|o| matches!(o, Obligation::AwaitPrack { .. }));
-        self.end_provisional_ladders(call, fx, pracks.into_iter().collect());
+        let several = !matches!(scope, Scope::Obligation(_));
+        let (pracks, obligations): (Vec<Obligation>, Vec<Obligation>) = obligations
+            .into_iter()
+            .partition(|o| several && matches!(o, Obligation::AwaitPrack { .. }));
+        if !pracks.is_empty() {
+            self.end_provisional_ladders(call, fx, pracks.into_iter().collect());
+        }
         let held: Vec<Obligation> =
             obligations.iter().filter(|o| bye_behind(call, o).is_some()).cloned().collect();
         for obligation in obligations {
@@ -94,9 +98,6 @@ impl ActionExecutor<'_> {
         fx: &mut HandlerEffects,
         awaited: LookupSet<Obligation>,
     ) {
-        if awaited.is_empty() {
-            return;
-        }
         self.scrub_where(call, fx, |t| t.key.obligation_of().is_some_and(|o| awaited.contains(o)));
         call::helpers::cease_shown_ladders(call, &awaited, Ceased::Final);
     }
