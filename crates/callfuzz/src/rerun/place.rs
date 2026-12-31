@@ -49,7 +49,8 @@ impl Generator for PathBuf {
             return Ok(());
         }
         Err(Refused::Io(format!(
-            "the load generator ended with {status}: read {}",
+            "{} ended with {status}: read {}",
+            self.display(),
             log_path.display()
         )))
     }
@@ -167,13 +168,24 @@ pub(super) fn place(
     let placed = Placed { dir: dir.to_path_buf(), calls, findings, draw };
     let passed = placed.failed(|_| true) < usize::try_from(calls).unwrap_or(usize::MAX);
     if !original.silent && !passed && !answered(&messages) {
-        return Err(Refused::Nothing(format!(
+        return Err(Refused::Nothing(unanswered(run, dir)));
+    }
+    Ok(placed)
+}
+
+/// That no call of `run` placed again under `dir` was answered, and what to do.
+pub(super) fn unanswered(run: &Recorded, dir: &Path) -> String {
+    match run.host() {
+        Some(program) => format!(
+            "the system that {program} hosts answers nothing: read what the program says in {}",
+            dir.join(GENERATOR_LOG).display()
+        ),
+        None => format!(
             "nobody answers at {}: start the system under test there (the calls: {})",
             run.target,
             dir.display()
-        )));
+        ),
     }
-    Ok(placed)
 }
 
 /// Whether anything came back where the first of `messages` was sent from:

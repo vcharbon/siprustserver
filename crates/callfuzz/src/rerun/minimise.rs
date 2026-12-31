@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::command::{typed, without, Again, Recorded};
+use super::command::{reader, typed, without, Again, Recorded};
 use super::control::{controls, fail_so, Held, Tried};
 use super::place::{free, place, Generator, Original, Placed};
 use super::reduce::{reduce, Left, Reduced, Shown};
@@ -246,9 +246,8 @@ pub(super) fn needs_of(words: &[String], left: &Left, shape: &str) -> String {
 
 /// The `callfuzz-out replay` of `call` of the run under `dir`.
 fn replayed(dir: &Path, call: &Again<'_>) -> String {
-    let reader = std::env::args().next().unwrap_or_else(|| "callfuzz-out".into());
     let (seed, times) = (seed_text(call.seed), call.times.to_string());
-    let mut words = vec![reader, "replay".into(), dir.display().to_string(), seed];
+    let mut words = vec![reader(), "replay".into(), dir.display().to_string(), seed];
     let mut state = |flag: &str, value: &str| words.extend([flag.to_string(), value.to_string()]);
     state("--times", &times);
     call.rates.iter().for_each(|rate| state("--fuzz-rate", rate));

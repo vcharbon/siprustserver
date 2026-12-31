@@ -86,10 +86,11 @@ pub fn replay(
         placed.calls
     ));
     if original.silent {
-        say(format!(
-            "in the run nothing came back to this call: a system down at {} fails it so too",
-            run.target
-        ));
+        let too = match run.host() {
+            Some(program) => format!("read what {program} says of its system"),
+            None => format!("a system down at {} fails it so too", run.target),
+        };
+        say(format!("in the run nothing came back to this call: {too}"));
     }
     let as_the_run = rates.is_empty() && only.is_empty() && cells.is_none() && stretch.is_none();
     if as_the_run && placed.draw != original.draw {

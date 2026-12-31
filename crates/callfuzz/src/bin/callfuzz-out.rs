@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use callfuzz::out::{self, Message, RunFiles, Verdict};
-use callfuzz::rerun::{self, Generator, Options, Refused, Say};
+use callfuzz::rerun::{self, Generator, Options, Recorded, Refused, Say};
 
 const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
@@ -52,9 +52,10 @@ USAGE
                                        [--fuzz-only <word>]… [--fuzz-cells <filter>]
                                        [--fuzz-stretch <words>]
                                        the call of <seed> again, n times (1) in one run of the
-                                       callfuzz-loadgen beside this command, under the run's own
-                                       command (its load-result.json holds it) and what is stated
-                                       here, judged under <run>/replay-<seed>: how many of the n
+                                       program that placed the run, under the run's own command
+                                       (its load-result.json holds it) and what is stated here,
+                                       a callfuzz-loadgen that is gone from there the one beside
+                                       this command, judged under <run>/replay-<seed>: how many of the n
                                        failed, and how many each way. drop-rate=0, dup-rate=0,
                                        late-rate=0 and echo-rate=0 take that network fault away
   callfuzz-out minimise <run> <seed> [--sig <signature>] [and what replay takes]
@@ -73,8 +74,9 @@ USAGE
                                        them is what a plain call is drawn out by.
                                        Where it shows only sometimes, state more --times
                                        Both place calls at the address the run called: have the
-                                       system under test running there, and run them where the run
-                                       was started, its generator ended.
+                                       system under test running there, but where the run's program
+                                       hosts it (--lane), and run them where the run was started,
+                                       its generator ended.
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
@@ -245,8 +247,8 @@ fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
 /// A verb that places a call again.
 type Again = fn(&dyn Generator, &Path, u64, &Options, &mut Say<'_>) -> Result<(), Refused>;
 
-/// `verb` on the call `seed` of the run `dir`, placed by the generator beside
-/// this command.
+/// `verb` on the call `seed` of the run `dir`, placed by the program that placed
+/// the run.
 fn again(
     verb: Again,
     dir: &str,
@@ -257,12 +259,14 @@ fn again(
     let options = Options::parse(rest).map_err(|why| usage(&why))?;
     let seed = out::parse_seed(seed).ok_or_else(|| usage(&format!("{seed:?} is no seed")))?;
     let own = std::env::current_exe().map_err(|e| io(Path::new("callfuzz-out"), e))?;
-    let generator = own.with_file_name(rerun::GENERATOR);
-    let say = &mut |line: String| print_lines(vec![line]);
-    verb(&generator, Path::new(dir), seed, &options, say).map_err(|why| match why {
+    let refused = |why| match why {
         Refused::Nothing(why) => Failure(1, why),
         Refused::Io(why) => Failure(3, why),
-    })
+    };
+    let run = Recorded::load(Path::new(dir)).map_err(unread)?;
+    let program = run.program(std::env::var_os("PATH").as_deref(), &own).map_err(refused)?;
+    let say = &mut |line: String| print_lines(vec![line]);
+    verb(&program, Path::new(dir), seed, &options, say).map_err(refused)
 }
 
 fn write(dir: &Path) -> Result<(), Failure> {
