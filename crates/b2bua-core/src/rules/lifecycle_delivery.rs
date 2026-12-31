@@ -18,6 +18,7 @@ use call::{
     AttemptId, Call, CallModelState, Direction, LegState, MachineId, StateLabel, TimerKey,
     TimerType,
 };
+use lookup_map::{LookupMap, LookupSet};
 
 use crate::effects::{CriticalStateEffect, HandlerResult};
 use crate::turn_notes::TurnNotes;
@@ -32,9 +33,9 @@ use b2bua_sdk::model::{MatchKind, RuleAction, RuleCall, RuleContext, RuleDefinit
 #[derive(Debug, Clone, Default)]
 pub struct TurnStart {
     /// Each attempt the call held, and whether it was open.
-    attempts: Vec<(AttemptId, bool)>,
+    attempts: LookupMap<AttemptId, bool>,
     /// The legs that had already ended.
-    ended_legs: Vec<String>,
+    ended_legs: LookupSet<String>,
     /// Every machine's cursor.
     cursors: BTreeMap<MachineId, StateLabel>,
 }
@@ -78,7 +79,7 @@ pub fn close_turn(
     // Leaving a scope retires it, a timer a handler armed under an ended
     // attempt included.
     let call = &result.call;
-    let ended: Vec<TimerKey> = call
+    let ended: LookupSet<TimerKey> = call
         .timers
         .iter()
         .filter(|t| call::helpers::scope_ended(call, &t.key))
@@ -95,20 +96,17 @@ pub fn close_turn(
 fn events(
     start: &TurnStart,
     call: &Call,
-    mut opened: Vec<(AttemptId, RouteAnswer)>,
+    opened: Vec<(AttemptId, RouteAnswer)>,
 ) -> Vec<LifecycleEvent> {
+    let mut opened: LookupMap<AttemptId, RouteAnswer> = opened.into_iter().collect();
     let mut events = Vec::new();
     for attempt in &call.attempts {
-        let was = start.attempts.iter().find(|(id, _)| *id == attempt.id);
+        let was = start.attempts.get(&attempt.id);
         if was.is_none() {
-            let route = opened
-                .iter_mut()
-                .find(|(id, _)| *id == attempt.id)
-                .map(|(_, route)| std::mem::take(route))
-                .unwrap_or_default();
+            let route = opened.remove(&attempt.id).unwrap_or_default();
             events.push(LifecycleEvent::AttemptStarted { attempt: attempt.id, route });
         }
-        let was_open = was.is_none_or(|(_, open)| *open);
+        let was_open = was.is_none_or(|open| *open);
         if let (Some(outcome), true) = (attempt.outcome, was_open) {
             events.push(LifecycleEvent::AttemptEnded { attempt: attempt.id, outcome });
         }
