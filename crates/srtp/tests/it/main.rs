@@ -8,6 +8,8 @@ mod common;
 mod independent;
 mod no_panic_lane;
 mod refusals;
+mod rollover;
 mod roundtrip;
 mod sdes;
+mod sdes_leniency;
 mod secrecy;
