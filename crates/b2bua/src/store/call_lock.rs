@@ -98,10 +98,9 @@ impl Inner {
     /// task holds or waits on it, else with the last guard.
     pub(super) fn retire_lock(&mut self, call_ref: &str) {
         let Some(entry) = self.locks.get(call_ref) else { return };
+        entry.retire();
         if Arc::strong_count(entry) == 1 {
             self.locks.remove(call_ref);
-        } else {
-            entry.retire();
         }
     }
 
