@@ -26,7 +26,7 @@ pub enum SdesError {
     KeyMethod,
     #[error("more than one master key")]
     SeveralKeys,
-    /// Base64 off its canonical form (RFC 3548 §3): a character outside its
+    /// Base64 off its canonical form (RFC 4568 §6.1): a character outside its
     /// alphabet, padding missing or in excess, bits set after the last byte.
     #[error("a key that is not canonical base64")]
     Base64,

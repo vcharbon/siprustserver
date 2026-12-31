@@ -32,16 +32,59 @@ pub fn ends(suite: Suite, max: u16) -> (Protector, Unprotector) {
     (sender, Unprotector::new(key(suite, 1), sources(max)))
 }
 
-/// `packet` protected, in a buffer of its own.
+/// `packet` protected, in a buffer of its own. A refusal leaves that buffer
+/// as it was.
 pub fn protected_rtp(sender: &mut Protector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut buffer = packet.to_vec();
     buffer.resize(packet.len() + sender.suite().rtp_overhead(), 0);
-    sender.protect_rtp(&mut buffer, packet.len()).map(<[u8]>::to_vec)
+    let before = buffer.clone();
+    let made = sender.protect_rtp(&mut buffer, packet.len()).map(<[u8]>::to_vec);
+    assert!(made.is_ok() || buffer == before, "a refused packet was written over");
+    made
 }
 
-/// `packet` protected, in a buffer of its own.
+/// `packet` protected, in a buffer of its own. A refusal leaves that buffer
+/// as it was.
 pub fn protected_rtcp(sender: &mut Protector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut buffer = packet.to_vec();
     buffer.resize(packet.len() + sender.suite().rtcp_overhead(), 0);
-    sender.protect_rtcp(&mut buffer, packet.len()).map(<[u8]>::to_vec)
+    let before = buffer.clone();
+    let made = sender.protect_rtcp(&mut buffer, packet.len()).map(<[u8]>::to_vec);
+    assert!(made.is_ok() || buffer == before, "a refused packet was written over");
+    made
+}
+
+/// An RTP packet of `ssrc` numbered `seq`, 20 bytes of payload.
+pub fn rtp(ssrc: u32, seq: u16) -> Vec<u8> {
+    let mut packet = vec![0x80, 0];
+    packet.extend(seq.to_be_bytes());
+    packet.extend([0, 0, 0, 160]);
+    packet.extend(ssrc.to_be_bytes());
+    packet.extend([0xd5; 20]);
+    packet
+}
+
+/// An RTCP receiver report of `ssrc` with one report block.
+pub fn rtcp(ssrc: u32) -> Vec<u8> {
+    let mut packet = vec![0x81, 201, 0, 7];
+    packet.extend(ssrc.to_be_bytes());
+    packet.extend([3; 24]);
+    packet
+}
+
+/// `packet` taken by `receiver` from a buffer of its own. A refusal leaves
+/// that buffer as it was.
+pub fn unprotected_rtp(receiver: &mut Unprotector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut buffer = packet.to_vec();
+    let taken = receiver.unprotect_rtp(&mut buffer).map(<[u8]>::to_vec);
+    assert!(taken.is_ok() || buffer == packet, "a refused packet was written over");
+    taken
+}
+
+/// As [`unprotected_rtp`], for RTCP.
+pub fn unprotected_rtcp(receiver: &mut Unprotector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut buffer = packet.to_vec();
+    let taken = receiver.unprotect_rtcp(&mut buffer).map(<[u8]>::to_vec);
+    assert!(taken.is_ok() || buffer == packet, "a refused packet was written over");
+    taken
 }

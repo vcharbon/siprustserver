@@ -2,7 +2,10 @@
 
 use aes::Aes128Enc;
 use aes_gcm::aead::consts::U16;
-use ctr::cipher::{BlockCipherEncrypt, BlockSizeUser, StreamCipherError};
+use ctr::cipher::{
+    BlockCipherEncrypt, BlockSizeUser, InnerIvInit, StreamCipher, StreamCipherError,
+};
+use ctr::{Ctr128BE, CtrCore};
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use zeroize::Zeroizing;
@@ -31,8 +34,7 @@ pub(crate) fn apply_keystream<C>(
 where
     C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>,
 {
-    let _ = (cipher, block, body);
-    Ok(())
+    Ctr128BE::from_core(CtrCore::inner_iv_init(cipher, block.into())).try_apply_keystream(body)
 }
 
 /// The session keys of one kind of packet.

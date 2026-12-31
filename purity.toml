@@ -34,20 +34,40 @@ refused-crates = ["flamegraph-util", "pprof", "inferno"]
 # environment, sleep or interior mutability of their own reaches the caller.
 # An entry no pure crate reaches is stale; an entry added is a reviewed change.
 pure-deps = [
+  # The AEAD traits of `aes-gcm`: no code of its own, its OS RNG feature off.
+  "aead",
+  # The block cipher of SRTP (`srtp`, RFC 3711, RFC 7714). It asks the CPU for
+  # its AES instructions through `cpufeatures`; a block does not depend on it.
+  "aes",
+  # AES-GCM over `aes`, `ctr` and `ghash` (RFC 7714).
+  "aes-gcm",
   "base64",
+  # Base64 of an SDES key (RFC 4568) with no branch or table lookup on the key's
+  # bytes, which `base64` has.
+  "base64ct",
   "block-buffer",
   "bytes",
   "cfg-if",
+  # The cipher traits of `aes` and `ctr`.
+  "cipher",
   "cmov",
   "const-oid",
+  # A build-time choice of the word size of `aes` and `polyval`.
+  "cpubits",
   # Caches the CPU's SHA extensions in a static; a digest does not depend on it.
   "cpufeatures",
   "crypto-common",
+  # Counter mode over a block cipher (RFC 3711 §4.1.1).
+  "ctr",
   "ctutils",
   "digest",
   "dyn-clone",
+  # The hash of AES-GCM, over `polyval`.
+  "ghash",
   "hmac",
   "hybrid-array",
+  # The buffers `cipher` takes, in place or from one to the other.
+  "inout",
   "itoa",
   # `stacker`'s read of the running thread's stack bounds.
   "libc",
@@ -60,6 +80,9 @@ pure-deps = [
   # (ADR-0052 §10).
   "once_cell",
   "pin-project-lite",
+  # The field arithmetic of `ghash`; asks the CPU for its carry-less multiply
+  # through `cpufeatures`, as `aes` does.
+  "polyval",
   # `stacker`'s read of the stack pointer.
   "psm",
   "ref-cast",
@@ -70,6 +93,8 @@ pure-deps = [
   "serde_bytes",
   "serde_core",
   "serde_json",
+  # The hash of SRTP's HMAC (RFC 3711 §4.2.1).
+  "sha1",
   "sha2",
   "smallvec",
   # The stack left on the running thread, read by a depth guard (`bounds`,
@@ -82,5 +107,9 @@ pure-deps = [
   "tracing",
   "tracing-core",
   "typenum",
+  # The hash traits of `polyval`.
+  "universal-hash",
+  # Wipes a key when it is dropped.
+  "zeroize",
   "zmij",
 ]

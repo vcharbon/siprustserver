@@ -26,3 +26,4 @@ crates/scenario-harness/tests/load_agent_alloc.rs installs the global allocation
 crates/sip-message/tests/alloc_budget.rs installs the global allocation counter
 crates/sip-message/tests/scaling/main.rs installs the global allocation counter
 crates/sip-proxy/tests/trace_alloc_budget.rs installs the global allocation counter
+crates/srtp/tests/alloc_per_packet.rs installs the global allocation counter

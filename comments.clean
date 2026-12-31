@@ -21,3 +21,4 @@ scan crates/rtpengine-ng
 scan crates/sip-pcap/src/media
 scan crates/sip-proxy
 scan crates/sip-proxy-runner
+scan crates/srtp

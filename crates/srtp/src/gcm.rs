@@ -6,6 +6,7 @@ use aes_gcm::AesGcm;
 use ctr::cipher::{BlockCipherEncrypt, BlockSizeUser};
 use zeroize::Zeroizing;
 
+use crate::key::fill;
 use crate::located::{Clear, Located, RTCP_CLEAR_LEN};
 use crate::refusal::Refusal;
 
@@ -34,7 +35,12 @@ where
         body: &mut [u8],
         tag: &mut [u8; TAG_LEN],
     ) -> Result<(), Refusal> {
-        let _ = (at, body, tag);
+        let nonce = at.nonce(*self.salt);
+        let len = body.len();
+        let made = with_associated(at, |associated| {
+            self.aead.encrypt_inout_detached(&nonce.into(), associated, body.into())
+        });
+        fill(tag, &made.map_err(|_| Refusal::TooLong { len })?);
         Ok(())
     }
 

@@ -45,7 +45,7 @@ impl<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>> Master<C> {
 /// The 112 bits of master salt the PRF takes: a 96-bit salt fills the high
 /// ones (RFC 7714 §11, erratum 4938).
 pub(crate) fn prf_salt(salt: &[u8]) -> Zeroizing<u128> {
-    Zeroizing::new(number(salt.iter().chain(core::iter::repeat(&0)).take(14)))
+    Zeroizing::new(number(salt.iter().chain(&[0; 14]).take(14)))
 }
 
 /// Bytes read as one big-endian number, 16 of them at most.
