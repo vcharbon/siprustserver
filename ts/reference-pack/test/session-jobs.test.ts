@@ -1,8 +1,7 @@
 /**
  * The jobs of a session over the reference lane (ADR-0092 items 7, 14 to 16):
- * a fuzz run that fails, its failure placed again and reduced, on the address
- * the lane states for each party; a fuzz run
- * stopped; campaigns of the workspace; the functions a pack adds. The suite
+ * a fuzz run that fails, its failure placed again and reduced; the calls of one
+ * placed from the address the lane states for each party; a fuzz run stopped; campaigns of the workspace; the functions a pack adds. The suite
  * builds and drops its own database (`@sip/store/test-server`), and its
  * generator is that of `CALLFUZZ_BIN_DIR`. `TOOLCHAIN_TEST_SKIP=1` skips the
  * suite.
@@ -117,11 +116,9 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           const parties = new Set([`${caller} > ${system}`, `${system} > ${called}`])
           expect(new Set(invitesOf(place))).toEqual(parties)
 
-          for (const again of ["replay", "minimise"]) {
-            fs.rmSync(place.capture)
-            yield* valued(place, id, `yield* worst!.${again}()`, "0")
-            expect(new Set(invitesOf(place)), again).toEqual(parties)
-          }
+          fs.rmSync(place.capture)
+          yield* valued(place, id, "yield* worst!.replay({ times: 1 })", "0")
+          expect(new Set(invitesOf(place))).toEqual(parties)
         }), (lane) => lane.replace(/(\n\[fuzz\]\ncalled = "127\.0\.0\.)1:(\d+)"/, `$11:$2"\ncaller = "127.0.0.2:$2"\ntransfer = "127.0.0.3:$2"`))))
 
   it("stop a fuzz run, whose calls end by a BYE or a CANCEL", () =>

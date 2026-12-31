@@ -19,13 +19,11 @@ describe("the words a run draws among", () => {
   })
 })
 
-const TS = path.resolve(import.meta.dirname, "../..")
-
-/** How a call is routed in the `--endpoint-config` document that a run on the lane of the file `lane` under `ts/` gives the generator. */
+/** How a call is routed in the `--endpoint-config` document that a run on the lane of the file `lane` gives the generator. */
 const egressOn = (lane: string) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
-    const file = path.join(TS, lane)
+    const file = path.resolve(import.meta.dirname, lane)
     const read = yield* Effect.fromResult(Lane.parse(file, yield* fs.readFileString(file)))
     const parts = new Map(Object.entries(read.parts ?? {}).map(([kind, name]) => [kind, { kind, name, file: `${name}.toml`, value: {} }]))
     const view = yield* Effect.fromResult(LaneView.hostedOf({ id: "lab", file, lane: read, parts, operations: new Map(), capabilities: new Set() }, "simulated"))
@@ -38,8 +36,8 @@ const egressOn = (lane: string) =>
 
 describe("how a drawn call reaches the called party", () => {
   it.each([
-    ["pinned to it, where the rig's own system routes the calls", "reference-pack/lanes/reference.toml", "api-call-pin"],
-    ["by the system's own routing elsewhere", "foreign-system-example/lanes/freeswitch.toml", "transparent"]
+    ["pinned to it, where the rig's own system routes the calls", "../../reference-pack/lanes/reference.toml", "api-call-pin"],
+    ["by the system's own routing elsewhere", "../../foreign-system-example/lanes/freeswitch.toml", "transparent"]
   ])("%s", async (_, lane, egress) => {
     expect(await egressOn(lane)).toBe(egress)
   })
