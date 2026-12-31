@@ -501,6 +501,52 @@ fn a_service_timer_of_an_inactive_machine_breaks_the_timer_scope_invariant() {
     assert!(err.contains("for machine watching, which is inactive"), "{err}");
 }
 
+/// A session that runs has its expiry, and its refresh where it is this stack's:
+/// armed, or out, until the party refused too many.
+#[test]
+fn a_running_session_without_its_deadlines_breaks_the_invariant() {
+    let mut call = call();
+    let (expiry, refresh) = (call::TimerType::SessionExpiry, call::TimerType::SessionRefresh);
+    let wanted = call::features::SessionTimer { interval_sec: 600, min_se_sec: 90 };
+    let mut timer = call::LegSessionTimer::new(wanted);
+    let running = |refresher| Some(call::RunningSessionTimer { interval_sec: 600, refresher });
+    timer.running = running(call::RefreshedBy::Us);
+    let b_leg = call.b_legs[0].leg_id.clone();
+    let holding = |call: &mut Call, timer: &call::LegSessionTimer| {
+        call.b_legs[0].session_timer = Some(Box::new(timer.clone()));
+        a_running_session_ends(&after(call))
+    };
+    let arm = |call: &mut Call, timer_type, at| {
+        call::helpers::arm_timer(call, call::TimerKey::leg(timer_type, &b_leg), at);
+    };
+
+    let err = holding(&mut call, &timer).unwrap_err();
+    assert_eq!(err, "the session of leg b-1 has no expiry armed");
+    arm(&mut call, expiry, 568_000);
+    let err = holding(&mut call, &timer).unwrap_err();
+    assert_eq!(err, "the session of leg b-1 is this stack's to refresh and has none armed nor out");
+
+    let refused = call::LegSessionTimer { refused: 4, ..timer.clone() };
+    assert_eq!(holding(&mut call, &refused), Ok(()), "a fourth refusal ends the refreshes");
+    let mut out = call.clone();
+    let request = call::RequestRecord {
+        origin: call::RequestOrigin::Own,
+        author: Some(call::SESSION_REFRESH_AUTHOR.into()),
+        ..call::RequestRecord::relayed("UPDATE", 2, 2)
+    };
+    out.b_legs[0].dialogs = vec![dialog("own", "b1")].into();
+    call::helpers::update_leg(&mut out, "b-1", |leg| {
+        leg.dialogs.iter_mut().for_each(|d| d.requests.push(request.clone()));
+    });
+    assert_eq!(holding(&mut out, &timer), Ok(()), "the one that is out arms the next");
+
+    arm(&mut call, refresh, 300_000);
+    assert_eq!(holding(&mut call, &timer), Ok(()));
+    timer.running = running(call::RefreshedBy::Peer);
+    let err = holding(&mut call, &timer).unwrap_err();
+    assert_eq!(err, "the session of leg b-1 is the party's to refresh and has a refresh armed");
+}
+
 /// Every name a violation is counted under is an invariant's or a defect's,
 /// each once, in that order.
 #[test]

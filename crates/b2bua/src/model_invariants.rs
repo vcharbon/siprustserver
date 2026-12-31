@@ -74,13 +74,14 @@ pub const INVARIANTS: &[(&str, Check)] = &[
     ("no-timer-on-a-terminated-leg", no_timer_on_a_terminated_leg),
     ("no-timer-on-an-ended-attempt", no_timer_on_an_ended_attempt),
     ("no-timer-of-an-inactive-machine", no_timer_of_an_inactive_machine),
+    ("a-running-session-ends", a_running_session_ends),
     ("every-stored-image-reads", every_stored_image_reads),
 ];
 
 /// Every name a violation is counted under: each invariant of
 /// [`INVARIANTS`], then each defect a turn reports
 /// ([`crate::turn_notes::DEFECTS`]), in that order.
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 33] = [
     "dialog-named-once",
     "one-confirmed-dialog-per-leg",
     "confirmed-a-leg-one-dialog",
@@ -97,6 +98,7 @@ pub const NAMES: [&str; 32] = [
     "no-timer-on-a-terminated-leg",
     "no-timer-on-an-ended-attempt",
     "no-timer-of-an-inactive-machine",
+    "a-running-session-ends",
     "every-stored-image-reads",
     crate::turn_notes::PRACK_HAS_A_LEG,
     crate::turn_notes::PRACK_HAS_A_DIALOG,
@@ -516,7 +518,8 @@ use stored::every_stored_image_reads;
 #[path = "model_invariants_timers.rs"]
 mod timers;
 use timers::{
-    no_timer_of_an_inactive_machine, no_timer_on_a_terminated_leg, no_timer_on_an_ended_attempt,
+    a_running_session_ends, no_timer_of_an_inactive_machine, no_timer_on_a_terminated_leg,
+    no_timer_on_an_ended_attempt,
 };
 
 #[cfg(test)]
