@@ -5,7 +5,8 @@
 //! for the backend's [`ResolvedTarget`] ([`HttpTransport::client`]), renewed
 //! every rotation period; at most [`ClientSettings::max_in_flight`] requests
 //! in flight, a [`BackendClient::share`] holding one class of requests to a
-//! smaller count of its own; and a circuit breaker under the window rule ([`WindowBreaker`])
+//! smaller count of its own, a [`BackendClient::asked_by`] naming the one its
+//! requests are sent for; and a circuit breaker under the window rule ([`WindowBreaker`])
 //! that a probe closes. One attempt ([`BackendClient::attempt`]) waits for a
 //! slot and its answer inside its budget, capped by the settings' ceiling, so
 //! no request is ever unbounded; [`BackendClient::send_with_retry`] sends a
@@ -81,6 +82,9 @@ pub struct BackendClient {
     /// The share of the backend's slots this client's requests are held to,
     /// beside the backend's own ([`BackendClient::share`]).
     share: Option<Arc<slots::Slots>>,
+    /// Whom this client's requests are sent for
+    /// ([`BackendClient::asked_by`]).
+    asker: Option<Arc<str>>,
 }
 
 struct Inner {
@@ -118,6 +122,7 @@ impl BackendClient {
         let (open, _) = watch::channel(false);
         Self {
             share: None,
+            asker: None,
             inner: Arc::new(Inner {
                 slots: slots::Slots::new(settings.max_in_flight, peer.clone()),
                 ceiling: settings.ceiling,
@@ -156,7 +161,18 @@ impl BackendClient {
         Self {
             inner: self.inner.clone(),
             share: Some(Arc::new(slots::Slots::new(max_in_flight, peer))),
+            asker: self.asker.clone(),
         }
+    }
+
+    /// This client with its requests, retries included, sent for `asker`: a
+    /// name the breaker counts once, whatever that asker sends. A server
+    /// names the call a request is for, by one name wherever it sends one. An
+    /// empty name is none, and each request of a client that names no asker
+    /// is an asker of its own.
+    pub fn asked_by(&self, asker: &str) -> Self {
+        let asker = (!asker.is_empty()).then(|| Arc::from(asker));
+        Self { inner: self.inner.clone(), share: self.share.clone(), asker }
     }
 
     /// The backend's target.
@@ -191,7 +207,7 @@ impl BackendClient {
         tokio::spawn(async move {
             if target.resolve_all().await.is_none() {
                 if let Some(inner) = inner.upgrade() {
-                    BackendClient { inner, share: None }.trip();
+                    BackendClient { inner, share: None, asker: None }.trip();
                 }
             }
         });
@@ -252,7 +268,7 @@ impl BackendClient {
         if self.is_open() {
             return Err(AttemptError::BreakerOpen);
         }
-        let mut sent = InFlight::sent(&self.inner);
+        let mut sent = InFlight::sent(&self.inner, self.asker.clone());
         // The name first, under the same budget: out of time or no address
         // is a name that does not resolve, never a timeout to retry.
         let resolved = tokio::time::timeout_at(deadline, self.inner.target.resolve_all()).await;
@@ -339,9 +355,9 @@ struct InFlight<'a> {
 }
 
 impl<'a> InFlight<'a> {
-    /// A request leaving now.
-    fn sent(inner: &'a Arc<Inner>) -> Self {
-        let request = inner.lock_breaker().sent(Instant::now());
+    /// A request leaving now, sent for `asker`.
+    fn sent(inner: &'a Arc<Inner>, asker: Option<Arc<str>>) -> Self {
+        let request = inner.lock_breaker().sent(Instant::now(), asker);
         Self { inner, request: Some(request) }
     }
 

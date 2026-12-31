@@ -4,7 +4,10 @@
 //! the limiter's own client over an injected [`HttpTransport`] (the real
 //! pooled client in the runner, the simulated fabric in tests), its name looked
 //! up through its [`ResolvedTarget`], at most [`MAX_IN_FLIGHT`] requests in
-//! flight, and its breaker probing `GET /v1/health`. The **timeout budgets
+//! flight, and its breaker probing `GET /v1/health`. The breaker counts who
+//! asks: an admit is asked by its call key, every refresh by the worker's
+//! refresh batch, every release by its release queue, so neither one call nor
+//! a batch sent again opens it. The **timeout budgets
 //! live here**: every request is one attempt, never retried, under its
 //! budget, and a timeout *or* any transport error (a target name that does
 //! not resolve included) *or* the breaker open *or* a non-200 status maps to
@@ -58,6 +61,12 @@ const DEFAULT_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The limiter client's cap on requests in flight.
 pub const MAX_IN_FLIGHT: usize = 64;
+
+/// The asker of every refresh request: the worker's refresh batch.
+const REFRESH_ASKER: &str = "refresh batch";
+
+/// The asker of every release request: the worker's release queue.
+const RELEASE_ASKER: &str = "release queue";
 
 /// The path the limiter's breaker probes.
 pub const HEALTH_PATH: &str = "/v1/health";
@@ -257,12 +266,13 @@ impl HttpCallLimiter {
         tokio::time::timeout(budget, target.resolve()).await.ok().flatten().is_some()
     }
 
-    /// One request of `op` whose body serializes `body`, naming `keys` call
-    /// keys, under `budget`; `None` when the limiter is unavailable (a
+    /// One request of `op`, asked by `asker`, whose body serializes `body`,
+    /// naming `keys` call keys, under `budget`; `None` when the limiter is unavailable (a
     /// timeout, a transport error, the breaker open, a non-200 answer).
     async fn post<T: serde::Serialize>(
         &self,
         op: LimiterOp,
+        asker: &str,
         path: &str,
         body: &T,
         keys: usize,
@@ -272,9 +282,10 @@ impl HttpCallLimiter {
         let client = match (op, &self.releases) {
             (LimiterOp::Release, Some(releases)) => releases,
             _ => &self.endpoint.client,
-        };
+        }
+        .asked_by(asker);
         let resp =
-            self.endpoint.call(client, op, HttpRequest::post(path, bytes), keys, budget).await?;
+            self.endpoint.call(&client, op, HttpRequest::post(path, bytes), keys, budget).await?;
         // The episode ends once the limiter stops failing, so a limiter
         // answering every other request stays one episode.
         self.endpoint.answered();
@@ -318,7 +329,8 @@ impl CallLimiter for HttpCallLimiter {
             entries: to_wire(entries),
             release_on_refusal,
         };
-        let Some(resp) = self.post(LimiterOp::Admit, "/v1/admit", &body, 1, self.timeout).await
+        let Some(resp) =
+            self.post(LimiterOp::Admit, key, "/v1/admit", &body, 1, self.timeout).await
         else {
             return AdmitOutcome::Unavailable;
         };
@@ -342,7 +354,14 @@ impl CallLimiter for HttpCallLimiter {
     async fn release(&self, keys: &[String]) -> ReleaseAnswer {
         let body = ReleaseRequest { keys: keys.to_vec() };
         match self
-            .post(LimiterOp::Release, "/v1/release", &body, keys.len(), self.release_timeout)
+            .post(
+                LimiterOp::Release,
+                RELEASE_ASKER,
+                "/v1/release",
+                &body,
+                keys.len(),
+                self.release_timeout,
+            )
             .await
         {
             Some(_) => ReleaseAnswer::Released,
@@ -362,7 +381,14 @@ impl CallLimiter for HttpCallLimiter {
                 .collect(),
         };
         let Some(resp) = self
-            .post(LimiterOp::Refresh, "/v1/refresh", &body, calls.len(), self.refresh_timeout)
+            .post(
+                LimiterOp::Refresh,
+                REFRESH_ASKER,
+                "/v1/refresh",
+                &body,
+                calls.len(),
+                self.refresh_timeout,
+            )
             .await
         else {
             return RefreshAnswer::Unavailable;

@@ -9,6 +9,7 @@
 //! feeds it the instants.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -84,8 +85,10 @@ impl WindowBreaker {
         self.open
     }
 
-    /// A request left at `now`.
-    pub fn sent(&mut self, now: Instant) -> Sent {
+    /// A request `asker` stands behind left at `now`; `None` for a request
+    /// that names no asker.
+    pub fn sent(&mut self, now: Instant, asker: Option<Arc<str>>) -> Sent {
+        let _ = asker;
         self.forget_before(now);
         let id = self.next;
         self.next += 1;
@@ -169,10 +172,10 @@ mod tests {
     #[test]
     fn three_unanswered_inside_the_window_open_it() {
         let mut b = breaker();
-        let first = b.sent(at(0));
-        let second = b.sent(at(100));
+        let first = b.sent(at(0), None);
+        let second = b.sent(at(100), None);
         assert!(!b.unanswered(first, at(150)), "two sent so far");
-        let _third = b.sent(at(200));
+        let _third = b.sent(at(200), None);
         assert!(b.unanswered(second, at(250)), "three in flight inside 2 s open it");
         assert!(b.is_open());
     }
@@ -182,7 +185,7 @@ mod tests {
     #[test]
     fn a_hung_burst_longer_than_the_window_opens_it() {
         let mut b = breaker();
-        let burst: Vec<_> = (0..3).map(|_| b.sent(at(0))).collect();
+        let burst: Vec<_> = (0..3).map(|_| b.sent(at(0), None)).collect();
         assert!(b.unanswered(burst[0], at(2_500)));
     }
 
@@ -190,10 +193,10 @@ mod tests {
     #[test]
     fn any_response_inside_the_window_keeps_it_closed() {
         let mut b = breaker();
-        let first = b.sent(at(0));
+        let first = b.sent(at(0), None);
         b.answered(first, at(10));
         for ms in [100, 200, 300] {
-            let request = b.sent(at(ms));
+            let request = b.sent(at(ms), None);
             assert!(!b.unanswered(request, at(ms + 5)));
         }
         assert!(!b.is_open());
@@ -205,7 +208,7 @@ mod tests {
     fn requests_spread_wider_than_the_window_keep_it_closed() {
         let mut b = breaker();
         for ms in [0, 1_100, 2_200] {
-            let request = b.sent(at(ms));
+            let request = b.sent(at(ms), None);
             assert!(!b.unanswered(request, at(ms + 1)), "at {ms}");
         }
     }
@@ -214,7 +217,7 @@ mod tests {
     #[test]
     fn a_dropped_request_is_counted_but_never_evaluated() {
         let mut b = breaker();
-        let requests: Vec<_> = (0..3).map(|n| b.sent(at(n * 10))).collect();
+        let requests: Vec<_> = (0..3).map(|n| b.sent(at(n * 10), None)).collect();
         b.dropped(requests[0], at(40));
         b.dropped(requests[1], at(50));
         assert!(!b.is_open());
@@ -228,7 +231,7 @@ mod tests {
         let mut b = breaker();
         for n in 0..100u64 {
             let now = at(n * 100);
-            let request = b.sent(now);
+            let request = b.sent(now, None);
             if n % 2 == 0 {
                 b.answered(request, now + Duration::from_millis(5));
             } else {
@@ -241,11 +244,11 @@ mod tests {
     #[test]
     fn a_close_starts_afresh_and_a_trip_opens_at_once() {
         let mut b = breaker();
-        let requests: Vec<_> = [0, 10, 20].into_iter().map(|ms| b.sent(at(ms))).collect();
+        let requests: Vec<_> = [0, 10, 20].into_iter().map(|ms| b.sent(at(ms), None)).collect();
         assert!(b.unanswered(requests[0], at(30)), "three in flight inside the window");
         assert!(b.close(at(1_000)));
         assert!(!b.is_open());
-        let request = b.sent(at(3_100));
+        let request = b.sent(at(3_100), None);
         assert!(!b.unanswered(request, at(3_101)), "one request since the close");
         assert!(b.trip());
         assert!(!b.trip(), "already open");
