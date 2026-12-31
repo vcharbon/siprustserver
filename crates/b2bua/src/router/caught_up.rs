@@ -36,3 +36,8 @@ impl CaughtUpWrites {
         }
     }
 }
+
+#[cfg(test)]
+mod bench;
+#[cfg(test)]
+mod tests;
