@@ -13,7 +13,8 @@
 //! budget, and a timeout *or* any transport error (a target name that does
 //! not resolve included) *or* the breaker open *or* a non-200 status maps to
 //! `Unavailable`; a refresh or a release answered by an error the request may
-//! have caused maps to `Refused` ([`Unanswered`]). An admit runs on a call's turn under the fail-open budget;
+//! have caused maps to `Refused` (`Unanswered`). An admit runs on a call's
+//! turn under the fail-open budget;
 //! a refresh runs off every call, in the worker's refresh batch, and a
 //! release off every call, in the worker's release queue, over a client of
 //! its own when given one, each under its own longer budget, since no call
