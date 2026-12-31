@@ -74,3 +74,35 @@ fn an_outside_address_is_for_every_party_on_connections_or_those_of_one_transpor
         assert!(wrong.parse::<Outside>().is_err(), "{wrong:?}");
     }
 }
+
+/// Why the parties of the file `stated` are refused to a run whose parties are at
+/// [`APART`], toward 192.0.2.1:5060; the file is named after `case`.
+fn refusal_of_file(case: &str, stated: serde_json::Value, faults: bool) -> Option<String> {
+    let file = std::env::temp_dir().join(format!("parties-{case}-{}", std::process::id()));
+    std::fs::write(&file, stated.to_string()).expect("written");
+    let why = refusal(&format!("--parties {}", file.display()), APART, faults);
+    std::fs::remove_file(&file).expect("removed");
+    why
+}
+
+#[test]
+fn a_file_states_each_party_on_connections_by_its_address() {
+    let party = |port: u16, to: &str| serde_json::json!({ "address": at(port), "transport": "tcp", "outsides": [to] });
+    let (target, elsewhere) = ("192.0.2.1:5060", "192.0.2.1:5061");
+    for (case, parties, faults) in [
+        ("caller", vec![party(6000, target)], true),
+        ("callee", vec![party(6001, elsewhere)], true),
+        ("all", vec![party(6000, target), party(6001, target), party(6002, target)], false),
+    ] {
+        assert_eq!(refusal_of_file(case, parties.into(), faults), None, "{case}");
+    }
+    for (case, parties, faults, says) in [
+        ("nobody", vec![party(6009, target)], false, "no party of the run is at 192.0.2.9:6009"),
+        ("astray", vec![party(6000, elsewhere)], false, "alice calls 192.0.2.1:5060"),
+        ("no-datagram", [6000, 6001, 6002].map(|port| party(port, target)).into(), true, "UDP"),
+        ("unread", vec![serde_json::json!({ "address": at(6000) })], false, "missing field"),
+    ] {
+        let why = refusal_of_file(case, parties.into(), faults).unwrap_or_default();
+        assert!(why.contains(says), "{case}: {why:?}");
+    }
+}

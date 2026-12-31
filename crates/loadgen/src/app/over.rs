@@ -12,7 +12,8 @@ use sip_net::{RealSignalingNetwork, SignalingNetwork};
 
 use crate::driver::CALLER;
 use crate::mux::connections::{
-    ByAddress, ConnectedParty, ConnectionLog, OverConnections, PartyConnections, TlsParties,
+    ByAddress, ConnectedParty, ConnectionLog, OverConnections, PartyConnections, PartySpec,
+    TlsParties,
 };
 use crate::MuxCore;
 
@@ -105,6 +106,16 @@ pub struct OverArgs {
     /// each party on TLS, `alice`, `bob` or `charlie`: a `.pem` and a `.key`.
     #[arg(long)]
     pub tls_dir: Option<PathBuf>,
+    /// A JSON file of the parties on connections, in place of the flags above: a list of
+    /// `address`, that of one of the run's parties, `transport`, `listens`, `outsides`, and
+    /// over TLS `certificates`, a directory, and `name`, the party's own there. A party it
+    /// does not name is on UDP.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["transport", "party_transport", "no_listen", "outsides", "tls_dir"]
+    )]
+    pub parties: Option<PathBuf>,
 }
 
 /// A party as the flags state it.
@@ -176,6 +187,41 @@ impl OverArgs {
     }
 }
 
+/// Why faults of datagrams are refused to a run with no party on UDP.
+const NO_DATAGRAM: &str =
+    "a loss, a copy, a delay and an echo are of datagrams: no party is on UDP";
+
+/// The parties of `file`, each at the address of one of `roles`, what secures them read. The
+/// caller, where it is one of them, keeps a connection to `target`.
+fn stated_in(
+    file: &Path,
+    roles: &[(&str, SocketAddr)],
+    target: SocketAddr,
+    changes_datagrams: bool,
+    clock: &Clock,
+) -> Result<Vec<ConnectedParty>, String> {
+    let at = |why: String| format!("--parties {}: {why}", file.display());
+    let text = std::fs::read_to_string(file).map_err(|e| at(e.to_string()))?;
+    let stated: Vec<PartySpec> = serde_json::from_str(&text).map_err(|e| at(e.to_string()))?;
+    for party in &stated {
+        let its: Vec<_> = roles.iter().filter(|(_, bound)| *bound == party.address).collect();
+        if its.is_empty() {
+            return Err(at(format!("no party of the run is at {}", party.address)));
+        }
+        if its.iter().any(|(role, _)| *role == CALLER) && !party.reaches(target) {
+            return Err(at(format!("{CALLER} calls {target}, which is none of its outsides")));
+        }
+    }
+    let is_stated = |bound: &SocketAddr| stated.iter().any(|party| party.address == *bound);
+    if changes_datagrams && roles.iter().all(|(_, bound)| is_stated(bound)) {
+        return Err(NO_DATAGRAM.to_string());
+    }
+    let connected = |party: &PartySpec| {
+        party.connected(clock).map_err(|why| at(format!("the party at {}: {why}", party.address)))
+    };
+    stated.iter().map(connected).collect()
+}
+
 /// The fabric the parties are bound on, and what notes their connections.
 pub(super) struct Fabric {
     pub network: Arc<dyn SignalingNetwork>,
@@ -193,6 +239,11 @@ pub(super) fn fabric(
 ) -> std::io::Result<Fabric> {
     let refused = |why: String| Error::new(ErrorKind::InvalidInput, why);
     let real: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
+    if let Some(file) = &args.parties {
+        let connected =
+            stated_in(file, roles, target, changes_datagrams, clock).map_err(refused)?;
+        return over_connections(real, connected, clock);
+    }
     let parties = args.parties(roles).map_err(refused)?;
     let on_connections = |party: &&Stated<'_>| party.over != Over::Udp;
     if !parties.iter().any(|party| on_connections(&party)) {
@@ -206,14 +257,22 @@ pub(super) fn fabric(
         return Err(refused(format!("--target {target} is no --outside address of {CALLER}")));
     }
     if changes_datagrams && parties.iter().all(|party| party.over != Over::Udp) {
-        let why = "a loss, a copy, a delay and an echo are of datagrams: no party is on UDP";
-        return Err(refused(why.to_string()));
+        return Err(refused(NO_DATAGRAM.to_string()));
     }
     let connected = parties.iter().filter(on_connections);
     let connected = connected.map(|party| args.connected(*party, clock));
     let connected = connected.collect::<Result<_, String>>().map_err(refused)?;
-    let over = OverConnections::new(real, connected, clock.clone()).map_err(refused)?;
-    let over = Arc::new(over);
+    over_connections(real, connected, clock)
+}
+
+/// `real` with the parties `connected` on connections of it.
+fn over_connections(
+    real: Arc<dyn SignalingNetwork>,
+    connected: Vec<ConnectedParty>,
+    clock: &Clock,
+) -> std::io::Result<Fabric> {
+    let over = OverConnections::new(real, connected, clock.clone());
+    let over = Arc::new(over.map_err(|why| Error::new(ErrorKind::InvalidInput, why))?);
     Ok(Fabric { network: over.clone(), connections: Some(over) })
 }
 

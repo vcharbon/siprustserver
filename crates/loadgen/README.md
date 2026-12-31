@@ -217,6 +217,10 @@ connection is open. Each party then sends an OPTIONS on each every 20 s, in no c
 `--no-listen bob` is a party the system never connects to: its calls come on the connections it
 opened. One the system opens to it is closed with nothing read, and the calls go on.
 
+`--parties <file>` states the same in place of these flags, each party on connections apart, with
+a certificate name and a directory of its own: a JSON list, an entry as in a replay's batch-spec
+(`sip_mux::connections::PartySpec`).
+
 A connection loses, copies and delays nothing, and what `--auto-retransmit` sends again hop by
 hop goes again over UDP alone. The flags that change datagrams act on the parties on UDP, and
 are refused where there is none.

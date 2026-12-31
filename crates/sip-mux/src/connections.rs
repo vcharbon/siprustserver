@@ -20,10 +20,12 @@ use crate::MuxCore;
 
 mod log;
 mod plain;
+mod stated;
 mod tls;
 
 pub use log::{ConnectionEnd, ConnectionEvent, ConnectionLog, Happened, Loss, PartyConnections};
 pub use plain::ByAddress;
+pub use stated::{Over, PartySpec};
 pub use tls::{Outside, Party, TlsParties};
 
 /// The wait before a connection that ended is opened again: a peer that reconnects at once.

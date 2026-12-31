@@ -5,16 +5,12 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use serde::Deserialize;
 use sip_clock::Clock;
-use sip_mux::connections::{
-    ByAddress, ConnectedParty, ConnectionEvent, ConnectionLog, Happened, OverConnections,
-    TlsParties,
-};
-use sip_net::stream::Securing;
+pub use sip_mux::connections::PartySpec;
+use sip_mux::connections::{ConnectionEvent, ConnectionLog, Happened, OverConnections};
 use sip_net::SignalingNetwork;
 
 use crate::Failure;
@@ -22,75 +18,6 @@ use crate::Failure;
 /// Each event of the parties' connections, one JSON object a line: the batch's in its work
 /// directory, and in the bundle of a cell those its own parties met while it ran.
 pub const CONNECTIONS_FILE: &str = "connections.jsonl";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Over {
-    Tcp,
-    Tls,
-}
-
-/// One entry of the batch-spec's `parties`. A party of the lane none names is on UDP.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PartySpec {
-    /// Where the party is bound, `ip:port`: the address the run-specs bind its endpoints at.
-    pub address: SocketAddr,
-    pub transport: Over,
-    /// Whether the system may connect to the party. An attempt to connect to one that does
-    /// not listen is closed unread, and counted.
-    #[serde(default = "listens")]
-    pub listens: bool,
-    /// Where the party connects to the system: `ip:port` over TCP; over TLS `name@ip:port`,
-    /// the name the system's certificate there is for.
-    pub outsides: Vec<String>,
-    /// Over TLS, the directory holding `ca.pem`, `<name>.pem` and `<name>.key`.
-    #[serde(default)]
-    pub certificates: Option<PathBuf>,
-    /// Over TLS, the name the party's own certificate is for.
-    #[serde(default)]
-    pub name: Option<String>,
-}
-
-fn listens() -> bool {
-    true
-}
-
-impl PartySpec {
-    fn connected(&self, clock: &Clock) -> Result<ConnectedParty, String> {
-        if self.address.port() == 0 || self.address.ip().is_unspecified() {
-            return Err("it is bound at an address and a port of its own".to_string());
-        }
-        if self.outsides.is_empty() {
-            return Err("outsides: it connects to no address of the system".to_string());
-        }
-        let securing = match self.transport {
-            Over::Tcp => self.plain()?,
-            Over::Tls => self.over_tls(clock)?,
-        };
-        Ok(ConnectedParty { at: self.address, securing, listens: self.listens })
-    }
-
-    fn plain(&self) -> Result<Arc<dyn Securing>, String> {
-        if self.certificates.is_some() || self.name.is_some() {
-            return Err("certificates and a name are of a party on TLS".to_string());
-        }
-        let address = |stated: &String| {
-            stated.parse::<SocketAddr>().map_err(|e| format!("outsides {stated:?}: {e}"))
-        };
-        let outsides = self.outsides.iter().map(address).collect::<Result<Vec<_>, _>>()?;
-        Ok(Arc::new(ByAddress::new(&outsides)?))
-    }
-
-    fn over_tls(&self, clock: &Clock) -> Result<Arc<dyn Securing>, String> {
-        let (Some(dir), Some(name)) = (&self.certificates, &self.name) else {
-            return Err("over TLS it states its certificates and its name".to_string());
-        };
-        let outsides = self.outsides.iter().map(|stated| stated.parse()).collect::<Result<_, _>>();
-        let own = [(name.as_str(), self.address)];
-        TlsParties::read(dir, &own, outsides?, clock.clone())?.securing(self.address)
-    }
-}
 
 /// The parties of a batch on connections, each connection's story kept.
 #[derive(Clone)]
