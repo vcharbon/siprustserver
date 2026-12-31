@@ -555,6 +555,10 @@ impl Puller {
                         (true, false) => ApplyMode::Bootstrap,
                         (false, _) => ApplyMode::Forward,
                     };
+                    self.turn_probe.shared_step(
+                        &self.self_ordinal,
+                        crate::turn_probe::SharedStep::Record(&call_ref),
+                    );
                     let write = apply::written(op, &body, &incarnation);
                     let refused = incarnation.clone();
                     let outcome = self
@@ -690,5 +694,7 @@ impl Puller {
     }
 }
 
+#[cfg(test)]
+mod panicked_record_tests;
 #[cfg(test)]
 mod tests;

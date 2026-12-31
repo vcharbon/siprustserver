@@ -178,6 +178,9 @@ pub enum SharedStep<'a> {
     Admitted(&'a str),
     /// This expired body, as it was stored, is decoded next.
     Decode(&'a [u8]),
+    /// A peer's record of the call, read off its replication stream, is applied
+    /// next.
+    Record(&'a str),
 }
 
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.
