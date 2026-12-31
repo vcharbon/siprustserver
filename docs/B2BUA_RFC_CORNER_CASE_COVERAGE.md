@@ -327,18 +327,18 @@ Severity = operational risk if the behaviour is wrong.
 
 ## RFC 4028 / RTP / 3581 / 3263 / 3325 / 6442 / 4475 — Session timers, media, transport, identity, torture
 
-### RFC 4028 Session Timers — **transparent: negotiation and refreshes relayed end to end, no timer of our own**
+### RFC 4028 Session Timers — **relayed end to end, or run per leg where the decision states a timer (ADR-0094)**
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| SESSTIMER-1 | §7.2/9 | One leg supports ST, other doesn't | Bridge: originate refresh on supporting leg | high | ⛔ | non-goal: a session timer of our own |
+| SESSTIMER-1 | §7.2/9 | One leg supports ST, other doesn't | With a timer stated: the leg without support is refreshed by the stack, the other negotiates its own | high | ✅ | `refresh::a_callee_without_timer_is_refreshed_by_us`, `refresh::a_caller_without_timer_is_refreshed_by_us`, `negotiation::the_unstated_side_takes_no_part` |
 | SESSTIMER-2 | §5/8.1 | Session-Expires below Min-SE or 90 s | With `timer`: 422 + Min-SE, the callee not dialled, a refresh not relayed; without: relayed raised to the floor | high | ✅ | b2bua-harness `session_timer_floor::a_sub_floor_interval_with_timer_draws_422_with_the_floor`, `session_timer_floor::a_sub_floor_interval_without_timer_is_raised_to_the_floor`, `session_timer_floor::a_sub_floor_reinvite_with_timer_draws_422_and_never_reaches_the_peer`; rfc-audit `session-expires-at-least-min-se` |
 | SESSTIMER-3 | §6 | B-leg returns 422 | Transparent: the 422 and its Min-SE reach A, which retries | high | ✅ | `session_timer_transparency::a_refused_interval_reaches_the_caller_with_the_callee_floor` |
-| SESSTIMER-4 | §7.4 | refresher=uac/uas assignment | Track refresher duty per leg | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-5 | §10 | Missed refresh | Teardown timer → BYE both legs | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-7 | §8.1 | Refresh-only re-INVITE/UPDATE | Don't re-bridge media, just reset timer + 200 | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-10 | §10 | ST + OPTIONS keepalive both active | No double/conflicting teardown | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-11 | §9 | B2BUA is refresher | Actually send refresh on schedule | high | ⛔ | non-goal: a session timer of our own |
+| SESSTIMER-4 | §7.4 | refresher=uac/uas assignment | With a timer stated: the role each party asks for, kept per leg across transactions | high | ✅ | `negotiation::each_party_takes_the_role_it_asks_for`, `negotiation::the_stack_takes_a_role_nobody_asks_for`, `refresh::a_refresher_that_flips_its_role` |
+| SESSTIMER-5 | §10 | Missed refresh | With a timer stated: BYE to both legs at the interval less the smaller of 32 s and a third of it | high | ✅ | `expiry::no_refresh_ends_both_legs`, `connections::a_party_that_never_comes_back_ends_the_call_at_the_expiry`, `third_party::a_transfer_target_takes_the_timer_and_its_expiry_ends_the_call` |
+| SESSTIMER-7 | §8.1 | Refresh-only re-INVITE/UPDATE | With a timer stated: an UPDATE without a body answered on its leg; a re-INVITE relayed, its 2xx refreshing both legs | high | ✅ | `refresh::the_callee_refreshes`, `expiry::a_relayed_reinvite_refreshes_both_legs` |
+| SESSTIMER-10 | §10 | ST + OPTIONS keepalive both active | With a timer stated: no OPTIONS on its leg, unless its interval outlasts the idle window | high | ✅ | `probes::no_options_on_a_leg_with_a_timer`, `probes::an_interval_past_the_idle_window_is_probed` |
+| SESSTIMER-11 | §9 | B2BUA is refresher | With a timer stated: UPDATE, or re-INVITE where the peer takes none, at half the interval; sent again until the expiry where it reaches nobody | high | ✅ | `refresh::we_refresh_a_callee_that_leaves_us_the_role`, `by_reinvite::no_update_in_allow_refreshes_by_reinvite`, `connections::a_refresh_lost_with_its_connection_is_sent_again` |
 
 > Note: the B2BUA relays `Session-Expires`, `Min-SE`, the `timer` tag of a
 > session request's `Require`, and the re-INVITE / UPDATE refreshes, so two
@@ -346,9 +346,9 @@ Severity = operational risk if the behaviour is wrong.
 > (`session_timer_transparency`). It holds the 90 s floor of §5 as a proxy
 > does (§8.1): a session request supporting the timer below its floor draws
 > 422 stating it, one that does not support it is relayed raised to the floor
-> (`session_timer_floor`). Running a timer of its own stays a
-> **deliberate non-goal for now** (see Deliberate non-goals section): where one
-> endpoint does not support it, nobody refreshes. A leg whose answers never
+> (`session_timer_floor`). Where one endpoint does not support it, nobody
+> refreshes, unless the decision states a timer of the stack's own (ADR-0094,
+> `own_session_timer`), and none of this is then relayed. A leg whose answers never
 > reach the caller (a media leg, a leg dialled after the caller's INVITE
 > completed) neither offers nor negotiates the timer. Liveness is the B2BUA's
 > own OPTIONS keepalive (300 s).
@@ -392,4 +392,3 @@ reconsidered.
 |------|-----|-------------------|----------|
 | **Attended transfer / Replaces** | 3515 + 3891 | REFER carrying `Replaces=` is rejected **501**; no dialog-replacement flow | Not supported on purpose. Blind transfer only. |
 | **Auth challenge / relay** | 3261 §22 | No challenge of its own, no Digest challenge-response, no credentialed B-leg retry. A peer's `WWW-Authenticate` / `Proxy-Authenticate` is never relayed; its in-dialog 401/407 reaches the requester as 403 (AUTH-5) | Not supported on purpose for now. |
-| **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end, held to the 90 s floor (422 or a raise, as a proxy, §8.1); no timer of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |

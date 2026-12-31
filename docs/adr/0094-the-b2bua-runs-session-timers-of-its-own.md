@@ -18,8 +18,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
 
 1. **The decision states a timer per side**, an interval and the shortest one accepted. It is never
    derived from a transport. A side left out runs none. Each route states its own, and a leg keeps
-   what it took when it was dialled, or when the route applied for the caller's. A media leg takes
-   none, nor does a side the decision withholds the option tag `timer` from. **With no side stated
+   what it took when it was dialled, the caller's what the first route admitted stated. A media leg
+   takes none, nor does a side the decision withholds the option tag `timer` from. **With no side stated
    nothing changes**: the parties' own timer is relayed, and the wire, the record and the ledger are
    what they are without the option.
 2. **A stated timer is hop by hop.** With one side stated, no `Session-Expires`, `Min-SE` or `timer`
@@ -28,7 +28,7 @@ come back before it. Relayed between the parties, it runs only where both suppor
    next request asks the floor the 422 stated.
 3. **The record holds the interval and the role, the ledger the deadlines.** The role is kept as us
    or the peer, since `uac` and `uas` change with each transaction. The two deadlines are of the leg,
-   and compared: a node that takes the call over goes on with both.
+   and compared: a node that takes the call over holds both at their instants (L6).
 4. **We offer without choosing the refresher.** We honour the peer's choice, and take the role when
    it makes none. A bare 2xx leaves it to us, at our interval.
 5. **A refresh is an UPDATE without a body**, when the peer's last `Allow` lists it. Otherwise it is
@@ -47,7 +47,9 @@ come back before it. Relayed between the parties, it runs only where both suppor
    after which a silent call is reaped. The other leg keeps its probe.
 10. **A 422 to a dialled INVITE is retried once, on the same leg**, before any rule or decision reads
     it as a failure. A second one, one whose floor is not above the interval asked, or one after a
-    provisional opened a dialog, is the failure.
+    provisional opened a dialog, is the failure. The second INVITE is the first as it left, with what
+    a deployment's rewrite did to it, but for its transaction and the timer's lines, which are ours.
+    It puts no setup deadline off.
 
 ## Departures from the RFCs
 
@@ -64,9 +66,17 @@ come back before it. Relayed between the parties, it runs only where both suppor
 - **L2.** A side with no timer beside one that has it takes no part: a caller there who requires
   `timer` draws 420.
 - **L3.** A new description in the answer to our refresh re-INVITE reaches neither the other party
-  nor the media relay. A peer that changes its SRTP keys there loses its media.
+  nor the media relay. A peer that changes its SRTP keys there loses its media, and nothing counts it.
 - **L4.** A silence shorter than the expiry is not seen: 568 s at an interval of 600 s.
 - **L5.** A header a peer puts on an UPDATE without a body no longer reaches the other party.
+- **L6.** After a node is lost, its quiet call is refreshed and ended by nobody until a party writes or
+  the node is back: a backup's copy runs timers only while it serves an exchange (ADR-0014). A
+  message past the expiry then ends the call. One nobody writes to is dropped with its copy, no BYE
+  sent.
+- **L7.** A route applied after a callee's refusal gives the caller no timer: where the first stated
+  none, a `timer` she requires is not served.
+- **L8.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
+  when the second INVITE fails.
 
 ## Considered
 
