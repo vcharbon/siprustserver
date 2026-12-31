@@ -14,10 +14,11 @@
 //! answers them (RFC 3261 §15.1.2); the other node's teardown answers its
 //! own.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use b2bua_sdk::model::RuleAction;
-use call::helpers::{caller_answered, lifecycle_behind};
+use call::helpers::{caller_answered, lifecycle_behind, LegsById};
 use call::TerminationCause;
 use call::{
     Call, CallModelState, CdrEventType, Dialog, DialogEnd, DialogState, EndingBy, Leg, RelayOwner,
@@ -123,11 +124,11 @@ async fn end_from(
 /// to its own transaction (RFC 3261 §9.1: no CANCEL before a provisional).
 pub(super) fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
     let up = |d: &Dialog| matches!(d.state, DialogState::Early | DialogState::Confirmed);
+    let their_legs = LegsById::of(ending);
     let leg_only_here = live.b_legs.iter().any(|leg| {
-        let theirs = ending
-            .b_legs
-            .iter()
-            .find(|l| l.leg_id == leg.leg_id && l.call_id == leg.call_id)
+        let theirs = their_legs
+            .same_as(leg)
+            .filter(|l| l.call_id == leg.call_id)
             .map(|l| l.dialogs.indexed());
         let held_there = |d: &Dialog| {
             let there = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
@@ -161,8 +162,10 @@ pub(super) fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> b
 pub(super) fn union_of(base: Enveloped, other: &Call, live: &Call, by: &RelayOwner) -> Enveloped {
     let Enveloped { call: mut base, topology } = base;
     union_leg(&mut base.a_leg, &other.a_leg);
+    let held: HashMap<String, usize> =
+        base.b_legs.iter().enumerate().map(|(at, l)| (l.leg_id.clone(), at)).collect();
     for theirs in &other.b_legs {
-        match base.b_legs.iter_mut().find(|l| l.leg_id == theirs.leg_id) {
+        match held.get(&theirs.leg_id).and_then(|at| base.b_legs.get_mut(*at)) {
             Some(ours) => union_leg(ours, theirs),
             None => base.b_legs.push(theirs.clone()),
         }
@@ -191,11 +194,11 @@ pub(super) fn union_of(base: Enveloped, other: &Call, live: &Call, by: &RelayOwn
 /// here (RFC 3261 §13.2.2.4).
 pub(super) fn own_records(mut call: Call, live: &Call, by: &RelayOwner) -> Call {
     let mine = |r: &RequestRecord| r.relayed_by == *by;
+    let live = LegsById::of(live);
     let legs = std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut());
     for leg in legs {
-        let theirs = call::helpers::find_leg(live, &leg.leg_id)
-            .filter(|l| l.call_id == leg.call_id)
-            .map(|l| l.dialogs.indexed());
+        let theirs =
+            live.same_as(leg).filter(|l| l.call_id == leg.call_id).map(|l| l.dialogs.indexed());
         for d in leg.dialogs.iter_mut() {
             let held = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
             d.requests = held

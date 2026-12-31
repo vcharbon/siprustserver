@@ -9,7 +9,7 @@
 use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord};
 
 use super::invite_records::{invite_awaits_final, invite_image, invite_relay};
-use super::leg::{every_leg, find_leg};
+use super::leg::{every_leg, LegsById};
 
 /// Does `held` — a record, or none — hold every request record the worker
 /// `by` keeps open in `other`, a retired dialog's included? A
@@ -33,8 +33,9 @@ use super::leg::{every_leg, find_leg};
 /// an INVITE whose 2xx is taken awaits no final (its ACK follows the route
 /// set, not the node).
 pub fn holds_records_of(held: Option<&Call>, other: &Call, by: &RelayOwner) -> bool {
+    let held_legs = held.map(LegsById::of);
     every_leg(other).all(|other_leg| {
-        let held_leg = held.and_then(|h| find_leg(h, &other_leg.leg_id));
+        let held_leg = held_legs.as_ref().and_then(|held| held.same_as(other_leg));
         let held_dialogs = held_leg.map(|l| l.dialogs.indexed());
         other_leg.dialogs.iter().all(|o| {
             let ours = held_dialogs.as_ref().and_then(|held| held.same_as(o));
@@ -91,8 +92,9 @@ fn holds_invite_relay(
 /// dialog `other` lacks.
 pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
     let mut settled = Vec::new();
+    let their_legs = LegsById::of(other);
     for leg in every_leg(live) {
-        let Some(their_leg) = find_leg(other, &leg.leg_id) else { continue };
+        let Some(their_leg) = their_legs.same_as(leg) else { continue };
         let their_dialogs = their_leg.dialogs.indexed();
         for d in leg.dialogs.iter() {
             let Some(theirs) = their_dialogs.same_as(d) else { continue };
@@ -124,9 +126,10 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
 /// sequences and of the two remote sequences, and nothing else of
 /// `incoming`.
 pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
-    raise_leg(&mut held.a_leg, incoming);
+    let incoming = LegsById::of(incoming);
+    raise_leg(&mut held.a_leg, &incoming);
     for leg in held.b_legs.iter_mut() {
-        raise_leg(leg, incoming);
+        raise_leg(leg, &incoming);
     }
     held
 }
@@ -134,15 +137,16 @@ pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
 /// Whether `other` sent a request on a dialog both hold past the last one
 /// `held` counts there: `held`'s own sequence rises in [`raise_sequences`].
 pub fn sent_past(held: &Call, other: &Call) -> bool {
+    let held = LegsById::of(held);
     every_leg(other).any(|leg| {
-        let Some(ours) = find_leg(held, &leg.leg_id) else { return false };
+        let Some(ours) = held.same_as(leg) else { return false };
         let ours = ours.dialogs.indexed();
         leg.dialogs.iter().any(|d| ours.same_as(d).is_some_and(|o| d.our_cseq > o.our_cseq))
     })
 }
 
-fn raise_leg(leg: &mut Leg, incoming: &Call) {
-    let Some(theirs) = find_leg(incoming, &leg.leg_id) else { return };
+fn raise_leg(leg: &mut Leg, incoming: &LegsById<'_>) {
+    let Some(theirs) = incoming.same_as(leg) else { return };
     let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
         if let Some(t) = theirs.same_as(d) {
@@ -158,8 +162,9 @@ fn raise_leg(leg: &mut Leg, incoming: &Call) {
 /// names every dialog either copy opened (ADR-0055 §7) and every REFER either
 /// copy sent or took on it.
 pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
+    let held = LegsById::of(held);
     let keep = |leg: &mut Leg| {
-        let Some(mine) = find_leg(held, &leg.leg_id) else { return };
+        let Some(mine) = held.same_as(leg) else { return };
         leg.dialogs.unite(&mine.dialogs, union_refers);
     };
     keep(&mut ending.a_leg);

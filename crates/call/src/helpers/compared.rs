@@ -31,6 +31,7 @@ use crate::model::{
 };
 
 use super::instants::REANCHOR_DEADBAND_MS;
+use super::leg::LegsById;
 use super::sequence::raise_sequences;
 
 /// Whether `a` and `b` agree on every compared field.
@@ -384,9 +385,10 @@ fn same_provisional(a: &Provisional, b: &Provisional) -> bool {
 /// field is the container's.
 pub fn merge_exempt(container: Call, other: &Call) -> Call {
     let mut merged = raise_sequences(container, other);
-    raise_copy_counts(&mut merged.a_leg, other);
+    let their_legs = LegsById::of(other);
+    raise_copy_counts(&mut merged.a_leg, &their_legs);
     for leg in merged.b_legs.iter_mut() {
-        raise_copy_counts(leg, other);
+        raise_copy_counts(leg, &their_legs);
     }
     merged.timer_generation = merged.timer_generation.max(other.timer_generation);
     merged.limiter.merge_change(&other.limiter);
@@ -396,10 +398,10 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
     merged.event_count = merged.event_count.max(other.event_count);
     merged.cdr_events =
         union_one_for_one(&merged.cdr_events, &other.cdr_events, same_event, |e| e.timestamp);
-    let theirs = |leg_id: &str| super::leg::find_leg(other, leg_id).map(|l| &l.messages);
-    merged.a_leg.messages = union_ring(&merged.a_leg.messages, theirs(&merged.a_leg.leg_id));
+    let theirs = |leg: &Leg| their_legs.same_as(leg).map(|l| &l.messages);
+    merged.a_leg.messages = union_ring(&merged.a_leg.messages, theirs(&merged.a_leg));
     for leg in merged.b_legs.iter_mut() {
-        leg.messages = union_ring(&leg.messages, theirs(&leg.leg_id));
+        leg.messages = union_ring(&leg.messages, theirs(leg));
     }
     merged
 }
@@ -409,8 +411,8 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
 /// INVITE keeps — the higher count of that 2xx's copies and the later of the
 /// copies the two re-ACKed, wherever each copy counts it: one copy may have
 /// sent a later INVITE while the other has not.
-fn raise_copy_counts(leg: &mut Leg, other: &Call) {
-    let Some(theirs) = super::leg::find_leg(other, &leg.leg_id) else { return };
+fn raise_copy_counts(leg: &mut Leg, other: &LegsById<'_>) {
+    let Some(theirs) = other.same_as(leg) else { return };
     let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
         let Some(t) = theirs.same_as(d) else { continue };

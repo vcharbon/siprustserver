@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use b2bua_sdk::model::RuleAction;
-use call::helpers::{keep_dialogs, raise_sequences};
+use call::helpers::{keep_dialogs, raise_sequences, LegsById};
 use call::{Call, RelayOwner, RequestRecord};
 
 use super::super::commit::{behind_the_write, Rider};
@@ -93,8 +93,9 @@ pub(super) fn own_open_rounds(
 ) -> (Vec<RequestRecord>, Vec<(String, i64)>) {
     let legs = || std::iter::once(&record.a_leg).chain(record.b_legs.iter());
     let (mut answered_there, mut ours) = (Vec::new(), Vec::new());
+    let their_legs = LegsById::of(ending);
     for leg in legs() {
-        let theirs = call::helpers::find_leg(ending, &leg.leg_id).map(|l| l.dialogs.indexed());
+        let theirs = their_legs.same_as(leg).map(|l| l.dialogs.indexed());
         for d in leg.dialogs.iter() {
             let held = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
             let open =

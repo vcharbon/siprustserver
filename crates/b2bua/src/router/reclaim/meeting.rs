@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use call::helpers::{
     lifecycle_behind, sent_past, settled_in, with_later_answer_deadlines, with_own_running,
+    LegsById,
 };
 use call::{Call, CallModelState};
 
@@ -288,8 +289,9 @@ async fn take_whole(
 /// left open it would time out on a leg the call holds answered or ended.
 async fn retire_met_dials(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call) {
     let answered = |l: &call::Leg| l.outbound_invite().is_some_and(|i| i.final_received.is_some());
+    let taken = LegsById::of(taken);
     for leg in live.b_legs.iter().filter(|l| !answered(l)) {
-        let met = taken.b_legs.iter().find(|t| t.leg_id == leg.leg_id).is_some_and(answered);
+        let met = taken.same_as(leg).is_some_and(answered);
         if let Some(sent) = leg.dialled_sent().filter(|_| met) {
             let _ = ctx.txn.relinquish_client(&sent.branch).await;
         }
@@ -321,11 +323,11 @@ async fn retire_settled_requests(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call
 /// once so that copy stands down, the leg's INVITE its own (ADR-0047 D7).
 pub(super) fn takes_a_copys_dial(live: &Call, taken: &Call, this: &call::RelayOwner) -> bool {
     let answered = |l: &call::Leg| l.outbound_invite().is_some_and(|i| i.final_received.is_some());
+    let live = LegsById::of(live);
     taken.b_legs.iter().any(|leg| {
         let dialled_there = leg.invite.as_ref().is_some_and(|r| r.relayed_by != *this)
             && leg.outbound_invite().is_some();
-        let held =
-            live.b_legs.iter().find(|l| l.leg_id == leg.leg_id && l.outbound_invite().is_some());
+        let held = live.same_as(leg).filter(|l| l.outbound_invite().is_some());
         dialled_there && held.is_none_or(|held| !answered(held) && answered(leg))
     })
 }
