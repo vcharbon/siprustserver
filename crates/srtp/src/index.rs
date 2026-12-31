@@ -12,6 +12,9 @@ const WORD_BITS: u64 = 64;
 const WORDS: usize = 16;
 const HALF_SEQUENCE: u32 = 1 << 15;
 
+/// The index of number 0 at rollover counter 1.
+const FIRST_ROLLOVER: u64 = 1 << 16;
+
 /// The highest index taken of one source, and which of those behind it were.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Window {
@@ -21,28 +24,14 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    /// The index of the packet numbered `seq`, by the pseudocode of RFC 3711
-    /// appendix A, its rollover counters not taken modulo 2^32: one before
-    /// the first counter is refused as too old, one past the last as the end
-    /// of the key.
+    pub(crate) const fn highest(&self) -> Option<u64> {
+        self.highest
+    }
+
+    /// The index of the packet numbered `seq`: [`nearest`] to the highest one,
+    /// or at rollover counter 0 when none was taken.
     pub(crate) fn estimate(&self, seq: u16) -> Result<u64, Refusal> {
-        let Some(highest) = self.highest else { return Ok(u64::from(seq)) };
-        let [_, _, r0, r1, r2, r3, s0, s1] = highest.to_be_bytes();
-        let roc = u32::from_be_bytes([r0, r1, r2, r3]);
-        let last = u32::from(u16::from_be_bytes([s0, s1]));
-        let new = u32::from(seq);
-        let roc = if last < HALF_SEQUENCE {
-            if new > last.saturating_add(HALF_SEQUENCE) {
-                roc.checked_sub(1).ok_or(Refusal::TooOld)?
-            } else {
-                roc
-            }
-        } else if last.saturating_sub(HALF_SEQUENCE) > new {
-            roc.checked_add(1).ok_or(Refusal::KeyExhausted)?
-        } else {
-            roc
-        };
-        Ok((u64::from(roc) << 16) | u64::from(seq))
+        self.highest.map_or(Ok(seq.into()), |highest| nearest(highest, seq))
     }
 
     /// Whether `index` was never taken.
@@ -78,6 +67,46 @@ impl Window {
         let mut window = Self::default();
         window.take(highest);
         window
+    }
+}
+
+/// The index of the packet numbered `seq` whose source had `highest`, by the
+/// pseudocode of RFC 3711 appendix A, its rollover counters not taken modulo
+/// 2^32: one before the first counter is refused as too old, one past the last
+/// as the end of the key.
+fn nearest(highest: u64, seq: u16) -> Result<u64, Refusal> {
+    let [_, _, r0, r1, r2, r3, s0, s1] = highest.to_be_bytes();
+    let roc = u32::from_be_bytes([r0, r1, r2, r3]);
+    let last = u32::from(u16::from_be_bytes([s0, s1]));
+    let new = u32::from(seq);
+    let roc = if last < HALF_SEQUENCE {
+        if new > last.saturating_add(HALF_SEQUENCE) {
+            roc.checked_sub(1).ok_or(Refusal::TooOld)?
+        } else {
+            roc
+        }
+    } else if last.saturating_sub(HALF_SEQUENCE) > new {
+        roc.checked_add(1).ok_or(Refusal::KeyExhausted)?
+    } else {
+        roc
+    };
+    Ok((u64::from(roc) << 16) | u64::from(seq))
+}
+
+/// The indices, two at most, a receiver tries for the packet numbered `seq` of
+/// a source it took no packet of under its key.
+///
+/// `carried` is the highest index of the source under the key before: its
+/// rollover counter goes on (RFC 3711 §3.3.1), or the peer started it again at
+/// 0. Without one the counter is 0 (RFC 4568 §6.4), or 1 where a low number may
+/// come after a rollover whose first packets were missed.
+pub(crate) fn first_indices(seq: u16, carried: Option<u64>) -> (u64, Option<u64>) {
+    let at_zero = u64::from(seq);
+    match carried.map(|highest| nearest(highest, seq)) {
+        Some(Ok(index)) if index != at_zero => (index, Some(at_zero)),
+        Some(_) => (at_zero, None),
+        None if u32::from(seq) < HALF_SEQUENCE => (at_zero, Some(at_zero | FIRST_ROLLOVER)),
+        None => (at_zero, None),
     }
 }
 

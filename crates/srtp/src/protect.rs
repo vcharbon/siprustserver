@@ -5,19 +5,20 @@ use std::num::NonZeroU16;
 
 use rtp_wire::{demux, Demux, RtpPacket, Ssrc};
 
-use crate::budget::Budget;
+use crate::budget::PacketsLeft;
 use crate::index::Window;
-use crate::key::MasterKey;
+use crate::key::{fill, MasterKey, SameKey};
 use crate::located::{Clear, Located, ENCRYPTED, RTCP_CLEAR_LEN};
 use crate::refusal::Refusal;
+use crate::session::Session;
 use crate::sources::Sources;
 use crate::suite::Suite;
-use crate::transform::Transforms;
+use crate::transform::RtcpTrailer;
 use crate::MAX_PACKET_LEN;
 
 /// What a sender knows of one source: the SRTP indices it spent, and the
 /// next SRTCP index.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Sent {
     pub(crate) rtp: Window,
     pub(crate) next_rtcp: u32,
@@ -32,82 +33,128 @@ pub(crate) struct Sent {
 /// [`Refusal::TooOld`]. A late packet within [`REPLAY_WINDOW`] whose number
 /// was not used is protected.
 ///
+/// The highest number is believed: after a jump ahead, what goes on from
+/// before it is refused until it catches up, 2^15 packets at most, 11 minutes
+/// at 50 a second. A caller whose packets come from an unauthenticated side
+/// checks a jump first (RFC 3550 appendix A.1), renumbers a source that starts
+/// again or gives it another SSRC, and lets in no SSRC it did not expect: each
+/// takes a place for good.
+///
 /// [`REPLAY_WINDOW`]: crate::REPLAY_WINDOW
 pub struct Protector {
-    suite: Suite,
-    transforms: Transforms,
+    pub(crate) session: Session,
     pub(crate) sources: Sources<Sent>,
-    pub(crate) budget: Budget,
 }
 
 impl Protector {
-    /// A context for `key`, of `max_sources` sources at most.
+    /// A context for `key`, of `max_sources` sources at most, each at rollover
+    /// counter 0: the first of a session, or the one a new address or port
+    /// starts again (RFC 4568 §7.1.4).
     pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
-        Self {
-            suite: key.suite(),
-            transforms: Transforms::derive(&key),
-            sources: Sources::new(max_sources),
-            budget: Budget::new(key.lifetime()),
-        }
+        Self { session: Session::open(key), sources: Sources::new(max_sources) }
+    }
+
+    /// The context that follows this one under a new `key`, at the same address
+    /// and port. Each source goes on where it is, its rollover counter, the
+    /// numbers it used and its SRTCP index with it (RFC 3711 §3.3.1, §3.4), and
+    /// the packets of the new key are counted from 0. A source that used its
+    /// last index stays refused.
+    pub fn rekeyed(&self, key: MasterKey) -> Result<Self, SameKey> {
+        Ok(Self { session: self.session.rekeyed(key)?, sources: self.sources.carried(Sent::clone) })
+    }
+
+    /// Whether `key` is the one this context runs under, whatever its lifetime
+    /// and MKI, told in constant time. A peer that answers with it gave back our
+    /// own key, which no two directions may share (RFC 4568 §7.1.1).
+    pub fn holds(&self, key: &MasterKey) -> bool {
+        self.session.holds(key)
     }
 
     pub const fn suite(&self) -> Suite {
-        self.suite
+        self.session.suite
+    }
+
+    /// The packets the key still serves.
+    pub const fn packets_left(&self) -> PacketsLeft {
+        self.session.budget.left()
+    }
+
+    /// The sources that took a place, of the most the context was given.
+    pub fn sources_held(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// The bytes protection adds to an RTP packet: the tag, and the key's MKI.
+    pub fn rtp_overhead(&self) -> usize {
+        self.session.rtp_overhead()
+    }
+
+    /// The bytes protection adds to an RTCP packet: the tag, the E flag and the
+    /// SRTCP index, and the key's MKI.
+    pub fn rtcp_overhead(&self) -> usize {
+        self.session.rtcp_overhead()
     }
 
     /// Protects the RTP packet in the first `len` bytes of `buffer`, and
-    /// answers the SRTP packet, [`Suite::rtp_overhead`] bytes longer.
+    /// answers the SRTP packet, [`rtp_overhead`](Self::rtp_overhead) bytes longer.
     pub fn protect_rtp<'b>(
         &mut self,
         buffer: &'b mut [u8],
         len: usize,
     ) -> Result<&'b [u8], Refusal> {
-        let transform = &self.transforms.rtp;
-        let packet = room(buffer, len, self.suite.rtp_overhead())?;
+        let Self { session, sources } = self;
+        let transform = &session.transforms.rtp;
+        let packet = room(buffer, len, session.rtp_overhead())?;
         let too_short = Refusal::TooShort { len };
-        let (plain, tag) = packet.split_at_mut_checked(len).ok_or(too_short)?;
+        let (plain, trailer) = packet.split_at_mut_checked(len).ok_or(too_short)?;
+        let (tag, mki) =
+            transform.split_rtp_trailer(trailer, session.mki().len()).ok_or(too_short)?;
         let read = RtpPacket::parse_opaque(plain)?;
         let (ssrc, seq, header_len) = (read.ssrc(), read.seq().get(), read.header_len());
         let (header, body) = plain.split_at_mut_checked(header_len).ok_or(too_short)?;
 
-        self.budget.check()?;
-        let window = self.sources.find(ssrc)?.map(|sent| sent.rtp).unwrap_or_default();
+        session.budget.check()?;
+        let window = sources.find(ssrc)?.map(|sent| sent.rtp).unwrap_or_default();
         let index = window.estimate(seq)?;
         window.check(index)?;
 
-        self.budget.spend_rtp();
-        self.sources.take(ssrc).rtp.take(index);
+        session.budget.spend_rtp();
+        sources.take(ssrc).rtp.take(index);
         transform.seal(&Located { ssrc, index, clear: Clear::Rtp(header) }, body, tag)?;
+        fill(mki, session.mki());
         Ok(packet)
     }
 
     /// Protects and encrypts the RTCP packet, compound or of reduced size
     /// (RFC 5506), in the first `len` bytes of `buffer`, and answers the SRTCP
-    /// packet, [`Suite::rtcp_overhead`] bytes longer. Its source is the sender
-    /// of the first packet of the compound.
+    /// packet, [`rtcp_overhead`](Self::rtcp_overhead) bytes longer. Its source is
+    /// the sender of the first packet of the compound.
     pub fn protect_rtcp<'b>(
         &mut self,
         buffer: &'b mut [u8],
         len: usize,
     ) -> Result<&'b [u8], Refusal> {
-        let transform = &self.transforms.rtcp;
-        let packet = room(buffer, len, self.suite.rtcp_overhead())?;
+        let Self { session, sources } = self;
+        let transform = &session.transforms.rtcp;
+        let packet = room(buffer, len, session.rtcp_overhead())?;
         let too_short = Refusal::TooShort { len };
         let (plain, trailer) = packet.split_at_mut_checked(len).ok_or(too_short)?;
         let (header, ssrc, body) = rtcp_parts(plain)?;
-        let (tag, word) = transform.split_trailer(trailer).ok_or(too_short)?;
+        let RtcpTrailer { tag, word, mki } =
+            transform.split_rtcp_trailer(trailer, session.mki().len()).ok_or(too_short)?;
 
-        self.budget.check()?;
-        let index = self.sources.find(ssrc)?.map_or(0, |sent| sent.next_rtcp);
+        session.budget.check()?;
+        let index = sources.find(ssrc)?.map_or(0, |sent| sent.next_rtcp);
         if index >= ENCRYPTED {
             return Err(Refusal::KeyExhausted);
         }
 
-        self.budget.spend_rtcp();
-        self.sources.take(ssrc).next_rtcp = index.saturating_add(1);
+        session.budget.spend_rtcp();
+        sources.take(ssrc).next_rtcp = index.saturating_add(1);
         *word = (index | ENCRYPTED).to_be_bytes();
         let clear = Clear::Rtcp(header, *word);
         transform.seal(&Located { ssrc, index: index.into(), clear }, body, tag)?;
+        fill(mki, session.mki());
         Ok(packet)
     }
 }
@@ -115,7 +162,7 @@ impl Protector {
 impl fmt::Debug for Protector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Protector")
-            .field("suite", &self.suite)
+            .field("suite", &self.session.suite)
             .field("sources", &self.sources.len())
             .finish_non_exhaustive()
     }

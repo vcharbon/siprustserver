@@ -2,18 +2,19 @@
 //! (RFC 4568 §6.1, §6.3): what follows the crypto suite,
 //! `inline:<key||salt>[|<lifetime>][|<MKI>:<length>] [<session parameters>]`.
 //!
-//! The reader takes one `inline` key with its lifetime, and the window size
-//! hint. Every other parameter of RFC 4568 changes what the packets are, and
-//! is refused by name; so is a parameter it does not know, unless a leading
-//! dash makes it optional (RFC 4568 §6.3.7). No error holds a byte of what
-//! was read.
+//! The reader takes one `inline` key with its lifetime and its MKI, and the
+//! window size hint. Every other parameter of RFC 4568 changes what the packets
+//! are, and is refused by name, behind a dash too; so is a parameter it does
+//! not know, unless a leading dash makes it optional (RFC 4568 §6.3.7). No
+//! error holds a byte of what was read.
 
 use core::fmt;
 
-use base64ct::{Base64, Encoding};
+use base64ct::{Base64, Base64Unpadded, Encoding};
 use zeroize::Zeroizing;
 
 use crate::key::{Lifetime, MasterKey};
+use crate::mki::Mki;
 use crate::suite::Suite;
 
 /// Why key parameters are refused.
@@ -26,16 +27,19 @@ pub enum SdesError {
     KeyMethod,
     #[error("more than one master key")]
     SeveralKeys,
-    /// Base64 off its canonical form (RFC 4568 §6.1): a character outside its
-    /// alphabet, padding missing or in excess, bits set after the last byte.
-    #[error("a key that is not canonical base64")]
+    /// Base64 off its form (RFC 4568 §6.1): a character outside its alphabet,
+    /// bits set after the last byte, padding other than what the length takes
+    /// or none at all.
+    #[error("a key that is not base64")]
     Base64,
     #[error("a key and salt of another length than the crypto suite's")]
     KeyLength,
     /// 0, over 2^48, or not written as RFC 4568 §9.2 has it.
     #[error("not a master key lifetime")]
     Lifetime,
-    #[error("a master key identifier (MKI), which is not supported")]
+    /// 0, a number that does not fit its length, a length of 0 or over 128, or
+    /// not written as RFC 4568 §6.1 has it.
+    #[error("not a master key identifier (MKI) and its length")]
     Mki,
     #[error("the session parameter KDR, which is not supported")]
     Kdr,
@@ -59,7 +63,7 @@ pub enum SdesError {
 /// What the key parameters of one `crypto` attribute gave.
 #[derive(Debug)]
 pub struct SdesKey {
-    /// The master key, with its lifetime when one is stated.
+    /// The master key, with its lifetime and its MKI when they are stated.
     pub key: MasterKey,
     /// The replay window the sender suggests (`WSH`, RFC 4568 §6.3.6). A
     /// context keeps its own, [`REPLAY_WINDOW`](crate::REPLAY_WINDOW).
@@ -82,10 +86,10 @@ impl fmt::Debug for KeyParams {
     }
 }
 
-/// The longest key and salt of a suite, and the text of either: the method,
-/// the base64 and the lifetime.
+/// The longest key and salt of a suite.
 const MAX_KEYING_LEN: usize = 44;
-const MAX_TEXT_LEN: usize = 96;
+
+const METHOD: &str = "inline:";
 
 /// The smallest window size (RFC 4568 §9.2).
 const MIN_WINDOW: u64 = 64;
@@ -116,20 +120,26 @@ pub fn write(key: &MasterKey) -> KeyParams {
     keying.extend_from_slice(master);
     keying.extend_from_slice(salt);
     let base64 = Zeroizing::new(Base64::encode_string(&keying));
-    let mut text = Zeroizing::new(String::with_capacity(MAX_TEXT_LEN));
-    text.push_str("inline:");
-    text.push_str(&base64);
-    if let Some(lifetime) = key.lifetime() {
+    let stated = stated_with(key);
+    let parts = [METHOD, &base64, &stated];
+    let len = parts.iter().fold(0_usize, |len, part| len.saturating_add(part.len()));
+    let mut text = Zeroizing::new(String::with_capacity(len));
+    text.extend(parts);
+    KeyParams(text)
+}
+
+/// What is written after the key and salt: `[|<lifetime>][|<MKI>:<length>]`.
+fn stated_with(key: &MasterKey) -> String {
+    let lifetime = key.lifetime().map(|lifetime| {
         let packets = lifetime.packets();
         if packets.is_power_of_two() {
-            text.push_str("|2^");
-            text.push_str(&packets.trailing_zeros().to_string());
+            format!("|2^{}", packets.trailing_zeros())
         } else {
-            text.push('|');
-            text.push_str(&packets.to_string());
+            format!("|{packets}")
         }
-    }
-    KeyParams(text)
+    });
+    let mki = key.mki().map(|mki| format!("|{}:{}", mki.to_decimal(), mki.octets().len()));
+    [lifetime, mki].into_iter().flatten().collect()
 }
 
 const fn is_blank(c: char) -> bool {
@@ -148,24 +158,37 @@ fn key_param(suite: Suite, param: &str) -> Result<MasterKey, SdesError> {
     let mut parts = info.split('|');
     let keying = parts.next().ok_or(SdesError::Malformed)?;
     let mut lifetime = None;
+    let mut mki = None;
     for part in parts {
-        if part.contains(':') {
-            return Err(SdesError::Mki);
-        }
-        if lifetime.replace(read_lifetime(part)?).is_some() {
+        if let Some((number, len)) = part.split_once(':') {
+            if mki.replace(read_mki(number, len)?).is_some() {
+                return Err(SdesError::Mki);
+            }
+        } else if mki.is_some() || lifetime.replace(read_lifetime(part)?).is_some() {
             return Err(SdesError::Lifetime);
         }
     }
-    let key = read_keying(suite, keying)?;
-    Ok(match lifetime {
-        Some(lifetime) => key.with_lifetime(lifetime),
-        None => key,
-    })
+    let mut key = read_keying(suite, keying)?;
+    if let Some(lifetime) = lifetime {
+        key = key.with_lifetime(lifetime);
+    }
+    if let Some(mki) = mki {
+        key = key.with_mki(mki);
+    }
+    Ok(key)
+}
+
+/// An MKI, a decimal number and the octets it takes in a packet (RFC 4568 §6.1).
+fn read_mki(number: &str, len: &str) -> Result<Mki, SdesError> {
+    let len = decimal(len).and_then(|len| usize::try_from(len).ok());
+    len.and_then(|len| Mki::from_decimal(number, len)).ok_or(SdesError::Mki)
 }
 
 fn read_keying(suite: Suite, base64: &str) -> Result<MasterKey, SdesError> {
     let mut room = Zeroizing::new([0; MAX_KEYING_LEN]);
-    let keying = Base64::decode(base64, room.as_mut_slice()).map_err(|error| match error {
+    let padded = base64.contains('=');
+    let decode = if padded { Base64::decode } else { Base64Unpadded::decode };
+    let keying = decode(base64, room.as_mut_slice()).map_err(|error| match error {
         base64ct::Error::InvalidEncoding => SdesError::Base64,
         base64ct::Error::InvalidLength => SdesError::KeyLength,
     })?;
@@ -187,19 +210,19 @@ fn read_lifetime(text: &str) -> Result<Lifetime, SdesError> {
 /// The window size hint of a session parameter, `None` for an optional one
 /// this reader does not know, or the refusal of the parameter by its name.
 fn session_param(param: &str) -> Result<Option<u32>, SdesError> {
-    if param.starts_with('-') {
-        return Ok(None);
-    }
+    let optional = param.strip_prefix('-');
+    let param = optional.unwrap_or(param);
     let (name, value) = param.split_once('=').unwrap_or((param, ""));
     if name.eq_ignore_ascii_case("WSH") {
         let hint = decimal(value).filter(|size| *size >= MIN_WINDOW);
         let hint = hint.and_then(|size| u32::try_from(size).ok());
         return hint.map(Some).ok_or(SdesError::WindowSizeHint);
     }
-    Err(NOT_SUPPORTED
-        .iter()
-        .find(|(known, _)| name.eq_ignore_ascii_case(known))
-        .map_or(SdesError::UnknownParameter, |(_, error)| *error))
+    match NOT_SUPPORTED.iter().find(|(known, _)| name.eq_ignore_ascii_case(known)) {
+        Some((_, error)) => Err(*error),
+        None if optional.is_some() => Ok(None),
+        None => Err(SdesError::UnknownParameter),
+    }
 }
 
 /// The session parameters of RFC 4568 §6.3 a context does not carry out.

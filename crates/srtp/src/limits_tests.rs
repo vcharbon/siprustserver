@@ -112,8 +112,8 @@ fn a_used_up_budget_retires_the_key() {
             let last_is_rtp = spent.0 > 0;
             let (mut sender, mut receiver) = ends(suite);
             let (mut other, _) = ends(suite);
-            sender.budget = Budget::spent(spent.0, spent.1);
-            receiver.budget = Budget::spent(spent.0, spent.1);
+            sender.session.budget = Budget::spent(spent.0, spent.1);
+            receiver.session.budget = Budget::spent(spent.0, spent.1);
             if last_is_rtp {
                 let mut last = protect_rtp(&mut sender, &rtp(1)).expect("the last packet");
                 assert!(receiver.unprotect_rtp(&mut last).is_ok());

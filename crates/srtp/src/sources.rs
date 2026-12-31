@@ -8,12 +8,22 @@ use rtp_wire::Ssrc;
 use crate::refusal::Refusal;
 
 /// The sources of a context. A source takes its place when its first packet
-/// is taken and keeps it as long as the context lives: forgetting one would
+/// is taken and keeps it as long as the context lives, and in the one a new
+/// key makes of it: forgetting one would
 /// open its past packets to replay, or its past indices to reuse.
 #[derive(Debug)]
 pub(crate) struct Sources<S> {
     held: BTreeMap<Ssrc, S>,
     max: NonZeroU16,
+}
+
+impl<S> Sources<S> {
+    /// The same sources under a new key, each with the state `carry` gives it.
+    /// They keep their places.
+    pub(crate) fn carried(&self, carry: impl Fn(&S) -> S) -> Self {
+        let held = self.held.iter().map(|(ssrc, state)| (*ssrc, carry(state))).collect();
+        Self { held, max: self.max }
+    }
 }
 
 impl<S: Default> Sources<S> {

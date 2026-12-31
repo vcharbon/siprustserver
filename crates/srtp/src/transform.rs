@@ -6,7 +6,7 @@ use aes_gcm::aead::KeyInit;
 use zeroize::Zeroizing;
 
 use crate::cm::Cm;
-use crate::gcm::Gcm;
+use crate::gcm::{self, Gcm};
 use crate::kdf::{prf_salt, Labels, Master, SRTCP, SRTP};
 use crate::key::{Keying, MasterKey};
 use crate::located::Located;
@@ -24,6 +24,13 @@ pub(crate) enum Transform {
 pub(crate) struct Transforms {
     pub(crate) rtp: Transform,
     pub(crate) rtcp: Transform,
+}
+
+/// What an SRTCP packet holds behind its body, `word` the E flag and the index.
+pub(crate) struct RtcpTrailer<'a> {
+    pub(crate) tag: &'a mut [u8],
+    pub(crate) word: &'a mut [u8; 4],
+    pub(crate) mki: &'a mut [u8],
 }
 
 impl Transforms {
@@ -89,16 +96,39 @@ impl Transform {
         }
     }
 
-    /// `trailer`, what follows the body of an SRTCP packet, as its tag and
-    /// its word: the word first under HMAC-SHA1 (RFC 3711 §3.4), the tag
-    /// first under AES-GCM (RFC 7714 §9.2).
-    pub(crate) fn split_trailer<'a>(
+    /// What follows the body of an SRTP packet, as its tag and its MKI of
+    /// `mki_len` octets: the MKI first under HMAC-SHA1 (RFC 3711 §3.1), the tag
+    /// first under AES-GCM (RFC 7714 §8.2).
+    pub(crate) fn split_rtp_trailer<'a>(
         &self,
         trailer: &'a mut [u8],
-    ) -> Option<(&'a mut [u8], &'a mut [u8; 4])> {
+        mki_len: usize,
+    ) -> Option<(&'a mut [u8], &'a mut [u8])> {
         match self {
-            Self::Cm(_) => trailer.split_first_chunk_mut().map(|(word, tag)| (tag, word)),
-            Self::Gcm128(_) | Self::Gcm256(_) => trailer.split_last_chunk_mut(),
+            Self::Cm(_) => trailer.split_at_mut_checked(mki_len).map(|(mki, tag)| (tag, mki)),
+            Self::Gcm128(_) | Self::Gcm256(_) => trailer.split_at_mut_checked(gcm::TAG_LEN),
+        }
+    }
+
+    /// What follows the body of an SRTCP packet: word, MKI and tag under
+    /// HMAC-SHA1 (RFC 3711 §3.4), tag, word and MKI under AES-GCM (RFC 7714
+    /// §9.2).
+    pub(crate) fn split_rtcp_trailer<'a>(
+        &self,
+        trailer: &'a mut [u8],
+        mki_len: usize,
+    ) -> Option<RtcpTrailer<'a>> {
+        match self {
+            Self::Cm(_) => {
+                let (word, rest) = trailer.split_first_chunk_mut()?;
+                let (mki, tag) = rest.split_at_mut_checked(mki_len)?;
+                Some(RtcpTrailer { tag, word, mki })
+            }
+            Self::Gcm128(_) | Self::Gcm256(_) => {
+                let (tag, rest) = trailer.split_at_mut_checked(gcm::TAG_LEN)?;
+                let (word, mki) = rest.split_first_chunk_mut()?;
+                Some(RtcpTrailer { tag, word, mki })
+            }
         }
     }
 }

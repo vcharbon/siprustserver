@@ -2,7 +2,7 @@
 //! from one, prints: the whole text, so a byte of key in it fails.
 
 use srtp::sdes::{read, write, SdesError};
-use srtp::{Lifetime, MasterKey, Suite};
+use srtp::{Lifetime, MasterKey, Mki, SameKey, Suite};
 
 use crate::common::{ends, key, protected_rtp, rtp, unprotected_rtp};
 
@@ -10,8 +10,10 @@ use crate::common::{ends, key, protected_rtp, rtp, unprotected_rtp};
 fn no_debug_prints_key_material() {
     let suite = Suite::AeadAes128Gcm;
     let lifetime = Lifetime::new(5).expect("not 0");
-    let master = key(suite, 1).with_lifetime(lifetime);
-    let printed = "MasterKey { suite: AeadAes128Gcm, lifetime: Some(Lifetime(5)), .. }";
+    let mki = Mki::new(&[1, 2]).expect("an MKI");
+    let master = key(suite, 1).with_lifetime(lifetime).with_mki(mki);
+    let printed = "MasterKey { suite: AeadAes128Gcm, lifetime: Some(Lifetime(5)), \
+                   mki: Some(Mki([1, 2])), .. }";
     assert_eq!(format!("{master:?}"), printed);
     assert_eq!(format!("{:?}", write(&master)), "KeyParams { .. }");
     let sdes = read(suite, write(&master).as_str()).expect("reads");
@@ -23,6 +25,8 @@ fn no_debug_prints_key_material() {
     unprotected_rtp(&mut receiver, &packet).expect("taken");
     assert_eq!(format!("{sender:?}"), "Protector { suite: AeadAes128Gcm, sources: 1, .. }");
     assert_eq!(format!("{receiver:?}"), "Unprotector { suite: AeadAes128Gcm, sources: 1, .. }");
+    let same = sender.rekeyed(key(suite, 1)).expect_err("the key it holds");
+    assert_eq!((same, format!("{same:?}")), (SameKey, "SameKey".to_owned()));
 }
 
 /// Neither form of an error says a byte of what it refused.

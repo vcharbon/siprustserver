@@ -4,6 +4,7 @@ use core::fmt;
 
 use zeroize::Zeroizing;
 
+use crate::mki::Mki;
 use crate::suite::Suite;
 
 /// Key material of the wrong length for its suite.
@@ -14,6 +15,12 @@ pub struct KeyLengthError {
     pub key: usize,
     pub salt: usize,
 }
+
+/// The key given as a new one is the one the context runs under: its indices
+/// were used, and that context is the one to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the master key is the one the context already runs under")]
+pub struct SameKey;
 
 /// The packets a master key serves (RFC 4568 §6.1): fewer than this many SRTP
 /// packets and fewer than this many SRTCP packets.
@@ -46,11 +53,12 @@ pub(crate) enum Keying {
 }
 
 /// The master key and master salt of one direction of one session, wiped on
-/// drop. It is neither copied nor compared, and its `Debug` names the suite
-/// and the lifetime alone.
+/// drop. It is neither copied nor compared, and its `Debug` names the suite,
+/// the lifetime and the MKI alone.
 pub struct MasterKey {
     keying: Box<Keying>,
     lifetime: Option<Lifetime>,
+    mki: Option<Mki>,
 }
 
 impl MasterKey {
@@ -64,7 +72,7 @@ impl MasterKey {
         let (own_key, own_salt) = keying.parts_mut();
         fill(own_key, key);
         fill(own_salt, salt);
-        Ok(Self { keying, lifetime: None })
+        Ok(Self { keying, lifetime: None, mki: None })
     }
 
     /// The same key, retired after `lifetime`. Without one it serves 2^48 SRTP
@@ -72,6 +80,14 @@ impl MasterKey {
     #[must_use]
     pub fn with_lifetime(mut self, lifetime: Lifetime) -> Self {
         self.lifetime = Some(lifetime);
+        self
+    }
+
+    /// The same key, stated by `mki` in every packet: the sender writes it, the
+    /// receiver refuses a packet of another.
+    #[must_use]
+    pub fn with_mki(mut self, mki: Mki) -> Self {
+        self.mki = Some(mki);
         self
     }
 
@@ -88,6 +104,15 @@ impl MasterKey {
         self.lifetime
     }
 
+    /// The MKI stated for the key, if one was.
+    pub const fn mki(&self) -> Option<&Mki> {
+        self.mki.as_ref()
+    }
+
+    pub(crate) fn into_mki(self) -> Option<Mki> {
+        self.mki
+    }
+
     pub(crate) const fn keying(&self) -> &Keying {
         &self.keying
     }
@@ -98,6 +123,7 @@ impl fmt::Debug for MasterKey {
         f.debug_struct("MasterKey")
             .field("suite", &self.suite())
             .field("lifetime", &self.lifetime)
+            .field("mki", &self.mki)
             .finish_non_exhaustive()
     }
 }

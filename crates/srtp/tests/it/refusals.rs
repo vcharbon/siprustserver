@@ -175,6 +175,7 @@ fn a_key_is_retired_at_its_lifetime() {
         let (mut unbounded, _) = ends(suite, 2);
         let mut sender = Protector::new(key(suite, 1).with_lifetime(lifetime), sources(2));
         let mut receiver = Unprotector::new(key(suite, 1).with_lifetime(lifetime), sources(2));
+        let mut left = Vec::new();
         for packet in [rtp(A, 1), rtp(B, 7), rtp(A, 2)] {
             let made = protected_rtp(&mut sender, &packet).expect("within the lifetime");
             assert_eq!(protected_rtp(&mut unbounded, &packet), Ok(made.clone()));
@@ -183,7 +184,11 @@ fn a_key_is_retired_at_its_lifetime() {
                 Err(Refusal::AuthenticationFailed)
             );
             assert_eq!(unprotected_rtp(&mut receiver, &made), Ok(packet));
+            assert_eq!(sender.packets_left(), receiver.packets_left());
+            left.push(sender.packets_left().srtp);
         }
+        assert_eq!(left, [2, 1, 0]);
+        assert_eq!((sender.sources_held(), receiver.sources_held()), (2, 2));
         assert_eq!(protected_rtp(&mut sender, &rtp(A, 3)), Err(Refusal::KeyExhausted));
         let fourth = protected_rtp(&mut unbounded, &rtp(A, 3)).expect("no lifetime");
         assert_eq!(unprotected_rtp(&mut receiver, &fourth), Err(Refusal::KeyExhausted));
@@ -280,16 +285,41 @@ fn a_header_past_the_packets_end_is_refused() {
     }
 }
 
-/// A receiver that hears a source after its first wrap estimates a rollover
-/// counter of 0, and takes none of it: the limit the crate states.
+/// A receiver looks for a source it never heard at counter 0, then at counter 1
+/// for a number under 2^15, and nowhere else: the limit the crate states.
 #[test]
-fn a_source_first_heard_after_a_wrap_is_refused() {
+fn a_source_first_heard_long_after_a_wrap_is_refused() {
     for suite in Suite::ALL {
         let (mut sender, mut receiver) = ends(suite, 1);
-        let before = protected_rtp(&mut sender, &rtp(A, 65535)).expect("protected");
-        let after = protected_rtp(&mut sender, &rtp(A, 0)).expect("protected");
-        assert_eq!(unprotected_rtp(&mut receiver, &after), Err(Refusal::AuthenticationFailed));
-        assert!(unprotected_rtp(&mut receiver, &before).is_ok());
-        assert_eq!(unprotected_rtp(&mut receiver, &after), Ok(rtp(A, 0)));
+        let [_, _, low, high, last, twice] = [40_000, 5_000, 32_767, 32_768, 65_535, 0]
+            .map(|seq| protected_rtp(&mut sender, &rtp(A, seq)).expect("protected"));
+        for late in [&high, &twice, &forged(&low)] {
+            let refused = unprotected_rtp(&mut receiver, late);
+            assert_eq!(refused, Err(Refusal::AuthenticationFailed));
+        }
+        assert_eq!(receiver.sources_held(), 0);
+        for packet in [low, high, last, twice] {
+            assert!(unprotected_rtp(&mut receiver, &packet).is_ok());
+        }
+    }
+}
+
+/// Once a source has a packet taken, its index is estimated and tried once: a
+/// number under 2^15 at another counter is refused.
+#[test]
+fn a_source_heard_is_tried_at_one_index() {
+    for suite in Suite::ALL {
+        let (mut sender, mut receiver) = ends(suite, 1);
+        let (mut early, _) = ends(suite, 1);
+        let packet = protected_rtp(&mut sender, &rtp(A, 40_000)).expect("protected");
+        assert!(unprotected_rtp(&mut receiver, &packet).is_ok());
+        let at_0 = protected_rtp(&mut early, &rtp(A, 100)).expect("protected");
+        assert_eq!(unprotected_rtp(&mut receiver, &at_0), Err(Refusal::AuthenticationFailed));
+
+        let (mut sender, mut receiver) = ends(suite, 1);
+        let [first, _, _, at_1] = [100, 30_000, 60_000, 200]
+            .map(|seq| protected_rtp(&mut sender, &rtp(A, seq)).expect("protected"));
+        assert!(unprotected_rtp(&mut receiver, &first).is_ok());
+        assert_eq!(unprotected_rtp(&mut receiver, &at_1), Err(Refusal::AuthenticationFailed));
     }
 }

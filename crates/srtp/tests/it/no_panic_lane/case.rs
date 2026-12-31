@@ -4,10 +4,13 @@
 use std::num::NonZeroU16;
 
 use srtp::sdes::{self, SdesError};
-use srtp::{MasterKey, Protector, Refusal, Suite, Unprotector};
+use srtp::{MasterKey, Mki, Protector, Refusal, Suite, Unprotector};
 
-/// The most a suite adds to a packet.
-const ROOM: usize = 20;
+/// The most a suite and an MKI add to a packet.
+const ROOM: usize = 20 + Mki::MAX_LEN;
+
+/// The octets of the MKI of a session's key.
+const MKI_LENS: [usize; 4] = [0, 4, 1, Mki::MAX_LEN];
 
 /// What the contexts made of the packets of one input.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -18,8 +21,8 @@ pub struct Seen {
     pub rtcp: usize,
 }
 
-/// `input` as the packets of one session: a byte that picks the suite, then
-/// each packet behind its length in two bytes, the last one cut short.
+/// `input` as the packets of one session: a byte that picks the suite
+/// and the length of the MKI, then each packet behind its length in two bytes, the last one cut short.
 ///
 /// Each goes to the receiver as it is, which refuses it, no key having made
 /// it, and leaves it; then through the sender. What the sender takes, the
@@ -27,10 +30,16 @@ pub struct Seen {
 pub fn packets(input: &[u8]) -> Seen {
     let mut seen = Seen::default();
     let Some((pick, mut rest)) = input.split_first() else { return seen };
-    let suite = Suite::ALL[usize::from(*pick) % Suite::ALL.len()];
+    let pick = usize::from(*pick);
+    let suite = Suite::ALL[pick % Suite::ALL.len()];
+    let mki = Mki::new(&vec![5; MKI_LENS[pick / Suite::ALL.len() % MKI_LENS.len()]]);
     let key = || {
-        MasterKey::new(suite, &[7; 32][..suite.key_len()], &[9; 14][..suite.salt_len()])
-            .expect("the suite's lengths")
+        let (key, salt) = (&[7; 32][..suite.key_len()], &[9; 14][..suite.salt_len()]);
+        let key = MasterKey::new(suite, key, salt).expect("the suite's lengths");
+        match &mki {
+            Some(mki) => key.with_mki(mki.clone()),
+            None => key,
+        }
     };
     let few = NonZeroU16::new(4).expect("not 0");
     let (mut sender, mut receiver) = (Protector::new(key(), few), Unprotector::new(key(), few));

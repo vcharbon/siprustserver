@@ -24,6 +24,16 @@ const AUTH_KEY_LEN: usize = 20;
 /// The block of SHA-1: HMAC pads a shorter key with zeros to it (RFC 2104 §2).
 const HMAC_BLOCK_LEN: usize = 64;
 
+/// HMAC-SHA1 under `key`, a key of [`HMAC_BLOCK_LEN`] bytes at most. No copy of
+/// it is left behind.
+pub(crate) fn hmac_under<'a>(key: impl Iterator<Item = &'a u8>) -> Hmac<Sha1> {
+    let mut padded = Zeroizing::new([0; HMAC_BLOCK_LEN]);
+    for (to, from) in padded.iter_mut().zip(key) {
+        *to = *from;
+    }
+    Hmac::new((&*padded).into())
+}
+
 /// XORs `body` with the keystream that starts at the counter `block`, or
 /// leaves it when the counter would wrap.
 pub(crate) fn apply_keystream<C>(
@@ -48,14 +58,10 @@ impl Cm {
     pub(crate) fn derive(master: &Master<Aes128Enc>, labels: Labels) -> Self {
         let key = master.derive::<16>(labels.encryption);
         let auth = master.derive::<AUTH_KEY_LEN>(labels.authentication);
-        let mut padded = Zeroizing::new([0; HMAC_BLOCK_LEN]);
-        for (to, from) in padded.iter_mut().zip(auth.iter()) {
-            *to = *from;
-        }
         Self {
             cipher: Aes128Enc::new((&*key).into()),
             salt: master.derive_salt::<14>(labels.salt),
-            mac: Hmac::new((&*padded).into()),
+            mac: hmac_under(auth.iter()),
         }
     }
 

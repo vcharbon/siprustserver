@@ -5,22 +5,44 @@ use std::num::NonZeroU16;
 
 use rtp_wire::RtpPacket;
 
-use crate::budget::Budget;
-use crate::index::Window;
-use crate::key::MasterKey;
+use crate::budget::PacketsLeft;
+use crate::index::{first_indices, Window};
+use crate::key::{MasterKey, SameKey};
 use crate::located::{Clear, Located, ENCRYPTED, RTCP_CLEAR_LEN};
 use crate::protect::rtcp_parts;
 use crate::refusal::Refusal;
+use crate::session::Session;
 use crate::sources::Sources;
 use crate::suite::Suite;
-use crate::transform::Transforms;
+use crate::transform::RtcpTrailer;
 use crate::MAX_PACKET_LEN;
 
-/// What a receiver knows of one source: the indices it took of each kind.
+/// What a receiver knows of one source: the indices it took of each kind under
+/// its key, and the highest of SRTP under the key before.
 #[derive(Debug, Default)]
 pub(crate) struct Received {
     pub(crate) rtp: Window,
     pub(crate) rtcp: Window,
+    carried: Option<u64>,
+}
+
+impl Received {
+    /// The source under a new key: its windows are empty, since no packet of
+    /// the key before passes under this one.
+    fn under_a_new_key(&self) -> Self {
+        Self { carried: self.rtp.highest().or(self.carried), ..Self::default() }
+    }
+
+    /// The index of the packet numbered `seq`, and the other to try where the
+    /// source has none under this key.
+    fn indices(&self, seq: u16) -> Result<(u64, Option<u64>), Refusal> {
+        if self.rtp.highest().is_none() {
+            return Ok(first_indices(seq, self.carried));
+        }
+        let index = self.rtp.estimate(seq)?;
+        self.rtp.check(index)?;
+        Ok((index, None))
+    }
 }
 
 /// Unprotects the packets of one direction under one master key.
@@ -28,73 +50,117 @@ pub(crate) struct Received {
 /// Only a packet whose tag verified changes a state: the rollover counter,
 /// the replay windows, the sources held, the packets counted against the key.
 /// The indices of a refused packet can come again in a good one.
+///
+/// The tag of a packet is checked at one index, or at two while its source has
+/// had no SRTP packet taken under the key.
 pub struct Unprotector {
-    suite: Suite,
-    transforms: Transforms,
+    pub(crate) session: Session,
     pub(crate) sources: Sources<Received>,
-    pub(crate) budget: Budget,
 }
 
 impl Unprotector {
-    /// A context for `key`, of `max_sources` sources at most.
+    /// A context for `key`, of `max_sources` sources at most, each at rollover
+    /// counter 0, or 1 when its first packet taken has a number under 2^15: the
+    /// first of a session, or the one a new address or port starts again
+    /// (RFC 4568 §7.1.4).
     pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
-        Self {
-            suite: key.suite(),
-            transforms: Transforms::derive(&key),
-            sources: Sources::new(max_sources),
-            budget: Budget::new(key.lifetime()),
-        }
+        Self { session: Session::open(key), sources: Sources::new(max_sources) }
+    }
+
+    /// The context that follows this one under a new `key`, at the same address
+    /// and port. Each source goes on from the rollover counter it has here
+    /// (RFC 3711 §3.3.1), or from 0 when its first packet verifies there alone;
+    /// the packets of the new key are counted from 0. This context still takes
+    /// what the peer sent under its own key: a refusal by one leaves the packet
+    /// for the other.
+    pub fn rekeyed(&self, key: MasterKey) -> Result<Self, SameKey> {
+        let session = self.session.rekeyed(key)?;
+        Ok(Self { session, sources: self.sources.carried(Received::under_a_new_key) })
+    }
+
+    /// Whether `key` is the one this context runs under, whatever its lifetime
+    /// and MKI, told in constant time. A description that repeats the key keeps
+    /// the context.
+    pub fn holds(&self, key: &MasterKey) -> bool {
+        self.session.holds(key)
     }
 
     pub const fn suite(&self) -> Suite {
-        self.suite
+        self.session.suite
+    }
+
+    /// The packets the key still serves.
+    pub const fn packets_left(&self) -> PacketsLeft {
+        self.session.budget.left()
+    }
+
+    /// The sources that took a place, of the most the context was given.
+    pub fn sources_held(&self) -> usize {
+        self.sources.len()
     }
 
     /// Unprotects the SRTP packet `packet` in place, and answers the RTP
     /// packet at its front. Its padding, if any, is not read.
     pub fn unprotect_rtp<'b>(&mut self, packet: &'b mut [u8]) -> Result<&'b [u8], Refusal> {
-        let transform = &self.transforms.rtp;
-        let (plain_len, too_short) = plain_len(packet, self.suite.rtp_overhead())?;
-        let (front, tag) = packet.split_at_mut_checked(plain_len).ok_or(too_short)?;
+        let Self { session, sources } = self;
+        let transform = &session.transforms.rtp;
+        let (plain_len, too_short) = plain_len(packet, session.rtp_overhead())?;
+        let (front, trailer) = packet.split_at_mut_checked(plain_len).ok_or(too_short)?;
+        let (tag, mki) =
+            transform.split_rtp_trailer(trailer, session.mki().len()).ok_or(too_short)?;
         let read = RtpPacket::parse_opaque(front)?;
         let (ssrc, seq, header_len) = (read.ssrc(), read.seq().get(), read.header_len());
         let (header, body) = front.split_at_mut_checked(header_len).ok_or(too_short)?;
 
-        self.budget.check()?;
-        let window = self.sources.find(ssrc)?.map(|received| received.rtp).unwrap_or_default();
-        let index = window.estimate(seq)?;
-        window.check(index)?;
-        transform.open(&Located { ssrc, index, clear: Clear::Rtp(header) }, body, tag)?;
+        session.check_mki(mki)?;
+        session.budget.check()?;
+        let (first, other) = match sources.find(ssrc)? {
+            Some(received) => received.indices(seq)?,
+            None => first_indices(seq, None),
+        };
+        let clear = Clear::Rtp(header);
+        let mut open = |index| transform.open(&Located { ssrc, index, clear }, body, tag);
+        let index = match (open(first), other) {
+            (Ok(()), _) => first,
+            (Err(Refusal::AuthenticationFailed), Some(other)) => {
+                open(other)?;
+                other
+            }
+            (Err(refusal), _) => return Err(refusal),
+        };
 
-        self.budget.spend_rtp();
-        self.sources.take(ssrc).rtp.take(index);
+        session.budget.spend_rtp();
+        sources.take(ssrc).rtp.take(index);
         Ok(front)
     }
 
     /// Unprotects the SRTCP packet `packet` in place, and answers the RTCP
     /// packet at its front. One sent unencrypted is refused, authentic or not.
     pub fn unprotect_rtcp<'b>(&mut self, packet: &'b mut [u8]) -> Result<&'b [u8], Refusal> {
-        let transform = &self.transforms.rtcp;
-        let (plain_len, too_short) = plain_len(packet, self.suite.rtcp_overhead())?;
+        let Self { session, sources } = self;
+        let transform = &session.transforms.rtcp;
+        let (plain_len, too_short) = plain_len(packet, session.rtcp_overhead())?;
         if plain_len < RTCP_CLEAR_LEN {
             return Err(too_short);
         }
         let (front, trailer) = packet.split_at_mut_checked(plain_len).ok_or(too_short)?;
         let (header, ssrc, body) = rtcp_parts(front)?;
-        let (tag, word) = transform.split_trailer(trailer).ok_or(too_short)?;
+        let RtcpTrailer { tag, word, mki } =
+            transform.split_rtcp_trailer(trailer, session.mki().len()).ok_or(too_short)?;
+        session.check_mki(mki)?;
         let stated = u32::from_be_bytes(*word);
         if stated & ENCRYPTED == 0 {
             return Err(Refusal::Unencrypted);
         }
         let index = u64::from(stated & !ENCRYPTED);
 
-        self.budget.check()?;
-        let window = self.sources.find(ssrc)?.map(|received| received.rtcp).unwrap_or_default();
+        session.budget.check()?;
+        let window = sources.find(ssrc)?.map(|received| received.rtcp).unwrap_or_default();
         window.check(index)?;
         transform.open(&Located { ssrc, index, clear: Clear::Rtcp(header, *word) }, body, tag)?;
 
-        self.budget.spend_rtcp();
-        self.sources.take(ssrc).rtcp.take(index);
+        session.budget.spend_rtcp();
+        sources.take(ssrc).rtcp.take(index);
         Ok(front)
     }
 }
@@ -102,7 +168,7 @@ impl Unprotector {
 impl fmt::Debug for Unprotector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Unprotector")
-            .field("suite", &self.suite)
+            .field("suite", &self.session.suite)
             .field("sources", &self.sources.len())
             .finish_non_exhaustive()
     }

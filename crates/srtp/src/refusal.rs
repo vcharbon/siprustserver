@@ -29,6 +29,10 @@ pub enum Refusal {
     /// session without `UNENCRYPTED_SRTCP` never carries (RFC 4568 §6.3.2).
     #[error("an SRTCP packet sent unencrypted")]
     Unencrypted,
+    /// The packet's master key identifier is not the one of the context's key,
+    /// or it holds none (RFC 3711 §3.1): it is for another key.
+    #[error("the packet's MKI is not the key's")]
+    OtherMki,
     /// The authentication tag is not the packet's.
     #[error("the authentication tag does not verify")]
     AuthenticationFailed,

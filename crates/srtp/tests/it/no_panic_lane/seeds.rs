@@ -18,8 +18,8 @@ fn rtp(first: u8, seq: u16, after_the_ssrc: &[u8]) -> Vec<u8> {
     packet
 }
 
-fn session(suite: u8, packets: &[Vec<u8>]) -> Vec<u8> {
-    let mut input = vec![suite];
+fn session(pick: u8, packets: &[Vec<u8>]) -> Vec<u8> {
+    let mut input = vec![pick];
     for packet in packets {
         input.extend(u16::try_from(packet.len()).expect("a short packet").to_be_bytes());
         input.extend(packet);
@@ -27,7 +27,7 @@ fn session(suite: u8, packets: &[Vec<u8>]) -> Vec<u8> {
     input
 }
 
-/// One session a suite: packets over a wrap, one with a CSRC, an extension
+/// One session a suite, without an MKI and with one: packets over a wrap, one with a CSRC, an extension
 /// and padding, a repeated number, and two RTCP packets.
 ///
 /// An RTCP packet reads as RTP too, its type a payload type: each is
@@ -42,11 +42,18 @@ pub fn sessions() -> Vec<Session> {
         vec![0x80, 201, 0, 1, 0x55, 0x55, 0, 1, 0, 0, 0, 0],
         vec![0x81, 203, 0, 1, 0x55, 0x55, 0, 1],
     ];
-    ["aes-cm-hmac-sha1-80", "aes-128-gcm", "aes-256-gcm"]
-        .into_iter()
-        .zip(0..)
-        .map(|(name, suite)| Session { name, input: session(suite, &packets), rtp: 5, rtcp: 2 })
-        .collect()
+    [
+        "aes-cm-hmac-sha1-80",
+        "aes-128-gcm",
+        "aes-256-gcm",
+        "aes-cm-hmac-sha1-80 with an MKI",
+        "aes-128-gcm with an MKI",
+        "aes-256-gcm with an MKI",
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(name, pick)| Session { name, input: session(pick, &packets), rtp: 5, rtcp: 2 })
+    .collect()
 }
 
 /// Key parameters, and the suites, by their place in the crate's list, that
@@ -56,7 +63,7 @@ pub fn key_params() -> Vec<(&'static str, &'static [usize])> {
         ("inline:d0RmdmcmVCspeEc3QGZiNWpVLFJhQX1cfHAwJSoj|2^20", &[0]),
         ("inline:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHA== WSH=128 -NEW=1", &[1]),
         ("inline:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKyw=|1000", &[2]),
-        ("inline:d0RmdmcmVCspeEc3QGZiNWpVLFJhQX1cfHAwJSoj|2^20|1:4", &[]),
+        ("inline:d0RmdmcmVCspeEc3QGZiNWpVLFJhQX1cfHAwJSoj|2^20|1:4", &[0]),
         (
             "inline:d0RmdmcmVCspeEc3QGZiNWpVLFJhQX1cfHAwJSoj KDR=1 UNENCRYPTED_SRTP \
              UNENCRYPTED_SRTCP UNAUTHENTICATED_SRTP FEC_ORDER=SRTP_FEC FEC_KEY=inline:AAAA",

@@ -36,7 +36,7 @@ pub fn ends(suite: Suite, max: u16) -> (Protector, Unprotector) {
 /// as it was.
 pub fn protected_rtp(sender: &mut Protector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut buffer = packet.to_vec();
-    buffer.resize(packet.len() + sender.suite().rtp_overhead(), 0);
+    buffer.resize(packet.len() + sender.rtp_overhead(), 0);
     let before = buffer.clone();
     let made = sender.protect_rtp(&mut buffer, packet.len()).map(<[u8]>::to_vec);
     assert!(made.is_ok() || buffer == before, "a refused packet was written over");
@@ -47,7 +47,7 @@ pub fn protected_rtp(sender: &mut Protector, packet: &[u8]) -> Result<Vec<u8>, R
 /// as it was.
 pub fn protected_rtcp(sender: &mut Protector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut buffer = packet.to_vec();
-    buffer.resize(packet.len() + sender.suite().rtcp_overhead(), 0);
+    buffer.resize(packet.len() + sender.rtcp_overhead(), 0);
     let before = buffer.clone();
     let made = sender.protect_rtcp(&mut buffer, packet.len()).map(<[u8]>::to_vec);
     assert!(made.is_ok() || buffer == before, "a refused packet was written over");

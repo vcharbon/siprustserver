@@ -8,6 +8,16 @@ use crate::refusal::Refusal;
 const MAX_SRTP: u64 = 1 << 48;
 const MAX_SRTCP: u64 = 1 << 31;
 
+/// The packets a key still serves, over all its sources. It serves none of
+/// either kind once one of the two is 0: the caller negotiates a new key well
+/// before. Under SDES it does so by 2^31 packets in all at the latest, a limit
+/// no context counts for it (RFC 4568 §6.4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketsLeft {
+    pub srtp: u64,
+    pub srtcp: u64,
+}
+
 /// The packets a context took under its key, and the most it takes.
 #[derive(Debug)]
 pub(crate) struct Budget {
@@ -30,6 +40,13 @@ impl Budget {
             return Err(Refusal::KeyExhausted);
         }
         Ok(())
+    }
+
+    pub(crate) const fn left(&self) -> PacketsLeft {
+        PacketsLeft {
+            srtp: self.max_rtp.saturating_sub(self.rtp),
+            srtcp: self.max_rtcp.saturating_sub(self.rtcp),
+        }
     }
 
     pub(crate) const fn spend_rtp(&mut self) {

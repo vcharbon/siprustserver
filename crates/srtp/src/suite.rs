@@ -51,7 +51,8 @@ impl Suite {
         }
     }
 
-    /// The bytes protection adds to an RTP packet: the authentication tag.
+    /// The bytes protection adds to an RTP packet: the authentication tag. A key
+    /// that states an MKI adds its octets.
     pub const fn rtp_overhead(self) -> usize {
         match self {
             Self::AesCm128HmacSha1_80 => crate::cm::TAG_LEN,
@@ -60,7 +61,7 @@ impl Suite {
     }
 
     /// The bytes protection adds to an RTCP packet: the tag, the E flag and
-    /// the SRTCP index.
+    /// the SRTCP index. A key that states an MKI adds its octets.
     pub const fn rtcp_overhead(self) -> usize {
         self.rtp_overhead().saturating_add(SRTCP_WORD_LEN)
     }

@@ -9,20 +9,24 @@
 //!   allocates nothing.
 //! - A [`Refusal`] changes no state and leaves no plaintext: the caller's
 //!   buffer is as it was given.
-//! - A sender starts each source at rollover counter 0, and so does a
-//!   receiver. A receiver that hears a source for the first time after that
-//!   source's sequence number has wrapped refuses it for good as
-//!   [`Refusal::AuthenticationFailed`]: SDES signals no rollover counter
-//!   (RFC 4568 §6.4), and neither side is told another.
+//! - A sender starts each source at rollover counter 0: SDES signals none
+//!   (RFC 4568 §6.4). A receiver takes a source it first hears at counter 0,
+//!   or at 1 with a number under 2^15. One first heard later it refuses for
+//!   good, as [`Refusal::AuthenticationFailed`].
+//! - A new description of the session: under the same key the context is kept,
+//!   and [`Protector::holds`] and [`Unprotector::holds`] tell it; under another
+//!   key at the same address and port, `rekeyed` carries the rollover counters
+//!   on; at another address or port, `new` starts them again.
 //! - What the caller owes: a master key of its own per direction and per
-//!   session, and random (RFC 3711 §9.1); this crate cannot see that two
-//!   contexts were given the same bytes.
+//!   session, and random (RFC 3711 §9.1), never one it retired. This crate
+//!   sees a key given twice only through `holds` and `rekeyed`.
 //!
 //! No input panics: the crate indexes nothing, and every addition,
 //! subtraction and multiplication is checked, wrapping or saturating by name.
 //!
 //! Key material lives on the heap and is wiped on drop: the master key, the
-//! session salts, the AES round keys, the GHASH key and the HMAC states. Out
+//! session salts, the AES round keys, the GHASH key and the HMAC states. A
+//! context keeps no master key, only a MAC that tells it from another. Out
 //! of reach, on the stack: what the set-up of a context moves to the heap,
 //! the libraries' own copy of an HMAC key, and the keystream of the last
 //! packet.
@@ -50,20 +54,25 @@
 mod budget;
 mod cm;
 mod gcm;
+mod identity;
 mod index;
 mod kdf;
 mod key;
 mod located;
+mod mki;
 mod protect;
 mod refusal;
 pub mod sdes;
+mod session;
 mod sources;
 mod suite;
 mod transform;
 mod unprotect;
 
+pub use budget::PacketsLeft;
 pub use index::REPLAY_WINDOW;
-pub use key::{KeyLengthError, Lifetime, MasterKey};
+pub use key::{KeyLengthError, Lifetime, MasterKey, SameKey};
+pub use mki::Mki;
 pub use protect::Protector;
 pub use refusal::Refusal;
 pub use suite::Suite;
