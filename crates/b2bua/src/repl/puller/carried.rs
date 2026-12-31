@@ -5,8 +5,10 @@
 //! left is dropped as the `Delete` the tail never sent would have dropped it.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures_util::FutureExt;
 use repl_net::frame::Watermark;
 
 use super::Puller;
@@ -157,12 +159,13 @@ impl Puller {
     /// takeover copy hears each drop as its primary's applied `Delete`
     /// (ADR-0047 D7); on the Reclaim flow the router is told of each drop as
     /// of a backup's applied delete (ADR-0047 D8), ahead of the bulk reclaim.
-    /// Counted on `b2bua_repl_bootstrap_swept_total` and lined once when any
+    /// A copy whose drop panics is spared, and the sweep goes on. Counted on `b2bua_repl_bootstrap_swept_total` and lined once when any
     /// copy went.
     pub(super) async fn sweep_uncarried(&self, pass: PassId, at: Watermark) {
         let mut swept = 0u64;
         for (call_ref, copy) in self.carried.caught_up(pass, at.gen) {
-            if self.drop_uncarried(&call_ref, copy).await {
+            let dropped = AssertUnwindSafe(self.drop_uncarried(&call_ref, copy));
+            if dropped.catch_unwind().await.unwrap_or_else(|_| self.spared_by_a_panic(&call_ref)) {
                 swept += 1;
             }
         }
@@ -174,6 +177,21 @@ impl Puller {
             "bootstrap_swept",
             &format!("dropped {swept} copies an earlier pass carried and the last one did not"),
         );
+    }
+
+    /// `false`: the drop of the copy of `call_ref` panicked, and the copy stays
+    /// to its takeover or its TTL on the Backup flow, to its reclaim on the
+    /// other, whose parties end it.
+    fn spared_by_a_panic(&self, call_ref: &str) -> bool {
+        self.metrics.bump_repl_record_panic();
+        tracing::error!(
+            node = observe::node(),
+            peer = %self.peer_ordinal(),
+            flow = self.flow_label(),
+            call_ref,
+            "the drop of a copy the last pass did not carry panicked; the sweep goes on past it"
+        );
+        false
     }
 
     /// Drop `call_ref`, held as `copy` when a pass carried it; `false` when it

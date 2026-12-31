@@ -289,7 +289,7 @@ plain_counters! {
     ) => replica_reap_panics, bump_replica_reap_panic, replica_reap_panics_total;
     REPL_RECORD_PANICS = (
         "b2bua_repl_record_panics_total",
-        "replicated records whose handling panicked, the stream going on past each: a backup drops the call's replica and tells its primary, a node taking the call back stores the record unread — expected 0",
+        "replicated records whose handling panicked, the stream going on past each: a backup drops the call's replica and tells its primary, a node taking the call back stores the record unread; the drop of a copy a bootstrap's last pass did not carry counts too — expected 0",
     ) => repl_record_panics, bump_repl_record_panic, repl_record_panics_total;
     REAPER_VERDICTS = (
         "b2bua_reaper_verdicts_total",

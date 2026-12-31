@@ -113,8 +113,10 @@ What a panic outside a call's own task costs, each counted once:
   is taken over. A `Delete` of an answered call drops the copy; one that states no answer over a
   copy whose primary published none leaves it, as the guard of ADR-0031 D3 may owe, to a takeover
   or its TTL. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
-  the boundaries above; over a copy it does not follow, that copy stays. No run of these ends the
-  puller: each is told and counted, and a puller made again would read a scan's from the first key.
+  the boundaries above; over a copy it does not follow, that copy stays. The drop of a copy the
+  last pass of a bootstrap did not carry (`repl/puller/carried.rs`) has the same boundary: the
+  copy stays and the sweep goes on. No run of these ends the puller: each is told and counted,
+  and a puller made again would read a scan's from the first key.
 
 The router's loop and a proxy's recv shard end once messages of 32 calls panicked in a row
 (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
