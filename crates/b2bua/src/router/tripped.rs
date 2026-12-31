@@ -14,7 +14,9 @@ use b2bua_core::caps::Tripped;
 use b2bua_core::unread_description::{acknowledges, answer_in_prack, pracked};
 use b2bua_sdk::event::CallEvent;
 use call::Call;
-use sip_message::{Method, PastDescription, SipMessage, SipResponse};
+use sip_message::{Method, SipMessage, SipResponse};
+
+use super::dialog_gate::Unusable;
 
 use super::commit::commit_safepoint;
 use super::RouterCtx;
@@ -73,7 +75,7 @@ pub(super) async fn fail_answering(
 }
 
 /// End `call_ref` for `event`, received on `source_leg_id`, whose description
-/// passes `past` of its bound and which cannot be refused (an ACK, a PRACK, a
+/// cannot be used, for `why`, and which cannot be refused (an ACK, a PRACK, a
 /// response below 300): no rule read it, and the call ends as one whose turn
 /// crossed a cap ([`fail_turn`]), the reliability of its provisionals kept
 /// ([`b2bua_core::unread_description`]). The caller holds the per-call lock.
@@ -81,7 +83,7 @@ pub(super) async fn end_unread(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     (event, source_leg_id): (&CallEvent, &str),
-    past: PastDescription,
+    why: Unusable,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
@@ -96,12 +98,21 @@ pub(super) async fn end_unread(
         pracked(call, event, source_leg_id, &config, &owners, (&mut *turn, now_ms))
     });
     super::notes::drain_discarded(ctx, turn);
-    let fact = crate::turn_notes::TraceFact {
-        kind: "description.past_bound",
-        at_ms: now_ms,
-        detail: format!("{past}: the call ends"),
+    let (kind, detail, failure) = match why {
+        Unusable::PastBound(past) => {
+            ("description.past_bound", past.to_string(), HandlerFailure::PastDescription(past))
+        }
+        #[cfg(feature = "media")]
+        Unusable::KeysRefused(why) => {
+            ("media.keys_refused", why.label().to_string(), HandlerFailure::KeysRefused(why))
+        }
     };
-    let why = (HandlerFailure::PastDescription(past), fact);
+    let fact = crate::turn_notes::TraceFact {
+        kind,
+        at_ms: now_ms,
+        detail: format!("{detail}: the call ends"),
+    };
+    let why = (failure, fact);
     Box::pin(discard(ctx, call_ref, Some((event, answer)), why, safepoint, now_ms)).await;
 }
 

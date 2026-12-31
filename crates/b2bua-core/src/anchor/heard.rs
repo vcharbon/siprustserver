@@ -80,7 +80,7 @@ fn stated_by(call: &Call, anchor: &CallAnchor, dialog: &EarlyKey, sdp: &[u8]) ->
 
 /// Whether the INVITE that dialled `leg_id` made an offer; the caller's own,
 /// where the record keeps no image of the one dialled.
-fn dialled_an_offer(call: &Call, leg_id: &str) -> bool {
+pub(super) fn dialled_an_offer(call: &Call, leg_id: &str) -> bool {
     let leg = call.b_legs.iter().find(|leg| leg.leg_id == leg_id);
     let sent = leg.and_then(|leg| read_stored(&leg.dialled_sent()?.image).ok());
     match sent {
@@ -149,7 +149,7 @@ fn media_line(call: &Call, sdp: Option<&[u8]>) -> usize {
 
 /// Whether `resp`, from `leg_id`, answers the INVITE that dialled that leg,
 /// a leg the stack dials.
-fn answers_dialling_invite(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
+pub(super) fn answers_dialling_invite(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
     let Some(leg) = call.b_legs.iter().find(|l| l.leg_id == leg_id) else { return false };
     resp.cseq().method() == Method::Invite
         && leg.dialled_cseq() == Some(i64::from(resp.cseq().seq()))

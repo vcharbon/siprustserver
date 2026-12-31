@@ -44,7 +44,7 @@ mod relay;
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, FarKeys, FarSecurity,
-    HeldOffer, KeyRef, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
+    HeldOffer, KeyRef, KeysRefused, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
     MediaSources, NoticeAddress, OurKey, PartyAddress, PartyKey, Release, SecuredSide,
     SideSecurity, SrtpSuite, Statement, Told, ToldKeys, Unaddressed, Unbuilt, ANCHOR_EXT,
     EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
@@ -170,7 +170,8 @@ fn opening(session: &str, pair: &str, features: &FeatureActivations) -> Open {
 /// `treated`, the treatment of the call whose caller's INVITE is
 /// `a_invite`, once `anchor`, the relay the worker was given, granted a
 /// routed call its session within `budget`, on the relay interfaces its
-/// route states, so the INVITE the route dials names the relay. A route the
+/// route states, so the INVITE the route dials names the relay. An offer
+/// whose media keys are refused gets a 488, the relay not asked. A route the
 /// relay grants no session is refused ([`refused`]), its session still owed
 /// unless the birth turn's opening was refused before the relay was asked. A
 /// final the call's birth turn treats it with owes no session; a final of a
@@ -186,6 +187,14 @@ pub(crate) async fn allocated(
 ) -> Initial {
     match (anchor, treated) {
         (Some(anchoring), Initial::Route { mut call, route }) => {
+            if let Some(why) = keys_refused(&anchoring, &route.features, a_invite) {
+                let mut call = *call;
+                if anchoring.birth {
+                    disown_session(&mut call);
+                }
+                let refused = rejected(call, a_invite, config, now_ms, (488, why.reason()));
+                return Initial::Final(Box::new(refused));
+            }
             match anchoring.allocate(&mut call, &route.features, budget).await {
                 Ok(()) if out_of_reach(&call, a_invite) => {
                     Initial::Final(Box::new(unreachable(*call, a_invite, config, now_ms)))
@@ -266,11 +275,36 @@ pub(crate) fn obligations(given: bool) -> ObligationSet {
 /// `call`, whose caller's INVITE is `a_invite`, refused because the relay
 /// granted it no session: its caller gets a 503 (ADR-0022).
 fn refused(call: Call, a_invite: &SipRequest, config: &B2buaConfig, now_ms: i64) -> HandlerResult {
+    rejected(call, a_invite, config, now_ms, (503, NO_ANCHOR_REASON.to_string()))
+}
+
+/// Why the offer of `a_invite` is refused for its media keys on a call routed
+/// by `features`: a worker that seals no key refuses none.
+fn keys_refused(
+    anchoring: &Anchoring<'_>,
+    features: &FeatureActivations,
+    a_invite: &SipRequest,
+) -> Option<KeysRefused> {
+    anchoring.relay.keys()?;
+    let security = features.media_security.as_ref().map(|security| &security.caller);
+    let plain = SideSecurity::Plain;
+    b2bua_core::anchor::first_offer_refused(security.unwrap_or(&plain), a_invite.sdp()?)
+}
+
+/// `call`, whose caller's INVITE is `a_invite`, ended with the final
+/// `(status, reason)`.
+fn rejected(
+    call: Call,
+    a_invite: &SipRequest,
+    config: &B2buaConfig,
+    now_ms: i64,
+    (status, reason): (u16, String),
+) -> HandlerResult {
     crate::initial_invite::reject_call(
         call,
         a_invite,
-        503,
-        Some(NO_ANCHOR_REASON.to_string()),
+        status,
+        Some(reason),
         None,
         &[],
         &config.minted_final_advertisement,
@@ -296,15 +330,5 @@ fn unreachable(
     config: &B2buaConfig,
     now_ms: i64,
 ) -> HandlerResult {
-    crate::initial_invite::reject_call(
-        call,
-        a_invite,
-        488,
-        Some(FOREIGN_FAMILY_REASON.to_string()),
-        None,
-        &[],
-        &config.minted_final_advertisement,
-        now_ms,
-        TerminationCause::Admission,
-    )
+    rejected(call, a_invite, config, now_ms, (488, FOREIGN_FAMILY_REASON.to_string()))
 }

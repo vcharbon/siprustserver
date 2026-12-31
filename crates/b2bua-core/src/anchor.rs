@@ -27,6 +27,7 @@ mod exchange;
 mod foreign;
 mod gone;
 mod heard;
+mod negotiated;
 mod port;
 mod reach;
 mod secured;
@@ -43,13 +44,15 @@ pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewi
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};
+pub(crate) use negotiated::breaks_negotiation;
+pub use negotiated::{first_offer_refused, unsecured_offer_rules};
 pub use port::{
     AnchorCommand, Direction, Far, FarKeys, FarSecurity, KeyRef, NoticeAddress, Release,
     Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
 pub(crate) use secured::in_the_clear;
-pub use secured::{OurKey, PartyKey, SecuredSide, ToldKeys};
+pub use secured::{KeysRefused, OurKey, PartyKey, SecuredSide, ToldKeys};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,

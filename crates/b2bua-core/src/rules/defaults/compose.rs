@@ -94,5 +94,6 @@ pub fn default_rules_with(options: &ComposeOptions) -> Vec<RuleDefinition> {
         rules.extend(crate::rules::refer_transfer::transfer_rules());
     }
     rules.extend(crate::anchor::foreign_family_rules());
+    rules.extend(crate::anchor::unsecured_offer_rules());
     rules
 }

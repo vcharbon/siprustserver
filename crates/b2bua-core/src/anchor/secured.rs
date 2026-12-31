@@ -10,8 +10,8 @@ use call::features::SrtpSuite;
 use serde::{Deserialize, Serialize};
 use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
 use sip_message::sdp_secure::{
-    accept_answer, accept_later_offer, accept_offer, secure_description, stream_security,
-    StatedSecurity, StreamSecurity,
+    accept_answer, accept_later_offer, accept_offer, accept_plain_offer, secure_description,
+    stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamSecurity,
 };
 
 use super::{granted_in, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
@@ -55,6 +55,46 @@ pub struct PartyKey {
 pub struct ToldKeys {
     pub party: KeyHandle,
     pub ours: OurKey,
+}
+
+/// Why a description is refused for the keys it states, or lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeysRefused {
+    Offer(OfferRefused),
+    Answer(AnswerRefused),
+}
+
+impl KeysRefused {
+    /// The reason's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Offer(OfferRefused::NoSrtp) => "no-srtp",
+            Self::Offer(OfferRefused::NoSuite) => "no-suite",
+            Self::Offer(OfferRefused::SrtpNotAllowed) => "srtp-not-allowed",
+            Self::Offer(OfferRefused::Downgrade) => "downgrade",
+            Self::Offer(OfferRefused::SuiteChanged) => "suite-changed",
+            Self::Offer(OfferRefused::OwnKeyReturned)
+            | Self::Answer(AnswerRefused::OwnKeyReturned) => "own-key-returned",
+            Self::Answer(AnswerRefused::BadAnswer) => "bad-answer",
+        }
+    }
+
+    /// The reason phrase of the 488 an offer refused for it gets.
+    pub fn reason(self) -> String {
+        format!("Not Acceptable Here - {}", self.label())
+    }
+}
+
+impl From<OfferRefused> for KeysRefused {
+    fn from(why: OfferRefused) -> Self {
+        Self::Offer(why)
+    }
+}
+
+impl From<AnswerRefused> for KeysRefused {
+    fn from(why: AnswerRefused) -> Self {
+        Self::Answer(why)
+    }
 }
 
 impl From<ToldKeys> for FarKeys {
@@ -111,7 +151,11 @@ impl SecuredSide {
     }
 
     /// The line taken of `offer`, the party's, the suite `in_use` staying.
-    fn of_offer(&self, offer: &StreamSecurity, in_use: Option<SrtpSuite>) -> Option<PartyKey> {
+    fn of_offer(
+        &self,
+        offer: &StreamSecurity,
+        in_use: Option<SrtpSuite>,
+    ) -> Result<Option<PartyKey>, KeysRefused> {
         let ours = self.handles();
         let taken = match in_use {
             Some(suite) => accept_later_offer(offer, suite.name(), &ours),
@@ -120,12 +164,16 @@ impl SecuredSide {
                 accept_offer(offer, &allowed, &ours)
             }
         };
-        PartyKey::of(taken.ok()?)
+        Ok(PartyKey::of(taken?))
     }
 
     /// The line taken of `answer`, the party's, to the lines `offered` it.
-    fn of_answer(&self, answer: &StreamSecurity, offered: &[CryptoLine]) -> Option<PartyKey> {
-        PartyKey::of(accept_answer(answer, offered, &self.handles()).ok()?)
+    fn of_answer(
+        &self,
+        answer: &StreamSecurity,
+        offered: &[CryptoLine],
+    ) -> Result<Option<PartyKey>, KeysRefused> {
+        Ok(PartyKey::of(accept_answer(answer, offered, &self.handles())?))
     }
 
     fn handles(&self) -> Vec<KeyHandle> {
@@ -172,8 +220,24 @@ impl CallAnchor {
         part: Part<'_>,
         sdp: &[u8],
     ) -> Option<PartyKey> {
-        let secured = self.side(side).secured.as_ref()?;
-        let stated = stream_security(sdp)?;
+        self.judged(side, early, part, sdp).ok().flatten()
+    }
+
+    /// [`line_taken`](Self::line_taken), or why the description is refused:
+    /// one of SRTP on a plain side too. A description with no stream to
+    /// anchor states no line, and is not refused.
+    pub(super) fn judged(
+        &self,
+        side: AnchorSideId,
+        early: Option<&EarlyKey>,
+        part: Part<'_>,
+        sdp: &[u8],
+    ) -> Result<Option<PartyKey>, KeysRefused> {
+        let Some(stated) = stream_security(sdp) else { return Ok(None) };
+        let Some(secured) = self.side(side).secured.as_ref() else {
+            accept_plain_offer(&stated)?;
+            return Ok(None);
+        };
         match part {
             Part::Offer => {
                 let in_use = self.line_in_effect(side, early).map(|line| line.suite);

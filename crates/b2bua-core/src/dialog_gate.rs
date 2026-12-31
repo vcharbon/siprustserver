@@ -118,6 +118,11 @@ pub enum Verdict {
     /// An ACK, a PRACK or a response whose description passes this part of
     /// its bound: the message goes no further and the call ends.
     EndsCall(PastDescription),
+    /// An ACK, a PRACK or a response whose description breaks the negotiation
+    /// of its party's media keys, for this reason (RFC 4568 §5.1.3): the
+    /// message goes no further and the call ends.
+    #[cfg(feature = "media")]
+    KeysRefused(crate::anchor::KeysRefused),
     /// An ACK naming no dialog that takes it: dropped unanswered (§17.1.1.3).
     Drop,
     /// An ACK of an INVITE the record holds no final sent for, on a call no
@@ -157,6 +162,8 @@ impl Verdict {
             | Verdict::Stray
             | Verdict::RoundEnded
             | Verdict::LateProvisional => None,
+            #[cfg(feature = "media")]
+            Verdict::KeysRefused(_) => None,
         }
     }
 
@@ -178,6 +185,8 @@ impl Verdict {
             | Verdict::Stray
             | Verdict::RoundEnded
             | Verdict::LateProvisional => None,
+            #[cfg(feature = "media")]
+            Verdict::KeysRefused(_) => None,
         }
     }
 }
@@ -201,19 +210,18 @@ pub fn verdict(
         SipMessage::Request(req) => request_verdict(call, leg_id, req),
     };
     match read {
-        Verdict::Pass(resolved) => {
-            past_description(call, leg_id, message, &resolved).unwrap_or(Verdict::Pass(resolved))
-        }
+        Verdict::Pass(resolved) => unusable_description(call, leg_id, message, &resolved)
+            .unwrap_or(Verdict::Pass(resolved)),
         refused => refused,
     }
 }
 
 /// What the gate makes of `message`, which `leg_id` of `call` takes as
 /// `resolved` says, for the description it carries; `None` where it carries
-/// none past the bound, or one nothing negotiates with: outside any exchange,
+/// none past the bound nor against its party's keys, or one nothing negotiates with: outside any exchange,
 /// on a leg going away, in the response of a fork another dialog of its leg
 /// won over, or in an INVITE naming no dialog, a copy of the caller's.
-fn past_description(
+fn unusable_description(
     call: &Call,
     leg_id: &str,
     message: &SipMessage,
@@ -238,8 +246,14 @@ fn past_description(
     if status.is_some() && leg.and_then(|leg| leg.dialogs.confirmed()).is_some_and(won_over) {
         return None;
     }
-    let past = DescriptionBound::DEFAULT.past(description)?;
-    Some(if offers { Verdict::DescriptionTooLarge(past) } else { Verdict::EndsCall(past) })
+    match DescriptionBound::DEFAULT.past(description) {
+        Some(past) if offers => Some(Verdict::DescriptionTooLarge(past)),
+        Some(past) => Some(Verdict::EndsCall(past)),
+        #[cfg(feature = "media")]
+        None => crate::anchor::breaks_negotiation(call, leg_id, message).map(Verdict::KeysRefused),
+        #[cfg(not(feature = "media"))]
+        None => None,
+    }
 }
 
 /// How the gate reads `req` arriving on `leg_id` of `call`, whoever served it.

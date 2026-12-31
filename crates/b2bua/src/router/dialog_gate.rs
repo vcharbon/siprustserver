@@ -27,6 +27,16 @@ use b2bua_sdk::event::CallEvent;
 
 pub(super) use b2bua_core::dialog_gate::note_in_order;
 
+/// Why a description cannot be used.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unusable {
+    /// It passes this part of its bound.
+    PastBound(PastDescription),
+    /// It breaks the negotiation of its party's media keys.
+    #[cfg(feature = "media")]
+    KeysRefused(b2bua_core::anchor::KeysRefused),
+}
+
 /// What the gate made of an event.
 pub(super) enum Gate {
     /// The event reaches the rules, its message resolved.
@@ -35,9 +45,9 @@ pub(super) enum Gate {
     /// caller to send through the call's outbox, and the dialog it was taken
     /// in order on, if any.
     Answered { answer: Option<Box<SipResponse>>, in_order: Option<Resolved> },
-    /// A message carrying a description past this part of its bound that
-    /// nothing can refuse: it reaches no rule, and the call ends.
-    EndsCall(PastDescription),
+    /// A message carrying a description that cannot be used and that nothing
+    /// can refuse: it reaches no rule, and the call ends.
+    EndsCall(Unusable),
     /// A response that answers nothing of this stack's, dropped unread.
     Dropped,
     /// A response owed nothing, dropped unread and unanswered: a 2xx to an
@@ -62,8 +72,10 @@ pub(super) fn admit(
         Verdict::Pass(resolved) => return Gate::Pass(resolved),
         Verdict::EndsCall(past) => {
             ctx.metrics.record_description_past_bound(past);
-            return Gate::EndsCall(past);
+            return Gate::EndsCall(Unusable::PastBound(past));
         }
+        #[cfg(feature = "media")]
+        Verdict::KeysRefused(why) => return Gate::EndsCall(Unusable::KeysRefused(why)),
         Verdict::Stray => return Gate::Dropped,
         Verdict::RoundEnded => {
             ctx.metrics.bump_late_2xx_dropped();
@@ -95,6 +107,8 @@ pub(super) fn admit(
             build_488(req, past)
         }
         Verdict::OutOfOrder => build_bare_500(req),
+        #[cfg(feature = "media")]
+        Verdict::KeysRefused(_) => return Gate::Dropped,
         Verdict::NoDialog
         | Verdict::Pass(_)
         | Verdict::EndsCall(_)

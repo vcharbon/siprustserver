@@ -95,3 +95,8 @@ pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
 pub(crate) fn foreign_family_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
     Vec::new()
 }
+
+/// No rule: no side is secured without the feature.
+pub(crate) fn unsecured_offer_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
+    Vec::new()
+}
