@@ -64,6 +64,8 @@ describe("a failed call reduced", () => {
     ["nothing it drew: a plain call of 14 messages fails so", "CallFlow"],
     ["cancel+2796ms (no CANCEL was sent)", "CallFlow"],
     ["end=callee-bye", "defineBasicCase"],
+    ["end=callee-bye (no BYE was sent)", "defineBasicCase"],
+    ["end=cancel-after-final (no CANCEL was sent)", "CallFlow"],
     ["win=later-fork, 1xx=reliable", "CallFlow"],
     ["hdr:emoji, end=callee-bye", "CallFlow"],
     ["drop-rate=0.03, 1xx=reliable", "none"],

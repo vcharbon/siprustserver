@@ -102,7 +102,7 @@ export interface Jobs {
    * Calls a lane's system with legal calls drawn at random, as a job: it outlives the session.
    * 1. `yield* fuzz({ lane })` answers the job's number, and `(yield* job(12)).ended()` waits for its end. `stop` of `job:12` ends its calls, then the job; a stopped job lists no failure.
    * 2. `failures()` of the job groups its failed calls. Of one, `ladder()` draws the call and `replay()` places it again. Both `replay` and `minimise` take the lane as `run` does.
-   * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages. Where it finds that a plain call as long, or one of as many messages, fails too, it names that length or that count in place of the words: a word then only made the call longer, or added messages.
+   * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages. Where a plain call as long fails too, or one of as many messages, it names that length or that count in place of the words: a word then only made the call longer, or added messages. Where the words stay, `steps` says what the plain calls showed, such as one that fails at its first INFO.
    * 4. To keep it, write that call as a case in a file of the workspace, in the `form` that `minimise()` names, with what the right system sends as its steps and checks. `load` and `run` it: it fails until the system is corrected. Commit the file.
    */
   fuzz(options: FuzzOptions): Effect.Effect<StartedJob, JobRefused>

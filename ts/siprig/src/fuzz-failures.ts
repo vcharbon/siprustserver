@@ -28,7 +28,7 @@ const JUDGED = /^read (.+)\/TRIAGE\.md$/m
 const NEEDS = /^needs: (.*)$/m
 
 /** What `callfuzz-out minimise` names where the plainest call that is answered fails, or a plain call once it lasts, and the shape word a basic case holds beside it. */
-const BASIC = /^(?:nothing it drew: (?:the plainest call fails so|a plain call (?:held|that rang) .*)|end=callee-bye)$/
+const BASIC = /^(?:nothing it drew: (?:the plainest call fails so|a plain call (?:held|that rang) .*)|end=callee-bye(?: \(no BYE was sent\))?)$/
 
 /**
  * The words of a draw that no case holds: a network that loses, repeats or
