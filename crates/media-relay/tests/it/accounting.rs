@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use media_relay_core::{Release, SessionId, Side};
 use sip_clock::testkit::advance_settled;
+use sip_net::BindUdpOpts;
 
-use crate::plain::{at, Costs, Plain};
+use crate::plain::{at, Costs, Plain, FIRST_PORT};
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -46,5 +47,27 @@ async fn the_surplus_of_a_flood_and_what_a_release_leaves_unread_are_counted() {
     assert_eq!(counted, u64::from(sent));
     let sent_on = report.side(Side::B).unwrap().counters.sent.packets;
     assert_eq!(bob.heard().len() as u64, sent_on, "what was sent, and nothing after");
+    scene.relay.close().await.unwrap();
+}
+
+/// The RTCP port is another's, which the network takes its time to say: what
+/// reached the RTP port meanwhile is counted as the port is unbound.
+#[tokio::test(start_paused = true)]
+async fn what_reached_the_rtp_port_of_a_pair_refused_is_counted() {
+    let rtcp = FIRST_PORT + 1;
+    let scene = Plain::new(Costs { bind: Some((rtcp, 100 * MS)), ..Costs::default() });
+    let _squatter = scene.net.bind_udp(BindUdpOpts::new(at(rtcp), 8)).await.unwrap();
+    let alice = scene.party(ALICE).await;
+    let relay = scene.relay.clone();
+    let opening = tokio::spawn(async move { relay.allocate(SESSION, Side::A).await });
+    advance_settled(MS).await;
+    for number in 0..3 {
+        alice.send(number, at(FIRST_PORT)).await;
+    }
+    advance_settled(100 * MS).await;
+
+    assert_eq!(opening.await.unwrap().unwrap().rtp, FIRST_PORT + 2, "the next pair binds");
+    assert_eq!(scene.relay.status().await.unwrap().stale_arrivals, 3);
+    scene.relay.release(SESSION).await.unwrap();
     scene.relay.close().await.unwrap();
 }
