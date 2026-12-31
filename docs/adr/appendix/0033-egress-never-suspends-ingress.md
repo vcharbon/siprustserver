@@ -69,14 +69,14 @@ the one await with no timeout, no queue and no drop policy.
 
 **A recv shard states its liveness.** Each proxy shard stamps the instant
 it dequeued a packet and clears the stamp when it returns to waiting
-(`sip_proxy::liveness::ShardPulse`). A shard still on one packet past
+(`shared_loop::LoopPulse`). A shard still on one packet past
 `PROXY_SHARD_STALL_MS` (2 000) fails `/readyz` and `/healthz` (ADR-0046
 D4) and raises the gauge `sip_proxy_recv_shards_stalled`. This is the only
 signal that tells a parked shard from an idle one; the activity meters
 cannot.
 The b2bua worker's two loops, the transaction owner (recv, timer wheel,
-sweep) and the router, state theirs the same way (`sip_txn::LoopPulse`,
-`b2bua::loops`): one on a piece of work past `B2BUA_LOOP_STALL_MS` turns
+sweep) and the router, state theirs the same way
+(`b2bua::loops`): one on a piece of work past `B2BUA_LOOP_STALL_MS` turns
 `/ready` and `/healthz` to 503 and raises `b2bua_loop_stalled{loop}`;
 `/healthz` counts only the time the control thread ran
 (`Awake::ran_since_on_its_runtime`), so a process frozen whole reads live at
