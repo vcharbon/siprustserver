@@ -44,6 +44,7 @@ mod rtcp_port;
 mod scene;
 mod sealed_keys;
 mod secured;
+mod secured_exchanges;
 mod secured_local_answers;
 mod secured_refusals;
 mod secured_repeats;
