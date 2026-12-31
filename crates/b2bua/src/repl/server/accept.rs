@@ -40,7 +40,9 @@ impl ReplServer {
                                 "replication listener accepting again"
                             );
                         }
-                        while serves.try_join_next().is_some() {}
+                        while let Some(ended) = serves.try_join_next() {
+                            self.note_end(ended);
+                        }
                         if serves.len() >= self.config.max_connections {
                             self.count_dropped("cap");
                             if !std::mem::replace(&mut capped, true) {
@@ -73,7 +75,7 @@ impl ReplServer {
                         tokio::time::sleep(ACCEPT_PAUSE).await;
                     }
                 },
-                Some(_) = serves.join_next() => {}
+                Some(ended) = serves.join_next() => self.note_end(ended),
             }
         }
     }

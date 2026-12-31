@@ -1,7 +1,11 @@
 //! The store-side seam the drain reads through: a live body and the per-ref
 //! metadata the [`Frame::Data`](repl_net::frame::Frame::Data) carrying it states.
 
+use std::any::Any;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+
+use futures_util::FutureExt;
 
 use crate::store::PartitionRole;
 
@@ -91,4 +95,14 @@ pub trait BodySource: Send + Sync {
     fn scan_refs_backed_by(&self, _primary: &str, _backup: &str) -> Vec<String> {
         Vec::new()
     }
+}
+
+/// [`BodySource::read_entry`], a panic of it contained to the entry (ADR-0051 §5).
+pub(in crate::repl) async fn read_behind_a_boundary(
+    source: &dyn BodySource,
+    role: PartitionRole,
+    primary: &str,
+    call_ref: &str,
+) -> Result<Option<(Arc<[u8]>, RefMeta)>, Box<dyn Any + Send>> {
+    AssertUnwindSafe(source.read_entry(role, primary, call_ref)).catch_unwind().await
 }

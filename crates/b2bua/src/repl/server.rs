@@ -62,12 +62,14 @@
 //!   to the calls `caller` backs up — ADR-0014 Option B).
 //!
 //! ## Lock discipline (ADR-0011 X8)
-//! `drain_since` reads bodies without holding the changelog or call-DB lock
+//! `drain` reads bodies without holding the changelog or call-DB lock
 //! across the read/await; the serve-loop never holds a lock across a `send`.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use repl_net::frame::{Frame, Op, Partition, Watermark, PROTO_VER};
 use repl_net::transport::{ReplicationConnection, SendError};
 
@@ -278,7 +280,7 @@ impl ReplServer {
         let _recv = AbortOnDrop(observe::spawn_keeping_node(shared_loop::run({
             let conn = conn.clone();
             let changelog = self.changelog.clone();
-            let source = self.source.clone();
+            let server = self.clone();
             let peer = caller.to_string();
             async move {
                 while let Some(frame) = conn.recv().await {
@@ -289,7 +291,7 @@ impl ReplServer {
                         Frame::ReplicaRefused { call_ref, incarnation, .. }
                             if partition == Partition::Bak =>
                         {
-                            source.backup_refused(&peer, &call_ref, incarnation.as_deref());
+                            server.take_refusal(&peer, &call_ref, incarnation.as_deref());
                         }
                         _ => {}
                     }
@@ -332,40 +334,25 @@ impl ReplServer {
         let mut streamed_full_batch = false;
         let mut next_noop = sip_clock::deadline::from_now(self.config.noop_interval);
         loop {
-            let frames = self
+            let drained = self
                 .changelog
-                .drain_since(caller, partition, w, BATCH, self.source.as_ref(), role, &primary)
+                .drain(caller, partition, w, BATCH, self.source.as_ref(), role, &primary)
                 .await;
-            let n = frames.len();
-            for frame in frames {
-                let at = match &frame {
-                    Frame::Data { at, .. } => Some(*at),
-                    _ => None,
-                };
+            for call_ref in &drained.lost {
+                self.lose_entry(caller, partition, call_ref);
+            }
+            for frame in drained.frames {
                 if self.send_or_skip(conn, frame, caller, flow).await.is_err() {
                     return;
                 }
-                if let Some(at) = at {
-                    w = at; // advance past what we just sent.
-                }
             }
-            if n == BATCH {
+            w = drained.through.unwrap_or(w);
+            if drained.taken == BATCH {
                 // Full batch → more likely pending: stream the next immediately.
                 streamed_full_batch = true;
                 continue;
             }
 
-            // Caught up. The cursor (and the Noop it rides on) advances ONLY past
-            // entries actually sent — NEVER to a separately-read `head()`.
-            // `drain_since` snapshots under the changelog lock and reads bodies
-            // with it dropped, so a concurrent bump for this (peer, partition)
-            // could land between the snapshot and a later head read; jumping `w`
-            // over it excluded the entry from every future drain
-            // (`Bound::Excluded(w)`) and the Noop persisted the too-high
-            // watermark across reconnects. A skipped Put self-healed on the
-            // call's next flush; a skipped DELETE never re-bumps — the backup
-            // held the dead call until its body-TTL backstop.
-            //
             // Noop on the catch-up edge (first-ever, or after draining a real
             // backlog) and every `noop_interval` after the last one, so the
             // puller's idle bound never fires on a live stream.
@@ -445,13 +432,20 @@ impl ReplServer {
 
     /// Await a send for at most [`ServeConfig::send_stall`]. A send still
     /// blocked then is a peer that stopped reading: the caller drops the stream.
+    /// One that panics sent nothing, a frame being encoded whole before its first
+    /// byte leaves, and is refused.
     pub(super) async fn bounded(
         &self,
         send: impl std::future::Future<Output = Result<(), repl_net::transport::SendError>>,
         caller: &str,
         flow: &'static str,
     ) -> Result<(), Unsent> {
-        match tokio::time::timeout(self.config.send_stall, send).await {
+        let send = AssertUnwindSafe(tokio::time::timeout(self.config.send_stall, send));
+        let Ok(sent) = send.catch_unwind().await else {
+            self.count_entry_panic();
+            return Err(Unsent::Refused("its send panicked".into()));
+        };
+        match sent {
             Ok(Ok(())) => Ok(()),
             Ok(Err(SendError::Unencodable(why))) => Err(Unsent::Refused(why)),
             Ok(Err(_)) => Err(Unsent::Closed),
@@ -477,3 +471,4 @@ impl ReplServer {
 
 mod accept;
 mod bootstrap;
+mod panicked;
