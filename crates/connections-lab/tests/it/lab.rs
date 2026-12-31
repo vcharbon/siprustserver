@@ -8,22 +8,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use connections_lab::certificates;
+use connections_lab::node::{clock, free};
 use loadgen::app::Shipped;
 use serde_json::Value;
-use sip_clock::Clock;
 
 const NAMES: [&str; 5] = ["sip1.example", "sip2.example", "alice", "bob", "charlie"];
-
-/// An address of `ip` no socket holds.
-pub fn free(ip: &str) -> SocketAddr {
-    let held = std::net::TcpListener::bind(format!("{ip}:0")).expect("a port");
-    held.local_addr().expect("its address")
-}
-
-pub fn clock() -> Clock {
-    #[expect(clippy::disallowed_methods, reason = "real sockets, certificates dated from now")]
-    Clock::system()
-}
 
 /// A process of the lab, killed as it is let go.
 pub struct Process(Child);

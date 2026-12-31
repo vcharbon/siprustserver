@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 
 use callfuzz::stamp::STAMP_PREFIX;
 use callfuzz_load::product::Fuzzed;
+use connections_lab::node::{Places, Sends, NAME};
 use serde_json::Value;
 use sip_message::Transport;
 
 use crate::lab::json_lines;
-use crate::node::{Places, NAME};
 
 /// The cells whose outcome no race decides, and that wait for no timeout.
 const CELLS: &str = "end=caller-bye|callee-bye|cancel-after-1xx|bye-before-ack,talk=short";
@@ -79,7 +79,7 @@ impl Ran {
 /// The same draw with both parties on UDP, on a node of its own at `net`.
 async fn drawn_over_udp(net: u8) -> Ran {
     let places = Places::on(net);
-    let _node = places.node(Transport::Udp, false).await;
+    let _node = places.node(Sends::to_bob(Transport::Udp), false).await;
     drawn(&places, places.udp, "").await
 }
 
@@ -99,7 +99,7 @@ fn assert_as_over_udp(ran: &Ran, plain: &Ran) {
 #[ignore = "slow lane: real clock >= 1 s"]
 async fn drawn_calls_of_a_caller_on_tls_to_a_callee_on_udp_end_as_over_udp() {
     let places = Places::on(77);
-    let _node = places.node(Transport::Udp, false).await;
+    let _node = places.node(Sends::to_bob(Transport::Udp), false).await;
     let (ran, plain) =
         tokio::join!(drawn(&places, places.tls, "--party-transport alice=tls"), drawn_over_udp(80));
     assert_eq!(ran.parties("opened"), [places.parties[0].to_string()]);
@@ -111,7 +111,7 @@ async fn drawn_calls_of_a_caller_on_tls_to_a_callee_on_udp_end_as_over_udp() {
 #[ignore = "slow lane: real clock >= 1 s"]
 async fn drawn_calls_of_a_caller_on_udp_to_a_callee_on_tls_end_as_over_udp() {
     let places = Places::on(78);
-    let _node = places.node(Transport::Tls, false).await;
+    let _node = places.node(Sends::to_bob(Transport::Tls), false).await;
     let (ran, plain) =
         tokio::join!(drawn(&places, places.udp, "--party-transport bob=tls"), drawn_over_udp(81));
     assert_eq!(ran.parties("opened"), [places.parties[1].to_string()]);
@@ -125,7 +125,7 @@ async fn drawn_calls_of_a_caller_on_udp_to_a_callee_on_tls_end_as_over_udp() {
 #[ignore = "slow lane: real clock >= 1 s"]
 async fn a_callee_never_connected_to_takes_its_calls_and_the_attempts_are_told() {
     let places = Places::on(79);
-    let _node = places.node(Transport::Tls, true).await;
+    let _node = places.node(Sends::to_bob(Transport::Tls), true).await;
     let (ran, plain) = tokio::join!(
         drawn(&places, places.udp, "--party-transport bob=tls --no-listen bob"),
         drawn_over_udp(82)

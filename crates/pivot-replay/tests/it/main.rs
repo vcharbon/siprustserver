@@ -2,6 +2,7 @@ mod as_sent;
 mod audio_judged;
 mod batch_lines;
 mod correlated;
+mod fed_batch;
 mod media_silences;
 mod media_timeline;
 mod own_routing;

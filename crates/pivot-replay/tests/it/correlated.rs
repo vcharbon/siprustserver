@@ -8,10 +8,8 @@
 //! caller's behind a leg number (`1-<Call-ID>`); or a stateless proxy that
 //! keeps the Call-ID stands in its place.
 
-use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,7 +22,8 @@ use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
 use sip_net_testkit::RecordingSignalingNetwork;
 
-use crate::plain_batch::{answers, fixture, scratch};
+use crate::fed_batch::{fed, is_line_of, Pace, Ran};
+use crate::plain_batch::{fixture, scratch};
 
 mod call_id_kept;
 mod outside_dialog;
@@ -56,115 +55,6 @@ impl Cell {
     /// A cell of the fixture `name`.
     fn of(name: &str, callee: Option<&'static str>) -> Self {
         Cell { case: fixture(name), callee }
-    }
-}
-
-/// What a batch left: its protocol lines, its stderr, each cell's bundle and
-/// how long it ran.
-struct Ran {
-    lines: Vec<serde_json::Value>,
-    stderr: String,
-    bundles: Vec<PathBuf>,
-    took: Duration,
-}
-
-impl Ran {
-    /// Each cell line's exit code, in the order the cells ended.
-    fn exits(&self) -> Vec<i64> {
-        self.lines
-            .iter()
-            .filter_map(|l| l.get("cell"))
-            .map(|c| c["exit"].as_i64().unwrap())
-            .collect()
-    }
-
-    /// Each cell's call on the wall clock, in Unix ms: from the instant its
-    /// run started driving to the instant it settled (`timing.json`).
-    fn calls(&self) -> Vec<(i64, i64)> {
-        self.bundles
-            .iter()
-            .map(|out| {
-                let text = std::fs::read_to_string(out.join("timing.json")).expect("timing.json");
-                let timing: serde_json::Value = serde_json::from_str(&text).expect("its JSON");
-                let start = timing["wall_started_at_ms"].as_i64().expect("its wall start");
-                let settled = timing["settled_at_ms"].as_i64().expect("its settle");
-                (start, start + settled)
-            })
-            .collect()
-    }
-
-    /// Whether every cell's call was up at one instant: the latest start is
-    /// before the earliest settle.
-    fn all_up_at_once(&self) -> bool {
-        let calls = self.calls();
-        let latest_start = calls.iter().map(|(start, _)| *start).max();
-        let earliest_end = calls.iter().map(|(_, end)| *end).min();
-        latest_start < earliest_end
-    }
-
-    /// The exit of cell `n`'s `cell` line.
-    fn exit_of(&self, n: usize) -> i64 {
-        let spec = format!("cell{n}.spec.json");
-        self.lines
-            .iter()
-            .filter_map(|l| l.get("cell"))
-            .find(|c| c["spec"].as_str().is_some_and(|s| s.ends_with(&spec)))
-            .and_then(|c| c["exit"].as_i64())
-            .expect("the cell's line")
-    }
-
-    /// How many messages cell `n`'s leg `leg` recorded going `dir` whose
-    /// first line starts with `start` and whose CSeq names `method`.
-    fn recorded(&self, n: usize, leg: &str, dir: &str, start: &str, method: &str) -> usize {
-        let path = self.bundles[n].join("recording").join(format!("{leg}.jsonl"));
-        let text = std::fs::read_to_string(&path).expect("the leg's recording");
-        let cseq = format!(" {method}\r\n");
-        text.lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a JSON line"))
-            .filter(|entry| entry["dir"] == dir)
-            .filter_map(|entry| entry["raw"].as_str().map(str::to_string))
-            .filter(|raw| {
-                raw.starts_with(start)
-                    && raw
-                        .lines()
-                        .any(|l| l.starts_with("CSeq:") && format!("{l}\r\n").ends_with(&cseq))
-            })
-            .count()
-    }
-
-    /// The recording's instant, in µs, of the first message cell `n`'s leg
-    /// `leg` recorded going `dir` whose first line starts with `start`.
-    fn first_at(&self, n: usize, leg: &str, dir: &str, start: &str) -> Option<u64> {
-        let path = self.bundles[n].join("recording").join(format!("{leg}.jsonl"));
-        let text = std::fs::read_to_string(&path).ok()?;
-        text.lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a JSON line"))
-            .filter(|entry| entry["dir"] == dir)
-            .find(|entry| entry["raw"].as_str().is_some_and(|raw| raw.starts_with(start)))
-            .and_then(|entry| entry["at_us"].as_u64())
-    }
-
-    /// Whether each cell wrote one `settled` line, before its `cell` line.
-    fn each_settled_before_its_cell_line(&self) -> bool {
-        let spec_of = |key: &str, line: &serde_json::Value| {
-            line.get(key).and_then(|l| l["spec"].as_str()).map(str::to_string)
-        };
-        let mut settled = Vec::new();
-        for line in &self.lines {
-            if let Some(spec) = spec_of("settled", line) {
-                settled.push(spec);
-            } else if let Some(spec) = spec_of("cell", line) {
-                if settled.iter().filter(|s| **s == spec).count() != 1 {
-                    return false;
-                }
-            }
-        }
-        settled.len() == self.bundles.len()
-    }
-
-    /// Whether every cell's `call` line passed.
-    fn every_call_passed(&self) -> bool {
-        self.bundles.iter().all(|out| answers(out).contains(&("call".into(), "pass".into())))
     }
 }
 
@@ -246,21 +136,22 @@ fn run_driven(
             (out, spec)
         })
         .collect();
-    let started = Instant::now();
     let wire = h.recording();
-    let (lines, stderr, bundles) = std::thread::scope(|scope| {
+    let batch =
+        serde_json::json!({ "lane": "standing", "work_dir": dir, "correlation": correlation });
+    let (ran, exit) = std::thread::scope(|scope| {
         scope.spawn(|| probe.pump());
         scope.spawn(|| during(&probe, &wire));
         let _stop = StopOnDrop(&probe);
-        batch(&dir, correlation, &specs, pace, &mut |line| script(line, &probe, &h))
+        fed(&dir, &batch, &specs, pace, &mut |line| script(line, &probe, &h))
     });
-    let took = started.elapsed();
+    assert_eq!(exit, Some(0), "{}", ran.stderr);
     if let Some(b2bua) = b2bua {
         rt.block_on(b2bua_harness::settle_until(|| b2bua.is_reaped()));
     }
     drop(proxy);
     drop(h);
-    (Ran { lines, stderr, bundles, took }, probe.answers())
+    (ran, probe.answers())
 }
 
 /// Stops its probe's pump when dropped, a panic's unwinding included.
@@ -408,121 +299,6 @@ fn run_spec(cell: &Cell, out: &Path, ingress: SocketAddr, called: SocketAddr) ->
     })
 }
 
-/// How the harness feeds a batch its cells.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pace {
-    /// Every cell at once.
-    AllAtOnce,
-    /// One cell in flight: the next once the last one settled, or ended.
-    OneSettledAtATime,
-    /// As [`Pace::OneSettledAtATime`], each cell told to hang up as it
-    /// settled, which ends its window there.
-    OneHungUpAsItSettled,
-}
-
-/// What writes the cells' run-spec paths on a batch's stdin, closing it once
-/// every cell's `cell` line came, so the batch serves until then.
-struct Feeder<'a> {
-    stdin: Option<std::process::ChildStdin>,
-    paths: &'a [String],
-    fed: usize,
-    ended: usize,
-}
-
-impl Feeder<'_> {
-    /// `more` cells more fed, as many as are left.
-    fn feed(&mut self, more: usize) {
-        let upto = (self.fed + more).min(self.paths.len());
-        while self.fed < upto {
-            let stdin = self.stdin.as_mut().expect("stdin open");
-            writeln!(stdin, "{}", self.paths[self.fed]).expect("a cell line");
-            self.fed += 1;
-        }
-    }
-
-    /// The cell of `line`, a `settled` line, told to hang up.
-    fn hang_up(&mut self, line: &serde_json::Value) {
-        let Some(spec) = spec_of(line, "settled") else { return };
-        let order = serde_json::json!({ "hangup": { "specs": [spec] } });
-        writeln!(self.stdin.as_mut().expect("stdin open"), "{order}").expect("a hangup line");
-    }
-
-    /// `line` read: stdin closed once it is the last cell's `cell` line.
-    fn read(&mut self, line: &serde_json::Value) {
-        if line.get("cell").is_some() {
-            self.ended += 1;
-        }
-        if self.ended == self.paths.len() {
-            self.stdin.take();
-        }
-    }
-
-    /// Whether `line` frees the one place `pace` gives the cell fed last.
-    fn frees(&self, pace: Pace, line: &serde_json::Value) -> bool {
-        let last = self.paths.get(self.fed.wrapping_sub(1)).map(String::as_str);
-        let of = |key: &str| line.get(key).and_then(|l| l["spec"].as_str());
-        match pace {
-            Pace::AllAtOnce => false,
-            Pace::OneSettledAtATime | Pace::OneHungUpAsItSettled => {
-                of("settled").or_else(|| of("cell")).is_some_and(|spec| Some(spec) == last)
-            }
-        }
-    }
-}
-
-/// The batch's protocol lines, its stderr and each cell's bundle once it
-/// ran `specs` (each its bundle and run-spec), fed at `pace`, on a lane
-/// stating `correlation`; `on_line` told each line as it comes.
-fn batch(
-    dir: &Path,
-    correlation: serde_json::Value,
-    specs: &[(PathBuf, serde_json::Value)],
-    pace: Pace,
-    on_line: &mut dyn FnMut(&serde_json::Value),
-) -> (Vec<serde_json::Value>, String, Vec<PathBuf>) {
-    let spec = dir.join("batch-spec.json");
-    let batch =
-        serde_json::json!({ "lane": "standing", "work_dir": dir, "correlation": correlation });
-    std::fs::write(&spec, batch.to_string()).expect("the batch-spec");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pivot-replay"))
-        .arg("batch")
-        .arg(&spec)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the batch process");
-    let paths: Vec<String> = specs
-        .iter()
-        .map(|(out, run_spec)| {
-            let path = out.with_extension("spec.json");
-            std::fs::write(&path, run_spec.to_string()).expect("a run-spec");
-            path.display().to_string()
-        })
-        .collect();
-    let mut feeder = Feeder { stdin: child.stdin.take(), paths: &paths, fed: 0, ended: 0 };
-    feeder.feed(if pace == Pace::AllAtOnce { paths.len() } else { 1 });
-    let mut lines: Vec<serde_json::Value> = Vec::new();
-    for line in BufReader::new(child.stdout.take().expect("its stdout")).lines() {
-        let line: serde_json::Value =
-            serde_json::from_str(&line.expect("a line")).expect("a JSON line");
-        on_line(&line);
-        if pace == Pace::OneHungUpAsItSettled {
-            feeder.hang_up(&line);
-        }
-        if feeder.frees(pace, &line) {
-            feeder.feed(1);
-        }
-        feeder.read(&line);
-        lines.push(line);
-    }
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().expect("its stderr"), &mut stderr)
-        .expect("its stderr reads");
-    assert!(child.wait().expect("it exits").success(), "{stderr}");
-    (lines, stderr, specs.iter().map(|(out, _)| out.clone()).collect())
-}
-
 /// Three cells, each dialling a number of its own.
 fn numbered(numbers: [&'static str; 3]) -> [Cell; 3] {
     numbers.map(|number| Cell::of("alice-dials-a-number", Some(number)))
@@ -638,16 +414,6 @@ fn a_cell_in_its_window_frees_its_place_so_the_batch_pays_one_window_at_its_tail
         held.took.saturating_sub(unheld.took),
         unheld.took
     );
-}
-
-/// The run-spec path a `key` line (`settled` or `cell`) names, where it is one.
-fn spec_of<'a>(line: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    line.get(key).and_then(|l| l["spec"].as_str())
-}
-
-/// Whether `line` is cell `n`'s `key` line.
-fn is_line_of(line: &serde_json::Value, key: &str, n: usize) -> bool {
-    spec_of(line, key).is_some_and(|spec| spec.ends_with(&format!("cell{n}.spec.json")))
 }
 
 /// The system's BYE sent again once the first cell settled, in its window,

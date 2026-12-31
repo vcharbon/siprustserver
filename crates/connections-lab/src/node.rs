@@ -1,20 +1,20 @@
-//! A node of two homes on loopback, UDP and TLS: the system between parties of two
-//! transports.
+//! A node of two homes on loopback, UDP and TLS, and its parties: the system between
+//! parties of two transports, for the tests of the tools that play the parties.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
+use b2bua::decision::{NewCallResponse, RouteDecision, ScriptedDecisionEngine};
 use b2bua::B2buaCore;
 use b2bua_runner_kit::{ConfigCheck, Connections, FurtherHome, RunnerBase, RunnerEnv};
-use connections_lab::certificates;
+use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::stream::PeerName;
 use sip_tls::{Authority, Destination, NamedPeers, OwnCertificate, PeerEntry, Tls, TlsSettings};
 
-use crate::lab::{clock, free};
+use crate::certificates;
 
 /// The name the node's certificate is for.
 pub const NAME: &str = "node.example";
@@ -23,6 +23,39 @@ pub const NAME: &str = "node.example";
 const NEVER_OVERLOADED: f64 = 1.1;
 
 const PARTIES: [&str; 3] = ["alice", "bob", "charlie"];
+
+/// An address of `ip` no socket holds.
+pub fn free(ip: &str) -> SocketAddr {
+    let held = std::net::TcpListener::bind(format!("{ip}:0")).expect("a port");
+    held.local_addr().expect("its address")
+}
+
+pub fn clock() -> Clock {
+    #[expect(clippy::disallowed_methods, reason = "real sockets, certificates dated from now")]
+    Clock::system()
+}
+
+/// A party the node sends a call to, by its name where it is over TLS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Callee {
+    pub party: &'static str,
+    pub over: Transport,
+}
+
+/// Where the node sends a call, by the home it comes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sends {
+    pub from_udp: Callee,
+    pub from_tls: Callee,
+}
+
+impl Sends {
+    /// Every call to bob, over `transport`.
+    pub fn to_bob(transport: Transport) -> Self {
+        let bob = Callee { party: PARTIES[1], over: transport };
+        Self { from_udp: bob, from_tls: bob }
+    }
+}
 
 /// Where the node and the parties are, on addresses of `127.0.<net>.0/24` alone.
 pub struct Places {
@@ -80,12 +113,8 @@ impl Places {
         Arc::new(Tls::new(&settings, clock()).expect("serves"))
     }
 
-    /// The node, serving, bob on `callee`.
-    pub async fn node(
-        &self,
-        callee: Transport,
-        connects_to_bob: bool,
-    ) -> (RunnerBase, Arc<B2buaCore>) {
+    /// The node, serving, its calls sent as `sends` says.
+    pub async fn node(&self, sends: Sends, connects_to_bob: bool) -> (RunnerBase, Arc<B2buaCore>) {
         let stated = |variable: &str| match variable {
             "B2BUA_LISTEN" | "B2BUA_ADVERTISE" => Some(self.udp.to_string()),
             "B2BUA_METRICS" => Some(self.probes[0].to_string()),
@@ -100,9 +129,34 @@ impl Places {
         env.further_homes = vec![trunks];
         let connections = Connections::default().secured("trunks", self.securing(connects_to_bob));
         let base = env.bind_with("mixed-transports", &connections).await.expect("bound");
-        let deps = base.deps(Arc::new(to_bob(self.parties[1], callee)), None).await;
+        let deps = base.deps(Arc::new(self.engine(sends)), None).await;
         let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
         (base, core)
+    }
+
+    fn route(&self, callee: Callee) -> RouteDecision {
+        let at = PARTIES.iter().position(|name| *name == callee.party).expect("a party");
+        let at = self.parties[at];
+        let mut route = route_to(&at.ip().to_string(), at.port());
+        route.destination = match callee.over {
+            Transport::Tls => {
+                route.destination.on_home("trunks").over(callee.over).to_peer(callee.party)
+            }
+            _ => route.destination.on_home("inside"),
+        };
+        route
+    }
+
+    fn engine(&self, sends: Sends) -> ScriptedDecisionEngine {
+        let (from_udp, from_tls) = (self.route(sends.from_udp), self.route(sends.from_tls));
+        let is_over_tls = |via: &String| via.starts_with("SIP/2.0/TLS");
+        ScriptedDecisionEngine::builder()
+            .fallback(move |call| {
+                let came_over_tls = call.via.first().is_some_and(is_over_tls);
+                let route = if came_over_tls { &from_tls } else { &from_udp };
+                NewCallResponse::Route(route.clone())
+            })
+            .build()
     }
 }
 
@@ -110,16 +164,4 @@ impl Drop for Places {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
-}
-
-/// Every call goes to bob, at `bob`, over `callee`.
-fn to_bob(bob: SocketAddr, callee: Transport) -> ScriptedDecisionEngine {
-    let mut route = route_to(&bob.ip().to_string(), bob.port());
-    route.destination = match callee {
-        Transport::Tls => route.destination.on_home("trunks").over(callee).to_peer(PARTIES[1]),
-        _ => route.destination.on_home("inside"),
-    };
-    ScriptedDecisionEngine::builder()
-        .fallback(move |_| NewCallResponse::Route(route.clone()))
-        .build()
 }
