@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::command::{typed, without, Again, Recorded};
-use super::control::{controls, fail_so, Tried, Wire};
+use super::control::{controls, fail_so, Held, Tried};
 use super::place::{free, place, Generator, Original, Placed};
 use super::reduce::{reduce, Left, Reduced, Shown};
 use super::replay::Options;
+use super::wire::Wire;
 use super::{Refused, Say};
 use crate::only::{as_drawn, not_reduced};
 use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, Word, FINDINGS};
@@ -20,14 +21,19 @@ const TIMES: u32 = 3;
 /// The requests a word of a draw names by its first letters (`cancel`,
 /// `info(alice)`, `prack-hold`).
 const REQUESTS: [&str; 5] = ["ACK", "CANCEL", "INFO", "PRACK", "REFER"];
+/// The words of a shape that tell what its parties send, and the requests a
+/// value of them names (`end=cancel-after-final`, `then=glare-info`), a
+/// re-INVITE not among them. A value that withholds one names none.
+const ACTS: [&str; 3] = ["early", "then", "end"];
+const ACT_REQUESTS: [&str; 6] = ["BYE", "CANCEL", "INFO", "OPTIONS", "PRACK", "UPDATE"];
 
 /// What the call of `seed` of the run under `dir` needs to fail as it first
 /// did, or as the signature `options` names: the network faults of the run, the
 /// pieces it drew and the words of its shape are taken away in halves while the
 /// failure shows at least half as often as in the call as drawn. What is left is
 /// then placed once more, and where any word is, a plain call as long and one of
-/// as many messages in its place ([`controls`]): one that fails so takes the
-/// place of the words. The line `needs:` states the cause, and the commands that
+/// as many messages in its place ([`controls`]): one that fails so, by that
+/// length or that count, takes the place of the words. The line `needs:` states the cause, and the commands that
 /// place it follow, the generator's said to make the directory it names. A
 /// failure the call does not show again, at the start or in what is left, is
 /// said instead.
@@ -65,8 +71,8 @@ pub fn minimise(
     };
     let (last, placed) = steps.place(n + 1, Some(&left), None)?;
     say(format!("  {}. {} once more, what is left", n + 1, last.told()));
-    let wire = Wire::of(&placed, Some(sig))?;
-    let words = words_of(&left, &last.draw, &wire.sent);
+    let wire = Wire::most(&Wire::failing(&placed, sig)?);
+    let words = words_of(&left, &last.draw, wire.as_ref().map(|wire| &wire.sent));
     let needs = needs_of(&words, &left, &placing.original.shape);
     if !last.holds(&first) {
         say(format!(
@@ -77,9 +83,10 @@ pub fn minimise(
         ));
         return Ok(());
     }
-    let tried = match left.shape {
-        Some(_) if !words.is_empty() => {
-            controls(&wire, &mut |k, by| steps.place(n + 1 + k, Some(&Left::nothing()), Some(by)))?
+    let tried = match (left.shape, &wire) {
+        (Some(_), Some(wire)) if !words.is_empty() => {
+            let held = Held { sig, first: &first, left: wire };
+            controls(&held, &mut |k, by| steps.place(n + 1 + k, Some(&Left::nothing()), Some(by)))?
         }
         _ => Tried::default(),
     };
@@ -202,17 +209,29 @@ impl Steps<'_> {
 
 /// The words of the cause: what is `left` of a call as `draw` spells it, one
 /// that names a request its parties, who sent `sent`, did not send said to be
-/// so; then what the draw holds that no step takes away.
-pub(super) fn words_of(left: &Left, draw: &str, sent: &BTreeSet<String>) -> Vec<String> {
+/// so, where that is known; then what the draw holds that no step takes away.
+pub(super) fn words_of(left: &Left, draw: &str, sent: Option<&BTreeSet<String>>) -> Vec<String> {
     let word = |piece: String| {
-        let name = piece.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
-        let method = name.to_ascii_uppercase();
-        let unsent = REQUESTS.contains(&method.as_str()) && !sent.contains(&method);
-        let unsent = if unsent { format!(" (no {method} was sent)") } else { String::new() };
-        as_drawn(&piece, draw) + &unsent
+        let request = sent.zip(request_of(&piece)).filter(|(sent, name)| !sent.contains(*name));
+        let unsent = request.map(|(_, name)| format!(" (no {name} was sent)"));
+        as_drawn(&piece, draw) + &unsent.unwrap_or_default()
     };
     let fixed = not_reduced(draw).into_iter().map(|note| format!("{note} (not reduced)"));
     left.needs().into_iter().map(word).chain(fixed).collect()
+}
+
+/// The request a party sends by `word`, a piece of a draw or a word of a shape.
+fn request_of(word: &str) -> Option<&'static str> {
+    let named = |name: &str, among: &[&'static str]| {
+        among.iter().find(|method| method.eq_ignore_ascii_case(name)).copied()
+    };
+    let mut names = word.split(|c: char| !c.is_ascii_alphabetic());
+    match word.split_once('=') {
+        Some((act, value)) if ACTS.contains(&act) && !value.ends_with("-withheld") => {
+            names.find_map(|name| named(name, &ACT_REQUESTS))
+        }
+        _ => names.next().and_then(|name| named(name, &REQUESTS)),
+    }
 }
 
 /// The cause the line `needs:` states: the `words` of what is `left` of a call

@@ -208,7 +208,7 @@ fn the_failure_held_is_one_the_call_showed() {
 fn the_cause_names_what_no_step_takes_away() {
     let needs = |draw: &str| {
         let left = Left::of(draw, &[]);
-        needs_of(&words_of(&left, draw, &BTreeSet::new()), &left, "fz_basic_call")
+        needs_of(&words_of(&left, draw, None), &left, "fz_basic_call")
     };
     let held = "held(bob):forks=3 reliable=true winner=Some(Unrung) late200=None";
     let train = "train(bob)[2] 1:180R+~50 2:183 final=race";
@@ -236,12 +236,37 @@ fn a_word_whose_request_was_not_sent_says_so() {
     let draw = "Wrap | basic_call cancel+2796ms ack-hold(alice):2230ms jitter<50ms";
     let words = |sent: &[&str]| {
         let sent = sent.iter().map(|method| method.to_string()).collect();
-        words_of(&Left::of(draw, &[]), draw, &sent).join(", ")
+        words_of(&Left::of(draw, &[]), draw, Some(&sent)).join(", ")
     };
     let unsent = "cancel+2796ms (no CANCEL was sent), ack-hold(alice):2230ms, jitter<50ms";
     assert_eq!(words(&["INVITE", "ACK", "BYE"]), unsent);
     let sent = "cancel+2796ms, ack-hold(alice):2230ms, jitter<50ms";
     assert_eq!(words(&["INVITE", "ACK", "CANCEL"]), sent);
+}
+
+/// So does a word of a shape, but one that withholds its request.
+#[test]
+fn a_word_of_a_shape_whose_request_was_not_sent_says_so() {
+    let marked = |cell: &str, sent: &[&str]| {
+        let sent: BTreeSet<String> = sent.iter().map(|method| method.to_string()).collect();
+        let shape = callshapes::generator::compatible_cells().iter().map(|cell| cell.to_string());
+        let draw = shape.clone().find(|words| words.contains(cell)).unwrap();
+        let left = Left::of(&draw, &[]);
+        let mut words = words_of(&left, &draw, Some(&sent)).into_iter();
+        words.find(|word| word.starts_with(cell)).unwrap()
+    };
+    let established = ["INVITE", "ACK"];
+    for (word, request) in [
+        ("end=cancel-after-final", "CANCEL"),
+        ("end=callee-bye", "BYE"),
+        ("early=info", "INFO"),
+        ("then=glare-info", "INFO"),
+        ("then=hold-update", "UPDATE"),
+    ] {
+        assert_eq!(marked(word, &established), format!("{word} (no {request} was sent)"));
+        assert_eq!(marked(word, &[request]), word);
+    }
+    assert_eq!(marked("end=ack-withheld", &["INVITE"]), "end=ack-withheld");
 }
 
 /// A caller that sent its INVITE again and again to nobody was not answered;

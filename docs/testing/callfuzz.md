@@ -171,21 +171,30 @@ Both verbs place calls: the element is still running, the generator's run has en
   4. decor(bob):cseq-tab kept: 0 of 3 without it, 3 of 3 with
   5. 3 of 3 once more, what is left
   6. 0 of 3 with a plain call held 1.6 s
-  7. 0 of 3 with a plain call of 18 messages
+  7. 0 of 3 with a plain call of 22 messages
 needs: decor(bob):cseq-tab, 1xx=reliable
-tried in their place: a plain call held 1.6 s failed so in 0 of 3, a plain call of 18 messages failed so in 0 of 3
+tried in their place: a plain call held 1.6 s failed so in 0 of 3; a plain call of 22 messages failed so in 0 of 3
 ```
 
 - `needs:` is what the failure needs: here a tab in the CSeq of what bob sends, on a call whose ring
   is reliable. With shape words alone, the element fails a call written plainly.
 - A word may only make the call longer or add messages, so `minimise` tries two plain calls in
-  place of the words. One lasts as long as what is left did on the wire and 0.5 s more. The other
-  has about as many messages: ringings repeated before the answer, INFOs after it. The count is of
-  every datagram the element took or sent, on both legs, its teardown of the call included.
-- A plain call that fails as often is the cause, and the words go: `needs: nothing it drew: a plain
-  call held 3.2 s fails so`, or `a plain call of 18 messages fails so`. An element that refuses an
-  INFO or a repeated ringing in the same way is then blamed on the count: read that call's ladder.
-- `(no CANCEL was sent)` beside a word: the call ended before its request was due.
+  place of the words. One lasts 0.5 s longer than what is left did, up to its first BYE or CANCEL.
+  The other has about as many messages, with ringings repeated before the answer and INFOs after
+  it. The count is of the datagrams the element took or sent on both legs. Its teardown of the call
+  counts, a message sent again does not.
+- A plain call that fails as often takes the place of the words, where its own messages show why:
+  `needs: nothing it drew: a plain call held 3.2 s fails so`, or `a plain call of 18 messages fails
+  so`.
+  - The length needs a call that lasted longer than the plainest one, which is held 1 s. It is a
+    length that fails, not the shortest: try others with `replay --fuzz-stretch talk-ms=2000`.
+    Where the call ends because the element gave up waiting, the length runs up to that end.
+  - The count needs a call that took as many of the added ringings or INFOs as what is left sent
+    itself, one at least, and failed at a later one.
+- Otherwise the words stay, and the line under them says what each plain call showed. `a plain call
+  fails so at the first INFO added to it` blames the INFO, not the count. `3 failed another way`
+  leaves the length or the count open.
+- `(no CANCEL was sent)` beside a word: no failing call sent the request it names.
 - No plain call is tried for a shape other than `fz_cell`, and the line under `needs:` says so.
 - `drop-rate=0.03` there, the flag's or the `drop=` of `--scenario`: the call fails only under
   that rate, and `[DROPPED]` in its ladder is what was lost.
