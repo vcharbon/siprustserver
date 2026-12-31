@@ -10,22 +10,21 @@ ADR-0080 (a leg lives on a home).
 
 ## Context
 
-A Call-ID, its tags and a branch are read by every element a message went through. Over UDP they
-are all that makes a message part of a call. Where peers prove who they are, one that learned the
-identifiers of another's call must not end it, move its media or answer for it. And an address no
-longer tells whom a message is for: a NAT shares it between customers, and gives a customer that
-connects again another port.
+A Call-ID, its tags and a branch are read by every element a message went through. Where peers prove
+who they are, one that learned the identifiers of another's call must not end it, move its media or
+answer for it. And an address no longer tells whom a message is for: a NAT shares it between
+customers, and gives a customer that connects again another port.
 
 ## Decision
 
 ### 1. The name is on the leg
 
 A leg records the name of its peer: the caller's leg the one its INVITE came from, a dialled leg the
-only one configured where its INVITE goes, which may be an outbound proxy, settled before that INVITE
-is recorded or sent. The name is what the peer is known by: it may change its address, its connection
-and its certificate during the call. Beside it is where the peer last wrote on the leg from, which
-tells several boxes of one name apart (§3) and decides nothing else. Where peers are not
-authenticated a leg records none, and nothing below applies but §5.
+only one configured where its INVITE goes, which may be an outbound proxy, settled before that
+INVITE is recorded or sent. The name is what the peer is known by: it may change its address, its
+connection and its certificate during the call. Beside it is where the peer last wrote on the leg
+from, which tells its boxes apart (§3) and decides nothing else. Where peers are not authenticated a
+leg records none, and nothing below applies but §5.
 
 ### 2. Nobody else is a party
 
@@ -64,15 +63,16 @@ answers of a CANCEL and of a late PRACK, is kept for its peer alone.
 
 ### 3. What is for the leg goes to that peer or nowhere
 
-Every request of a leg states its peer: it goes on a connection that peer holds at the address,
-else at that IP address, else on one dialled where that peer is configured there, else on any other
-it holds. Of several that serve, the one the peer last wrote on the leg from comes first, then the
-newest: a peer may have several boxes under one name, and only one of them knows the call. The
-ACK and the CANCEL of a request follow its own answers. With none, it is told unreached and ends at
-once, as a connection refused does: the caller's BYE is answered, the probe of a call ends
-it (ADR-0085). The CANCEL and the ACK of an INVITE, and the BYE of a late 2xx, go to the peer that
-INVITE went to, whatever they state. An answer, and each copy of one, leaves by the address its request came
-in at, though the leg is on another of its realm (`Leg::came_elsewhere`).
+Every request of a leg states its peer: it goes on a connection that peer holds at the address, else
+at that IP address, else on one dialled where that peer is configured there, else on any other it
+holds. Of several that serve, the one the peer last wrote on the leg from comes first, then the
+newest: of several boxes under one name, only one knows the call. A leg that states its peer alone
+prefers one at a place configured for it, in their order. The CANCEL of an INVITE and the ACK of its
+refusal go where it was answered from. With no connection, it is told unreached and ends at once, as
+one refused does: the caller's BYE is answered, the probe of a call ends it (ADR-0085). The CANCEL
+and the ACK of an INVITE, and the BYE of a late 2xx, go to the peer that INVITE went to, whatever
+they state. An answer, and each copy of one, leaves by the address its request came in at, though
+the leg is on another of its realm (`Leg::came_elsewhere`).
 
 An address of several configured peers names none of them. A leg dialled there by address alone has
 no peer, and its INVITE goes nowhere.

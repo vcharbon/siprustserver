@@ -654,9 +654,9 @@ impl UdpEndpoint for StreamEndpoint {
 
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         self.shared.securing.as_ref()?;
-        let who = self.shared.peers.of(name);
-        let open = self.shared.table.open_of(who, |_| true).map(|open| open.peer);
-        open.or_else(|| self.shared.places(name).into_iter().next())
+        let (who, places) = (self.shared.peers.of(name), self.shared.places(name));
+        let open = self.shared.table.open_first_at(who, &places).map(|open| open.peer);
+        open.or_else(|| places.first().copied())
     }
 
     fn is_open_to(&self, name: &PeerName, at: OpenAt) -> bool {

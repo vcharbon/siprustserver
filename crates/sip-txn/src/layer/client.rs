@@ -148,7 +148,7 @@ impl Owner {
                         leaves_from = *acked_on;
                     }
                     let its = acknowledged.as_ref().map(|(branch, _)| branch.as_str()).or(park);
-                    let hop = self.hop_of(its, &hop);
+                    let hop = self.hop_of(msg.method(), its, &hop);
                     self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, hop).await;
                     if let Some((branch, _)) = acknowledged {
                         self.note_tu_ack(&branch, &msg, (&buf, dest));
@@ -476,7 +476,7 @@ impl Owner {
                 .filter(|t| t.method == *resp.cseq().method())
                 .filter(|t| t.state != TxnState::Accepted || t.orphaned || !is_2xx)
                 .map(|t| {
-                    let to = (t.destination.map(|at| t.hop(at)), t.home);
+                    let to = (t.destination.map(|at| t.answered_hop(at)), t.home);
                     (t.kind, t.state, t.original_request.clone(), to, t.orphaned)
                 });
             matched_client_txn = client_match.is_some();

@@ -109,8 +109,9 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
-    /// Where a message for the authenticated peer `name` goes: the address of its
-    /// most recent open connection, else the first one this side connects to it at.
+    /// Where a message for the authenticated peer `name` goes: the address of its open
+    /// connection at the first of the places this side connects to it at, else of its most
+    /// recent open one, else the first of those places.
     /// `None` where there is neither, or nobody is authenticated. An endpoint that
     /// wraps another forwards it.
     fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {

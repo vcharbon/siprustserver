@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use sip_message::{SipMessage, SipResponse};
+use sip_message::{Method, SipMessage, SipResponse};
 use sip_net::stream::TrustZone;
 use sip_net::PeerAt;
 
@@ -50,14 +50,29 @@ impl Transaction {
     pub(super) fn hop(&self, address: SocketAddr) -> NextHop {
         NextHop { address, peer: self.peer.clone(), zone: self.zone.clone() }
     }
+
+    /// Where the CANCEL of a client transaction and the ACK of its refusal go (RFC 3261
+    /// §9.1, §17.1.1.3): where its peer answered from, which may be another of its places
+    /// than the request was sent to; to `address` where nobody is authenticated.
+    pub(super) fn answered_hop(&self, address: SocketAddr) -> NextHop {
+        self.hop(self.peer.as_ref().and_then(|peer| peer.last_at).unwrap_or(address))
+    }
 }
 
 impl Owner {
-    /// `hop`, for a CANCEL or an ACK on the client transaction at `branch`: of that
-    /// transaction's peer while one is held.
-    pub(super) fn hop_of(&self, branch: Option<&str>, hop: &NextHop) -> NextHop {
+    /// `hop`, for a CANCEL or the ACK of a 2xx, as `method` says, on the client
+    /// transaction at `branch`: of that transaction's peer while one is held, the CANCEL
+    /// where the INVITE [was answered from](Transaction::answered_hop), the ACK at the
+    /// address its dialog states (RFC 3261 §13.2.2.4).
+    pub(super) fn hop_of(&self, method: &Method, branch: Option<&str>, hop: &NextHop) -> NextHop {
         let held = branch.and_then(|branch| self.clients.get(branch));
-        held.map_or_else(|| hop.clone(), |txn| txn.hop(hop.address))
+        held.map_or_else(
+            || hop.clone(),
+            |txn| match method {
+                Method::Cancel => txn.answered_hop(hop.address),
+                _ => txn.hop(hop.address),
+            },
+        )
     }
 
     /// Whether `message` is a response from another authenticated peer than the

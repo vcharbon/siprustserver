@@ -151,6 +151,16 @@ impl Table {
         held.by_peer.get(&who)?.iter().rev().find(open).cloned()
     }
 
+    /// The open connection of `who` at the first of `places` where one is, else the most
+    /// recent one from elsewhere.
+    pub fn open_first_at(&self, who: PeerKey, places: &[SocketAddr]) -> Option<Arc<Connection>> {
+        let held = poison::table(&self.held);
+        let open = held.by_peer.get(&who)?.iter().rev();
+        let open = open.filter(|c| c.serves(None) && c.outbox.is_open());
+        let rank = |c: &&Arc<Connection>| places.iter().position(|place| *place == c.peer);
+        open.min_by_key(|c| rank(c).unwrap_or(places.len())).cloned()
+    }
+
     /// The most recent connection this side opened to `who`, or is opening, that
     /// still takes messages.
     pub fn opened_to(&self, who: PeerKey) -> Option<Arc<Connection>> {
