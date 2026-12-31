@@ -27,7 +27,8 @@ sip-message = { path = "../crates/sip-message" }
 # probe exits the proxy process; one on the proxy's datagram path or in a
 # replication decode restarts a shared task, and one in a media relay's reply
 # reader ends the media port's only reader; one in a media relay's callback
-# body drops that request's connection; a parse panic alone is contained per
+# body drops that request's connection; one in the media relay's core ends one
+# relay session; a parse panic alone is contained per
 # datagram.
 [[bin]]
 name = "initial_invite"
@@ -109,6 +110,13 @@ bench = false
 [[bin]]
 name = "rtpengine_callback"
 path = "fuzz_targets/rtpengine_callback.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relay_core"
+path = "fuzz_targets/relay_core.rs"
 test = false
 doc = false
 bench = false

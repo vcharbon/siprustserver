@@ -56,6 +56,11 @@ const DIGEST: &[&str] = &[
     "Digest username=\"alice\", realm=\"example.com\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", uri=\"sip:bob@example.com\", qop=auth, nc=00000001, cnonce=\"0a4f113b\", response=\"6629fae49393a05397450978507c4ef1\", opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"",
 ];
 
+/// The relay lane reads any bytes as a sequence: a few unlike ones, each long
+/// enough to open sessions and send on them.
+const RELAY_SEEDS: u32 = 16;
+const RELAY_SEED_LEN: u32 = 600;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (out, corpus) = match args.as_slice() {
@@ -154,6 +159,10 @@ fn lane_seeds() -> Corpus {
     }
     for seed in rtpengine_seeds::all() {
         add(&mut corpus, "rtpengine_reply", seed.wire);
+    }
+    for seed in 0..RELAY_SEEDS {
+        let drawn = (0..RELAY_SEED_LEN).map(|at| (at * at + seed * (at + 1)).to_le_bytes()[0]);
+        add(&mut corpus, "relay_core", drawn.collect());
     }
     for seed in rtpengine_callback::seeds() {
         add(&mut corpus, "rtpengine_callback", seed.body);

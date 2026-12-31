@@ -587,6 +587,7 @@ dependencies = [
  "b2bua-core",
  "b2bua-sdk",
  "call",
+ "media-relay-core",
  "repl-net",
  "rtpengine-ng",
  "serde_json",
@@ -794,6 +795,13 @@ dependencies = [
  "rtp-player-core",
  "rtp-wire",
  "rustfft",
+]
+
+[[package]]
+name = "media-relay-core"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]
