@@ -231,7 +231,8 @@ internal VIP and `B2BUA_CONTACT_ADDRESS` set to the external VIP.
 
 The proxy can hold TCP and TLS connections, beside UDP (ADR-0090). The `sip-proxy-runner` binary
 does not: write a binary of your own that calls `sip_proxy_runner::serve::run(cfg, faces)`, on
-`runtime::block_on`. The UDP faces still come from the variables above.
+`sip_proxy_runner::runtime::block_on(name, future)`. The runtime has 2 threads or more: with a
+`TOKIO_WORKER_THREADS` below 2 the proxy refuses to start. The UDP faces still come from the variables above.
 
 `faces` is an `OutsideFaces`:
 

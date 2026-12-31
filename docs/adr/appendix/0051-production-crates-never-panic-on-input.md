@@ -123,8 +123,8 @@ draws the bare 503, and its copies the same one: its previous hop reroutes it. A
 that came on a connection draws what one nobody takes draws there (ADR-0090 §4), and one on its
 way to nobody the refusal it was owed. Any other datagram is dropped: its sender's next copy is
 handled anew. What the cut handling had written stays: a refusal noted (its next copy draws it), a
-token spent. The end of the shard is the process's.
-A call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it, and as
+token spent. The process ends with a shard that ends. In the
+proxy a call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it, and as
 its worker states it (`core/whose_call.rs`), on its own Via (`cr`), which the answers of a peer
 repeat, and in its Contact (`callRef`), which the requests of a peer are for. All OPTIONS count
 as one. So neither a call nor a peer's supervision ends the loop the others share. A name lookup that panics costs the

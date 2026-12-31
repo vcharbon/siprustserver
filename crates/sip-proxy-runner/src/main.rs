@@ -87,6 +87,7 @@
 //!                    before the proxy exits with the watchdog's code, its
 //!                    routes then withdrawn (ADR-0057 §6), ms 100..=600000
 //!                    (default 10000); only the poll's own CPU counts
+//!   TOKIO_WORKER_THREADS  the runtime's threads, ≥ 2 (default the cores, 2 at least)
 //!   PROXY_EXT_INTERFACE / PROXY_EXT_NEXT_HOPS / PROXY_EXT_FACE_CHECK_MS  the
 //!                    external interface, its IPv4 next hops, read every 500 ms:
 //!                    /readyz wants it up, one hop resolved (default: no check)

@@ -14,6 +14,7 @@ use tokio::task::Id;
 
 use crate::criterion::{judge, Reading, Verdict, Watch};
 use crate::poison::{locked, SLOTS};
+use crate::runtime::THREAD_STACK_BYTES;
 use crate::schedstat;
 use crate::slot::Slot;
 
@@ -120,13 +121,13 @@ impl Watchdog {
     }
 
     /// A current-thread runtime with every driver enabled and this watchdog's
-    /// poll hooks, on a thread named `name` of `stack_bytes` that serves it
-    /// for the process's life: what is spawned on the handle runs there,
-    /// watched, and holds no thread of another runtime. `Err` when the thread
+    /// poll hooks, on a thread named `name` that serves it for the process's
+    /// life: what is spawned on the handle runs there, watched, and holds no
+    /// thread of another runtime. `Err` when the thread
     /// or its runtime does not start.
-    pub fn runtime_thread(&self, name: &str, stack_bytes: usize) -> io::Result<Handle> {
+    pub fn runtime_thread(&self, name: &str) -> io::Result<Handle> {
         let watchdog = self.clone();
-        thread_of(name, stack_bytes, move |builder| {
+        thread_of(name, move |builder| {
             watchdog.install(builder);
         })
     }
@@ -338,30 +339,31 @@ fn hard_exit(after_ms: u64) -> ! {
 
 /// [`Watchdog::runtime_thread`] that no watchdog reads: a poll that blocks there holds
 /// that thread alone, for as long as it does.
-pub fn unwatched_thread(name: &str, stack_bytes: usize) -> io::Result<Handle> {
-    thread_of(name, stack_bytes, |_| ())
+pub fn unwatched_thread(name: &str) -> io::Result<Handle> {
+    thread_of(name, |_| ())
 }
 
 fn thread_of(
     name: &str,
-    stack_bytes: usize,
     install: impl FnOnce(&mut Builder) + Send + 'static,
 ) -> io::Result<Handle> {
     let (built, handle) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name(name.into()).stack_size(stack_bytes).spawn(move || {
-        let mut builder = Builder::new_current_thread();
-        builder.enable_all();
-        install(&mut builder);
-        match builder.build() {
-            Ok(runtime) => {
-                let _ = built.send(Ok(runtime.handle().clone()));
-                runtime.block_on(std::future::pending::<()>());
+    std::thread::Builder::new().name(name.into()).stack_size(THREAD_STACK_BYTES).spawn(
+        move || {
+            let mut builder = Builder::new_current_thread();
+            builder.enable_all();
+            install(&mut builder);
+            match builder.build() {
+                Ok(runtime) => {
+                    let _ = built.send(Ok(runtime.handle().clone()));
+                    runtime.block_on(std::future::pending::<()>());
+                }
+                Err(e) => {
+                    let _ = built.send(Err(e));
+                }
             }
-            Err(e) => {
-                let _ = built.send(Err(e));
-            }
-        }
-    })?;
+        },
+    )?;
     handle.recv().map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
 }
 

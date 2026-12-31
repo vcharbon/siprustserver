@@ -26,8 +26,6 @@ use std::sync::OnceLock;
 use poll_watchdog::{unwatched_thread, Watchdog};
 use tokio::runtime::Handle;
 
-use crate::runtime::THREAD_STACK_BYTES;
-
 /// The started threads' runtimes.
 struct Threads {
     control: Handle,
@@ -44,9 +42,9 @@ pub fn start() -> io::Result<()> {
         return Ok(());
     }
     let threads = Threads {
-        control: Watchdog::process().runtime_thread("control", THREAD_STACK_BYTES)?,
-        repl: Watchdog::process().runtime_thread("repl", THREAD_STACK_BYTES)?,
-        cdr: unwatched_thread("cdr", THREAD_STACK_BYTES)?,
+        control: poll_watchdog::runtime::control().map_err(io::Error::other)?,
+        repl: Watchdog::process().runtime_thread("repl")?,
+        cdr: unwatched_thread("cdr")?,
     };
     let _ = THREADS.set(threads);
     Ok(())
@@ -56,10 +54,7 @@ pub fn start() -> io::Result<()> {
 /// life. `Err` when it does not start: the worker refuses to boot.
 pub(crate) fn securing() -> Result<Handle, String> {
     static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
-    let start = || {
-        unwatched_thread("securing", THREAD_STACK_BYTES)
-            .map_err(|e| format!("the securing thread: {e}"))
-    };
+    let start = || unwatched_thread("securing").map_err(|e| format!("the securing thread: {e}"));
     SECURING.get_or_init(start).clone()
 }
 

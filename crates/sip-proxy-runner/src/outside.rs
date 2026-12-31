@@ -384,8 +384,7 @@ impl OutsideFaces {
 fn securing_thread() -> Result<Handle, String> {
     static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
     let start = || {
-        poll_watchdog::unwatched_thread("securing", crate::runtime::THREAD_STACK_BYTES)
-            .map_err(|e| format!("the securing thread: {e}"))
+        poll_watchdog::unwatched_thread("securing").map_err(|e| format!("the securing thread: {e}"))
     };
     SECURING.get_or_init(start).clone()
 }

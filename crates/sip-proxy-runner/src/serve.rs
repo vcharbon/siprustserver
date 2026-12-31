@@ -201,9 +201,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
         ready: proxy_probes.ready,
         fit: Some(proxy_probes.fit),
     };
-    let control = watchdog
-        .runtime_thread("control", crate::runtime::THREAD_STACK_BYTES)
-        .map_err(|e| format!("the control thread did not start: {e}"))?;
+    let control = crate::runtime::control()?;
     let _metrics_server = metrics_listener
         .into_std()
         .and_then(|listener| {
