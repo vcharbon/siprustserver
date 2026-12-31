@@ -3,6 +3,7 @@
 //! however many events it holds meanwhile.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use crate::repl::ThawBounds;
 use crate::store::CallTopology;
 use crate::turn_probe::{Hold, SharedStep, TurnMark, TurnProbe, TurnProbes};
 
-/// The panicked events in a row that end the loop.
+/// The calls in a row, an event of each panicking, that end the loop.
 const FATAL: usize = 32;
 
 /// Panics on each event the node raised itself.
@@ -44,10 +45,12 @@ async fn a_held_message_does_not_end_a_run_of_panics() {
     let ctx = n.core.router_ctx();
     let call = answered("w0", "w1", "held");
     ctx.state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, 0)));
+    let named = AtomicUsize::new(0);
     let panic_times = |times: usize| {
         for _ in 0..times {
+            let nth = named.fetch_add(1, Ordering::Relaxed);
             let _ = ctx.reentry_tx.send(CallEvent::InternalEvent {
-                call_ref: "no-call".into(),
+                call_ref: format!("no-call-{nth}"),
                 topic: "raised".into(),
                 outcome: String::new(),
                 payload: serde_json::Value::Null,

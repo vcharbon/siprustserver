@@ -1,14 +1,16 @@
-//! How many panicked events in a row the router loop outlives (ADR-0051 §5):
-//! a SIP message it serves in between starts the count again, an out-of-dialog
-//! OPTIONS it answers and an event of its own leave it as it stands, and a
-//! loop that only panics ends as a panic of its own ends it, for the host to
-//! see.
+//! How many calls in a row, an event of each panicking, the router loop
+//! outlives (ADR-0051 §5): a call counts once, a SIP message it serves in
+//! between starts the count again, an out-of-dialog OPTIONS it answers and an
+//! event of its own leave it as it stands, and a loop that only panics ends as
+//! a panic of its own ends it, for the host to see.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
+use sip_message::SipMessage;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -18,7 +20,7 @@ use crate::loops::{LoopOut, ENDED_POLL};
 use crate::store::CallTopology;
 use crate::turn_probe::{Hold, SharedStep, TurnMark, TurnProbe, TurnProbes};
 
-/// The panicked events in a row that end the loop.
+/// The calls in a row, an event of each panicking, that end the loop.
 const FATAL: usize = 32;
 
 /// The topic of the event whose intake panics.
@@ -42,9 +44,23 @@ fn poisoned(event: &CallEvent) -> bool {
     matches!(event, CallEvent::InternalEvent { topic, .. } if topic == POISONED)
 }
 
+/// The Call-ID of the one call every message of which panics.
+const ONE_CALL: &str = "one-call@unit";
+
+/// Picks a [`poisoned`] event, and a message of [`ONE_CALL`].
+fn of_one_call(event: &CallEvent) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return poisoned(event) };
+    match message.as_ref() {
+        SipMessage::Request(req) => req.call_id().as_str() == ONE_CALL,
+        SipMessage::Response(_) => false,
+    }
+}
+
 struct Scene {
     n: Node,
     proxy: Box<dyn UdpEndpoint>,
+    /// The calls [`takes`](Self::takes) named so far.
+    named: AtomicUsize,
 }
 
 impl Scene {
@@ -58,13 +74,15 @@ impl Scene {
         let probes = TurnProbes::new(Arc::new(PanicsOn(picks)));
         let n = node_probed(&net, "w0", decision, |_| {}, Vec::new(), probes).await;
         let proxy = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
-        Self { n, proxy }
+        Self { n, proxy, named: AtomicUsize::new(0) }
     }
 
-    /// The router takes `count` events of `topic`, naming no call here.
+    /// The router takes `count` events of `topic`, each naming a call of its
+    /// own that is not here.
     async fn takes(&self, topic: &str, count: usize) {
         for _ in 0..count {
-            self.takes_for("no-call", topic);
+            let nth = self.named.fetch_add(1, Ordering::Relaxed);
+            self.takes_for(&format!("no-call-{nth}"), topic);
         }
         sip_clock::testkit::settle().await;
     }
@@ -84,6 +102,11 @@ impl Scene {
     /// The proxy sends its `nth` `method` request, of a dialog when `to_tag`
     /// names one.
     async fn sends(&self, method: &str, to_tag: &str, nth: usize) {
+        self.sends_of(&format!("{method}-{nth}@unit"), method, to_tag, nth).await;
+    }
+
+    /// [`sends`](Self::sends), the request one of `call_id`.
+    async fn sends_of(&self, call_id: &str, method: &str, to_tag: &str, nth: usize) {
         let from = src();
         let request = format!(
             "{method} sip:127.0.0.2:5080 SIP/2.0\r\n\
@@ -91,7 +114,7 @@ impl Scene {
              Max-Forwards: 70\r\n\
              From: <sip:proxy@{from}>;tag=p\r\n\
              To: <sip:127.0.0.2:5080>{to_tag}\r\n\
-             Call-ID: {method}-{nth}@unit\r\n\
+             Call-ID: {call_id}\r\n\
              CSeq: 1 {method}\r\n\
              Content-Length: 0\r\n\r\n"
         );
@@ -188,4 +211,20 @@ async fn a_run_of_panics_long_past_is_forgotten() {
     tokio::time::sleep(Duration::from_secs(31)).await;
     s.takes(POISONED, 1).await;
     assert!(!s.runs(), "the second run goes on within 64·T1");
+}
+
+/// A call whose every message panics, whether its `callRef` reads or its
+/// Call-ID alone, ends no loop the others share.
+#[tokio::test(start_paused = true)]
+async fn one_call_whose_every_message_panics_ends_nothing() {
+    let s = Scene::panicking_on(of_one_call).await;
+    for nth in 0..2 * FATAL {
+        s.takes_for("one-call", POISONED);
+        s.sends_of(ONE_CALL, "BYE", ";tag=unknown", nth).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(s.runs(), "message {nth} of the one call ends nothing");
+    }
+    let caught = s.n.metrics.handler_panics_total();
+    assert_eq!(caught, 4 * FATAL as u64, "each panic counted once");
+    s.serves_a_bye(0).await;
 }
