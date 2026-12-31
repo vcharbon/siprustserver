@@ -246,7 +246,7 @@ pub(super) async fn process(
         }
         match ctx.config_of(&call) {
             Err(Missing) if call.state == CallModelState::Active => {
-                Handled::Missing(Box::new(call))
+                Handled::Not(NotRun::Missing(Box::new(call)))
             }
             _ if fired(event, &TimerType::LimiterRefresh) => {
                 let (result, past) = super::refresh::due(ctx, call, event, now_ms, &mut turn);
@@ -294,21 +294,8 @@ pub(super) async fn process(
             super::tripped::fail_turn(ctx, &call_ref, in_hand, tripped, safepoint, now_ms).await;
             return false;
         }
-        Handled::Missing(call) => {
-            super::notes::drain(ctx, &call_ref, &mut turn);
-            let source_leg_id = res.source_leg_id.as_str();
-            let in_hand =
-                super::off_wire::InHand { event, source_leg_id, direction: res.direction };
-            let ending =
-                super::generation_missing::end_missing(ctx, &call_ref, *call, in_hand, now_ms);
-            Box::pin(ending).await;
-            return false;
-        }
-        #[cfg(feature = "media")]
-        Handled::Unrenewed => {
-            let (arrived, why) = ((event, res.source_leg_id.as_str()), Unusable::KeysNotRenewed);
-            let end = super::tripped::end_unread(ctx, &call_ref, arrived, why, now_ms, &mut turn);
-            Box::pin(end).await;
+        Handled::Not(why) => {
+            Box::pin(end_unrun(ctx, &call_ref, why, (event, res), now_ms, &mut turn)).await;
             return false;
         }
     };
@@ -327,13 +314,44 @@ pub(super) async fn process(
 pub(super) enum Handled {
     /// The handler ran: its result, or the cap it crossed.
     Ran(Result<HandlerResult, Tripped>),
+    /// No turn lands, and the call is to be ended ([`end_unrun`]).
+    Not(NotRun),
+}
+
+/// Why no turn of a call's lands.
+pub(super) enum NotRun {
     /// The live call pins a generation this node does not hold: no handler
-    /// runs, the call is ended ([`super::generation_missing`]).
+    /// runs.
     Missing(Box<Call>),
     /// The relay renewed no key for a party that moved: the turn is
-    /// discarded and the call ends.
+    /// discarded.
     #[cfg(feature = "media")]
     Unrenewed,
+}
+
+/// End `call_ref`, whose turn on `event` does not land for `why`.
+async fn end_unrun(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    why: NotRun,
+    (event, res): (&CallEvent, &Resolution),
+    now_ms: i64,
+    turn: &mut TurnScope,
+) {
+    let source_leg_id = res.source_leg_id.as_str();
+    match why {
+        NotRun::Missing(call) => {
+            super::notes::drain(ctx, call_ref, turn);
+            let direction = res.direction;
+            let in_hand = super::off_wire::InHand { event, source_leg_id, direction };
+            super::generation_missing::end_missing(ctx, call_ref, *call, in_hand, now_ms).await;
+        }
+        #[cfg(feature = "media")]
+        NotRun::Unrenewed => {
+            let (arrived, why) = ((event, source_leg_id), Unusable::KeysNotRenewed);
+            super::tripped::end_unread(ctx, call_ref, arrived, why, now_ms, turn).await;
+        }
+    }
 }
 
 /// Run the rules of `input` on `call`: a worker built without the `media`

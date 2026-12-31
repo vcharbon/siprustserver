@@ -12,7 +12,7 @@ use b2bua_core::anchor::{renewal_owed, unrenewed, RenewalCause};
 use call::Call;
 
 use super::pinned::TurnConfig;
-use super::process::Handled;
+use super::process::{Handled, NotRun};
 use super::RouterCtx;
 use crate::rule_chain::{rule_chain_turn, TurnInput};
 use crate::turn_scope::TurnScope;
@@ -45,10 +45,10 @@ pub(super) async fn run_rules(
                 unrenewed(&mut call);
                 return Handled::Ran(rule_chain_turn(&framework, call, input, turn));
             }
-            (Err(_), RenewalCause::Moved) => return Handled::Unrenewed,
+            (Err(_), RenewalCause::Moved) => return Handled::Not(NotRun::Unrenewed),
         }
     }
-    Handled::Unrenewed
+    Handled::Not(NotRun::Unrenewed)
 }
 
 /// `input`, for another run of its turn.
