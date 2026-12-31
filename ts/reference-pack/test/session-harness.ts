@@ -68,7 +68,7 @@ export const opened = ({ root, workspace }: Place, options: Partial<OpenOptions>
     SessionClient.open(root, { workspace, modules: sessionModulesOf({ dir: PACK, manifest }), ...options }))
 
 /** Brings the cases of `fixtures/session-cases.ts` into a session. */
-export const CASES = `import { answered, busy, dialling, held, silent, three, wrong } from "./cases.ts"\n`
+export const CASES = `import { answered, busy, dialling, held, silent, thereAndBack, three, wrong } from "./cases.ts"\n`
 
 /** The answer of session `id` to `code`, waited for as long as it takes. */
 export const asked = (place: Place, id: string, code: string, wait = 50) => SessionClient.evaluate(place.root, id, code, { wait, answers: "2 minutes" })

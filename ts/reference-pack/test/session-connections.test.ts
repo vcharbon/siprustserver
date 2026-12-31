@@ -11,6 +11,7 @@
  * (`@sip/store/test-server`); `TOOLCHAIN_TEST_SKIP=1` skips it.
  */
 import { drop, fresh, migrated, on, scratch, served, urlFor } from "@sip/store/test-server"
+import { FuzzGenerator } from "@sip/siprig/fuzz-generator"
 import * as Effect from "effect/Effect"
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import * as fs from "node:fs"
@@ -71,8 +72,8 @@ const fromCustomer = ({ core, customer, inside, trunk }: Homes, over: Over, list
   `system = { caller_side = "${trunk}", called_side = "${inside}" }\ncalled = "${core}"\n[caller]\n${customerEnd(over, customer, listens)}\n${TAIL}`
 
 /** The lane of the calls from the core to the customer: the same, its ends swapped. */
-const toCustomer = ({ core, customer, inside, trunk }: Homes, over: Over): string =>
-  `system = { caller_side = "${inside}", called_side = "${trunk}" }\ncaller = "${core.split(":")[0]}"\n[called]\n${customerEnd(over, customer)}\n${TAIL}`
+const toCustomer = ({ core, customer, inside, trunk }: Homes, over: Over, listens?: boolean): string =>
+  `system = { caller_side = "${inside}", called_side = "${trunk}" }\ncaller = "${core.split(":")[0]}"\n[called]\n${customerEnd(over, customer, listens)}\n${TAIL}`
 
 /** The certificates of `names` made in `dir`, under an authority of their own. */
 const certify = (dir: string, ...names: ReadonlyArray<string>): void => void execFileSync(LAB, ["certificates", dir, ...names])
@@ -121,9 +122,9 @@ const standsOf = (place: Place, session: string): string => path.join(place.root
 
 const THREE = `three({ ringsMs: 50, holdsMs: 500 })`
 
-/** The run of three calls on `id`, by a session of its own. */
-const run = (place: Place, session: string, id: string) =>
-  valued(place, session, `${CASES}const ran = yield* run(${THREE}, { lane: "${id}" })`, "[ran.passed, ran.failed, ran.notes, ran.results.flatMap((one) => one.failures)]")
+/** The run of `cases`, three calls where absent, on `id`. */
+const run = (place: Place, session: string, id: string, cases = THREE) =>
+  valued(place, session, `${CASES}const ran = yield* run(${cases}, { lane: "${id}" })`, "[ran.passed, ran.failed, ran.notes, ran.results.flatMap((one) => one.failures)]")
 
 /** The state of a fuzz job on `id`, its calls over, and the ways they failed. */
 const drawn = (place: Place, session: string, id: string) =>
@@ -142,7 +143,7 @@ const drawn = (place: Place, session: string, id: string) =>
 const only = (party: string) => [{ party, happened: "opened", isOwn: true }]
 
 describe.skipIf(!served || skipping)("a lane one end of which is on connections", () => {
-  it.each(["tls", "tcp"] as const)("calls from a customer on %s to a core on UDP, on the one connection the customer opened, called and drawn", (over) =>
+  it.each(["tls", "tcp"] as const)("calls from a customer on %s to a core on UDP, on the one connection the customer keeps, called and drawn, and a drawn one again", (over) =>
     onReference((place) =>
       Effect.gen(function*() {
         const { certificates, homes, metrics } = yield* homesAt(place)
@@ -156,6 +157,10 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         const { dir, read } = yield* drawn(place, id, "from-customer")
         expect(read).toEqual(["done", 20, []])
         expect(connectionsUnder(dir)).toMatchObject(only(homes.customer))
+
+        const { seed } = JSON.parse(fs.readFileSync(path.join(dir, "fuzz", "draws.jsonl"), "utf8").split("\n")[0]!)
+        const again = yield* FuzzGenerator.ran(path.join(FUZZ_BINARIES, "callfuzz-out"), ["replay", path.join(dir, "fuzz"), seed])
+        expect([again.code, again.said]).toEqual([0, expect.stringMatching(/\b0 of 1\b/)])
       })))
 
   it("calls from a core on UDP to a customer on TLS never connected to, on the one connection the customer opened, called and drawn", () =>
@@ -173,14 +178,43 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         expect(connectionsUnder(dir)).toMatchObject(only(homes.customer))
       })))
 
-  it("calls from a core on UDP to a customer on TCP that listens", () =>
+  it.each(["tls", "tcp"] as const)("calls from a core on UDP to a customer on %s that listens", (over) =>
     onReference((place) =>
       Effect.gen(function*() {
         const { certificates, homes, metrics } = yield* homesAt(place)
-        yield* serving(homes, "tcp", certificates, metrics)
-        lane(place, "to-customer", toCustomer(homes, "tcp"))
+        yield* serving(homes, over, certificates, metrics)
+        lane(place, "to-customer", toCustomer(homes, over, true))
         const { id } = yield* opened(place)
         expect(yield* run(place, id, "to-customer")).toEqual([3, 0, [], []])
+      })))
+
+  it("a customer on TLS that calls, then is called on the same connection in the same case", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { certificates, homes, metrics } = yield* homesAt(place)
+        yield* serving(homes, "tls", certificates, metrics)
+        lane(place, "from-customer", fromCustomer(homes, "tls"))
+        const { id } = yield* opened(place)
+        expect(yield* run(place, id, "from-customer", "thereAndBack")).toEqual([1, 0, [], []])
+        expect(connectionsUnder(standsOf(place, id))).toMatchObject(only(homes.customer))
+      })))
+
+  it("tells in the result of a run that passes that the lane's authority does not vouch for the customer", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { certificates, homes, metrics } = yield* homesAt(place)
+        const strangers = path.join(place.workspace, "strangers")
+        certify(strangers, "alice")
+        fs.cpSync(certificates, `${certificates}-of-the-node`, { recursive: true })
+        fs.appendFileSync(path.join(`${certificates}-of-the-node`, "ca.pem"), fs.readFileSync(path.join(strangers, "ca.pem")))
+        for (const file of ["alice.pem", "alice.key"]) fs.copyFileSync(path.join(strangers, file), path.join(certificates, file))
+        yield* serving(homes, "tls", `${certificates}-of-the-node`, metrics)
+        lane(place, "from-customer", fromCustomer(homes, "tls"))
+        const { id } = yield* opened(place)
+        const [passed, , notes] = yield* run(place, id, "from-customer")
+        expect(passed).toBe(3)
+        expect(notes).toEqual([expect.stringMatching(/^warning: .*alice\.pem .*ca\.pem does not vouch for/)])
+        expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
       })))
 
   it("calls from a customer on TLS to a core on TCP", () =>
@@ -204,7 +238,9 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         const cut = yield* cuttable(homes.trunk)
         lane(place, "from-customer", fromCustomer({ ...homes, trunk: cut.at }, "tcp", false))
         const { id } = yield* opened(place)
-        expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
+        const [first, , suspected] = yield* run(place, id, "from-customer")
+        expect(first).toBe(3)
+        expect(suspected).toEqual([expect.stringMatching(new RegExp(`^warning: .*${homes.customer} .*does not listen`))])
 
         cut.now()
         yield* connectedTo(homes.customer)
