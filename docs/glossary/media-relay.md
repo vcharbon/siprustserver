@@ -45,11 +45,12 @@ The simulated relay has one address, whatever the interface.
 **Secured side**:
 A relay side whose media is SRTP under keys exchanged by SDES, in the suites
 its route states in order of preference (`call::features::MediaSecurity`,
-one `SideSecurity` a side), read at the opening alone as its interface is. A
+one `SideSecurity` a side), read at the opening and at each leg dialled. A
 side stated secured never carries clear media: until its party's line is
 taken the relay is told it closed (`FarSecurity::Secured(None)`). A side a
 route leaves unstated is plain, and on a worker that seals keys its party's
-offer of SRTP is refused. What a refusal does is ADR-0095's.
+offer of SRTP is refused. What a refusal does, and when the relay's keys
+toward the side are renewed, is ADR-0095's.
 _Avoid_: "encrypted leg" (a leg's signalling may be TLS on its own).
 
 **Port pair**:
@@ -372,6 +373,9 @@ node and any port on the relay pair:
   repeated `Open` answers the grant again. A far address stated before an
   `Open`, a repeated one included, may not stand after it: the controller
   states both sides after every `Open`.
+- `Renew` names the session, a side and the security it carries from then
+  on, and answers new keys of ours, one a suite, or a refusal. The side's
+  address stays; it carries nothing until stated again under a new key.
 - `Far` states a side's far address: stream 0, the RTP and RTCP addresses
   (the party's own `a=rtcp`, else the port above RTP, as for an `a=rtcp`
   on port 0 or at the unspecified address; none for an `a=rtcp` naming a
@@ -433,6 +437,12 @@ bound):
   by the relay, gives the caller a 503 with the session's release still
   owed. An opening not answered is still awaited, off the call, for one
   retry bound: a grant landing then is released by name.
+- **A renewal** has the opening's bound and breaker, and no admission. The
+  session's queued statements are dropped, the one in flight is awaited
+  within the bound, and nothing of the session leaves until the renewal
+  settles. One not answered is awaited on as an opening is, and the session
+  released again if it lands. Counted `renewals_granted`,
+  `renewals_refused`.
 - **The breaker**: after a run of openings missed at their own bound (3 by
   default) every opening is refused at once for a stated time (5 s), then
   one opening is tried; its answer closes the breaker, its miss opens it
@@ -447,7 +457,7 @@ bound):
   statement, a `Far` or an `Unaddressed`, the newer replacing the older; a
   `Release` drops its name's queued statements, and nothing is queued for
   the name after it. A name's commands leave in order, caller side, callee
-  side, release.
+  side, release; a secured side stated first leaves first.
 - **The pool**: up to `in_flight` commands (16) are sent at once, at most
   one per name, the name whose oldest queued command was handed over first
   going first: a slow or hung name holds its own place only. A call costs

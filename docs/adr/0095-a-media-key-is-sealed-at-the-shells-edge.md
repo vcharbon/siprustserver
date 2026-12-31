@@ -4,7 +4,8 @@
 
 **Owner:** `crates/b2bua/src/anchor/keys.rs` (the table), `crates/b2bua/src/router/wire/sealed.rs`
 (the ways out), `crates/sip-message/src/sdp_sealed.rs` (the sealed line),
-`crates/b2bua-core/src/anchor/negotiated.rs` (the refusals).
+`crates/b2bua-core/src/anchor/negotiated.rs` (the refusals),
+`crates/b2bua-core/src/anchor/renewal.rs` and `crates/b2bua/src/anchor/renewing.rs` (the renewals).
 
 ## Context
 
@@ -23,7 +24,8 @@ give one party's media to the other.
 2. **A handle is a keyed hash** of the key, under a secret of the worker's life, drawn from the operating system. It tells two keys
    apart and says nothing of either. A handle a peer writes itself is refused.
 3. **The keys are in one table, in memory.** A party's key is held while its call's
-   record names it, 16 a message and 64 a session at most; a key of our own until its session is released.
+   record names it, 16 a message and 64 a session at most; a key of our own until a record that named
+   it names it no more, or its session is released.
 4. **Opened on the way out, for one side.** A message leaves the router through `Wire`, which puts
    back a key only if the relay granted it for the side the message leaves on. The record keeps the
    sealed form, so a repeated message is opened again, to the same bytes.
@@ -37,7 +39,20 @@ give one party's media to the other.
    phrase naming why. A description nothing can refuse (an answer, an offer in a 2xx, a reliable
    provisional or a PRACK) ends the call. An unreliable provisional does neither: its final decides,
    and until then its side stays closed.
-8. **One node holds the keys.** A replicated worker is refused a relay that secures media
+8. **Our key is renewed** (`AnchorPort::renew`) before it would serve a second address, since a relay
+   counts its packets from zero at each, or a second party. So: when a secured party moves in an offer;
+   when it is spoken to again after its side was closed; and when the call dials another leg, the side
+   secured or to be. A new key of the party's own at the same address, a hold and a refused offer renew
+   nothing.
+9. **A turn that owes a renewal does not land.** Its result is discarded, the relay renews the side
+   under the call's lock, within an opening's bound and breaker, and the turn runs again on the new
+   keys. No description states a key the relay was not asked for, and no other message of the call
+   meets a side half renewed. A renewal refused, late, or repeating a key ends the call of a party that
+   moved, and refuses the leg to dial 503.
+10. **What no renewal can serve ends the call**: a move in an answer (`moved-in-answer`), and a 2xx of a
+    fork that took another suite than the first one spoken to (`fork-suite`). A copy of a message already
+    taken changes nothing.
+11. **One node holds the keys.** A replicated worker is refused a relay that secures media
    (`HomesRefused::ReplicatedKeys`): its handles mean nothing on another node.
 
 A worker whose relay secures nothing seals nothing. The parties' keys are then their own, end to end,
@@ -46,6 +61,8 @@ and cross as they were written.
 ## Rejected
 
 - Keys in the record, encrypted: every reader of the record then needs a rule on who may open it.
+- A renewal off the call's lock, its turn resumed on the answer: a CANCEL, a BYE or another offer would
+  then meet a call whose record and relay differ.
 - Redaction in the trace and the log only: the record and the decision service still hold the keys.
 
 ## Limits
@@ -55,5 +72,14 @@ and cross as they were written.
   §12.2.2), and a stopped answer leaves its request to the sender's own timeout.
 - The bound on a message's size is judged on the sealed form, which is shorter than the opened one by
   under 20 bytes a key.
+- Every fork of a secured callee knows the keys his INVITE offered. Until one answers, the side moves
+  from fork to fork, and with a fork that moves, under one key.
+- A leg dialled while a secured callee stays in the call, as in a transfer, takes his side: he hears
+  nothing from then until he is described again.
+- A move of the RTCP address alone renews nothing.
+- An unreliable provisional that previews the answer to an offer that moved states the key in use, not
+  the one its 2xx states.
+- A statement the relay leaves unanswered makes a renewal wait, and past the bound fail.
+- On a call with a secured side, a plain party that offers `RTP/AVPF` is answered `RTP/AVP`.
 - No body part is decoded. A coded description is refused as it arrives, before any trace; a key in
   another coded part is opaque content, and is relayed and traced as it is coded.
