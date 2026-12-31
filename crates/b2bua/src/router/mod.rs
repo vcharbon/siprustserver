@@ -68,6 +68,8 @@ mod foreign_copy;
 #[cfg(test)]
 mod foreign_copy_tests;
 mod generation_missing;
+#[cfg(test)]
+mod going_away_turn_tests;
 mod inbox;
 mod incarnation_gate;
 mod ingress;
