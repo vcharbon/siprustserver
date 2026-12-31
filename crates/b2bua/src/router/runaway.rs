@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use b2bua_core::rule_chain::message_cap::{count, count_own, runaway_turn, WindowCap};
+use b2bua_core::rule_chain::message_cap::{count, count_own, past_cap, runaway_turn, WindowCap};
 use b2bua_sdk::event::CallEvent;
-use call::{Call, CallModelState};
+use call::Call;
 
 use super::commit::commit_turn;
 use super::RouterCtx;
@@ -71,9 +71,9 @@ pub(super) async fn land_counts(
     end_past(ctx, &call_ref, passed, now_ms, turn).await;
 }
 
-/// Tear the resident call `call_ref`, unless it is ending already, down past
-/// the limit its landed turn `passed`, if any. The caller holds the per-call
-/// lock.
+/// End the resident call `call_ref` when its landed turn `passed` a limit it is
+/// still past: torn down, or, its teardown sent already, forced terminal. The
+/// caller holds the per-call lock.
 pub(super) async fn end_past(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -81,22 +81,16 @@ pub(super) async fn end_past(
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
-    if let Some(cap) = passed {
-        Box::pin(tear_down(ctx, call_ref, cap, now_ms, turn)).await;
+    if passed.is_some() {
+        Box::pin(tear_down(ctx, call_ref, now_ms, turn)).await;
     }
 }
 
-/// [`end_past`] of a call past `cap`.
-async fn tear_down(
-    ctx: &Arc<RouterCtx>,
-    call_ref: &str,
-    cap: WindowCap,
-    now_ms: i64,
-    turn: &mut TurnScope,
-) {
-    let resident = ctx.state.peek(call_ref);
-    let Some(call) = resident.filter(|c| c.state == CallModelState::Active) else { return };
+/// [`end_past`] of a call whose turn passed a limit.
+async fn tear_down(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64, turn: &mut TurnScope) {
+    let Some(call) = ctx.state.peek(call_ref) else { return };
     let config = ctx.ending_config_of(&call);
+    let Some(cap) = past_cap(&config, &call) else { return };
     let framework = ctx.framework_under(&config);
     match runaway_turn(&framework, call, cap, &ctx.owners(call_ref), now_ms, turn) {
         Ok(result) => {

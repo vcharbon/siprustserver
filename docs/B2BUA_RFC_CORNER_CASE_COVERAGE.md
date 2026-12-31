@@ -252,7 +252,7 @@ Severity = operational risk if the behaviour is wrong.
 | SDP-PT-STABLE-1 | 3264 §8.3.2 | Re-offer rebinds dynamic PT | PT→codec map stable for session | med | ✅ | rfc-audit `payload-type-mapping-stable` |
 | SDP-ORIGIN-1 | 3264 §8 | `o=` continuity per dialog (each forked dialog its own session; OPTIONS and failure-final bodies no step) | Same `o=` identity, version +1 (or unchanged when identical) | med | ✅ | rfc-audit `sdp-origin-continuity` (gating), sdp_diff |
 | SDP-PARSE-1 | 3264 §5 | Malformed SDP | 488, don't relay invalid | med | ✅ | rfc-audit `sdp-body-parseable`, parser torture |
-| SDP-BOUND-1 | 3261 §21.4.26, §13.2.2.4; 3262 §3, §4 | A description past 64 media sections, 1,024 lines or 2,048 bytes a line | An offering INVITE or UPDATE: 488 + `Warning`, nobody dialled, a call in progress unchanged; in a provisional, a 2xx, an ACK or a PRACK: the call ends, the message ACKed or PRACKed first | med | ✅ | `description_bound` |
+| SDP-BOUND-1 | 3261 §21.4.26, §13.2.2.4; 3262 §3, §4 | A description past 64 media sections, 1,024 lines or 2,048 bytes a line | An offering INVITE or UPDATE: 488 + `Warning`, nobody dialled, a call in progress unchanged; in a provisional, a 2xx, an ACK or a PRACK: the call ends, the message ACKed or PRACKed first | med | ✅ | b2bua-harness `description_bound::a_new_invite_offering_past_a_bound_is_refused_before_anyone_is_dialled`, `description_bound::an_offer_past_a_bound_inside_the_dialog_is_refused_and_the_call_goes_on`, `description_bound::a_2xx_answering_past_a_bound_ends_the_call`, `description_bound::a_provisional_past_a_bound_ends_the_setup` |
 
 ---
 

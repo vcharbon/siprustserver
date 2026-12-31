@@ -167,10 +167,9 @@ struct Prepared<'a> {
 }
 
 impl Prepared<'_> {
-    /// The turn writes the record of a live call: the one write the
-    /// record-size cap holds.
-    fn writes_live(&self) -> bool {
-        self.commit == CommitKind::Write && self.call.state == CallModelState::Active
+    /// The turn writes its call's record.
+    fn writes(&self) -> bool {
+        self.commit == CommitKind::Write
     }
 }
 
@@ -209,7 +208,7 @@ pub(super) async fn commit_turn(
         drain_notes(ctx, call_ref, notes);
         return true;
     };
-    match super::record_cap::hold(ctx, &prepared.call, prepared.writes_live(), trigger) {
+    match super::record_cap::hold(ctx, &prepared.call, prepared.writes(), trigger) {
         Ok(measured) => {
             if checked && !matches!(prepared.commit, CommitKind::Quiet(_)) {
                 thaw_landing::records(ctx, call_ref);

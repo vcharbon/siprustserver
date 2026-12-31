@@ -106,14 +106,23 @@ pub(crate) fn teardown_on_the_wire(
     ]))
 }
 
-/// Force every still-unresolved leg terminal, record `reason` on the CDR and
-/// command termination with `cause` (kept only where the call names no cause
-/// yet: the first termination names who ended the call).
+/// [`force_terminal_actions`] as a rule's result.
 fn force_terminal(
     ctx: &RuleContext,
     reason: &'static str,
     cause: TerminationCause,
 ) -> Option<RuleHandleResult> {
+    Some(RuleHandleResult::new(force_terminal_actions(ctx, reason, cause)))
+}
+
+/// Force every still-unresolved leg terminal, record `reason` on the CDR and
+/// command termination with `cause` (kept only where the call names no cause
+/// yet: the first termination names who ended the call).
+pub(crate) fn force_terminal_actions(
+    ctx: &RuleContext,
+    reason: &'static str,
+    cause: TerminationCause,
+) -> Vec<RuleAction> {
     let mut actions = Vec::new();
     for leg in std::iter::once(ctx.call.a_leg()).chain(ctx.call.b_legs().iter()) {
         // `leg_is_resolved` also treats a still-`Cancelling` leg as unresolved, so
@@ -133,7 +142,7 @@ fn force_terminal(
         reason: Some(reason.into()),
     });
     actions.push(RuleAction::BeginTermination { reason: Some(reason.into()), cause, by_leg: None });
-    Some(RuleHandleResult::new(actions))
+    actions
 }
 
 /// The CORE_LAYER rules of the call reaper's verdicts, one per outcome but

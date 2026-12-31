@@ -3,8 +3,8 @@
 //! until its final or the teardown's end. What a call going away takes stays
 //! bounded: an unreliable provisional under a new tag opens no dialog; a
 //! reliable one is PRACKed (RFC 3262 §4) and a 2xx ACKed and BYEd
-//! (§13.2.2.4), each on a dialog the record keeps, up to the messages a call
-//! takes in one window and to twice the record's size cap. Past either the
+//! (§13.2.2.4), each on a dialog the record keeps, up to twice the messages a
+//! live call takes in a window and twice the record's size cap. Past either the
 //! call is ended with its CDR, and what still comes is answered on no call's
 //! behalf.
 
@@ -71,6 +71,22 @@ async fn answer(uas: &mut ServerTxn, status: u16, tag: &str, reliable: bool) {
     }
 }
 
+/// bob hears `method` on the dialog `tag` names, answering 200 the BYE copies
+/// of the others.
+async fn hears_under(s: &B2buaScene, method: &str, tag: &str) {
+    loop {
+        let heard = s.bob.try_receive_tolerating_blocking(method, &["BYE"]).await;
+        let (mut request, _) = heard.expect("the request on the dialog");
+        let named = request.request().to().tag() == Some(tag);
+        if method == "BYE" {
+            request.respond(200, "OK").await;
+        }
+        if named {
+            return;
+        }
+    }
+}
+
 /// Behind the CANCEL each new ring opens no dialog and grows no record; a 2xx
 /// under yet another tag is still ACKed and BYEd, and the call still ends with
 /// its one CDR.
@@ -98,7 +114,7 @@ async fn a_new_ring_behind_the_cancel_opens_no_dialog() {
 }
 
 /// Each reliable ring under a new tag is PRACKed on its dialog, until the call
-/// took the messages of one window: it ends then, with its CDR.
+/// took twice the messages of a live call's window: it ends then, with its CDR.
 #[tokio::test(start_paused = true)]
 async fn reliable_rings_behind_the_cancel_end_the_call_past_its_message_limit() {
     let (s, mut uas) =
@@ -108,7 +124,7 @@ async fn reliable_rings_behind_the_cancel_end_the_call_past_its_message_limit() 
         s.bob.receive("PRACK").await.respond(200, "OK").await;
     }
     assert_eq!(size(&held(&s)).0, 9, "one dialog a fork");
-    for n in 8..30 {
+    for n in 8..50 {
         answer(&mut uas, 183, &format!("fork-{n}"), true).await;
     }
     s.h.advance(HOPS).await;
@@ -121,16 +137,25 @@ async fn reliable_rings_behind_the_cancel_end_the_call_past_its_message_limit() 
 }
 
 /// Answers under long new tags fill the record of the call going away: it ends
-/// at twice the record's size cap, with its CDR.
+/// at twice the record's size cap, with its CDR. The next copy of the 2xx that
+/// passed it is ACKed and BYEd (RFC 3261 §13.3.1.4).
 #[tokio::test(start_paused = true)]
 async fn long_tags_behind_the_cancel_end_the_call_past_twice_the_record_cap() {
     for (status, reliable) in [(183, true), (200, false)] {
         let (s, mut uas) =
             cancelled("cancelled-flood-tags", |c| c.caps.record_bytes = RECORD_CAP).await;
-        answers_behind_the_cancel(&s);
-        let mut largest = 0;
+        match reliable {
+            true => {
+                let why = "the turn that passes the cap is discarded whole (ADR-0057 §4)";
+                let rule = WaiverScope::rule("unacked-reliable-provisional", why);
+                s.h.waive(rule.on_party("b2bua"));
+            }
+            false => answers_behind_the_cancel(&s),
+        }
+        let (mut largest, mut tag) = (0, String::new());
         for n in 0..30 {
-            answer(&mut uas, status, &format!("fork-{n}-{}", "t".repeat(4 << 10)), reliable).await;
+            tag = format!("fork-{n}-{}", "t".repeat(4 << 10));
+            answer(&mut uas, status, &tag, reliable).await;
             s.h.advance(HOPS).await;
             if s.b2bua.active_calls() == 0 {
                 break;
@@ -141,6 +166,12 @@ async fn long_tags_behind_the_cancel_end_the_call_past_twice_the_record_cap() {
         assert!(largest as u64 > RECORD_CAP, "past the cap of a live call: {largest}");
         assert_eq!(s.b2bua.cdr_records().len(), 1, "{status}: one CDR");
         let _ = s.bob.drain().await;
+        if status == 200 {
+            answer(&mut uas, status, &tag, reliable).await;
+            for method in ["ACK", "BYE"] {
+                hears_under(&s, method, &tag).await;
+            }
+        }
         let _ = s.finish().await;
     }
 }

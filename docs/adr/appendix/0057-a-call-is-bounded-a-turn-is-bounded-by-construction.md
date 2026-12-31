@@ -69,6 +69,13 @@ with the call. A window has two limits:
   among them, a timeout, the answer to the stack's own work. It is a defect cap,
   which ends a loop of the stack's own the messages limit never sees.
 
+A call going away is held to twice each limit, so its teardown takes one window's
+worth at least. Past that nothing more is sent: its legs are forced terminal, its
+CDR is written, and a 2xx still to come is ACKed and BYEd on no call's behalf
+(§13.2.2.4). Every entry a peer can add to the record of such a call takes one
+message of its own, so these limits bound its dialogs, requests, timers, CDR
+events and ring turns together, where the collection caps below are off (§4).
+
 Both end the call the same way, behind the event that passed them, a call past
 both for its messages. The record carries both counts; each closed window is
 observed once, by the node that serves the call. After a takeover while the first
@@ -204,7 +211,13 @@ teardown's own BYE record, CANCEL record, timer or CDR event, and the second
 strike's discharge would leave the parties connected. So does every turn on a
 call already terminating, for the same reason: the answers to its teardown and
 its `TerminatingTimeout` would trip, and the call would never end. What a
-peer sends in that window is bounded by the message caps and that timeout. A verdict turn that fails
+peer sends in that window is bounded by twice the window's limits (§1) and that
+timeout. A provisional or a 2xx to an INVITE may open a dialog there under a tag
+of any length: the write of its turn is held to twice the record-size cap, which
+a replication frame still carries, and past it the call is forced terminal. An
+unreliable provisional that would open a further early dialog on a leg is
+absorbed at the dialog gate (ADR-0041): the call has nothing left to ring. A
+reliable one is owed its PRACK (RFC 3262 §4) and is served. A verdict turn that fails
 for any other reason is the second strike: the discharge forces the call terminal
 with no rule run (ADR-0020 X6).
 

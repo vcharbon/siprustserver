@@ -2,11 +2,14 @@
 //! and its index keys as its write carries them ([`crate::store::Measured`]), past
 //! `B2BUA_CAP_RECORD_BYTES` trips the turn before the write: the turn's
 //! record is neither stored nor replicated, and its effects never leave.
-//! Only a write of a live call is held: a quiet turn writes nothing, and a
-//! reaper verdict's turn and the turns of a call going away run with the cap
+//! Only a write of a live call is held to it: a quiet turn writes nothing, and
+//! a reaper verdict's turn and the turns of a call going away run with the cap
 //! off, as with the collection caps. So does the turn of a BYE, which ends
 //! its dialog whatever the call holds (RFC 3261 §15): a teardown is never
-//! refused, also when the call goes on without the leg it ends. The record a
+//! refused, also when the call goes on without the leg it ends. One turn of a
+//! call going away is held, to twice the cap, which a replication frame still
+//! carries: that of a provisional or a 2xx to an INVITE, which may open a
+//! dialog under a tag of any length. The record a
 //! request refused before the rules leaves is held as a live call's write is
 //! ([`super::refused_request`]), a BYE naming no dialog included. A record
 //! past the cap is thus stored by such a turn, by the union of two diverged
@@ -16,7 +19,7 @@
 //! of it (`b2bua_cap_near_total`) and observed in `b2bua_call_record_bytes`.
 
 use b2bua_sdk::event::CallEvent;
-use call::Call;
+use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage};
 
 use super::RouterCtx;
@@ -25,23 +28,33 @@ use crate::config::Cap;
 use crate::store::Measured;
 
 /// `call`, the record a turn on `trigger` lands, held to the record-size cap
-/// when the turn writes it as a live call (`writes_live`): `Err` past the
-/// cap, the record read no further than it; the measured record when held, for
-/// the write to carry; `None` when the cap is off for the turn.
+/// when the turn `writes` it, as a live call or as one going away that took an
+/// answer to an INVITE: `Err` past what holds it, the record read no further;
+/// the measured record when held, for the write to carry; `None` when the cap
+/// is off for the turn.
 pub(super) fn hold(
     ctx: &RouterCtx,
     call: &Call,
-    writes_live: bool,
+    writes: bool,
     trigger: Option<&CallEvent>,
 ) -> Result<Option<Measured>, Tripped> {
-    if !writes_live || is_verdict(trigger) || is_bye(trigger) {
+    if !writes || is_verdict(trigger) || is_bye(trigger) {
         return Ok(None);
     }
-    let limit = ctx.config.caps.record_bytes;
+    let going_away = match call.state {
+        CallModelState::Active => false,
+        CallModelState::Terminating if answers_an_invite(trigger) => true,
+        CallModelState::Terminating | CallModelState::Terminated => return Ok(None),
+    };
+    let cap = ctx.config.caps.record_bytes;
+    let limit = if going_away { cap.saturating_mul(2) } else { cap };
     let measured = ctx.state.measure(call, limit);
     let bytes = measured.bytes();
     if bytes > limit {
-        return Err(Tripped { cap: Cap::RecordBytes, verdict: false });
+        return Err(Tripped { cap: Cap::RecordBytes, verdict: going_away });
+    }
+    if going_away {
+        return Ok(Some(measured));
     }
     if bytes > limit / 2 {
         ctx.metrics.record_cap_near(Cap::RecordBytes);
@@ -55,6 +68,14 @@ pub(super) fn hold(
 fn is_verdict(trigger: Option<&CallEvent>) -> bool {
     matches!(trigger, Some(CallEvent::InternalEvent { topic, .. })
         if topic == crate::reaper_verdict::REAPER_TOPIC)
+}
+
+/// Whether `trigger` is a provisional or a 2xx to an INVITE: what may open a
+/// dialog (RFC 3261 §12.1.2, §13.2.2.4).
+fn answers_an_invite(trigger: Option<&CallEvent>) -> bool {
+    let Some(CallEvent::Sip { message, .. }) = trigger else { return false };
+    matches!(message.as_ref(), SipMessage::Response(r)
+        if r.status() < 300 && *r.cseq().method() == Method::Invite)
 }
 
 /// Whether `trigger` is a BYE request.

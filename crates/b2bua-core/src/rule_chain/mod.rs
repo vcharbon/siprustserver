@@ -336,7 +336,7 @@ fn chain_turn(
         let settled = exec.settle_give_up(result, obligation, &rule_ctx);
         result = enforced(fw, &before, settled, now_ms, &mut exec.turn.notes);
     }
-    if let Some(cap) = passed.filter(|_| message_cap::is_live(&result.call)) {
+    if let Some(cap) = passed.and_then(|_| message_cap::past_cap(fw.config, &result.call)) {
         result = message_cap::tear_down_runaway(fw, &mut exec, result, &rule_ctx, cap);
     }
     settle_turn(fw, &start, result, &mut exec, now_ms)

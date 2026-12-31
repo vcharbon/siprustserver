@@ -41,8 +41,8 @@ pub use b2bua_sdk::model::{
     TimerDelay, CORE_LAYER, SERVICE_LAYER,
 };
 pub use b2bua_sdk::relayed_final::RelayedFinal;
-pub(crate) use defaults::rack_tokens;
 pub use defaults::{default_rules, default_rules_with, ComposeOptions};
+pub(crate) use defaults::{force_terminal_actions, rack_tokens};
 pub use docgen::{check_registry, render_registry, render_registry_html, MachineGraph};
 pub use executor::{execute_rules, execute_turn, pick_ranked};
 pub use promote_pem::promote_pem_rules;

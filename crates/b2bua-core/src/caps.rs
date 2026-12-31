@@ -9,9 +9,10 @@
 //! its cap whatever it was before. The collection caps are off on a reaper
 //! verdict's turn and on a call already going away, whose teardown would
 //! otherwise trip on its own BYE record, CANCEL record, timer or CDR event,
-//! and whose wait `TerminatingTimeout` bounds; the fuel is never off. The
-//! record's size, [`Cap::RecordBytes`], is held by the shell's commit, which
-//! measures the record it writes.
+//! and which twice the limits of its window end instead
+//! ([`crate::rule_chain::message_cap`]); the fuel is never off. The record's
+//! size, [`Cap::RecordBytes`], is held by the shell's commit, which measures
+//! the record it writes.
 
 use std::io;
 use std::ops::ControlFlow;
@@ -29,7 +30,8 @@ use crate::turn_scope::TurnScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tripped {
     pub cap: Cap,
-    /// The turn was a reaper verdict's: its trip is the call's second strike.
+    /// The turn was a reaper verdict's, or one the record-size cap held on a
+    /// call going away: its trip strikes a call struck before.
     pub verdict: bool,
 }
 

@@ -10,6 +10,12 @@
 //! a response it drops unread among them, counts as any other ([`count`],
 //! [`count_own`]), and the call it takes past a limit ends on a turn of its own
 //! ([`runaway_turn`]), behind it. What neither limit counts: ADR-0057 §1.
+//!
+//! A call going away is held to twice each limit, so its teardown takes one
+//! window's worth at least: every collection a peer can grow there takes a
+//! message for each entry, so these limits bound them all where the per-call
+//! caps are off. Past one the call ends at once, its CDR written, nothing
+//! further sent: what its peers still send is answered on no call's behalf.
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::no_failure_image;
@@ -21,6 +27,7 @@ use crate::caps::{Checked, Gauge, Tripped};
 use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
 use crate::owners::Owners;
+use crate::rules::force_terminal_actions;
 use crate::rules::lifecycle_delivery::TurnStart;
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
 use crate::turn_notes::TurnNotes;
@@ -39,6 +46,14 @@ impl WindowCap {
         match self {
             Self::Messages => "SIP;cause=503;text=\"message-cap-exceeded\"",
             Self::Events => "SIP;cause=503;text=\"event-cap-exceeded\"",
+        }
+    }
+
+    /// The CDR event reason of a call going away that this limit ends.
+    fn cdr_reason(self) -> &'static str {
+        match self {
+            Self::Messages => "message-cap-teardown",
+            Self::Events => "event-cap-teardown",
         }
     }
 
@@ -66,9 +81,9 @@ impl Window {
 }
 
 /// Count `event` in `call`'s window, a SIP message in both its counts and any
-/// other event in its events alone; the limit of `config` the live call is
-/// then past, if any. A CANCEL the transaction layer matched is a message as
-/// any other. A keepalive fire closes the window, reported on `notes`, and is
+/// other event in its events alone; the limit of `config` the call, not yet
+/// ended, is then past, if any. A CANCEL the transaction layer matched is a
+/// message as any other. A keepalive fire closes the window, reported on `notes`, and is
 /// the first event of the next: a limit is a rate, which a healthy call of any
 /// length stays under.
 pub fn count(
@@ -89,7 +104,7 @@ pub fn count(
 }
 
 /// Count on `call` one event of the stack's own; the limit of `config` the
-/// live call is then past, if any.
+/// call, not yet ended, is then past, if any.
 pub fn count_own(config: &B2buaConfig, call: &mut Call) -> Option<WindowCap> {
     call.event_count = Some(one_more(call.event_count));
     past_cap(config, call)
@@ -99,27 +114,25 @@ fn one_more(count: Option<i64>) -> i64 {
     count.unwrap_or(0).saturating_add(1)
 }
 
-/// The limit of `config` the window of `call`, still live, is past: the
-/// messages' where it is past both.
-fn past_cap(config: &B2buaConfig, call: &Call) -> Option<WindowCap> {
+/// The limit of `config` the window of `call`, not yet ended, is past, doubled
+/// on a call going away: the messages' where it is past both. Read again on the
+/// call a turn leaves, it spares the teardown that turn began.
+pub fn past_cap(config: &B2buaConfig, call: &Call) -> Option<WindowCap> {
     let Window { messages, events } = Window::of(call);
-    if !is_live(call) {
-        None
-    } else if messages > config.max_messages_per_call {
-        Some(WindowCap::Messages)
-    } else {
-        (events > config.max_events_per_call).then_some(WindowCap::Events)
+    let allowance: u64 = match call.state {
+        CallModelState::Active => 1,
+        CallModelState::Terminating => 2,
+        CallModelState::Terminated => return None,
+    };
+    if messages > config.max_messages_per_call.saturating_mul(allowance) {
+        return Some(WindowCap::Messages);
     }
-}
-
-/// Whether `call` is not ending yet: what a limit of its window ends.
-pub(super) fn is_live(call: &Call) -> bool {
-    !matches!(call.state, CallModelState::Terminating | CallModelState::Terminated)
+    (events > config.max_events_per_call.saturating_mul(allowance)).then_some(WindowCap::Events)
 }
 
 /// The end of a turn the framework served itself, no rule having read its
-/// event: `result`, its outcome on `before`, enforced, and the call torn down
-/// behind it when the turn took it past `passed`.
+/// event: `result`, its outcome on `before`, enforced, and the call ended
+/// behind it when the turn took it past a limit (`passed`) and left it so.
 pub(super) fn served(
     fw: &Framework<'_>,
     before: &Call,
@@ -128,9 +141,9 @@ pub(super) fn served(
     exec: &mut ActionExecutor,
 ) -> HandlerResult {
     let result = enforced(fw, before, result, exec.now_ms, &mut exec.turn.notes);
-    match passed {
-        Some(cap) if is_live(&result.call) => tear_down_on_own_event(fw, exec, result, cap),
-        _ => result,
+    match passed.and_then(|_| past_cap(fw.config, &result.call)) {
+        Some(cap) => tear_down_on_own_event(fw, exec, result, cap),
+        None => result,
     }
 }
 
@@ -202,7 +215,8 @@ fn tear_down_on_own_event(
 /// limiter released, removed — in this turn. The RFC 3326 cause rides the
 /// reason (it must start with "SIP"). The caller's 503 is the stack's own
 /// refusal: it carries nothing of a failed peer, also in the turn that folds
-/// a `/call/failure` consult (ADR-0017 X2).
+/// a `/call/failure` consult (ADR-0017 X2). A call already going away sends
+/// its teardown once: past twice a limit it is forced terminal.
 pub(super) fn tear_down_runaway(
     fw: &Framework<'_>,
     exec: &mut ActionExecutor,
@@ -232,7 +246,10 @@ pub(super) fn tear_down_runaway(
     // limiter) immediately. An answered a-leg (confirmed) takes the BYE
     // path inside begin_termination — no response then.
     let mut cap_actions = Vec::new();
-    if matches!(result.call.a_leg.state(), LegState::Trying | LegState::Early) {
+    let going_away = result.call.state == CallModelState::Terminating;
+    if going_away {
+        cap_actions = force_terminal_actions(&cap_ctx, cap.cdr_reason(), cap.cause());
+    } else if matches!(result.call.a_leg.state(), LegState::Trying | LegState::Early) {
         cap_actions.push(RuleAction::MergeCallExt { ext: no_failure_image() });
         cap_actions.push(RuleAction::RespondToALeg {
             status: 503,
@@ -241,11 +258,13 @@ pub(super) fn tear_down_runaway(
             contacts: vec![],
         });
     }
-    cap_actions.push(RuleAction::BeginTermination {
-        reason: Some(cap.reason().into()),
-        cause: cap.cause(),
-        by_leg: None,
-    });
+    if !going_away {
+        cap_actions.push(RuleAction::BeginTermination {
+            reason: Some(cap.reason().into()),
+            cause: cap.cause(),
+            by_leg: None,
+        });
+    }
     let before = result.call.clone();
     let ended = exec.execute(&cap_actions, &result.call, &cap_ctx);
     result.call = ended.call;

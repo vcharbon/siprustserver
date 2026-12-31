@@ -61,7 +61,8 @@
 //! ([`Verdict::RoundEnded`]). A 1xx to the INVITE that dialled the leg, once
 //! that INVITE took a non-2xx final, answers an INVITE whose early dialogs
 //! all ended (§12.3): dropped unread, whatever its tag and whether a
-//! transaction matched it ([`Verdict::LateProvisional`]).
+//! transaction matched it ([`Verdict::LateProvisional`]). So is an unreliable
+//! 1xx that would open a further early dialog on a call going away.
 //!
 //! The descriptions the rules read are bounded ([`DescriptionBound`]): the gate
 //! counts each that rides an offer/answer exchange of a live leg. One past the
@@ -82,7 +83,7 @@ use crate::config::B2buaConfig;
 use crate::rules::actions::possibly_confirmed;
 use crate::rules::evidence::acks_unanswered_invite;
 use crate::rules::method_table::{usage_of, OnEnding};
-use crate::rules::relay::rides_an_exchange;
+use crate::rules::relay::{self, rides_an_exchange};
 
 /// The gate's reading of a message.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +131,8 @@ pub enum Verdict {
     /// dropped unread and unanswered, the dialog untouched, and counted.
     RoundEnded,
     /// A 1xx to the INVITE that dialled its leg, past that INVITE's non-2xx
-    /// final (RFC 3261 §12.3): it creates or keeps no early dialog and owes no
+    /// final (RFC 3261 §12.3), or an unreliable one that would open a further
+    /// early dialog on a call going away: it creates or keeps no early dialog and owes no
     /// PRACK (RFC 3262 §3); dropped unread and unanswered, the leg untouched.
     LateProvisional,
 }
@@ -487,6 +489,9 @@ fn response_verdict(
     match response_origin(call, leg_id, facts) {
         ResponseOrigin::Stray => Verdict::Stray,
         _ if provisional_past_rejection(call, leg_id, resp) => Verdict::LateProvisional,
+        ResponseOrigin::Creates if rings_on_an_ending_call(call, leg_id, resp) => {
+            Verdict::LateProvisional
+        }
         ResponseOrigin::Dialog(resolved) if answers_ended_round(call, leg_id, &resolved, resp) => {
             Verdict::RoundEnded
         }
@@ -509,6 +514,18 @@ fn provisional_past_rejection(call: &Call, leg_id: &str, resp: &SipResponse) -> 
     let dialling = leg.dialled_cseq() == Some(i64::from(cseq.seq()));
     let rejected = leg.outbound_invite().and_then(|i| i.final_received).is_some_and(|s| s >= 300);
     dialling && rejected
+}
+
+/// Whether `resp`, which would open a dialog on `leg_id`, is an unreliable 1xx
+/// to its dialling INVITE on a call going away, the leg holding a dialog
+/// already: the call has nothing left to ring, and the INVITE's CANCEL, freed
+/// by the leg's first provisional (RFC 3261 §9.1), needs no further one. A
+/// reliable one is owed its PRACK (RFC 3262 §4) and passes.
+fn rings_on_an_ending_call(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
+    call.state != CallModelState::Active
+        && resp.status() < 200
+        && relay::reliable_rseq(resp).is_none()
+        && call::helpers::find_leg(call, leg_id).is_some_and(|leg| leg.dialogs.len() > 0)
 }
 
 /// Whether `resp`, resolved to a dialog of `leg_id`, is a 2xx to an INVITE
