@@ -633,5 +633,7 @@ mod admission;
 mod backing;
 #[cfg(test)]
 mod backup_count_tests;
+#[cfg(test)]
+mod dropped_replica_tests;
 mod refusals;
 mod write;

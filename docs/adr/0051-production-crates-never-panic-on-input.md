@@ -83,7 +83,7 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
   strike tears the call down on the wire by the existing teardown (BYE to confirmed legs,
   CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
 - a `catch_unwind` around each step for one call outside that task: an event's intake, a bulk
-  reclaim, an expired replica's reap, a message in the proxy. It alone pays; a loop that only
+  reclaim, a replicated record, a replica's reap, a message in the proxy. It alone pays; a loop that only
   panics ends;
 - a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
   (ADR-0078 §7): the message leaves as built, noted.

@@ -328,6 +328,7 @@ shows each case.
 | The backup is at its ceiling for copies, a count or a memory size | It refuses the copy. The call has no backup for its whole life. | The same. | `b2bua_repl_backup_shed_total{bound}` |
 | The link to the backup goes down | Waiting effects leave immediately. | The calls written during the cut are in the same case as a slow round trip. | `b2bua_repl_outbox_released_total{reason="backup_lost"}`, `b2bua_repl_serving_flows` |
 | The backup is restarting | New calls are admitted. The bootstrap of the backup brings them. | A call is not protected until the bootstrap completes. | `b2bua_repl_serving_flows` |
+| The backup panics on a write of the call (a defect of the software) | It drops its copy and tells the primary. The call has no backup for the rest of its life. | The same. | `b2bua_repl_record_panics_total` |
 | The only other worker is gone past the proxy's tombstone (`DEPARTED_ADDRESS_TTL_MS`, 32 s), and no endpoint lists its pod | The proxy names no backup. New calls start with no backup, and keep none for their whole life. | A call with no backup dies with its worker. | `b2bua_repl_new_calls_unbacked_total{reason="none_named"}`; `b2bua_repl_calls_unbacked` does not count it |
 | The two owners cannot reach each other, and the parties reach both | Each owner serves what reaches it. See [Split](#split). | The call can end. | `b2bua_repl_serving_flows` |
 
@@ -509,7 +510,7 @@ relation and the effect of a higher or lower value.
 |---|---|
 | `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
 | `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. `SiprustReplicationSlow` fires when the p99 passes half the sync cap, 50 ms at the default. |
-| `b2bua_repl_calls_unbacked` | Live calls admitted without the backup named for them: over the backlog mark, refused by that backup, or their record not written. Zero in normal operation. |
+| `b2bua_repl_calls_unbacked` | Live calls admitted without the backup named for them: over the backlog mark, refused by that backup or panicked on there, or their record not written. Zero in normal operation. |
 | `b2bua_repl_new_calls_unbacked_total{reason}` | New calls admitted with no backup: `backlog`, the backup reads too slowly; `none_named`, the proxy lists no other worker. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |

@@ -106,7 +106,15 @@ What a panic outside a call's own task costs, each counted once:
 - the reap of one expired replica (`router/reclaim/reap/panicked.rs`): what it owes is released
   there and its CDR written. A decode or a judgement of the primary that panics is made once
   more. The CDR is counted lost when the body does not decode, both tries of either panic or
-  that write does.
+  that write does;
+- one record off a peer's replication stream (`repl/puller/record.rs`): the stream goes on past
+  it. On the Backup flow a `Put` leaves the call with no backup for life, as a replica refused at
+  a ceiling does: the copy held is dropped and the primary told, so no copy the primary wrote past
+  is taken over. A `Delete` of an answered call drops the copy; one that states no answer over a
+  copy whose primary published none leaves it, as the guard of ADR-0031 D3 may owe, to a takeover
+  or its TTL. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
+  the boundaries above; over a copy it does not follow, that copy stays. No run of these ends the
+  puller: each is told and counted, and a puller made again would read a scan's from the first key.
 
 The router's loop and a proxy's recv shard end once messages of 32 calls panicked in a row
 (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does

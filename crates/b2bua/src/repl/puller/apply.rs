@@ -46,8 +46,9 @@ pub(super) enum ApplyOutcome {
     Dominated,
     Refused,
     /// A backup replica of a call not held yet, refused at a backup ceiling,
-    /// or of a call whose replica this backup refused before (ADR-0037 item 4):
-    /// the call has no backup here for life.
+    /// or of a call whose replica this backup refused before (ADR-0037 item 4),
+    /// or one whose record's handling panicked: the call has no backup here for
+    /// life.
     Shed,
     /// A reverse flush of a call incarnation other than the Element's: a
     /// takeover copy's view of a call the authority has since replaced on the

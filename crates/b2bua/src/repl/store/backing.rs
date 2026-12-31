@@ -6,13 +6,14 @@ use std::collections::HashSet;
 
 use repl_net::frame::Partition;
 
+use super::super::incarnation::is_another_call;
 use super::ReplicatingCallStore;
 use crate::store::{locked, PartitionRole, REPLICA_METADATA, REPLICA_REFUSALS};
 
 impl ReplicatingCallStore {
     /// Refuse the replica of call `incarnation` on `call_ref` of `primary` at
-    /// this backup's ceiling (ADR-0037 item 4): its writes are refused until
-    /// the refusal lapses, once the writes in flight have arrived.
+    /// this backup's ceiling (ADR-0037 item 4), or for a write of it that could
+    /// not be applied: its writes are refused until the refusal lapses, once the writes in flight have arrived.
     pub fn refuse_replica(&self, call_ref: &str, primary: &str, incarnation: Option<&str>) {
         let now = self.clock.now_ms();
         locked(&self.refusals, REPLICA_REFUSALS).replicas.refuse(
@@ -21,6 +22,26 @@ impl ReplicatingCallStore {
             primary,
             now,
         );
+    }
+
+    /// Drop the replica of call `incarnation` on `call_ref` this node holds as a
+    /// backup for `primary`, with its entry toward `primary`, as if it had
+    /// never been stored: it leaves no tombstone, so a new scan of `primary`
+    /// may offer the call again. Another call on the ref stays.
+    pub fn drop_replica(&self, call_ref: &str, primary: &str, incarnation: Option<&str>) {
+        {
+            let mut meta = locked(&self.meta, REPLICA_METADATA);
+            let Some(held) = meta.get(call_ref) else { return };
+            if held.role != PartitionRole::Backup
+                || is_another_call(held.meta.incarnation.as_deref(), incarnation)
+            {
+                return;
+            }
+            let Some(gone) = meta.remove(call_ref) else { return };
+            self.account_role(Some(gone.role), None);
+            self.inner.remove_body(gone.role, &gone.primary, call_ref, &gone.meta.indexes);
+        }
+        self.changelog.forget(primary, Partition::Pri, call_ref);
     }
 
     /// Whether this backup refused the replica of call `incarnation` on
