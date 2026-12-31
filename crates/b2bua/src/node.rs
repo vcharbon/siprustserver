@@ -486,7 +486,7 @@ impl B2buaCore {
         });
 
         let run = router::run(ctx.clone(), txn_rx, timer_rx, reentry_rx, repl_rx);
-        let router = spawn_keeping_node(run);
+        let router = spawn_keeping_node(crate::loop_waits::watched(run));
         let owner = (ctx.txn.owner_pulse().clone(), ctx.txn.owner_task());
         let routing = (ctx.router_pulse.clone(), router.abort_handle());
         let loops = vital

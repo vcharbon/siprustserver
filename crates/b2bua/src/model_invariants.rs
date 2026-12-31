@@ -174,6 +174,19 @@ fn report(
     metrics.record_model_defect(name);
 }
 
+/// Keep a wait for `what` the router loop entered on its own task, for `of`
+/// ([`crate::loop_waits`]), the first since a [`mark`] with where it stands.
+#[cfg(debug_assertions)]
+pub(crate) fn loop_waits(what: &str, of: &str) {
+    let detail = format!("{what}, for {of}");
+    let kept = Kept {
+        what: detail.clone(),
+        message: format!("model defect the-loop-waits-on-no-call: {detail}"),
+        call_id: of.to_string(),
+    };
+    record(kept, || std::backtrace::Backtrace::force_capture().to_string());
+}
+
 /// How many one-line violations the record keeps past the first since a
 /// [`mark`].
 pub const KEPT_AFTER_FIRST: usize = 32;

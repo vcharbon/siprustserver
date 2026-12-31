@@ -47,6 +47,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::awake::{Awake, BEAT};
+use crate::loop_waits;
 use crate::store::CallState;
 
 /// `B2BUA_FREEZE_GAP_MS`, as it defaults.
@@ -316,6 +317,7 @@ impl ThawFence {
     /// answered or past its bound, and the node running again or this wait
     /// past the catch-up bound of running time.
     pub(crate) async fn cleared(&self, call_ref: &str) {
+        loop_waits::entered(loop_waits::THAW_FENCE, call_ref);
         let Some(peer) = self.backup_of(call_ref) else { return };
         let from = Instant::now();
         let mut rx = self.0.state.subscribe();

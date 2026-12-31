@@ -31,6 +31,7 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use crate::dispatch::InFlight;
+use crate::loop_waits;
 use crate::metrics::B2buaMetrics;
 use crate::poison::{locked, OUTBOX};
 use crate::repl::{Changelog, Reach, SyncLevel, WritePath};
@@ -251,6 +252,7 @@ impl Outboxes {
     /// ([`Released::Superseded`]).
     pub(crate) async fn release(&self, call_ref: &str, reason: Released) {
         let Some(outbox) = self.calls().get(call_ref).cloned() else { return };
+        loop_waits::entered(loop_waits::OUTBOX_SENDING, call_ref);
         let _sending = outbox.sending.lock().await;
         while let Some(Entry { effects, counted: _counted, .. }) = outbox.pop_front() {
             self.count(reason);
@@ -268,6 +270,7 @@ impl Outboxes {
     /// Resolves once `call_ref` has nothing queued: at most the cap after its
     /// last entry was queued.
     pub(crate) async fn drained(&self, call_ref: &str) {
+        loop_waits::entered(loop_waits::OUTBOX_DRAIN, call_ref);
         let Some(outbox) = self.calls().get(call_ref).cloned() else { return };
         let mut done = outbox.done.subscribe();
         let _ = done.wait_for(|done| *done).await;

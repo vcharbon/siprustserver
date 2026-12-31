@@ -59,6 +59,7 @@ pub mod ingress_brake;
 pub mod initial_consult;
 pub mod lifecycle;
 pub mod limiter;
+pub(crate) mod loop_waits;
 pub mod loops;
 pub mod message_limit;
 pub mod metrics;
