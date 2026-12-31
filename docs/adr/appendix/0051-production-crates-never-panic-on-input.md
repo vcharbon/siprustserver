@@ -214,8 +214,25 @@ does.
 
 ## 7. Locks in the shell
 
-The store's sweep drops orphan entries, adds missing stamps, and never moves a key owned by a
-live call.
+The tables derived from the call map are written by one module (`b2bua` `store/inner.rs`), in
+three writes: a call enters, is replaced, or leaves. A write states the call it is on, the keys
+it leaves and the calls whose keys it takes before it touches a table, and ends the statement
+behind the last. A statement still open when the next write or the reaper's pass takes the lock is
+what a panic cut: the pass repairs that call and reads no other call's entries. Nothing of a call
+that is gone stays, a resident one has its stamp, its keys and its place in its backup's list, a
+key the write took goes back to its call, and a key a live call owns never moves. Each cut is
+repaired under a lock of its own, once, the last cut first.
+
+Residuals. These scans hold a lock for a time that grows with the calls held, and no single call
+starts one (times at 100,000 calls):
+
+- a drain's poll, every 100 ms: whose backup holds the calls (22 ms), and whether one is still
+  undecided (4 ms);
+- the reaper's pass, for the calls gone stale: 0.2 ms, 10 ms if all are;
+- the sample of the store's gauges, which takes a handle on each call;
+- the listings of the calls as a drain or the node ends, once each;
+- a backup's bootstrap, for the calls it backs, under the lock of the replicas' metadata: 19 ms;
+- the transaction layer's sweep of what it remembers, every 10 s, on its loop: 13 ms.
 
 ## 8. Property lane and fuzzing
 

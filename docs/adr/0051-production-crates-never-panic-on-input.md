@@ -109,8 +109,8 @@ rewrite never introduces a default that changes a result (`unwrap_or_default`,
 A poisoned lock never stops the node. Every std lock goes through one helper that recovers the
 guard, clears the poison, and logs and counts the recovery per named lock; it alerts.
 A critical section writes only values computed before the lock and writes its source of truth
-last, so a panic leaves at most derived entries ahead of it. The store's periodic sweep
-reconciles derived state with the source of truth and counts each correction by
+last, so a panic leaves at most derived entries ahead of it. The store's periodic pass
+repairs the call a cut write was on, and reads no other, counting each correction by
 kind ([appendix §7](appendix/0051-production-crates-never-panic-on-input.md#7-locks-in-the-shell)).
 
 ### 8. Property lane and fuzzing
