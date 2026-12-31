@@ -2,13 +2,15 @@
 //! facing the leg it leaves on, and what its author states noted for that
 //! author's side ([`sip_message::anchored_stream`], [`super::exchange`]).
 
+use b2bua_sdk::caller_invite;
 use call::{Call, DialogId, Leg};
 use sip_message::sdp_sealed::without_keys;
 use sip_message::sdp_secure::{secure_description, StatedSecurity};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{
-    anchor_of, facing, session_owed, set_anchor, AnchorSideId, CallAnchor, EarlyKey, Statement,
+    anchor_of, facing, session_owed, set_anchor, AnchorSideId, CallAnchor, EarlyKey, PartyKey,
+    Statement,
 };
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::body::{request_description, restated, spliced};
@@ -127,7 +129,7 @@ fn anchored(
             part => part,
         };
         let key = anchor.line_taken(from, early.as_ref(), spoken, sdp);
-        let key = key.or_else(|| anchor.line_in_effect(from, early.as_ref()));
+        let key = key.or_else(|| composed_under(call, &anchor, from, early.as_ref()));
         let stated = anchored_stream(sdp).map(|stated| Statement { key, ..stated.into() });
         super::exchange::note(&mut anchor, from, early, carried, stated);
     } else if let Some(offer) = answered_here(&anchor, to, inside.as_ref(), part, sdp) {
@@ -137,6 +139,23 @@ fn anchored(
         set_anchor(call, &anchor);
     }
     Some(moved)
+}
+
+/// The line `from`'s party speaks under where the stack composed its
+/// description out of an earlier one, which states none: the one in effect,
+/// else, for the caller, the one taken of the offer of her INVITE.
+fn composed_under(
+    call: &Call,
+    anchor: &CallAnchor,
+    from: AnchorSideId,
+    early: Option<&EarlyKey>,
+) -> Option<PartyKey> {
+    let first = || {
+        let offer = caller_invite::description(&call.a_leg_invite)?;
+        anchor.line_taken(AnchorSideId::Caller, None, Part::Offer, offer)
+    };
+    let in_effect = anchor.line_in_effect(from, early);
+    in_effect.or_else(|| (from == AnchorSideId::Caller).then(first).flatten())
 }
 
 /// What the offer of `to`'s party, secured, states, where `sdp`, a
