@@ -357,6 +357,51 @@ async fn a_prack_answering_past_a_bound_ends_the_setup() {
     let _ = s.finish().await;
 }
 
+/// bob's reliable 183 answered alice's offer, and her PRACK offers past the
+/// bound: it acknowledges the 183, and its 200 answers the offer (RFC 3262 §5)
+/// rejecting every stream (RFC 3264 §6), in the session bob's answer opened
+/// (§8). The setup ends.
+#[tokio::test(start_paused = true)]
+async fn a_prack_offering_past_a_bound_is_answered_in_its_200_and_the_setup_ends() {
+    for past in Past::ALL {
+        let s = B2buaScene::new("description-bound-prack-offer").await;
+        let invite = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).with_header("Supported", "100rel");
+        let mut call = invite.through(s.b2bua.addr).send().await;
+        let mut uas = s.bob.receive("INVITE").await;
+        let progress = uas.respond(183, "Session Progress").with_sdp(ANSWER_SDP);
+        progress.with_header("Require", "100rel").with_header("RSeq", "7").await;
+        let answered = call.expect(183).await;
+        let offer = past.description("alice", 2);
+        let body = Some(("application/sdp".to_string(), offer.clone().into_bytes()));
+        let (mut prack, _) = call.try_prack_carrying(&answered, body).await.expect("a 183");
+        let ok = prack.expect(200).await;
+        let rejecting = ok.sdp().map(|sdp| String::from_utf8_lossy(sdp).into_owned());
+        let rejecting = rejecting.unwrap_or_else(|| panic!("{past:?}: the 200 answers the offer"));
+        let ports = |sdp: &str| -> Vec<String> {
+            let lines = sdp.lines().filter_map(|l| l.strip_prefix("m="));
+            lines.filter_map(|m| m.split(' ').nth(1).map(str::to_string)).collect()
+        };
+        assert_eq!(ports(&rejecting), vec!["0"; ports(&offer).len()], "{past:?}: each rejected");
+        let origin = |sdp: &[u8]| sip_message::parse_origin(sdp).expect("an origin");
+        let opened = origin(answered.sdp().expect("bob's answer"));
+        let stated = origin(rejecting.as_bytes());
+        assert_eq!(stated.session_id, opened.session_id, "{past:?}: the session it opened");
+        assert_eq!(
+            stated.session_version,
+            opened.session_version + 1,
+            "{past:?}: its next version"
+        );
+
+        s.bob.receive("PRACK").await.respond(200, "OK").await;
+        s.bob.receive("CANCEL").await.respond(200, "OK").await;
+        uas.respond(487, "Request Terminated").await;
+        s.bob.receive("ACK").await;
+        call.expect(503).await;
+        assert_ended(&s, past).await;
+        let _ = s.finish().await;
+    }
+}
+
 /// A second fork answers behind the one that won the call, past the bound,
 /// under a tag that rang or a new one: its dialog is ACKed and BYEd as any
 /// losing fork's (§13.2.2.4), and the call goes on.
