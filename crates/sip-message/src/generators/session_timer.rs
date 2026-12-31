@@ -1,7 +1,7 @@
 //! RFC 4028 on a message the back-to-back UA mints toward a leg: whether that
-//! message offers the session timer, the floor its interval is held to,
-//! raising an interval below it, and withdrawing the negotiation from one
-//! that takes no part in it.
+//! message offers the session timer, its interval and refresher, the floor
+//! that interval is held to, raising an interval below it, and withdrawing the
+//! negotiation from one that takes no part in it.
 
 use crate::header::{self, HeaderName, HeaderValue};
 use crate::types::SipHeader;
@@ -38,8 +38,42 @@ pub fn names_session_timer(headers: &[SipHeader]) -> bool {
 /// The session interval `headers` state in `Session-Expires`, in seconds;
 /// `None` where it is absent or does not read.
 pub fn session_interval(headers: &[SipHeader]) -> Option<u32> {
+    session_expires(headers)?.token().parse().ok()
+}
+
+/// The side of a transaction that refreshes the session, as the `refresher`
+/// parameter names it (RFC 4028 §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresher {
+    Uac,
+    Uas,
+}
+
+impl Refresher {
+    /// The parameter's value.
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            Refresher::Uac => "uac",
+            Refresher::Uas => "uas",
+        }
+    }
+}
+
+/// The refresher `headers` name on the `Session-Expires` line
+/// [`session_interval`] reads; `None` where that line is absent or does not
+/// read, or its parameter names neither side.
+pub fn session_refresher(headers: &[SipHeader]) -> Option<Refresher> {
+    let stated = session_expires(headers)?;
+    let named = stated.param("refresher")?.as_token()?;
+    [Refresher::Uac, Refresher::Uas]
+        .into_iter()
+        .find(|r| r.as_wire_str().eq_ignore_ascii_case(named))
+}
+
+/// The first `Session-Expires` line of `headers`, where it reads.
+fn session_expires(headers: &[SipHeader]) -> Option<header::SessionExpires> {
     let line = headers.iter().find(|h| HeaderName::SessionExpires.matches(&h.name))?;
-    header::SessionExpires::parse(&line.value).ok()?.token().parse().ok()
+    header::SessionExpires::parse(&line.value).ok()
 }
 
 /// The `Min-SE` `headers` state, in seconds; `None` where it is absent or
@@ -144,6 +178,20 @@ mod tests {
         assert!(offers_session_timer(&[hdr("Supported", "100rel"), hdr("supported", "Timer")]));
         assert!(!offers_session_timer(&[hdr("Supported", "100rel"), hdr("Require", "timer")]));
         assert!(!offers_session_timer(&[]));
+    }
+
+    /// The refresher is one of two tokens, case aside, under the header's either
+    /// name; any other value, a quoted one included, names nobody.
+    #[test]
+    fn the_refresher_is_uac_or_uas_and_nothing_else() {
+        let named = |value: &str| session_refresher(&[hdr("Session-Expires", value)]);
+        assert_eq!(named("600;refresher=uac"), Some(Refresher::Uac));
+        assert_eq!(named("600 ; Refresher = UAS ;x=1"), Some(Refresher::Uas));
+        assert_eq!(session_refresher(&[hdr("x", "600;refresher=uas")]), Some(Refresher::Uas));
+        for value in ["600", "600;refresher", "600;refresher=x", "600;refresher=\"uac\"", "abc"] {
+            assert_eq!(named(value), None, "{value}");
+        }
+        assert_eq!(session_refresher(&[hdr("Supported", "timer")]), None);
     }
 
     /// RFC 4028 §8.1, §9: only a request that names `timer` and asks below its

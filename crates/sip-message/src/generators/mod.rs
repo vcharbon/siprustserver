@@ -88,7 +88,8 @@ pub use relay_policy::{
 pub use response::{delayed_trying_timestamp, generate_response, GenerateResponseOpts};
 pub use session_timer::{
     interval_floor, interval_too_small, min_se, names_session_timer, offers_session_timer,
-    raise_to_interval_floor, session_interval, withdraw_session_timer, MIN_SESSION_INTERVAL,
+    raise_to_interval_floor, session_interval, session_refresher, withdraw_session_timer,
+    Refresher, MIN_SESSION_INTERVAL,
 };
 pub use spec::{InviteClientTransactionHandle, StackDialog};
 pub use unheld::{
