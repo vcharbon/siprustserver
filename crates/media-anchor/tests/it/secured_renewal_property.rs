@@ -182,6 +182,7 @@ async fn run(seed: u64) {
         let slow = Renewals::GrantedAfter(HOP / 2);
         secured.port.answer_renewals(if draw.chance(1, 2) { slow } else { Renewals::Granted });
         moves.extend(moved.then_some(SIDES[by]));
+        let before = secured.port.stated().len();
         let mut reinvite = dialogs[by].reinvite(Some(&offer)).await;
         let mut asked = agents[to].receive("INVITE").await;
         assert_eq!(stated(asked.request().body()), parties[to].is_told(&secured), "{case}/{step}");
@@ -191,6 +192,8 @@ async fn run(seed: u64) {
         dialogs[by].ack(None).await;
         agents[to].receive("ACK").await;
         scene.h.advance(HOP).await;
+        let first = secured.port.stated().get(before).map(|told| told.side);
+        assert!(!moved || first == Some(SIDES[by]), "{case}/{step}: the renewed side first");
         holds(&secured, &parties, &moves, &format!("{case}/{step}"));
     }
     scene.hangup(&mut dialogs[0]).await;
