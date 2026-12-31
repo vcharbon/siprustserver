@@ -31,6 +31,7 @@ pub(crate) enum Command {
         session: SessionId,
         reply: oneshot::Sender<Release>,
     },
+    #[cfg(feature = "testkit")]
     Expire {
         session: SessionId,
         reply: oneshot::Sender<bool>,
@@ -60,16 +61,17 @@ pub struct RelayClosed;
 pub enum AllocateFailure {
     #[error("every pair of the range is held")]
     Exhausted,
-    /// The network refused a port of every free pair, this error the last
-    /// pair's; the relay holds nothing for the side.
+    /// The network refused a bind: a port of every free pair is taken, this
+    /// error the last pair's, or the refusal is not that the port is taken,
+    /// and no other pair was tried. The relay holds nothing for the side.
     #[error("bind: {0}")]
     Bind(BindError),
     /// As many notices wait unread as the range has pairs: the relay has no
     /// room to tell that one more session is gone.
     #[error("the relay's notices are not read")]
     NoticesUnread,
-    /// The session ended on a panic while the side was allocated; the relay
-    /// holds nothing for it.
+    /// The session ended while the side was allocated, on a panic or a port
+    /// that ceased to receive; the relay holds nothing for it.
     #[error("the session ended on a panic")]
     Gone,
     #[error(transparent)]
@@ -87,9 +89,11 @@ pub enum ExpectFarFailure {
 }
 
 /// The relay's counters and what its tasks count of the network, over the
-/// relay's life. Each datagram the network delivered to a port is counted
-/// once: on its session's side ([`SessionReport`]), or here. The counts of a
-/// session that ended on a panic went with its state.
+/// relay's life. Each datagram a port's endpoint took is counted once: on its
+/// session's side ([`SessionReport`]), or here. In no count are those a
+/// socket still held as it closed, those of a session that ended on a panic,
+/// whose counts went with its state, and those of a port whose own endpoint
+/// panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
@@ -98,9 +102,10 @@ pub struct RelayStatus {
     /// Datagrams of a bind that was no longer their port's when they came to
     /// be taken: the port released, or bound again. The core never sees one.
     pub stale_arrivals: u64,
-    /// Datagrams that found their port's room full.
+    /// Datagrams that found their port's room full, in number or in bytes.
     pub overflowed: u64,
-    /// Panics met, each for one session, which ended if it was held.
+    /// Panics met and ports that ceased to receive, each for one session,
+    /// which ended if it was held.
     pub panics: u64,
     /// Inactivity notices dropped, the controller reading none.
     pub notices_dropped: u64,
@@ -149,8 +154,7 @@ impl RelayHandle {
     /// State the far address of `side` of `session` at the relay's clock's
     /// instant: the source it hears, or on a learned side the sources its
     /// window admits from then on ([`media_relay_core::MediaSessions::expect_far`]),
-    /// and where it sends. One on the relay's own IPs or on port 0 is
-    /// refused.
+    /// and where it sends. One the relay does not send to is refused.
     pub async fn expect_far(
         &self,
         session: SessionId,
@@ -189,6 +193,7 @@ impl RelayHandle {
     /// goes out on the notice channel with the session's name and its last
     /// notice address. `false`, nothing changed, when the relay holds no
     /// such session.
+    #[cfg(feature = "testkit")]
     pub async fn expire(&self, session: SessionId) -> Result<bool, RelayClosed> {
         self.ask(|reply| Command::Expire { session, reply }).await
     }

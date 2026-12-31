@@ -6,7 +6,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use media_relay_core::{Component, FarAddress, Notice, Place, PortPair, SessionId, Side};
+use media_relay_core::{Component, FarAddress, Notice, Place, PortPair, Release, SessionId, Side};
 use sip_clock::testkit::{advance_settled, settle};
 use sip_net::{BindUdpOpts, UdpPacket};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -90,7 +90,11 @@ impl Bench {
         let bind = self.owner.bind_at(place).unwrap();
         let packet = UdpPacket::unparsed(vec![0x80; 172], ALICE.parse().unwrap(), 0);
         let turn = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
-        Arrival { place, bind, datagram: Some(Datagram { read_at: Instant::now(), packet, turn }) }
+        Arrival {
+            place,
+            bind,
+            datagram: Some(Datagram { arrived_at: Instant::now(), packet, turn }),
+        }
     }
 
     /// Start both tasks; the control task's.
@@ -229,4 +233,32 @@ async fn an_aborted_relay_task_leaves_no_port_bound() {
         let rebind = net.bind_udp(BindUdpOpts::new(SocketAddr::new(RELAY_IP, port), 8)).await;
         assert!(rebind.is_ok(), "port {port} is free on the network: {:?}", rebind.err());
     }
+}
+
+/// The owner ends session 1 on a port that receives no more, and tells it
+/// when the controller has released the session and opened it again: what is
+/// told is of the first holding, and the second goes on.
+#[tokio::test(start_paused = true)]
+async fn what_an_owner_tells_of_a_holding_that_is_over_does_not_end_the_next() {
+    let mut bench = bench();
+    let session = SessionId(1);
+    bench.call().await;
+    let deaf = Arrival { datagram: None, ..bench.alices_datagram(session) };
+    bench.arrivals.send(deaf).await.unwrap();
+    tokio::select! {
+        () = bench.owner.run() => panic!("the owner runs on"),
+        () = settle() => {}
+    }
+    let release = |reply| Command::Release { session, reply };
+    assert_eq!(bench.answered(release).await, Release::NotHeld, "ended, and not told yet");
+    let a = bench.call().await;
+    let (handle, mut notices, _) = bench.start();
+    settle().await;
+
+    let held = handle.query(session).await.unwrap().and_then(|report| report.a);
+    assert_eq!(held.map(|side| side.ports), Some(a), "the second holding stays");
+    let gone = notices.try_recv().map(|gone| gone.notice);
+    assert_eq!(gone, Ok(Notice::Gone { session }), "the first one's");
+    assert!(notices.try_recv().is_err());
+    handle.close().await.unwrap();
 }

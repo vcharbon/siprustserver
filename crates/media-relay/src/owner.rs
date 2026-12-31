@@ -96,7 +96,8 @@ pub(crate) struct OwnerEvent {
 pub(crate) enum Told {
     /// The session raised its inactivity notice.
     Notice(Notice),
-    /// A step for the session panicked: the owner holds it no more.
+    /// A step for the session panicked, or a port of it receives no more: the
+    /// owner holds it no more.
     Ended,
 }
 
@@ -144,7 +145,7 @@ impl Owner {
 
     /// Serve commands, then due notices, then arrivals, until told to end or
     /// the control task is gone. A due notice first takes the arrivals queued
-    /// when the timer fires, each at the instant it was read; a datagram a
+    /// when the timer fires, each at the instant it arrived; a datagram a
     /// port's reader hands over after that is forwarded after the notice, as
     /// the crate's inactivity contract allows. The timer is one sleep
     /// re-aimed at the sessions' next deadline.
@@ -272,7 +273,8 @@ impl Owner {
         done
     }
 
-    /// End `session`, a step of which panicked: its state is dropped unread
+    /// End `session`, a step of which panicked or a port of which receives no
+    /// more: its state is dropped unread
     /// and its endpoints let go, for the control task to unbind.
     fn end(&mut self, session: SessionId) {
         self.counts.panics = self.counts.panics.saturating_add(1);
@@ -301,7 +303,7 @@ impl Owner {
         debug_assert!(!matches!(told, Err(mpsc::error::TrySendError::Full(_))), "room by design");
     }
 
-    /// Feed `arrival` to its session at the instant it was read and send what
+    /// Feed `arrival` to its session at the instant it arrived and send what
     /// is decided. One of a bind its session no longer holds (released, or
     /// bound again since) is counted stale and reaches no session. A send
     /// that cannot be made at once fails at once
@@ -314,14 +316,14 @@ impl Owner {
             self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(datagrams);
             return;
         };
-        let Some(Datagram { read_at, packet, turn: _turn }) = datagram else {
+        let Some(Datagram { arrived_at, packet, turn: _turn }) = datagram else {
             self.end(place.session);
             return;
         };
-        let read_at = read_at.saturating_duration_since(self.origin);
+        let arrived_at = arrived_at.saturating_duration_since(self.origin);
         let media = &mut self.media;
         let forwarded = contained_task(async {
-            let verdict = media.on_datagram(place, packet.src, &packet.raw, read_at);
+            let verdict = media.on_datagram(place, packet.src, &packet.raw, arrived_at);
             let Verdict::Forward { from, to } = verdict else { return true };
             match hosted.ports.iter().find(|owned| owned.port == from) {
                 Some(owned) => owned.endpoint.send_to(&packet.raw, to).await.is_ok(),

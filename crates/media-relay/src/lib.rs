@@ -7,16 +7,18 @@
 //! unbinds a session's before its release answers. A **media owner** holds
 //! the [`media_relay_core::MediaSessions`] of its sessions, and is the only
 //! task that reads or writes them: each datagram a port's current bind
-//! receives goes to the session's owner with the `tokio::time` instant its
-//! reader read it at, and is sent from the port the core names.
+//! receives goes to the session's owner with the `tokio::time` instant it
+//! arrived at, and is sent from the port the core names.
 //!
 //! A session costs another nothing but its share of the processor. A
-//! datagram waits at its own port, in a bounded room, and the owner takes
+//! datagram waits at its own port, in a room bounded in datagrams and in
+//! bytes, and the owner takes
 //! the ports in turns: a flooded port drops its own surplus. A bind holds
 //! the control task alone, and a send that cannot be made at once fails. A
-//! panic in a step made for one session ends that session: its ports are
-//! freed and its [`Notice::Gone`](media_relay_core::Notice::Gone) goes out.
-//! Every datagram dropped is counted ([`RelayStatus`]).
+//! panic in a step made for one session, or a port that receives no more,
+//! ends that session: its ports are freed and its
+//! [`Notice::Gone`](media_relay_core::Notice::Gone) goes out. The datagrams
+//! dropped are counted ([`RelayStatus`]).
 //!
 //! On a current-thread runtime a command goes before the datagrams queued
 //! beside it. On any, no datagram of a session leaves once its release is
@@ -26,17 +28,15 @@
 //! core the datagrams queued by then, and has each notice handed out on the
 //! channel [`spawn`] returns. A notice is due when the relay forwarded no
 //! datagram of the session, RTP or RTCP, for the configured inactivity time.
-//! A datagram read at the instant the notice is due may be forwarded after
-//! the notice was raised: the notice stands, and the session is notified
+//! A datagram that arrives at the instant the notice is due may be forwarded
+//! after the notice was raised: the notice stands, and the session is notified
 //! once.
 //!
 //! Each notice goes out as a [`RelayNotice`], with the name its session was
 //! opened under and the notice address last stated with one of its far
 //! addresses, the address of the node that last commanded it; the relay
-//! keeps that address only while it holds the session. The test control
-//! [`RelayHandle::expire`] lets a session go as a relay lets one go on its
-//! own, unbound and freed as at a release, and raises its
-//! [`Notice::Gone`](media_relay_core::Notice::Gone).
+//! keeps that address only while it holds the session. The feature `testkit`
+//! gives a handle `expire`, which lets a session go as a panic does.
 //!
 //! Over the simulated fabric under a paused clock it is the relay of the
 //! paused-clock tests; over real UDP it is the same code.
@@ -68,6 +68,7 @@ mod launch;
 mod ledger;
 mod notice;
 mod owner;
+mod room;
 
 pub use handle::{AllocateFailure, ExpectFarFailure, RelayClosed, RelayHandle, RelayStatus};
 pub use launch::{spawn, spawn_with_owners};

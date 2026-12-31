@@ -11,10 +11,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::contained::contained_task;
+use crate::room;
 
-/// The room of one port: the datagrams that wait at it, unread. What arrives
-/// past it is dropped there, counted, and costs no other port.
-const PORT_QUEUE_MAX: usize = 1024;
 /// The datagrams of one port an owner's queue holds at once. The owner takes
 /// its queue in order, so a port that floods waits for its turn behind each
 /// other port's, and each other port behind this many of its datagrams.
@@ -25,14 +23,15 @@ pub(crate) const PORT_TURNS: usize = 2;
 pub(crate) struct Arrival {
     pub(crate) place: Place,
     pub(crate) bind: u64,
-    /// `None`: the endpoint panicked, and the port reads nothing more.
+    /// `None`: the endpoint panicked or ended, and the port reads nothing
+    /// more.
     pub(crate) datagram: Option<Datagram>,
 }
 
-/// A datagram taken from its endpoint at `read_at`. Its port reads another
-/// in its place once `turn` is dropped.
+/// A datagram that reached its port at `arrived_at`, however long it waited
+/// there. Its port reads another in its place once `turn` is dropped.
 pub(crate) struct Datagram {
-    pub(crate) read_at: Instant,
+    pub(crate) arrived_at: Instant,
     pub(crate) packet: UdpPacket,
     pub(crate) turn: OwnedSemaphorePermit,
 }
@@ -44,7 +43,8 @@ pub(crate) struct BoundPort {
     reader: Option<JoinHandle<()>>,
 }
 
-/// The datagrams an unbound port received and handed to no one.
+/// The datagrams an unbound port received and handed to no one. Those its
+/// socket still held, which its endpoint never took, are in neither count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Lost {
     /// Those that waited in its room at the unbind.
@@ -60,7 +60,9 @@ impl BoundPort {
         net: &dyn SignalingNetwork,
         addr: SocketAddr,
     ) -> Result<Self, BindError> {
-        let endpoint = Arc::from(net.bind_udp(BindUdpOpts::new(addr, PORT_QUEUE_MAX)).await?);
+        let opts =
+            BindUdpOpts::new(addr, room::DATAGRAMS_MAX).with_pre_ingress(room::bounded_in_bytes());
+        let endpoint = Arc::from(net.bind_udp(opts).await?);
         Ok(Self { endpoint, reader: None })
     }
 
@@ -74,25 +76,28 @@ impl BoundPort {
     pub(crate) fn read(&mut self, place: Place, bind: u64, arrivals: mpsc::Sender<Arrival>) {
         let endpoint = self.endpoint.clone();
         self.reader = Some(tokio::spawn(async move {
-            if contained_task(hand_over(endpoint, place, bind, &arrivals)).await.is_err() {
-                let _ = arrivals.send(Arrival { place, bind, datagram: None }).await;
-            }
+            let _ = contained_task(hand_over(endpoint, place, bind, &arrivals)).await;
+            let _ = arrivals.send(Arrival { place, bind, datagram: None }).await;
         }));
     }
 
     /// The datagrams that found no room at the port, its socket's included.
     pub(crate) fn overflowed(&self) -> u64 {
         let counters = self.endpoint.counters();
-        counters.tail_dropped.saturating_add(counters.kernel_rx_dropped)
+        counters
+            .tail_dropped
+            .saturating_add(counters.pre_ingress_dropped)
+            .saturating_add(counters.kernel_rx_dropped)
     }
 
-    /// Stop reading and unbind: when this returns the address is free on the
-    /// network, once no owner holds the endpoint.
+    /// Stop reading, stop receiving, then count and unbind: when this returns
+    /// the address is free on the network, once no owner holds the endpoint.
     pub(crate) async fn unbind(mut self) -> Lost {
         if let Some(mut reader) = self.reader.take() {
             reader.abort();
             let _ = (&mut reader).await;
         }
+        self.endpoint.close().await;
         let unread = u64::try_from(self.endpoint.queue_depth()).unwrap_or(u64::MAX);
         Lost { unread, overflowed: self.overflowed() }
     }
@@ -108,7 +113,9 @@ impl Drop for BoundPort {
 
 /// Read `endpoint` into `arrivals`, [`PORT_TURNS`] datagrams there at once.
 /// The turn and the place in the queue are had before the datagram is read,
-/// so an abort leaves each datagram in the port's room or in the queue.
+/// so an abort leaves each datagram in the port's room or in the queue. It
+/// ends when the endpoint receives no more, or the owner is gone. The
+/// endpoint dates an arrival to the millisecond.
 async fn hand_over(
     endpoint: Arc<dyn UdpEndpoint>,
     place: Place,
@@ -120,7 +127,9 @@ async fn hand_over(
     while let Ok(turn) = turns.clone().acquire_owned().await {
         let Ok(room) = arrivals.reserve().await else { return };
         let Some(packet) = endpoint.recv().await else { return };
-        let datagram = Some(Datagram { read_at: Instant::now(), packet, turn });
+        let now = Instant::now();
+        let arrived_at = now.checked_sub(endpoint.arrival_age(packet.arrival_ms)).unwrap_or(now);
+        let datagram = Some(Datagram { arrived_at, packet, turn });
         room.send(Arrival { place, bind, datagram });
     }
 }

@@ -4,7 +4,7 @@
 //! and asks a session's owner for what concerns its media.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use media_relay_core::{
@@ -138,6 +138,7 @@ impl Control {
                 }
                 let _ = reply.send(release);
             }
+            #[cfg(feature = "testkit")]
             Command::Expire { session, reply } => {
                 let expired = matches!(self.close(session).await?, Release::Released(_));
                 if let Some(held) = self.held.remove(&session) {
@@ -246,11 +247,11 @@ impl Control {
         RelayNotice { notice, name: self.ledger.name_of(session), to: self.routes.to(session) }
     }
 
-    /// Bind the pair the directory hands out next and open the side on it; a
-    /// pair the network refuses is set aside and the next free pair tried,
-    /// each free pair once. The answer is a bind refusal, the last one, only
-    /// when no free pair binds. A bind that panics sets its pair aside and
-    /// ends the session.
+    /// Bind the pair the directory hands out next and open the side on it. A
+    /// pair the network refuses is set aside; the next free pair is tried,
+    /// each once, only while the refusal is that a port is taken: any other
+    /// would meet every pair, and is the answer. A bind that panics sets its
+    /// pair aside and ends the session.
     async fn allocate(
         &mut self,
         session: SessionId,
@@ -272,12 +273,15 @@ impl Control {
             let Some(pair) = self.directory.next_pair() else {
                 break;
             };
-            let ip = self.directory.config().ip();
-            match contained_task(bind_pair(self.net.as_ref(), ip, pair)).await {
+            match self.bind_pair(pair).await {
                 Ok(Ok(bound)) => return self.open(session, side, room, bound).await,
                 Ok(Err(error)) => {
                     self.directory.set_aside_next();
+                    let port_taken = error.is_addr_in_use();
                     refused = Some(error);
+                    if !port_taken {
+                        break;
+                    }
                 }
                 Err(Panicked) => {
                     self.panics = self.panics.saturating_add(1);
@@ -291,6 +295,30 @@ impl Control {
             }
         }
         Ok(Err(refused.map_or(AllocateFailure::Exhausted, AllocateFailure::Bind)))
+    }
+
+    /// Bind both ports of `pair`, RTP first, or neither: an RTP port whose
+    /// RTCP port does not bind is unbound, what it received counted.
+    async fn bind_pair(
+        &mut self,
+        pair: PortPair,
+    ) -> Result<Result<[BoundPort; 2], BindError>, Panicked> {
+        let rtp = match self.bind(pair.rtp).await? {
+            Ok(rtp) => rtp,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let refused = match self.bind(pair.rtcp).await {
+            Ok(Ok(rtcp)) => return Ok(Ok([rtp, rtcp])),
+            Ok(Err(refused)) => Ok(Err(refused)),
+            Err(Panicked) => Err(Panicked),
+        };
+        self.unbind(rtp).await;
+        refused
+    }
+
+    async fn bind(&self, port: u16) -> Result<Result<BoundPort, BindError>, Panicked> {
+        let at = SocketAddr::new(self.directory.config().ip(), port);
+        contained_task(BoundPort::bind(self.net.as_ref(), at)).await
     }
 
     /// Give `side` of `session` the pair the directory hands out next, bound
@@ -394,15 +422,4 @@ async fn asked<T>(
     let (reply, answer) = oneshot::channel();
     owner.commands.send(command(reply)).await.map_err(|_| Ending)?;
     answer.await.map_err(|_| Ending)
-}
-
-/// Bind both ports of `pair` on `ip`, RTP first, or neither.
-async fn bind_pair(
-    net: &dyn SignalingNetwork,
-    ip: IpAddr,
-    pair: PortPair,
-) -> Result<[BoundPort; 2], BindError> {
-    let rtp = BoundPort::bind(net, SocketAddr::new(ip, pair.rtp)).await?;
-    let rtcp = BoundPort::bind(net, SocketAddr::new(ip, pair.rtcp)).await?;
-    Ok([rtp, rtcp])
 }
