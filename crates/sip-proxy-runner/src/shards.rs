@@ -141,7 +141,7 @@ impl SharedRouting {
                 "PROXY_CLUSTER_KEY unset: no dead verdict is told to the workers, and no probe rides a worker's keepalive lane"
             );
         }
-        async move {
+        shared_loop::run(async move {
             match notifier {
                 Some(notifier) => tokio::select! {
                     () = probe.run() => {}
@@ -149,7 +149,7 @@ impl SharedRouting {
                 },
                 None => probe.run().await,
             }
-        }
+        })
     }
 
     /// The probe routes, read from the shards' `pulses`, the first view, the

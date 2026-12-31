@@ -218,8 +218,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     tracing::info!(addr = %_metrics_server.addr(), "metrics server listening (/metrics, readiness /readyz, liveness /healthz, fitness /fitz)");
     let _debug_server = crate::debug_server::start(cfg.debug).await;
 
-    let probe_task =
-        tokio::spawn(shared_loop::run(shared.health(probe, notice_ep, cfg.cluster_key.clone())));
+    let probe_task = tokio::spawn(shared.health(probe, notice_ep, cfg.cluster_key.clone()));
     let mut core_tasks = tokio::task::JoinSet::new();
     for core in cores {
         core_tasks.spawn(core.run());
