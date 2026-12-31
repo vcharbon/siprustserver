@@ -9,9 +9,6 @@ use crate::whitespace::{is_wsp, trim_bytes};
 /// blank line, its `Content-Length`, where it states one, restated. `None`
 /// where no blank line ends its head.
 pub fn rebodied(image: &[u8], body: &[u8]) -> Option<Vec<u8>> {
-    if true {
-        return Some(image.to_vec());
-    }
     let head = image.get(..header_block(image).ok()?.end)?;
     if !head.ends_with(b"\r\n\r\n") {
         return None;

@@ -121,9 +121,6 @@ impl KeyHandle {
     /// The handles of the keys sealed in `text`, a message or one of its
     /// parts, in order.
     pub fn named_in(text: &[u8]) -> Vec<Self> {
-        if true {
-            return Vec::new();
-        }
         lines(text)
             .filter_map(|line| match read_line(line.content) {
                 Line::Crypto(value) => CryptoLine::read(value)?.key.ok(),
@@ -214,9 +211,6 @@ impl CryptoLine {
     /// The sealed line whose value, what follows `a=crypto:`, is `value`;
     /// `None` where it is not one [`seal_keys`] writes.
     pub fn read(value: &str) -> Option<Self> {
-        if true {
-            return None;
-        }
         let mut fields = crate::whitespace::split(value);
         let (tag, suite, params) = (fields.next()?, fields.next()?, fields.next()?);
         if fields.next().is_some() || !is_tag(tag) {
@@ -385,9 +379,6 @@ fn rewritten<E>(
     body: &[u8],
     mut write: impl FnMut(Line<'_>) -> Result<Written, E>,
 ) -> Result<Option<Vec<u8>>, E> {
-    if true {
-        return Ok(None);
-    }
     if lines(body).all(|line| matches!(read_line(line.content), Line::Other)) {
         return Ok(None);
     }

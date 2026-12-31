@@ -78,9 +78,6 @@ const SECURED: &str = "RTP/SAVP";
 /// What `sdp` states of the security of its anchored stream; `None` where it
 /// has none.
 pub fn stream_security(sdp: &[u8]) -> Option<StreamSecurity> {
-    if true {
-        return None;
-    }
     let doc = parse_sdp_body(sdp)?;
     let media = doc.media.iter().find(|media| is_anchored_stream(media))?;
     let profile = if media.transport.eq_ignore_ascii_case(PLAIN) {
@@ -119,9 +116,6 @@ fn each_tag_once(mut lines: Vec<CryptoLine>) -> Vec<CryptoLine> {
 /// `a=tls-id`) is left out, of the session and of every stream. Every other
 /// line rides as written.
 pub fn secure_description(sdp: &[u8], security: StatedSecurity<'_>) -> Vec<u8> {
-    if true {
-        return sdp.to_vec();
-    }
     let (profile, stated) = match security {
         StatedSecurity::Plain => (PLAIN, &[][..]),
         StatedSecurity::Secured(stated) => (SECURED, stated),
@@ -200,9 +194,6 @@ pub fn accept_offer<'o>(
     allowed: &[&str],
     ours: &[KeyHandle],
 ) -> Result<&'o CryptoLine, OfferRefused> {
-    if true {
-        return Err(OfferRefused::NoSuite);
-    }
     if offer.profile != StreamProfile::Secured {
         return Err(OfferRefused::NoSrtp);
     }
@@ -213,9 +204,6 @@ pub fn accept_offer<'o>(
 /// Whether the offer of a plain party is taken: one of SRTP is not. Key
 /// lines beside `RTP/AVP` are nothing it asks for.
 pub fn accept_plain_offer(offer: &StreamSecurity) -> Result<(), OfferRefused> {
-    if true {
-        return Ok(());
-    }
     match offer.profile {
         StreamProfile::Secured | StreamProfile::OtherSecured => Err(OfferRefused::SrtpNotAllowed),
         StreamProfile::Plain | StreamProfile::Other => Ok(()),
@@ -230,9 +218,6 @@ pub fn accept_later_offer<'o>(
     suite: &str,
     ours: &[KeyHandle],
 ) -> Result<&'o CryptoLine, OfferRefused> {
-    if true {
-        return Err(OfferRefused::SuiteChanged);
-    }
     if offer.profile != StreamProfile::Secured {
         return Err(OfferRefused::Downgrade);
     }
@@ -265,9 +250,6 @@ pub fn accept_answer<'a>(
     offered: &[CryptoLine],
     ours: &[KeyHandle],
 ) -> Result<&'a CryptoLine, AnswerRefused> {
-    if true {
-        return Err(AnswerRefused::BadAnswer);
-    }
     let [line] = answer.lines.as_slice() else { return Err(AnswerRefused::BadAnswer) };
     if states_one_of(line, ours) {
         return Err(AnswerRefused::OwnKeyReturned);
