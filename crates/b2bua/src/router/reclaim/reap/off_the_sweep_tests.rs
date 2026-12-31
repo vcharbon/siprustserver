@@ -1,8 +1,9 @@
 //! The bodies a replica reap ends wait on their own writes and locks off the
 //! sweep, which goes on: the reaper aborts a hung turn in time. Each body is
 //! judged again under its call's lock, so one whose primary came back while
-//! it waited is left to that primary. A probe's hold of each ending at its
-//! write stands for its outbox's wait.
+//! it waited is left to that primary, and a live call whose expired body a pass
+//! took goes on: its lock is let go at once. A probe's hold of each ending at
+//! its write stands for its outbox's wait.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -152,4 +153,41 @@ async fn a_deferred_terminal_whose_primary_came_back_is_evicted() {
     let released = n.core.router_ctx().limiter.waiting_keys();
     assert_eq!(released, [ended.limiter.key().to_string()], "its key is released");
     assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "its CDR is its primary's");
+}
+
+/// Live copies whose expired bodies a pass took while a turn held their
+/// locks: the next turn of each gets its lock as that turn lets it go, however
+/// many endings of others run.
+#[tokio::test(start_paused = true)]
+async fn a_live_call_waits_for_no_ending_of_another() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let tune = |c: &mut crate::config::B2buaConfig| c.reaper_sweep_interval_sec = 1;
+    let waits = Arc::new(Waits::default());
+    let probes = TurnProbes::new(waits.clone());
+    let n = node_probed(&net, "w1", decision, tune, Vec::new(), probes).await;
+    let ctx = n.core.router_ctx();
+    joined(&n).await;
+    let mut turns = Vec::new();
+    for nth in 0..GHOSTS {
+        let live = answered("w0", "w1", &format!("live{nth}"));
+        expiring(&n, &live).await;
+        let guard = ctx.state.lock(&live.call_ref).await;
+        ctx.state.create(live.clone(), Some(CallTopology::new("w0", "w1", 1, 1)));
+        turns.push((live.call_ref, guard));
+        expiring(&n, &answered("w0", "w1", &format!("ghost{nth}"))).await;
+    }
+    n.membership.remove("w0");
+    while waits.held.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let refs: Vec<String> = turns.into_iter().map(|(call_ref, _turn)| call_ref).collect();
+    let mut late = 0;
+    for call_ref in &refs {
+        let next = tokio::time::timeout(Duration::from_millis(1), ctx.state.lock(call_ref)).await;
+        late += usize::from(next.is_err());
+    }
+    assert_eq!(late, 0, "live calls whose next turn waits for an ending");
+    assert!(waits.held.load(Ordering::SeqCst) > 0, "endings run meanwhile");
+    assert!(refs.iter().all(|r| ctx.state.contains(r)), "the live calls go on");
 }
