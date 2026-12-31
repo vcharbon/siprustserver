@@ -29,17 +29,25 @@ const SIDES: [Side; 2] = [Side::A, Side::B];
 const DIRECTIONS: [Direction; 4] =
     [Direction::SendRecv, Direction::SendOnly, Direction::RecvOnly, Direction::Inactive];
 
-/// Where datagrams come from: two parties of two ports each, and a stranger.
-const SOURCES: [([u8; 4], u16); 5] = [
+/// Where datagrams come from: two parties of two ports each, a stranger, and
+/// what a forged source names: the relay itself, no address, no port.
+const SOURCES: [([u8; 4], u16); 8] = [
     ([192, 0, 2, 10], 49170),
     ([192, 0, 2, 10], 49171),
     ([198, 51, 100, 20], 5004),
     ([198, 51, 100, 20], 5005),
     ([192, 0, 2, 99], 49170),
+    ([203, 0, 113, 1], 30000),
+    ([0, 0, 0, 0], 30001),
+    ([198, 51, 100, 20], 0),
 ];
-/// What a statement names that no datagram comes from: the relay itself, and
-/// a party on port 0.
-const REFUSED: [([u8; 4], u16); 2] = [([203, 0, 113, 1], 30000), ([198, 51, 100, 20], 0)];
+/// Addresses no datagram may be sent to, the last a group's.
+const REFUSED: [([u8; 4], u16); 4] = [
+    ([203, 0, 113, 1], 30000),
+    ([0, 0, 0, 0], 30001),
+    ([198, 51, 100, 20], 0),
+    ([224, 0, 0, 1], 5004),
+];
 
 /// How many datagrams and commands of a run, or of several, came to each
 /// outcome.
@@ -278,7 +286,8 @@ fn forwarded_as_stated(
     assert_eq!(from, departure.ports.port(component), "the other side's port");
     assert_eq!(Some(src), far_party(arrival, component), "a source the side hears");
     assert_eq!(Some(to), far_party(departure, component), "where the other party is");
-    assert!(to.ip() != OWN && to.port() != 0, "an address the relay may send to: {to}");
+    let refused = to.ip().is_unspecified() || to.ip().is_multicast() || to.ip() == OWN;
+    assert!(!refused && to.port() != 0, "an address the relay may send to: {to}");
     let receives = departure.stated.unwrap().direction.receives();
     assert!(component == Component::Rtcp || receives, "RTP to a party that receives");
 }

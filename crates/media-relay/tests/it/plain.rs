@@ -6,6 +6,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,8 +14,8 @@ use async_trait::async_trait;
 use media_relay::{RelayHandle, RelayNotice};
 use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
 use sip_net::{
-    BindError, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint, UdpEndpointCounters,
-    UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint,
+    UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::sync::mpsc::Receiver;
@@ -40,16 +41,26 @@ pub struct Costs {
     pub panics_binding: Option<u16>,
     /// A port whose first datagram panics as it is read.
     pub panics_reading: Option<u16>,
+    /// A port whose endpoint receives nothing from its first datagram on.
+    pub deaf: Option<u16>,
+    /// Every bind is refused, for want of a file descriptor.
+    pub refuses_binds: bool,
 }
 
 struct Costly {
     inner: Arc<dyn SignalingNetwork>,
     costs: Costs,
+    binds: Arc<AtomicU64>,
 }
 
 #[async_trait]
 impl SignalingNetwork for Costly {
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        self.binds.fetch_add(1, Ordering::SeqCst);
+        if self.costs.refuses_binds {
+            let message = "Too many open files".to_owned();
+            return Err(BindError { reason: BindErrorReason::OsError, addr: opts.addr, message });
+        }
         if let Some((port, takes)) = self.costs.bind {
             if opts.addr.port() == port {
                 tokio::time::sleep(takes).await;
@@ -103,7 +114,7 @@ impl UdpEndpoint for CostlyEndpoint {
         let packet = self.inner.recv().await;
         let port = self.inner.local_addr().port();
         assert_ne!(self.costs.panics_reading, Some(port), "the read made to panic");
-        packet
+        packet.filter(|_| self.costs.deaf != Some(port))
     }
     fn try_recv(&self) -> Option<UdpPacket> {
         self.inner.try_recv()
@@ -130,6 +141,8 @@ pub struct Plain {
     pub net: Arc<dyn SignalingNetwork>,
     pub relay: RelayHandle,
     pub notices: Receiver<RelayNotice>,
+    /// The binds the relay asked for.
+    pub binds: Arc<AtomicU64>,
 }
 
 impl Plain {
@@ -141,9 +154,10 @@ impl Plain {
     pub fn over(costs: Costs, pairs: u16, owners: NonZeroUsize) -> Self {
         let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
-        let costly = Arc::new(Costly { inner: net.clone(), costs });
+        let binds = Arc::new(AtomicU64::new(0));
+        let costly = Arc::new(Costly { inner: net.clone(), costs, binds: binds.clone() });
         let (relay, notices) = media_relay::spawn_with_owners(costly, config, owners);
-        Self { net, relay, notices }
+        Self { net, relay, notices, binds }
     }
 
     /// Both sides of `session` opened under `name`, side A facing `a_party`
@@ -197,7 +211,12 @@ pub struct Party {
 
 impl Party {
     pub async fn send(&self, number: u32, to: SocketAddr) {
-        let mut datagram = vec![0x80; 172];
+        self.send_sized(number, 172, to).await;
+    }
+
+    /// [`send`](Self::send) of a datagram of `len` bytes.
+    pub async fn send_sized(&self, number: u32, len: usize, to: SocketAddr) {
+        let mut datagram = vec![0x80; len];
         datagram[..4].copy_from_slice(&number.to_be_bytes());
         self.endpoint.send_to(&datagram, to).await.unwrap();
     }
