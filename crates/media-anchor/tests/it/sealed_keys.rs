@@ -9,6 +9,7 @@ use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
 };
 use b2bua_harness::{settle_until, B2buaSut};
+use call::{Call, CallBodyCodec, MsgpackCodec};
 use media_anchor::RelayAnchor;
 use sip_message::generators::InDialogMethod;
 use srtp::{sdes, MasterKey, Suite};
@@ -85,6 +86,11 @@ impl Canary {
     }
 }
 
+/// `call`'s record as it is stored, each body in it byte for byte.
+fn encoded(call: &Call) -> Vec<u8> {
+    MsgpackCodec::new().encode(call).expect("the record encodes")
+}
+
 /// One traced call of parties that state keys, valid, of a suite that is not
 /// served and in a capability, with a re-INVITE to hold under a new one: each
 /// is read, and is absent from what the other party is given and from the
@@ -128,29 +134,32 @@ async fn a_key_is_nowhere_but_on_its_own_wire() {
     dialog.ack(None).await;
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
+    let call_ref = call::derive_call_ref("w0", dialog.call_id(), dialog.local_tag());
+    let standing = scene.b2bua.live_call(&call_ref).expect("the call stands");
     scene.hangup(&mut dialog).await;
     settle_until(|| !scene.b2bua.cdr_records().is_empty()).await;
 
     let log = log.lines().join("\n");
     let ended = scene.b2bua.terminated_calls();
-    let records: Vec<Vec<u8>> = ended.iter().map(|c| serde_json::to_vec(c).unwrap()).collect();
-    let images = ended.iter().flat_map(call::helpers::stored_images).map(<[u8]>::to_vec);
+    let records: Vec<Vec<u8>> = [&standing].into_iter().chain(&ended).map(encoded).collect();
+    assert!(records.len() > 1, "the call standing, and as it ended");
     let mut places: Vec<(&str, Vec<u8>)> = vec![
         ("the log and the trace", log.clone().into_bytes()),
-        ("the call printed", format!("{ended:?}").into_bytes()),
+        ("the call printed", format!("{standing:?}{ended:?}").into_bytes()),
         ("the CDR", format!("{:?}", scene.b2bua.cdr_records()).into_bytes()),
         ("the relay's openings", format!("{:?}", anchored.openings()).into_bytes()),
         ("the relay's commands", format!("{:?}", anchored.commands()).into_bytes()),
         ("the metrics", format!("{:?}", scene.b2bua.relay_counts()).into_bytes()),
     ];
     places.extend(records.into_iter().map(|record| ("the record", record)));
-    places.extend(images.map(|image| ("a message the record keeps", image)));
     places.extend(given.into_iter().map(|message| ("a message given to the other", message)));
     for key in [&hers, &unserved, &capable, &his, &on_hold] {
         for (place, text) in &places {
             key.is_absent(place, text);
         }
     }
+    let standing = String::from_utf8_lossy(&encoded(&standing)).into_owned();
+    assert!(standing.contains("AEAD_AES_256_GCM sealed:"), "the record has the line, sealed");
     assert!(log.contains("AEAD_AES_256_GCM sealed:"), "the trace has the line, sealed");
     assert!(log.contains("AES_CM_128_HMAC_SHA1_32 refused:suite"), "and the refused one");
     assert_eq!(scene.b2bua.relay_counts().unwrap().keys_stopped, 0);

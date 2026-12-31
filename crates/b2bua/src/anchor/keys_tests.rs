@@ -163,6 +163,22 @@ fn the_parties_keys_are_held_while_the_record_names_them() {
     assert_eq!(worker.held(), 0, "a call that ended takes no key");
 }
 
+/// The caller's INVITE is no message the call repeats, and the record keeps
+/// its description for the call's life: the key it names stays held.
+#[test]
+fn a_key_the_callers_invite_names_is_held_while_the_call_stands() {
+    let worker = keys();
+    let mut call = answered("w0", "w1", "invite");
+    owe_session(&mut call, "pair-a");
+    let (lines, stated) = sealed(&worker, &[offered(1, &params(1))]);
+    call.a_leg_invite.body = format!("v=0\r\n{}\r\n", lines[0]).into_bytes();
+    let turn = worker.heard(&call.call_ref, stated);
+    worker.settle(&call);
+    drop(turn);
+    worker.settle(&call);
+    assert_eq!(worker.held(), 1);
+}
+
 #[test]
 fn a_debug_print_of_what_a_message_states_holds_no_key() {
     let (_, stated) = sealed(&keys(), &[offered(1, &params(1))]);
