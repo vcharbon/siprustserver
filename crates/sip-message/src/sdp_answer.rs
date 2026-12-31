@@ -130,11 +130,13 @@ pub fn answer_from_own_agreeing(
     let eol = if own_text.contains("\r\n") { "\r\n" } else { "\n" };
 
     let mut out = String::new();
+    let mut origin_line = origin.map(|o| format!("o={o}"));
     // An own `group` answers nothing the offer grouped (RFC 5888 §9.2).
     for line in lines(owned.session).filter(|l| !l.starts_with("a=group:")) {
-        match (line.starts_with("o="), origin) {
-            (true, Some(o)) => push_line(&mut out, &format!("o={o}"), eol),
-            _ => push_line(&mut out, line, eol),
+        if origin.is_none() || !line.starts_with("o=") {
+            push_line(&mut out, line, eol);
+        } else if let Some(stated) = origin_line.take() {
+            push_line(&mut out, &stated, eol);
         }
     }
     let own_session_dir = stated_direction(&own_doc.attributes);
