@@ -15,7 +15,7 @@ use sip_clock::Clock;
 const NAMES: [&str; 5] = ["sip1.example", "sip2.example", "alice", "bob", "charlie"];
 
 /// An address of `ip` no socket holds.
-fn free(ip: &str) -> SocketAddr {
+pub fn free(ip: &str) -> SocketAddr {
     let held = std::net::TcpListener::bind(format!("{ip}:0")).expect("a port");
     held.local_addr().expect("its address")
 }
@@ -163,9 +163,7 @@ impl Lab {
         let (none, args) = loadgen::app::parse_from(&Shipped, line).expect("the flags read");
         loadgen::app::run(&Shipped, &none, args).await.expect("runs");
         let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a report");
-        let lines = |name: &str| -> Vec<Value> {
-            read(name).lines().map(|line| serde_json::from_str(line).expect("JSON")).collect()
-        };
+        let lines = |name: &str| json_lines(&read(name));
         Report {
             calls: lines("call-outcomes.jsonl"),
             connections: lines(loadgen::app::CONNECTIONS_FILE),
@@ -200,6 +198,11 @@ impl Report {
         let (opened, ended): (Vec<_>, Vec<_>) = own.partition(|e| e["happened"] == "opened");
         (opened.len(), ended.len())
     }
+}
+
+/// The JSON values of `text`, one a line.
+pub fn json_lines(text: &str) -> Vec<Value> {
+    text.lines().map(|line| serde_json::from_str(line).expect("JSON")).collect()
 }
 
 /// Resolves once `at` is served, whoever serves it.

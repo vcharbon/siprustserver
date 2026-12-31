@@ -1184,6 +1184,8 @@ dependencies = [
  "b2bua",
  "b2bua-runner-kit",
  "base64 0.23.1",
+ "callfuzz",
+ "callfuzz-load",
  "clap",
  "jemalloc-stats",
  "loadgen",
