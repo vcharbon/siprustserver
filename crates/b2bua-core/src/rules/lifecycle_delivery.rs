@@ -236,3 +236,7 @@ fn admitted(
 fn legs(call: &Call) -> impl Iterator<Item = &call::Leg> {
     std::iter::once(&call.a_leg).chain(call.b_legs.iter())
 }
+
+#[cfg(test)]
+#[path = "lifecycle_delivery_tests.rs"]
+mod tests;
