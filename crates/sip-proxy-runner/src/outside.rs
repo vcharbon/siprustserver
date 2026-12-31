@@ -205,10 +205,6 @@ impl OutsideFaces {
         Ok(self.closing)
     }
 
-    pub fn len(&self) -> usize {
-        self.faces.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.faces.is_empty()
     }

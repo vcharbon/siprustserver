@@ -11,7 +11,6 @@ use sip_txn::IdGen;
 use crate::addr::ProxyAddr;
 use crate::cancel_lru::CancelBranchLru;
 use crate::health::{FirstView, WorkerCapabilities};
-use crate::liveness::ShardPulse;
 use crate::observability::ProxyMetrics;
 use crate::parse_refusals::ParseRefusals;
 use crate::refusals::Refusals;
@@ -47,7 +46,6 @@ pub struct ProxyCoreBuilder {
     resolver_cfg: Option<ResolverConfig>,
     shard: usize,
     traces: Option<Arc<ProxyTraces>>,
-    pulse: Option<Arc<ShardPulse>>,
     first_view: Option<Arc<FirstView>>,
     parser: CustomParser,
     supervision: Option<Arc<WorkerCapabilities>>,
@@ -84,7 +82,6 @@ impl ProxyCoreBuilder {
             resolver_cfg: None,
             shard: 0,
             traces: None,
-            pulse: None,
             first_view: None,
             parser,
             supervision: None,
@@ -188,13 +185,6 @@ impl ProxyCoreBuilder {
         self.traces = Some(traces);
         self
     }
-    /// The liveness stamps ([`ShardPulse`]) — ONE across every recv shard,
-    /// sized to the shard count, read by the runner's readiness gate. The
-    /// default is a private one nobody reads.
-    pub fn pulse(mut self, pulse: Arc<ShardPulse>) -> Self {
-        self.pulse = Some(pulse);
-        self
-    }
     /// The proxy's first worker view, latched by its
     /// [`HealthProbe`](crate::health::HealthProbe) — ONE across every recv
     /// shard. Before it, a request with no target is dropped unanswered. The
@@ -251,7 +241,6 @@ impl ProxyCoreBuilder {
             resolver_cfg: self.resolver_cfg.unwrap_or_default(),
             shard: self.shard,
             traces,
-            pulse: self.pulse.unwrap_or_else(|| Arc::new(ShardPulse::new(self.shard + 1))),
             first_view: self.first_view.unwrap_or_else(FirstView::given),
             parser: self.parser,
             supervision: self.supervision,

@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::LoopPulse;
 use sip_clock::Clock;
 use sip_ids::SigningKey;
 use sip_message::CustomParser;
@@ -14,7 +15,6 @@ use sip_proxy::cancel_lru::CancelBranchLru;
 use sip_proxy::health::{
     DeadNotifier, FirstView, HealthProbe, HealthProbeConfig, WorkerCapabilities, WorkerReach,
 };
-use sip_proxy::liveness::ShardPulse;
 use sip_proxy::load_observer::WorkerLoadObserver;
 use sip_proxy::parse_refusals::ParseRefusals;
 use sip_proxy::refusals::Refusals;
@@ -45,7 +45,6 @@ pub struct SharedRouting {
     pub intake_age: IntakeAgeRecorder,
     pub resolver: ResolverConfig,
     pub traces: Arc<ProxyTraces>,
-    pub pulse: Arc<ShardPulse>,
     /// The proxy's first worker view, which its health probe latches.
     pub first_view: Arc<FirstView>,
     /// The last worker answer its health probe heard.
@@ -81,7 +80,6 @@ impl SharedRouting {
         .intake_age(self.intake_age.clone())
         .resolver_config(self.resolver)
         .traces(self.traces.clone())
-        .pulse(self.pulse.clone())
         .first_view(self.first_view.clone())
         .shard(shard);
         if self.local_options {
@@ -154,13 +152,14 @@ impl SharedRouting {
         }
     }
 
-    /// The probe routes, read from the shards' pulse, the first view, the
+    /// The probe routes, read from the shards' `pulses`, the first view, the
     /// reach and `external_face`; a shard stalled past `stall_ms` fails them
     /// all, `draining` fails `/readyz`, an unusable external face fails
     /// `/readyz` and `/fitz`, and no worker answer within `isolation_window`
     /// fails `/fitz`.
     pub fn probes(
         &self,
+        pulses: Vec<Arc<LoopPulse>>,
         draining: Arc<AtomicBool>,
         stall_ms: u64,
         external_face: Option<Arc<FaceMonitor>>,
@@ -168,8 +167,7 @@ impl SharedRouting {
     ) -> ProxyProbes {
         probes(ProbeSources {
             draining,
-            pulse: self.pulse.clone(),
-            clock: self.clock.clone(),
+            pulses,
             stall_ms,
             registry: self.registry.clone(),
             first_view: self.first_view.clone(),

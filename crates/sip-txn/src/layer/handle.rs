@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use shared_loop::LoopPulse;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::stream::{PeerName, TrustZone};
 use sip_net::{PeerAt, UdpEndpoint};
@@ -15,7 +16,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::event::ClientTransactionHandle;
 use crate::metrics::{MetricsInner, TransactionMetrics};
-use crate::pulse::LoopPulse;
 use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 

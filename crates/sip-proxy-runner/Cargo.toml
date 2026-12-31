@@ -37,6 +37,7 @@ jemalloc-stats = { path = "../jemalloc-stats" }
 # `flamegraph`) — one module shared with the b2bua worker.
 probe-http = { path = "../probe-http" }
 sip-net = { path = "../sip-net" }
+shared-loop = { path = "../shared-loop" }
 sip-message = { path = "../sip-message" }
 # The external face check reads the kernel's neighbour table over a
 # NETLINK_ROUTE socket (safe socket2 calls, libc's constants).

@@ -1,6 +1,6 @@
 //! The controls of a loop many calls share: it never waits out one slow poll
-//! while a thread is free ([`run`], [`yield_now`]), and a task of it dies with
-//! its owner ([`AbortOnDrop`]).
+//! while a thread is free ([`run`], [`yield_now`]), it states whether it turns
+//! ([`LoopPulse`]), and a task of it dies with its owner ([`AbortOnDrop`]).
 //!
 //! A task out of its cooperative budget, or that calls
 //! `tokio::task::yield_now`, is woken from a list private to the thread that
@@ -38,10 +38,12 @@ use std::task::Poll;
 use std::time::Duration;
 
 mod abort_on_drop;
+mod pulse;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
 pub use abort_on_drop::AbortOnDrop;
+pub use pulse::LoopPulse;
 
 /// How long a loop waits for its own thread before another takes it up.
 const OWN_THREAD_WITHIN: Duration = Duration::from_millis(1);

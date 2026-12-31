@@ -56,7 +56,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use shared_loop::AbortOnDrop;
+use shared_loop::{AbortOnDrop, LoopPulse};
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::Bytes;
@@ -67,7 +67,6 @@ use crate::addr::ProxyAddr;
 use crate::cancel_lru::CancelBranchLru;
 use crate::face::EgressPolicy;
 use crate::health::{FirstView, WorkerCapabilities};
-use crate::liveness::ShardPulse;
 use crate::observability::metrics::Face;
 use crate::observability::{ProxyMetrics, UdpShardStats};
 use crate::parse_refusals::ParseRefusals;
@@ -155,8 +154,6 @@ pub(crate) struct ProxyCoreParts {
     /// The per-call trace tier (ADR-0026). ONE registry across every recv
     /// shard, so the active-trace cap bounds the process rather than a socket.
     pub traces: Arc<ProxyTraces>,
-    /// Liveness stamps, one cell per shard; this core owns cell `shard`.
-    pub pulse: Arc<ShardPulse>,
     /// The proxy's first worker view, shared with its probe.
     pub first_view: Arc<FirstView>,
     /// What reads a datagram no intake hook parsed: the process's one parser.
@@ -198,7 +195,7 @@ pub struct ProxyCore {
     named: NamedForwarder,
     shard: usize,
     pub(super) traces: Arc<ProxyTraces>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     first_view: Arc<FirstView>,
     supervision: Option<Arc<WorkerCapabilities>>,
     /// Drawn as the core is built, where its outside face carries connections: a Via that
@@ -257,7 +254,7 @@ impl ProxyCore {
             parser: parts.parser,
             named,
             shard: parts.shard,
-            pulse: parts.pulse,
+            pulse: Arc::default(),
             traces: parts.traces,
             first_view: parts.first_view,
             supervision: parts.supervision,
@@ -276,6 +273,12 @@ impl ProxyCore {
 
     pub fn metrics(&self) -> Arc<ProxyMetrics> {
         self.metrics.clone()
+    }
+
+    /// Whether the recv loop is turning: on one message past a threshold it is stalled,
+    /// waiting on an empty socket it never is (ADR-0033 §4).
+    pub fn pulse(&self) -> Arc<LoopPulse> {
+        self.pulse.clone()
     }
 
     pub fn advertised(&self) -> &ProxyAddr {
@@ -477,14 +480,14 @@ impl ProxyCore {
                 None => self.endpoint.recv().await.map(|p| Work::Received(p, Face::Internal)),
             };
             let Some(work) = work else { break };
-            self.pulse.took_packet(self.shard, self.now_ms());
+            self.pulse.turning();
             let came = self.came(&work);
             let handling = pin!(self.handle(work, &came));
             let handled = match AssertUnwindSafe(handling).catch_unwind().await {
                 Ok(handled) => handled,
                 Err(panic) => Box::pin(self.panicked(panic, &came)).await,
             };
-            self.pulse.waiting(self.shard);
+            self.pulse.waiting();
             panics.note(handled, || self.call_read_again(&came));
         }
     }

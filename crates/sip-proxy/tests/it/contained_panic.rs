@@ -10,13 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use shared_loop::AbortOnDrop;
+use shared_loop::{AbortOnDrop, LoopPulse};
 use sip_clock::Clock;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::{CustomParser, SipMessage};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
-use sip_proxy::liveness::ShardPulse;
 use sip_proxy::registry::static_reg::StaticWorkerRegistry;
 use sip_proxy::strategy::{DecodeResult, RouteParams, SelectError, SelectOpts};
 use sip_proxy::{ForwardAllStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
@@ -82,7 +81,7 @@ impl RoutingStrategy for Panicking {
 struct Rig {
     task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     caller: Box<dyn UdpEndpoint>,
     worker: Box<dyn UdpEndpoint>,
     sent: AtomicUsize,
@@ -96,7 +95,6 @@ impl Rig {
         let caller = bind(CALLER).await.expect("bind the caller");
         let worker = bind(WORKER).await.expect("bind the worker");
         let metrics = Arc::new(ProxyMetrics::new());
-        let pulse = Arc::new(ShardPulse::new(1));
         let core = ProxyCoreBuilder::new(
             ProxyAddr::from(addr(PROXY)),
             Arc::new(Panicking(ForwardAllStrategy::new(ProxyAddr::from(addr(WORKER))))),
@@ -106,8 +104,8 @@ impl Rig {
         )
         .clock(Clock::test_at(0))
         .metrics(metrics.clone())
-        .pulse(pulse.clone())
         .build(endpoint);
+        let pulse = core.pulse();
         let task = AbortOnDrop(tokio::spawn(core.run()));
         Rig { task, metrics, pulse, caller, worker, sent: AtomicUsize::new(0) }
     }
@@ -160,7 +158,7 @@ impl Rig {
 
     /// Whether the shard reads as still on a message it took, however long ago.
     fn stalled(&self) -> bool {
-        !self.pulse.stalled(u64::MAX, 0).is_empty()
+        self.pulse.busy_for().is_some()
     }
 }
 

@@ -197,7 +197,7 @@ pub struct ProxyMetrics {
     pool: pool::PoolGauges,
     /// The slow axis of worker health, per worker.
     slow: slow::SlowCounts,
-    /// Recv shards currently past the stall threshold (see `liveness`).
+    /// Recv shards currently past the stall threshold (`ProxyCore::pulse`).
     recv_shards_stalled: AtomicU64,
     /// 1 while the external face is usable (or unchecked).
     external_face_usable: AtomicU64,

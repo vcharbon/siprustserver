@@ -5028,6 +5028,7 @@ dependencies = [
  "probe-http",
  "rustls",
  "serde_json",
+ "shared-loop",
  "sip-clock",
  "sip-ids",
  "sip-message",
