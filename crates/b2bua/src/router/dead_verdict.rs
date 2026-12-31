@@ -58,6 +58,7 @@ use sip_message::{SipMessage, SipRequest};
 
 use b2bua_sdk::event::CallEvent;
 
+use super::commit::Steps;
 use super::departure::{keeps_calls_of, take_over_read_dead};
 use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
@@ -476,13 +477,26 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
 }
 
 /// Give each message `held` on the confirmation of `ordinal`'s death what it
-/// was held with, the confirmation refuted.
+/// was held with, the confirmation refuted. One whose handling panics is lost
+/// alone, and counted.
 async fn let_go_refuted(ctx: &RouterCtx, ordinal: &str, held: &[Routed]) {
     for Routed { event, refuted } in held {
-        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Refuted(event));
-        match refuted {
-            Refuted::Left => super::one_owner::leave(ctx, event, ordinal).await,
-            Refuted::DroppedAsForeign { .. } => super::foreign_copy::drop_copy(ctx, event).await,
+        let letting_go = async {
+            ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Refuted(event));
+            match refuted {
+                Refuted::Left => super::one_owner::leave(ctx, event, ordinal).await,
+                Refuted::DroppedAsForeign { .. } => {
+                    super::foreign_copy::drop_copy(ctx, event).await;
+                }
+            }
+        };
+        if !Steps::default().run(letting_go).await {
+            ctx.metrics.bump_handler_panic();
+            tracing::error!(
+                node = observe::node(),
+                worker = %ordinal,
+                "letting go of a message held on a refuted verdict panicked: it is lost alone"
+            );
         }
     }
 }

@@ -483,7 +483,7 @@ cells that prove re-registration run the deployed relation.
   the gauge `b2bua_limiter_release_queue_depth`,
   `b2bua_limiter_release_flushes_total{outcome=empty|sent|given_up}` and
   `b2bua_limiter_release_flush_seconds_total` (a planned exit's flush);
-  `b2bua_limiter_task_restarts_total{task=release_sender|refresh_sender|breaker_probe}`;
+  `b2bua_limiter_task_restarts_total{task=release_sender|refresh_sender|survivor_refresh}`;
   the gauge `b2bua_limiter_breaker_open` and
   `b2bua_limiter_breaker_transitions_total{to=open|closed}`; the gauges
   `b2bua_limiter_lease_seconds` and `b2bua_limiter_refresh_period_seconds`,

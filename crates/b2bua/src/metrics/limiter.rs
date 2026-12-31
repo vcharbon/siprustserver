@@ -228,17 +228,22 @@ impl RefreshDiscard {
 pub enum LimiterTask {
     ReleaseSender,
     RefreshSender,
+    /// The pass that keeps a gone primary's calls counted: it goes on past a
+    /// body that panics.
+    SurvivorRefresh,
 }
 
 impl LimiterTask {
     /// Every task, in declaration order.
-    pub const ALL: [LimiterTask; 2] = [LimiterTask::ReleaseSender, LimiterTask::RefreshSender];
+    pub const ALL: [LimiterTask; 3] =
+        [LimiterTask::ReleaseSender, LimiterTask::RefreshSender, LimiterTask::SurvivorRefresh];
 
     /// The `task` label value.
     pub const fn label(self) -> &'static str {
         match self {
             LimiterTask::ReleaseSender => "release_sender",
             LimiterTask::RefreshSender => "refresh_sender",
+            LimiterTask::SurvivorRefresh => "survivor_refresh",
         }
     }
 }

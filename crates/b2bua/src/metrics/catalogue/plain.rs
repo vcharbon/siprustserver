@@ -213,7 +213,7 @@ plain_counters! {
     ) => store_fault_audit_skipped, bump_store_fault_audit_skipped, store_fault_audit_skipped_total;
     HANDLER_PANICS = (
         "b2bua_handler_panics_total",
-        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router (the event is lost), a call's step of the bulk reclaim (taken again) or a call's timer (that timer is lost)",
+        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router or its letting go once a dead verdict is refuted (the event is lost), a call's step of the bulk reclaim (taken again) or a call's timer (that timer is lost)",
     ) => handler_panics, bump_handler_panic, handler_panics_total;
     REAPER_SWEEPS = (
         "b2bua_reaper_sweeps_total",
