@@ -36,5 +36,6 @@ mod reliable_answer;
 mod request_records;
 mod sent_request_pending;
 mod sequence;
+mod shown_provisionals;
 mod stored_images;
 mod timer_scope;

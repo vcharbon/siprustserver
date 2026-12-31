@@ -161,3 +161,18 @@ fn a_canonical_form_states_the_direction_token_on_each_stream() {
         assert_eq!(text(form), format!("{session}{directed}"));
     }
 }
+
+/// A description has one `o=` line (RFC 8866 §5): an answer stated under
+/// another origin states that origin once, however many lines it replaces.
+#[test]
+fn an_answer_states_the_origin_it_is_given_once() {
+    let own =
+        one_stream("IN IP4 192.0.2.7").replace("s=-", &format!("{}s=-", "o=\r\n".repeat(MANY)));
+    let origin = format!("alice 1 2 IN IP4 {}", "x".repeat(5000));
+    let offer = one_stream("IN IP4 192.0.2.9");
+    let (offer, own) = (offer.as_bytes(), own.as_bytes());
+    let answer = answer_from_own(offer, own, FormatPreference::Offerer, Some(&origin));
+    let answer = text(answer.expect("an answer"));
+    assert_eq!(answer.matches("o=").count(), 1);
+    assert!(answer.starts_with(&format!("v=0\r\no={origin}\r\ns=-\r\n")));
+}

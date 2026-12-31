@@ -133,3 +133,7 @@ fn outlives_termination(timer_type: &TimerType) -> bool {
             | TimerType::ReleaseAnswer { .. }
     )
 }
+
+#[cfg(test)]
+#[path = "retire_tests.rs"]
+mod tests;
