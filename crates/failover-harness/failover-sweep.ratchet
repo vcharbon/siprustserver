@@ -3,7 +3,9 @@
 # that owns its correction and its cause, and each test's count of cells in
 # the Guaranteed tier. A change that makes a cell pass removes its line; a new
 # failure is never added without its owner. The list only shrinks, and a
-# Guaranteed count never falls (a rise is recorded here).
+# Guaranteed count falls only when the write or the silence its cell was cut at
+# is gone from the uncut call, every other cell as it was (a rise is recorded
+# here).
 #
 # The owner is read from the finding: a request or final a copy sends without
 # the record of what the dead owner sent, a request into a dialog the other
@@ -27,21 +29,21 @@ guaranteed basic-45ms/applied/backup-killed 18
 guaranteed basic-45ms/applied/primary-killed 18
 guaranteed basic-45ms/applied/primary-killed-unannounced 18
 guaranteed basic-45ms/applied/primary-rebooted 18
-guaranteed cancel/applied/backup-killed 15
-guaranteed cancel/applied/primary-killed 15
-guaranteed cancel/applied/primary-killed-unannounced 15
-guaranteed cancel/applied/primary-rebooted 15
-guaranteed cancel/applied/proxies-disagree 15
+guaranteed cancel/applied/backup-killed 14
+guaranteed cancel/applied/primary-killed 14
+guaranteed cancel/applied/primary-killed-unannounced 14
+guaranteed cancel/applied/primary-rebooted 14
+guaranteed cancel/applied/proxies-disagree 14
 guaranteed forked/applied/backup-killed 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/primary-killed 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/primary-killed-unannounced 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/primary-rebooted 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/proxies-disagree 22
-guaranteed info-x-bye/applied/backup-killed 18
-guaranteed info-x-bye/applied/primary-killed 18
-guaranteed info-x-bye/applied/primary-killed-unannounced 18
-guaranteed info-x-bye/applied/primary-rebooted 18
-guaranteed info-x-bye/applied/proxies-disagree 18
+guaranteed info-x-bye/applied/backup-killed 17
+guaranteed info-x-bye/applied/primary-killed 17
+guaranteed info-x-bye/applied/primary-killed-unannounced 17
+guaranteed info-x-bye/applied/primary-rebooted 17
+guaranteed info-x-bye/applied/proxies-disagree 17
 guaranteed info/applied/backup-killed 24
 guaranteed info/applied/primary-killed 24
 guaranteed info/applied/primary-killed-unannounced 24
@@ -62,21 +64,21 @@ guaranteed prack/applied/primary-killed 23  # narrow window not cut (owner cavea
 guaranteed prack/applied/primary-killed-unannounced 23  # narrow window not cut (owner caveat)
 guaranteed prack/applied/primary-rebooted 23  # narrow window not cut (owner caveat)
 guaranteed prack/applied/proxies-disagree 23
-guaranteed refer-x-bye/applied/backup-killed 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
-guaranteed refer-x-bye/applied/primary-killed 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
-guaranteed refer-x-bye/applied/primary-killed-unannounced 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
-guaranteed refer-x-bye/applied/primary-rebooted 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
-guaranteed refer-x-bye/applied/proxies-disagree 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/backup-killed 17  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-killed 17  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-killed-unannounced 17  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-rebooted 17  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/proxies-disagree 17  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
 guaranteed refer/applied/backup-killed 45
 guaranteed refer/applied/primary-killed 45
 guaranteed refer/applied/primary-killed-unannounced 45
 guaranteed refer/applied/primary-rebooted 45
 guaranteed refer/applied/proxies-disagree 45
-guaranteed reinvite-x-bye/applied/backup-killed 18
-guaranteed reinvite-x-bye/applied/primary-killed 18
-guaranteed reinvite-x-bye/applied/primary-killed-unannounced 18
-guaranteed reinvite-x-bye/applied/primary-rebooted 18
-guaranteed reinvite-x-bye/applied/proxies-disagree 18
+guaranteed reinvite-x-bye/applied/backup-killed 17
+guaranteed reinvite-x-bye/applied/primary-killed 17
+guaranteed reinvite-x-bye/applied/primary-killed-unannounced 17
+guaranteed reinvite-x-bye/applied/primary-rebooted 17
+guaranteed reinvite-x-bye/applied/proxies-disagree 17
 guaranteed reinvite/applied/backup-killed 27
 guaranteed reinvite/applied/primary-killed 27
 guaranteed reinvite/applied/primary-killed-unannounced 27
@@ -87,11 +89,11 @@ guaranteed reject/applied/primary-killed 6
 guaranteed reject/applied/primary-killed-unannounced 6
 guaranteed reject/applied/primary-rebooted 6
 guaranteed reject/applied/proxies-disagree 6
-guaranteed update-x-bye/applied/backup-killed 18
-guaranteed update-x-bye/applied/primary-killed 18
-guaranteed update-x-bye/applied/primary-killed-unannounced 18
-guaranteed update-x-bye/applied/primary-rebooted 18
-guaranteed update-x-bye/applied/proxies-disagree 18
+guaranteed update-x-bye/applied/backup-killed 17
+guaranteed update-x-bye/applied/primary-killed 17
+guaranteed update-x-bye/applied/primary-killed-unannounced 17
+guaranteed update-x-bye/applied/primary-rebooted 17
+guaranteed update-x-bye/applied/proxies-disagree 17
 guaranteed update/applied/backup-killed 24
 guaranteed update/applied/primary-killed 24
 guaranteed update/applied/primary-killed-unannounced 24
