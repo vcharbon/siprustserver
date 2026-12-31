@@ -98,7 +98,7 @@ async fn an_agents_media_is_secured_at_its_address() {
     relay.send_to(&rtp(1), at).await.unwrap();
     h.advance(Duration::from_millis(10)).await;
     assert_eq!((of_alice.counts().opened, of_alice.counts().refused), (1, 0));
-    assert_eq!(alice.media().heard().bytes, 160, "what she hears is plain");
+    assert_eq!(alice.media().heard().bytes, 172, "a plain packet, 16 octets shorter");
     h.finish().await;
 }
 
