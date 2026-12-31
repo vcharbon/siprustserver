@@ -245,3 +245,7 @@ pub(super) fn is_kept(name: &str) -> bool {
 #[cfg(test)]
 #[path = "listeners_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "listeners_received_tests.rs"]
+mod received_tests;
