@@ -12,11 +12,12 @@ use connections_lab::node::{clock, Callee, Places, Sends, NAME};
 use serde_json::{json, Value};
 use sip_message::Transport;
 
-use crate::fed_batch::{fed, spec_of, Pace, Ran};
+use crate::fed_batch::{fed, is_line_of, Pace, Ran};
 use crate::plain_batch::{each_calls_the_other, fixture, scratch};
-use cut::Cut;
+use cut::{Ack, Cut};
 
 mod cut;
+mod lost_ack;
 
 const CELLS: usize = 3;
 
@@ -371,28 +372,30 @@ fn a_batch_whose_party_or_system_proves_nothing_does_not_start_and_says_why() {
     });
 }
 
+/// The batch of the lane's cells one after another, alice's connection cut as she sends the
+/// ACK of the second cell's call.
+fn cut_at_the_second_ack(lane: &mut Lane, ack: Ack) -> (Batch, Option<i32>, SocketAddr) {
+    let rt = runtime();
+    let _node = rt.block_on(lane.places.node(Sends::to_bob(Transport::Udp), false));
+    let cut = rt.block_on(Cut::before(lane.places.tls, ack));
+    (lane.ingress, lane.called_side) = (cut.at, None);
+    lane.parties[0]["outsides"] = json!([format!("{NAME}@{}", cut.at)]);
+
+    let (batch, exit) = lane.ran(&lane.calls(), Pace::OneSettledAtATime, &mut |line| {
+        if is_line_of(line, "settled", 0) {
+            cut.at_the_ack_of_the_next_call();
+        }
+    });
+    (batch, exit, cut.at)
+}
+
 /// The second cell's call is up as its caller's connection is cut: the caller opens
 /// another, its BYE goes on it, and the loss is told in the bundle of each cell it met and at the end.
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result() {
     let mut lane = Lane::from_tls("over-lost", 99, false);
-    let rt = runtime();
-    let _node = rt.block_on(lane.places.node(Sends::to_bob(Transport::Udp), false));
-    let cut = rt.block_on(Cut::before(lane.places.tls));
-    (lane.ingress, lane.called_side) = (cut.at, None);
-    lane.parties[0]["outsides"] = json!([format!("{NAME}@{}", cut.at)]);
-    let second = "cell1.spec.json";
-    let is_up = |line: &Value| {
-        spec_of(line, "calls").is_some_and(|spec| spec.ends_with(second))
-            && line["calls"]["state"] == "up"
-    };
-
-    let (batch, exit) = lane.ran(&lane.calls(), Pace::OneSettledAtATime, &mut |line| {
-        if is_up(line) {
-            cut.now();
-        }
-    });
+    let (batch, exit, cut_at) = cut_at_the_second_ack(&mut lane, Ack::Delivered);
 
     assert_eq!(exit, Some(0), "{}", batch.ran.stderr);
     batch.assert_passed();
@@ -401,7 +404,7 @@ fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result(
     let lost = told["lost"].as_array().expect("the losses");
     assert_eq!(lost.len(), 1, "{lost:?}");
     assert_eq!(lost[0]["party"], lane.at(ALICE).to_string());
-    assert_eq!(lost[0]["to"], cut.at.to_string());
+    assert_eq!(lost[0]["to"], cut_at.to_string());
     assert!(lost[0]["againAfterMs"].as_i64().is_some_and(|ms| ms < 1_000), "{lost:?}");
     let of_cell =
         |n: usize| std::fs::read_to_string(batch.ran.bundles[n].join("connections.jsonl"));
