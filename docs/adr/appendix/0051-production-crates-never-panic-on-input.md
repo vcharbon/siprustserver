@@ -111,6 +111,12 @@ What a panic outside a call's own task costs, each counted once:
 The 32nd panicked event of a run ends the loop. A served SIP message ends the run, an
 out-of-dialog OPTIONS and the node's own events aside; so does 64·T1 with no panic.
 
+A message the proxy panics on (`sip-proxy` `core/handling.rs`, `core/panic_run.rs`) is dropped
+unanswered, an initial INVITE included: the proxy is stateless and its sender's next copy is
+handled anew. What the cut handling had written stays: a memo of the hop chosen, a refusal noted
+(its next copy draws it), a token spent. The messages of 32 calls panicking in a row end the
+shard, and the process with it: a call counts once, so none ends the loop the others share.
+
 Residuals:
 
 - a lost in-dialog INVITE whose 100 already left (the loop ran 200 ms late) is not sent again:

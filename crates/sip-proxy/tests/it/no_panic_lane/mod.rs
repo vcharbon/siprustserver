@@ -8,9 +8,10 @@
 //! the load balancer the runner wires, on a paused clock: the seed's
 //! unmutated preamble, the mutated datagram twice from the seed's peer, the
 //! seed's follow-up, and the clock past the proxy's sweeps. A case fails
-//! when the recv loop has ended or the parse guard counted a panic. The
-//! seeds ([`seeds::all`]) are recorded off a run of the same proxy, so they
-//! carry its own Via branch, cookie and Record-Route. A case runs on one of
+//! when the recv loop has ended, or the parse guard or the loop's own around
+//! a message's handling counted a panic. The seeds ([`seeds::all`]) are
+//! recorded off a run of the same proxy, so they carry its own Via branch,
+//! cookie and Record-Route. A case runs on one of
 //! the rig's variants ([`rig::Variant`]): its self-gate closed, no worker
 //! alive, one worker down, two faces, names that resolve to nothing. The
 //! health probe reading a worker's answer ([`probe::case`]) and the load

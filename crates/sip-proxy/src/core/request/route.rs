@@ -301,7 +301,8 @@ impl ProxyCore {
         let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
         let stated = c.cookie.as_ref().or(invite_cookie);
         let whose = self.whose_request(msg, arrival, (egress, &target), stated);
-        let refused = self.send_to(&bytes, &target, egress, on_sent, &whose).await;
+        let refused =
+            self.send_to(&bytes, &target, call_id.as_str(), egress, on_sent, &whose).await;
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;
         }

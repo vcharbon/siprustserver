@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use sip_clock::Clock;
 
+use super::in_flight::Call;
 use super::ResolverConfig;
 use crate::poison::{locked, RESOLVER_CACHE};
 
@@ -13,9 +14,28 @@ use crate::poison::{locked, RESOLVER_CACHE};
 struct CacheEntry {
     outcome: Option<SocketAddr>,
     expires_at_ms: u64,
-    /// Set on every cache Hit; the proactive refresh reads-and-clears it to
+    /// Marked on every cache Hit; the proactive refresh reads-and-clears it to
     /// decide refresh-vs-idle-stop (see the module doc).
-    used_since_refresh: bool,
+    used_since_refresh: Use,
+}
+
+/// Who a name's cached address served since the name was last resolved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Use {
+    #[default]
+    Nobody,
+    By(Call),
+    Several,
+}
+
+impl Use {
+    fn and(self, call: Call) -> Self {
+        match self {
+            Self::Nobody => Self::By(call),
+            Self::By(only) if only == call => self,
+            Self::By(_) | Self::Several => Self::Several,
+        }
+    }
 }
 
 pub(super) enum CacheLookup {
@@ -41,7 +61,8 @@ impl NameCache {
         u64::try_from(self.clock.now_ms()).unwrap_or(0)
     }
 
-    pub(super) fn lookup(&self, key: &str) -> CacheLookup {
+    /// What is known of the name `key`, for a packet of `call`.
+    pub(super) fn lookup(&self, key: &str, call: Call) -> CacheLookup {
         let now = self.now_ms();
         let mut entries = locked(&self.entries, RESOLVER_CACHE);
         match entries.get_mut(key) {
@@ -51,7 +72,7 @@ impl NameCache {
             }
             Some(e) => match e.outcome {
                 Some(addr) => {
-                    e.used_since_refresh = true;
+                    e.used_since_refresh = e.used_since_refresh.and(call);
                     CacheLookup::Hit(addr)
                 }
                 None => CacheLookup::NegativeHit,
@@ -60,19 +81,18 @@ impl NameCache {
         }
     }
 
-    /// Read-and-clear the used-since-refresh flag for the refresh decision.
-    /// `None` when there is no live positive entry (missing, expired, or
-    /// negative) — the refresh treats that like "unused".
-    pub(super) fn take_used(&self, key: &str) -> Option<bool> {
+    /// Read-and-clear who used the name since it was last resolved, for the
+    /// refresh decision: nobody where there is no live positive entry (missing,
+    /// expired, or negative).
+    pub(super) fn take_use(&self, key: &str) -> Use {
         let now = self.now_ms();
         let mut entries = locked(&self.entries, RESOLVER_CACHE);
-        let e = entries.get_mut(key)?;
-        if e.expires_at_ms <= now || e.outcome.is_none() {
-            return None;
+        match entries.get_mut(key) {
+            Some(e) if e.expires_at_ms > now && e.outcome.is_some() => {
+                std::mem::take(&mut e.used_since_refresh)
+            }
+            _ => Use::Nobody,
         }
-        let used = e.used_since_refresh;
-        e.used_since_refresh = false;
-        Some(used)
     }
 
     /// Store an outcome (positive or negative TTL by kind); returns the new
@@ -94,7 +114,7 @@ impl NameCache {
         }
         entries.insert(
             key.to_string(),
-            CacheEntry { outcome, expires_at_ms: now + ttl, used_since_refresh: false },
+            CacheEntry { outcome, expires_at_ms: now + ttl, used_since_refresh: Use::Nobody },
         );
         entries.len()
     }

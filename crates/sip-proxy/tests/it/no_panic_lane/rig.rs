@@ -73,10 +73,12 @@ pub enum Peer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
-    /// The recv loop ended: a panic on the loop every call shares.
+    /// The recv loop ended.
     LoopEnded,
     /// The parse guard caught a parser panic.
     ParserPanicked,
+    /// The recv loop caught a panic in the handling of a message.
+    HandlingPanicked,
     /// The health probe's loop ended: a panic reading a worker's answer.
     ProbeEnded,
     /// A response went somewhere other than the address its top Via names.
@@ -334,6 +336,8 @@ impl Rig {
             Some(Failure::ProbeEnded)
         } else if self.metrics.parse_panics() > 0 {
             Some(Failure::ParserPanicked)
+        } else if self.metrics.handling_panics() > 0 {
+            Some(Failure::HandlingPanicked)
         } else if self.misdirected().is_some() {
             Some(Failure::WrongDestination)
         } else {

@@ -4962,6 +4962,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "call",
+ "futures-util",
  "hmac 0.13.0",
  "layer-harness",
  "load-shed",

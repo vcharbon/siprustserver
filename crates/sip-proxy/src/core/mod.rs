@@ -21,6 +21,7 @@ mod departed_originator_tests;
 mod dual_face_tests;
 #[cfg(test)]
 mod first_view_tests;
+mod handling;
 #[cfg(test)]
 mod liveness_routing_tests;
 #[cfg(test)]
@@ -29,6 +30,7 @@ mod maddr_tests;
 mod named_worker_face_tests;
 #[cfg(test)]
 mod owner_rule_tests;
+mod panic_run;
 mod request;
 mod response;
 #[cfg(test)]
@@ -38,13 +40,16 @@ mod undelivered;
 mod worker_ack_tests;
 
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
+use std::pin::pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
-use sip_message::{Bytes, SipMessage, SipParser};
-use sip_net::{framing_of, parse_datagram, ParserPanicked, Recipient, UdpEndpoint, UdpPacket};
+use sip_message::Bytes;
+use sip_net::{Recipient, UdpEndpoint};
 use tokio::sync::mpsc;
 
 use crate::addr::ProxyAddr;
@@ -63,8 +68,9 @@ use crate::strategy::RoutingStrategy;
 use crate::trace::ProxyTraces;
 use crate::worker_signs::WorkerSigns;
 pub use builder::ProxyCoreBuilder;
-use connections::{OnConnection, Whose};
-use request::Arrival;
+use connections::Whose;
+use handling::Work;
+use panic_run::PanicRun;
 use undelivered::Missed;
 
 /// The per-peer bucket a failed send belongs in: an oversize datagram accuses
@@ -331,7 +337,8 @@ impl ProxyCore {
     /// literals) is sent inline; a DNS name — e.g. a `sipp-uas` pod FQDN in a
     /// worker-outbound b-leg R-URI — goes through the [`NamedForwarder`], which
     /// serves cache hits inline and resolves misses on a spawned task so the
-    /// recv loop NEVER waits on DNS (see [`crate::resolver`]); `on_sent` is
+    /// recv loop NEVER waits on DNS, on the share of the lookups the call
+    /// `call_id` has (see [`crate::resolver`]); `on_sent` is
     /// told the address a send to a name leaves for. A message for an authenticated peer
     /// at a name goes where that peer is, or nowhere: whoever the name leads to may be
     /// another (ADR-0087 §4). Every refusal is
@@ -341,6 +348,7 @@ impl ProxyCore {
         &self,
         bytes: &[u8],
         target: &ProxyAddr,
+        call_id: &str,
         face: Face,
         on_sent: Option<OnSent>,
         whose: &Whose,
@@ -358,7 +366,7 @@ impl ProxyCore {
             let named = self.named_of(face);
             return match whose {
                 Whose::For(Recipient::Peer(peer)) => Some(named.refuse(bytes, &peer.name)),
-                _ => named.send(bytes, target, on_sent).await,
+                _ => named.send(bytes, target, call_id, on_sent).await,
             };
         };
         let e = whose.send(&**endpoint, bytes, dst).await.err()?;
@@ -399,9 +407,11 @@ impl ProxyCore {
     }
 
     /// The recv loop over both faces' sockets: a datagram's face is its trust
-    /// (ADR-0048); it is parsed once, a refused one answered or dropped (ADR-0054),
-    /// one the parser panics on dropped and counted. The loop ends when either
-    /// face's socket closes, and the runner exits for a restart. Each read spends a
+    /// (ADR-0048), and each is handled to its end before the next is read
+    /// ([`handle`](Self::handle)). A panic in the handling of one costs that one,
+    /// and the messages of 32 calls panicking in a row end the loop
+    /// ([`PanicRun`]). It ends too when either face's socket closes, and the
+    /// runner exits for a restart. Each read spends a
     /// unit of the cooperative budget: a flood ends the poll every 128 datagrams.
     /// ADR-0057 §6.
     pub async fn run(self) {
@@ -434,62 +444,23 @@ impl ProxyCore {
         let _stats_guard = AbortOnDrop(stats);
 
         let mut unreached = self.watch_unreached();
+        let mut panics = PanicRun::default();
         loop {
-            let (pkt, face) = match &self.external {
+            let work = match &self.external {
                 Some(ext) => tokio::select! {
-                    p = self.endpoint.recv() => (p, Face::Internal),
-                    p = ext.endpoint.recv() => (p, Face::External),
-                    Some(missed) = unreached.recv() => {
-                        Box::pin(self.treat_missed(missed)).await;
-                        continue;
-                    }
+                    p = self.endpoint.recv() => p.map(|p| Work::Received(p, Face::Internal)),
+                    p = ext.endpoint.recv() => p.map(|p| Work::Received(p, Face::External)),
+                    Some(missed) = unreached.recv() => Some(Work::Missed(missed)),
                 },
-                None => (self.endpoint.recv().await, Face::Internal),
+                None => self.endpoint.recv().await.map(|p| Work::Received(p, Face::Internal)),
             };
-            let Some(pkt) = pkt else { break };
-            let now_ms = self.now_ms();
-            self.pulse.took_packet(self.shard, now_ms);
-            self.intake_age.record(now_ms.saturating_sub(pkt.arrival_ms));
-            self.metrics.record_face_ingress(face);
-            let is_over_connections = self.endpoint_of(face).transport().is_reliable();
-            let on =
-                (is_over_connections && self.external.is_some()).then(|| OnConnection::of(&pkt));
-            let UdpPacket { raw, src, parsed, unreached: is_given_back, handed, .. } = pkt;
-            if let Some(handed) = handed {
-                if is_given_back {
-                    self.miss(Missed { message: raw, elsewhere: None });
-                } else {
-                    Box::pin(self.write_handed(raw, *handed)).await;
-                }
-                self.pulse.waiting(self.shard);
-                continue;
-            }
-            let arrival = Arrival { src, face, on: on.as_ref() };
-            let framing = framing_of(is_over_connections);
-            let parsed = match parsed {
-                Some(parsed) => *parsed,
-                None => parse_datagram(raw.clone(), |b| self.parser.parse_framed(b, framing)),
-            };
-            let msg = match parsed {
-                Ok(Ok(msg)) => msg,
-                Ok(Err(error)) => {
-                    crate::refused_sample::sample(src, &error, &raw, now_ms);
-                    self.refuse_unparsed(&error, arrival).await;
-                    self.pulse.waiting(self.shard);
-                    continue;
-                }
-                Err(ParserPanicked) => {
-                    self.metrics.record_parse_panic();
-                    self.pulse.waiting(self.shard);
-                    continue;
-                }
-            };
-            match msg {
-                msg if is_given_back => self.refuse_given_back(msg, arrival).await,
-                SipMessage::Request(_) => self.handle_request(msg, arrival).await,
-                SipMessage::Response(resp) => self.handle_response(resp, arrival).await,
-            }
+            let Some(work) = work else { break };
+            self.pulse.took_packet(self.shard, self.now_ms());
+            let raw = work.raw();
+            let handling = pin!(self.handle(work));
+            let handled = AssertUnwindSafe(handling).catch_unwind().await;
             self.pulse.waiting(self.shard);
+            panics.note(handled.unwrap_or_else(|panic| self.panicked(panic, raw)));
         }
     }
 }
