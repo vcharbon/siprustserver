@@ -7,6 +7,7 @@
 //! CPU past the threshold is logged, published to [`Watchdog::stuck`], and
 //! the process ends with [`EXIT_CODE`] once the host's exit bound has
 //! passed, even when the stuck thread is the runtime's only worker.
+//! [`runtime`] is the one a SIP process serves on.
 
 // The panic set at deny outside test code (ADR-0051 §3).
 #![cfg_attr(
@@ -28,6 +29,7 @@
 
 pub mod criterion;
 pub mod poison;
+pub mod runtime;
 pub mod schedstat;
 mod slot;
 mod watchdog;
