@@ -1,5 +1,5 @@
 //! A cell's state over messages no plain call shows: a late copy, a re-INVITE,
-//! a second call, a dial challenged.
+//! a second call, a dial challenged, a fork let go.
 
 use super::*;
 
@@ -25,8 +25,8 @@ const DIAL: &str = "INVITE sip:bob@example.com SIP/2.0|To: <sip:bob@example.com>
 const TRYING: &str = "SIP/2.0 100 Trying|To: <sip:bob@example.com>|CSeq: 1 INVITE||";
 const RINGING: &str = "SIP/2.0 180 Ringing|To: <sip:bob@example.com>;tag=b|CSeq: 1 INVITE||";
 const ANSWER: &str = "SIP/2.0 200 OK|To: <sip:bob@example.com>;tag=b|CSeq: 1 INVITE||";
-const BYE: &str =
-    "BYE sip:alice@example.com SIP/2.0|To: <sip:alice@example.com>;tag=a|CSeq: 7 BYE||";
+const BYE: &str = "BYE sip:alice@example.com SIP/2.0|From: <sip:bob@example.com>;tag=b|\
+    To: <sip:alice@example.com>;tag=a|CSeq: 7 BYE||";
 
 #[test]
 fn each_change_is_told_once_whatever_is_repeated_or_offered_again() {
@@ -72,7 +72,26 @@ fn a_dial_sent_again_with_credentials_rings_as_the_first_would() {
         ("A", Dir::Out, DIAL),
         ("A", Dir::In, challenge),
         ("A", Dir::Out, &DIAL.replace("1 INVITE", "2 INVITE")),
+        ("A", Dir::In, challenge),
         ("A", Dir::In, &RINGING.replace("1 INVITE", "2 INVITE")),
     ];
     assert_eq!(told(&calls), [Over, Ringing]);
+}
+
+#[test]
+fn a_call_stays_up_when_the_bye_is_of_another_dialog_than_the_one_answered_first() {
+    use CallState::{Over, Up};
+    let fork_let_go = "BYE sip:bob@example.com SIP/2.0|From: <sip:alice@example.com>;tag=a|\
+        To: <sip:bob@example.com>;tag=c|CSeq: 2 BYE||";
+    let calls = [
+        ("A", Dir::Out, DIAL),
+        ("A", Dir::In, ANSWER),
+        ("A", Dir::In, &ANSWER.replace("tag=b", "tag=c")),
+        ("A", Dir::Out, fork_let_go),
+        ("A", Dir::In, &BYE.replace("tag=b", "tag=z")),
+        ("A", Dir::Out, &fork_let_go.replace("tag=c", "tag=b")),
+    ];
+    assert_eq!(told(&calls[..4]), [Up], "the caller lets an extra fork go");
+    assert_eq!(told(&calls[..5]), [Up], "a BYE of a dialog the caller does not have");
+    assert_eq!(told(&calls), [Up, Over]);
 }

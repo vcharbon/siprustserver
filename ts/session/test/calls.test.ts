@@ -1,5 +1,6 @@
 /** Calls that go on beside others: their answers, their variables, their output and their stop. */
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { expect, it } from "vitest"
@@ -103,6 +104,20 @@ it("gives by its id the result of what a stop cut short, after later calls too, 
       expect(yield* session.stop("r1")).toMatchObject({ said: "r1 had already ended" })
     }), { modules }))
 
+it("tells in the stopped call's own answer that a wait has its result, where it has one", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      const stoppedAt = Effect.fnUntraced(function*(id: string, code: string) {
+        const answer = yield* Effect.forkChild(session.run(code), { startImmediately: true })
+        yield* session.run(`while (calls().find((call) => call.id === "${id}")!.progress === undefined) yield* Effect.sleep("5 millis")`)
+        yield* session.stop(id)
+        return yield* Fiber.join(answer)
+      })
+      const error = { tag: "Stopped", message: "r1 was stopped", defect: false }
+      expect(yield* stoppedAt("r1", "yield* hold(\"a\")")).toMatchObject({ _tag: "Failed", error: { ...error, next: "`wait(\"r1\")` has its result" } })
+      expect(yield* stoppedAt("r3", "yield* pass(\"b\")")).toHaveProperty("error", { ...error, message: "r3 was stopped" })
+    }), { modules }))
+
 it("says so when a stopped call still cleans up at the end of the bound", () =>
   inSession((session) =>
     Effect.gen(function*() {
@@ -130,7 +145,10 @@ it("offers a module's functions, their help and examples, and answers a started 
       expect(valueOf(yield* session.run("help(jobs.start)"))).toBe(
         "Starts a job. It answers its page.\n\nstart(): Effect.Effect<Job>\n\ninterface Job {\n  readonly page: string\n}"
       )
-      expect(valueOf(yield* session.run("help(\"wait\")"))).toContain("type Waited =")
+      const ofWait = valueOf(yield* session.run("help(\"wait\")"))
+      expect(ofWait).toContain("type Waited =")
+      expect(ofWait).toContain("`Stopped` where a stop cut short a function that has a result so far: `value` is that result, a list of them where the stop cut several.")
+      expect(ofWait).toContain("A stopped call that has none is `Failed`.")
       expect(valueOf(yield* session.run("examples(\"gates\")"))).toBe("// Wait at a gate\nyield* pass(\"a\")")
       expect(yield* session.run("const job: Job = yield* jobs.start()\njob")).toEqual({
         _tag: "Job",
