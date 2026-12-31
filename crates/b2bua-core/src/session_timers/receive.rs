@@ -7,15 +7,21 @@ use sip_message::generators;
 use sip_message::header::Allow;
 use sip_message::{Method, SipRequest, SipResponse};
 
-use super::{machine, note_allow, note_request, settle};
+use super::{machine, note_allow, note_party, note_request, settle};
 use crate::effects::HandlerEffects;
 use crate::rules::actions::target_refresh::answers_sent_refresh;
 
-/// Note what `req`, received on `leg_id`, asks: an INVITE or an UPDATE on a
-/// leg that runs a timer.
+/// Note what `req`, received on `leg_id`, states: an INVITE or an UPDATE on a
+/// leg that runs a timer. An UPDATE of the early dialog asks nothing (RFC 4028
+/// §7.4), so none takes the place of the ask of the INVITE still open.
 pub(crate) fn asked(call: &mut Call, leg_id: &str, req: &SipRequest) {
-    if matches!(req.method(), Method::Invite | Method::Update) {
-        update_timer(call, leg_id, |timer| note_request(timer, req));
+    match req.method() {
+        Method::Invite => update_timer(call, leg_id, |timer| note_request(timer, req)),
+        Method::Update => update_timer(call, leg_id, |timer| match timer.running {
+            Some(_) => note_request(timer, req),
+            None => note_party(timer, req),
+        }),
+        _ => {}
     }
 }
 

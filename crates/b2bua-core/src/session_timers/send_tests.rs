@@ -2,7 +2,8 @@ use super::*;
 use crate::effects::{CriticalStateEffect, OutboundTxnMode};
 use crate::test_call::{invite, src};
 use call::features::{FeatureActivations, SessionTimer, SessionTimers};
-use call::{CallModelState, RefreshedBy, TimerType};
+use call::{AskedSessionTimer, CallModelState, RefreshedBy, TimerType};
+use proptest::prelude::*;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 
 const OURS: SessionTimer = SessionTimer { interval_sec: 600, min_se_sec: 90 };
@@ -82,6 +83,70 @@ fn an_authored_422_keeps_its_floor() {
     let (_, resp) = sent(call, effect, 0);
     assert_eq!(resp.status(), 422);
     assert_eq!(lines(&resp, HeaderName::MinSe), ["300"]);
+}
+
+/// An UPDATE of the early dialog leaves the INVITE's ask where it is, however
+/// many come, and still states the party's floor.
+#[test]
+fn early_updates_do_not_displace_the_invites_ask() {
+    let (mut call, _) = answering(200, &[], Provenance::Relayed);
+    let ask = call.a_leg.session_timer.as_ref().map(|t| t.asked.clone());
+    for cseq in 2..6 {
+        let update = invite("own-timer")
+            .thaw()
+            .with_method(Method::Update)
+            .remove(&HeaderName::CSeq)
+            .push_raw(HeaderName::CSeq, format!("{cseq} UPDATE"))
+            .push_raw(HeaderName::MinSe, format!("{cseq}00"));
+        let update = update.freeze().expect("a fixed request");
+        super::super::receive::asked(&mut call, "a", &update);
+    }
+    let timer = call.a_leg.session_timer.as_ref().expect("her side's timer");
+    assert_eq!(Some(timer.asked.clone()), ask);
+    assert_eq!(timer.min_se_seen, 500);
+}
+
+proptest! {
+    /// Whatever her requests ask in turn, and however each is answered, a
+    /// session that runs holds one expiry and, where the refresh is this
+    /// stack's, one refresh before it.
+    #[test]
+    fn a_running_session_always_holds_its_deadlines(
+        asks in proptest::collection::vec(
+            (any::<Option<u32>>(), any::<Option<u32>>(), any::<bool>(), 0..3u8, any::<bool>()),
+            1..12,
+        ),
+    ) {
+        let (mut call, ok) = answering(200, &[], Provenance::Relayed);
+        let (_, refused) = answering(488, &[], Provenance::Relayed);
+        let roles = [None, Some(RefreshedBy::Us), Some(RefreshedBy::Peer)];
+        for (at, (interval_sec, min_se_sec, takes_part, role, accepted)) in (0i64..).zip(asks) {
+            let refresher = roles[usize::from(role)];
+            let asked =
+                AskedSessionTimer { cseq: 1, takes_part, interval_sec, min_se_sec, refresher };
+            let timer = call.a_leg.session_timer.as_deref_mut().expect("her side's timer");
+            timer.note_asked(asked);
+            let effect = if accepted { ok.clone() } else { refused.clone() };
+            call = sent(call, effect, at * 10_000).0.call;
+            let timer = call.a_leg.session_timer.as_deref().expect("her side's timer");
+            prop_assert!(timer.asked.is_empty(), "a final takes the ask");
+            let armed = armed(&call);
+            let due = |t: &TimerType| {
+                let of: Vec<i64> = armed.iter().filter(|(k, _)| *k == t).map(|(_, at)| *at).collect();
+                of
+            };
+            let (expiry, refresh) =
+                (due(&TimerType::SessionExpiry), due(&TimerType::SessionRefresh));
+            let Some(running) = timer.running else {
+                prop_assert!(armed.is_empty());
+                continue;
+            };
+            prop_assert_eq!(expiry.len(), 1);
+            let ours = running.refresher == RefreshedBy::Us;
+            prop_assert_eq!(refresh.len(), usize::from(ours));
+            prop_assert!(refresh.iter().all(|at| *at < expiry[0]));
+        }
+    }
 }
 
 /// A 2xx sent again restates the session that runs and moves no deadline.

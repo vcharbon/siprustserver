@@ -86,21 +86,28 @@ pub fn interval_refused(timer: &LegSessionTimer, req: &SipRequest) -> Option<u32
     generators::interval_under(req.headers(), timer.wanted.min_se())
 }
 
-/// Keep what `req`, an INVITE or UPDATE of the party's, states.
+/// Keep what `req`, an INVITE or UPDATE of the party's, asks and states of it
+/// ([`note_party`]).
 fn note_request(timer: &mut LegSessionTimer, req: &SipRequest) {
     let headers = req.headers();
-    let min_se_sec = generators::min_se(headers);
     timer.note_asked(AskedSessionTimer {
         cseq: i64::from(req.cseq().seq()),
         takes_part: generators::names_session_timer(headers),
         interval_sec: generators::session_interval(headers),
-        min_se_sec,
+        min_se_sec: generators::min_se(headers),
         refresher: generators::session_refresher(headers).map(|named| match named {
             Refresher::Uac => RefreshedBy::Peer,
             Refresher::Uas => RefreshedBy::Us,
         }),
     });
-    timer.min_se_seen = timer.min_se_seen.max(min_se_sec.unwrap_or(0));
+    note_party(timer, req);
+}
+
+/// Keep what `req` states of the party whatever it asks: its floor, and the
+/// methods it takes.
+fn note_party(timer: &mut LegSessionTimer, req: &SipRequest) {
+    let floor = generators::min_se(req.headers()).unwrap_or(0);
+    timer.min_se_seen = timer.min_se_seen.max(floor);
     note_allow(timer, req.token_set::<Allow>().and_then(Result::ok));
 }
 
