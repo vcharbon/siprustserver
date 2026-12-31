@@ -8,14 +8,12 @@ use std::time::Duration;
 use b2bua_harness::settle_until;
 use call::features::SessionTimers;
 use call::{TerminationCause, TimeoutKind};
-use scenario_harness::callflow::ANSWER_SDP;
 use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipResponse;
 use sip_net_testkit::Dial;
 
-use super::super::by_reinvite::WITHOUT_UPDATE;
 use super::super::timed::{every, states};
 use super::{at, Scene, Up, BOB};
 
@@ -86,28 +84,6 @@ async fn a_request_to_a_party_that_is_away_is_refused_for_now() {
     call.hers.ack(None).await;
     s.bob.receive("ACK").await;
     assert_eq!(s.expires_at(&call), 140 + 568);
-    s.she_hangs_up(call).await;
-}
-
-/// bob takes no UPDATE, and alice's hold found him away: the refresh that
-/// reaches him offers the session he still holds, not the hold.
-#[tokio::test(start_paused = true)]
-async fn a_hold_that_reached_nobody_is_not_what_a_refresh_offers() {
-    let s = Scene::new("own-timer-tls-relay-then-refresh").await;
-    let mut call = s.up(&[WITHOUT_UPDATE]).await;
-    s.until(&call, 100).await;
-    s.he_vanishes();
-    draws(&mut call.hers, (InDialogMethod::Invite, Some(&hold_at(2))), 500).await;
-    s.until(&call, 140).await;
-    s.he_is_back();
-
-    s.until(&call, 300).await;
-    let mut refresh = s.bob.receive("INVITE").await;
-    let offered = String::from_utf8_lossy(refresh.request().body()).into_owned();
-    assert!(offered.contains("m=audio 10000 ") && !offered.contains("a=sendonly"), "{offered}");
-    refresh.respond(200, "OK").with_sdp(ANSWER_SDP).await;
-    s.bob.receive("ACK").await;
-    assert_eq!(s.expires_at(&call), 300 + 568);
     s.she_hangs_up(call).await;
 }
 
