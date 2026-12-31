@@ -269,11 +269,11 @@ plain_counters! {
     ) => store_reconciled_missing_stamps, bump_store_reconciled_missing_stamp, store_reconciled_missing_stamps_total;
     STORE_RECONCILED_ORPHAN_INDEX = (
         "b2bua_store_reconciled_orphan_index_total",
-        "routing-index entries of no resident call the reaper sweep dropped; each is a store write a panic cut short — expected 0",
+        "routing-index entries naming a call they are not of, gone or resident, the reaper sweep dropped; each is a store write a panic cut short — expected 0",
     ) => store_reconciled_orphan_index, bump_store_reconciled_orphan_index, store_reconciled_orphan_index_total;
     STORE_RECONCILED_MISSING_INDEX = (
         "b2bua_store_reconciled_missing_index_total",
-        "resident calls with no routing-index key list the reaper sweep indexed again, never taking a key another call holds; each is a store write a panic cut short — expected 0",
+        "resident calls whose routing-index keys were not all theirs the reaper sweep indexed again, never taking a key another call holds; each is a store write a panic cut short — expected 0",
     ) => store_reconciled_missing_index, bump_store_reconciled_missing_index, store_reconciled_missing_index_total;
     STORE_RECONCILED_ORPHAN_TAKEOVER = (
         "b2bua_store_reconciled_orphan_takeover_total",
