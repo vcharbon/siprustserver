@@ -1,6 +1,6 @@
-//! Two copies of one call are met leg by leg and event by event: what that
-//! costs grows with the legs the call dialled and the events it recorded,
-//! never with their pairs.
+//! Two copies of one call are met leg by leg, event by event and REFER by
+//! REFER: what that costs grows with the legs the call dialled, the events it
+//! recorded and the REFERs it sent, never with their pairs.
 
 use call::helpers::{holds_records_of, keep_dialogs, merge_exempt, sent_past, settled_in};
 use call::model::*;
@@ -82,4 +82,28 @@ fn the_events_of_two_copies_are_merged_in_linear_time() {
     };
     let (few, many) = (cost(600), cost(2400));
     assert!(many <= 5 * few, "{few} instructions over 600 events, {many} over 2400");
+}
+
+/// A call whose callee was sent `n` REFERs in one dialog.
+fn referred(n: i64) -> Call {
+    let mut call = settled_call();
+    let dialog = call.b_legs.iter_mut().flat_map(|leg| leg.dialogs.iter_mut()).next();
+    dialog.expect("the callee's dialog").subscribed = (0..n)
+        .map(|k| Subscribed { refer_cseq: 100 + k, origin_cseq: Some(k), ended: true })
+        .collect();
+    call
+}
+
+#[test]
+fn the_refers_of_two_copies_are_merged_in_linear_time() {
+    let cost = |n: i64| {
+        let (held, other) = (referred(n), referred(n));
+        least_of_three(|| {
+            let merged = keep_dialogs(held.clone(), &other);
+            assert_eq!(merged.b_legs, held.b_legs, "each copy's REFERs are the other's");
+        })
+        .expect("a user-space instruction counter")
+    };
+    let (few, many) = (cost(600), cost(2400));
+    assert!(many <= 5 * few, "{few} instructions over 600 REFERs, {many} over 2400");
 }

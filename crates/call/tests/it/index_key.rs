@@ -1,7 +1,7 @@
 //! SIP routing index tests: a call's keys and the probe order of a lookup.
 
 use crate::common::representative_call;
-use call::{call_index_keys, IndexLookup, KeyKind, LegPeer, Probe};
+use call::{call_index_keys, index_keys_len_within, IndexLookup, KeyKind, LegPeer, Probe};
 
 #[test]
 fn index_keys_cover_every_leg_and_dialog() {
@@ -94,4 +94,17 @@ fn a_key_names_the_authenticated_peer_of_its_leg() {
     assert_eq!(first(Some("box7")), keys[0]);
     assert_eq!(first(None), unnamed[0]);
     assert_ne!(first(Some("box8")), keys[0]);
+}
+
+/// The bytes counted are those of the keys, whatever their kind and with a peer or without; a
+/// count past its limit says so.
+#[test]
+fn the_length_counted_is_the_keys_own() {
+    let mut call = representative_call();
+    for peer in [None, Some("box8")] {
+        call.b_legs[0].peer = peer.map(|name| Box::new(LegPeer::named(name)));
+        let bytes = call_index_keys(&call).iter().map(|key| key.len() as u64).sum();
+        assert_eq!(index_keys_len_within(&call, u64::MAX), bytes, "{peer:?}");
+        assert!(index_keys_len_within(&call, bytes - 1) >= bytes, "{peer:?}");
+    }
 }
