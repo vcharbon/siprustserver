@@ -72,6 +72,7 @@ use call::features::{
 use call::message_kind::MessageKind;
 pub use call::message_kind::{Face, SentMessage};
 use call::{Call, LegKind};
+use lookup_map::LookupSet;
 use sip_message::generators::CapabilitySet;
 use sip_message::header::{AcceptRange, Allow, HeaderName, HeaderValue, Supported};
 use sip_message::{SipHeader, SipRequest, SipStr};
@@ -457,9 +458,10 @@ fn typed(declared: &AdvertisedCapabilities) -> CapabilitySet {
 
 fn media_ranges(declared: &[String]) -> Vec<AcceptRange> {
     let mut ranges: Vec<AcceptRange> = Vec::new();
+    let mut stated: LookupSet<String> = LookupSet::new();
     for text in declared {
         let Ok(range) = AcceptRange::parse(&SipStr::owned(text)) else { continue };
-        if !ranges.iter().any(|r| r.to_wire().eq_ignore_ascii_case(&range.to_wire())) {
+        if stated.insert(range.to_wire().to_ascii_lowercase()) {
             ranges.push(range);
         }
     }
