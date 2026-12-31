@@ -578,4 +578,6 @@ async fn sleep_until(deadline: Option<Instant>) {
 }
 
 #[cfg(test)]
+mod resumed_tests;
+#[cfg(test)]
 mod tests;
