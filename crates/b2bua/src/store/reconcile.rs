@@ -44,7 +44,10 @@ impl CallState {
     pub fn reconcile(&self, now_ms: i64) -> Reconciled {
         let mut inner = self.locked();
         let Inner { calls, takeover, .. } = &mut *inner;
-        let orphan_takeover = takeover.retain(|call_ref| calls.contains_key(call_ref));
+        let orphan_takeover = takeover.retain(|call_ref| {
+            reads::one();
+            calls.contains_key(call_ref)
+        });
         let calls = inner.calls.len();
         let mut fixed = if inner.touched.len() == calls && inner.indexed.len() == calls {
             Reconciled::default()
@@ -80,23 +83,30 @@ impl CallState {
 fn reconcile_inner(inner: &mut Inner, now_ms: i64) -> Reconciled {
     let mut fixed = Reconciled::default();
     let Inner { calls, touched, indexed, sip_index, topologies, .. } = inner;
-    fixed.orphan_envelopes += topologies.drop_orphans(|call_ref| calls.contains_key(call_ref));
+    fixed.orphan_envelopes += topologies.drop_orphans(|call_ref| {
+        reads::one();
+        calls.contains_key(call_ref)
+    });
     touched.retain(|call_ref, _| {
+        reads::one();
         let resident = calls.contains_key(call_ref);
         fixed.orphan_stamps += u64::from(!resident);
         resident
     });
     indexed.retain(|call_ref, _| {
+        reads::one();
         let resident = calls.contains_key(call_ref);
         fixed.orphan_index += u64::from(!resident);
         resident
     });
     sip_index.retain(|_, owner| {
+        reads::one();
         let resident = calls.contains_key(owner);
         fixed.orphan_index += u64::from(!resident);
         resident
     });
     for (call_ref, call) in calls.iter() {
+        reads::one();
         if !touched.contains_key(call_ref) {
             touched.insert(call_ref.clone(), now_ms);
             fixed.missing_stamps += 1;
@@ -113,5 +123,26 @@ fn reconcile_inner(inner: &mut Inner, now_ms: i64) -> Reconciled {
     fixed
 }
 
+/// The entries the passes of this thread read: counted in a test alone.
+mod reads {
+    #[cfg(test)]
+    thread_local! {
+        static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// One entry of a table is read.
+    pub(super) fn one() {
+        #[cfg(test)]
+        READ.set(READ.get() + 1);
+    }
+
+    #[cfg(test)]
+    pub(super) fn count() -> usize {
+        READ.get()
+    }
+}
+
+#[cfg(test)]
+mod cut_count_tests;
 #[cfg(test)]
 mod tests;
