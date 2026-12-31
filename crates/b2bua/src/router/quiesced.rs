@@ -154,10 +154,10 @@ pub(super) async fn rearm_after_answer(
     }
 }
 
-/// Shed the takeover copy of `call_ref`, under its per-call lock. A takeover
-/// copy defers its discharge to the call's primary whatever its state
-/// (ADR-0020 X3); a Terminating or Terminated copy re-flushes its terminal
-/// state so the primary's reconcile or reclaim has it.
+/// Shed the takeover copy `guard` holds. A takeover copy defers its discharge
+/// to the call's primary whatever its state (ADR-0020 X3); a Terminating or
+/// Terminated copy re-flushes its terminal state so the primary's reconcile or
+/// reclaim has it.
 async fn shed(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
     let call_ref = guard.call_ref();
     if let Some(call) = ctx.state.peek(call_ref) {
@@ -165,7 +165,7 @@ async fn shed(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
             call.state,
             call::CallModelState::Terminating | call::CallModelState::Terminated
         ) {
-            ctx.state.flush(&call);
+            ctx.state.flush(guard, &call);
         }
     }
     release_call(ctx, guard, ReleaseKind::SelfRelease { ended: false }).await;

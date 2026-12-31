@@ -14,6 +14,7 @@ use b2bua::initial_invite::build_initial_call;
 use b2bua::metrics::B2buaMetrics;
 use b2bua::store::{CallState, CallTopology};
 use call::{Call, OutboundInvite, RequestRecord};
+use futures_util::FutureExt;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 
@@ -75,10 +76,11 @@ fn a_write_of_the_call_map_allocates_no_more_than_its_entries() {
         state.drop_local(&call_ref);
     });
 
+    let guard = state.lock(&one.call_ref).now_or_never().expect("free");
     state.create(Call::clone(&one), envelope());
-    let same = per_write(|| vec![one.clone(); ITERS], |call| state.update(call));
+    let same = per_write(|| vec![one.clone(); ITERS], |call| state.update(&guard, call));
     let moved = || [other.clone(), one.clone()].into_iter().cycle().take(ITERS).collect();
-    let moved = per_write(moved, |call| state.update(call));
+    let moved = per_write(moved, |call| state.update(&guard, call));
 
     println!("create and remove {life}, update {same}, update under other keys {moved}");
     assert!(life <= 19, "create and remove: {life}");

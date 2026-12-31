@@ -18,7 +18,7 @@ fn primary(b: i64) -> (CallState, Arc<ReplicatingCallStore>, Call) {
     let state = CallState::new("w0", B2buaMetrics::new()).with_replication(repl.clone());
     let call = answered("w0", "w1", "read");
     state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, b)));
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     (state, repl, call)
 }
 

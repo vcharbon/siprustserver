@@ -316,8 +316,8 @@ impl CallState {
     /// that changes a compared field of the resident copy
     /// ([`call::helpers::same_state`]) stamps the vector it bumps; a write that
     /// changes only exempt fields leaves the stamp ([`containment`]). It runs
-    /// outside the map lock: the caller holds the call's own.
-    pub fn update(&self, call: impl Into<Arc<Call>>) {
+    /// outside the map lock.
+    pub fn update(&self, _guard: &TurnGuard, call: impl Into<Arc<Call>>) {
         let call = call.into();
         if let Some(changed) = self.changes_state(&call) {
             self.update_counted(call, changed);
@@ -362,12 +362,12 @@ impl CallState {
     /// Replace the in-memory call with a record nobody writes, the next write
     /// carrying it: no counter moves ([`update_quiet`](Self::update_quiet))
     /// unless a compared field changed, which [`update`](Self::update) stamps.
-    pub fn update_unlogged(&self, _guard: &TurnGuard, call: impl Into<Arc<Call>>) {
+    pub fn update_unlogged(&self, guard: &TurnGuard, call: impl Into<Arc<Call>>) {
         let call = call.into();
         let resident = self.resident(&call.call_ref);
         match resident.is_some_and(|resident| call::helpers::same_state(&resident, &call)) {
             true => self.update_quiet(call),
-            false => self.update(call),
+            false => self.update(guard, call),
         }
     }
 
@@ -539,7 +539,7 @@ impl CallState {
     /// Forward/Reverse) and the replicating store moves its changelog entry for
     /// that peer; with no backup it is the `PutOpts::default()` (no
     /// propagation) path.
-    pub fn flush(&self, call: &Call) {
+    pub fn flush(&self, _guard: &TurnGuard, call: &Call) {
         self.flush_with_ttl(call, self.replicated_ttl_ms);
     }
 
@@ -550,7 +550,7 @@ impl CallState {
     /// it (and forward-deletes it) within the grace, the reap discharges it. Active
     /// replicas keep the long backstop (refreshed every keepalive), so a held call's
     /// replica never expires mid-call.
-    pub fn flush_with_ttl(&self, call: &Call, ttl_ms: i64) {
+    fn flush_with_ttl(&self, call: &Call, ttl_ms: i64) {
         // The authoritative envelope is the store's (bumped by `update`).
         let stored = self.topology(&call.call_ref);
         let _ = self.flush_at(call, ttl_ms, None, stored, None);

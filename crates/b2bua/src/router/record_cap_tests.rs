@@ -164,7 +164,7 @@ async fn a_write_of_a_call_going_away_is_held_to_twice_the_cap_but_a_byes() {
             hold(ctx, &going, true, trigger).map(|m| m.map(|m| m.bytes()))
         };
         assert_eq!(read(Some(&ringing())), Ok(None), "the turn that begins the teardown");
-        ctx.state.update(going.clone());
+        ctx.state.update(&ctx.state.held(&going.call_ref), going.clone());
         for trigger in [Some(&ringing()), None] {
             assert_eq!(read(trigger), held, "of a record of {bytes} under a cap of {cap}");
         }

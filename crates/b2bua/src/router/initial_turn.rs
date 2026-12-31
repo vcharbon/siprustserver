@@ -273,7 +273,7 @@ async fn initial_invite_turn(
     let backed = ctx.state.admit_backup(call_ref, topology.as_ref());
     ctx.state.create(call.clone(), topology);
     if backed {
-        ctx.state.flush(&call);
+        ctx.state.flush(guard, &call);
     }
     if consults && !trying_behind_the_creation_write(ctx, call_ref, req).await {
         return Turn::Consumed;

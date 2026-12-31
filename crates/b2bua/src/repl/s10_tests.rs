@@ -107,7 +107,7 @@ async fn replicating_callstate_flush_lands_on_peer() {
     assert!(call_ref.starts_with("w0|"), "callRef encodes primary w0");
 
     state.create_placed(call.clone());
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     // Changelog bump → ReplServer push → w1 import.
     tick(150).await;
 
@@ -168,10 +168,10 @@ async fn update_bumps_call_gen() {
     state.create_placed(call.clone());
     assert_eq!(gen(&state, &call_ref), 1, "create keeps the gen=1 baseline");
 
-    state.update(state.peek(&call_ref).unwrap());
+    state.update(&state.held(&call_ref), state.peek(&call_ref).unwrap());
     assert_eq!(gen(&state, &call_ref), 2, "first authoritative mutation → gen 2");
 
-    state.update(state.peek(&call_ref).unwrap());
+    state.update(&state.held(&call_ref), state.peek(&call_ref).unwrap());
     assert_eq!(gen(&state, &call_ref), 3, "second mutation → gen 3 (monotonic)");
 }
 

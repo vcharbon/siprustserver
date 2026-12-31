@@ -564,11 +564,11 @@ async fn an_authority_that_answered_ends_the_call_within_one_drain() {
     state.create(answered.clone(), topology);
     let mut ending = answered;
     ending.state = CallModelState::Terminating;
-    state.update(ending.clone());
-    state.flush(&ending);
+    state.update(&state.held(&ending.call_ref), ending.clone());
+    state.flush(&state.held(&ending.call_ref), &ending);
     let mut ended = ending;
     ended.state = CallModelState::Terminated;
-    state.update(ended);
+    state.update(&state.held(&ended.call_ref), ended);
     state.remove(&call_ref);
     tick(200).await;
 
@@ -609,11 +609,11 @@ async fn an_authority_that_never_answered_ends_the_call_within_one_drain() {
     state.create_placed(ringing.clone());
     let ending =
         call_in("A", "B", "s12-del-unanswered", LegState::Early, CallModelState::Terminating);
-    state.update(ending.clone());
-    state.flush(&ending);
+    state.update(&state.held(&ending.call_ref), ending.clone());
+    state.flush(&state.held(&ending.call_ref), &ending);
     let ended =
         call_in("A", "B", "s12-del-unanswered", LegState::Early, CallModelState::Terminated);
-    state.update(ended);
+    state.update(&state.held(&ended.call_ref), ended);
     state.remove(&call_ref);
     tick(200).await;
 

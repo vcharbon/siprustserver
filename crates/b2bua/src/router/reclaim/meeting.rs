@@ -34,8 +34,7 @@ use crate::store::containment::{meet, Met};
 use crate::store::{Enveloped, TurnGuard};
 
 /// The other owner's copy `incoming` of the call meets the `live` copy here,
-/// one call incarnation, under the per-call lock; `direction` says whose
-/// copy it is.
+/// one call incarnation; `direction` says whose copy it is.
 ///
 /// - A **reverse** copy reaches the call's record. An ending copy that
 ///   contains the record, or that diverged from it and ranks higher on the

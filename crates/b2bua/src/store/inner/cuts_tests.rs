@@ -217,7 +217,7 @@ async fn a_replacement_cut_anywhere_is_repaired_by_one_pass() {
             &format!("a meeting, {from} to {to}"),
             || Scene::both(from),
             |s| {
-                let held = s.state.try_lock(&s.written).expect("free");
+                let held = s.state.held(&s.written);
                 let met = Enveloped::new(call("written", to), backed_by("w2"));
                 s.state.update_enveloped(&held, met);
             },

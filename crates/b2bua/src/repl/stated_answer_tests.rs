@@ -29,7 +29,7 @@ async fn a_flush_of_an_answered_call_states_it_to_the_backup() {
     let flushed = |id: &str, leg: LegState| {
         let call = call_in("A", "B", &format!("{id}-{leg:?}"), leg, CallModelState::Active);
         state.create_placed(call.clone());
-        state.flush(&call);
+        state.flush(&state.held(&call.call_ref), &call);
         call.call_ref
     };
     let scanned = [LegState::Confirmed, LegState::Early].map(|leg| flushed("scanned", leg));

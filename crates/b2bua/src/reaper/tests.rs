@@ -135,7 +135,7 @@ async fn a_condemned_call_that_left_active_is_not_swept() {
     let _ = outcomes(&mut rx);
     let mut call = state.peek(&refs[0]).unwrap();
     call.state = CallModelState::Terminating;
-    state.update(call);
+    state.update(&state.held(&call.call_ref), call);
     let in_flight = InFlight::default();
     reaper.maybe_sweep(&state, &in_flight, 0);
     assert!(outcomes(&mut rx).is_empty());
@@ -356,7 +356,7 @@ async fn a_condemnation_written_while_judged_stays() {
     for r in &refs[1..] {
         let mut call = state.peek(r).unwrap();
         call.state = CallModelState::Terminating;
-        state.update(call);
+        state.update(&state.held(&call.call_ref), call);
     }
     let swept = reaper.condemned_to_sweep(&state, || reaper.on_overflow_ceiling(&refs[1]));
     assert_eq!(swept, [refs[0].clone()]);

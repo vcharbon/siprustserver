@@ -75,7 +75,7 @@ async fn every_write_of_a_burst_reaches_the_change_log() {
     for id in 0..BURST {
         let call = backed_call(id);
         state.create_placed(call.clone());
-        state.flush(&call);
+        state.flush(&state.held(&call.call_ref), &call);
     }
     tokio::task::yield_now().await;
     assert_eq!(
@@ -238,14 +238,14 @@ async fn a_call_admitted_over_high_water_writes_to_no_backup_for_life() {
         "an empty backlog admits a backup"
     );
     state.create_placed(first.clone());
-    state.flush(&first);
+    state.flush(&state.held(&first.call_ref), &first);
     let second = backed_call(2);
     assert!(
         !state.admit_backup(&second.call_ref, placed(&second).as_ref()),
         "the first call's pending write is the high-water mark"
     );
     state.create_placed(second.clone());
-    state.flush(&second);
+    state.flush(&state.held(&second.call_ref), &second);
     assert_eq!(repl.changelog().peer_len("w1", Partition::Bak), 1, "only the first call's entry");
     assert_eq!(repl.unbacked_count(), 1);
     assert!(state.hold_target(&second.call_ref).is_none(), "nothing holds for no backup");
@@ -274,7 +274,7 @@ async fn a_new_call_with_no_backup_counts_by_its_reason() {
     let backed = backed_call(2);
     assert!(state.admit_backup(&backed.call_ref, placed(&backed).as_ref()));
     state.create_placed(backed.clone());
-    state.flush(&backed);
+    state.flush(&state.held(&backed.call_ref), &backed);
     assert_eq!(counted(), [0, 1], "a backed call counts nowhere");
 
     let over = backed_call(3);
@@ -304,12 +304,12 @@ async fn a_backup_refusal_leaves_the_call_without_a_backup() {
     let call = backed_call(1);
     assert!(state.admit_backup(&call.call_ref, placed(&call).as_ref()));
     state.create_placed(call.clone());
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     assert_eq!(repl.scan_refs_backed_by("w0", "w1"), vec![call.call_ref.clone()]);
     repl.backup_refused("w1", &call.call_ref, Some(call.incarnation()));
     assert_eq!(repl.changelog().peer_len("w1", Partition::Bak), 0, "its entry went");
     assert!(repl.scan_refs_backed_by("w0", "w1").is_empty(), "no scan offers it again");
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     assert_eq!(repl.changelog().peer_len("w1", Partition::Bak), 0, "a later write goes nowhere");
     assert_eq!(repl.unbacked_count(), 1);
     state.remove(&call.call_ref);
@@ -326,14 +326,14 @@ async fn a_refusal_of_an_earlier_call_on_the_ref_leaves_the_retry_backed() {
     let first = backed_call_drawn(1, 1);
     assert!(state.admit_backup(&first.call_ref, placed(&first).as_ref()));
     state.create_placed(first.clone());
-    state.flush(&first);
+    state.flush(&state.held(&first.call_ref), &first);
     state.remove(&first.call_ref);
     let retry = backed_call_drawn(1, 2);
     assert_eq!(retry.call_ref, first.call_ref);
     assert_ne!(retry.incarnation(), first.incarnation());
     assert!(state.admit_backup(&retry.call_ref, placed(&retry).as_ref()));
     state.create_placed(retry.clone());
-    state.flush(&retry);
+    state.flush(&state.held(&retry.call_ref), &retry);
     repl.backup_refused("w1", &retry.call_ref, Some(first.incarnation()));
     assert!(!repl.unbacked(&retry.call_ref), "the earlier call's refusal leaves the retry backed");
     repl.backup_refused("w1", &retry.call_ref, Some(retry.incarnation()));
@@ -351,7 +351,7 @@ async fn an_entry_waits_for_the_calls_current_entry_toward_a_live_backup() {
     let state = wired(&repl);
     let call = backed_call(1);
     state.create_placed(call.clone());
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     assert!(state.hold_target(&call.call_ref).is_none(), "no flow toward the backup: no hold");
     let _serving = repl.changelog().serving("w1", Partition::Bak);
     assert!(state.hold_target(&call.call_ref).is_none(), "a flow that reported nothing: no hold");
@@ -371,7 +371,7 @@ async fn a_stale_backup_holds_nothing_and_its_release_is_counted_no_live_backup(
     let state = wired(&repl);
     let call = backed_call(1);
     state.create_placed(call.clone());
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     let _serving = repl.changelog().serving("w1", Partition::Bak);
     repl.changelog().note_applied("w1", None, Partition::Bak, Watermark::new(1, 0));
     assert!(state.hold_target(&call.call_ref).is_some(), "a live backup holds");
@@ -440,12 +440,12 @@ async fn a_body_that_does_not_encode_leaves_the_call_without_a_backup() {
     let state = wired(&repl);
     let call = backed_call(1);
     state.create_placed(call.clone());
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     let nested = (0..200).fold(serde_json::Value::Null, |v, _| serde_json::json!([v]));
     let mut deep = call.clone();
     call::helpers::set_call_ext(&mut deep, "svc", Some(nested));
-    state.update(deep.clone());
-    state.flush(&deep);
+    state.update(&state.held(&deep.call_ref), deep.clone());
+    state.flush(&state.held(&deep.call_ref), &deep);
     assert!(repl.unbacked(&call.call_ref), "the call has no backup");
     let frames = repl
         .changelog()

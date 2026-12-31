@@ -28,12 +28,12 @@ impl CallState {
     /// then, when the call has a backup, [`flush`](Self::flush) into the change
     /// log before any effect of the turn leaves (ADR-0055 §3). `true` when the
     /// write was logged.
-    pub fn write(&self, _guard: &TurnGuard, call: impl Into<Arc<Call>>) -> bool {
+    pub fn write(&self, guard: &TurnGuard, call: impl Into<Arc<Call>>) -> bool {
         let call = call.into();
-        self.update(Arc::clone(&call));
+        self.update(guard, Arc::clone(&call));
         let backed = self.backup_of(&call.call_ref).is_some();
         if backed {
-            self.flush(&call);
+            self.flush(guard, &call);
         }
         backed
     }

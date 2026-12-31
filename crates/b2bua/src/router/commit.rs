@@ -573,7 +573,7 @@ async fn persist(
             Ok(false)
         }
         CommitKind::Update => {
-            ctx.state.update(Arc::clone(call));
+            ctx.state.update(guard, Arc::clone(call));
             Ok(false)
         }
         CommitKind::Write | CommitKind::DeferToPrimary => {
@@ -581,7 +581,7 @@ async fn persist(
         }
         CommitKind::DeleteAfterDrain => Ok(ctx.state.write(guard, Arc::clone(call))),
         CommitKind::DeleteBeforeSend => {
-            ctx.state.update(Arc::clone(call));
+            ctx.state.update(guard, Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
             ctx.state.log_delete(guard);
             Ok(backed)

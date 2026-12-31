@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{CallState, CallTopology, Envelope, Enveloped, LockHeld};
+use super::{CallState, CallTopology, Envelope, Enveloped, TurnGuard};
 
 impl CallState {
     /// [`create`](Self::create) `call`, placed under the worker pair its
@@ -32,7 +32,7 @@ impl CallState {
     /// Replace the in-memory call and its envelope with `copy`, a meeting's
     /// outcome: the replace-only rule of [`update_quiet`](Self::update_quiet),
     /// the envelope written as `copy` holds it.
-    pub(crate) fn update_enveloped(&self, _held: &impl LockHeld, copy: Enveloped) {
+    pub fn update_enveloped(&self, _guard: &TurnGuard, copy: Enveloped) {
         let keys = call::call_index_keys(&copy.call);
         let call = Arc::new(copy.call);
         let mut inner = self.locked();

@@ -150,11 +150,11 @@ pub fn stated_text_skipped(metrics: &B2buaMetrics, call: &Call, detail: &str) {
     report(metrics, name, call, head, detail, || format!("{call:#?}"));
 }
 
-/// One violation of `name` on `call`, headed `head` with `detail`: kept in
-/// the process's record ([`violations`]) under the call's a-leg Call-ID, the
-/// first since the last [`mark`] with the call's `dump`, a later one as its
-/// one line, once per name, detail and call, at most [`KEPT_AFTER_FIRST`] of
-/// them; logged as one error line; counted on `metrics`. The turn goes on.
+/// One violation of `name` on `call`, headed `head` with `detail`: kept in the
+/// process's record ([`violations`]) under the call's a-leg Call-ID, the first
+/// since the last [`mark`] with the call's `dump`, a later one as its one line,
+/// once per name, detail and call, at most [`KEPT_AFTER_FIRST`] of them; logged
+/// as one error line; counted on `metrics`.
 fn report(
     metrics: &B2buaMetrics,
     name: &'static str,

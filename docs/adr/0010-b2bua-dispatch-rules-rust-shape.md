@@ -44,9 +44,9 @@ commits, discharges, drains or releases a call takes it; `try_lock()` gives a
 `TriedGuard`, which none of them takes, so neither the loop nor a sweep commits. A
 task beside a sweep turns a tried lock into a turn's (`of_its_own_task`). A commit
 under the lock of another call is refused in every build: the turn lands nothing and
-a model defect is counted. Six writers of a record take no guard, their callers
-holding the lock: `create`, `materialize_if_absent`, `update`, `update_quiet`, `flush`
-and `drop_local`. Three paths take no lock, each by its own name:
+a model defect is counted. Four writers of a record take no guard, their callers
+holding the lock: `create`, `materialize_if_absent`, `update_quiet` and `drop_local`.
+Three paths take no lock, each by its own name:
 
 - `discharge_stuck`: the stuck turn holds it, so a guard in its place holds no mutex,
   given on proof that the turn is fenced off (`InFlight::fence`);

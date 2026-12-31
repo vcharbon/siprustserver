@@ -56,8 +56,8 @@ fn an_unwired_flush_of_a_call_with_a_backup_peer_counts_as_not_propagated() {
     let topology = state.topology(&call_ref).expect("a proxied call");
     assert!(!topology.bak.is_empty(), "the cookie names a backup peer");
     let before = state.peek(&call_ref).expect("resident");
-    state.update(before.clone());
-    state.flush(&before);
+    state.update(&state.held(&before.call_ref), before.clone());
+    state.flush(&state.held(&before.call_ref), &before);
     assert_eq!(metrics.repl_flush_propagated_total(), 0);
 }
 
@@ -79,14 +79,14 @@ fn a_write_stamps_the_vector_only_when_it_changes_a_compared_field() {
     exempt.message_count = Some(7);
     exempt.event_count = Some(9);
     exempt.timer_generation += 3;
-    state.update(exempt);
+    state.update(&state.held(&exempt.call_ref), exempt);
     let (vector, stamp) = versions();
     assert_eq!(vector, (start.0 .0 + 1, start.0 .1), "the write is counted");
     assert_eq!(stamp, start.1, "an exempt-only write leaves the stamp");
 
     let mut compared = state.peek(&call_ref).expect("resident");
     compared.callback_context = Some("a compared field".into());
-    state.update(compared);
+    state.update(&state.held(&compared.call_ref), compared);
     let (vector, stamp) = versions();
     assert_eq!(stamp, vector, "a compared write stamps the vector it bumps");
     assert_eq!(vector, (start.0 .0 + 2, start.0 .1));
