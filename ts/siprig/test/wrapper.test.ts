@@ -25,7 +25,7 @@ const kept = (dir: string): string => {
 
 /** The wrapper over `workspace`; its exit status, and its lines on both outputs. */
 const sample = (workspace: string, ...args: ReadonlyArray<string>) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` }
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C", PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` }
   for (const name of ["SIPRIG_IMAGE", "SIPRIG_NETWORK", "SIPRIG_ENV_FILE", "SIPRIG_WORKSPACE"]) delete env[name]
   const out = spawnSync(wrapper, ["-w", workspace, ...args], { encoding: "utf8", env })
   return { status: out.status, text: `${out.stdout}${out.stderr}` }

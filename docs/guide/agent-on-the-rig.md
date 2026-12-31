@@ -147,7 +147,9 @@ If the directory has a `.gitignore`, `init` and each start add the lines it does
 end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`.
 
 **Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
-place. The database, the results and the token go with it. To delete all, delete the directory.
+place. The database, the results and the token go with it. The site keeps the full path of each job's
+log, thus it does not find the logs of the jobs from before the move: read them in `runs/_jobs/`. To
+delete all, delete the directory.
 
 **Two workspaces.** Each has its own container and its own database, and they can be on at the same
 time. Give each its own port in `rig.toml`:
