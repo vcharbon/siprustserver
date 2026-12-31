@@ -2,6 +2,7 @@
 //! the `Draining` latch, and the D2 drain over its inputs, the end of the
 //! calls no peer holds at its grace included (ADR-0055 §3).
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -122,8 +123,8 @@ impl B2buaCore {
                 move || limiter.unsent() + crate::anchor::unsent(&ctx)
             }),
             outboxes_waiting: Arc::new({
-                let outboxes = self.ctx.outboxes.clone();
-                move || outboxes.depth()
+                let ctx = self.ctx.clone();
+                move || ctx.outboxes.depth() + ctx.replica_endings.load(Ordering::SeqCst)
             }),
             end_unheld,
         }

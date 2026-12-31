@@ -318,6 +318,8 @@ pub struct RouterCtx {
     pub(crate) verdict_bounds: crate::repl::VerdictBounds,
     /// Every call's ordered outbox, released by the sync level (ADR-0055 §3).
     pub(crate) outboxes: Arc<Outboxes>,
+    /// The tasks of the replica reap still ending calls (`reclaim::reap`).
+    pub(crate) replica_endings: std::sync::atomic::AtomicUsize,
     /// Host-injected generic async-HTTP capability (ADR-0016 seam). `Arc`-shared
     /// into every per-call `ctx.clone()` exactly like `decision`/`limiter`;
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`

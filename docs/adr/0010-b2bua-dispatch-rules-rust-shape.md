@@ -40,8 +40,10 @@ passes, against the call's turns). One mutex stands per `callRef` while any
 task holds or waits on it; the last guard of a call no longer resident removes
 its entry, so a release under the lock is never crossed by a second mutex. A
 pass running on the router loop or on the reaper's task never waits on the
-lock: it takes it only when free and otherwise queues the step as a turn of the
-call's own queue.
+lock, nor on a call's replication: it takes the lock only when free, and
+otherwise hands the step to the call's own queue or to a task beside it. A debug
+build records each wait the router loop enters for one call (`loop_waits.rs`),
+which fails the run of a harness.
 
 Each event class's room, lifetime-cap counting and owed answer: one row of the dispatch table, [`dispatch/class.rs`](../../crates/b2bua/src/dispatch/class.rs).
 

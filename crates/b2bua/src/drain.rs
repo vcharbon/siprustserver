@@ -153,7 +153,8 @@ pub struct DrainInputs {
     /// stopped): an exit is taken only with none.
     pub releases_waiting: Probe<usize>,
     /// Entries the calls' outboxes still have to send, each within the sync
-    /// cap (ADR-0055 §3): an exit is taken only with none.
+    /// cap (ADR-0055 §3), and the tasks ending calls whose replicas expired,
+    /// which no other node ends: an exit is taken only with none.
     pub outboxes_waiting: Probe<usize>,
     /// Run when the grace expires with calls live: an established call no
     /// peer holds is ended where it stands, its record closed and

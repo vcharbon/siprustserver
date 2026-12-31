@@ -475,6 +475,7 @@ impl B2buaCore {
             dead_verdicts: Default::default(),
             verdict_bounds,
             outboxes: Arc::new(outboxes),
+            replica_endings: Default::default(),
             reentry_tx,
             // Arc-shared into every per-call `ctx.clone()`, like `decision`;
             // its default no longer than the service HTTP cap (ADR-0057 §2).
