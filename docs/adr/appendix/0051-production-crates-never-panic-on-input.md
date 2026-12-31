@@ -162,8 +162,9 @@ packets waiting on it, and the send of one of them that packet: the name is look
 Residuals:
 
 - a CANCEL whose turn panics behind its report leaves its INVITE without the 487: the caller ends it
-  64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set leaves at
-  its backstop, unanswered;
+  64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set, one a
+  re-offer opened and one whose held answers panicked as they left, leave at their backstop;
+- a `CallQuiesced` that panics on its way out is lost: its takeover copy ends by its own timers;
 - a command of the transaction layer that panics reads as a closed layer to its caller, but for a
   request it sends;
 - a lost in-dialog INVITE whose 100 already left (the loop ran 200 ms late) is not sent again:

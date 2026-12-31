@@ -79,7 +79,11 @@ pub(super) async fn run(
         };
         pulse.turning();
         match owner.turn(&homes, work).await {
-            Turn::Served(raw) => panics.note(Handled::Served, || owner.call_id_in(&raw)),
+            Turn::Served(raw) if panics.is_on() => match owner.call_served(&raw) {
+                None => panics.note(Handled::Taken, || None),
+                call => panics.note(Handled::Served, || call),
+            },
+            Turn::Served(_) => {}
             Turn::Taken => panics.note(Handled::Taken, || None),
             Turn::Cut { panic, call } => panics.note(Handled::Panicked { panic, call }, || None),
         }

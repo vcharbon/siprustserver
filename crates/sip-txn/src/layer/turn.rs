@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use sip_message::{Bytes, SipMessage};
+use sip_message::{Bytes, Method, SipMessage, SipRequest};
 use sip_net::UdpPacket;
 
 use super::cut_turn::Took;
@@ -163,17 +163,32 @@ impl Owner {
         self.is_told_unreached = packet.unreached;
     }
 
+    /// The Call-ID `raw` is of, where it shows a call served: not a peer's
+    /// supervision, an out-of-dialog OPTIONS, nor what does not read.
+    pub(super) fn call_served(&self, raw: &Bytes) -> Option<String> {
+        let supervises =
+            |req: &SipRequest| req.method() == Method::Options && req.to().tag().is_none();
+        match self.read(raw)? {
+            SipMessage::Request(req) if supervises(&req) => None,
+            message => Some(call_id_of(&message)),
+        }
+    }
+
     /// The Call-ID of the message `raw`; `None` where none reads.
     pub(super) fn call_id_in(&self, raw: &Bytes) -> Option<String> {
-        self.read(raw).map(|message| match message {
-            SipMessage::Request(req) => req.call_id().as_str().to_string(),
-            SipMessage::Response(resp) => resp.call_id().as_str().to_string(),
-        })
+        self.read(raw).as_ref().map(call_id_of)
     }
 
     fn count_cut(&self, call: Option<&str>) {
         self.metrics.turn_panics.fetch_add(1, Relaxed);
         tracing::error!(call, "a turn of the transaction layer panicked; it is cut short");
+    }
+}
+
+fn call_id_of(message: &SipMessage) -> String {
+    match message {
+        SipMessage::Request(req) => req.call_id().as_str().to_string(),
+        SipMessage::Response(resp) => resp.call_id().as_str().to_string(),
     }
 }
 
