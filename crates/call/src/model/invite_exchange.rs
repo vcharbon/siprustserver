@@ -185,7 +185,8 @@ pub struct InviteExchange {
     /// (RFC 3261 §14.1, §20.33); 0: such a refusal is its answer.
     #[serde(default)]
     pub retries_left: u8,
-    /// Sent, on a re-INVITE this stack sends again after such a refusal: the
+    /// Sent, on an INVITE this stack sends again after a refusal, a re-INVITE
+    /// refused for now or a dialling one refused for its session interval: the
     /// CSeq the first of its line left under.
     #[serde(default)]
     pub retry_of: Option<i64>,

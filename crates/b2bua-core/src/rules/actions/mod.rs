@@ -24,6 +24,8 @@
 //! - `dialog_track` — early-dialog tracking, 2xx confirmation, the a-dialog
 //! - `dialog_end` — a leg's dialogs moving to the state its teardown records
 //! - `create_leg` — the new leg's INVITE, opening the attempt it dials
+//! - `dial_again` — a dialling INVITE refused for its session interval, sent
+//!   once more on its leg (ADR-0094)
 //! - `originate` — requests the B2BUA sends itself (re-INVITE,
 //!   NOTIFY, in-dialog probes)
 //! - `session_refresh` — the refresh of a session this stack runs a timer on
@@ -54,6 +56,7 @@ mod authored_final;
 mod bye;
 mod confirm;
 mod create_leg;
+mod dial_again;
 mod dialog_end;
 mod dialog_track;
 mod dispatch;

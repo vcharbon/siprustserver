@@ -68,15 +68,19 @@ pub(super) async fn refused_at(s: &B2buaScene, min_se: &str) -> (ClientInvite, S
     (call, first)
 }
 
-/// The lines of `req` a second dialling leaves as they are.
+/// The lines of `req` a second dialling leaves as they are, by name: the order
+/// of two headers says nothing (RFC 3261 §7.3.1), that of one's lines does.
 fn kept(req: &SipRequest) -> Vec<(String, String)> {
     let changed =
         [HeaderName::Via, HeaderName::CSeq, HeaderName::SessionExpires, HeaderName::MinSe];
-    req.headers()
+    let mut lines: Vec<(String, String)> = req
+        .headers()
         .iter()
         .filter(|line| !changed.iter().any(|name| name.matches(line.name.as_str())))
         .map(|line| (line.name.to_string(), line.value.to_string()))
-        .collect()
+        .collect();
+    lines.sort_by(|a, b| a.0.cmp(&b.0));
+    lines
 }
 
 /// bob's 422 asks 1200: he is sent the same INVITE under the next CSeq and a new

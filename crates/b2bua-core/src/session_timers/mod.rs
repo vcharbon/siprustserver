@@ -20,7 +20,7 @@ use call::{
 };
 use sip_message::generators::{self, Refresher};
 use sip_message::header::{Allow, Unsupported};
-use sip_message::{SipHeader, SipRequest};
+use sip_message::{SipHeader, SipRequest, SipResponse};
 
 use crate::effects::{CriticalStateEffect, HandlerEffects};
 use crate::rules::relay::TIMER;
@@ -98,6 +98,16 @@ pub fn latch_dialled(call: &Call, leg: &mut Leg, kind: Option<LegKind>) {
 /// (RFC 4028 §8.1): its own `Min-SE` or the side's, the larger.
 pub fn interval_refused(timer: &LegSessionTimer, req: &SipRequest) -> Option<u32> {
     generators::interval_under(req.headers(), timer.wanted.min_se())
+}
+
+/// Whether `resp`, from `leg`'s party and not yet noted on it, is a 422 whose
+/// floor a request sent after it asks and the refused one did not.
+pub(crate) fn asks_more(leg: &Leg, resp: &SipResponse) -> bool {
+    let floor = (resp.status() == 422).then(|| generators::min_se(resp.headers())).flatten();
+    leg.session_timer
+        .as_deref()
+        .zip(floor)
+        .is_some_and(|(timer, floor)| machine::raises(timer, floor))
 }
 
 /// Keep what `req`, an INVITE or UPDATE of the party's, asks and states of it

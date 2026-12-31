@@ -182,7 +182,7 @@ fn chain_turn(
         exec.release_due_reinvite(&mut call, fx, source_leg_id);
     }
     let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
-    let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
+    let held = exec.hold_refused_invite(&mut call, fx, event, source_leg_id, &resolved);
     let rules_read = rules_read && !resent && !held;
     if let CallEvent::Sip { message, .. } = event {
         if let SipMessage::Response(resp) = message.as_ref() {

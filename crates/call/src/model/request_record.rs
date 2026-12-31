@@ -323,9 +323,9 @@ impl RequestRecord {
         self.invite.is_some()
     }
 
-    /// The CSeq the record's request first left under: its own, or for a
-    /// re-INVITE sent again after a refusal for now, that of the first of its
-    /// line ([`InviteExchange::retry_of`]).
+    /// The CSeq the record's request first left under: its own, or for an
+    /// INVITE sent again after a refusal, that of the first of its line
+    /// ([`InviteExchange::retry_of`]).
     pub fn first_cseq(&self) -> i64 {
         self.invite.as_ref().and_then(|x| x.retry_of).unwrap_or(self.outbound_cseq)
     }

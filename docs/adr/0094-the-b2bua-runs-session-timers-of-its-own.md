@@ -46,7 +46,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
 9. **A leg with a running timer takes no OPTIONS**, unless its interval is longer than the time
    after which a silent call is reaped. The other leg keeps its probe.
 10. **A 422 to a dialled INVITE is retried once, on the same leg**, before any rule or decision reads
-    it as a failure. A second one, or one the retry could not satisfy, is the failure.
+    it as a failure. A second one, one whose floor is not above the interval asked, or one after a
+    provisional opened a dialog, is the failure.
 
 ## Departures from the RFCs
 

@@ -31,6 +31,12 @@ fn asks(timer: &LegSessionTimer) -> u32 {
     timer.wanted.interval().max(timer.min_se_seen)
 }
 
+/// Whether the floor `min_se` a party refuses this stack's request with is
+/// above the interval that request asked: only then does the next ask more.
+pub fn raises(timer: &LegSessionTimer, min_se: u32) -> bool {
+    min_se > asks(timer)
+}
+
 /// What an INVITE or UPDATE sent on the leg states. It names a refresher only
 /// once a session runs, the one it has (RFC 4028 §7.4), and a floor only where
 /// it is not the default.
@@ -143,6 +149,14 @@ mod tests {
         timer.min_se_seen = 1200;
         let lines = SessionTimerLines { interval: 1200, refresher: None, min_se: Some(1200) };
         assert_eq!(asked_lines(&timer), lines);
+    }
+
+    #[test]
+    fn only_a_floor_above_the_ask_raises_it() {
+        let mut timer = leg(600, 90);
+        assert_eq!([90, 600, 601].map(|floor| raises(&timer, floor)), [false, false, true]);
+        timer.min_se_seen = 1200;
+        assert_eq!([601, 1200, u32::MAX].map(|floor| raises(&timer, floor)), [false, false, true]);
     }
 
     proptest! {

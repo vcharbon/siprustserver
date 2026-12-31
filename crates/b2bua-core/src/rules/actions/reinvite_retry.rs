@@ -51,7 +51,7 @@ impl ActionExecutor<'_> {
     /// and arm its retry (module doc), or take in a copy of a refusal an
     /// earlier send of the same request drew. Whether it did: the rules then
     /// read nothing of `event`.
-    pub(crate) fn hold_refused_reinvite(
+    pub(super) fn hold_refused_reinvite(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,

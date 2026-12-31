@@ -12,9 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua::rewrite::{Edit, Outbound, Rewrite};
 use b2bua_harness::{hangup, settle_until, B2buaScene, B2buaSut, B2BUA_PORT};
-use call::features::RelayFirst18xStrategy;
+use call::features::{RelayFirst18xStrategy, SessionTimer, SessionTimers};
 use scenario_harness::{Harness, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
@@ -146,6 +148,38 @@ async fn a_reinvite_sent_again_after_a_refusal_for_now_passes_the_point_once() {
     s.alice.receive("ACK").await;
 
     hangup(&mut dialog, &s.bob).await;
+    s.finish().await;
+}
+
+/// The INVITE that dials the callee, refused 422 for its session interval,
+/// leaves again carrying the one line the point wrote on its first leaving
+/// (ADR-0094).
+#[tokio::test(start_paused = true)]
+async fn a_dialling_invite_sent_again_after_a_422_passes_the_point_once() {
+    let s = B2buaScene::with_b2bua("rewrite-point-dialled-again", |bob_port| {
+        let decide = move |_: &_| {
+            let mut route = route_to("127.0.0.1", bob_port);
+            let callee = Some(SessionTimer { interval_sec: 600, min_se_sec: 90 });
+            route.features.session_timers = Some(SessionTimers { caller: None, callee });
+            NewCallResponse::Route(route)
+        };
+        B2buaSut::builder(Arc::new(ScriptedDecisionEngine::builder().fallback(decide).build()))
+            .tune(|c| c.outbound_rewrite = Some(counting))
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut first = s.bob.receive("INVITE").await;
+    assert_eq!(passed(&first), ["1"], "the INVITE passed the point once");
+    let refusal = first.respond(422, "Session Interval Too Small");
+    refusal.with_header("Min-SE", "1200").await;
+    s.bob.receive("ACK").await;
+    let mut second = s.bob.receive("INVITE").await;
+    assert_eq!(passed(&second), ["1"], "the INVITE sent again passed the point once");
+    second.respond(200, "OK").with_sdp(EARLY).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
     s.finish().await;
 }
 
