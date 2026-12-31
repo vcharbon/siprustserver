@@ -23,6 +23,8 @@ mod dual_face_tests;
 mod first_view_tests;
 mod handling;
 #[cfg(test)]
+mod handling_tests;
+#[cfg(test)]
 mod liveness_routing_tests;
 #[cfg(test)]
 mod maddr_tests;

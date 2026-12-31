@@ -7,6 +7,9 @@ use tokio::time::Instant;
 
 use sip_net::{SendError, UdpEndpointCounters, UdpPacket};
 
+mod panics;
+mod shares;
+
 /// Endpoint double that records every send.
 #[derive(Default)]
 struct CapturingEndpoint {
