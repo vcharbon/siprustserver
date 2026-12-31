@@ -443,6 +443,8 @@ mod deferral_tests;
 #[cfg(test)]
 mod deferred_copy_tests;
 #[cfg(test)]
+mod ended_under_the_park_tests;
+#[cfg(test)]
 mod ended_while_parked_tests;
 #[cfg(test)]
 mod gate_tests;
