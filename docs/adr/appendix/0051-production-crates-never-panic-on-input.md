@@ -107,24 +107,23 @@ What a panic outside a call's own task costs, each counted once:
   there and its CDR written. A decode or a judgement of the primary that panics is made once
   more. The CDR is counted lost when the body does not decode, both tries of either panic or
   that write does;
-- one record off a peer's replication stream (`repl/puller/record.rs`): the stream goes on past
-  it. On the Backup flow a `Put` leaves the call with no backup for life, as a replica refused at
-  a ceiling does: the copy held is dropped and the primary told, so no copy the primary wrote past
-  is taken over. An earlier call's copy on the ref goes too, displaced as by a write that applies:
-  the delete that call had is in this write, one entry a ref. A `Delete` drops the copy, but one that states no answer over a copy a takeover
-  copy wrote, whose primary published none, leaves it to a takeover or its TTL, as the guard of
-  ADR-0031 D3 may owe. A live takeover copy hears nothing of the record and plays on until it is
-  quiesced. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
-  the boundaries above; over a copy it does not follow, that copy stays. A `Delete` there leaves
-  the call, which its parties end. The drop of a copy the last pass of a bootstrap did not carry
-  (`repl/puller/carried.rs`) has the same boundary: the copy stays and the sweep goes on. No run
-  of these ends the puller: each is told and counted, and a puller made again would read a scan's
-  from the first key.
-
+- one record off a peer's replication stream (`repl/puller/record.rs`): the stream goes on past it.
+  On the Backup flow a `Put` leaves the call with no backup for life, as a replica refused at a
+  ceiling does: the copy held is dropped and the primary told, so no copy the primary wrote past is
+  taken over. An earlier call's copy on the ref goes too, displaced as by a write that applies: the
+  delete that call had is in this write, one entry a ref. A `Delete` drops the copy, but one that
+  states no answer over a copy a takeover copy wrote, whose primary published none, leaves it to a
+  takeover or its TTL, as the guard of ADR-0031 D3 may owe. A live takeover copy hears nothing of
+  the record and plays on until it is quiesced. On the Reclaim flow a `Put` is stored unread, and
+  the call's own turn reads it behind the boundaries above; over a copy it does not follow, that
+  copy stays. A `Delete` there leaves the call, which its parties end. The drop of a copy the last
+  pass of a bootstrap did not carry (`repl/puller/carried.rs`) has the same boundary: the copy stays
+  and the sweep goes on. No run of these ends the puller: each is told and counted, and a puller
+  made again would read a scan's from the first key;
 - one entry a replication server sends (`repl/server/panicked.rs`): the stream goes on past it. On
   the Backup flow its call is left without a backup, told by a delete that names no call, so an
-  earlier call's copy goes too, unless the guard of ADR-0031 D3 keeps it; on the Reclaim flow with the replica alone. A
-  scan that panics is read again past the entry it was at;
+  earlier call's copy goes too, unless the guard of ADR-0031 D3 keeps it; on the Reclaim flow with
+  the replica alone. A scan that panics is read again past the entry it was at;
 - one call's timer (`timers/driver.rs`): that timer is lost, and its call ends at its other timers
   or as stale at the reaper. A timer leaves the driver's tables ahead of its queue entry and enters
   them behind it, so no turn cut short leaves a key that names another call's slot;
@@ -135,40 +134,41 @@ What a panic outside a call's own task costs, each counted once:
   behind it. A server transaction it opened, its request handed to nobody, is forsaken: a new INVITE
   draws the bare 503, its copies the same one; a request on a connection the refusal owed there;
   over UDP any other is sent again. A final set with no hold takes its hold. A client transaction
-  that nothing would end, one whose final nobody was told, and a request whose send panicked are told
-  as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends again. An
-  INVITE whose CANCEL was reported takes the 200 and the 487 still owed. The
-  backlog's retry is armed again, and the sends a turn owes at its end are taken one by one.
-  A worker counts such a turn on `b2bua_txn_turn_panics_total`, a proxy one of its probe's and of its
-  dead notifier's on `sip_proxy_txn_turn_panics_total`.
+  that nothing would end, one whose final nobody was told, and a request whose send panicked are
+  told as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends
+  again. An INVITE whose CANCEL was reported takes the 200 and the 487 still owed. The backlog's
+  retry is armed again, and the sends a turn owes at its end are taken one by one. A worker counts
+  such a turn on `b2bua_txn_turn_panics_total`, a proxy one of its probe's and of its dead
+  notifier's on `sip_proxy_txn_turn_panics_total`.
 
 The router's loop, the timer driver, the transaction layer's and a proxy's recv shard end once
-messages of 32 calls panicked in a row (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
-64·T1 with no panic; an out-of-dialog OPTIONS and the node's own events do not. In the router a
-call counts by its `callRef`, or its Call-ID where no call resolves, so none ends the loop the
-others share.
+messages of 32 calls panicked in a row (`shared_loop::PanicRun`). A message served of a call outside
+the run ends the run, and so does 64·T1 with no panic; an out-of-dialog OPTIONS and the node's own
+events do not. In the router a call counts by its `callRef`, or its Call-ID where no call resolves,
+so none ends the loop the others share.
 
-A message the proxy panics on (`sip-proxy` `core/handling.rs`) is lost
-alone, and its sender told where nothing had been given to a socket for it, nor for an earlier
-copy: a copy of a request that was forwarded or rejected draws nothing, so an INVITE its worker
-has is refused by no copy and its CANCEL goes to that worker. The hop of a request and its reject
-are remembered as they leave, which is what tells such a copy. An initial INVITE
-draws the bare 503, and its copies the same one: its previous hop reroutes it. Any other request
-that came on a connection draws what one nobody takes draws there (ADR-0090 §4), and one on its
-way to nobody the refusal it was owed. Any other datagram is dropped: its sender's next copy is
-handled anew. What the cut handling had written stays: a refusal noted (its next copy draws it), a
-token spent. The process ends with a shard that ends. In the
-proxy a call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it, and as
-its worker states it (`core/whose_call.rs`), on its own Via (`cr`), which the answers of a peer
-repeat, and in its Contact (`callRef`), which the requests of a peer are for. All OPTIONS count
-as one. So neither a call nor a peer's supervision ends the loop the others share. A name lookup that panics costs the
-packets waiting on it, and the send of one of them that packet: the name is looked up again.
+A message the proxy panics on (`sip-proxy` `core/handling.rs`) is lost alone, and its sender told
+where nothing had been given to a socket for it, nor for an earlier copy: a copy of a request that
+was forwarded or rejected draws nothing, so an INVITE its worker has is refused by no copy and its
+CANCEL goes to that worker. The hop of a request and its reject are remembered as they leave, which
+is what tells such a copy. An initial INVITE draws the bare 503, and its copies the same one: its
+previous hop reroutes it. Any other request that came on a connection draws what one nobody takes
+draws there (ADR-0090 §4), and one on its way to nobody the refusal it was owed. Any other datagram
+is dropped: its sender's next copy is handled anew. What the cut handling had written stays: a
+refusal noted (its next copy draws it), a token spent. The process ends with a shard that ends. In
+the proxy a call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it,
+and as its worker states it (`core/whose_call.rs`), on its own Via (`cr`), which the answers of a
+peer repeat, and in its Contact (`callRef`), which the requests of a peer are for. All OPTIONS count
+as one. So neither a call nor a peer's supervision ends the loop the others share. A name lookup
+that panics costs the packets waiting on it, and the send of one of them that packet: the name is
+looked up again.
 
 Residuals:
 
 - a CANCEL the consumer hands back whose turn panics behind its report leaves its INVITE without the
-  487: the caller ends it 64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set, one a
-  re-offer opened and one whose held answers panicked as they left, leave at their backstop;
+  487: the caller ends it 64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked
+  before it was set, one a re-offer opened and one whose held answers panicked as they left, leave
+  at their backstop;
 - a `CallQuiesced` that panics on its way out is lost: its takeover copy ends by its own timers;
 - a command of the transaction layer that panics reads as a closed layer to its caller, but for a
   request it sends;

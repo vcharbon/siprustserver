@@ -3,11 +3,12 @@
 //! counted, and the stream goes on past it.
 //!
 //! No copy such a record left stale passes for a current one. On the Backup
-//! flow the replica held on the ref goes, an earlier call's too, and the primary
-//! is told, so the call has no backup for life (ADR-0055 §3); a live takeover
-//! copy plays on until it is quiesced. On the Reclaim flow a call of this node is held here all the same:
-//! the record is stored undecoded, unless the copy held is not one it follows,
-//! and the call's own turn reads it.
+//! flow the replica held on the ref goes, an earlier call's too, and the
+//! primary is told, so the call has no backup for life (ADR-0055 §3); a live
+//! takeover copy plays on until it is quiesced. On the Reclaim flow a call
+//! of this node is held here all the same: the record is stored undecoded,
+//! unless the copy held is not one it follows, and the call's own turn reads
+//! it.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
