@@ -24,6 +24,7 @@ mod leg;
 mod provisional;
 mod request_record;
 mod sdp_session;
+mod session_timer;
 mod subscription;
 use emission::arb_retained_emission;
 use features::arb_features;
@@ -211,6 +212,7 @@ fn representative_a_leg() -> Leg {
         peer: None,
         zone: None,
         came_elsewhere: Vec::new(),
+        session_timer: None,
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
         vec![PeerDialog { leg_id: "b-1".into(), peer_tag: "bob-to-tag-007".into() }];
@@ -267,6 +269,7 @@ fn representative_b_leg() -> Leg {
         peer: None,
         zone: None,
         came_elsewhere: Vec::new(),
+        session_timer: None,
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =
@@ -378,6 +381,7 @@ pub fn representative_call() -> Call {
             media_sources: None,
             media_before_answer: None,
             media_interfaces: None,
+            session_timers: None,
         })),
         policy_update_headers: None,
         policy_update_body: None,
@@ -488,27 +492,6 @@ fn arb_sm_cursors() -> impl Strategy<Value = BTreeMap<MachineId, StateLabel>> {
 
 fn arb_host_port() -> impl Strategy<Value = HostPort> {
     ("[a-z0-9.]{1,15}", any::<u16>()).prop_map(|(host, port)| HostPort { host, port })
-}
-fn arb_timer_type() -> impl Strategy<Value = TimerType> {
-    prop_oneof![
-        Just(TimerType::NoAnswer),
-        Just(TimerType::GlobalDuration),
-        Just(TimerType::LimiterRefresh),
-        Just(TimerType::Keepalive),
-        Just(TimerType::TerminatingTimeout),
-        Just(TimerType::ReferSubscriptionExpiry),
-        Just(TimerType::ReferReinviteAnswer),
-        Just(TimerType::ReferOverallSafety),
-        Just(TimerType::NotifyAnswerCap),
-        Just(TimerType::HeldAnswer),
-        Just(TimerType::ReinviteRetry),
-        // Service-owned timer: arbitrary (service_id, key) — both deserialise
-        // into owned strings on the decoding side (Cow::Owned), so the codec
-        // P1 round-trip property covers the HA replication path for it.
-        ("[a-z][a-z0-9-]{0,8}", "[a-zA-Z0-9_-]{1,12}").prop_map(|(sid, key)| {
-            TimerType::Service { service_id: MachineId(sid.into()), key: key.into() }
-        }),
-    ]
 }
 fn arb_cdr_type() -> impl Strategy<Value = CdrEventType> {
     prop_oneof![

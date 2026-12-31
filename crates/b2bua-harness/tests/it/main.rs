@@ -202,6 +202,7 @@ mod own_reinvite_reliable_provisionals;
 mod own_reinvite_timeout;
 mod own_request_overtaken;
 mod own_request_timeout_rule;
+mod own_session_timer;
 mod own_timer_loop;
 mod own_timer_past_bounds;
 mod panic_around_the_write;

@@ -532,6 +532,7 @@ pub fn build_b_leg_on(
         peer: None,
         zone: None,
         came_elsewhere: Vec::new(),
+        session_timer: None,
     };
 
     let effect = OutboundSipEffect {

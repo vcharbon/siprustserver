@@ -148,6 +148,7 @@ fn arb_termination_cause() -> impl Strategy<Value = TerminationCause> {
         Just(TimeoutKind::Ack),
         Just(TimeoutKind::Keepalive),
         Just(TimeoutKind::Transaction),
+        Just(TimeoutKind::SessionExpired),
     ];
     prop_oneof![
         Just(TerminationCause::RemoteBye),
@@ -184,6 +185,33 @@ pub(super) fn arb_termination() -> impl Strategy<Value = Option<Termination>> {
 pub(super) fn arb_message_ring() -> impl Strategy<Value = MessageRing> {
     (proptest::collection::vec(arb_message_entry(), 0..4), 0u32..5)
         .prop_map(|(entries, dropped)| MessageRing { entries, dropped })
+}
+
+/// Any service-owned timer: its id and key read back as owned strings.
+fn arb_service_timer() -> impl Strategy<Value = TimerType> {
+    ("[a-z][a-z0-9-]{0,8}", "[a-zA-Z0-9_-]{1,12}").prop_map(|(sid, key)| TimerType::Service {
+        service_id: MachineId(sid.into()),
+        key: key.into(),
+    })
+}
+
+fn arb_timer_type() -> impl Strategy<Value = TimerType> {
+    prop_oneof![
+        Just(TimerType::NoAnswer),
+        Just(TimerType::GlobalDuration),
+        Just(TimerType::LimiterRefresh),
+        Just(TimerType::Keepalive),
+        Just(TimerType::TerminatingTimeout),
+        Just(TimerType::ReferSubscriptionExpiry),
+        Just(TimerType::ReferReinviteAnswer),
+        Just(TimerType::ReferOverallSafety),
+        Just(TimerType::NotifyAnswerCap),
+        Just(TimerType::HeldAnswer),
+        Just(TimerType::ReinviteRetry),
+        Just(TimerType::SessionRefresh),
+        Just(TimerType::SessionExpiry),
+        arb_service_timer(),
+    ]
 }
 
 pub(super) fn arb_timer() -> impl Strategy<Value = TimerEntry> {

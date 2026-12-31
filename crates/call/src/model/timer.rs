@@ -138,6 +138,14 @@ pub enum TimerType {
         service_id: MachineId,
         key: Cow<'static, str>,
     },
+    /// The instant this stack refreshes the session of a leg whose session timer
+    /// it runs as the refresher (RFC 4028 §10). Leg-scoped, armed with that
+    /// leg's [`TimerType::SessionExpiry`] and before it.
+    SessionRefresh,
+    /// The instant a leg whose session timer this stack runs has gone without a
+    /// refresh for too long, whoever owes it: the call ends (RFC 4028 §10,
+    /// ADR-0094). Leg-scoped, armed exactly while that timer runs.
+    SessionExpiry,
 }
 
 impl TimerType {
@@ -199,6 +207,8 @@ impl PartialEq for TimerType {
             Service { service_id: a, key: k } => {
                 matches!(other, Service { service_id: b, key: l } if a == b && k == l)
             }
+            SessionRefresh => matches!(other, SessionRefresh),
+            SessionExpiry => matches!(other, SessionExpiry),
         }
     }
 }
@@ -257,6 +267,8 @@ impl std::fmt::Debug for TimerType {
             TimerType::Service { service_id, key } => {
                 write!(f, "Service:{}:{}", service_id.as_str(), key)
             }
+            TimerType::SessionRefresh => f.write_str("SessionRefresh"),
+            TimerType::SessionExpiry => f.write_str("SessionExpiry"),
         }
     }
 }

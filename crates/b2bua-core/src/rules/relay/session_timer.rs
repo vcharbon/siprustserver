@@ -9,6 +9,9 @@ use sip_message::SipHeader as MsgHeader;
 
 use super::option_tags::apply_withheld_option_tags;
 
+const _: () =
+    debug_assert!(call::features::LEAST_SESSION_INTERVAL_SEC == generators::MIN_SESSION_INTERVAL);
+
 /// The option tag naming the session timer (RFC 4028 §3).
 pub(crate) const TIMER: &str = "timer";
 

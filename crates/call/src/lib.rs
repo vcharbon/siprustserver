@@ -103,6 +103,9 @@ pub use model::{
 // record on the replicated body.
 pub use model::{millis_i64, millis_u64, Deadline};
 // Who sent the INVITE, where peers are authenticated.
+pub use model::{
+    AskedSessionTimer, LegSessionTimer, RefreshedBy, RunningSessionTimer, ASKED_TIMERS_PER_LEG,
+};
 pub use model::{AuthenticatedPeer, CertificateFacts};
 // The routing answers a call dials (attempts).
 pub use model::{Attempt, AttemptCause, AttemptId, AttemptOutcome};

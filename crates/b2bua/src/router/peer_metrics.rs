@@ -278,6 +278,7 @@ mod tests {
             peer: None,
             zone: None,
             came_elsewhere: Vec::new(),
+            session_timer: None,
         }
     }
 

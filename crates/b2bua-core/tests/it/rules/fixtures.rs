@@ -292,6 +292,7 @@ pub(super) fn b_leg_pending() -> Leg {
         peer: None,
         zone: None,
         came_elsewhere: Vec::new(),
+        session_timer: None,
     }
 }
 

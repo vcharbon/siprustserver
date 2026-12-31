@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use crate::header_update::SipHeaderUpdates;
 use crate::message_kind::{Face, MessageKind, SentMessage};
 
+mod session_timers;
 mod written;
+
+pub use session_timers::{SessionTimer, SessionTimers, LEAST_SESSION_INTERVAL_SEC};
 
 /// Platform-mandatory keepalive activation, as the decision states it. The call
 /// carries it and the runtime acts on neither field: the worker's
@@ -237,10 +240,10 @@ pub struct ChargingVectorFeature {
 }
 
 /// Closed feature-activation union: mandatory `platform` + optional arms.
-/// The media features at its end are left off what it writes while they and
-/// every one after them are absent, and written as nil before a stated one:
-/// the record reads it by position (ADR-0008). A human-readable format leaves
-/// every absent one out.
+/// The media features and the session timers at its end are left off what it
+/// writes while they and every one after them are absent, and written as nil
+/// before a stated one: the record reads it by position (ADR-0008). A
+/// human-readable format leaves every absent one out.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FeatureActivations {
     pub platform: PlatformActivations,
@@ -302,6 +305,12 @@ pub struct FeatureActivations {
     /// interfaces it opened on. `None`: each side on the relay's choice.
     #[serde(default)]
     pub media_interfaces: Option<MediaInterfaces>,
+    /// The session timers the stack runs on its own account, per side of the
+    /// call ([`SessionTimers`]). Each decision's own: a later route's features
+    /// replace it, and a leg keeps what it took ([`crate::Leg::session_timer`]).
+    /// `None`: the stack runs none, and relays the parties' own (ADR-0094).
+    #[serde(default)]
+    pub session_timers: Option<SessionTimers>,
 }
 
 /// The relay interface each side of a call a relay anchors opens on: the
@@ -489,6 +498,7 @@ mod tests {
             media_sources: None,
             media_before_answer: None,
             media_interfaces: None,
+            session_timers: None,
         }
     }
 

@@ -170,6 +170,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         peer,
         zone,
         came_elsewhere,
+        session_timer,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -194,6 +195,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *peer == b.peer
         && *zone == b.zone
         && *came_elsewhere == b.came_elsewhere
+        && *session_timer == b.session_timer
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {

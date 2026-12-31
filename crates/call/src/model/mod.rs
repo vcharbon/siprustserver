@@ -82,6 +82,7 @@ pub mod relay_owner;
 pub mod request_record;
 pub mod sdp_session;
 pub mod services;
+pub mod session_timer;
 pub mod sm;
 pub mod subscription;
 pub mod termination;
@@ -133,6 +134,9 @@ pub use sdp_session::{
 pub use services::{
     ExtMap, PendingResync, PromotePemState, RelayFirst18xState, ReleaseEventKind, ReroutePhase,
     RerouteState, TransferPhase, TransferState,
+};
+pub use session_timer::{
+    AskedSessionTimer, LegSessionTimer, RefreshedBy, RunningSessionTimer, ASKED_TIMERS_PER_LEG,
 };
 pub use sm::{MachineId, StateLabel};
 pub use subscription::{NotifyInFlight, Subscribed, Subscription, SubscriptionState};

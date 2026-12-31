@@ -22,6 +22,9 @@ pub enum TimeoutKind {
     Keepalive,
     /// A transaction this stack originated drew no final (Timer B / F).
     Transaction,
+    /// A session this stack ran a timer on was not refreshed in time (RFC 4028
+    /// §10).
+    SessionExpired,
 }
 
 /// The closed set of causes a call ends under: the peer's own request or

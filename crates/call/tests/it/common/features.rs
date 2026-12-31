@@ -4,7 +4,7 @@
 use call::features::{
     ChargingVectorFeature, Crossing, FeatureActivations, KeepaliveActivation, MediaBeforeAnswer,
     MediaInterfaces, MediaSource, MediaSources, PlatformActivations, RelayFirst18xStrategy,
-    RelayFirst18xTo180Feature,
+    RelayFirst18xTo180Feature, SessionTimer, SessionTimers,
 };
 use proptest::prelude::*;
 
@@ -49,7 +49,7 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
         proptest::option::of(proptest::collection::vec("[A-Za-z][A-Za-z-]{0,15}", 0..3)),
         proptest::option::of(kinds::arb_advertisement()),
         charged,
-        arb_media_features(),
+        (arb_media_features(), arb_session_timers()),
     )
         .prop_map(
             |(
@@ -61,7 +61,7 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 withheld,
                 advert,
                 (charging_vector, withhold_option_tags, uncharged_media_legs),
-                (media_sources, media_before_answer, media_interfaces),
+                ((media_sources, media_before_answer, media_interfaces), session_timers),
             )| FeatureActivations {
                 platform,
                 refer: refer_depth
@@ -78,8 +78,23 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 media_sources,
                 media_before_answer,
                 media_interfaces,
+                session_timers,
             },
         )
+}
+
+/// Any session timer a decision states for one side.
+pub(super) fn arb_session_timer() -> impl Strategy<Value = SessionTimer> {
+    (any::<u32>(), any::<u32>())
+        .prop_map(|(interval_sec, min_se_sec)| SessionTimer { interval_sec, min_se_sec })
+}
+
+/// The session timers of a route, stated or not, each side on its own.
+fn arb_session_timers() -> impl Strategy<Value = Option<SessionTimers>> {
+    let side = || proptest::option::of(arb_session_timer());
+    proptest::option::of(
+        (side(), side()).prop_map(|(caller, callee)| SessionTimers { caller, callee }),
+    )
 }
 
 /// A route's media sources, what crosses before the answer and relay

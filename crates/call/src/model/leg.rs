@@ -12,6 +12,7 @@ use super::message_ring::MessageRing;
 use super::request_record::RequestRecord;
 use super::sdp_session::{DialogSdpSession, LegSdpFacts};
 use super::services::ExtMap;
+use super::session_timer::LegSessionTimer;
 
 /// Remote peer endpoint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +158,12 @@ pub struct Leg {
     /// without this slot decodes it as none.
     #[serde(default)]
     pub came_elsewhere: Vec<CameElsewhere>,
+    /// The session timer the stack runs with the leg's party on its own account
+    /// (ADR-0094), apart from the parties' own ([`Self::in_session_timer`]).
+    /// `None` on a leg whose side states none, and on a media leg. The record's
+    /// last field, left out while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_timer: Option<Box<LegSessionTimer>>,
 }
 
 /// How many requests [`Leg::came_elsewhere`] keeps.
