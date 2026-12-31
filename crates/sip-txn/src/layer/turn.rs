@@ -64,15 +64,15 @@ impl Owner {
     /// Take `work`, whole or cut short, its transaction settled.
     pub(super) async fn turn(&mut self, homes: &Homes, work: Work) -> Turn {
         self.done = Done::default();
-        let mut served = None;
         let cut = match work {
-            Work::Packet(packet, home) => {
-                let raw = packet.raw.clone();
-                let took = Took::Packet(raw.clone(), (packet.src, home));
-                served = Some(raw);
-                bounded(pin!(self.receive(homes, packet, home)))
-                    .await
-                    .map_err(|panic| (panic, took))
+            Work::Packet(mut packet, home) => {
+                let (raw, src) = (packet.raw.clone(), packet.src);
+                self.know_sender(&mut packet, home);
+                let handled = bounded(pin!(self.handle_packet(homes, packet, home))).await;
+                match handled {
+                    Ok(()) => return self.over(Turn::Served(raw)),
+                    Err(panic) => Err((panic, Took::Packet(raw, (src, home)))),
+                }
             }
             Work::Timer(timer) => {
                 let fired = bounded(pin!(self.fire_timer(homes, &timer))).await;
@@ -109,18 +109,26 @@ impl Owner {
                 .await
                 .map_err(|panic| (panic, Took::Call(None, None))),
         };
-        let turn = match cut {
-            Ok(()) => served.map_or(Turn::Taken, Turn::Served),
+        match cut {
+            Ok(()) => self.over(Turn::Taken),
             Err((panic, took)) => {
                 let call = self.call_of(&took);
                 self.count_cut(call.as_deref());
-                if bounded(pin!(self.clear(homes, took))).await.is_err() {
+                if bounded(pin!(Box::pin(self.clear(homes, took)))).await.is_err() {
                     self.count_cut(call.as_deref());
                 }
-                Turn::Cut { panic, call }
+                self.over(Turn::Cut { panic, call })
             }
-        };
-        self.forget_sender();
+        }
+    }
+
+    /// `turn`, ended: nothing of its message is left for the next, and a backlog
+    /// is offered again.
+    fn over(&mut self, turn: Turn) -> Turn {
+        self.on_stream = None;
+        self.sender = None;
+        self.zone = None;
+        self.is_told_unreached = false;
         if self.has_backlog() {
             self.arm_event_retry();
         }
@@ -144,7 +152,8 @@ impl Owner {
         ended
     }
 
-    async fn receive(&mut self, homes: &Homes, mut packet: UdpPacket, home: HomeId) {
+    /// Take from `packet` who sent it, for the length of this turn.
+    fn know_sender(&mut self, packet: &mut UdpPacket, home: HomeId) {
         let place = std::mem::take(&mut packet.queued);
         let behind = Duration::from_millis(packet.behind_ms.into());
         let carried = OnStream { connection: packet.connection, behind, place };
@@ -152,15 +161,6 @@ impl Owner {
         self.sender = packet.peer.take();
         self.zone = packet.zone.take();
         self.is_told_unreached = packet.unreached;
-        self.handle_packet(homes, packet, home).await;
-    }
-
-    /// Nothing of the message of this turn is left for the next.
-    fn forget_sender(&mut self) {
-        self.on_stream = None;
-        self.sender = None;
-        self.zone = None;
-        self.is_told_unreached = false;
     }
 
     /// The Call-ID of the message `raw`; `None` where none reads.

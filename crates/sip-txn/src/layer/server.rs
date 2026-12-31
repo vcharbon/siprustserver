@@ -294,7 +294,7 @@ impl Owner {
         // ── CANCEL ─────────────────────────────────────────────────────────────
         if req.method() == Method::Cancel {
             let cancel = self.stamp(req, src, home).request;
-            self.handle_cancel(homes, cancel, (src, home), Some(datagram)).await;
+            Box::pin(self.handle_cancel(homes, cancel, (src, home), Some(datagram))).await;
             return;
         }
 
