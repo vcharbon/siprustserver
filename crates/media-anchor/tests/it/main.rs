@@ -42,6 +42,7 @@ mod rtcp_port;
 mod scene;
 mod sealed_keys;
 mod secured;
+mod secured_local_answers;
 mod secured_side;
 mod session_gone;
 mod session_names;

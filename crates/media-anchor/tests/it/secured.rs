@@ -8,6 +8,7 @@ use b2bua::anchor::{AnchorPort, MediaSecurity, SideSecurity, SrtpSuite};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, FakeSecuringPort, ToldSecurity};
+use call::features::FeatureActivations;
 use scenario_harness::run::RunReport;
 use srtp::{sdes, MasterKey, Suite};
 
@@ -41,10 +42,19 @@ pub struct Secured {
 impl Secured {
     /// The scene `name`, its calls' sides secured as `security` states.
     pub async fn new(name: &str, security: MediaSecurity) -> Self {
+        Self::routed(name, move |features| features.media_security = Some(security.clone())).await
+    }
+
+    /// The scene `name`, the features of its calls' route as `state` leaves
+    /// them.
+    pub async fn routed(
+        name: &str,
+        state: impl Fn(&mut FeatureActivations) + Send + Sync + 'static,
+    ) -> Self {
         let build = |bob_port| {
             let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
                 let mut route = route_to("127.0.0.1", bob_port);
-                route.features.media_security = Some(security.clone());
+                state(&mut route.features);
                 NewCallResponse::Route(route)
             });
             B2buaSut::builder(Arc::new(decision.build())).keep_terminated_calls()
