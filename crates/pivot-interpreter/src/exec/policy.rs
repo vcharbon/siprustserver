@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::Runner;
 use crate::gate::{self, Inbound};
-use crate::stack::{reason_for, via_target};
+use crate::stack::{came_on_a_connection, reason_for, via_target};
 
 impl<'a, 'p> Runner<'a, 'p> {
     /// Whether the FLOW is waiting for this datagram on `leg`: a frontier
@@ -79,6 +79,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         let wire = sip_message::serialize(&SipMessage::Response(response));
         let (dst, note) = match via_target(request) {
             Some(addr) => (addr, "background answer"),
+            None if came_on_a_connection(request) => {
+                (self.lane.route_target_of(leg), "background answer")
+            }
             None => (
                 self.lane.route_target_of(leg),
                 "background answer; the request named no reachable Via sent-by, so it is \

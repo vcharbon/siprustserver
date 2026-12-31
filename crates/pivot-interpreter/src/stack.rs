@@ -394,7 +394,9 @@ impl LegStack {
 
     /// Where a response to the request `cseq_method` names goes: the topmost
     /// Via's sent-by, per RFC 3261 §18.2.2. Absent where the leg has answered
-    /// nothing yet or the Via names no address this run can reach.
+    /// nothing yet or the Via names no address this run can reach. A request that
+    /// came on a connection is answered on it whatever this is, so the Via may
+    /// name a host: the route target stands for it.
     pub fn response_target(&self, cseq_method: Option<&str>) -> Option<SocketAddr> {
         let wanted = cseq_method.map(Method::from_wire);
         let request = self
@@ -402,7 +404,7 @@ impl LegStack {
             .iter()
             .rev()
             .find(|r| wanted.as_ref().is_none_or(|m| r.cseq().method() == m))?;
-        via_target(request)
+        via_target(request).or_else(|| came_on_a_connection(request).then_some(self.route_target))
     }
 
     /// The reliable provisionals this leg has received and not yet PRACKed.
@@ -455,6 +457,11 @@ pub(crate) fn via_target(request: &SipRequest) -> Option<SocketAddr> {
     let (host, port) = via.host_port();
     let host = via.received().unwrap_or(host);
     format!("{host}:{port}").parse().ok()
+}
+
+/// Whether `request` came on a connection, which its answers leave on.
+pub(crate) fn came_on_a_connection(request: &SipRequest) -> bool {
+    Transport::of_via(request.top_via()).is_some_and(Transport::is_reliable)
 }
 
 /// Whether a provisional is reliable (RFC 3262 §3: `Require: 100rel`). Header
