@@ -6,11 +6,12 @@
 import * as path from "node:path"
 import ts from "typescript"
 import type { RejectedError } from "./answer.ts"
-import { OPTIONS, packageOf, SessionFiles } from "./session-files.ts"
+import { OPTIONS, SessionFiles } from "./session-files.ts"
 import type { OfferedPackage, SessionModule } from "./session-module.ts"
 import { checkText, positionOf, type Read, RETURN, YIELD } from "./snippet.ts"
 import { type Snapshot, Snapshots } from "./snapshots.ts"
 import type { SurfaceText } from "./surface-text.ts"
+import { packageOf } from "./workspace-imports.ts"
 
 /** The names of Effect's modules every session has without an import. */
 export const PRELUDE = ["Effect", "Duration", "Fiber", "Option", "Schedule"] as const

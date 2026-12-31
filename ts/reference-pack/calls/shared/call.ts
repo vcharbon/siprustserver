@@ -1,13 +1,10 @@
 /**
- * The parts the calls of this directory are written with, on the step builder and document of
- * `@sip/basic-case` (`CallFlow`, `callDocumentOf`): the two parties and what they support, their
- * session descriptions (RFC 3264 offer/answer, one PCMU stream, RFC 4566), the steps a call
- * opens, answers, offers again and ends with, each arrival of a description checked for the lines
- * the system must relay, a party's talk as a stream in shape mode (`PCAP2TEST_PIVOT_V3.md` §12),
- * and the cell. Leg `A` is the caller's, toward the system; leg `B` the called party's, from it.
- * A lane rewrites each description's connection address and media port to the party's own, so the
- * addresses here are RFC 5737 documentation ones. A source of cells imports this module; it is no
- * case source itself.
+ * The steps of a call on a `CallFlow` of `@sip/basic-case`: dial, ring, answer, offer again, hang
+ * up, with the session descriptions the parties send. Leg `A` is the caller's, toward the system;
+ * leg `B` the called party's, from it. Each arrival of a description is checked for the lines the
+ * system must relay (RFC 3264, RFC 4566). `cellOf` makes the case. A lane rewrites each
+ * description's connection address and media port to the party's own, so the addresses here are RFC
+ * 5737 documentation ones.
  */
 import { callDocumentOf, CallFlow, type Case, idOf, REWRITE } from "@sip/basic-case"
 

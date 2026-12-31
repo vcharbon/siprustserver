@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import type { OfferedPackage } from "./session-module.ts"
 import { type Snapshot, Snapshots } from "./snapshots.ts"
+import { inWorkspace, offeredIn } from "./workspace-imports.ts"
 
 export const OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext,
@@ -24,19 +25,6 @@ export const OPTIONS: ts.CompilerOptions = {
   skipLibCheck: true,
   isolatedModules: true,
   allowImportingTsExtensions: true
-}
-
-/** Whether `file` is one of the workspace at `root`, no package's. */
-export const inWorkspace = (root: string, file: string): boolean => {
-  const relative = path.relative(root, file)
-  return !(relative.startsWith("..") || path.isAbsolute(relative) || relative.split(path.sep).includes("node_modules"))
-}
-
-/** The package a bare specifier names; undefined for a relative one, a path and a URL. */
-export const packageOf = (specifier: string): string | undefined => {
-  if (/^[./]|^\w+:/.test(specifier)) return undefined
-  const [scope, name] = specifier.split("/")
-  return scope!.startsWith("@") ? `${scope}/${name}` : scope
 }
 
 const extensionOf = (file: string): string => /\.d\.[cm]?ts$/.exec(file)?.[0] ?? path.extname(file)
@@ -99,7 +87,7 @@ export class SessionFiles {
   }
 
   #found(specifier: string, containing: string): ts.ResolvedModuleWithFailedLookupLocations {
-    const offered = inWorkspace(this.workspace, containing) ? this.packages.find((one) => one.name === packageOf(specifier)) : undefined
+    const offered = inWorkspace(this.workspace, containing) ? offeredIn(this.packages, specifier) : undefined
     return ts.resolveModuleName(specifier, offered?.from ?? containing, OPTIONS, this.host)
   }
 

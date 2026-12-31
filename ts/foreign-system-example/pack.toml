@@ -24,6 +24,12 @@ lanes   = ["freeswitch"]
 
 [modules]
 lanes = "./lanes"
+# What an agent and the case files of a workspace write calls with: the reference pack's kits.
+imports = [
+  "@sip/reference-pack/calls/shared/call.ts",
+  "@sip/reference-pack/calls/shared/media/kit.ts",
+  "@sip/reference-pack/calls/shared/media/matrix.ts",
+]
 
 [image]
 setup = "./image/setup"

@@ -4,8 +4,7 @@ import { fileURLToPath } from "node:url"
 import { bash } from "./bash.ts"
 import type { General } from "./general-surface.ts"
 import type { Example, SessionModule } from "./session-module.ts"
-
-const SELF = fileURLToPath(import.meta.url)
+import { GENERAL } from "./workspace-imports.ts"
 
 const EXAMPLES: ReadonlyArray<Example> = [
   {
@@ -55,7 +54,7 @@ export const general: SessionModule = {
   name: "general",
   summary: "the session itself",
   surface: { file: fileURLToPath(new URL("./general-surface.ts", import.meta.url)), interface: "General" },
-  packages: [{ name: "effect", from: SELF }],
+  packages: GENERAL,
   examples: EXAMPLES,
   make: (host) =>
     Effect.sync(() => {

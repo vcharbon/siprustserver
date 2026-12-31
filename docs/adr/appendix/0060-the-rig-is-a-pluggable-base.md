@@ -915,12 +915,16 @@ lanes = ["reference"]          # absent, every lane
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
 session = "./session.ts"       # what the pack adds to an agent's session (ADR-0092 item 16)
+imports = ["@example/pack/kit.ts"] # its modules a session and a case file import by name
 [deltas]
 lists = "./deltas"             # the lane lists of the ready classifier over the generic delta rows (ADR-0062)
 [decides]
 extraction = ["./anonymiser"]  # the pack's paths whose content decides an extraction
 cut = ["./rules"]              # and a cut: a change under one re-runs the step
 ```
+
+A module of `imports` is stated by its name, `<package>/<path>`, resolved from the pack's directory: the
+pack's own package, which exports it, or one it depends on.
 
 Every path the manifest names exists in the pack's tree when the rig path loads it, but a
 campaign's sources: a pack's own campaign verb may resolve them itself.
@@ -954,7 +958,7 @@ compiler behind the module, and the runner reads compiled cells alone.
 | `restart-worker`, an operation on the reference lane | operation, `setup`, a case step |
 | `alice-calls-bob` and `bob-is-busy` | the minimal case form and both shapes |
 | a simulated lane exporting its records | export, the plain replay binary |
-| `session`, a shape and an example for an agent's session | the session module (ADR-0092 item 16) |
+| `session`, a shape and an example for an agent's session; the call kits | the session module and `imports` (ADR-0092 item 16) |
 | one capture of a forked call with reliable provisionals, recorded through the B2BUA runner, the forking made by the callee side | ingest with the identity extraction, cut by the base's case generator, replay of the cut as a case source |
 
 Names, numbers and addresses are those the RFCs reserve for examples.

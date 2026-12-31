@@ -6,7 +6,7 @@
 import { catalogLane, pacingOf } from "@sip/campaign-runner/lanes"
 import type { Cell } from "@sip/campaign-runner/cell"
 import { CaseSource, LaneCatalog, type LaneView } from "@sip/rig"
-import type { SessionHost, SessionModule } from "@sip/session"
+import type { OfferedPackage, SessionHost, SessionModule } from "@sip/session"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -16,6 +16,7 @@ import * as Result from "effect/Result"
 import { createRequire } from "node:module"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
+import { offeredWith } from "./case-imports.ts"
 import { broken, RunCells, type SourceCompiler } from "./run-cells.ts"
 import { compare } from "./run-compare.ts"
 import { LaneUnknown } from "./run-errors.ts"
@@ -33,9 +34,9 @@ export interface RunPack<C extends Cell, L extends LaneView.View, R> extends Lan
   /** The binary that checks a case's document. */
   readonly pivotSchema: Effect.Effect<string, Error, R>
   readonly services: Layer.Layer<R | Services>
+  /** The modules it offers to import by name; none where absent. */
+  readonly imports?: ReadonlyArray<OfferedPackage>
 }
-
-const SELF = fileURLToPath(import.meta.url)
 
 /** How long a lane that no run uses stands, where the session does not say. */
 const IDLE = "4 hours"
@@ -140,7 +141,7 @@ const functionsOf = Effect.fn("RunModule.functionsOf")(function*<C extends Cell,
 /** The module over `pack`, its examples on the lanes `on`. */
 export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
   pack: RunPack<C, L, R>,
-  on: RunExamples.On
+  on: Omit<RunExamples.On, "imports">
 ): SessionModule => ({
   name: "runs",
   summary: "run calls against the system of a lane, read what crossed the wire, compare two runs",
@@ -149,8 +150,8 @@ export const sessionModuleOf = <C extends Cell, L extends LaneView.View, R>(
     interface: "Runs",
     types: createRequire(import.meta.url).resolve("@sip/rig/call-view")
   },
-  examples: RunExamples.examplesOn(on),
-  packages: [{ name: "@sip/basic-case", from: SELF }],
+  examples: RunExamples.examplesOn({ ...on, imports: pack.imports?.map(({ name }) => name) }),
+  packages: offeredWith(pack.imports ?? []),
   make: (host) => functionsOf(pack, host)
 })
 

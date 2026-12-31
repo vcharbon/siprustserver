@@ -81,8 +81,9 @@ milliseconds, and nothing on the site writes a case.
     reduction. A lane states where its system sends the generator's calls, and one that does not
     refuses the job. A replay or a reduction holds the lane as a run does. A failure worth
     keeping is written as a case.
-16. **A pack adds to the session.** `[modules] session` in `pack.toml` names one module: its
-    functions, its shapes, their help and examples.
+16. **A pack adds to the session.** `[modules]` in `pack.toml` names its `session` module
+    (functions, shapes, help, examples), and in `imports` those that a session and a
+    case file import by name.
 17. **The token is a shell.** The server is off until `rig.toml` has an `[mcp]` table. Every
     request then carries a bearer token, kept in a file only its owner reads. Whoever holds it
     runs commands as the site's user, with no sandbox (ADR-0060 item 18). The site stays bound to

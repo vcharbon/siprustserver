@@ -169,7 +169,14 @@ where it fails by the same signature; the other ways its calls failed are apart,
 which form of a case holds what is left: `defineBasicCase`, `CallFlow` for any other call a case can play,
 `none` where the failure needs a lossy network, an odd layout of a message or audio. A campaign asks each case for a
 claim on its call records, which `run` does not. The campaigns of the workspace's `rig.toml` stand in place of
-the pack's of the same name; a file of the workspace needs no package beside it to import `@sip/basic-case`.
+the pack's of the same name.
+
+A workspace holds no package, so what its code imports by name is offered: node's own modules, `effect`,
+`@sip/basic-case` and each module of `[modules] imports` in `pack.toml`, `<package>/<path>`, resolved from the
+pack's directory. A case file loads with the same names in a session, in a campaign and in
+`siprig-campaign validate`. An import of anything else that the workspace does not hold is refused with the
+names offered. `help()` lists the pack's modules, and `help("<name>")` prints what one declares, with its doc
+comments.
 
 A module gives its functions as a `SessionModule` (`ts/session/src/session-module.ts`): an interface in a
 TypeScript file, whose doc comments are the help, and an Effect that makes the functions.

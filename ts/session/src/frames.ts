@@ -1,7 +1,7 @@
 /** Stack frames as an agent reads them: those of its own code alone, each at its place in the text the agent wrote. */
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
-import { inWorkspace } from "./session-files.ts"
+import { inWorkspace } from "./workspace-imports.ts"
 import type { Position } from "./snippet.ts"
 
 /** Where the frames of the agent's code lead. */

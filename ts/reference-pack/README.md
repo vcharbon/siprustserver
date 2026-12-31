@@ -64,9 +64,10 @@ name.
 `calls/shared/media/kit.ts` is what a media case is written with: `MediaCall` tells the call,
 `says` a party's talks one after another, and `cell` the network each crosses and what each leg
 must hear. `mediaMatrix({ reinvites: "answered" })` gives the same cases for a system that answers
-a re-INVITE itself.
+a re-INVITE itself. A pack that depends on `@sip/reference-pack` offers these modules to its sessions
+and to the case files of a workspace by naming them in `[modules] imports`, as this one does.
 
-A pack names one by its absolute path, which the base's campaign run takes as named
+A pack names a source by its absolute path, which the base's campaign run takes as named
 (`siprig-campaign run --sources /opt/siprig/ts/reference-pack/calls/hold-and-resume.ts` in an
 image of the base). A source resolves `@sip/basic-case` through this package's dependencies. On
 the simulated lane each cell passes, its signalling replayed and the media it asks for not

@@ -11,9 +11,9 @@ import * as path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import * as vm from "node:vm"
 import ts from "typescript"
-import { inWorkspace, packageOf } from "./session-files.ts"
 import type { OfferedPackage } from "./session-module.ts"
 import type { Snapshot } from "./snapshots.ts"
+import { inWorkspace, offeredIn } from "./workspace-imports.ts"
 
 /** One session's workspace, as the resolve hook reads it. */
 export interface Workspace {
@@ -41,7 +41,7 @@ const holding = (file: string): Workspace | undefined => [...workspaces.values()
 const fileOf = (url: string | undefined): string | undefined => url?.startsWith("file:") === true ? fileURLToPath(url.replace(/\?.*$/, "")) : undefined
 
 const offeredBy = (workspace: Workspace | undefined, specifier: string): string | undefined => {
-  const from = workspace?.packages.find((one) => one.name === packageOf(specifier))?.from
+  const from = offeredIn(workspace?.packages ?? [], specifier)?.from
   return from === undefined ? undefined : pathToFileURL(from).href
 }
 

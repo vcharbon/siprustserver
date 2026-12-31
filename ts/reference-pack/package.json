@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "description": "The reference pack: one sample per seam of the rig on the upstream B2BUA, no provisioning, no test value of its own; its campaign runs in this repository's checks. Beside it, calls/ holds case sources of calls with media that any pack may run.",
+  "exports": {
+    "./*": "./*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

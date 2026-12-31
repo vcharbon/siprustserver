@@ -28,8 +28,9 @@ export interface Example {
   readonly code: string
 }
 
-/** A package the code of a session, and the files it loads, import by name. */
+/** What the code of a session, and the files it loads, import by name. */
 export interface OfferedPackage {
+  /** A package, offered whole, or `<package>/<path>`, that module alone. */
   readonly name: string
   /** A file, absolute, the package resolves from. */
   readonly from: string
@@ -88,6 +89,7 @@ export interface SessionModule {
   readonly summary: string
   readonly surface: Surface
   readonly examples: ReadonlyArray<Example>
+  /** What it offers to import; `help` prints what a module offered alone declares. */
   readonly packages?: ReadonlyArray<OfferedPackage>
   /** The functions, by the names the surface declares; what they acquire is released when the session closes. */
   readonly make: (host: SessionHost) => Effect.Effect<Readonly<Record<string, unknown>>, never, Scope.Scope>

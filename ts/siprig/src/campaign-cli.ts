@@ -46,8 +46,9 @@
  * `--setup` names the operations of the rig path the run injects before its
  * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
- * A case file of the workspace imports the case form `@sip/basic-case` with
- * no package beside it (`case-form.ts`).
+ * A case file of the workspace imports the case form `@sip/basic-case`, and
+ * the modules the pack declares (`[modules] imports`), with no package beside
+ * it (`case-imports.ts`).
  *
  * Exit 0 every cell passed, 1 one failed, 2 one errored, a phase did not run,
  * the line or the configuration was refused, or the store was unreachable.
@@ -58,6 +59,7 @@ import { onlyOf } from "@sip/campaign-runner/scope"
 import { allowOf } from "@sip/campaign-runner/selection"
 import { siteOf } from "@sip/campaign-runner/site"
 import { collectionFlag } from "@sip/cli/flags"
+import { importsOf } from "@sip/rig/pack"
 import { SchemaState, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
 import * as Console from "effect/Console"
@@ -75,7 +77,7 @@ import { runnerBinaryOf } from "./base-hosted-lane.ts"
 import { BIN_DIR_VARIABLE, replayBinaryOf } from "./base-lane-hosting.ts"
 import { CHECKOUT, LAB, sessionsOf } from "./base-site-pack.ts"
 import { apply, of, PACK, packDirOf } from "./base-workspace.ts"
-import { offerCaseForm } from "./case-form.ts"
+import { offerImports } from "./case-imports.ts"
 
 const VERB = "siprig-campaign run"
 const VALIDATE = "siprig-campaign validate"
@@ -142,6 +144,7 @@ const run = Command.make("run", {
     if (pack === undefined) return yield* fail("SIPRIG_PACK names no pack")
     const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
     if (manifest._tag === "Failure") return yield* fail(manifest.failure)
+    offerImports(of(process.env)?.root, importsOf(path.resolve(pack), manifest.success))
     const named = Option.getOrUndefined(input.campaign)
     const layout = of(process.env)
     const found = named === undefined ? undefined : yield* namedOf(manifest.success, layout?.root, named).pipe(Effect.result)
@@ -202,6 +205,9 @@ const validate = Command.make("validate", {
     if (applied === undefined) return
     const pack = packDirOf(process.env)
     if (pack === undefined) return yield* refuse("SIPRIG_PACK names no pack")
+    const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
+    if (manifest._tag === "Failure") return yield* refuse(manifest.failure)
+    offerImports(of(process.env)?.root, importsOf(path.resolve(pack), manifest.success))
     const code = yield* BaseCampaignValidate.validate({
       pack: path.resolve(pack),
       workspace: of(process.env)?.root,
@@ -212,8 +218,6 @@ const validate = Command.make("validate", {
     })
     process.exitCode = code
   })).pipe(Command.withDescription("Compile and check the pack's cases with no lane, no store and no call: one line per problem"))
-
-offerCaseForm()
 
 const command = Command.make("siprig-campaign").pipe(Command.withSubcommands([run, validate]))
 

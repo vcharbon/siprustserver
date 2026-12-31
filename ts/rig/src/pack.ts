@@ -2,11 +2,13 @@
  * The pack manifest, `pack.toml` at a pack's root (`pack.v1`, ADR-0060
  * appendix §16): one product's name and wrapper, what its image adds, its
  * provisioning, its case sources, the campaigns it declares, its deployment module and default lanes,
+ * the modules others import from it by name,
  * the lane lists of the ready delta classifier, the component name its code
  * is recorded under, and the paths of its tree
  * that decide what an extraction and a cut produce.
  */
 import * as Schema from "effect/Schema"
+import { join } from "node:path"
 import { Name, parseWith, RelativePath, Text } from "./manifest-file.js"
 
 /** The schema version a pack manifest states. */
@@ -49,13 +51,24 @@ const Campaign = Schema.Struct({
   lanes: Schema.optionalKey(Schema.NonEmptyArray(Name))
 })
 
+/** A module of a package, as an import names it: `<package>/<path>`. */
+const ModuleName = Text.check(
+  Schema.isPattern(/^(@[^/\s]+\/)?[^@./\s][^/:\s]*\/[^\s]+$/, { title: "a module by its name, <package>/<path>" })
+)
+
 const Modules = Schema.Struct({
   /** The module filling the pipeline and corpus seams. */
   deployment: Schema.optionalKey(RelativePath),
   /** The directory of the default lane and part files. */
   lanes: Schema.optionalKey(RelativePath),
   /** The module of an agent's session (`@sip/session` `SessionModule`): the pack's own functions, their help and examples. */
-  session: Schema.optionalKey(RelativePath)
+  session: Schema.optionalKey(RelativePath),
+  /**
+   * The modules that a session's code and the case files of a workspace import
+   * by name, each as it resolves from the pack: one of its own where its
+   * `package.json` exports it, or one of a package it depends on.
+   */
+  imports: Schema.optionalKey(Schema.Array(ModuleName))
 })
 
 const Deltas = Schema.Struct({
@@ -101,6 +114,16 @@ export interface NamedPath {
   readonly path: string
   readonly is: "file" | "directory" | "either"
 }
+
+/** A module a pack offers by name, and the file, absolute, its name resolves from. */
+export interface OfferedModule {
+  readonly name: string
+  readonly from: string
+}
+
+/** The modules the pack at `dir` offers by name. */
+export const importsOf = (dir: string, pack: Pack): ReadonlyArray<OfferedModule> =>
+  (pack.modules?.imports ?? []).map((name) => ({ name, from: join(dir, FILE) }))
 
 /** Every path the manifest names that the pack's tree holds; the image's binaries are the image's. */
 export const pathsOf = (pack: Pack): ReadonlyArray<NamedPath> => [

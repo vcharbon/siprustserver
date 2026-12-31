@@ -7,6 +7,7 @@ import { NodeServices } from "@effect/platform-node"
 import type { Cell } from "@sip/campaign-runner/cell"
 import { Roots } from "@sip/lab-host"
 import type { LaneView } from "@sip/rig"
+import { importsOf, type OfferedModule } from "@sip/rig/pack"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as path from "node:path"
@@ -37,6 +38,14 @@ export const packed = Effect.suspend(() => {
 const replay = replayBinaryOf(env, CHECKOUT)
 const runner = runnerBinaryOf(env, env[BIN_DIR_VARIABLE], CHECKOUT)
 
+/** The modules the pack offers to import by name; none where its manifest does not read. */
+const imports = await packed.pipe(
+  Effect.map(({ dir, manifest }) => importsOf(dir, manifest)),
+  Effect.orElseSucceed((): ReadonlyArray<OfferedModule> => []),
+  Effect.provide(NodeServices.layer),
+  Effect.runPromise
+)
+
 export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   catalog: Effect.flatMap(packed, ({ dir, manifest }) => Effect.mapError(catalogOf(dir, manifest, workspace), ({ message }) => message)),
   campaignOf: (lane) =>
@@ -54,7 +63,8 @@ export const PACK: RunPack<Cell, LaneView.View, NodeServices.NodeServices> = {
   declared: Effect.suspend(() => declaredOf(workspace)),
   pivotSchema: Effect.succeed(pivotSchemaOf(env, CHECKOUT)),
   unrunnable: () => undefined,
-  services: Layer.merge(NodeServices.layer, Roots.layer(LAB))
+  services: Layer.merge(NodeServices.layer, Roots.layer(LAB)),
+  imports
 }
 
 /** The lanes on the real clock, the pack's or the workspace's; none where none reads. */

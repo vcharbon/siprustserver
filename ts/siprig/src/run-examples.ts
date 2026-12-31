@@ -23,8 +23,11 @@ const call = defineBasicCase({
   final: [{ field: "status", eq: 200 }]
 })`
 
-/** What builds a call with audio part by part. */
-const KIT = at("../../reference-pack/calls/shared/media/kit.ts")
+/** What builds a call with audio part by part, by the name a pack offers it under. */
+const KIT = "@sip/reference-pack/calls/shared/media/kit.ts"
+
+/** What an example imports it by: its name where `imports` holds it, else its path here, which a saved case keeps to this machine. */
+const kitIn = (imports: ReadonlyArray<string>): string => (imports.includes(KIT) ? KIT : `${CALLS}/shared/media/kit.ts`)
 
 /** Two runs compared: of the lanes `lane` and `other`, or one after the other where there is no other. */
 const compared = (lane: string, other: string | undefined): Example =>
@@ -54,10 +57,12 @@ export interface On {
   readonly other?: string | undefined
   /** One that carries media: without it no example has audio. */
   readonly audio?: string | undefined
+  /** The modules the pack offers to import by name. */
+  readonly imports?: ReadonlyArray<string> | undefined
 }
 
-/** A call both parties talk in, then one held and resumed, on `lane`, which carries media. */
-const heardOn = (lane: string): ReadonlyArray<Example> => [
+/** A call both parties talk in, then one held and resumed, on `lane`, which carries media, written with the kit `kit`. */
+const heardOn = (lane: string, kit: string): ReadonlyArray<Example> => [
   {
     topic: "audio",
     title: "Have both parties talk, and read who heard whom",
@@ -81,24 +86,26 @@ print(spoken.results[0]?.bundle)
   },
   {
     topic: "audio",
-    title: "Hold a call and resume it, on a system that answers the hold itself, as FreeSWITCH does",
+    title: "Hold a call and resume it",
     code: `
-// Where the system passes the hold on to the other party, start from ${CALLS}/hold-and-resume.ts
-import { MediaCall } from "${KIT}"
-const call = new MediaCall({ reinvites: "answered" }, "sip:5550102@biloxi.example.com")
+import { MediaCall } from "${kit}"
+// Relayed: the system passes the hold on to the other party. For one that answers it itself, as FreeSWITCH does: { reinvites: "answered" }
+const call = new MediaCall({ reinvites: "relayed" }, "sip:5550102@biloxi.example.com")
 const { answered, acked } = call.connect()
 const onHold = call.reoffer({ from: answered, ms: 1200 }, { direction: "sendonly" }, { direction: "recvonly" })
 const resumed = call.reoffer({ from: onHold, ms: 2000 })
 call.says("A", answered).talk({ ms: 1160 }).at(resumed).talk({ ms: 1000 })
 call.says("B", acked).talk({ ms: 1140 }).at(onHold).talk({ ms: 1940, heard: "nothing" }).at(resumed).talk({ ms: 1000 })
 call.hangUp(resumed, 1200)
-const paused = yield* run(call.cell({ title: "hold and resume", note: "Bob talks on while Alice holds him" }), { lane: "${lane}", audio: "all" })
-print(paused, paused.results[0]?.heard)`
+const held = call.cell({ title: "hold and resume", note: "Alice hears nothing of Bob while she holds him" })
+const paused = yield* run(held, { lane: "${lane}", audio: "all" })
+print(paused, paused.results[0]?.heard)
+// To keep it, put all but the run in a file of the workspace, and after it: export default [held]`
   }
 ]
 
 /** The examples on the lanes `on`. */
-export const examplesOn = ({ audio, lane, other }: On): ReadonlyArray<Example> => [
+export const examplesOn = ({ audio, imports = [], lane, other }: On): ReadonlyArray<Example> => [
   {
     topic: "run",
     title: "Write a case, run it and read its call",
@@ -167,7 +174,7 @@ print(timed, timed.results[0]?.failures)
 //   export default [ringing]
 //   export const checks: Checks = { "ring in time": inTime }`
   },
-  ...(audio === undefined ? [] : heardOn(audio)),
+  ...(audio === undefined ? [] : heardOn(audio, kitIn(imports))),
   compared(lane, other)
 ]
 
