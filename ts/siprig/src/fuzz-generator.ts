@@ -77,8 +77,8 @@ const audioOf = (lane: LaneView.Hosted, dir: string): ReadonlyArray<string> => [
   lane.byAudio === undefined ? "packets" : "audio"
 ]
 
-/** The file of a run's directory that says where the generator binds each party ({@link endpointsOf}). */
-const endpointsFile = (dir: string): string => path.join(dir, "endpoints.json")
+/** The file of a run's directory that says where the generator binds each party ({@link endpointsOf}), absolute: a call placed again reads it from another working directory. */
+const endpointsFile = (dir: string): string => path.resolve(dir, "endpoints.json")
 
 /** How long the generator waits on one message, in milliseconds. */
 const RECEIVES_WITHIN_MS = 5000
