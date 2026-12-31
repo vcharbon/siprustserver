@@ -123,7 +123,7 @@ What a panic outside a call's own task costs, each counted once:
 
 - one entry a replication server sends (`repl/server/panicked.rs`): the stream goes on past it. On
   the Backup flow its call is left without a backup, told by a delete that names no call, so an
-  earlier call's copy goes too; on the Reclaim flow with the replica alone. A
+  earlier call's copy goes too, unless the guard of ADR-0031 D3 keeps it; on the Reclaim flow with the replica alone. A
   scan that panics is read again past the entry it was at;
 - one call's timer (`timers/driver.rs`): that timer is lost, and its call ends at its other timers
   or as stale at the reaper. A timer leaves the driver's tables ahead of its queue entry and enters
