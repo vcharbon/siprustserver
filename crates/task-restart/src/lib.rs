@@ -27,6 +27,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use tokio::task::JoinHandle;
 
 /// How long a task whose run panicked waits before its next run: a run that
@@ -82,16 +83,6 @@ impl<const N: usize> Restarts<N> {
                 0
             }
         }
-    }
-}
-
-/// Aborts the run it holds when dropped, so aborting the supervisor aborts
-/// the run in flight.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

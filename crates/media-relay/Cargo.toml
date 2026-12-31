@@ -19,7 +19,7 @@ workspace = true
 media-relay-core = { path = "../media-relay-core" }
 sip-net = { path = "../sip-net" }
 # The relay task is taken up by any free thread.
-stealable = { path = "../stealable" }
+shared-loop = { path = "../shared-loop" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 

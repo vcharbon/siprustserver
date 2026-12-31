@@ -42,7 +42,6 @@
     )
 )]
 
-pub(crate) mod abort_on_drop;
 pub mod admission;
 #[cfg(feature = "media")]
 pub mod anchor;

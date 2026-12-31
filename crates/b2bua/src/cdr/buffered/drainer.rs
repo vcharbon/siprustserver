@@ -35,11 +35,11 @@ use tokio::time::{timeout, timeout_at, Instant};
 use call::Call;
 
 use super::{Dropped, Queued, Unsettled};
-use crate::abort_on_drop::AbortOnDrop;
 use crate::cdr::{CdrDrop, CdrWriter, LineRate, LINE_INTERVAL};
 #[cfg(doc)]
 use crate::metrics::B2buaMetrics;
 use crate::supervise::{CDR_DRAINER, RESTARTS};
+use shared_loop::AbortOnDrop;
 
 /// The drainer's half of the buffer: it holds no sender, so the queue ends
 /// once every writer is gone.

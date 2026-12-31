@@ -56,6 +56,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::Bytes;
@@ -486,16 +487,6 @@ impl ProxyCore {
             self.pulse.waiting(self.shard);
             panics.note(handled, || self.call_read_again(&came));
         }
-    }
-}
-
-/// Abort a spawned task when dropped — ties a helper task's lifetime to the
-/// owning future (surviving task aborts, not just clean loop exits).
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

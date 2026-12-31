@@ -465,6 +465,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
+ "shared-loop",
  "sip-clock",
  "sip-ids",
  "sip-message",
@@ -472,7 +473,6 @@ dependencies = [
  "sip-net-testkit",
  "sip-retransmit",
  "sip-txn",
- "stealable",
  "task-restart",
  "thiserror 2.0.21",
  "tokio",
@@ -2901,11 +2901,11 @@ dependencies = [
  "rtp-wire",
  "scenario-harness",
  "serde_json",
+ "shared-loop",
  "sip-message",
  "sip-net",
  "sip-net-testkit",
  "sip-pcap",
- "stealable",
  "tokio",
 ]
 
@@ -2935,10 +2935,10 @@ dependencies = [
  "rtp-wire",
  "scenario-harness",
  "seq-report",
+ "shared-loop",
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
- "stealable",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -2963,9 +2963,9 @@ dependencies = [
  "observe-testkit",
  "rtpengine-ng",
  "scenario-harness",
+ "shared-loop",
  "sip-net",
  "sip-net-testkit",
- "stealable",
  "task-restart",
  "thiserror 2.0.21",
  "tokio",
@@ -4796,6 +4796,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared-loop"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4913,11 +4920,11 @@ dependencies = [
  "lock-poison",
  "metric-catalogue",
  "rustix",
+ "shared-loop",
  "sip-clock",
  "sip-message",
  "sip-pcap",
  "socket2",
- "stealable",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4981,6 +4988,7 @@ dependencies = [
  "scenario-harness",
  "sha1 0.11.0",
  "sha2 0.11.1",
+ "shared-loop",
  "sip-clock",
  "sip-ids",
  "sip-message",
@@ -5097,13 +5105,13 @@ dependencies = [
  "metric-values",
  "proptest",
  "scenario-harness",
+ "shared-loop",
  "sip-clock",
  "sip-ids",
  "sip-message",
  "sip-net",
  "sip-net-testkit",
  "sip-retransmit",
- "stealable",
  "tokio",
  "tokio-util",
  "tracing",
@@ -5177,13 +5185,6 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "stealable"
-version = "0.1.0"
-dependencies = [
- "tokio",
 ]
 
 [[package]]
@@ -5317,6 +5318,7 @@ name = "task-restart"
 version = "0.1.0"
 dependencies = [
  "observe",
+ "shared-loop",
  "tokio",
  "tracing",
 ]

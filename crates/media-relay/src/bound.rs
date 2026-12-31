@@ -4,9 +4,9 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use shared_loop::AbortOnDrop;
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint, UdpPacket};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// A datagram received on local port `port`, by the bind of `generation`, at
@@ -23,7 +23,7 @@ pub(crate) struct Arrival {
 pub(crate) struct BoundPort {
     pub(crate) endpoint: Arc<dyn UdpEndpoint>,
     pub(crate) generation: u64,
-    reader: JoinHandle<()>,
+    reader: AbortOnDrop,
 }
 
 impl BoundPort {
@@ -44,27 +44,21 @@ impl BoundPort {
             Arc::from(net.bind_udp(BindUdpOpts::new(addr, queue_max)).await?);
         let port = addr.port();
         let reading = endpoint.clone();
-        let reader = tokio::spawn(async move {
+        let reader = AbortOnDrop(tokio::spawn(async move {
             while let Some(packet) = reading.recv().await {
                 let arrival = Arrival { port, generation, read_at: Instant::now(), packet };
                 if arrivals.send(arrival).await.is_err() {
                     break;
                 }
             }
-        });
+        }));
         Ok(Self { endpoint, generation, reader })
     }
 
     /// Stop reading and unbind: when this returns, the endpoint is dropped
     /// and its address is free on the network.
     pub(crate) async fn unbind(mut self) {
-        self.reader.abort();
-        let _ = (&mut self.reader).await;
-    }
-}
-
-impl Drop for BoundPort {
-    fn drop(&mut self) {
-        self.reader.abort();
+        self.reader.0.abort();
+        let _ = (&mut self.reader.0).await;
     }
 }

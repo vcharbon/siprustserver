@@ -13,8 +13,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use b2bua::anchor::NoticeSender;
+use shared_loop::AbortOnDrop;
 use tokio::sync::{mpsc, Mutex};
-use tokio::task::JoinHandle;
 
 use crate::notice_counters::NoticeCounts;
 use crate::port::{Queried, RtpenginePort};
@@ -27,13 +27,13 @@ pub(crate) type Queue = mpsc::Sender<String>;
 /// the task that confirms each through `port`, delivering each one
 /// confirmed through `notices`, every outcome counted in `counts`; spawned
 /// on the runtime this is called on. The task ends once the queue's
-/// sending end is gone and the names in it are confirmed.
+/// sending end is gone and the names in it are confirmed, or its guard is.
 pub(crate) fn start(
     max: usize,
     port: Arc<RtpenginePort>,
     notices: NoticeSender,
     counts: Arc<NoticeCounts>,
-) -> (Queue, JoinHandle<()>) {
+) -> (Queue, AbortOnDrop) {
     let bound = NonZeroUsize::new(max).unwrap_or(NonZeroUsize::MIN);
     #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
     let (queue, names) = mpsc::channel(bound.get());
@@ -41,7 +41,7 @@ pub(crate) fn start(
     let task = task_restart::spawn_restarting(&RESTARTS, CONFIRMER, move || {
         confirm(names.clone(), port.clone(), notices.clone(), counts.clone())
     });
-    (queue, task)
+    (queue, AbortOnDrop(task))
 }
 
 /// Each name of `names` asked of the relay through `port`, in order, until

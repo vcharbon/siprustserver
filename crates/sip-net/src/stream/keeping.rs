@@ -6,8 +6,8 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tokio::time::{sleep, Instant};
 
 use super::endpoint::Shared;
@@ -19,25 +19,15 @@ const PAUSE_MAX: Duration = Duration::from_secs(60);
 /// What a connection lasts for its peer to be sound.
 const LASTED: Duration = Duration::from_secs(60);
 
-/// The task that holds one peer's connection, ended once dropped. The connection
-/// goes on.
-struct Holding(JoinHandle<()>);
-
-impl Drop for Holding {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 /// Keeps one connection this side opens to each peer `kept` states, for as long as
-/// it states it.
+/// it states it: the task that holds one ends there, the connection goes on.
 pub(super) async fn keep(shared: Arc<Shared>, mut kept: watch::Receiver<Arc<[PeerName]>>) {
-    let mut held: HashMap<PeerName, Holding> = HashMap::new();
+    let mut held: HashMap<PeerName, AbortOnDrop> = HashMap::new();
     loop {
         let wanted: HashSet<PeerName> = kept.borrow_and_update().iter().cloned().collect();
         held.retain(|name, _| wanted.contains(name));
         for name in wanted {
-            let holding = || Holding(tokio::spawn(hold(shared.clone(), name.clone())));
+            let holding = || AbortOnDrop(tokio::spawn(hold(shared.clone(), name.clone())));
             held.entry(name.clone()).or_insert_with(holding);
         }
         if kept.changed().await.is_err() {

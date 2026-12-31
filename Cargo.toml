@@ -14,7 +14,7 @@ members = [
     "crates/sip-clock",
     "crates/lock-poison",
     "crates/task-restart",
-    "crates/stealable",
+    "crates/shared-loop",
     "crates/poll-watchdog",
     "crates/sip-retransmit",
     "crates/load-shed",

@@ -188,7 +188,7 @@ fn end_off_the_sweep(ctx: &Arc<RouterCtx>, gone: Vec<Expired>) {
     }
     let ending = Ending::new(ctx);
     let (tracked, start) = tokio::sync::oneshot::channel::<()>();
-    let task = observe::spawn_keeping_node(stealable::run(async move {
+    let task = observe::spawn_keeping_node(shared_loop::run(async move {
         if start.await.is_err() {
             return;
         }

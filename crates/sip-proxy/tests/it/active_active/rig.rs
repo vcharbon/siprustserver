@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
@@ -27,7 +28,6 @@ use sip_proxy::security::own_final_tag::own_final_tagger;
 use sip_proxy::strategies::rendezvous::{rendezvous_select, RendezvousCandidate};
 use sip_proxy::{LoadBalancerStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
 use sip_txn::IdGen;
-use tokio::task::JoinHandle;
 
 /// The address both instances advertise.
 pub const SHARED: (&str, u16) = ("192.0.2.250", 5060);
@@ -133,7 +133,7 @@ pub struct Instance {
     pub observer: Arc<WorkerLoadObserver>,
     pub memo: Arc<CancelBranchLru>,
     clock: Clock,
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
 }
 
 impl Instance {
@@ -157,12 +157,6 @@ impl Instance {
 
     pub fn read(&self, worker: Party, health: WorkerHealth) {
         self.registry.set_health(worker.ordinal(), health);
-    }
-}
-
-impl Drop for Instance {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -317,6 +311,6 @@ async fn instance(
     .refusals(refusals)
     .cancel_lru(memo.clone())
     .build(ep);
-    let task = tokio::spawn(core.run());
-    Instance { node, registry, observer, memo, clock: clock.clone(), task }
+    let task = AbortOnDrop(tokio::spawn(core.run()));
+    Instance { node, registry, observer, memo, clock: clock.clone(), _task: task }
 }

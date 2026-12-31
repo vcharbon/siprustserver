@@ -107,7 +107,7 @@ impl Channel {
             closed: watch::Sender::new(false),
         });
         let run = channel.clone();
-        let read = move || stealable::run(run.clone().read());
+        let read = move || shared_loop::run(run.clone().read());
         let reader = task_restart::spawn_restarting(&RESTARTS, READER, read);
         (channel, reader)
     }

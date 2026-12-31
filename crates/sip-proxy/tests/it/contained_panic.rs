@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::{CustomParser, SipMessage};
@@ -20,7 +21,6 @@ use sip_proxy::registry::static_reg::StaticWorkerRegistry;
 use sip_proxy::strategy::{DecodeResult, RouteParams, SelectError, SelectOpts};
 use sip_proxy::{ForwardAllStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
 use sip_txn::IdGen;
-use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use crate::common::call_end::{answered_at_callee, request_of};
@@ -80,7 +80,7 @@ impl RoutingStrategy for Panicking {
 }
 
 struct Rig {
-    task: JoinHandle<()>,
+    task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
     pulse: Arc<ShardPulse>,
     caller: Box<dyn UdpEndpoint>,
@@ -108,7 +108,7 @@ impl Rig {
         .metrics(metrics.clone())
         .pulse(pulse.clone())
         .build(endpoint);
-        let task = tokio::spawn(core.run());
+        let task = AbortOnDrop(tokio::spawn(core.run()));
         Rig { task, metrics, pulse, caller, worker, sent: AtomicUsize::new(0) }
     }
 
@@ -161,12 +161,6 @@ impl Rig {
     /// Whether the shard reads as still on a message it took, however long ago.
     fn stalled(&self) -> bool {
         !self.pulse.stalled(u64::MAX, 0).is_empty()
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -229,11 +223,11 @@ async fn a_shard_every_call_panics_ends_on_the_thirty_second_in_a_row() {
     sleep(Duration::from_secs(33)).await;
     rig.panics_on(200, 31).await;
     rig.serves("OPTIONS").await;
-    assert!(!rig.task.is_finished(), "31 calls in a row leave the shard serving");
+    assert!(!rig.task.0.is_finished(), "31 calls in a row leave the shard serving");
 
     rig.panics_on(300, 1).await;
-    assert!(rig.task.is_finished(), "the 32nd ends the shard");
-    let ended = (&mut rig.task).await.expect_err("the shard ends on the panic");
+    assert!(rig.task.0.is_finished(), "the 32nd ends the shard");
+    let ended = (&mut rig.task.0).await.expect_err("the shard ends on the panic");
     assert!(ended.is_panic(), "{ended:?}");
 }
 
@@ -243,7 +237,7 @@ async fn a_shard_every_call_panics_ends_on_the_thirty_second_in_a_row() {
 async fn the_ack_of_a_panicked_invite_s_refusal_starts_no_count_again() {
     let mut rig = Rig::new().await;
     for n in 0..32 {
-        assert!(!rig.task.is_finished(), "{n} calls in a row leave the shard serving");
+        assert!(!rig.task.0.is_finished(), "{n} calls in a row leave the shard serving");
         let invite = rig.request("INVITE", &format!("{REQUEST_PANICS}-{n}"));
         assert_eq!(rig.forwarded(&invite).await, None);
         let refusal = rig.caller.try_recv().expect("refused at once");
@@ -251,6 +245,6 @@ async fn the_ack_of_a_panicked_invite_s_refusal_starts_no_count_again() {
         let ack = String::from_utf8(invite).expect("text").replace("INVITE", "ACK");
         assert_eq!(rig.forwarded(ack.as_bytes()).await, None);
     }
-    assert!(rig.task.is_finished(), "the 32nd ends the shard");
-    assert!((&mut rig.task).await.expect_err("it ends on the panic").is_panic());
+    assert!(rig.task.0.is_finished(), "the 32nd ends the shard");
+    assert!((&mut rig.task.0).await.expect_err("it ends on the panic").is_panic());
 }

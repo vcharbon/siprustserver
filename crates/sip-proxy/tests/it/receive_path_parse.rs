@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::{CustomParser, SipMessage, SipParser, SipParserLimits};
@@ -20,7 +21,6 @@ use sip_proxy::registry::WorkerRegistry;
 use sip_proxy::worker_signs::WorkerSigns;
 use sip_proxy::{ForwardAllStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
 use sip_txn::IdGen;
-use tokio::task::JoinHandle;
 
 const PROXY: &str = "192.0.2.1:5060";
 const CALLER: &str = "192.0.2.20:5060";
@@ -39,7 +39,7 @@ fn single_face() -> IntakeFace {
 }
 
 struct Rig {
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
     caller: Box<dyn UdpEndpoint>,
     worker: Box<dyn UdpEndpoint>,
@@ -77,7 +77,8 @@ impl Rig {
         .clock(Clock::test_at(0))
         .metrics(metrics.clone())
         .build(endpoint);
-        Rig { task: tokio::spawn(core.run()), metrics, caller, worker }
+        let task = AbortOnDrop(tokio::spawn(core.run()));
+        Rig { _task: task, metrics, caller, worker }
     }
 
     async fn settle(&self) {
@@ -88,12 +89,6 @@ impl Rig {
         std::iter::from_fn(|| ep.try_recv())
             .map(|p| CustomParser::new().parse(&p.raw).expect("the proxy sends what parses"))
             .collect()
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

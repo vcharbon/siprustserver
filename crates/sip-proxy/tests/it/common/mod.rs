@@ -12,6 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use scenario_harness::Harness;
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::SipMessage;
 use sip_proxy::registry::static_reg::StaticWorkerRegistry;
@@ -25,7 +26,7 @@ use tokio::task::JoinHandle;
 pub struct ProxySut {
     pub addr: SocketAddr,
     pub metrics: Arc<ProxyMetrics>,
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
 }
 
 impl ProxySut {
@@ -37,13 +38,7 @@ impl ProxySut {
     /// custom `ProxyCore` (e.g. a non-default self-gate) reuse the same
     /// abort-on-drop handle without re-implementing it.
     pub fn from_task(addr: SocketAddr, metrics: Arc<ProxyMetrics>, task: JoinHandle<()>) -> Self {
-        Self { addr, metrics, task }
-    }
-}
-
-impl Drop for ProxySut {
-    fn drop(&mut self) {
-        self.task.abort();
+        Self { addr, metrics, _task: AbortOnDrop(task) }
     }
 }
 
@@ -68,8 +63,8 @@ pub async fn spawn_proxy(
     .clock(Clock::test_at(0))
     .metrics(metrics.clone())
     .build(ep);
-    let task = tokio::spawn(core.run());
-    ProxySut { addr: sock, metrics, task }
+    let task = AbortOnDrop(tokio::spawn(core.run()));
+    ProxySut { addr: sock, metrics, _task: task }
 }
 
 /// Bind + spawn a real `ProxyCore` whose per-call trace registry is `traces`
@@ -95,8 +90,8 @@ pub async fn spawn_proxy_with_traces(
     .metrics(metrics.clone())
     .traces(traces)
     .build(ep);
-    let task = tokio::spawn(core.run());
-    ProxySut { addr: sock, metrics, task }
+    let task = AbortOnDrop(tokio::spawn(core.run()));
+    ProxySut { addr: sock, metrics, _task: task }
 }
 
 /// A `ForwardAll` strategy pointed at a single backend, with an empty registry

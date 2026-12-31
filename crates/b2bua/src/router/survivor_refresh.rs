@@ -20,9 +20,9 @@ use tokio::time::Instant;
 use super::dead_verdict::peer_read_dead;
 use super::departure::peer_departed;
 use super::RouterCtx;
-use crate::abort_on_drop::AbortOnDrop;
 use crate::limiter::LimiterHeld;
 use crate::store::PartitionRole;
+use shared_loop::AbortOnDrop;
 
 /// How many bodies the pass reads between two pauses.
 const CHUNK: usize = 256;

@@ -10,8 +10,8 @@ use tokio::time::Instant;
 
 use super::line::{Next, State};
 use super::{unanswered, CommandQueue, GoneSource};
-use crate::abort_on_drop::AbortOnDrop;
 use crate::anchor::{AnchorCommand, Answer, SessionEnd, SessionReport, Unreachable};
+use shared_loop::AbortOnDrop;
 
 /// What a send task ends with.
 type Sent = Result<Answer, Unreachable>;
@@ -193,7 +193,7 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     loop {
-        let mut task = AbortOnDrop(observe::spawn_keeping_node(stealable::run(body())));
+        let mut task = AbortOnDrop(observe::spawn_keeping_node(shared_loop::run(body())));
         match (&mut task.0).await {
             Err(error) if error.is_panic() => recover(),
             _ => return,

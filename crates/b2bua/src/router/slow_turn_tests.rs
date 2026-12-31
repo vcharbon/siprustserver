@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use b2bua_sdk::event::CallEvent;
+use shared_loop::testkit::{on_one_of_two_threads, Busy};
 use sip_net_testkit::SimulatedSignalingNetwork;
-use stealable::testkit::{on_one_of_two_threads, Busy};
 use tokio::sync::oneshot;
 
 use super::test_support::{answered, node_probed};

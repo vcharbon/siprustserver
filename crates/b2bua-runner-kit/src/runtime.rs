@@ -20,7 +20,7 @@ pub const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
 pub const EXIT_THREADS_BOUND: Duration = Duration::from_secs(1);
 
 /// The workers a runtime has at least. One call's turn may hold a worker: the
-/// loops the calls share go on on another (`stealable`).
+/// loops the calls share go on on another (`shared-loop`).
 pub const MIN_WORKERS: usize = 2;
 
 /// The multi-thread runtime with every driver enabled, as `#[tokio::main]`

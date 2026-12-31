@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use crate::abort_on_drop::AbortOnDrop;
+use shared_loop::AbortOnDrop;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 

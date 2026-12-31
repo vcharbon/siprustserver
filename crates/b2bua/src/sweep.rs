@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::task::JoinHandle;
+use shared_loop::AbortOnDrop;
 
 type StepFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
@@ -34,16 +34,6 @@ impl SweepStep {
         Fut: Future<Output = ()> + Send + 'static,
     {
         Self { name, pass: Arc::new(move || Box::pin(pass())), on_panic: Box::new(on_panic) }
-    }
-}
-
-/// Aborts the task it holds when dropped, so aborting the sweep aborts the
-/// step it is running.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

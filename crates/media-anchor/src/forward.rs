@@ -37,7 +37,7 @@ impl NoticeForwarder {
     pub fn spawn(mut notices: UnboundedReceiver<RelayNotice>) -> Self {
         let forwarder = Self::default();
         let forwarding = forwarder.clone();
-        tokio::spawn(stealable::run(async move {
+        tokio::spawn(shared_loop::run(async move {
             while let Some(notice) = notices.recv().await {
                 forwarding.forward(notice);
             }

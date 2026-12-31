@@ -396,7 +396,7 @@ async fn a_restored_deadline_before_the_epoch_fires_as_past_due() {
 #[test]
 fn the_driver_goes_on_while_its_thread_is_held() {
     const ARMED: u64 = 1_000;
-    let went_on = stealable::testkit::on_one_of_two_threads(|busy| async move {
+    let went_on = shared_loop::testkit::on_one_of_two_threads(|busy| async move {
         let metrics = B2buaMetrics::new();
         let (timers, _fires) = TimerService::spawn_with_metrics(Clock::test_at(0), metrics.clone());
         let arming = async {

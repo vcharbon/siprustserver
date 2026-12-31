@@ -2,8 +2,8 @@
 //! threads: it goes on taking datagrams on the free thread, so no opening
 //! waits out the poll for its reply.
 
+use shared_loop::testkit::on_one_of_two_threads;
 use sip_net_testkit::{Flood, SimulatedSignalingNetwork};
-use stealable::testkit::on_one_of_two_threads;
 
 use super::*;
 

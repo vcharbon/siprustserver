@@ -45,7 +45,6 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::abort_on_drop::AbortOnDrop;
 use crate::config::B2buaConfig;
 use crate::limiter::lease::LimiterLease;
 use crate::limiter::release_queue::lease_changed;
@@ -54,6 +53,7 @@ use crate::limiter::{
 };
 use crate::metrics::{B2buaMetrics, LimiterTask, RefreshGiveUp};
 use b2bua_sdk::event::CallEvent;
+use shared_loop::AbortOnDrop;
 
 /// The backoff after the first unanswered request (a tick when shorter).
 const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
