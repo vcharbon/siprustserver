@@ -58,7 +58,17 @@ fn the_window_size_hint_and_an_optional_parameter_are_let_through() {
     assert_eq!(read("WSH=128").expect("reads").window_size_hint, Some(128));
     assert_eq!(read("  -NEW=1\twsh=64").expect("reads").window_size_hint, Some(64));
     assert_eq!(read("-NEW").expect("reads").window_size_hint, None);
-    for bad in ["WSH", "WSH=", "WSH=63", "WSH=064", "WSH=+64", "WSH=4294967296", "WSH=64 WSH=64"] {
+    assert_eq!(read("-WSH=64").expect("reads").window_size_hint, Some(64));
+    for bad in [
+        "WSH",
+        "WSH=",
+        "WSH=63",
+        "WSH=064",
+        "WSH=+64",
+        "WSH=4294967296",
+        "WSH=64 WSH=64",
+        "-WSH=63",
+    ] {
         assert_eq!(read(bad).expect_err(bad), SdesError::WindowSizeHint, "{bad}");
     }
 }

@@ -10,7 +10,7 @@ use rtp_wire::Ssrc;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::budget::Budget;
-use crate::index::{Window, REPLAY_WINDOW};
+use crate::index::{first_indices, Window, REPLAY_WINDOW};
 use crate::{MasterKey, Protector, Refusal, Suite, Unprotector};
 
 const SOURCE: Ssrc = Ssrc::new(0x5555_0001);
@@ -69,6 +69,23 @@ fn appendix_a_estimates_at_its_edges() {
     assert_eq!(Window::default().estimate(65535), Ok(65535));
     assert_eq!(Window::at(0).estimate(65535), Err(Refusal::TooOld));
     assert_eq!(Window::at(LAST_SRTP).estimate(0), Err(Refusal::KeyExhausted));
+}
+
+/// The indices tried for a source with no packet taken: where the carried
+/// counter gives none, only counter 0 is left.
+#[test]
+fn the_first_indices_at_their_edges() {
+    let counter = |roc: u64, seq: u64| roc << 16 | seq;
+    for (seq, carried, tried) in [
+        (32_767, None, (32_767, Some(counter(1, 32_767)))),
+        (32_768, None, (32_768, None)),
+        (100, Some(counter(5, 60_000)), (counter(6, 100), Some(100))),
+        (60_001, Some(counter(0, 60_000)), (60_001, None)),
+        (65_000, Some(5), (65_000, None)),
+        (0, Some(LAST_SRTP), (0, None)),
+    ] {
+        assert_eq!(first_indices(seq, carried), tried, "{seq} {carried:?}");
+    }
 }
 
 /// The last index of a source is used once, and none follows it: the
