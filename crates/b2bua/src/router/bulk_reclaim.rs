@@ -114,7 +114,7 @@ impl BulkReclaim {
             Some(Pass::Park { mut pending, mut tally, covers }) => {
                 for _ in 0..BATCH {
                     let Some(call_ref) = pending.pop_first() else { break };
-                    if let Some(deferral) = reclaim::park_one(ctx, &call_ref, &mut tally).await {
+                    if let Some(deferral) = reclaim::park_one(ctx, &call_ref, &mut tally) {
                         defer(deferral, readmission, parks);
                     }
                 }
@@ -149,7 +149,7 @@ impl BulkReclaim {
 
     /// Park the call whose initial INVITE `event` copies now when the park
     /// pass has not taken it yet, so the copy meets it parked.
-    pub(super) async fn park_ahead(
+    pub(super) fn park_ahead(
         &mut self,
         ctx: &Arc<RouterCtx>,
         event: &CallEvent,
@@ -161,7 +161,7 @@ impl BulkReclaim {
         if !pending.remove(&call_ref) {
             return;
         }
-        if let Some(deferral) = reclaim::park_one(ctx, &call_ref, tally).await {
+        if let Some(deferral) = reclaim::park_one(ctx, &call_ref, tally) {
             defer(deferral, readmission, parks);
         }
     }

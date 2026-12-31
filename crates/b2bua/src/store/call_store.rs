@@ -63,12 +63,21 @@ pub struct PutOpts {
     /// [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW); every other
     /// store ignores it.
     pub discharged: bool,
+    /// On a `Put` made from a record read at this backup counter: a replicating
+    /// store refuses it ([`StoreError::BackupWroteSince`]) when the record it
+    /// holds of the same call is past it, the two compared in the step that
+    /// writes; every other store ignores it. `None` compares nothing.
+    pub read_bak_gen: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("call store backend error: {0}")]
     Backend(String),
+    /// The call's backup wrote it past the version the write was made from
+    /// ([`PutOpts::read_bak_gen`]): the store holds that write still.
+    #[error("the call's backup wrote it since the version read")]
+    BackupWroteSince,
 }
 
 /// The call body + index persistence seam.

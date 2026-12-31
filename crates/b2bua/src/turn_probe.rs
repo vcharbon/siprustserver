@@ -154,7 +154,8 @@ pub enum SharedStep<'a> {
     Event(&'a CallEvent),
     /// The intake of the event panicked; what it is owed is judged next.
     Lost(&'a CallEvent),
-    /// A stored call's body is read, to be parked.
+    /// A stored call is parked next, its lock held: the bulk pass has read its
+    /// body, a turn of the call's own queue reads it now.
     Park(&'a str),
     /// The stored call is made resident next, to be parked.
     Insert(&'a str),

@@ -66,7 +66,7 @@ pub(super) async fn take(
     let mut event = Some(event);
     let taking = AssertUnwindSafe(async {
         if let Some(event) = &event {
-            bulk.park_ahead(ctx, event, readmission, parks).await;
+            bulk.park_ahead(ctx, event, readmission, parks);
         }
         if let Some(thaw) = thaw {
             thaw.take(ctx, &mut event, &arrival);

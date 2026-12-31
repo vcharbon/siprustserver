@@ -21,7 +21,7 @@ use super::super::RouterCtx;
 use super::bulk::announce_reclaim;
 use super::deferred;
 use crate::dispatch::HandlerFailure;
-use crate::store::{CallGuard, CallTopology, Enveloped};
+use crate::store::{CallGuard, Enveloped};
 use crate::turn_probe::SharedStep;
 
 /// The lock a park took on its call.
@@ -91,15 +91,11 @@ pub(super) fn leave_for_the_second_try(ctx: &RouterCtx, call_ref: &str) -> bool 
     }
 }
 
-/// Announce the parked `call` ([`announce_reclaim`]) while the stored record
-/// is the one it was parked from: one its backup wrote past it, or ended, is
-/// the meeting's to take, and is not written over.
+/// Announce the parked `call` ([`announce_reclaim`]) while its stored record
+/// has not ended: one that did is the meeting's to take.
 async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
-    let backup_writes = |placed: Option<CallTopology>| placed.map_or(0, |t| t.bak_gen);
-    let Some((stored, _)) = ctx.state.peek_reclaimable_raw(&call.call_ref).await else { return };
-    let live = ctx.state.peek_enveloped(&call.call_ref).and_then(|held| held.topology);
-    if !over_for_its_primary(&stored.call) && backup_writes(stored.topology) <= backup_writes(live)
-    {
+    let stored = ctx.state.peek_reclaimable_raw(&call.call_ref).await;
+    if stored.is_some_and(|(stored, _)| !over_for_its_primary(&stored.call)) {
         announce_reclaim(ctx, call);
     }
 }
