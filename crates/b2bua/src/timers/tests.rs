@@ -1,5 +1,9 @@
-use super::*;
+use std::time::Duration;
+
 use call::TimerType;
+use sip_clock::delay_queue::MAX_DELAY;
+
+use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn fires_after_delay_under_paused_clock() {
