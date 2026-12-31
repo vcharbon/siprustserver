@@ -112,9 +112,12 @@ threshold wakes on one reading of a turn it then finishes, which exits
 nothing. The pulse cannot see a loop that is waiting yet never scheduled
 while input is queued for it: a starved runtime reads as idle, and only the
 probe's own timeout catches it. A loop is left so only while every thread of the
-runtime is held: one out of its cooperative budget, or that yields, waits on a
-run queue a free thread steals from, not on the list tokio keeps for the thread
-it ran on (`stealable`), and the runtime has two threads at least.
+runtime is held, two at least. One out of its cooperative budget is woken onto a
+run queue a free thread steals from, not from the list tokio keeps for the thread
+it ran on (`stealable`). The thread that drives the sockets and timers runs the
+task they wake, and tokio wakes no other for one task alone: held by that task, it
+would leave them undriven while the others sleep, so a task from the control
+thread wakes one of those every 10 ms, which then drives.
 
 A stalled router still draws the proxy's dead verdict, which its backup
 refutes on the heartbeats it still hears; the flip of its endpoint at the

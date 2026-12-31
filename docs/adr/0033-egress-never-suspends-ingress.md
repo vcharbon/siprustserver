@@ -62,10 +62,11 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    the main runtime; the OPTIONS answer stays on the router's keepalive lane (ADR-0050 §12), so
    the probe witnesses the data path. The poll watchdog watches main, control and repl, never
    cdr (ADR-0057 §6). The main runtime's threads are shared: the loops of the worker and every
-   call's turn run on them. A loop out of its cooperative budget, or that yields, waits on a
-   queue any free thread takes from (`stealable`), so a turn that holds one thread delays none
-   of them; all stop once every thread is held. The runtime has two threads at least, and
-   `TOKIO_WORKER_THREADS` stated below that refuses boot. A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
+   call's turn run on them. A turn that holds one thread stops none of the loops: one out of its
+   cooperative budget, or that yields, is taken up by any free thread (`stealable`), and the
+   control thread wakes a free one every 10 ms to drive the sockets and timers, which tokio leaves
+   to the thread that ran last on them. All stop once every thread is held. The runtime has two
+   threads at least, and `TOKIO_WORKER_THREADS` stated below that refuses boot. A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
    sink's close waits at most `B2BUA_DRAIN_CDR_FLUSH_MS`; a broker's `connection.blocked` drops
    each record at once, counted `blocked`.
 

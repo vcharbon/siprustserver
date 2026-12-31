@@ -9,7 +9,7 @@ use std::num::NonZero;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::{Builder, Handle, Runtime};
 
 /// The stack of every runtime thread, workers and blocking pool alike.
 pub const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
@@ -57,8 +57,24 @@ pub(crate) fn runtime_of(workers: usize) -> std::io::Result<Runtime> {
     builder.build()
 }
 
+/// How often [`keep_driven`] wakes the runtime: the longest its sockets and
+/// timers go undriven.
+const DRIVEN_WITHIN: Duration = Duration::from_millis(10);
+
+/// Keep a free thread of `runtime` on its sockets and timers. The thread that
+/// drives them runs the task they wake, and tokio wakes no other thread for
+/// one task alone: held by it, the runtime hears nothing while its other
+/// threads sleep. A task from outside wakes one of those, which drives once
+/// it finds no more to run.
+async fn keep_driven(runtime: Handle) {
+    loop {
+        tokio::time::sleep(DRIVEN_WITHIN).await;
+        runtime.spawn(std::future::ready(()));
+    }
+}
+
 /// Start the process's runtime threads ([`crate::threads`]), run `serve` to
-/// its exit code on [`runtime`], then return within
+/// its exit code on [`runtime`], kept driven from the control thread, then return within
 /// [`EXIT_THREADS_BOUND`] whatever its threads are doing; a runtime that does
 /// not build fails the process, naming `binary`.
 pub fn block_on(binary: &str, serve: impl Future<Output = ExitCode>) -> ExitCode {
@@ -76,7 +92,9 @@ fn block_on_within(
     }
     match runtime() {
         Ok(runtime) => {
+            let driven = crate::threads::control().spawn(keep_driven(runtime.handle().clone()));
             let code = runtime.block_on(serve);
+            driven.abort();
             runtime.shutdown_timeout(threads);
             code
         }
