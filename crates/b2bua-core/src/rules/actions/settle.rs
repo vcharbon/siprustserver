@@ -21,8 +21,8 @@
 //! platform's answer at a held request's deadline are not settlements: each
 //! answers that request through its own path.
 
-use call::helpers::{find_leg, update_leg, RelayPeer};
-use call::{Call, CallModelState, Dialog, DialogId, RequestRecord};
+use call::helpers::{find_leg, update_leg, LegsById, RelayPeer};
+use call::{Call, CallModelState, Dialog, DialogId, Leg, RequestRecord};
 
 use crate::effects::HandlerEffects;
 use crate::rules::method_table::row_of;
@@ -107,12 +107,20 @@ pub(crate) fn settle(
         Cause::UnansweredCallerEnd => Owes::AtLegEnd,
     };
     let mut held_left = false;
-    for id in &ids {
-        held_left |= answer_owed(call, fx, id, owes);
+    for id in with_open_requests(call, ids) {
+        held_left |= answer_owed(call, fx, &id, owes);
     }
     if held_left && call.state != CallModelState::Terminated {
         arm_held_answer(call, fx, now_ms);
     }
+}
+
+/// Those of the legs `ids` that hold a request record.
+fn with_open_requests(call: &Call, mut ids: Vec<String>) -> Vec<String> {
+    let legs = LegsById::of(call);
+    let open = |leg: &Leg| leg.dialogs.iter().any(|d| !d.requests.is_empty());
+    ids.retain(|id| legs.get(id).is_some_and(open));
+    ids
 }
 
 /// Answer each relayed re-INVITE still pending on an established dialog of
@@ -151,9 +159,11 @@ fn answer_originated_invites(
 /// ([`RequestRecord::sent_on`]). As `(target leg, outbound CSeq, sending
 /// leg)`.
 fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64, String)> {
+    let by_id = LegsById::of(call);
+    let senders: Vec<&Leg> = ids.iter().filter_map(|id| by_id.get(id)).collect();
     let sender_of = |p: &RequestRecord| {
-        let mut legs = ids.iter().filter_map(|id| find_leg(call, id));
-        legs.find(|leg| leg.dialogs.iter().any(|d| p.sent_on(leg, d))).map(|l| l.leg_id.clone())
+        let sent = |leg: &&&Leg| leg.dialogs.iter().any(|d| p.sent_on(leg, d));
+        senders.iter().find(sent).map(|leg| leg.leg_id.clone())
     };
     std::iter::once(&call.a_leg)
         .chain(call.b_legs.iter())
@@ -169,8 +179,9 @@ fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64, String)>
 /// The relayed INVITEs still pending on a dialog of the legs `ids`, not yet
 /// CANCELled, as `(leg, outbound CSeq)`.
 fn pending_invites(call: &Call, ids: &[String]) -> Vec<(String, i64)> {
+    let legs = LegsById::of(call);
     ids.iter()
-        .filter_map(|id| find_leg(call, id))
+        .filter_map(|id| legs.get(id))
         .flat_map(|leg| leg.dialogs.iter().map(move |d| (leg, d)))
         .flat_map(|(leg, d)| {
             call::helpers::invite_relay(d)

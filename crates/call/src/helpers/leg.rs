@@ -188,8 +188,8 @@ pub fn find_leg<'a>(call: &'a Call, leg_id: &str) -> Option<&'a Leg> {
     }
 }
 
-/// The legs of one copy of a call by id, read once: what a walk over the legs
-/// of another copy meets each of its own in, at a cost in the legs of the two.
+/// The legs of a call by id, read once: what a walk over many leg ids, or over
+/// the legs of another copy of the call, meets each leg in.
 pub struct LegsById<'a>(LookupMap<&'a str, &'a Leg>);
 
 impl<'a> LegsById<'a> {
@@ -197,9 +197,14 @@ impl<'a> LegsById<'a> {
         Self(every_leg(call).map(|leg| (leg.leg_id.as_str(), leg)).collect())
     }
 
-    /// The leg of `leg`'s id ([`find_leg`]).
+    /// The leg `leg_id` names ([`find_leg`]).
+    pub fn get(&self, leg_id: &str) -> Option<&'a Leg> {
+        self.0.get(leg_id).copied()
+    }
+
+    /// The leg of `leg`'s id.
     pub fn same_as(&self, leg: &Leg) -> Option<&'a Leg> {
-        self.0.get(leg.leg_id.as_str()).copied()
+        self.get(&leg.leg_id)
     }
 }
 

@@ -6,6 +6,7 @@ use crate::model::{ActivePeer, Call, Dialog, DialogId, Leg, LegState};
 
 use super::leg::{
     callee_dialog, caller_dialog, every_leg, find_b_leg, find_leg, is_adopted, leg_is_going_away,
+    LegsById,
 };
 
 // ── Caller-facing fronts ────────────────────────────────────────────────────
@@ -187,10 +188,11 @@ fn toward_caller(call: &Call, source_leg_id: &str, source: Option<&DialogId>) ->
 /// whose dialog carries requests, else that last one (her view of the
 /// dialog, RFC 3261 §12.1.1). `None` when it fronts none.
 fn fronted_fork<'a>(call: &'a Call, face: &Dialog) -> Option<(String, Option<&'a Dialog>)> {
-    let fork = |f: &crate::model::PeerDialog| {
-        find_b_leg(call, &f.leg_id).and_then(|l| callee_dialog(l, &f.peer_tag))
-    };
     let last = face.fronts.last()?;
+    let legs = LegsById::of(call);
+    let fork = |f: &crate::model::PeerDialog| {
+        legs.get(&f.leg_id).and_then(|l| callee_dialog(l, &f.peer_tag))
+    };
     face.fronts
         .iter()
         .rev()
