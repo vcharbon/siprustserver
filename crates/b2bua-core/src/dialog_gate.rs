@@ -525,7 +525,7 @@ fn rings_on_an_ending_call(call: &Call, leg_id: &str, resp: &SipResponse) -> boo
     call.state != CallModelState::Active
         && resp.status() < 200
         && relay::reliable_rseq(resp).is_none()
-        && call::helpers::find_leg(call, leg_id).is_some_and(|leg| leg.dialogs.len() > 0)
+        && call::helpers::find_leg(call, leg_id).is_some_and(|leg| !leg.dialogs.is_empty())
 }
 
 /// Whether `resp`, resolved to a dialog of `leg_id`, is a 2xx to an INVITE

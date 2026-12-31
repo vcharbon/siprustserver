@@ -5,8 +5,11 @@
 //! UPDATE with the dialog, its session and the call unchanged. A description
 //! past it in a provisional, a 2xx, an ACK or a PRACK cannot be refused: the
 //! call ends on the wire, a 2xx to an INVITE still ACKed (§13.2.2.4). No
-//! party is sent a description past the bound, and a body that takes part in
-//! no offer/answer exchange is left alone.
+//! party is sent a description past the bound as its author stated it; one
+//! restated in a session of more media sections closes each of the others with
+//! an `m=` line and at most a `c=` line (RFC 3264 §8), and may pass the lines
+//! of the bound by those. A body that takes part in no offer/answer exchange
+//! is left alone.
 
 use std::time::Duration;
 
