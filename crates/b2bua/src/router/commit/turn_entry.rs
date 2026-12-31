@@ -2,10 +2,14 @@
 //! node, run in one go when the call's outbox releases it. It runs the turn's
 //! first provisional of a re-INVITE, the ACK of the non-2xx final it took, the
 //! answers to the CANCEL it took, then the transactions it relinquishes, its
-//! SIP in emission order, each message from its home ([`super::send_home`]),
-//! its limiter releases and its requests to outside services, and marks the
-//! turn [`Left`](TurnPoint::Left) last. Each is a step of its own: one that
-//! panics keeps none behind it.
+//! statements to the media relay, its SIP in emission order, each message from
+//! its home ([`super::send_home`]), its limiter releases and its requests to
+//! outside services, and marks the turn [`Left`](TurnPoint::Left) last. Each is
+//! a step of its own: one that panics keeps none behind it.
+//!
+//! The relay's statements go first: a description that leaves lets its reader
+//! send at once (RFC 3264 §5.1, §6.1). They are queued, not awaited: a relay
+//! that answers later than that reader speaks drops what it says meanwhile.
 
 use std::sync::Arc;
 
@@ -86,13 +90,14 @@ impl TurnEntry {
     /// is reported once they all ran ([`report_panicked`]), what no other turn
     /// sends again made good first ([`Self::make_good`]); `false` when a step
     /// panicked. [`Released::Superseded`]: the call's backup served the call
-    /// since, so none of the turn's SIP, limiter releases or outside requests
-    /// leaves; the transactions its turn took go as a turn landing nothing
+    /// since, so none of the turn's SIP, relay statements, limiter releases or
+    /// outside requests leaves; the transactions its turn took go as a turn landing nothing
     /// leaves them ([`super::thaw_landing`]).
     pub async fn run(mut self, released: Released) -> bool {
         let mut steps = Steps::default();
         let superseded = released == Released::Superseded;
-        let callouts = std::mem::take(&mut self.callouts);
+        let (statements, callouts): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.callouts).into_iter().partition(crate::anchor::is_statement);
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
@@ -108,6 +113,9 @@ impl TurnEntry {
             steps.run(self.relinquish_answered(via)).await;
         }
         if !superseded {
+            for eff in statements {
+                steps.run(async { self.call_out(eff) }).await;
+            }
             for eff in &self.outbound {
                 steps.run(self.send(eff)).await;
             }
@@ -475,6 +483,10 @@ mod tests;
 #[cfg(test)]
 #[path = "entry_panic_tests.rs"]
 mod panic_tests;
+
+#[cfg(test)]
+#[path = "entry_statement_tests.rs"]
+mod statement_tests;
 
 #[cfg(test)]
 #[path = "entry_final_tests.rs"]

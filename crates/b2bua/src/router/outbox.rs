@@ -8,9 +8,9 @@
 //! comes first. An entry of a call with no live, bootstrapped backup waits for
 //! nothing. The cap counts the node's running time (ADR-0045 item 11), and an
 //! entry of a call the thaw fence holds waits for it before it leaves, behind
-//! the entries before it, and a turn's entry sends none of its SIP, limiter
-//! releases or outside requests once the call's backup wrote the call since it
-//! was queued (item 12), nor when a discharge by the backup releases it
+//! the entries before it, and a turn's entry sends none of its SIP, relay
+//! statements, limiter releases or outside requests once the call's backup
+//! wrote the call since it was queued (item 12), nor when a discharge by the backup releases it
 //! ([`Released::Superseded`]). Under `applied` every release is counted by its reason
 //! (`b2bua_repl_outbox_released_total`), and the wait of an entry queued
 //! before its write was applied is timed per backup when its drainer sends it

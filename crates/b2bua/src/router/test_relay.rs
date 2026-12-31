@@ -1,7 +1,7 @@
 //! A media relay for the router's tests: it grants every allocation the same
 //! two sides, on the relay pair [`PAIR`], and keeps every opening it was
 //! asked, the name of every session it granted and of every release it was
-//! handed.
+//! handed, and every far address it was told.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -12,7 +12,8 @@ use b2bua_core::anchor::owe_session;
 use call::Call;
 
 use crate::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Open, Probe,
+    Unreachable,
 };
 use crate::config::B2buaConfig;
 use crate::decision::CallDecisionEngine;
@@ -83,6 +84,7 @@ pub(crate) struct Relay {
     opened: Mutex<Vec<Open>>,
     granted: Mutex<Vec<String>>,
     released: Mutex<Vec<String>>,
+    told: Mutex<Vec<(AnchorSideId, String)>>,
 }
 
 impl Relay {
@@ -100,6 +102,11 @@ impl Relay {
     pub(crate) fn released(&self) -> Vec<String> {
         self.released.lock().unwrap().clone()
     }
+
+    /// The side and the session of each far address told so far.
+    pub(crate) fn told(&self) -> Vec<(AnchorSideId, String)> {
+        self.told.lock().unwrap().clone()
+    }
 }
 
 #[async_trait]
@@ -115,8 +122,14 @@ impl AnchorPort for Relay {
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
-        if let AnchorCommand::Release(release) = command {
-            self.released.lock().unwrap().push(release.session.clone());
+        match command {
+            AnchorCommand::Release(release) => {
+                self.released.lock().unwrap().push(release.session.clone());
+            }
+            AnchorCommand::Far(far) => {
+                self.told.lock().unwrap().push((far.side, far.session.clone()));
+            }
+            AnchorCommand::Unaddressed(_) => {}
         }
         Ok(Answer::Taken)
     }

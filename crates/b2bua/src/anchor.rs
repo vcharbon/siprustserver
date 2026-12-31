@@ -189,6 +189,12 @@ pub(crate) fn releases_in(effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForge
         .collect()
 }
 
+/// Whether `effect` tells the relay where a side's party is, or that it is
+/// nowhere: every relay command but a session's release.
+pub(crate) fn is_statement(effect: &FireAndForgetEffect) -> bool {
+    matches!(effect, FireAndForgetEffect::Anchor(c) if !matches!(c, AnchorCommand::Release(_)))
+}
+
 /// A planned exit's last send of the commands queued for the relay `ctx`'s
 /// worker was given, within `within`; a worker given none flushes nothing.
 pub(crate) async fn flush(ctx: &RouterCtx, within: Duration) -> ReleaseFlush {

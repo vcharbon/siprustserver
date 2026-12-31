@@ -9,7 +9,7 @@ use pivot_interpreter::{
 };
 use pivot_schema::bundle::RecordedMessage;
 use pivot_schema::PivotV3;
-use scenario_harness::{Agent, Harness};
+use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use serde_json::{json, Value};
 
 struct Composer;
@@ -47,7 +47,18 @@ pub struct Bench {
 
 impl Bench {
     pub async fn new(name: &str) -> Bench {
-        let h = Harness::new(format!("pivot-as-sent-{name}"));
+        Self::on(Harness::new(format!("pivot-as-sent-{name}")), name).await
+    }
+
+    /// [`new`](Self::new), its SIP over UDP whatever the environment asks, for
+    /// `reason`.
+    pub async fn over_datagrams(name: &str, reason: &'static str) -> Bench {
+        let scenario = format!("pivot-as-sent-{name}");
+        let h = Harness::over_datagrams(scenario, SIMULATED_TRANSIT_DELAY_MS, reason);
+        Self::on(h, name).await
+    }
+
+    async fn on(h: Harness, name: &str) -> Bench {
         let alice = h.agent("alice", "127.0.0.1:5166").await;
         let sys = h.agent("sys", "127.0.0.1:5193").await;
         let dir = std::env::temp_dir().join(format!("pivot-as-sent-{name}-{}", std::process::id()));
