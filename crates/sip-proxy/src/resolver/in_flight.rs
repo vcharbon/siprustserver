@@ -77,14 +77,15 @@ impl InFlight {
     /// `packet` waits on the lookup of `name`, or opens it, as `cfg` allows.
     pub(super) fn join(&mut self, name: &str, packet: Packet<'_>, cfg: &ResolverConfig) -> Join {
         let Some(running) = self.lookups.get_mut(name) else {
+            let holder = Holder::NewName(packet.call);
+            if self.is_past_share(holder, cfg) {
+                return Join::PastShare;
+            }
             if self.new_names >= cfg.max_in_flight {
                 return Join::Refused;
             }
-            let holder = Holder::NewName(packet.call);
-            return match self.claim(name, holder, vec![packet.into()], cfg) {
-                true => Join::Claimed,
-                false => Join::PastShare,
-            };
+            self.claim(name, holder, vec![packet.into()]);
+            return Join::Claimed;
         };
         let Some(waiting) = &mut running.waiting else { return Join::Refused };
         if waiting.len() >= cfg.max_waiting_per_name {
@@ -100,28 +101,27 @@ impl InFlight {
     /// The refresh of `name` runs, counted against `holder`: `false` where a lookup of it runs
     /// already or the call it counts against holds its share.
     pub(super) fn refresh(&mut self, name: &str, holder: Holder, cfg: &ResolverConfig) -> bool {
-        !self.is_running(name) && self.claim(name, holder, Vec::new(), cfg)
+        if self.is_running(name) || self.is_past_share(holder, cfg) {
+            return false;
+        }
+        self.claim(name, holder, Vec::new());
+        true
     }
 
-    fn claim(
-        &mut self,
-        name: &str,
-        holder: Holder,
-        waiting: Vec<Waiting>,
-        cfg: &ResolverConfig,
-    ) -> bool {
+    fn is_past_share(&self, holder: Holder, cfg: &ResolverConfig) -> bool {
+        let held = holder.call().and_then(|call| self.by_call.get(&call));
+        held.is_some_and(|held| *held >= cfg.max_per_call)
+    }
+
+    fn claim(&mut self, name: &str, holder: Holder, waiting: Vec<Waiting>) {
         if let Some(call) = holder.call() {
-            let held = self.by_call.get(&call).copied().unwrap_or(0);
-            if held >= cfg.max_per_call {
-                return false;
-            }
-            self.by_call.insert(call, held.saturating_add(1));
+            let held = self.by_call.entry(call).or_default();
+            *held = held.saturating_add(1);
         }
         if matches!(holder, Holder::NewName(_)) {
             self.new_names = self.new_names.saturating_add(1);
         }
         self.lookups.insert(name.to_string(), Lookup { holder, waiting: Some(waiting) });
-        true
     }
 
     /// The packets waiting on `name`, which go on their way; others may join meanwhile.

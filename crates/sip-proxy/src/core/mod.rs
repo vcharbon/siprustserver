@@ -408,9 +408,9 @@ impl ProxyCore {
 
     /// The recv loop over both faces' sockets: a datagram's face is its trust
     /// (ADR-0048), and each is handled to its end before the next is read
-    /// ([`handle`](Self::handle)). A panic in the handling of one costs that one,
+    /// (`handle`). A panic in the handling of one costs that one,
     /// and the messages of 32 calls panicking in a row end the loop
-    /// ([`PanicRun`]). It ends too when either face's socket closes, and the
+    /// (`PanicRun`). It ends too when either face's socket closes, and the
     /// runner exits for a restart. Each read spends a
     /// unit of the cooperative budget: a flood ends the poll every 128 datagrams.
     /// ADR-0057 §6.

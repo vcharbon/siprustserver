@@ -1590,6 +1590,7 @@ dependencies = [
  "base64",
  "bytes",
  "call",
+ "futures-util",
  "hmac",
  "load-shed",
  "lock-poison",
