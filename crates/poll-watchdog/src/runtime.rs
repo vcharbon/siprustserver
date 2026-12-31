@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use tokio::runtime::{Builder, Handle, Runtime};
 
-use crate::Watchdog;
+use crate::{unwatched_thread, Watchdog};
 
 /// The stack of every runtime thread, workers and blocking pool alike.
 pub const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
@@ -70,6 +70,16 @@ pub fn control() -> Result<Handle, String> {
         started.map_err(|e| format!("the control thread did not start: {e}"))
     };
     CONTROL.get_or_init(start).clone()
+}
+
+/// The thread the handshakes of the connections over TLS run on, started on the
+/// first call and one for the process's life, so a flood of them takes its
+/// time and never a call's. Unwatched: each handshake is bounded in time, and
+/// so are those that run at once.
+pub fn securing() -> Result<Handle, String> {
+    static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
+    let start = || unwatched_thread("securing").map_err(|e| format!("the securing thread: {e}"));
+    SECURING.get_or_init(start).clone()
 }
 
 /// How often [`keep_driven`] wakes the runtime: the longest its sockets and
