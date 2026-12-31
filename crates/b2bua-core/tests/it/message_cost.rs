@@ -64,9 +64,7 @@ const SHAPES: &[Shape] = &[
     shape("session bandwidths over as many sections", SECTIONS, |n| {
         described(&listed(n, |k| format!("b=X-{k}:{k}\r\n")), &sections(n, ""))
     }),
-    shape("a long direction line over many sections", SECTIONS, |n| {
-        described(&format!("a=sendrecv {}\r\n", "x".repeat(n * LINE / SECTIONS)), &sections(n, ""))
-    }),
+    shape("a long direction line over many sections", SECTIONS, |n| directed(n, &sections(n, ""))),
     shape("a long connection line over rejected sections", SECTIONS, |n| {
         let connection = format!("c=IN IP4 192.0.2.1{}\r\n", " x".repeat(n * LINE / SECTIONS / 2));
         described(&connection, &sections(n, "").replace(" 20000 ", " 0 "))
@@ -391,9 +389,10 @@ fn long(n: usize) -> String {
     "x".repeat(n * LINE / SECTIONS)
 }
 
-/// One section whose session states the direction on a long line.
-fn one_long_direction(n: usize) -> Stated {
-    described(&format!("a=sendrecv {}\r\n", long(n)), &sections(1, ""))
+/// `media` under a session-level direction on a long line: blanks behind the
+/// token, which a reader passes over.
+fn directed(n: usize, media: &str) -> Stated {
+    described(&format!("a=sendrecv{}\r\n", " ".repeat(n * LINE / SECTIONS)), media)
 }
 
 /// One section stating its own connection address, on a long line, and the
@@ -437,6 +436,11 @@ fn early_media_restated(n: usize) -> Stated {
     Stated { lines, body: body.map(|(ctype, sdp)| (ctype, sdp.replace("o=x 7 7", "o=x 8 8"))) }
 }
 
+/// alice takes a reliable provisional (RFC 3262 §3).
+fn reliable() -> Driver {
+    Driver::new().with_caller_lines(&[("Supported", "100rel")])
+}
+
 fn promoting() -> Driver {
     masking(RelayFirst18xStrategy::PromotePemTo200)
 }
@@ -457,6 +461,7 @@ fn canonical() -> Driver {
 
 /// One fork of bob's INVITE rings reliably `n` times over (RFC 3262 §3).
 fn rung(n: usize, call: &mut Session<'_>) {
+    let held = call.call().provisionals.len();
     for k in 1..=n {
         let rseq = format!("RSeq: {k}\r\n");
         let edit = |raw: &[u8]| {
@@ -469,6 +474,7 @@ fn rung(n: usize, call: &mut Session<'_>) {
         };
         call.step_edited(Step::AnswersReliably("b-1", 183), &edit);
     }
+    assert_eq!(call.call().provisionals.len(), held + n, "each ring held");
 }
 
 /// The leg of a call's `k`-th route.
@@ -501,6 +507,13 @@ const HOLDINGS: &[Holding] = &[
         ..PLAIN
     },
     Holding {
+        name: "routes failed over, then a CANCEL",
+        n: ROUNDS,
+        held: failed_over,
+        step: |_| Step::AliceCancels,
+        ..PLAIN
+    },
+    Holding {
         name: "forks ringing, then the 2xx",
         n: FORKS,
         held: |n, call| forked(n, call, &Step::ForkAnswers("fork", 180)),
@@ -509,10 +522,28 @@ const HOLDINGS: &[Holding] = &[
     Holding {
         name: "forks' reliable rings, then the 2xx",
         n: FORKS,
-        held: |n, call| forked(n, call, &Step::ForkAnswersReliably("fork", 183)),
+        driver: reliable,
+        held: |n, call| {
+            forked(n, call, &Step::ForkAnswersReliably("fork", 183));
+            assert_eq!(call.call().provisionals.len(), n, "each ring held");
+        },
         ..PLAIN
     },
-    Holding { name: "one fork's reliable rings, then the 2xx", n: ROUNDS, held: rung, ..PLAIN },
+    Holding {
+        name: "one fork's reliable rings, then the 2xx",
+        n: ROUNDS,
+        driver: reliable,
+        held: rung,
+        ..PLAIN
+    },
+    Holding {
+        name: "one fork's reliable rings, then a CANCEL",
+        n: ROUNDS,
+        driver: reliable,
+        held: rung,
+        step: |_| Step::AliceCancels,
+        ..PLAIN
+    },
     Holding {
         name: "forks ringing, then bob refuses",
         n: FORKS,
@@ -534,7 +565,7 @@ const HOLDINGS: &[Holding] = &[
         name: "a wide session, then one section with the longest direction line",
         held: widened,
         step: |_| Step::Sends("a", Method::Invite),
-        stated: one_long_direction,
+        stated: |n| directed(n, &sections(1, "")),
         ..PLAIN
     },
     Holding {
@@ -549,7 +580,7 @@ const HOLDINGS: &[Holding] = &[
         driver: canonical,
         held: |_, call| bridged(call),
         step: |_| Step::Sends("a", Method::Invite),
-        stated: |n| described(&format!("a=sendrecv {}\r\n", long(n)), &sections(n.max(1), "")),
+        stated: |n| directed(n, &sections(n.max(1), "")),
         ..PLAIN
     },
     Holding {
