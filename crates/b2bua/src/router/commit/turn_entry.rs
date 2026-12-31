@@ -484,7 +484,7 @@ mod tests;
 #[path = "entry_panic_tests.rs"]
 mod panic_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "media"))]
 #[path = "entry_statement_tests.rs"]
 mod statement_tests;
 
