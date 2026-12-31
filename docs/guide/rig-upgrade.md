@@ -177,6 +177,8 @@ away now. Use `Session.forLane({ lane, patience }, what)`. Nothing tells you.
 
 - each `HostedLane` states `hangup`: `host.hangup(&spec_path)` for a cell of a batch,
   `HangUp::default()` for a cell alone;
+- each `HostedLane` states `on_call_state`: `host.on_call_state(&spec_path)` for a cell of a batch,
+  `None` for a cell alone. With it, a run in progress counts the calls that ring and that are up;
 - a `match` on `Failure` without a `_` arm has `Failure::Stopped`;
 - nothing calls `Host::placed`. `Registered::end` receives the cells;
 - a program that builds a `Lane` of `pivot-interpreter` states its `hangup`, and one that calls
