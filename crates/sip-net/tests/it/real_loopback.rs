@@ -201,6 +201,38 @@ async fn plain_rebind_still_conflicts() {
     assert!(err.is_addr_in_use(), "EADDRINUSE must classify as addr-in-use: {err:?}");
 }
 
+/// Once closed, an endpoint's address is free as it drops, a pump that runs on another
+/// thread included; what it had queued is still read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closed_endpoint_frees_its_address_as_it_drops() {
+    let net = RealSignalingNetwork::new();
+    let [_, _, high, low] = std::process::id().to_be_bytes();
+    let of_this_process = std::net::Ipv4Addr::new(127, 63, high, low.clamp(1, 254));
+    let own = || BindUdpOpts::new((of_this_process, 0).into(), 8);
+    let sender = net.bind_udp(own()).await.unwrap();
+    let mut endpoint = net.bind_udp(own()).await.unwrap();
+    let addr = endpoint.local_addr();
+    for round in 0..200 {
+        sender.send_to(b"queued", addr).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            while endpoint.queue_depth() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the datagram arrives");
+        endpoint.close().await;
+        endpoint.close().await;
+        assert_eq!(endpoint.recv().await.map(|p| p.raw.to_vec()), Some(b"queued".to_vec()));
+        assert!(endpoint.recv().await.is_none(), "it receives no more");
+        drop(endpoint);
+        endpoint = match net.bind_udp(BindUdpOpts::new(addr, 8)).await {
+            Ok(bound) => bound,
+            Err(error) => panic!("round {round}: {error}"),
+        };
+    }
+}
+
 // ── UDP-only signalling: fragmentation, reception bound, error taxonomy ──────
 //   (ADR-0027 — every socket fragments rather than refusing an oversize
 //   datagram, and the receive buffer is bigger than any datagram can be.)

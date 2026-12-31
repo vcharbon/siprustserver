@@ -171,6 +171,9 @@ impl UdpEndpoint for FaultyEndpoint {
     async fn leave(&self) -> bool {
         self.inner.leave().await
     }
+    async fn close(&self) {
+        self.inner.close().await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)
     }

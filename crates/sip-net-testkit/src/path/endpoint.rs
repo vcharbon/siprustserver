@@ -90,6 +90,10 @@ impl UdpEndpoint for PathEndpoint {
         Ok(())
     }
 
+    async fn close(&self) {
+        self.current().1.close().await
+    }
+
     async fn recv(&self) -> Option<UdpPacket> {
         loop {
             let rebound = self.path.0.rebound.notified();

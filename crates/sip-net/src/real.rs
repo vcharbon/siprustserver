@@ -18,6 +18,7 @@ use async_trait::async_trait;
 use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::net::UdpSocket;
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::arrival::Arrival;
@@ -121,7 +122,7 @@ impl SignalingNetwork for RealSignalingNetwork {
             local,
             queue_max: opts.queue_max,
             clock: opts.clock,
-            task,
+            pump: Mutex::new(Some(task)),
         }))
     }
 
@@ -277,13 +278,23 @@ struct RealEndpoint {
     queue_max: usize,
     /// The clock the pump stamps arrivals on.
     clock: Clock,
-    task: JoinHandle<()>,
+    /// The receive pump, which holds the socket too; `None` once it was closed.
+    pump: Mutex<Option<JoinHandle<()>>>,
 }
 
 #[async_trait]
 impl UdpEndpoint for RealEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         send_now(&self.socket, &self.counters, buf, dst)
+    }
+
+    async fn close(&self) {
+        let mut pump = self.pump.lock().await;
+        if let Some(running) = pump.as_mut() {
+            running.abort();
+            let _ = running.await;
+            *pump = None;
+        }
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
@@ -334,7 +345,9 @@ impl UdpEndpoint for RealEndpoint {
 
 impl Drop for RealEndpoint {
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(pump) = self.pump.get_mut() {
+            pump.abort();
+        }
         self.queue.close();
     }
 }

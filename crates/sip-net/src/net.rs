@@ -134,6 +134,13 @@ pub trait UdpEndpoint: Send + Sync {
         false
     }
 
+    /// Ends the receiving: once it resolves no task of the endpoint's own holds its
+    /// socket, and its address is free as soon as it is dropped. What is queued stays to
+    /// be read, and its counters stand. Nothing where the drop alone frees the address
+    /// (the simulated fabric), nor over connections. An endpoint that wraps another
+    /// forwards it.
+    async fn close(&self) {}
+
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
     async fn recv(&self) -> Option<UdpPacket>;
@@ -309,6 +316,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     async fn leave(&self) -> bool {
         (**self).leave().await
+    }
+    async fn close(&self) {
+        (**self).close().await
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await
