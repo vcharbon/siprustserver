@@ -55,9 +55,7 @@ impl Inner {
         fixed.orphan_envelopes += u64::from(tables.topologies.get(call_ref).is_some());
         tables.topologies.write(call_ref, None);
         tables.topologies.relist(call_ref);
-        fixed.orphan_takeover += u64::from(self.takeover.remove(call_ref));
-        self.parked.remove(call_ref);
-        self.discharging.remove(call_ref);
+        fixed.orphan_takeover += u64::from(self.unmark(call_ref));
         self.retire_lock(call_ref);
     }
 }

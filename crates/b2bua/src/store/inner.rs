@@ -160,9 +160,9 @@ pub(super) fn step() {
 
 impl Inner {
     /// `call` enters the live map under `keys` and `topology`, stamped
-    /// `now_ms`. Returns the call it replaces, for the caller to drop once the
-    /// lock is released. The call itself lands last: a cut entry leaves a call
-    /// that is not resident.
+    /// `now_ms`, with no mark an earlier call on its reference left. Returns the
+    /// call it replaces, for the caller to drop once the lock is released. The
+    /// call itself lands last: a cut entry leaves a call that is not resident.
     pub(super) fn enter(
         &mut self,
         call: &Arc<Call>,
@@ -179,6 +179,7 @@ impl Inner {
         self.tables.topologies.write(call_ref, topology);
         step();
         let replaced = self.tables.calls.insert(call_ref.to_string(), call.clone());
+        self.unmark(call_ref);
         step();
         self.keep_lock(call_ref);
         self.close();
@@ -228,15 +229,20 @@ impl Inner {
         self.unindex_left();
         self.tables.touched.remove(call_ref);
         step();
-        self.takeover.remove(call_ref);
+        self.unmark(call_ref);
         step();
-        self.parked.remove(call_ref);
-        self.discharging.remove(call_ref);
         self.retire_lock(call_ref);
         step();
         self.close();
         self.shrink_idle();
         was
+    }
+
+    /// No mark names `call_ref`; whether it was a takeover copy.
+    fn unmark(&mut self, call_ref: &str) -> bool {
+        self.parked.remove(call_ref);
+        self.discharging.remove(call_ref);
+        self.takeover.remove(call_ref)
     }
 
     /// Move the stamp of the resident call `call_ref` up to `now_ms`; nothing
