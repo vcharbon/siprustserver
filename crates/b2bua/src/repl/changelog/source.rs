@@ -22,6 +22,9 @@ pub struct RefMeta {
     /// The call incarnation the body is of (`PutOpts::incarnation`); the
     /// `(p,b)` vector orders versions of this incarnation only.
     pub incarnation: Option<String>,
+    /// The caller is answered in the record the body carries
+    /// (`PutOpts::answered`).
+    pub answered: bool,
     /// This node's clock minus the clock the body's instants were written on
     /// (ADR-0055 §9): set by the apply of a peer's write, `None` on a body
     /// written here, whose instants are in this node's frame.

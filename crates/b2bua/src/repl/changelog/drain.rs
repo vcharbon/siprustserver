@@ -60,7 +60,7 @@ impl Changelog {
                     origin_now_ms: meta.origin_now_ms(self.clock.now_ms()),
                     indexes: meta.indexes,
                     body: Some(body),
-                    answered: false,
+                    answered: meta.answered,
                     incarnation: meta.incarnation,
                     discharged: false,
                 }),

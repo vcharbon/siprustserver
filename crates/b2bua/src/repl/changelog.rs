@@ -94,10 +94,12 @@ struct Due {
     incarnation: Option<String>,
 }
 
-/// What a `Delete` states of the call it removes, beside its op.
+/// What a frame states of its call beside its op: `answered` on any, of the
+/// record a `Put` carries or the call a `Delete` removes; `discharged` on a
+/// `Delete` alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeleteStated {
-    /// The deleting node's own copy had answered the caller (ADR-0031 D3).
+    /// The sender's own copy had answered the caller (ADR-0031 D3).
     pub answered: bool,
     /// The deleting node discharged the call because a poll of its turn
     /// never returned (ADR-0057 §6).

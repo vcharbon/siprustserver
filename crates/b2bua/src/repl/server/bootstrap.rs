@@ -135,7 +135,7 @@ impl ReplServer {
             origin_now_ms: meta.origin_now_ms(self.changelog.now_ms()),
             indexes: meta.indexes,
             body: Some(body),
-            answered: false,
+            answered: meta.answered,
             incarnation: meta.incarnation,
             discharged: false,
         })

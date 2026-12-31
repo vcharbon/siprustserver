@@ -152,6 +152,7 @@ impl Puller {
         let opts = PutOpts {
             origin_now_ms: Some(record.origin_now_ms),
             incarnation: record.incarnation.clone(),
+            answered: record.stated.answered,
             ..PutOpts::default()
         };
         let (gen, bgen) = record.version;

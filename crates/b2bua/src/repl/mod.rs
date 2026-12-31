@@ -121,6 +121,8 @@ mod s12_tests;
 
 #[cfg(test)]
 mod s13_tests;
+#[cfg(test)]
+mod stated_answer_tests;
 
 #[cfg(test)]
 mod frame_cap_tests;

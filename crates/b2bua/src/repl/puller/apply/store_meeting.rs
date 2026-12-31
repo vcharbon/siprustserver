@@ -101,6 +101,7 @@ impl Puller {
         let opts = PutOpts {
             origin_now_ms: self.store.held_origin_now_ms(call_ref),
             incarnation: kept.incarnation,
+            answered: call::helpers::caller_answered(&merged.call),
             ..PutOpts::default()
         };
         let indexes = call::call_index_keys(&merged.call);

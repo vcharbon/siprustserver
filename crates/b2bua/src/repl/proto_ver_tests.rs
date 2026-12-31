@@ -128,9 +128,9 @@ async fn a_refused_puller_counts_it_and_pulls_again_after_its_backoff() {
     assert!(!status.borrow().current, "a refused stream never reads as current");
 }
 
-/// v10: a `PullRequest` names the server it pulls, so a v9 peer's pull is
-/// refused here for its version.
+/// v11: a `Put` states whether its record is answered, so a v10 peer, whose
+/// `Put` never does, is refused here for its version.
 #[test]
-fn the_version_names_the_pull_naming_its_server() {
-    assert_eq!(PROTO_VER, 10);
+fn the_version_names_the_put_stating_its_answer() {
+    assert_eq!(PROTO_VER, 11);
 }

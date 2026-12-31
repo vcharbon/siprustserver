@@ -11,14 +11,14 @@
 
 use std::sync::Arc;
 
-/// The protocol version a [`Frame::PullRequest`] announces: **v10**, the seven
+/// The protocol version a [`Frame::PullRequest`] announces: **v11**, the seven
 /// frames `{PullRequest, Data, Noop, ResetToBootstrap, Position,
 /// ReplicaRefused, StreamRefused}`, one socket = one flow, scan-then-tail,
-/// `Op` = `{Put, Delete}`, a `Delete` stating a discharge. Bumped on every
+/// `Op` = `{Put, Delete}`, a `Delete` stating a discharge, a `Put` its answer. Bumped on every
 /// change to a frame's shape, to the frame set or to the shape of the call
 /// record the frames carry; a server refuses a stream announcing another
 /// version ([`Frame::StreamRefused`]), and no upgrade compatibility is kept.
-pub const PROTO_VER: u16 = 10;
+pub const PROTO_VER: u16 = 11;
 
 /// Discriminant outside the accepted range for an enum-coded byte field.
 ///
@@ -205,12 +205,10 @@ pub enum Frame {
         indexes: Vec<String>,
         /// Opaque encoded call body, or `None` for delete/expired.
         body: Option<Arc<[u8]>>,
-        /// On a `Delete`: the deleting node states that its own copy of the
-        /// call had answered the caller when it deleted it. A `Delete` is the
-        /// only frame that can carry this — the body is gone. `false` on a
-        /// `Put` (its body says it) and on a `Delete` whose sender held no
-        /// answer; a receiver reads `false` as "not stated", never as a
-        /// retraction.
+        /// The sender's own copy of the call had answered the caller: in the
+        /// record a `Put` carries, which its receiver then need not read, or
+        /// when a `Delete` removed it. A receiver reads `false` as "not
+        /// stated", never as a retraction.
         answered: bool,
         /// Which of the successive calls on `call_ref` the frame is of (an
         /// opaque id, unique over time where `call_ref` is not): the body a

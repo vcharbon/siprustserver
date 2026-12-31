@@ -59,8 +59,9 @@ async fn stored_state(
 
 /// A → B forward flush at `(p, b)` carrying `call`'s body.
 async fn forward(store: &ReplicatingCallStore, call: &Call, p: i64, b: i64) {
+    let opts = PutOpts { answered: call::helpers::caller_answered(call), ..fwd("B") };
     store
-        .put_call(PRI, "A", &call.call_ref, body_at(call, p, b), &[], 600_000, p, b, &fwd("B"))
+        .put_call(PRI, "A", &call.call_ref, body_at(call, p, b), &[], 600_000, p, b, &opts)
         .await
         .unwrap();
 }
@@ -279,10 +280,7 @@ async fn forward_delete_applies_when_the_authority_is_only_behind_on_the_vector(
     element(&b.store, &answered, 1, 4).await;
 
     // A ends the call it and B agree on, one `b` behind.
-    a.store
-        .put_call(PRI, "A", &call_ref, body_at(&answered, 2, 1), &[], 600_000, 2, 1, &fwd("B"))
-        .await
-        .unwrap();
+    forward(&a.store, &answered, 2, 1).await;
     tick(150).await;
     a.store.delete_call(PRI, "A", &call_ref, &[], false, &fwd("B")).await.unwrap();
     tick(200).await;

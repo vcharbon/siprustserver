@@ -57,6 +57,10 @@ pub struct PutOpts {
     /// `None` names no incarnation: the write is taken as one of the call the
     /// store already holds for the ref.
     pub incarnation: Option<String>,
+    /// On a `Put`: the caller is answered in the record the body carries. A
+    /// replicating store keeps it beside the body, and the frame that carries
+    /// the body states it, so its receiver reads no body for it (ADR-0031 D3).
+    pub answered: bool,
     /// On a `Delete`: this node discharges the call because a poll of its
     /// turn never returned (ADR-0057 §6). A replicating store states it on
     /// the propagated delete, whose receiver refuses the call's identity for
