@@ -157,6 +157,11 @@ impl ProxyCore {
         Handled::Panicked { panic, call }
     }
 
+    /// The call of the message that came as `came` says.
+    pub(super) fn call_read_again(&self, came: &Came) -> Option<String> {
+        self.read_again(came).as_ref().and_then(call_of)
+    }
+
     fn read_again(&self, came: &Came) -> Option<Result<SipMessage, SipParseError>> {
         let is_reliable = match came.way {
             Way::In(_, face) | Way::Back(_, face) => self.is_reliable(face),

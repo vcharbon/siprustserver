@@ -477,7 +477,7 @@ impl ProxyCore {
                 Err(panic) => Box::pin(self.panicked(panic, &came)).await,
             };
             self.pulse.waiting(self.shard);
-            panics.note(handled);
+            panics.note(handled, || self.call_read_again(&came));
         }
     }
 }

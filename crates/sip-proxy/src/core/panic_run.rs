@@ -19,11 +19,11 @@ const FATAL_CALLS_IN_A_ROW: usize = 32;
 /// the first is spent by then (RFC 3261 §17.1.1.2, §17.1.2.2).
 const RUN_SPACING: Duration = Duration::from_millis(TIMER_F);
 
-/// The calls whose message the loop panicked on since it last served one, by Call-ID, each panic
-/// at most [`RUN_SPACING`] behind the one before; the messages of no call count as one, so the
-/// supervision of a peer, each OPTIONS of a Call-ID of its own, never ends the loop. A
-/// message of a call served ends the run; what reaches a loop that serves no call leaves it as
-/// it stands ([`Handled::Taken`]).
+/// The calls whose message the loop panicked on since it last served another, by Call-ID, each
+/// panic at most [`RUN_SPACING`] behind the one before. What no call reads of counts as one, and
+/// so do all OPTIONS. A message served of a call outside the run ends it. What reaches a loop
+/// that serves no other call leaves it as it stands: the rest of a call of the run, the ACK of
+/// its refusal among it, and what is of no call ([`Handled::Taken`]).
 #[derive(Default)]
 pub(super) struct PanicRun {
     calls: HashSet<Option<String>>,
@@ -31,11 +31,16 @@ pub(super) struct PanicRun {
 }
 
 impl PanicRun {
-    /// Note how a message's handling ended; the panic that makes the run
-    /// [`FATAL_CALLS_IN_A_ROW`] long goes on.
-    pub(super) fn note(&mut self, handled: Handled) {
+    /// Note how a message's handling ended, a message of the call `call` reads; the panic that
+    /// makes the run [`FATAL_CALLS_IN_A_ROW`] long goes on.
+    pub(super) fn note(&mut self, handled: Handled, call: impl FnOnce() -> Option<String>) {
         let (panic, call) = match handled {
-            Handled::Served => return self.calls.clear(),
+            Handled::Served => {
+                if !self.calls.is_empty() && !self.calls.contains(&call()) {
+                    self.calls.clear();
+                }
+                return;
+            }
             Handled::Taken => return,
             Handled::Panicked { panic, call } => (panic, call),
         };
