@@ -2,6 +2,7 @@
 # owns process-global state, so the process boundary is its isolation.
 # `<path> <reason>`, checked by scripts/check-test-layout.sh in `just test`.
 crates/b2bua/tests/hydration_trace_adoption.rs installs the process trace registry
+crates/b2bua/tests/store_write_alloc.rs installs the global allocation counter
 crates/b2bua/tests/trace_alloc_budget.rs installs the global allocation counter
 crates/b2bua-core/tests/dialog_session_alloc.rs installs the global allocation counter
 crates/b2bua-harness/tests/per_call_trace.rs installs the process trace registry
