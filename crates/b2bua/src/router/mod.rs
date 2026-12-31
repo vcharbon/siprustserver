@@ -114,6 +114,8 @@ mod record_cap_tests;
 mod refer_result;
 mod refresh;
 mod refused_request;
+#[cfg(test)]
+mod refused_request_tests;
 mod release;
 mod reply_to;
 mod resend;
