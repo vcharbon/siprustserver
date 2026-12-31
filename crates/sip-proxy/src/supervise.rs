@@ -51,7 +51,7 @@ pub static RESTARTS: Restarts<{ TASKS.len() }> = Restarts::new(TASKS);
 pub const TASK_RESTARTS: Family = Family::counter(
     "sip_proxy_task_restarts_total",
     Labels::Product(&[Dim::new("task", &TASKS)]),
-    "Runs of a long-lived proxy task that panicked and were made again, by task; each one is a defect, expected 0.",
+    "Panics a long-lived proxy task survived, by task: a run made again, or one name lookup or one send that waited on it lost; each one is a defect, expected 0.",
 );
 
 /// The families [`prometheus_text`] renders, in exposition order.

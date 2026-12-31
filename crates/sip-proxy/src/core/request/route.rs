@@ -7,6 +7,7 @@
 //! [`record_route`](super::record_route), self-generated finals in
 //! [`reply`](super::reply).
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::emergency::is_emergency_request;
@@ -18,7 +19,7 @@ use sip_message::{hops, HeaderName, Method, SipMessage, SipRequest};
 use crate::addr::ProxyAddr;
 use crate::branch::stateless_branch;
 use crate::cancel_lru::{invite_txn_key, retransmit_key, CancelEntry, Lifetime};
-use crate::headers::{via_marking_same_face, via_with_cookie};
+use crate::headers::{stated_call, via_marking_same_face, via_with_cookie};
 use crate::observability::metrics::{
     Direction, Face, MessageResult, NoTargetDrop, RoutingDecisionKind,
 };
@@ -301,8 +302,8 @@ impl ProxyCore {
         let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
         let stated = c.cookie.as_ref().or(invite_cookie);
         let whose = self.whose_request(msg, arrival, (egress, &target), stated);
-        let refused =
-            self.send_to(&bytes, &target, call_id.as_str(), egress, on_sent, &whose).await;
+        let call = self.call_of(req, src);
+        let refused = self.send_to(&bytes, &target, call, egress, on_sent, &whose).await;
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;
         }
@@ -314,6 +315,14 @@ impl ProxyCore {
 
         RouteOutcome { decision, target: Some(target) }
     }
+
+    /// The call `req`, received from `src`, takes its share of the name lookups with: the one
+    /// a worker states, whose legs each have a Call-ID of their own, else its Call-ID.
+    fn call_of<'a>(&self, req: &'a SipRequest, src: SocketAddr) -> &'a str {
+        let stated = stated_call(req.top_via()).filter(|_| self.sent_by_a_worker(req, src));
+        stated.unwrap_or_else(|| req.call_id().as_str())
+    }
+
     /// Where `req` goes, by what classified it as `c` and what the hops of its transaction
     /// were, and the cookie of the target it was given; or how it was answered.
     async fn choose_target(

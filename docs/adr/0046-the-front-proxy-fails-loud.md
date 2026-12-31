@@ -91,10 +91,14 @@ entry (5 s) written: a packet leaves within the bound of its lookup or never. A 
 bound starts no further attempt (no second name form). Its in-flight slot stays taken until the
 running attempt returns, so threads stuck on names with no address yet stay at most
 `max_in_flight` (64) per recv shard, and a name is looked up again within about one resolver
-timeout after DNS recovers. One call, by its Call-ID, holds at most 4 running lookups and 8 of
-the packets waiting on a name: past either its packet is dropped, `dropped_call_share`. The
-refresh of a name in use waits behind no new name: it is outside the 64, and counts for a call
-only where that call alone used the name. Of a name's addresses the first the egress socket of
+timeout after DNS recovers. One call holds at most 4 running lookups and 8 of the packets waiting
+on a name, all its legs together, by the call its worker states on its Via (`cr`), else by its
+Call-ID: past either its packet is dropped, `dropped_call_share`. A peer names hosts too, in its
+Contact and Record-Route, so a share for each Call-ID would grow with the legs. The refresh of a
+name in use waits behind no new name: it is outside the 64, and counts for a call only where that
+call alone used the name. Refreshes and new names run on the process's 512 blocking threads, so a
+new name waits for a thread only past 512 hung refreshes less 64 for each shard and face that
+dials names: 384 for one shard of two faces. Of a name's addresses the first the egress socket of
 the packet's face can reach is used and kept for the cache lifetime. An IPv6 socket is
 `IPV6_V6ONLY` (`sip-net`): a face reaches only its own address family.
 

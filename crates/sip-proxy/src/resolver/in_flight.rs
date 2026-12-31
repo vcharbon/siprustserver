@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use super::{Join, OnSent, ResolverConfig};
 
-/// A call, as the hash of its Call-ID.
+/// A call, as the hash of its name.
 pub(super) type Call = u64;
 
 /// Whom a running lookup counts against.
@@ -88,11 +88,11 @@ impl InFlight {
             return Join::Claimed;
         };
         let Some(waiting) = &mut running.waiting else { return Join::Refused };
-        if waiting.len() >= cfg.max_waiting_per_name {
-            return Join::Refused;
-        }
         if waiting.iter().filter(|w| w.call == packet.call).count() >= cfg.max_waiting_per_call {
             return Join::PastShare;
+        }
+        if waiting.len() >= cfg.max_waiting_per_name {
+            return Join::Refused;
         }
         waiting.push(packet.into());
         Join::Waiting
@@ -137,9 +137,17 @@ impl InFlight {
         running.and_then(|lookup| lookup.waiting.take()).unwrap_or_default()
     }
 
-    /// The lookup of `name` returned: it counts against nobody any more.
-    pub(super) fn returned(&mut self, name: &str) {
-        let Some(Lookup { holder, .. }) = self.lookups.remove(name) else { return };
+    /// The lookup of `name` returned: it counts against nobody any more. The packets that
+    /// still wait on it, whom nothing else answers.
+    pub(super) fn returned(&mut self, name: &str) -> Vec<Waiting> {
+        let Some(Lookup { holder, waiting }) = self.lookups.remove(name) else {
+            return Vec::new();
+        };
+        self.discharge(holder);
+        waiting.unwrap_or_default()
+    }
+
+    fn discharge(&mut self, holder: Holder) {
         if matches!(holder, Holder::NewName(_)) {
             self.new_names = self.new_names.saturating_sub(1);
         }
