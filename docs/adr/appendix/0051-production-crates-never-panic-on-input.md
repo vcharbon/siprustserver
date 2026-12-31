@@ -128,9 +128,10 @@ Residuals:
   its originator waits for its own bound;
 - the parties of a decided call ended because it cannot be parked hear nothing from this node: a
   copy its backup serves answers them until it is quiesced;
-- a proxy on which every new INVITE panics does not restart while it serves the calls it has: each
-  message served ends the run. Its new callers are refused at once, for their previous hop to
-  reroute. `sip_proxy_handling_panics_total` and
+- a proxy on which every new INVITE panics does not restart by itself: each message handled ends
+  the run, one of a call it has or the ACK of the 503 it just gave. The run ends a loop that
+  handles nothing. Its new callers are refused at once, for their previous hop to reroute.
+  `sip_proxy_handling_panics_total` and
   `sip_proxy_rejects_total{reason="handling_panicked"}` climb, and the alert `SiprustPanic` fires
   for as long as they do;
 - a request on a connection whose handling panics behind something given to a socket for it is

@@ -95,8 +95,8 @@ def never_fired(rules: str, cases: list[Case]) -> set[str]:
 def defect_cases(rules: str) -> list[Case]:
     """For the rules of counters expected to stay at 0 (their `family` label),
     all at once: each is silent at 0, fires once its counter moves and ends 10
-    minutes later, fires for as long as its counter climbs, fires on a process whose first sample is above 0, and stays
-    silent when the scrapes of an old process with an old defect resume."""
+    minutes later, fires for as long as its counter climbs, fires on a process
+    whose first sample is above 0, and stays silent when the scrapes of an old process with an old defect resume."""
     labels = 'pod="p",instance="p:1",task="t",lock="l",invariant="i",kind="defect",cap="c"'
     ruled = [(r["alert"], r["labels"]["severity"], r["labels"]["family"]) for r in rules_of(rules)]
     alerts = {"/".join(r) for r in ruled}

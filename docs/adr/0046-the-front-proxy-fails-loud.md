@@ -98,7 +98,8 @@ Contact and Record-Route, so a share for each Call-ID would grow with the legs. 
 name in use waits behind no new name: it is outside the 64, and counts for a call only where that
 call alone used the name. Refreshes and new names run on the process's 512 blocking threads, so a
 new name waits for a thread only past 512 hung refreshes less 64 for each shard and face that
-dials names: 384 for one shard of two faces. Of a name's addresses the first the egress socket of
+dials names: 384 for one shard of two
+faces, 256 for four shards that dial on one. Of a name's addresses the first the egress socket of
 the packet's face can reach is used and kept for the cache lifetime. An IPv6 socket is
 `IPV6_V6ONLY` (`sip-net`): a face reaches only its own address family.
 
