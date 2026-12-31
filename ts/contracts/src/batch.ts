@@ -7,7 +7,8 @@
  * - The batch-spec the process is started on: the lane, its scratch and the
  *   one side-row directory of the batch; a lane's own wiring rides beside it.
  * - The lines: a run-spec path per line in; per line out one of `ready` (the
- *   process serves its lane), `settled` (on a lane whose cells hold a window
+ *   process serves its lane), `calls` (how the calls of one running run-spec
+ *   stand, at each change), `settled` (on a lane whose cells hold a window
  *   past their settle, one run-spec settled: the harness's pace counts it
  *   ended, its `cell` line still to come), `cell` (one run-spec ended, in the `replay
  *   <run-spec>` exit vocabulary), `end` (the batch's cleanup gate, once its
@@ -75,6 +76,18 @@ export const CellLine = Schema.Struct({
 })
 export interface CellLine extends Schema.Schema.Type<typeof CellLine> {}
 
+/**
+ * How the calls of one running run-spec stand from now on, as their callers
+ * see them: `ringing` since a provisional above 100, `up` since a 2xx, `over`
+ * since a failure final or a BYE. Of several calls it says the furthest: `up`
+ * while one is. Progress alone: the verdict is the `cell` line's.
+ */
+export const CallsLine = Schema.Struct({
+  spec: Schema.String,
+  state: Schema.Literals(["ringing", "up", "over"])
+})
+export interface CallsLine extends Schema.Schema.Type<typeof CallsLine> {}
+
 /** One run-spec settled in the process, its window running on: its verdict is its `cell` line's. */
 export const SettledLine = Schema.Struct({
   spec: Schema.String
@@ -126,6 +139,7 @@ export interface InjectLine extends Schema.Schema.Type<typeof InjectLine> {}
 /** One line the process writes: exactly one of its keys is set. */
 export const Line = Schema.Struct({
   ready: Schema.optional(Schema.Unknown),
+  calls: Schema.optional(CallsLine),
   settled: Schema.optional(SettledLine),
   cell: Schema.optional(CellLine),
   end: Schema.optional(EndLine),
@@ -151,7 +165,7 @@ export const hangupLine = (specs?: ReadonlyArray<string>): string => JSON.string
 export const gatesLine = (ask: number): string => JSON.stringify({ gates: { ask } })
 
 /** The keys that make a JSON object a protocol line. */
-const KEYS = ["ready", "settled", "cell", "end", "gates", "inject"] as const
+const KEYS = ["ready", "calls", "settled", "cell", "end", "gates", "inject"] as const
 
 /**
  * How one line the process wrote reads: a protocol `line`; `malformed`, a JSON

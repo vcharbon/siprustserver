@@ -10,6 +10,12 @@ export const answered = defineBasicCase({ title: "answered", shape: "basic_call"
 export const dialling = (user: string) =>
   defineBasicCase({ title: "answered", shape: "basic_call", ...PARTIES, callee: `sip:${user}@biloxi.example.com`, final: [{ field: "status", eq: 200 }] })
 
+/** Three calls, each to a number of its own, that ring for `ringsMs` then stay up for `holdsMs`. */
+export const three = (params: { readonly ringsMs: number; readonly holdsMs: number }) =>
+  ["5550101", "5550102", "5550103"].map((number) =>
+    defineBasicCase({ title: `to ${number}`, shape: "basic_call", ...PARTIES, callee: `sip:${number}@biloxi.example.com`, params, final: [{ field: "status", eq: 200 }] })
+  )
+
 /** A call the callee rejects with a 486. */
 export const busy = defineBasicCase({ title: "busy", shape: "invite_reject", ...PARTIES, final: [{ field: "status", eq: 486 }] })
 

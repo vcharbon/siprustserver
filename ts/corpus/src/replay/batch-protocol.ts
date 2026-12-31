@@ -58,6 +58,9 @@ export type InjectAsk = Batch.InjectLine
  */
 export type Injector = (ask: InjectAsk) => Effect.Effect<void, string>
 
+/** How the calls of a running cell stand, as their callers see them. */
+export type CallState = Batch.CallsLine["state"]
+
 /** A batch process, as the batch holds it. */
 export interface BatchHost {
   /** Its process, where it says so. */
@@ -66,10 +69,16 @@ export interface BatchHost {
    * Runs one cell's run-spec in the process, the injects it asks performed by
    * `injector`, refused where none is given; `onSettled` told once where the
    * process says the cell settled while its window runs on, before the run
-   * resolves on its cell line. An interrupted run hangs its cell up first
+   * resolves on its cell line; `onCalls` told each change the process says of
+   * how the cell's calls stand. An interrupted run hangs its cell up first
    * ({@link hangup}), so its caller goes on once the call has ended.
    */
-  readonly run: (specPath: string, injector?: Injector, onSettled?: () => void) => Effect.Effect<ReplayCli.RunReport>
+  readonly run: (
+    specPath: string,
+    injector?: Injector,
+    onSettled?: () => void,
+    onCalls?: (state: CallState) => void
+  ) => Effect.Effect<ReplayCli.RunReport>
   /** How the process died, if it has; `undefined` while it lives. */
   readonly died: () => string | undefined
   /** Closes the process's input once every cell ended, and resolves on what the SUT still held (`undefined` clean). */

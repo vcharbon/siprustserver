@@ -7,7 +7,7 @@
  */
 import { CELL_MEMORY_MAX, type Borrowed } from "@sip/campaign-runner/replay"
 import { LaneHosting, StandingLanes } from "@sip/corpus"
-import type { BatchHost, GatesRead, SutHandle } from "@sip/corpus/replay/batch-protocol"
+import type { BatchHost, CallState, GatesRead, SutHandle } from "@sip/corpus/replay/batch-protocol"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
@@ -29,6 +29,8 @@ export type Lent = Omit<Borrowed, "box">
 export interface Hears {
   /** The calls of the cell of `spec` are over. */
   readonly ended: (spec: string) => void
+  /** How those calls stand from now on, while they go on. */
+  readonly stands: (spec: string, state: CallState) => void
   /** That cell ended and did not pass. */
   readonly failed: (spec: string) => void
 }
@@ -102,7 +104,7 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
         if (count === cells && windows.size > 0) void Effect.runFork(host.hangup([...windows]))
       }
     }
-    const run: BatchHost["run"] = (spec, injector, onSettled) =>
+    const run: BatchHost["run"] = (spec, injector, onSettled, onCalls) =>
       Effect.suspend(() => {
         const over = counted(spec)
         const settled = () => {
@@ -110,7 +112,11 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
           onSettled?.()
           over()
         }
-        return Effect.map(host.run(spec, injector, settled), (report) => {
+        const stands = (state: CallState) => {
+          onCalls?.(state)
+          hears.stands(spec, state)
+        }
+        return Effect.map(host.run(spec, injector, settled, stands), (report) => {
           const settledBefore = windows.delete(spec)
           over()
           if (report.stderr.startsWith(MISWIRED) || report.stdout.startsWith(MISWIRED)) renew("its wiring did not hold in an earlier run")

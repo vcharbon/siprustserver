@@ -61,6 +61,8 @@ export interface SessionHost {
   readonly aside: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** States how far the call that runs has come, in place of what it stated before. */
   readonly progress: (line: string) => Effect.Effect<void>
+  /** Keeps `value`, the result so far of a function that a stop cuts short, for whoever waits for the call; where no stop asked for the end of that call, it is dropped. */
+  readonly leaves: (value: unknown) => Effect.Effect<void>
   /** States the lanes the module holds for the session, in place of those it stated before. */
   readonly holds: (lanes: ReadonlyArray<string>) => Effect.Effect<void>
   /** Has `stop` asked of each target that is no call of the session, `lane:<name>` for one, as every module's is: each stops its own part. */

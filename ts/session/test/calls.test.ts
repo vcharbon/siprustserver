@@ -88,6 +88,21 @@ const never = 1`)
       expect(yield* Effect.flip(session.stop("r9"))).toMatchObject({ _tag: "NothingToStop", next: "No call runs." })
     }), { modules }))
 
+it("gives by its id the result of what a stop cut short, after later calls too, and none of what the code itself gave up", () =>
+  inSession((session) =>
+    Effect.gen(function*() {
+      yield* session.begin("yield* Effect.timeoutOption(hold(\"given up\"), 1)\nconst before = 1\nyield* hold(\"a\")")
+      yield* session.run("while (calls()[0]!.progress !== \"at gate a\") yield* Effect.sleep(\"5 millis\")")
+      yield* session.begin("yield* Effect.all([hold(\"b\"), hold(\"c\")], { concurrency: 2 })")
+      yield* session.begin("yield* pass(\"d\")")
+      expect(yield* session.stop("r1")).toMatchObject({ said: "r1 is stopped: `wait(\"r1\")` has its result", names: ["before"] })
+      for (const id of ["r3", "r4"]) yield* session.stop(id)
+      expect(valueOf(yield* session.run("yield* wait(\"r1\")"))).toBe("{ _tag: 'Stopped', id: 'r1', value: 'a', names: { before: 1 } }")
+      expect(valueOf(yield* session.run("yield* wait(\"r3\")"))).toContain("value: [ 'b', 'c' ]")
+      expect(valueOf(yield* session.run("yield* wait(\"r4\")"))).toContain("_tag: 'Failed'")
+      expect(yield* session.stop("r1")).toMatchObject({ said: "r1 had already ended" })
+    }), { modules }))
+
 it("says so when a stopped call still cleans up at the end of the bound", () =>
   inSession((session) =>
     Effect.gen(function*() {

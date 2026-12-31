@@ -57,7 +57,16 @@ A session that gives no answer is an error of the tool (`isError`, its `next` in
 `calls()` lists them. `output(id)` is what one printed so far, `wait(id, seconds)` its value and
 its variables once it ends, else that it still runs. Without `seconds` it waits as long as the call that asks
 has until its own answer. A call whose value is such a wait, or that is still in one when its answer is due,
-answers `Running` with the id and the progress of the call waited for while that one goes on. Code that names a variable of a call still running is
+answers `Running` with the id and the progress of the call waited for while that one goes on.
+
+A stopped call is `Failed` with its interruption, unless the stop cut short a function that has a result so
+far. The wait then gives `Stopped`, that result as its `value`, and the answer of `stop` says so:
+``r5 is stopped: `wait("r5")` has its result``. A stop that cut several such functions gives a list of their
+results. The function hands its result to the session as its cleanup ends (`SessionHost.leaves`); the session
+keeps it only where a stop asked for the end of that call, so what the code itself gave up earlier is not
+taken for it. The session knows nothing of a run, and an answer of `run_code` keeps its five cases.
+
+Code that names a variable of a call still running is
 `Rejected`, and the error names that call, also when an earlier call had set the name. Code that declares the name
 of a function of the session, a module's too, is `Rejected`.
 
@@ -135,7 +144,8 @@ the reason. So is one that would pass but for a claim that nothing on the lane a
 the claim and what would answer it. A stored campaign counts that case as passed, and its result page
 shows the claim. A case that claims nothing of its call records is not judged on them. The correlation windows
 end with the last call of the run. A run that is stopped answers what it has: its calls ended by the
-close of item 12, the cases it did not reach `stopped`. `lanes()` keeps that result as `last`.
+close of item 12, the cases it did not reach `stopped`. The id of its call gives that result for as long as
+the session lasts (§5). `lanes()` has it as `last` until the next run on that lane ends.
 
 A reason names the message by its leg (`A final status: expected 404, seen 486`), in the same words on
 every lane. The first reason of an `error` is why nothing was judged.
@@ -208,7 +218,9 @@ is on the job's row, and a stop ends it.
 Runs side by side may slow each other. A run on a real clock names the runs that were beside it, and
 the box's CPU pressure where it was high, in its result and on each red cell.
 
-## 11. The batch process's new input lines
+## 11. The batch process's new lines
+
+It reads two:
 
 - `{"hangup":{"specs":[…]}}`: the scripts of the cells named, or of every running cell when `specs`
   is absent, stop where they are, and the generic close ends their calls within 10 s. In this close
@@ -226,6 +238,14 @@ the box's CPU pressure where it was high, in its result and on each red cell.
   The end's own gates cover only the cells no ask did, and no later ask judges or writes a cell
   again. An ask charges its cells only where the system holds more than the last ask read. The gate
   still fails while the system holds calls from before, and says so.
+
+It writes one more, `{"calls":{"spec":…,"state":"ringing"|"up"|"over"}}`, each time the calls of a running
+cell change state as their callers see them: a first provisional above 100 to the initial INVITE, a 2xx to
+it, a failure final or a BYE. A repeat and a re-INVITE change nothing. A cell of several calls is up while one
+of them is, else ringing while one rings. Every hosted lane has the line, the simulated one none. It is
+progress alone: no verdict reads it, a cell may end without an `over`, and a line that does not decode is said
+on stderr. A session counts the cells by it: `0 of 3 cases over on reference, 1 ringing, 2 up`, a state that
+no call is in left out. A campaign does not listen.
 
 A stop writes `hangup` and reads the cell lines before it interrupts anything, whatever grace the
 stop carries. A replay job told to stop places no call after it, and a cell it hung up stays

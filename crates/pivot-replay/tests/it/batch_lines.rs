@@ -64,6 +64,8 @@ pub(crate) struct Batch {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
+    /// Its `calls` lines, apart from the others: they come beside them.
+    states: Receiver<serde_json::Value>,
 }
 
 impl Batch {
@@ -96,14 +98,17 @@ impl Batch {
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().expect("its stdout"));
         let (said, lines) = std::sync::mpsc::channel();
+        let (stated, states) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in stdout.lines().map_while(Result::ok) {
-                if said.send(line).is_err() {
+                if line.starts_with(r#"{"calls""#) {
+                    let _ = stated.send(serde_json::from_str(&line).expect("a JSON line"));
+                } else if said.send(line).is_err() {
                     return;
                 }
             }
         });
-        let batch = Batch { child, stdin, lines };
+        let batch = Batch { child, stdin, lines, states };
         let ready = batch.line();
         assert!(ready["ready"].is_object(), "the ready line first: {ready}");
         batch
@@ -121,7 +126,7 @@ impl Batch {
         stdin.flush().expect("flushed");
     }
 
-    /// The next protocol line.
+    /// The next protocol line, a `calls` one apart ([`Batch::state_of`]).
     pub(crate) fn line(&self) -> serde_json::Value {
         self.line_within(PATIENCE).expect("a line before the batch's lines ended")
     }
@@ -134,6 +139,13 @@ impl Batch {
             Err(RecvTimeoutError::Disconnected) => None,
             Err(RecvTimeoutError::Timeout) => panic!("the batch wrote no line within {within:?}"),
         }
+    }
+
+    /// The state its next `calls` line gives the calls of the cell `spec`.
+    pub(crate) fn state_of(&self, spec: &str) -> String {
+        let line = self.states.recv_timeout(PATIENCE).expect("a calls line");
+        assert_eq!(line["calls"]["spec"], spec, "{line}");
+        line["calls"]["state"].as_str().expect("a state").to_string()
     }
 
     /// Whether the batch writes nothing for `span`, its lines still open.

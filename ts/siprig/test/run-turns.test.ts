@@ -1,4 +1,4 @@
-/** Which runs are told that their calls go one after another, or wait for a number that a failed call keeps. */
+/** How many calls of a run ring or are up, which runs are told that their calls go one after another, or wait for a number that a failed call keeps. */
 import { CallFlow, defineBasicCase, defineFlow } from "@sip/basic-case"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
@@ -29,6 +29,33 @@ describe("the calls of a run that go one after another", () => {
     const unknown = dialOf(defineFlow({ title: "none", ...PARTIES, note: "no call" }, flow).document)
     expect(inTurnOf(4, [one, other, unknown, unknown])).toBeUndefined()
     expect(inTurnOf(1, [one, one, again])).toBeUndefined()
+  })
+})
+
+describe("the progress of a run", () => {
+  it("counts the calls that ring and those that are up, and leaves out a state that no call is in", async () => {
+    const said: Array<string> = []
+    const { begins, hears } = followed("lab", { concurrency: 3, dials: new Map(), numbers: new RunNumbers() }, (line) => Effect.sync(() => void said.push(line)))
+    await Effect.runPromise(begins(["a", "b", "c"]))
+    for (const cell of ["a", "b", "c"]) hears.stands(`/specs/${cell}.json`, "ringing")
+    hears.stands("/specs/a.json", "up")
+    hears.stands("/specs/b.json", "over")
+    hears.stands("/specs/c.json", "up")
+    hears.ended("/specs/a.json")
+    hears.stands("/specs/a.json", "up")
+    hears.ended("/specs/c.json")
+    expect(said).toEqual([
+      "0 of 3 cases over on lab",
+      "0 of 3 cases over on lab, 1 ringing",
+      "0 of 3 cases over on lab, 2 ringing",
+      "0 of 3 cases over on lab, 3 ringing",
+      "0 of 3 cases over on lab, 2 ringing, 1 up",
+      "0 of 3 cases over on lab, 1 ringing, 1 up",
+      "0 of 3 cases over on lab, 2 up",
+      "1 of 3 cases over on lab, 1 up",
+      "1 of 3 cases over on lab, 1 up",
+      "2 of 3 cases over on lab"
+    ])
   })
 })
 

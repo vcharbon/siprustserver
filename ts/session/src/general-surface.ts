@@ -28,9 +28,10 @@ export interface CallError {
   readonly next?: string
 }
 
-/** A call waited for: how it ended with the values it set, or that it still runs. */
+/** A call waited for: how it ended with the values it set, or that it still runs. `Stopped`: a stop ended it, and `value` is the result so far of the function it cut short, a list of them where it cut several; a stopped call that has none is `Failed`. */
 export type Waited =
   | { readonly _tag: "Done"; readonly id: string; readonly value: unknown; readonly names: Readonly<Record<string, unknown>> }
+  | { readonly _tag: "Stopped"; readonly id: string; readonly value: unknown; readonly names: Readonly<Record<string, unknown>> }
   | { readonly _tag: "Failed"; readonly id: string; readonly error: CallError; readonly names: Readonly<Record<string, unknown>> }
   | { readonly _tag: "Running"; readonly id: string; readonly since: string; readonly progress?: string }
 

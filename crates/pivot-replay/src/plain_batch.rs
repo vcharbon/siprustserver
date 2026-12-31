@@ -202,6 +202,7 @@ impl Registered for PlainBatch {
             trunk: "",
             multiplexed: host.multiplexed.as_ref(),
             hangup: host.hangup(&cell_spec),
+            on_call_state: host.on_call_state(&cell_spec),
         };
         let system = PlainHosted {
             host,

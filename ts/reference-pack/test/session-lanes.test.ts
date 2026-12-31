@@ -82,6 +82,35 @@ describe.skipIf(skipping)("a lane that a session keeps up", () => {
         expect(standing(place)).toEqual([])
       })))
 
+  it("tells how many calls ring and how many are up, and gives each stopped run by the id of its call after a later one", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { id } = yield* opened(place)
+        yield* asked(place, id, CASES)
+        const long = 600_000
+        const cut = (params: { readonly ringsMs: number; readonly holdsMs: number }, progress: string) =>
+          Effect.gen(function*() {
+            const running = yield* asked(place, id, `yield* run(three(${JSON.stringify(params)}), { lane: "reference" })`, 0)
+            const call = running._tag === "Running" ? running.id : expect.fail(JSON.stringify(running))
+            yield* valued(place, id, `while (calls().find((one) => one.id === "${call}")?.progress !== "${progress}") yield* Effect.sleep("20 millis")`, "true")
+            expect(yield* SessionClient.stop(place.root, id, call)).toMatchObject({ said: `${call} is stopped: \`wait("${call}")\` has its result` })
+            return call
+          })
+        const ringing = yield* cut({ ringsMs: long, holdsMs: 0 }, "0 of 3 cases over on reference, 3 ringing")
+        const up = yield* cut({ ringsMs: 0, holdsMs: long }, "0 of 3 cases over on reference, 3 up")
+        expect(yield* ranOnce(place, id)).toEqual(["pass", []])
+        for (const [call, method] of [[ringing, "CANCEL"], [up, "BYE"]]) {
+          const [tag, stopped, ended] = yield* valued(
+            place,
+            id,
+            `const ${call}cut = yield* wait("${call}")
+const ${call}run = (${call}cut._tag === "Stopped" ? ${call}cut.value : undefined) as typeof green`,
+            `[${call}cut._tag, ${call}run.stopped, ${call}run.results.map((one) => [one.status, one.messages.some((message) => message.method === "${method}")])]`
+          )
+          expect([tag, stopped, ended]).toEqual(["Stopped", 3, [["stopped", true], ["stopped", true], ["stopped", true]]])
+        }
+      })))
+
   it("stands again once its system or its batch process was killed", () =>
     onReference((place) =>
       Effect.gen(function*() {

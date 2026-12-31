@@ -20,6 +20,10 @@ export const sessionModule: SessionModule = {
       }
       const functions: Gates = {
         pass: (name) => Effect.andThen(host.progress(`at gate ${name}`), gate(name).await),
+        hold: (name) =>
+          Effect.andThen(host.progress(`at gate ${name}`), gate(name).await).pipe(
+            Effect.onInterrupt(() => Effect.andThen(Effect.yieldNow, host.leaves(name)))
+          ),
         open: (name) => gate(name).open,
         option: (name) => host.options[name],
         jobs: { start: () => Effect.succeed(new StartedJob(12, "campaign", "/jobs/12")) }

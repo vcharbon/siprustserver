@@ -1,4 +1,5 @@
-/** How far a run has come on its lane, stated as its cells end, and what its calls wait for where the lane tells them apart by the number dialled. */
+/** How far a run has come on its lane, stated as its calls ring, are up and end, and what its calls wait for where the lane tells them apart by the number dialled. */
+import type { CallState } from "@sip/corpus/replay/batch-protocol"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as path from "node:path"
@@ -18,6 +19,8 @@ export interface Followed {
 /** A run on the lane `lane` followed: `progress` hears of each step, `notes` is what its result says of the waits. */
 export const followed = (lane: string, { concurrency, dials, numbers }: Followed, progress: (line: string) => Effect.Effect<void>) => {
   const left = new Set<string>()
+  /** The cells whose calls ring or are up. */
+  const standing = new Map<string, CallState>()
   const waited = new Set<string>()
   let total = 0
   let inTurn: string | undefined
@@ -26,11 +29,17 @@ export const followed = (lane: string, { concurrency, dials, numbers }: Followed
     return number === undefined ? [] : [number]
   }
 
+  /** `2 ringing` for the cells in `state`; nothing where there is none. */
+  const counted = (state: CallState): ReadonlyArray<string> => {
+    const count = [...standing.values()].filter((one) => one === state).length
+    return count === 0 ? [] : [`${count} ${state}`]
+  }
+
   const states = Effect.gen(function*() {
     const kept = numbers.keptOf([...left].flatMap(numbersOf), yield* Clock.currentTimeMillis)
     for (const number of kept) waited.add(number)
     yield* progress([
-      `${total - left.size} of ${total} cases over on ${lane}`,
+      [`${total - left.size} of ${total} cases over on ${lane}`, ...counted("ringing"), ...counted("up")].join(", "),
       ...(inTurn === undefined || left.size === 0 ? [] : [inTurn]),
       ...(kept.length === 0 ? [] : [numbers.waitingFor(kept)])
     ].join("; "))
@@ -40,6 +49,12 @@ export const followed = (lane: string, { concurrency, dials, numbers }: Followed
   const hears: Hears = {
     ended: (spec) => {
       left.delete(cellOf(spec))
+      standing.delete(cellOf(spec))
+      void Effect.runFork(states)
+    },
+    stands: (spec, state) => {
+      if (state === "over") standing.delete(cellOf(spec))
+      else if (left.has(cellOf(spec))) standing.set(cellOf(spec), state)
       void Effect.runFork(states)
     },
     failed: (spec) => {

@@ -97,7 +97,7 @@ const NEXT_UNREADY = "Correct what it says, then run again."
 /** The lanes of the session `host`, its runs and stands in a scope of their own that `scope` closes. */
 export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L extends LaneView.View, R>(
   pack: LanePack<C, L, R | Services>,
-  host: Pick<SessionHost, "id" | "directory" | "holds" | "progress" | "aside">,
+  host: Pick<SessionHost, "id" | "directory" | "holds" | "progress" | "leaves" | "aside">,
   idle: Duration.Duration
 ) {
   const work = yield* Scope.make()
@@ -305,7 +305,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
 
   const bundleOf = (directory: string, cell: Pick<Cell, "id">): string => path.join(directory, "bundles", bundleNameOf(cell, 1))
 
-  /** Runs `placed` on the lane `id` once it is its turn there. An interruption ends its calls first; the result stays the lane's last. */
+  /** Runs `placed` on the lane `id` once it is its turn there. An interruption ends its calls first; the result stays the lane's last, and the session's call leaves it. */
   const run = Effect.fn("RunLanes.run")(function*(id: string, placed: Placed<C, L>) {
     const keeper = keeperOf(id)
     const context = yield* Effect.context()
@@ -341,7 +341,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
         keeper.runs.add(running)
         yield* keeper.turn.withPermits(1)(turn).pipe(Effect.interruptible, Effect.ensuring(over), host.aside, Effect.forkIn(work))
         return yield* restore(Deferred.await(result)).pipe(
-          Effect.onInterrupt(() => Effect.andThen(running.stop, Effect.exit(Deferred.await(result))))
+          Effect.onInterrupt(() => Effect.andThen(running.stop, Effect.ignore(Effect.flatMap(Deferred.await(result), host.leaves))))
         )
       })
     )

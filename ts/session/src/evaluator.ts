@@ -97,6 +97,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
         const call = calls.current()
         if (call !== undefined) call.progress = line
       }),
+    leaves: (value) => Effect.sync(() => calls.leave(value)),
     holds: (lanes) =>
       Effect.suspend(() => {
         held.set(module, lanes)
@@ -165,7 +166,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     const checked = checker.check(calls.next, snippet, carried, (name) => calls.setting(name)?.id)
     if ("errors" in checked) return checked
     const number = calls.next
-    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: new BoundedText(), told: [], due: 0, awaits: new Set(), stopped: false, variables: {} }
+    const call: Call = { number, id: `r${number}`, code, since: now, declared: snippet.declared, types: checked.types, printed: new BoundedText(), told: [], due: 0, awaits: new Set(), stopped: false, left: [], variables: {} }
     calls.add(call)
     return { call, effect: body(call, snippet, carried, checked) }
   }
@@ -259,7 +260,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     yield* Fiber.await(interrupting).pipe(Effect.timeoutOption(cleanUp))
     return answer(call.ended === undefined
       ? `${target} was told to stop and still cleans up after ${Duration.format(cleanUp)}; stop the session to end it`
-      : `${target} is stopped`)
+      : `${target} is stopped${calls.leftBy(call) ? `: \`wait("${target}")\` has its result` : ""}`)
   })
 
   return {

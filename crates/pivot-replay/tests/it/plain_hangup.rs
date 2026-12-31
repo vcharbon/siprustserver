@@ -3,7 +3,8 @@
 //! `cell` line under the exit code of a stopped run, and the other cells run
 //! on. A talking call ends on a BYE from each leg (RFC 3261 §15), a ringing one
 //! on the caller's CANCEL, the 487 it draws and its ACK (§9.1, §17.1.1.3). What
-//! the 10 s of a hang-up leave open is named in the line.
+//! the 10 s of a hang-up leave open is named in the line. The batch's `calls`
+//! lines tell each such call ringing, up and over.
 
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -109,9 +110,12 @@ fn stopped(batch: &Batch, spec: &str) -> String {
 #[test]
 fn a_hangup_ends_a_talking_call_with_a_bye_from_each_leg() {
     let bundles = in_batch("hangup-talking", ("s9", "s10"), &["talking"], |batch, cells| {
+        let spec = &cells[0].0;
+        assert_eq!([batch.state_of(spec), batch.state_of(spec)], ["ringing", "up"]);
         batch.say(&hangup(None));
-        let summary = stopped(batch, &cells[0].0);
+        let summary = stopped(batch, spec);
         assert!(summary.contains("no call left open"), "{summary}");
+        assert_eq!(batch.state_of(spec), "over");
     });
     let out = &bundles[0];
     for leg in ["A", "B"] {
@@ -124,9 +128,12 @@ fn a_hangup_ends_a_talking_call_with_a_bye_from_each_leg() {
 #[test]
 fn a_hangup_cancels_a_ringing_call() {
     let bundles = in_batch("hangup-ringing", ("s5", "s6"), &["ringing"], |batch, cells| {
-        batch.say(&hangup(Some(&[&cells[0].0])));
-        let summary = stopped(batch, &cells[0].0);
+        let spec = &cells[0].0;
+        assert_eq!(batch.state_of(spec), "ringing");
+        batch.say(&hangup(Some(&[spec])));
+        let summary = stopped(batch, spec);
         assert!(summary.contains("no call left open"), "{summary}");
+        assert_eq!(batch.state_of(spec), "over");
     });
     let out = &bundles[0];
     assert!(holds(out, "A", Dir::Out, "CANCEL "), "the caller cancelled");

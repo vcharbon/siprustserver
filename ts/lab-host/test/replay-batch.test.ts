@@ -123,6 +123,21 @@ describe("a gates ask", () => {
   })
 })
 
+describe("the calls lines", () => {
+  it("tell the run of their own cell how its calls stand, one that does not read told to nobody", async () => {
+    const { host, did, say } = await batch()
+    const heard: Array<string> = []
+    const runs = ["a", "b"].map((name) =>
+      Effect.runPromise(host.run(`/specs/${name}.json`, undefined, undefined, (state) => void heard.push(`${name} ${state}`))))
+    await vi.waitFor(() => expect(did).toHaveLength(2))
+    const states: ReadonlyArray<readonly [string, string]> = [["a", "ringing"], ["b", "ringing"], ["a", "gone"], ["a", "up"], ["b", "over"]]
+    for (const [name, state] of states) say({ calls: { spec: `/specs/${name}.json`, state } })
+    for (const name of ["a", "b"]) say({ cell: { spec: `/specs/${name}.json`, exit: 0, summary: "" } })
+    expect((await Promise.all(runs)).map((report) => report.exitCode)).toEqual([0, 0])
+    expect(heard).toEqual(["a ringing", "b ringing", "a up", "b over"])
+  })
+})
+
 describe("the protocol's lines", () => {
   it("read a gates answer as the end's fields under the number of its ask", () => {
     const line = { gates: { ask: 3, dirty: null, gates: [{ name: "reap", answer: "pass" }] } }

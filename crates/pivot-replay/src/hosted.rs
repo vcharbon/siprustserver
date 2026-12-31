@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pivot_interpreter::{
-    Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, Outcome, Window,
+    Booking, DialogIdentity, HangUp, Injector, Lane, LaneEvents, LegTap, Outcome, Window,
 };
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
@@ -37,6 +37,7 @@ use sip_mux::RELEASE_HOLD;
 
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
+use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
@@ -103,6 +104,9 @@ pub struct HostedLane<'a> {
     pub multiplexed: Option<&'a Multiplexed>,
     /// What tells the cell to hang up (`crate::batch::Host::hangup`).
     pub hangup: HangUp,
+    /// What is told how the cell's calls stand
+    /// (`crate::batch::Host::on_call_state`); `None` where nobody asks.
+    pub on_call_state: Option<OnCallState>,
 }
 
 impl HostedLane<'_> {
@@ -321,6 +325,10 @@ fn body(
         .into_iter()
         .fold(config, |config, (call, (name, value))| config.with_call_header(call, name, value));
     let (config, events) = run.directed(config);
+    let states = lane
+        .on_call_state
+        .clone()
+        .map(|tell| Arc::new(CallStates::of(&case.document, tell)) as Arc<dyn LegTap>);
     let lane_cfg = Lane {
         reader: run.reader(&agents)?,
         agents,
@@ -334,7 +342,7 @@ fn body(
         composer: &composer,
         events,
         injector: run.injector(),
-        tap: director.as_ref().map(Director::tap),
+        tap: call_state::all([director.as_ref().map(Director::tap), states]),
         window: match lane.multiplexed {
             Some(multiplexed) => Window { span: multiplexed.window(), opened: run.settled() },
             None => Window::NONE,

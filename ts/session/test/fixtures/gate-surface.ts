@@ -17,4 +17,6 @@ export interface Gates {
     /** Starts a job. It answers its page. */
     start(): Effect.Effect<Job>
   }
+  /** Waits until the gate opens. A stop meanwhile leaves the gate's name as its result. */
+  hold(gate: string): Effect.Effect<void>
 }

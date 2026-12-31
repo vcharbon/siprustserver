@@ -1,11 +1,12 @@
 //! The batch's protocol lines on stdout, one JSON object each: `ready`,
-//! `settled`, `cell`, `inject`, `gates` and `end`. A product pins every shape it writes beside its
-//! crate, where its batch client's suite decodes the same file.
+//! `calls`, `settled`, `cell`, `inject`, `gates` and `end`. A product pins every shape it writes
+//! beside its crate, where its batch client's suite decodes the same file.
 
 use pivot_interpreter::InjectRequest;
 use serde::Serialize;
 
 use super::End;
+use crate::lanes::call_state::CallState;
 
 /// One cell's line on the batch's stdout.
 #[derive(Debug, Serialize)]
@@ -30,6 +31,12 @@ pub fn ready_line(backend: &str, nofile: &str, seed: u64) -> serde_json::Value {
 /// One cell's line.
 pub fn cell_line(line: &CellLine) -> serde_json::Value {
     serde_json::json!({ "cell": line })
+}
+
+/// The `calls` line of the cell whose run-spec is `spec`, as its `cell` line
+/// names it: how its calls stand from now on.
+pub fn calls_line(spec: &str, state: CallState) -> serde_json::Value {
+    serde_json::json!({ "calls": { "spec": spec, "state": state } })
 }
 
 /// The `settled` line of the cell whose run-spec is `spec`, as its `cell`

@@ -33,7 +33,8 @@
  * ask id, spec and node: `injected` once it did its work, `refused` with its
  * words; a cell run with no injector has each inject refused ({@link NO_STEP}).
  * A `settled` line tells the cell's run its `onSettled` once, before its cell
- * line resolves the run; one that does not decode tells nobody.
+ * line resolves the run, and each `calls` line its `onCalls`; one that does
+ * not decode tells nobody.
  * An `inject` line that does not decode but names its ask id, spec and node is
  * refused with why, and its cell, once its line came, is an environment
  * failure naming why; one naming less fails its cell at once.
@@ -41,7 +42,7 @@
  * The simulated lane has no batch process: its cell builds its backend in-process.
  */
 import { Batch } from "@sip/contracts"
-import type { BatchHost, ContextsReport, InjectAsk, Injector } from "@sip/corpus/replay/batch-protocol"
+import type { BatchHost, CallState, ContextsReport, InjectAsk, Injector } from "@sip/corpus/replay/batch-protocol"
 import type { LaneView } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
 import * as Effect from "effect/Effect"
@@ -109,6 +110,9 @@ export interface Host extends BatchHost {
    */
   readonly judged: () => boolean
 }
+
+/** What a cell's run is told while it goes on: that it settled, and how its calls stand. */
+type Told = [onSettled?: () => void, onCalls?: (state: CallState) => void]
 
 /** What a batch process is stood with. */
 export interface Request {
@@ -262,6 +266,8 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   const unreadAsks = new Map<string, string>()
   /** Per running cell given one, what its `settled` line tells. */
   const settles = new Map<string, () => void>()
+  /** Per running cell given one, what each of its `calls` lines tells. */
+  const callers = new Map<string, (state: CallState) => void>()
   let exit: string | undefined
   let ended: ((dirty: string | undefined) => void) | undefined
   let endLine:
@@ -362,7 +368,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   const malformed = (read: Extract<Batch.Read, { readonly _tag: "malformed" }>) => {
     const why = `the ${lane} batch process wrote ${read.key === "inject" ? "an" : "a"} ${read.key} line that does not decode: ${read.why}`
     if (read.key === "inject") return malformedInject(read, why)
-    if (read.key === "settled") return void process.stderr.write(`[replay batch] ${why}\n`)
+    if (read.key === "settled" || read.key === "calls") return void process.stderr.write(`[replay batch] ${why}\n`)
     if (read.key === "cell") {
       const resume = read.spec === undefined ? undefined : pending.get(read.spec)
       if (resume === undefined) return lost(why)
@@ -391,6 +397,8 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       isReady = true
       readyLine = JSON.stringify(parsed.ready)
       readied?.(undefined)
+    } else if (parsed.calls !== undefined) {
+      callers.get(parsed.calls.spec)?.(parsed.calls.state)
     } else if (parsed.settled !== undefined) {
       const told = settles.get(parsed.settled.spec)
       settles.delete(parsed.settled.spec)
@@ -400,6 +408,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       const resume = pending.get(cell.spec)
       pending.delete(cell.spec)
       settles.delete(cell.spec)
+      callers.delete(cell.spec)
       left()
       if (miswired === undefined && cell.summary.startsWith(MISWIRED)) {
         miswired = cell.summary
@@ -525,6 +534,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
         pending.delete(specPath)
         unreadAsks.delete(specPath)
         settles.delete(specPath)
+        callers.delete(specPath)
         left()
       })
     )
@@ -534,7 +544,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
    * a time, the asks no longer taken once its cell line came or it was
    * interrupted.
    */
-  const injected = (specPath: string, injector: Injector, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
+  const injected = (specPath: string, injector: Injector, ...told: Told): Effect.Effect<ReplayCli.RunReport> =>
     Effect.scoped(Effect.gen(function*() {
       const asks = yield* Queue.unbounded<InjectAsk>()
       yield* Effect.acquireRelease(
@@ -542,13 +552,13 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
         () => Effect.sync(() => void injectors.delete(specPath))
       )
       yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(asks), (ask) => answered(ask, injector))))
-      return yield* cellRun(specPath, onSettled)
+      return yield* cellRun(specPath, ...told)
     }))
 
-  const run = (specPath: string, injector?: Injector, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
-    injector === undefined ? cellRun(specPath, onSettled) : injected(specPath, injector, onSettled)
+  const run: BatchHost["run"] = (specPath, injector, ...told) =>
+    injector === undefined ? cellRun(specPath, ...told) : injected(specPath, injector, ...told)
 
-  const cellRun = (specPath: string, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
+  const cellRun = (specPath: string, ...[onSettled, onCalls]: Told): Effect.Effect<ReplayCli.RunReport> =>
     Effect.callback<ReplayCli.RunReport>((resume) => {
       if (exit !== undefined) return resume(Effect.succeed(reportOf(3, `environment: ${exit}`)))
       if (miswired !== undefined) return resume(Effect.succeed(reportOf(3, miswired)))
@@ -557,6 +567,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       }
       pending.set(specPath, (report) => resume(Effect.succeed(report)))
       if (onSettled !== undefined) settles.set(specPath, onSettled)
+      if (onCalls !== undefined) callers.set(specPath, onCalls)
       child.stdin.write(`${specPath}\n`)
       return unwaited(specPath)
     })

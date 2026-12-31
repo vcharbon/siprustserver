@@ -9,9 +9,11 @@
 //!
 //! The protocol is lines of JSON on stdout: `{"ready":…}` once the backend
 //! double is served, stating the descriptor limit; one `{"cell":…}` per cell
-//! as it ends, carrying the lines that cell wrote on stderr, and before it,
-//! on a lane whose cells hold a window past their settle, one
-//! `{"settled":…}` the instant the cell settled; `{"end":…}` once
+//! as it ends, carrying the lines that cell wrote on stderr, and before it
+//! one `{"calls":…}` each time its calls ring, are up or are over as their
+//! callers see them ([`CallState`]) and, on a lane whose cells hold a window
+//! past their settle, one `{"settled":…}` the instant the cell settled;
+//! `{"end":…}` once
 //! stdin closed, every cell ended and the batch's own gates ran ([`End`]),
 //! with what the backend double served and how fast (`served`). Each stdin
 //! line is the path of one cell's run-spec, or, starting with `{`:
@@ -48,13 +50,16 @@ use pivot_interpreter::{DialogIdentity, HangUp};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::lanes::call_state::{CallState, OnCallState};
 use crate::verifications::Gates;
 use crate::{exit_code, nofile, Failure, RunSummary};
 
 pub use cell::{guarded, line_of, run_cell};
 pub use end::{End, Ended, BACKEND_SETTLE};
 pub use injects::{Injects, CLOSED, INJECT_WITHIN};
-pub use lines::{cell_line, end_line, gates_line, inject_line, ready_line, settled_line, CellLine};
+pub use lines::{
+    calls_line, cell_line, end_line, gates_line, inject_line, ready_line, settled_line, CellLine,
+};
 pub use orders::Order;
 pub use placed::Placed;
 pub use served::{Quantiles, Served};
@@ -216,6 +221,14 @@ impl<P: Registered> Host<P> {
         let out = self.out.get()?.clone();
         let line = settled_line(spec);
         Some(Arc::new(move || emit(&out, &line)))
+    }
+
+    /// What says on the batch's lines how the calls of the cell whose run-spec
+    /// is `spec` stand ([`calls_line`]). `None` before the batch serves its
+    /// lines.
+    pub fn on_call_state(&self, spec: &str) -> Option<OnCallState> {
+        let (out, spec) = (self.out.get()?.clone(), spec.to_string());
+        Some(Arc::new(move |state: CallState| emit(&out, &calls_line(&spec, state))))
     }
 
     /// The cell whose bundle is `out_dir` places its calls under `seeds`.

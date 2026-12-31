@@ -36,6 +36,8 @@ export interface Call {
   readonly awaits: Set<Call>
   /** Whether a stop asked for its end. */
   stopped: boolean
+  /** The results so far of the functions that the stop cut short. */
+  readonly left: Array<unknown>
   variables: Variables
   compiled?: Compiled
   fiber?: Fiber.Fiber<unknown, unknown>
@@ -154,6 +156,17 @@ export class Calls {
     return Effect.provideService(effect, Current, undefined)
   }
 
+  /** Keeps `value` as what the current call leaves, where a stop asked for its end. */
+  leave(value: unknown): void {
+    const call = this.current()
+    if (call?.stopped === true) call.left.push(value)
+  }
+
+  /** Whether `call` was stopped and a wait for it gives a result. */
+  leftBy(call: Call): boolean {
+    return this.#stateOf(call) === "stopped" && call.left.length > 0
+  }
+
   info(): ReadonlyArray<CallInfo> {
     return this.#all.map((call) => ({
       id: call.id,
@@ -228,6 +241,7 @@ export class Calls {
       return going
     }
     const names = Object.fromEntries(ended.names.map((name) => [name, call.variables[name]]))
+    if (this.leftBy(call)) return { _tag: "Stopped", id, value: call.left.length === 1 ? call.left[0] : call.left, names }
     return Exit.isSuccess(ended.exit)
       ? { _tag: "Done", id, value: ended.exit.value, names }
       : { _tag: "Failed", id, error: failureOf(ended.exit.cause, call, this.frames), names }
