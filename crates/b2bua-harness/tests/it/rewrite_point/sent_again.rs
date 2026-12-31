@@ -16,7 +16,7 @@ use std::time::Duration;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua::rewrite::{Edit, Outbound, Rewrite};
-use b2bua_harness::{hangup, settle_until, B2buaScene, B2buaSut, B2BUA_PORT};
+use b2bua_harness::{hangup, settle_until, B2buaScene, B2buaSut, B2buaSutBuilder, B2BUA_PORT};
 use call::features::{RelayFirst18xStrategy, SessionTimer, SessionTimers};
 use scenario_harness::{Harness, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
@@ -152,20 +152,24 @@ async fn a_reinvite_sent_again_after_a_refusal_for_now_passes_the_point_once() {
     s.finish().await;
 }
 
+/// A stack that asks the callee, on `bob_port`, a session of 600 seconds.
+fn timing_the_callee(bob_port: u16) -> B2buaSutBuilder {
+    let decide = move |_: &_| {
+        let mut route = route_to("127.0.0.1", bob_port);
+        let callee = Some(SessionTimer { interval_sec: 600, min_se_sec: 90 });
+        route.features.session_timers = Some(SessionTimers { caller: None, callee });
+        NewCallResponse::Route(route)
+    };
+    B2buaSut::builder(Arc::new(ScriptedDecisionEngine::builder().fallback(decide).build()))
+}
+
 /// The INVITE that dials the callee, refused 422 for its session interval,
 /// leaves again carrying the one line the point wrote on its first leaving
 /// (ADR-0094).
 #[tokio::test(start_paused = true)]
 async fn a_dialling_invite_sent_again_after_a_422_passes_the_point_once() {
     let s = B2buaScene::with_b2bua("rewrite-point-dialled-again", |bob_port| {
-        let decide = move |_: &_| {
-            let mut route = route_to("127.0.0.1", bob_port);
-            let callee = Some(SessionTimer { interval_sec: 600, min_se_sec: 90 });
-            route.features.session_timers = Some(SessionTimers { caller: None, callee });
-            NewCallResponse::Route(route)
-        };
-        B2buaSut::builder(Arc::new(ScriptedDecisionEngine::builder().fallback(decide).build()))
-            .tune(|c| c.outbound_rewrite = Some(counting))
+        timing_the_callee(bob_port).tune(|c| c.outbound_rewrite = Some(counting))
     })
     .await;
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
@@ -176,6 +180,61 @@ async fn a_dialling_invite_sent_again_after_a_422_passes_the_point_once() {
     s.bob.receive("ACK").await;
     let mut second = s.bob.receive("INVITE").await;
     assert_eq!(passed(&second), ["1"], "the INVITE sent again passed the point once");
+    second.respond(200, "OK").with_sdp(EARLY).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// A deployment's edits of an INVITE: a line added, one changed, one taken out.
+fn editing(out: &Outbound<'_>) -> Rewrite {
+    if out.sent.method != "INVITE" || out.sent.status.is_some() {
+        return Rewrite { edits: Vec::new(), notes: Vec::new() };
+    }
+    let stated = |name: &'static str, value: &str| Edit::set(name, vec![value.into()]);
+    let edits = vec![
+        stated("X-Trunk", "west"),
+        stated("P-Asserted-Identity", "<sip:5551000@192.0.2.10>"),
+        Edit::set("Subject", Vec::new()),
+    ];
+    Rewrite { edits, notes: Vec::new() }
+}
+
+/// What a deployment's rewrite did to the INVITE that dials the callee is on the
+/// one a 422 draws: every line of the first in its place, but those that name the
+/// second transaction and those of the session timer.
+#[tokio::test(start_paused = true)]
+async fn a_dialling_invite_sent_again_after_a_422_keeps_every_edit_of_the_point() {
+    let s = B2buaScene::with_b2bua("rewrite-point-edits-dialled-again", |bob_port| {
+        timing_the_callee(bob_port).tune(|c| c.outbound_rewrite = Some(editing))
+    })
+    .await;
+    let invite = s.alice.invite(&s.bob).with_sdp(OFFER).with_header("Subject", "a question");
+    let invite = invite.with_header("P-Asserted-Identity", "<sip:alice@192.0.2.1>");
+    let mut call = invite.through(s.b2bua.addr).send().await;
+    let mut first = s.bob.receive("INVITE").await;
+    let refusal = first.respond(422, "Session Interval Too Small");
+    refusal.with_header("Min-SE", "1200").await;
+    s.bob.receive("ACK").await;
+    let mut second = s.bob.receive("INVITE").await;
+    let kept = |txn: &ServerTxn| -> Vec<(String, String)> {
+        let numbered = ["Via", "CSeq", "Supported", "Session-Expires", "Min-SE"];
+        let lines = txn.request().headers().iter();
+        let lines = lines.filter(|line| !numbered.contains(&line.name.as_str()));
+        lines.map(|line| (line.name.to_string(), line.value.to_string())).collect()
+    };
+    let lines = |txn: &ServerTxn, name: &'static str| -> Vec<String> {
+        txn.request().raw(HeaderName::from(name)).map(str::to_string).collect()
+    };
+    assert_eq!(kept(&second), kept(&first));
+    assert_eq!(second.request().body(), first.request().body());
+    assert_eq!(lines(&second, "X-Trunk"), ["west"]);
+    assert_eq!(lines(&second, "P-Asserted-Identity"), ["<sip:5551000@192.0.2.10>"]);
+    assert_eq!(lines(&second, "Subject"), Vec::<String>::new());
+    let asks = [lines(&first, "Session-Expires"), lines(&second, "Session-Expires")];
+    assert_eq!(asks, [["600"], ["1200"]]);
     second.respond(200, "OK").with_sdp(EARLY).await;
     call.expect(200).await;
     let mut dialog = call.ack().await;
