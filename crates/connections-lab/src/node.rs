@@ -57,17 +57,21 @@ impl Sends {
     }
 }
 
-/// Where the node and the parties are, on addresses of `127.0.<net>.0/24` alone.
+/// Where the node and the parties are.
 pub struct Places {
+    /// The certificates: `ca.pem`, and each name's `.pem` and `.key`.
     pub dir: PathBuf,
     /// The node's home over UDP and its home over TLS.
     pub udp: SocketAddr,
     pub tls: SocketAddr,
+    /// What `tls`, the home of the trunks, speaks in place of TLS where it is TCP.
+    pub trunks: Transport,
     pub parties: [SocketAddr; 3],
     pub probes: [SocketAddr; 2],
 }
 
 impl Places {
+    /// On addresses of `127.0.<net>.0/24` alone.
     pub fn on(net: u8) -> Self {
         let at = |host: u8| free(&format!("127.0.{net}.{host}"));
         let dir = std::env::temp_dir().join(format!("node-{net}-{}", std::process::id()));
@@ -76,7 +80,8 @@ impl Places {
         certificates::write(&dir, &names, &clock()).expect("certificates");
         let [alice, bob, charlie] = [at(21), at(22), at(23)];
         let (parties, probes) = ([alice, bob, charlie], [at(3), at(4)]);
-        Self { dir, udp: at(1), tls: at(2), parties, probes }
+        let trunks = Transport::Tls;
+        Self { dir, udp: at(1), tls: at(2), trunks, parties, probes }
     }
 
     fn read(&self, name: &str) -> Vec<u8> {
@@ -124,10 +129,13 @@ impl Places {
         };
         let mut env = RunnerEnv::from_lookup(stated).expect("the environment reads");
         env.first_home = Some("inside".to_string());
-        let mut trunks = FurtherHome::new("trunks", self.tls, Transport::Tls);
-        trunks.contact_host = Some(NAME.to_string());
+        let mut trunks = FurtherHome::new("trunks", self.tls, self.trunks);
+        let mut connections = Connections::default();
+        if self.trunks == Transport::Tls {
+            trunks.contact_host = Some(NAME.to_string());
+            connections = connections.secured("trunks", self.securing(connects_to_bob));
+        }
         env.further_homes = vec![trunks];
-        let connections = Connections::default().secured("trunks", self.securing(connects_to_bob));
         let base = env.bind_with("mixed-transports", &connections).await.expect("bound");
         let deps = base.deps(Arc::new(self.engine(sends)), None).await;
         let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
@@ -142,6 +150,7 @@ impl Places {
             Transport::Tls => {
                 route.destination.on_home("trunks").over(callee.over).to_peer(callee.party)
             }
+            Transport::Tcp => route.destination.on_home("trunks").over(callee.over),
             _ => route.destination.on_home("inside"),
         };
         route
@@ -149,11 +158,11 @@ impl Places {
 
     fn engine(&self, sends: Sends) -> ScriptedDecisionEngine {
         let (from_udp, from_tls) = (self.route(sends.from_udp), self.route(sends.from_tls));
-        let is_over_tls = |via: &String| via.starts_with("SIP/2.0/TLS");
+        let is_over_udp = |via: &String| via.starts_with("SIP/2.0/UDP");
         ScriptedDecisionEngine::builder()
             .fallback(move |call| {
-                let came_over_tls = call.via.first().is_some_and(is_over_tls);
-                let route = if came_over_tls { &from_tls } else { &from_udp };
+                let came_over_udp = call.via.first().is_some_and(is_over_udp);
+                let route = if came_over_udp { &from_udp } else { &from_tls };
                 NewCallResponse::Route(route.clone())
             })
             .build()
