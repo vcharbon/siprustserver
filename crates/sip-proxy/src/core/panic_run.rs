@@ -20,7 +20,8 @@ const FATAL_CALLS_IN_A_ROW: usize = 32;
 const RUN_SPACING: Duration = Duration::from_millis(TIMER_F);
 
 /// The calls whose message the loop panicked on since it last served one, by Call-ID, each panic
-/// at most [`RUN_SPACING`] behind the one before; the messages no call reads of count as one. A
+/// at most [`RUN_SPACING`] behind the one before; the messages of no call count as one, so the
+/// supervision of a peer, each OPTIONS of a Call-ID of its own, never ends the loop. A
 /// message of a call served ends the run; what reaches a loop that serves no call leaves it as
 /// it stands ([`Handled::Taken`]).
 #[derive(Default)]

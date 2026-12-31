@@ -124,6 +124,24 @@ impl ProxyCore {
         RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
     }
 
+    /// Tell the sender of `req` that its handling panicked, before anything left for it
+    /// (ADR-0051 §5): the bare 503 to a new INVITE, whose previous hop reroutes it, and, on a
+    /// connection, which brings no copy, what a request nobody takes draws there (ADR-0090
+    /// §4). A copy of a request already refused draws that refusal. Any other datagram is
+    /// dropped for its next copy, and an ACK is never answered.
+    pub(in crate::core) async fn refuse_panicked(&self, req: &SipRequest, arrival: Arrival<'_>) {
+        let opens_a_call = *req.method() == Method::Invite && req.to().tag().is_none();
+        if *req.method() == Method::Ack || !(opens_a_call || arrival.on.is_some()) {
+            return;
+        }
+        if self.repeat_refusal(req, arrival).await.is_none() {
+            self.refuse_undelivered(req, arrival, "handling_panicked").await;
+        }
+        if opens_a_call {
+            self.traces.close(req.call_id().as_str());
+        }
+    }
+
     /// Answer a copy of a refused request with that refusal's bytes on its
     /// sender's schedule, absorb it past that schedule (ADR-0063 §1), judged
     /// and counted no further. `None` when `req` is no such copy.

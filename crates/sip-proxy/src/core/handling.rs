@@ -1,14 +1,20 @@
 //! What the recv loop does of one message, behind a panic boundary (ADR-0051 §5): a panic there
-//! costs that message, dropped unanswered and counted, and the loop goes on ([`PanicRun`] bounds
-//! how long). What a handling cut short had written stays, as after a forward or an answer that
+//! costs that message, counted, and the loop goes on ([`PanicRun`] bounds how long). Where
+//! nothing had left for it, its sender is told what it is owed
+//! ([`refuse_panicked`](ProxyCore::refuse_panicked)): a second panic there is counted and leaves
+//! it untold. What a handling cut short had written stays, as after a forward or an answer that
 //! got lost: a memo of the hop its message would have taken, a refusal its next copy draws, a
 //! token spent.
 //!
 //! [`PanicRun`]: super::panic_run::PanicRun
 
 use std::any::Any;
+use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::Ordering;
 
-use sip_message::{Bytes, Method, SipMessage, SipParser};
+use futures_util::FutureExt;
+use sip_message::{Bytes, Method, SipMessage, SipParseError, SipParser};
 use sip_net::{framing_of, parse_datagram, ParserPanicked, UdpPacket};
 
 use crate::observability::metrics::Face;
@@ -33,24 +39,57 @@ pub(super) enum Handled {
     /// So is an OPTIONS or the answer to one, a message that does not parse, or one a
     /// connection or another proxy left undelivered.
     Taken,
-    /// The handling unwound with this panic, on a message of `call`, `None` where none reads.
+    /// The handling unwound with this panic, on a message of `call`: `None` where none reads,
+    /// and for an OPTIONS or the answer to one, which is of no call.
     Panicked { panic: Box<dyn Any + Send>, call: Option<String> },
 }
 
-impl Work {
-    /// The message's bytes, for [`ProxyCore::panicked`].
-    pub(super) fn raw(&self) -> Bytes {
-        match self {
-            Self::Received(pkt, _) => pkt.raw.clone(),
-            Self::Missed(missed) => missed.message.clone(),
-        }
-    }
+/// What is kept of a [`Work`] while it is handled, for its end where that panics.
+pub(super) struct Came {
+    raw: Bytes,
+    way: Way,
+    /// `None` for a datagram, and on a proxy of one face, which answers by address.
+    on: Option<OnConnection>,
+}
+
+/// How a message came to the loop.
+#[derive(Clone, Copy)]
+enum Way {
+    /// From this source, on this face.
+    In(SocketAddr, Face),
+    /// From the link of a worker, there, which gives it back.
+    Back(SocketAddr, Face),
+    /// To leave by this proxy as it is, or having left for nobody.
+    Out,
 }
 
 impl ProxyCore {
-    /// Route the message of `work`, or answer or drop it: parsed once, a refused one answered
-    /// or dropped (ADR-0054), one the parser panics on dropped and counted.
-    pub(super) async fn handle(&self, work: Work) -> Handled {
+    pub(super) fn came(&self, work: &Work) -> Came {
+        let (pkt, face) = match work {
+            Work::Received(pkt, face) => (pkt, *face),
+            Work::Missed(missed) => {
+                return Came { raw: missed.message.clone(), way: Way::Out, on: None }
+            }
+        };
+        let way = match pkt {
+            UdpPacket { handed: Some(_), .. } => Way::Out,
+            UdpPacket { unreached: true, .. } => Way::Back(pkt.src, face),
+            _ => Way::In(pkt.src, face),
+        };
+        let over_connections = self.is_reliable(face) && self.external.is_some();
+        let on = over_connections.then(|| OnConnection::of(pkt));
+        Came { raw: pkt.raw.clone(), way, on }
+    }
+
+    fn is_reliable(&self, face: Face) -> bool {
+        self.endpoint_of(face).transport().is_reliable()
+    }
+
+    /// Route the message of `work`, which came as `came` says, or answer or drop it: parsed
+    /// once, a refused one answered or dropped (ADR-0054), one the parser panics on dropped
+    /// and counted.
+    pub(super) async fn handle(&self, work: Work, came: &Came) -> Handled {
+        self.has_sent.store(false, Ordering::Relaxed);
         let (pkt, face) = match work {
             Work::Received(pkt, face) => (pkt, face),
             Work::Missed(missed) => {
@@ -61,8 +100,6 @@ impl ProxyCore {
         let now_ms = self.now_ms();
         self.intake_age.record(now_ms.saturating_sub(pkt.arrival_ms));
         self.metrics.record_face_ingress(face);
-        let is_over_connections = self.endpoint_of(face).transport().is_reliable();
-        let on = (is_over_connections && self.external.is_some()).then(|| OnConnection::of(&pkt));
         let UdpPacket { raw, src, parsed, unreached: is_given_back, handed, .. } = pkt;
         if let Some(handed) = handed {
             if is_given_back {
@@ -72,8 +109,8 @@ impl ProxyCore {
             }
             return Handled::Taken;
         }
-        let arrival = Arrival { src, face, on: on.as_ref() };
-        let framing = framing_of(is_over_connections);
+        let arrival = Arrival { src, face, on: came.on.as_ref() };
+        let framing = framing_of(self.is_reliable(face));
         let parsed = match parsed {
             Some(parsed) => *parsed,
             None => parse_datagram(raw.clone(), |b| self.parser.parse_framed(b, framing)),
@@ -103,22 +140,60 @@ impl ProxyCore {
         }
     }
 
-    /// The end of the handling of `raw`, which unwound with `panic`, counted. Its Call-ID is
-    /// read again: the handling had taken the parsed message.
-    pub(super) fn panicked(&self, panic: Box<dyn Any + Send>, raw: Bytes) -> Handled {
+    /// The end of the handling of what came as `came` says, which unwound with `panic`,
+    /// counted: its sender is told, where nothing had left. The message is read again: the
+    /// handling had taken the parsed one.
+    pub(super) async fn panicked(&self, panic: Box<dyn Any + Send>, came: &Came) -> Handled {
         self.metrics.record_handling_panic();
-        Handled::Panicked { panic, call: self.call_of(raw) }
+        let read = self.read_again(came);
+        let call = read.as_ref().and_then(call_of);
+        if !self.has_sent.load(Ordering::Relaxed) {
+            let told = AssertUnwindSafe(self.tell_panicked(read, came)).catch_unwind();
+            if told.await.is_err() {
+                self.metrics.record_handling_panic();
+                tracing::error!("telling the sender of a message whose handling panicked panicked");
+            }
+        }
+        Handled::Panicked { panic, call }
     }
 
-    fn call_of(&self, raw: Bytes) -> Option<String> {
-        let parsed = parse_datagram(raw, |b| self.parser.parse_shared(b)).ok()?;
-        let call_id = match &parsed {
-            Ok(SipMessage::Request(req)) => req.call_id(),
-            Ok(SipMessage::Response(resp)) => resp.call_id(),
-            Err(error) => error.partial()?.call_id(),
+    fn read_again(&self, came: &Came) -> Option<Result<SipMessage, SipParseError>> {
+        let is_reliable = match came.way {
+            Way::In(_, face) | Way::Back(_, face) => self.is_reliable(face),
+            Way::Out => true,
         };
-        Some(call_id.as_str().to_owned())
+        let framing = framing_of(is_reliable);
+        parse_datagram(came.raw.clone(), |b| self.parser.parse_framed(b, framing)).ok()
     }
+
+    /// Tell the sender of what came as `came` says, `read` again, that it went nowhere, as
+    /// where nobody could be reached. A message that does not parse is dropped.
+    async fn tell_panicked(&self, read: Option<Result<SipMessage, SipParseError>>, came: &Came) {
+        let on = came.on.as_ref();
+        match (came.way, read) {
+            (Way::Out, _) => {
+                self.treat_missed(Missed { message: came.raw.clone(), elsewhere: None }).await;
+            }
+            (Way::Back(src, face), Some(Ok(msg))) => {
+                self.refuse_given_back(msg, Arrival { src, face, on }).await;
+            }
+            (Way::In(src, face), Some(Ok(SipMessage::Request(req)))) => {
+                self.refuse_panicked(&req, Arrival { src, face, on }).await;
+            }
+            (Way::In(..) | Way::Back(..), _) => {}
+        }
+    }
+}
+
+/// The Call-ID of `read`, unless it is of no call.
+fn call_of(read: &Result<SipMessage, SipParseError>) -> Option<String> {
+    let call_id = match read {
+        Ok(msg) if is_options(msg) => return None,
+        Ok(SipMessage::Request(req)) => req.call_id(),
+        Ok(SipMessage::Response(resp)) => resp.call_id(),
+        Err(error) => error.partial()?.call_id(),
+    };
+    Some(call_id.as_str().to_owned())
 }
 
 /// Whether `msg` is an OPTIONS or the answer to one.

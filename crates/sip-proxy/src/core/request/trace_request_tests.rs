@@ -17,8 +17,10 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
 
+use super::Arrival;
 use crate::addr::ProxyAddr;
 use crate::core::{ProxyCore, ProxyCoreBuilder};
+use crate::observability::metrics::Face;
 use crate::registry::static_reg::StaticWorkerRegistry;
 use crate::registry::WorkerRegistry;
 use crate::self_gate::{AdmitDecision, ProxySelfGate};
@@ -257,6 +259,19 @@ async fn a_call_that_reaches_activation_twice_records_each_datagram_once() {
     .await;
     core.handle_request_from(in_dialog("ACK", CALL_ID, "z9hG4bK-retry", 2), src()).await;
     assert_eq!(traces.active(), 0, "the relayed ACK of the rejection closes the span");
+}
+
+/// An INVITE refused because its handling panicked ends the span its routing opened.
+#[tokio::test]
+async fn a_call_whose_handling_panicked_closes_its_span() {
+    let traces = sample_everything();
+    let (core, _ep) = core_with(traces.clone(), None);
+    let invite = invite("panicked@10.0.0.1", "z9hG4bK-panicked", 1);
+    core.handle_request_from(invite.clone(), src()).await;
+    assert_eq!(traces.active(), 1, "routing opened it");
+    let SipMessage::Request(req) = invite else { panic!("a request") };
+    core.refuse_panicked(&req, Arrival::at(src(), Face::Internal)).await;
+    assert_eq!(traces.active(), 0);
 }
 
 /// A shed INVITE's 503 is synthesized by the proxy and reaches no downstream

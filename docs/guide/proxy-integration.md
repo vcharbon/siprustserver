@@ -313,6 +313,7 @@ only the second close sends them to the other one. What a loss does to a call is
 | `sip_proxy_rejects_total{reason="worker_link_lost"}` | Requests on a connection refused because the link to their worker closed before they were written on it. |
 | `sip_proxy_rejects_total{reason="worker_not_linked"}` | Requests on a connection refused because the link to their worker was closed or had no room. |
 | `sip_proxy_rejects_total{reason="peer_unreached"}` | Requests of a worker that no connection to their peer carried. |
+| `sip_proxy_rejects_total{reason="handling_panicked"}` | Requests refused because the proxy panicked on them. Always 0. If not, it is a defect: see the log. |
 | `sip_net_link_open` | The links open now. On a proxy, below the number of workers: the others get no new call from a TCP or TLS peer. On a worker: the proxies that reach it. |
 | `sip_net_link_unopened_total` | Tries of the proxy to open a link that failed. It climbs while a worker is out. If it climbs with all the workers up, the address the links leave from is wrong. |
 | `sip_net_link_misread_total`, `sip_net_link_unserved_total`, `sip_net_link_turned_away_total` | Always 0. If not, the proxy and the worker do not have the same addresses, or a connection came from an address that is not a proxy. |

@@ -44,6 +44,7 @@ mod worker_ack_tests;
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -199,6 +200,9 @@ pub struct ProxyCore {
     beside: Vec<(SocketAddr, Arc<dyn UdpEndpoint>)>,
     /// Where each message no connection of the outside face carried is told.
     missed: OnceLock<mpsc::UnboundedSender<Missed>>,
+    /// Whether anything was given to a socket for the message being handled, one at a time:
+    /// behind a forward or an answer that left, its sender is owed no other word.
+    has_sent: AtomicBool,
 }
 
 impl ProxyCore {
@@ -252,6 +256,7 @@ impl ProxyCore {
             run: parts.run,
             beside: parts.beside,
             missed: OnceLock::new(),
+            has_sent: AtomicBool::new(false),
         }
     }
 
@@ -339,8 +344,8 @@ impl ProxyCore {
     /// literals) is sent inline; a DNS name — e.g. a `sipp-uas` pod FQDN in a
     /// worker-outbound b-leg R-URI — goes through the [`NamedForwarder`], which
     /// serves cache hits inline and resolves misses on a spawned task so the
-    /// recv loop NEVER waits on DNS, on the share of the lookups the call
-    /// `call_id` has (see [`crate::resolver`]); `on_sent` is
+    /// recv loop NEVER waits on DNS, on the share of the lookups `call` has
+    /// (see [`crate::resolver`]); `on_sent` is
     /// told the address a send to a name leaves for. A message for an authenticated peer
     /// at a name goes where that peer is, or nowhere: whoever the name leads to may be
     /// another (ADR-0087 §4). Every refusal is
@@ -350,11 +355,12 @@ impl ProxyCore {
         &self,
         bytes: &[u8],
         target: &ProxyAddr,
-        call_id: &str,
+        call: &str,
         face: Face,
         on_sent: Option<OnSent>,
         whose: &Whose,
     ) -> Option<sip_net::SendErrorKind> {
+        self.sending();
         self.metrics.record_face_egress(face);
         let endpoint = self.endpoint_of(face);
         let to = target.to_socket_addr();
@@ -368,7 +374,7 @@ impl ProxyCore {
             let named = self.named_of(face);
             return match whose {
                 Whose::For(Recipient::Peer(peer)) => Some(named.refuse(bytes, &peer.name)),
-                _ => named.send(bytes, target, call_id, on_sent).await,
+                _ => named.send(bytes, target, call, on_sent).await,
             };
         };
         let e = whose.send(&**endpoint, bytes, dst).await.err()?;
@@ -394,8 +400,14 @@ impl ProxyCore {
         }
     }
 
+    /// Something is given to a socket for the message being handled.
+    fn sending(&self) {
+        self.has_sent.store(true, Ordering::Relaxed);
+    }
+
     /// Send an own final to `dst`, on `face`, the one its request arrived on.
     async fn send_response(&self, bytes: &[u8], dst: SocketAddr, face: Face, whose: &Whose) {
+        self.sending();
         self.metrics.record_face_egress(face);
         if let Err(e) = whose.send(&**self.endpoint_of(face), bytes, dst).await {
             self.metrics.record_send_failure();
@@ -458,11 +470,14 @@ impl ProxyCore {
             };
             let Some(work) = work else { break };
             self.pulse.took_packet(self.shard, self.now_ms());
-            let raw = work.raw();
-            let handling = pin!(self.handle(work));
-            let handled = AssertUnwindSafe(handling).catch_unwind().await;
+            let came = self.came(&work);
+            let handling = pin!(self.handle(work, &came));
+            let handled = match AssertUnwindSafe(handling).catch_unwind().await {
+                Ok(handled) => handled,
+                Err(panic) => Box::pin(self.panicked(panic, &came)).await,
+            };
             self.pulse.waiting(self.shard);
-            panics.note(handled.unwrap_or_else(|panic| self.panicked(panic, raw)));
+            panics.note(handled);
         }
     }
 }

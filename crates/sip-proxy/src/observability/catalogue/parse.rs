@@ -12,7 +12,7 @@ pub const PARSE_PANICS: Family = Family::counter(
 pub const HANDLING_PANICS: Family = Family::counter(
     "sip_proxy_handling_panics_total",
     Labels::None,
-    "Messages the recv shard panicked on while it routed, answered or relayed them, each dropped, the shard serving on; each one is a proxy defect, expected 0.",
+    "Panics of the recv shard while it routed, answered or relayed a message, or told the sender of one it panicked on, each message lost alone, the shard serving on; each one is a proxy defect, expected 0.",
 );
 
 pub const PARSE_ERRORS: Family = Family::counter(

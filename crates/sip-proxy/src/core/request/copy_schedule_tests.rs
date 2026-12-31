@@ -175,3 +175,19 @@ async fn an_invite_requiring_an_extension_copied_at_wire_speed_draws_420_on_time
     rejected_on_the_ladder(&invite, caller_src(), Face::External, "SIP/2.0 420 ", INVITE_RESENDS)
         .await;
 }
+
+/// An INVITE whose handling panics on every copy, re-sent at wire speed: it and the copies Timer
+/// A re-sends draw the 503, the rest nothing.
+#[tokio::test(start_paused = true)]
+async fn an_invite_that_panics_on_every_copy_draws_its_503_on_timer_as_schedule() {
+    let fx = dual_face_core();
+    let SipMessage::Request(req) = caller_invite("panicked-copies@test") else {
+        panic!("a request")
+    };
+    for _ in 0..1 + COPIES {
+        fx.core.refuse_panicked(&req, Arrival::at(caller_src(), Face::External)).await;
+    }
+    let sent = fx.take_sent();
+    assert!(sent.iter().all(|(_, _, bytes)| bytes.starts_with(b"SIP/2.0 503 ")));
+    assert_eq!(sent.len(), 1 + INVITE_RESENDS);
+}
