@@ -1,12 +1,13 @@
 //! The CORE_LAYER rules that handle the call reaper's verdicts, and their
-//! bodies (ADR-0020 X1): a call found dead is forced terminal with no wire
-//! message; a call whose legs are alive — condemned for its overflow, its
-//! message cap or its Call-ID's message budget, or whose handler panicked —
-//! is torn down on the wire while Active.
+//! bodies (ADR-0020 X1): a call found dead is forced terminal, sending only
+//! what it held to send; a call whose legs are alive — condemned for its
+//! overflow, its message cap or its Call-ID's message budget, or whose handler
+//! panicked — is torn down on the wire while Active, and forced terminal the
+//! same way once going away.
 
 use b2bua_sdk::config::Cap;
 use b2bua_sdk::event::CallEvent;
-use b2bua_sdk::model::{LegEnd, Match, RuleAction, RuleContext, RuleDefinition, RuleHandleResult};
+use b2bua_sdk::model::{Match, RuleAction, RuleContext, RuleDefinition, RuleHandleResult};
 use call::{CallModelState, CdrEventType, TerminationCause};
 
 use super::core_rules::rule;
@@ -20,8 +21,8 @@ pub(super) fn reap_overflow(ctx: &RuleContext) -> Option<RuleHandleResult> {
 }
 
 /// The `reaper-message-cap` body: the call crossed its lifetime message cap.
-/// An Active call's live legs are torn down on the wire; a terminating
-/// call's peers were already sent their BYE, so it is forced terminal now.
+/// An Active call's live legs are torn down on the wire; a terminating call
+/// is forced terminal now, the BYE of a peer still owed one leaving.
 pub(super) fn reap_message_cap(ctx: &RuleContext) -> Option<RuleHandleResult> {
     const REASON: &str = "message-cap-lifetime";
     match ctx.call.state() {
@@ -76,12 +77,8 @@ fn tripped_cap(ctx: &RuleContext) -> Option<Cap> {
     payload.get("cap").and_then(|c| c.as_str()).and_then(Cap::of_label)
 }
 
-/// The `reaper-stale` body, for a call found dead: force every
-/// still-unresolved leg terminal (mirroring `is_fully_resolved`, like
-/// `terminating-safety-timeout`), record the reason on the CDR, and command
-/// termination. No wire messages: the legs were force-resolved above, so
-/// `BeginTermination` skips them all and just moves the lifecycle — finalize
-/// promotes, the invariant discharges the obligations.
+/// The `reaper-stale` body, for a call found dead: it is forced terminal, its
+/// established legs sent no BYE. Only what it held to send leaves.
 pub(super) fn reap_stale(ctx: &RuleContext) -> Option<RuleHandleResult> {
     force_terminal(ctx, "reaper-stale", TerminationCause::Supervisor)
 }
@@ -115,34 +112,25 @@ fn force_terminal(
     Some(RuleHandleResult::new(force_terminal_actions(ctx, reason, cause)))
 }
 
-/// Force every still-unresolved leg terminal, record `reason` on the CDR and
-/// command termination with `cause` (kept only where the call names no cause
-/// yet: the first termination names who ended the call).
+/// End the call now, whatever it waits for: `reason` on its CDR, then what it
+/// still holds to send and every leg terminal
+/// ([`RuleAction::TerminateCall`]), so the call ends in this turn. `cause` is
+/// kept only where the call names none yet: the first termination names who
+/// ended the call.
 pub(crate) fn force_terminal_actions(
     ctx: &RuleContext,
     reason: &'static str,
     cause: TerminationCause,
 ) -> Vec<RuleAction> {
-    let mut actions = Vec::new();
-    for leg in std::iter::once(ctx.call.a_leg()).chain(ctx.call.b_legs().iter()) {
-        // `leg_is_resolved` also treats a still-`Cancelling` leg as unresolved, so
-        // a wedged in-flight CANCEL is force-terminated here too (TerminateLeg
-        // clears the `Cancelling` disposition, letting the call finalize).
-        if !call::helpers::leg_is_resolved(leg) {
-            actions.push(RuleAction::TerminateLeg {
-                leg_id: leg.leg_id.clone(),
-                end: LegEnd::Abandon,
-            });
-        }
-    }
-    actions.push(RuleAction::AddCdrEvent {
-        event_type: CdrEventType::Bye,
-        leg_id: ctx.call.a_leg().leg_id.clone(),
-        status_code: None,
-        reason: Some(reason.into()),
-    });
-    actions.push(RuleAction::BeginTermination { reason: Some(reason.into()), cause, by_leg: None });
-    actions
+    vec![
+        RuleAction::AddCdrEvent {
+            event_type: CdrEventType::Bye,
+            leg_id: ctx.call.a_leg().leg_id.clone(),
+            status_code: None,
+            reason: Some(reason.into()),
+        },
+        RuleAction::TerminateCall { cause, by_leg: None },
+    ]
 }
 
 /// The CORE_LAYER rules of the call reaper's verdicts, one per outcome but

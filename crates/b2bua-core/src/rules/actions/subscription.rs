@@ -286,9 +286,7 @@ impl ActionExecutor<'_> {
     /// The requests queued behind this stack's NOTIFY on `leg_id`'s dialog
     /// `id` leave in order while nothing of this stack is in flight ahead of
     /// them: up to and including the next NOTIFY, which then awaits its final
-    /// with the rest behind it. A BYE queued on a dialog that ended is
-    /// dropped; a NOTIFY still leaves, its subscription outliving the
-    /// dialog's INVITE usage (RFC 5057 §5.2).
+    /// with the rest behind it.
     fn release_queued(
         &mut self,
         call: &mut Call,
@@ -307,7 +305,6 @@ impl ActionExecutor<'_> {
             if d.queued_behind(Behind::OwnNotify).next().is_none() || in_flight {
                 return;
             }
-            let ended = matches!(d.state, DialogState::Ended(_));
             let mut next = None;
             call::helpers::update_dialog(call, leg_id, id, |d| {
                 let mut rest = Vec::with_capacity(d.queued.len());
@@ -320,26 +317,39 @@ impl ActionExecutor<'_> {
                 }
                 d.queued = rest;
             });
-            match next {
-                Some(QueuedRequest::Notify { event, subscription_state, content_type, body }) => {
-                    let content_type = content_type.as_deref();
-                    self.notify_now(
-                        call,
-                        fx,
-                        leg_id,
-                        id,
-                        &event,
-                        &subscription_state,
-                        content_type,
-                        &body,
-                    );
-                }
-                Some(QueuedRequest::Bye { .. }) if ended => {}
-                Some(bye @ QueuedRequest::Bye { .. }) => {
-                    self.send_queued_bye(call, fx, leg_id, id, bye);
-                }
-                None => return,
-            }
+            let Some(request) = next else { return };
+            self.send_queued(call, fx, leg_id, id, request);
+        }
+    }
+
+    /// Send `request`, taken off the queue of `leg_id`'s dialog `id`, composed
+    /// now. A BYE queued on a dialog that ended is dropped; a NOTIFY still
+    /// leaves, its subscription outliving the dialog's INVITE usage (RFC 5057
+    /// §5.2).
+    pub(super) fn send_queued(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+        id: &DialogId,
+        request: QueuedRequest,
+    ) {
+        let ended =
+            dialog_of(call, leg_id, id).is_none_or(|d| matches!(d.state, DialogState::Ended(_)));
+        match request {
+            QueuedRequest::Notify { event, subscription_state, content_type, body } => self
+                .notify_now(
+                    call,
+                    fx,
+                    leg_id,
+                    id,
+                    &event,
+                    &subscription_state,
+                    content_type.as_deref(),
+                    &body,
+                ),
+            QueuedRequest::Bye { .. } if ended => {}
+            bye @ QueuedRequest::Bye { .. } => self.send_queued_bye(call, fx, leg_id, id, bye),
         }
     }
 }

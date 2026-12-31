@@ -14,8 +14,9 @@
 //! A call going away is held to twice each limit, so its teardown takes one
 //! window's worth at least: every collection a peer can grow there takes a
 //! message for each entry, so these limits bound them all where the per-call
-//! caps are off. Past one the call ends at once, its CDR written, nothing
-//! further sent: what its peers still send is answered on no call's behalf.
+//! caps are off. Past one the call ends at once, its CDR written, what it held
+//! to send sent and nothing further ([`RuleAction::TerminateCall`]): what its
+//! peers still send is answered on no call's behalf.
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::no_failure_image;
@@ -216,7 +217,8 @@ fn tear_down_on_own_event(
 /// reason (it must start with "SIP"). The caller's 503 is the stack's own
 /// refusal: it carries nothing of a failed peer, also in the turn that folds
 /// a `/call/failure` consult (ADR-0017 X2). A call already going away sends
-/// its teardown once: past twice a limit it is forced terminal.
+/// its teardown once: past twice a limit it is forced terminal, what it held to
+/// send leaving first ([`force_terminal_actions`]).
 pub(super) fn tear_down_runaway(
     fw: &Framework<'_>,
     exec: &mut ActionExecutor,

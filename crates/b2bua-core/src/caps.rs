@@ -35,6 +35,15 @@ pub struct Tripped {
     pub verdict: bool,
 }
 
+impl Tripped {
+    /// Whether the record-size cap held the turn on a call going away: the
+    /// call ends at once, as one past twice a limit of its window does
+    /// ([`crate::rule_chain::message_cap`]).
+    pub fn forces_the_end(&self) -> bool {
+        self.cap == Cap::RecordBytes && self.verdict
+    }
+}
+
 /// Which caps a turn is held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checked {

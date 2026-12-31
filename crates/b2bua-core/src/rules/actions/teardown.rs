@@ -394,9 +394,9 @@ fn deactivate_service_machines(call: &mut Call) {
 
 /// Hard-terminate every leg and the call
 /// ([`b2bua_sdk::model::RuleAction::TerminateCall`]): each leg is abandoned
-/// ([`abandon_leg`]). No wire traffic — the firing rule owns any final/BYE
-/// already sent. Writes the termination record under `cause`
-/// and `by_leg` when the call carries none yet.
+/// ([`abandon_leg`]), what the call held to send having left. Writes the
+/// termination record under `cause` and `by_leg` when the call carries none
+/// yet.
 pub(super) fn terminate_all(
     call: &mut Call,
     now_ms: i64,
