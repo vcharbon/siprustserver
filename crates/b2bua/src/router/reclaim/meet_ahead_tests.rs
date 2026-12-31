@@ -69,3 +69,19 @@ async fn a_write_that_gave_way_has_the_next_turn_meet_the_backups() {
     meet_ahead(ctx, &call_ref).await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }
+
+/// **A write that gave way to the backup's asks for the meeting itself**: a
+/// write stored by a bootstrap scan draws no command of the puller, and a call
+/// no event reaches has no next turn.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_gave_way_asks_for_the_meeting() {
+    let n = node("w0").await;
+    let call_ref = reclaimed_with_a_write_unmet(&n).await;
+    sip_clock::testkit::settle().await;
+    assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "nothing else asks for it");
+    let ctx = n.core.router_ctx();
+    let live = ctx.state.peek(&call_ref).expect("live");
+    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    sip_clock::testkit::settle().await;
+    assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
+}
