@@ -189,6 +189,9 @@ its first packets reach the relay while that answer reaches the element
 that states the callee's address to it; those the relay reads before then
 are dropped, the first packet at most where media and signalling take the
 same hop.
+Toward the caller, the element states the callee's address before
+it relays the answer and does not wait for the relay to take it: what she sends
+sooner than that is dropped.
 
 **Inactivity notice**:
 What a relay session raises once when the relay forwarded none of its
