@@ -42,6 +42,7 @@ mod recorded_routes;
 mod rvoip_parity;
 mod sdp_answer;
 mod sdp_answer_exclusions;
+mod sdp_equivalence_levels;
 mod sdp_form;
 mod sdp_layout_tie_break;
 mod sdp_layout_transport;

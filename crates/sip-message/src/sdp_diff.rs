@@ -4,28 +4,90 @@
 //! [`sdp_media_equivalent`] returns true iff two descriptions steer media the
 //! same way, stream by stream: each `m=` line's tokens, and the connection
 //! address's tokens, bandwidths, key, direction and attributes the stream
-//! takes, a
-//! session-level value applying to every stream that states none of its own
-//! (RFC 4566 §5). The origin, session name, timing and information lines,
+//! takes, a session-level value applying to every stream that states none of
+//! its own (RFC 4566 §5). The origin, session name, timing and information lines,
 //! line endings and attribute order make no difference. Pure: no clocks, no
 //! I/O.
 
 use crate::sdp_doc::{
-    direction_of, extract_direction, parse_origin_value, parse_sdp_body, MediaLine, SdpDirection,
+    direction_of, parse_origin_value, parse_sdp_body, stated_direction, MediaLine, SdpDirection,
     SdpDoc,
 };
+use lookup_map::{LookupMap, LookupSet};
 
-/// What one stream of a description steers media with.
-#[derive(PartialEq, Eq)]
-struct Stream<'a> {
-    media: (&'a str, Option<i64>, Option<i64>, &'a str, &'a [String]),
+/// What one section of a description, its session's or a stream's, states of
+/// what steers media, each `None` where it states none.
+struct Stated<'a> {
     /// The connection address's tokens (RFC 4566 §5.7).
-    connection: Vec<&'a str>,
-    bandwidths: Vec<&'a str>,
+    connection: Option<Vec<&'a str>>,
+    /// The bandwidths, sorted.
+    bandwidths: Option<Vec<&'a str>>,
     key: Option<&'a str>,
-    direction: SdpDirection,
-    /// Every attribute but the direction, sorted.
-    attributes: Vec<&'a str>,
+    direction: Option<SdpDirection>,
+    attributes: Attributes<'a>,
+}
+
+impl<'a> Stated<'a> {
+    fn by_session(doc: &'a SdpDoc) -> Self {
+        let (c_line, key) = (doc.c_line.as_deref(), doc.key.as_deref());
+        Self::of(c_line, &doc.bandwidths, key, &doc.attributes)
+    }
+
+    fn by_stream(media: &'a MediaLine) -> Self {
+        let (c_line, key) = (media.c_line.as_deref(), media.key.as_deref());
+        Self::of(c_line, &media.bandwidths, key, &media.attributes)
+    }
+
+    fn of(
+        c_line: Option<&'a str>,
+        bandwidths: &'a [String],
+        key: Option<&'a str>,
+        attributes: &'a [String],
+    ) -> Self {
+        let mut bandwidths: Vec<&str> =
+            bandwidths.iter().map(|b| crate::whitespace::trim_end(b)).collect();
+        bandwidths.sort_unstable();
+        Self {
+            connection: c_line.map(|c| crate::whitespace::split(c).collect()),
+            bandwidths: (!bandwidths.is_empty()).then_some(bandwidths),
+            key: key.map(crate::whitespace::trim_end),
+            direction: stated_direction(attributes),
+            attributes: Attributes::of(attributes),
+        }
+    }
+}
+
+/// The attributes of one section but its direction, by name.
+struct Attributes<'a> {
+    /// Each name once, in the order it is first stated.
+    names: Vec<&'a str>,
+    /// The attributes of each name, sorted.
+    named: LookupMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> Attributes<'a> {
+    fn of(attributes: &'a [String]) -> Self {
+        let mut read = Self { names: Vec::new(), named: LookupMap::new() };
+        for attribute in attributes.iter().filter(|a| direction_of(a).is_none()) {
+            let attribute = crate::whitespace::trim_end(attribute);
+            let name = attribute_name(attribute);
+            let named = read.named.entry(name).or_default();
+            if named.is_empty() {
+                read.names.push(name);
+            }
+            named.push(attribute);
+        }
+        for name in &read.names {
+            if let Some(named) = read.named.get_mut(name) {
+                named.sort_unstable();
+            }
+        }
+        read
+    }
+
+    fn get(&self, name: &str) -> Option<&[&'a str]> {
+        self.named.get(name).map(Vec::as_slice)
+    }
 }
 
 /// An attribute's name: its text up to the first `:` (RFC 4566 §5.13).
@@ -33,44 +95,110 @@ fn attribute_name(attribute: &str) -> &str {
     attribute.split_once(':').map_or(attribute, |(name, _)| name)
 }
 
-/// `attributes` without their direction, each trimmed of trailing whitespace.
-fn undirected(attributes: &[String]) -> impl Iterator<Item = &str> {
-    attributes.iter().filter(|a| direction_of(a).is_none()).map(|a| crate::whitespace::trim_end(a))
+/// The session sections of two descriptions, and what is equal in them,
+/// compared once for all the streams that take it.
+struct Sessions<'a> {
+    a: Stated<'a>,
+    b: Stated<'a>,
+    same_connection: bool,
+    same_bandwidths: bool,
+    same_key: bool,
+    /// The names whose attributes differ.
+    differing: LookupSet<&'a str>,
 }
 
-/// `media` as it steers media under the session-level values of `doc`.
-fn stream<'a>(doc: &'a SdpDoc, media: &'a MediaLine) -> Stream<'a> {
-    let direction = extract_direction(doc, media);
-    let own: Vec<&str> = undirected(&media.attributes).collect();
-    let mut attributes = own.clone();
-    attributes.extend(
-        undirected(&doc.attributes)
-            .filter(|a| !own.iter().any(|o| attribute_name(o) == attribute_name(a))),
-    );
-    attributes.sort_unstable();
-    let stated = if media.bandwidths.is_empty() { &doc.bandwidths } else { &media.bandwidths };
-    let mut bandwidths: Vec<&str> = stated.iter().map(|b| crate::whitespace::trim_end(b)).collect();
-    bandwidths.sort_unstable();
-    let connection = media.c_line.as_deref().or(doc.c_line.as_deref());
-    Stream {
-        media: (&media.r#type, media.port, media.port_count, &media.transport, &media.formats),
-        connection: connection.map(|c| crate::whitespace::split(c).collect()).unwrap_or_default(),
-        bandwidths,
-        key: media.key.as_deref().or(doc.key.as_deref()).map(crate::whitespace::trim_end),
-        direction,
-        attributes,
+impl<'a> Sessions<'a> {
+    fn of(a: &'a SdpDoc, b: &'a SdpDoc) -> Self {
+        let (a, b) = (Stated::by_session(a), Stated::by_session(b));
+        let names = a.attributes.names.iter().chain(&b.attributes.names).copied();
+        Self {
+            same_connection: tokens(&a.connection) == tokens(&b.connection),
+            same_bandwidths: a.bandwidths == b.bandwidths,
+            same_key: a.key == b.key,
+            differing: names.filter(|n| a.attributes.get(n) != b.attributes.get(n)).collect(),
+            a,
+            b,
+        }
     }
+
+    /// Whether stream `x` of the one steers media as stream `y` of the other,
+    /// at a cost in what the two state themselves, whatever the sessions do.
+    fn same_stream(&self, x: &MediaLine, y: &MediaLine) -> bool {
+        if (x.port, x.port_count) != (y.port, y.port_count)
+            || x.r#type != y.r#type
+            || x.transport != y.transport
+            || x.formats != y.formats
+        {
+            return false;
+        }
+        let (own_x, own_y) = (Stated::by_stream(x), Stated::by_stream(y));
+        let (a, b) = (&self.a, &self.b);
+        let same_connection = match (&own_x.connection, &own_y.connection) {
+            (None, None) => self.same_connection,
+            (x, y) => tokens(or(x, &a.connection)) == tokens(or(y, &b.connection)),
+        };
+        let same_bandwidths = match (&own_x.bandwidths, &own_y.bandwidths) {
+            (None, None) => self.same_bandwidths,
+            (x, y) => or(x, &a.bandwidths) == or(y, &b.bandwidths),
+        };
+        let same_key = match (own_x.key, own_y.key) {
+            (None, None) => self.same_key,
+            (x, y) => x.or(a.key) == y.or(b.key),
+        };
+        let direction = |own: &Stated, session: &Stated| {
+            own.direction.or(session.direction).unwrap_or(SdpDirection::SendRecv)
+        };
+        same_connection
+            && same_bandwidths
+            && same_key
+            && direction(&own_x, a) == direction(&own_y, b)
+            && self.same_attributes(&own_x.attributes, &own_y.attributes)
+    }
+
+    /// Whether streams stating `x` and `y` themselves have the same
+    /// attributes, those of the session standing under each name a stream
+    /// does not state: the names either states are compared, and the sessions
+    /// differ under no other.
+    fn same_attributes(&self, x: &Attributes<'_>, y: &Attributes<'_>) -> bool {
+        let (a, b) = (&self.a.attributes, &self.b.attributes);
+        let past_x = y.names.iter().filter(|name| x.get(name).is_none());
+        let mut covered = 0usize;
+        for name in x.names.iter().chain(past_x) {
+            if x.get(name).or_else(|| a.get(name)) != y.get(name).or_else(|| b.get(name)) {
+                return false;
+            }
+            covered = covered.saturating_add(usize::from(self.differing.contains(name)));
+        }
+        covered == self.differing.len()
+    }
+}
+
+/// `own`, or `session` where the stream states none.
+fn or<'s, T>(own: &'s Option<T>, session: &'s Option<T>) -> &'s Option<T> {
+    if own.is_some() {
+        own
+    } else {
+        session
+    }
+}
+
+/// A connection address's tokens, none where no level states one.
+fn tokens<'s, 'a>(connection: &'s Option<Vec<&'a str>>) -> &'s [&'a str] {
+    connection.as_deref().unwrap_or_default()
 }
 
 /// True iff `a` and `b` describe the same negotiated media session. Bodies
 /// that are no session description are equivalent only when equal; empty
-/// bodies only to each other.
+/// bodies only to each other. The cost is linear in the two bodies.
 pub fn sdp_media_equivalent(a: &[u8], b: &[u8]) -> bool {
     let (Some(doc_a), Some(doc_b)) = (parse_sdp_body(a), parse_sdp_body(b)) else {
         return a == b;
     };
-    doc_a.media.len() == doc_b.media.len()
-        && doc_a.media.iter().zip(&doc_b.media).all(|(x, y)| stream(&doc_a, x) == stream(&doc_b, y))
+    if doc_a.media.len() != doc_b.media.len() {
+        return false;
+    }
+    let sessions = Sessions::of(&doc_a, &doc_b);
+    doc_a.media.iter().zip(&doc_b.media).all(|(x, y)| sessions.same_stream(x, y))
 }
 
 /// True iff `relayed` is `sent` as a back-to-back user agent relays a
