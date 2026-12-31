@@ -4,7 +4,9 @@
 use call::testkit::{dialled_leg, stage_leg, stage_reinvite_round, RoundStage};
 use call::{Call, DialogId, LegState};
 
-use super::originated_invites;
+use crate::effects::HandlerEffects;
+
+use super::{originated_invites, pending_invites, settle, Cause, Legs};
 
 /// The CSeq the staged round toward the caller left with.
 const ROUND_CSEQ: i64 = 1;
@@ -77,4 +79,45 @@ fn a_cancelled_relay_is_found_no_more() {
         round.cancelled = true;
     }
     assert!(originated_invites(&call, &ids(&["b-1"])).is_empty());
+}
+
+/// Asserts that `op`, over a call of 800 legs, the last of which sent the
+/// relayed re-INVITE pending toward the caller, retires at most five times
+/// what it does over 200: linear, with a quarter of slack.
+fn assert_linear(op: impl Fn(&mut Call, &[String])) {
+    let cost = |n: usize| {
+        let mut call = call_with_round("last-call-id", "own-last", "staged-peer");
+        let more = (2..n).map(|k| (format!("b-{k:06}"), format!("own-{k}")));
+        for (id, tag) in more.chain([("last".to_string(), "own-last".to_string())]) {
+            let mut leg = dialled_leg(&id, &tag);
+            stage_leg(&mut leg, LegState::Confirmed);
+            call.b_legs.push(leg);
+        }
+        let mut legs = ids(&["a"]);
+        legs.extend(call.b_legs.iter().map(|l| l.leg_id.clone()));
+        insn_counter::least_of_three(|| op(&mut call, &legs))
+            .expect("a user-space instruction counter")
+    };
+    let (few, many) = (cost(200), cost(800));
+    assert!(many <= 5 * few, "{few} instructions over 200 legs, {many} over 800");
+}
+
+#[test]
+fn the_relays_pending_on_the_legs_are_found_in_linear_time() {
+    assert_linear(|call, legs| {
+        assert_eq!(pending_invites(call, legs), [("a".to_string(), ROUND_CSEQ)]);
+    });
+}
+
+#[test]
+fn the_relays_the_legs_sent_are_found_in_linear_time() {
+    assert_linear(|call, legs| assert_eq!(originated_invites(call, legs), found("a", "last")));
+}
+
+#[test]
+fn the_requests_of_every_leg_are_answered_in_linear_time() {
+    assert_linear(|call, _| {
+        let mut fx = HandlerEffects::new();
+        settle(call, &mut fx, Legs::Every, Cause::UnansweredCallerEnd, 0);
+    });
 }

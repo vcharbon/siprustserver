@@ -21,6 +21,7 @@ mod dialled_provisional;
 mod dialog_pairs;
 mod earlier_acks;
 mod ending_keeps;
+mod fronted_legs;
 mod index_key;
 mod instants;
 mod invite_glare;
