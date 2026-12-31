@@ -277,7 +277,6 @@ const addressesOf = (target: NonNullable<LaneFile["target"]>, clock: Clock): str
     const end = target[which]!
     const why = LaneEnd.meaningOf(which, end, system)
     if (why !== undefined) return why
-    if (clock === "simulated" && LaneEnd.isConnected(end)) return `target.${which}.transport: a simulated lane's endpoints are on UDP`
     for (const address of end.addresses ?? []) {
       if (before.includes(address)) return `target.${which}.addresses: ${address} stands twice: each ${which} endpoint binds an address of its own`
       const unbindable = unbindableOf(which, address, target.chain)
@@ -397,9 +396,15 @@ const withCollectors = (raw: Read): Result.Result<LaneFile, string> => {
   })
 }
 
+/** `raw`, or why a lane on its clock has no such end ({@link LaneEnd.simulatedRefusalOf}). */
+const ofItsClock = (raw: unknown): Result.Result<unknown, string> => {
+  const why = LaneEnd.simulatedRefusalOf(raw)
+  return why === undefined ? Result.succeed(raw) : Result.fail(why)
+}
+
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const read = tomlOf(text).pipe(Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz), Result.flatMap(withCollectors))
+  const read = tomlOf(text).pipe(Result.flatMap(ofItsClock), Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz), Result.flatMap(withCollectors))
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)
   return why === undefined ? Result.succeed(read.success) : Result.fail(refuse([file], why))

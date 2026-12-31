@@ -717,6 +717,7 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   has only the party's address to send it a request at, so it opens a connection of its own there:
   `listens = false` is for a party its certificate names. The batch's end, the result of a session's
   run and the log of a fuzz job state each connection lost and the attempts refused.
+  A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
   The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any

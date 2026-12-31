@@ -120,4 +120,24 @@ export const meaningOf = (which: "caller" | "called", end: End, system: string):
   return undefined
 }
 
+type Table = Readonly<Record<string, unknown>>
+
+const tableAt = (table: Table, key: string): Table => {
+  const value = table[key]
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Table) : {}
+}
+
+/** Why the lane file's TOML value `raw` is none of a simulated lane, one of its ends being over TCP or TLS, or `undefined`: read as stated, before a key such a lane lacks is asked for. */
+export const simulatedRefusalOf = (raw: unknown): string | undefined => {
+  const file = tableAt({ raw }, "raw")
+  if (file["clock"] !== "simulated") return undefined
+  const target = tableAt(file, "target")
+  const ends = (["caller", "called"] as const).flatMap((which) => [[which, tableAt(file, which)], [`target.${which}`, tableAt(target, which)]] as const)
+  const connected = ends.find(([, { transport }]) => transport === "tcp" || transport === "tls")
+  return connected === undefined
+    ? undefined
+    : `${connected[0]}.transport: a simulated lane's system runs in process, on no connection, and so do the calls a program places on it: ` +
+      `leave transport out, or state clock = "real" and in system the address of one that takes ${String(connected[1]["transport"]).toUpperCase()}`
+}
+
 export * as LaneEnd from "./lane-end.js"
