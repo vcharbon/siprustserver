@@ -21,6 +21,8 @@ use sip_net_testkit::{Dial, SimulatedSignalingNetwork};
 use super::second_invite::TOO_SMALL;
 use super::timed::{every, Lines, HE_REFRESHES, RELAY_WINDOW};
 
+mod relayed_to_nobody;
+
 const HOME: &str = "192.0.2.10:5060";
 const TLS_HOME: &str = "192.0.2.10:5061";
 const ALICE: &str = "192.0.2.1:5060";
@@ -28,8 +30,7 @@ const BOB: &str = "198.51.100.1:5061";
 const CALL_ID: &str = "own-timer-tls@192.0.2.1";
 const FROM_TAG: &str = "own-timer-tls-caller";
 
-/// alice over UDP and bob over TLS, his side at 600 seconds, hers without a
-/// timer.
+/// alice over UDP and bob over TLS.
 struct Scene {
     h: Harness,
     net: SimulatedSignalingNetwork,
@@ -51,17 +52,21 @@ fn at(addr: &str) -> SocketAddr {
 }
 
 impl Scene {
+    /// His side at 600 seconds, hers without a timer.
     async fn new(name: &str) -> Self {
+        Self::stating(name, SessionTimers { caller: None, callee: every(600) }).await
+    }
+
+    async fn stating(name: &str, timers: SessionTimers) -> Self {
         let net = SimulatedSignalingNetwork::new(20);
         let known = [TLS_HOME, BOB];
         let h = Harness::over_connections_of_known_peers_at(name, net.clone(), &known);
         let alice = h.agent("alice", ALICE).await;
         let bob = h.agent("bob", BOB).await;
-        let decide = |_: &_| {
+        let decide = move |_: &_| {
             let (ip, port) = (at(BOB).ip().to_string(), at(BOB).port());
             let mut route = route_to(&ip, port);
             route.destination = SipDestination::new(&ip, port).over(Transport::Tls);
-            let timers = SessionTimers { caller: None, callee: every(600) };
             route.features.session_timers = Some(timers);
             NewCallResponse::Route(route)
         };
