@@ -28,7 +28,7 @@ export interface CallError {
   readonly next?: string
 }
 
-/** A call waited for: how it ended with the values it set, or that it still runs. `Stopped`: a stop ended it, and `value` is the result so far of the function it cut short, a list of them where it cut several; a stopped call that has none is `Failed`. */
+/** A call waited for: how it ended with the values it set, or that it still runs. */
 export type Waited =
   | { readonly _tag: "Done"; readonly id: string; readonly value: unknown; readonly names: Readonly<Record<string, unknown>> }
   | { readonly _tag: "Stopped"; readonly id: string; readonly value: unknown; readonly names: Readonly<Record<string, unknown>> }
@@ -52,7 +52,7 @@ export interface General {
   calls(): ReadonlyArray<CallInfo>
   /** What a call has printed so far, whole up to 2,000,000 characters: of a longer one the first and the last million. Print a slice of it when it is long. */
   output(id: string): string
-  /** Waits for a call that still runs: these seconds, or as long as this call has until its own answer. Gives its value and every variable it set, also those a later call has declared again; `Running` where it goes on. */
+  /** Waits for a call that still runs: these seconds, or as long as this call has until its own answer. Gives its value and every variable it set, also those a later call has declared again; `Running` where it goes on. `Stopped` where a stop cut short a function that has a result so far: `value` is that result, a list of them where the stop cut several. A stopped call that has none is `Failed`. */
   wait(id: string, seconds?: number | { readonly seconds?: number }): Effect.Effect<Waited, NoSuchCall>
   /** Runs a shell command in the workspace's root and prints what it writes as it comes. A stop ends it; what it leaves running ends with the session. */
   bash(command: string): Effect.Effect<BashResult>

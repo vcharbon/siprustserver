@@ -15,7 +15,7 @@ use sip_message::sniff;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CallState {
-    /// A failure final, or a BYE either way.
+    /// A failure final, or a BYE either way of the dialog answered first.
     Over,
     /// A provisional above 100 to the initial INVITE.
     Ringing,
@@ -32,6 +32,9 @@ struct Caller {
     /// The CSeq number of the initial INVITE that awaits its final.
     dialling: Option<u32>,
     state: Option<CallState>,
+    /// The callee's tag of the dialog answered first: the BYE of an extra fork
+    /// that the caller lets go leaves the call up (RFC 3261 §13.2.2.4).
+    callee_tag: String,
 }
 
 impl Caller {
@@ -40,7 +43,12 @@ impl Caller {
             Some("INVITE") if dir == Dir::Out && sniff::to_tag(wire).is_empty() => {
                 self.dialling = sniff::cseq_number(wire);
             }
-            Some("BYE") if self.state == Some(CallState::Up) => self.state = Some(CallState::Over),
+            Some("BYE")
+                if self.state == Some(CallState::Up)
+                    && callee_tag_of(dir, wire) == self.callee_tag =>
+            {
+                self.state = Some(CallState::Over);
+            }
             Some(_) => {}
             None if dir == Dir::In => self.answered(wire),
             None => {}
@@ -55,12 +63,23 @@ impl Caller {
         match status {
             0..=100 => return,
             101..=199 => self.state = Some(CallState::Ringing),
-            200..=299 => self.state = Some(CallState::Up),
+            200..=299 => {
+                self.state = Some(CallState::Up);
+                self.callee_tag = sniff::to_tag(wire);
+            }
             _ => self.state = Some(CallState::Over),
         }
         if status >= 200 {
             self.dialling = None;
         }
+    }
+}
+
+/// The callee's tag in a request on the caller's leg.
+fn callee_tag_of(dir: Dir, request: &[u8]) -> String {
+    match dir {
+        Dir::Out => sniff::to_tag(request),
+        Dir::In => sniff::from_tag(request),
     }
 }
 

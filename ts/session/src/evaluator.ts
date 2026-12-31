@@ -17,7 +17,7 @@ import { type Call, Calls } from "./calls.ts"
 import { captured } from "./captured-console.ts"
 import { type Carried, type Checked, Checker, PRELUDE } from "./checker.ts"
 import { compiled } from "./compiled.ts"
-import { failureOf } from "./failure.ts"
+import { failureOf, resultOf } from "./failure.ts"
 import { withAgentFrames } from "./frames.ts"
 import { general } from "./general.ts"
 import { examplesText, helpText, type Served } from "./help.ts"
@@ -260,7 +260,7 @@ export const make = Effect.fn("Session.evaluator")(function*(options: Options) {
     yield* Fiber.await(interrupting).pipe(Effect.timeoutOption(cleanUp))
     return answer(call.ended === undefined
       ? `${target} was told to stop and still cleans up after ${Duration.format(cleanUp)}; stop the session to end it`
-      : `${target} is stopped${calls.leftBy(call) ? `: \`wait("${target}")\` has its result` : ""}`)
+      : `${target} is stopped${calls.leftBy(call) ? `: ${resultOf(target)}` : ""}`)
   })
 
   return {

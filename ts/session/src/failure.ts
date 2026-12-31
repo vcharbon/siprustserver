@@ -42,14 +42,17 @@ const nextOf = (error: unknown) => {
   return next === undefined ? {} : { next }
 }
 
-/** The error of `cause`, which ended `call`. */
-export const failureOf = (cause: Cause.Cause<unknown>, call: { readonly id: string; readonly stopped: boolean }, frames: Frames): FailedError => {
+/** Where the result so far of the stopped call `id` is read. */
+export const resultOf = (id: string): string => `\`wait("${id}")\` has its result`
+
+/** The error of `cause`, which ended `call`; `left` holds the results so far of what a stop cut short. */
+export const failureOf = (cause: Cause.Cause<unknown>, call: { readonly id: string; readonly stopped: boolean; readonly left: ReadonlyArray<unknown> }, frames: Frames): FailedError => {
   const fail = cause.reasons.find(Cause.isFailReason)
   if (fail !== undefined) return { tag: tagOf(fail.error), message: messageOf(fail.error), defect: false, ...nextOf(fail.error) }
   const die = cause.reasons.find(Cause.isDieReason)
   if (die === undefined) {
     return call.stopped
-      ? { tag: "Stopped", message: `${call.id} was stopped`, defect: false }
+      ? { tag: "Stopped", message: `${call.id} was stopped`, defect: false, ...(call.left.length === 0 ? {} : { next: resultOf(call.id) }) }
       : { tag: "Interrupted", message: "a fiber the code waited for was interrupted", defect: false }
   }
   const { defect } = die

@@ -12,7 +12,7 @@ import { asked, onReference, opened, type Place, valued } from "./session-harnes
 /** The bound of the runner that fails a call of more messages. */
 const BOUND = "B2BUA_MAX_MESSAGES_PER_CALL"
 
-/** What the example, evaluated in session `id` of `place`, came to: its status, what it saw first in place of what it expects, the messages the caller received, and how many forks rang it. */
+/** What the example, evaluated in session `id` of `place`, came to: its status, what it saw in place of each thing it expects, the messages the caller received, and how many forks rang it. */
 const exampleRun = (place: Place, id: string) =>
   Effect.gen(function*() {
     const { printed } = yield* Effect.flatMap(asked(place, id, `print(examples("flow"))`), (answer) =>
@@ -25,7 +25,7 @@ const exampleRun = (place: Place, id: string) =>
       `const [one] = (yield* lanes()).find(({ id }) => id === "reference")!.last!.results
 const titles = one!.messages.filter(({ leg, direction }) => leg === "A" && direction === "received").map(({ method, status }) => [status, method].filter((word) => word !== undefined).join(" "))
 const rung = new Set(one!.messages.filter(({ leg, status }) => leg === "A" && status === 180).map((message) => /tag=([^;]+)/.exec(message.header("To") ?? "")?.[1]))`,
-      "({ status: one!.status, titles, forks: rung.size, seen: one!.failures[0]?.seen ?? null })"
+      "({ status: one!.status, titles, forks: rung.size, seen: one!.failures.map(({ seen }) => seen ?? null) })"
     )
   })
 
@@ -39,6 +39,7 @@ describe.skipIf(skipping)("the example of a case of CallFlow", () => {
         for (const title of ["200 PRACK", "200 UPDATE", "200 INVITE", "200 BYE"]) expect(titles).toContain(title)
       })))
 
+  /** The system refuses the caller and cancels the callee in one instant, on two sockets: either is the first reason. */
   it("fails on a system that lets go of a call after its fifth message", async () => {
     process.env[BOUND] = "5"
     try {
@@ -46,7 +47,7 @@ describe.skipIf(skipping)("the example of a case of CallFlow", () => {
         Effect.gen(function*() {
           const { id } = yield* opened(place)
           const { seen, status } = yield* exampleRun(place, id)
-          expect([status, seen]).toEqual(["failure", expect.stringContaining("503 INVITE")])
+          expect([status, seen]).toEqual(["failure", expect.arrayContaining([expect.stringContaining("503 INVITE")])])
         }))
     } finally {
       delete process.env[BOUND]

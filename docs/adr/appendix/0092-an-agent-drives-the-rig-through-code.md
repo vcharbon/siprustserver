@@ -61,10 +61,11 @@ answers `Running` with the id and the progress of the call waited for while that
 
 A stopped call is `Failed` with its interruption, unless the stop cut short a function that has a result so
 far. The wait then gives `Stopped`, that result as its `value`, and the answer of `stop` says so:
-``r5 is stopped: `wait("r5")` has its result``. A stop that cut several such functions gives a list of their
-results. The function hands its result to the session as its cleanup ends (`SessionHost.leaves`); the session
-keeps it only where a stop asked for the end of that call, so what the code itself gave up earlier is not
-taken for it. The session knows nothing of a run, and an answer of `run_code` keeps its five cases.
+``r5 is stopped: `wait("r5")` has its result``. The `next` of the stopped call's own answer says the same. A
+stop that cut several such functions gives a list of their results. The function hands its result to the
+session as its cleanup ends (`SessionHost.leaves`); the session keeps it only where a stop asked for the end
+of that call, so what the code itself gave up earlier is not taken for it. The session knows nothing of a run,
+and an answer of `run_code` keeps its five cases.
 
 Code that names a variable of a call still running is
 `Rejected`, and the error names that call, also when an earlier call had set the name. Code that declares the name
