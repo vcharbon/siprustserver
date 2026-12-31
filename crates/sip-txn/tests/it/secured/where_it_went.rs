@@ -123,17 +123,24 @@ async fn the_ack_of_a_refusal_goes_to_the_place_that_took_the_invite() {
     assert!(back.is_err(), "the first place is not connected to for an ACK");
 }
 
-/// The ACK of a 2xx is of the dialog, whose next hop its sender states.
+/// The ACK of a 2xx is of the dialog, whose next hop its sender states; its Via names
+/// the call of the INVITE it is matched to.
 #[tokio::test(start_paused = true)]
 async fn the_ack_of_a_2xx_goes_to_the_address_it_states() {
     let layer = Layer::new(config()).await;
     let mut first = layer.peer(PEER_BOX).await;
-    send(&layer, "INVITE", "taken", PEER_BOX).await;
+    let branch = "z9hG4bK-taken;cr=w0";
+    let sent = |method: &str, to_tag: Option<&str>, to: &str| {
+        let request = request_of(&inbound_request(method, branch, "taken", to_tag));
+        layer.txn.send_request_on(request, to_box7(to), TxnKind::Invite, HomeId::FIRST)
+    };
+    sent("INVITE", None, PEER_BOX).await.expect("taken");
     assert!(heard(&mut first).await.starts_with("INVITE "));
     let mut newer = layer.peer(NEWER_BOX).await;
-    first.write_all(&answer(200, "OK", "taken")).await.expect("writes");
+    let ok = response_bytes(200, "OK", "INVITE", branch, "taken", true);
+    first.write_all(&ok).await.expect("writes");
     heard(&mut first).await;
-    send(&layer, "ACK", "taken", NEWER_BOX).await;
+    sent("ACK", Some("peer-tag"), NEWER_BOX).await.expect("taken");
     assert!(heard(&mut newer).await.starts_with("ACK "));
     assert_eq!(heard(&mut first).await, "");
 }
