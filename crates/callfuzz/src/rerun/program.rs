@@ -34,7 +34,7 @@ impl Recorded {
                 dirs.map(|dir| dir.join(word)).find(|file| is_program(file))
             }
         };
-        let beside = || Some(reader.with_file_name(GENERATOR)).filter(|_| is_generator(word));
+        let beside = || is_generator(word).then(|| reader.with_file_name(GENERATOR));
         named.or_else(beside).ok_or_else(|| {
             let place = if word.contains('/') { "" } else { " on the PATH" };
             Refused::Io(format!(

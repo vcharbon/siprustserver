@@ -46,7 +46,8 @@ const HOSTED: LaneView.Hosted = {
   file: "/lanes/hosted.toml",
   sip: { description: "a B2BUA on a test bench" } as LaneView.Target,
   backendMode: "proxied",
-  backendListen: "127.0.0.1:9000"
+  backendListen: "127.0.0.1:9000",
+  fuzz: { called: "127.0.0.1:9001", match: "to-user" }
 }
 
 const DARK: LaneView.Hosted = {
