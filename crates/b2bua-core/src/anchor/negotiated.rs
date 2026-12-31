@@ -76,7 +76,9 @@ pub fn first_offer_refused(security: &SideSecurity, sdp: &[u8]) -> Option<KeysRe
 /// its side's keys by a description nothing refuses: an answer that takes no
 /// line offered, or an offer in a response or a PRACK none of whose lines may
 /// be taken. `None` for any other message: an INVITE's or an UPDATE's offer
-/// is refused by its rule, and an unreliable provisional settles nothing.
+/// is refused by its rule, an unreliable provisional settles nothing, and an
+/// answer already taken may arrive again past a later offer (RFC 3261
+/// §13.2.2.4).
 pub(crate) fn breaks_negotiation(
     call: &Call,
     leg_id: &str,
@@ -90,7 +92,9 @@ pub(crate) fn breaks_negotiation(
         }
     };
     let early = EarlyKey::new(leg_id, tag.unwrap_or_default());
-    anchor.judged(facing(call, leg_id), Some(&early), part, sdp).err()
+    let side = facing(call, leg_id);
+    let repeats = matches!(part, Part::Answer(_)) && anchor.restates_the_line(side, sdp);
+    anchor.judged(side, Some(&early), part, sdp).err().filter(|_| !repeats)
 }
 
 /// The part of the description `req` carries, where nothing can refuse it.

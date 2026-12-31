@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
 use sip_message::sdp_secure::{
     accept_answer, accept_later_offer, accept_offer, accept_plain_offer, secure_description,
-    stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamSecurity,
+    stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamProfile, StreamSecurity,
 };
 
 use super::{granted_in, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
@@ -246,6 +246,17 @@ impl CallAnchor {
             Part::Answer(_) => secured.of_answer(&stated, &secured.offer(secured.offered)),
             Part::Dialling => secured.of_answer(&stated, &secured.offer(None)),
         }
+    }
+
+    /// Whether `sdp`, an answer by `side`'s party, states over SRTP the key
+    /// and suite in effect for it, and nothing else.
+    pub(super) fn restates_the_line(&self, side: AnchorSideId, sdp: &[u8]) -> bool {
+        let in_use = self.side(side).secured.as_ref().and_then(|secured| secured.in_use);
+        let Some((in_use, stated)) = in_use.zip(stream_security(sdp)) else { return false };
+        let [line] = stated.lines.as_slice() else { return false };
+        let same =
+            |line: PartyKey| line.suite == in_use.suite && line.handle.is_same_key(&in_use.handle);
+        stated.profile == StreamProfile::Secured && PartyKey::of(line).is_some_and(same)
     }
 
     /// The lines a description to `side`'s party states, `part` of its
