@@ -25,8 +25,9 @@
 //!   dispatcher holds nothing.
 //! - **After the answer**, each call the peer backs, and each call this node
 //!   reclaims whenever it does, reads its stored record at the start of a turn
-//!   and before that turn lands, until one finds no write of the backup past
-//!   its live copy ([`rechecks`](ThawFence::rechecks)). At the start, the
+//!   and before that turn lands, until one that finds no write of the backup
+//!   past its live copy writes the call ([`rechecks`](ThawFence::rechecks)), and
+//!   again from a write whose meeting waits. At the start, the
 //!   copies meet ahead of the turn (`router::reclaim::meet_ahead`); a turn its
 //!   worker took before the catch-up ended, or that such a write reached while
 //!   it ran, lands nothing over that write.
@@ -288,6 +289,15 @@ impl ThawFence {
     /// meets that write first.
     pub(crate) fn overtaken(&self, call_ref: &str) {
         self.recheck(call_ref);
+    }
+
+    /// The backup's write of `call_ref` is stored and its meeting waits: the
+    /// call, when live here, is rechecked from now. One that is not is rechecked
+    /// once [`reclaimed`](Self::reclaimed).
+    pub(crate) fn meeting_held(&self, call_ref: &str) {
+        if self.0.calls.topology(call_ref).is_some() {
+            self.recheck(call_ref);
+        }
     }
 
     fn recheck(&self, call_ref: &str) {

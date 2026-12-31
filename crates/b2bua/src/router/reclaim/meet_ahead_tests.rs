@@ -5,7 +5,11 @@ use call::CallModelState;
 
 use super::tests::{answered, body, live_versions};
 use super::{meet_ahead, reconcile_reverse_flush, write_or_meet};
+use crate::effects::{HandlerResult, QuietTurn};
+use crate::router::commit::commit_turn;
+use crate::router::readmission::{admit, ReadmissionGate};
 use crate::router::test_support::{node, Node};
+use crate::router::ReplCommand;
 use crate::setup_budget::SetupBudget;
 use crate::store::{CallStore, PartitionRole, PutOpts};
 
@@ -83,5 +87,45 @@ async fn a_write_that_gave_way_asks_for_the_meeting() {
     let live = ctx.state.peek(&call_ref).expect("live");
     assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
     sip_clock::testkit::settle().await;
+    assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
+}
+
+/// **The check ends with the turn that writes the call**, never with a quiet
+/// one: a quiet turn writes nothing the backup's copy could stand down on.
+#[tokio::test(start_paused = true)]
+async fn a_writing_turn_ends_the_check_and_a_quiet_one_does_not() {
+    for quiet in [None, Some(QuietTurn::AbsorbedAck)] {
+        let n = node("w0").await;
+        let call_ref = reclaimed_with_a_write_unmet(&n).await;
+        let ctx = n.core.router_ctx();
+        meet_ahead(ctx, &call_ref).await;
+        let live = ctx.state.peek(&call_ref).expect("live");
+        let mut result = HandlerResult::new(live);
+        result.effects.quiet = quiet;
+        let now_ms = ctx.clock.now_ms();
+        assert!(commit_turn(ctx, &call_ref, result, now_ms, &"a turn", None, None).await);
+        let fence = ctx.thaw.as_ref().expect("a fence");
+        assert_eq!(fence.rechecks(&call_ref), quiet.is_some(), "{quiet:?}");
+    }
+}
+
+/// **A meeting the readmission gate holds runs ahead of the call's next
+/// turn**, whatever a turn before it found (ADR-0045 item 12). A call that is
+/// not live here is left to its reclaim.
+#[tokio::test(start_paused = true)]
+async fn a_meeting_held_at_the_gate_runs_ahead_of_the_next_turn() {
+    let n = node("w0").await;
+    let call_ref = reclaimed_with_a_write_unmet(&n).await;
+    let ctx = n.core.router_ctx();
+    let fence = ctx.thaw.as_ref().expect("a fence");
+    fence.recheck_passed(&call_ref);
+
+    let (_unready, ready) = tokio::sync::watch::channel(false);
+    let mut gate = ReadmissionGate::new(Some(ready));
+    for of in [call_ref.as_str(), "not-live"] {
+        assert!(admit(ctx, &mut gate, ReplCommand::ReclaimCall(of.into())).is_none(), "held");
+    }
+    assert!(!fence.rechecks("not-live"));
+    meet_ahead(ctx, &call_ref).await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }

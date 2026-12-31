@@ -84,17 +84,17 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    commit and the outbox act on no call this node is primary of until a
    Reclaim stream of its backup answers with its first `Noop` a request sent
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
-   A turn dispatched or in flight across the gap lands its write only then
-   (a turn acts off the node only through its commit and the outbox, so the
-   dispatcher holds nothing), and none when the backup wrote the call
-   meanwhile: the backup's write is the record. A turn's outbox entry queued
-   before that write sends none of the turn's SIP.
+   A turn dispatched or in flight across the gap lands its write only then,
+   and none when the backup wrote the call meanwhile: the backup's write is
+   the record. A turn's outbox entry queued before that write sends none of
+   the turn's SIP.
    After the answer, each call the backup backs or this node reclaims keeps
    that check until a turn that finds no backup write past its live copy
-   writes it. The copies also meet at the start of a checked turn, under its
-   lock. Checked or not, a turn gives way to a backup write landing during it,
-   its message lost: a request, let go, and a 2xx to an INVITE are repeated by
-   their sender, a CANCEL and any other final are not. A timer whose turn lands
+   writes it, and is under it again once a meeting waits at the readmission
+   gate. The copies also meet at the start of a checked turn, under its lock.
+   Checked or not, a turn's write of a live call gives way to a backup write
+   stored during it, its message lost: a request, let go, and a 2xx to an INVITE
+   are repeated by their sender, a CANCEL and any other final are not. A timer whose turn lands
    nothing stays on the ledger, and the meeting arms it again.
    What the router holds of one call costs the others nothing (`router::thaw_hold`).
    Its events stay in order; past 32 they move to its own queue and its

@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 
 use tokio::sync::watch;
 
-use super::ReplCommand;
+use super::{ReplCommand, RouterCtx};
 
 /// Holds the arming of parked calls and the reclaim commands of a node whose
 /// endpoint does not read ready.
@@ -52,6 +52,32 @@ pub(super) struct Released {
     pub(super) deferred: Vec<String>,
     /// The held commands, in arrival order.
     pub(super) cmds: Vec<ReplCommand>,
+}
+
+/// The call whose copies `cmd` has meet, when it reclaims one.
+fn reclaimed_by(cmd: &ReplCommand) -> Option<&str> {
+    match cmd {
+        ReplCommand::ReclaimCall(call_ref) | ReplCommand::ReverseFlushRefused { call_ref, .. } => {
+            Some(call_ref)
+        }
+        _ => None,
+    }
+}
+
+/// [`ReadmissionGate::admit`] of `cmd` by `gate`. The call of a reclaim it
+/// holds is rechecked: its next turn meets the backup's write first (ADR-0045
+/// item 12), whatever a turn before it found.
+pub(super) fn admit(
+    ctx: &RouterCtx,
+    gate: &mut ReadmissionGate,
+    cmd: ReplCommand,
+) -> Option<ReplCommand> {
+    let call_ref = reclaimed_by(&cmd).map(str::to_string);
+    let runs = gate.admit(cmd);
+    if let (None, Some(call_ref), Some(fence)) = (&runs, call_ref, &ctx.thaw) {
+        fence.meeting_held(&call_ref);
+    }
+    runs
 }
 
 impl ReadmissionGate {
@@ -98,9 +124,8 @@ impl ReadmissionGate {
     /// `cmd` when it runs now: it reclaims nothing, or no bulk pass runs and
     /// the gate is open and holds nothing older. Otherwise `cmd` is held.
     pub(super) fn admit(&mut self, cmd: ReplCommand) -> Option<ReplCommand> {
-        let reclaims =
-            matches!(cmd, ReplCommand::ReclaimCall(_) | ReplCommand::ReverseFlushRefused { .. });
-        if !reclaims || (!self.passing && self.holds_nothing() && self.is_open()) {
+        if reclaimed_by(&cmd).is_none() || (!self.passing && self.holds_nothing() && self.is_open())
+        {
             return Some(cmd);
         }
         self.held.push(cmd);

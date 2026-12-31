@@ -601,7 +601,7 @@ pub async fn run(
             }
             Work::Thawed => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
-            Work::Repl(cmd) => cmds.extend(readmission.admit(cmd)),
+            Work::Repl(cmd) => cmds.extend(readmission::admit(&ctx, &mut readmission, cmd)),
             Work::Released(released) => {
                 if released.arm || !released.deferred.is_empty() {
                     let (deferred, then) = (released.deferred, released.cmds);
