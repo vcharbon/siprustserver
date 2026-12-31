@@ -2147,6 +2147,7 @@ dependencies = [
  "http-net-testkit",
  "hyper",
  "hyper-util",
+ "insn-counter",
  "lock-poison",
  "metric-catalogue",
  "metric-values",
