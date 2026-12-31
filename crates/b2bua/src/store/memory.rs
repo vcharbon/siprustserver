@@ -3,7 +3,7 @@
 //! replication params (`peer`/`direction`/`call_gen`/`ttl`) are accepted and
 //! ignored: the replicating store honours them around it (ADR-0010 X3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -85,8 +85,9 @@ impl InMemoryCallStore {
         if !indexes.is_empty() {
             let new_keys: Vec<String> = indexes.iter().map(|i| format!("idx:{i}")).collect();
             if let Some(old) = inner.idx_by_ref.remove(call_ref) {
+                let kept: HashSet<&String> = new_keys.iter().collect();
                 for k in old {
-                    if !new_keys.contains(&k)
+                    if !kept.contains(&k)
                         && inner.indexes.get(&k).map(|v| v == call_ref).unwrap_or(false)
                     {
                         inner.indexes.remove(&k);

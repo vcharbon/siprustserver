@@ -6,6 +6,7 @@
 
 use call::helpers::{callee_dialog_mut, fronting_dialog, is_adopted};
 use call::{Call, CallModelState, DialogId, DialogState, LegDisposition};
+use lookup_map::LookupSet;
 use sip_message::SipResponse;
 
 use crate::rules::relay;
@@ -154,10 +155,9 @@ impl ActionExecutor<'_> {
 fn retire_losers(call: &mut Call, promoted: Promoted) -> Retired {
     let Promoted { leg_id, winner, losers, crossed_cancel } = promoted;
     if let Some(leg) = call.b_legs.iter_mut().find(|l| l.leg_id == leg_id) {
-        for id in &losers {
-            if let Some(lost) = leg.dialogs.by_tags_mut(&id.our_tag, &id.peer_tag) {
-                lost.state = DialogState::Retired;
-            }
+        let losers: LookupSet<DialogId> = losers.into_iter().collect();
+        for lost in leg.dialogs.iter_mut().filter(|d| losers.contains(&d.id())) {
+            lost.state = DialogState::Retired;
         }
     }
     Retired { leg_id, winner, crossed_cancel }
