@@ -50,3 +50,5 @@ call-limiter = { path = "../call-limiter" }
 http-net = { path = "../http-net" }
 http-net-testkit = { path = "../http-net-testkit" }
 sip-clock = { path = "../sip-clock" }
+# The network a leg's endpoint is bound over connections on.
+sip-net-testkit = { path = "../sip-net-testkit" }
