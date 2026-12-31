@@ -56,9 +56,9 @@ impl ReplServer {
                         }
                         capped = false;
                         let server = self.clone();
-                        serves.spawn(observe::keep_node(async move {
+                        serves.spawn(observe::keep_node(stealable::run(async move {
                             server.serve_connection(conn).await;
-                        }));
+                        })));
                     }
                     Err(AcceptError::Closed) => break,
                     Err(AcceptError::Io(error)) => {

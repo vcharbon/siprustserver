@@ -274,7 +274,7 @@ async fn hand_up<'a>(
         reading.turn = reading.turn.saturating_add(1);
         if reading.turn == ITEMS_PER_TURN {
             reading.turn = 0;
-            tokio::task::yield_now().await;
+            stealable::yield_now().await;
         }
     }
     Ok(messages)

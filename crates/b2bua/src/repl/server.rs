@@ -275,7 +275,7 @@ impl ReplServer {
         }
         // The peer's back-channel: positions in, and a close that ends us.
         let (closed_tx, mut closed) = tokio::sync::watch::channel(false);
-        let _recv = AbortOnDrop(observe::spawn_keeping_node({
+        let _recv = AbortOnDrop(observe::spawn_keeping_node(stealable::run({
             let conn = conn.clone();
             let changelog = self.changelog.clone();
             let source = self.source.clone();
@@ -296,7 +296,7 @@ impl ReplServer {
                 }
                 let _ = closed_tx.send(true);
             }
-        }));
+        })));
         let conn = conn.as_ref();
         let (role, primary) = self.keyspace(partition, caller);
         // Stream-kind label for the per-(flow, peer) Noop-sent liveness counter.

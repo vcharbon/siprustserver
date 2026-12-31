@@ -106,13 +106,13 @@ impl SignalingNetwork for RealSignalingNetwork {
         let queue = Arc::new(PacketQueue::new(opts.queue_max));
         let counters = Arc::new(Counters::default());
 
-        let task = tokio::spawn(recv_loop(
+        let task = tokio::spawn(stealable::run(recv_loop(
             socket.clone(),
             queue.clone(),
             counters.clone(),
             opts.pre_ingress.clone(),
             opts.clock.clone(),
-        ));
+        )));
 
         Ok(Box::new(RealEndpoint {
             socket,

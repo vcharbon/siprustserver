@@ -319,7 +319,8 @@ async fn keep(shared: Arc<Shared>, mut workers: watch::Receiver<Arc<[SocketAddr]
             workers.borrow_and_update().iter().map(|worker| canonical(*worker)).collect();
         kept.retain(|worker, _| wanted.contains(worker));
         for worker in wanted {
-            let keeping = || Keeping(tokio::spawn(keep_open(shared.clone(), worker)));
+            let keeping =
+                || Keeping(tokio::spawn(stealable::run(keep_open(shared.clone(), worker))));
             kept.entry(worker).or_insert_with(keeping);
         }
         if workers.changed().await.is_err() {

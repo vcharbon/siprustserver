@@ -195,7 +195,7 @@ async fn read<T: Future<Output = ()>>(
             taken = taken.saturating_add(1);
             if taken >= PER_TURN {
                 taken = 0;
-                tokio::task::yield_now().await;
+                stealable::yield_now().await;
             }
         }
     }

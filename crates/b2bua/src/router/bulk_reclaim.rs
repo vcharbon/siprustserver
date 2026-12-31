@@ -143,7 +143,7 @@ impl BulkReclaim {
                 }
             },
         };
-        tokio::task::yield_now().await;
+        stealable::yield_now().await;
         then
     }
 

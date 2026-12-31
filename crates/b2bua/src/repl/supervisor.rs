@@ -454,9 +454,9 @@ impl ReplicationSupervisor {
         flow.connect_now = Some(puller.connect_now());
         flow.run = self.inner.runs.fetch_add(1, Ordering::SeqCst) + 1;
 
-        observe::spawn_keeping_node(async move {
+        observe::spawn_keeping_node(stealable::run(async move {
             puller.run(cancel_rx).await;
-        });
+        }));
     }
 
     /// Fold every running puller's published status into the retained map. Tests
