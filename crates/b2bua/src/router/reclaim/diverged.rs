@@ -121,7 +121,7 @@ async fn end_from(
 /// took is ACKed and BYEd here), or a relayed or held request the worker
 /// `by` keeps open. A dialled INVITE no dialog answered yet is left
 /// to its own transaction (RFC 3261 §9.1: no CANCEL before a provisional).
-fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
+pub(super) fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
     let up = |d: &Dialog| matches!(d.state, DialogState::Early | DialogState::Confirmed);
     let leg_only_here = live.b_legs.iter().any(|leg| {
         let theirs = ending
@@ -158,7 +158,7 @@ fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
 /// (`call::helpers::same_leg` false) keeps `base`'s leg only. The request records of the union are those of `live`
 /// the worker `by` made: this node's teardown answers its own transactions,
 /// the other node's teardown its own.
-fn union_of(base: Enveloped, other: &Call, live: &Call, by: &RelayOwner) -> Enveloped {
+pub(super) fn union_of(base: Enveloped, other: &Call, live: &Call, by: &RelayOwner) -> Enveloped {
     let Enveloped { call: mut base, topology } = base;
     union_leg(&mut base.a_leg, &other.a_leg);
     for theirs in &other.b_legs {

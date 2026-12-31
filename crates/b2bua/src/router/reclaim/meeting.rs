@@ -319,7 +319,7 @@ async fn retire_settled_requests(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call
 /// other owner dialled the leg, or took its final, as a takeover copy while
 /// this node was not routable or read dead, and this node writes the call
 /// once so that copy stands down, the leg's INVITE its own (ADR-0047 D7).
-fn takes_a_copys_dial(live: &Call, taken: &Call, this: &call::RelayOwner) -> bool {
+pub(super) fn takes_a_copys_dial(live: &Call, taken: &Call, this: &call::RelayOwner) -> bool {
     let answered = |l: &call::Leg| l.outbound_invite().is_some_and(|i| i.final_received.is_some());
     taken.b_legs.iter().any(|leg| {
         let dialled_there = leg.invite.as_ref().is_some_and(|r| r.relayed_by != *this)

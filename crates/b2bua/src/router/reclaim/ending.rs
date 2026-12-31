@@ -86,7 +86,7 @@ fn rounds_answered(rounds: Vec<(String, i64)>) -> Vec<RuleAction> {
 /// The re-INVITE relays worker `by` made that `record` holds open, not
 /// CANCELled: those `ending` holds CANCELled, and the `(leg, outbound CSeq)`
 /// of the others.
-fn own_open_rounds(
+pub(super) fn own_open_rounds(
     record: &Call,
     ending: &Call,
     by: &RelayOwner,

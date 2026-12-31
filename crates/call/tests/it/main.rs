@@ -26,6 +26,7 @@ mod instants;
 mod invite_glare;
 mod leg_home;
 mod leg_ids;
+mod leg_pairs;
 mod lifecycle;
 mod media_features;
 mod model_helpers;
