@@ -1,5 +1,6 @@
 //! The batches a catch-up with a backup takes of the router loop, measured on
-//! the real clock over every call that backup backs: the longest, and the whole. A crate-private test, run by hand on a release build:
+//! the real clock over every call that backup backs: the longest, and the whole.
+//! A crate-private test, run by hand on a release build:
 //!
 //! ```text
 //! CAUGHT_UP_BENCH_CALLS=100000 cargo test --release -p b2bua --features media --lib -- --ignored \
