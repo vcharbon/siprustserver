@@ -24,10 +24,10 @@ use crate::repl::ReplicatingCallStore;
 use crate::router::test_support::{invite, node_on, src, NODE_SIP_ADDR};
 use crate::store::{CallStore, PartitionRole, PutOpts};
 
-const BAK: PartitionRole = PartitionRole::Backup;
+pub(super) const BAK: PartitionRole = PartitionRole::Backup;
 
 /// A call `w0` owns and `w1` backs up, as its INVITE's turn created it.
-fn born(cid: &str) -> Call {
+pub(super) fn born(cid: &str) -> Call {
     let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
     build_initial_call(&invite("w0", "w1", cid), src(), &config, &mut sip_ids::TurnIds::fixed(1), 0)
 }
@@ -41,7 +41,7 @@ fn quiet(cid: &str) -> Call {
 }
 
 /// A call that already ended.
-fn ended(cid: &str) -> Call {
+pub(super) fn ended(cid: &str) -> Call {
     let mut call = born(cid);
     *call.a_leg.invite_final_sent_mut() = Some(486);
     call::testkit::stage_leg(&mut call.a_leg, LegState::Terminated);
@@ -50,7 +50,7 @@ fn ended(cid: &str) -> Call {
     call
 }
 
-async fn put(store: &ReplicatingCallStore, call: &Call) {
+pub(super) async fn put(store: &ReplicatingCallStore, call: &Call) {
     let body = crate::store::envelope::placed_body(call).unwrap();
     store
         .put_call(BAK, "w0", &call.call_ref, body, &[], 60_000, 1, 0, &PutOpts::default())
@@ -66,12 +66,12 @@ async fn element(store: &ReplicatingCallStore, call_ref: &str) -> Call {
 
 /// Whether `lines` are `reasked` 100s, one per call whose decision was asked
 /// again (ADR-0070), and nothing else.
-fn tryings_alone(lines: &[String], reasked: usize) -> bool {
+pub(super) fn tryings_alone(lines: &[String], reasked: usize) -> bool {
     lines.len() == reasked && lines.iter().all(|l| l == "SIP/2.0 100 Trying")
 }
 
 /// The status lines `caller` receives within `within`.
-async fn heard(caller: &dyn UdpEndpoint, within: Duration) -> Vec<String> {
+pub(super) async fn heard(caller: &dyn UdpEndpoint, within: Duration) -> Vec<String> {
     let mut lines = Vec::new();
     let deadline = tokio::time::Instant::now() + within;
     while let Ok(Some(p)) = tokio::time::timeout_at(deadline, caller.recv()).await {

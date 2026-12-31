@@ -359,4 +359,6 @@ async fn discharge_finished(ctx: &Arc<RouterCtx>, call_ref: &str) -> Swept {
 #[cfg(test)]
 mod crossing_tests;
 #[cfg(test)]
+mod held_locks_tests;
+#[cfg(test)]
 mod tests;
