@@ -6,7 +6,9 @@
 //! copy relays or takes moves one of them; the next request either copy sends
 //! on a dialog continues from the higher of the two.
 
-use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord};
+use std::collections::BTreeMap;
+
+use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord, Subscribed};
 
 use super::invite_records::{invite_awaits_final, invite_image, invite_relay};
 use super::leg::{every_leg, LegsById};
@@ -178,13 +180,16 @@ pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
 /// `id` reports the first (RFC 3515 §2.4.4, §2.4.6); ended where either copy
 /// ended it (RFC 6665 §4.1.3); and the lower of the two peer first REFERs.
 pub fn union_refers(ours: &mut Dialog, theirs: &Dialog) {
-    for t in &theirs.subscribed {
-        match ours.subscribed.iter_mut().find(|s| s.refer_cseq == t.refer_cseq) {
-            Some(s) => s.ended |= t.ended,
-            None => ours.subscribed.push(*t),
+    if !theirs.subscribed.is_empty() {
+        let mut by_refer = BTreeMap::new();
+        for s in ours.subscribed.iter().chain(&theirs.subscribed) {
+            by_refer
+                .entry(s.refer_cseq)
+                .and_modify(|kept: &mut Subscribed| kept.ended |= s.ended)
+                .or_insert(*s);
         }
+        ours.subscribed = by_refer.into_values().collect();
     }
-    ours.subscribed.sort_by_key(|s| s.refer_cseq);
     ours.peer_first_refer = match (ours.peer_first_refer, theirs.peer_first_refer) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
