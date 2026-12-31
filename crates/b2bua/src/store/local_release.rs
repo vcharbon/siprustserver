@@ -16,24 +16,9 @@ impl CallState {
     /// live copy was actually dropped (so the caller meters the self-release once).
     pub fn drop_local(&self, call_ref: &str) -> bool {
         let mut inner = self.locked();
-        let was = inner.calls.remove(call_ref);
-        inner.topologies.remove(call_ref);
-        let present = was.is_some();
-        if let Some(was) = &was {
-            inner.restate_uncounted(was.limiter.runs_uncounted(), false);
-            self.publish_uncounted(&inner);
-        }
-        if let Some(keys) = inner.indexed.remove(call_ref) {
-            inner.unindex(call_ref, &keys);
-        }
-        inner.retire_lock(call_ref);
-        inner.takeover.remove(call_ref);
-        inner.parked.remove(call_ref);
-        inner.discharging.remove(call_ref);
-        inner.touched.remove(call_ref);
-        inner.shrink_idle();
+        let was = inner.leave(call_ref);
+        self.publish_uncounted(&inner);
         drop(inner);
-        drop(was);
-        present
+        was.is_some()
     }
 }

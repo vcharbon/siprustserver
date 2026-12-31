@@ -23,7 +23,7 @@ fn walked(envelopes: &Envelopes, backup: &str) -> Vec<String> {
 fn a_walk_takes_each_call_of_its_backup_once() {
     let mut envelopes = Envelopes::default();
     for (call_ref, backup) in [("c", "w1"), ("a", "w1"), ("x", "w2"), ("b", "w1")] {
-        envelopes.insert(call_ref, to(backup, 1));
+        envelopes.write(call_ref, Some(to(backup, 1)));
     }
     assert_eq!(walked(&envelopes, "w1"), ["a", "b", "c"]);
     assert_eq!(walked(&envelopes, "w2"), ["x"]);
@@ -33,16 +33,13 @@ fn a_walk_takes_each_call_of_its_backup_once() {
 #[test]
 fn a_call_is_listed_under_the_backup_its_envelope_names_now() {
     let mut envelopes = Envelopes::default();
-    envelopes.insert("a", to("w1", 1));
-    envelopes.insert("a", to("w1", 2));
+    envelopes.write("a", Some(to("w1", 1)));
+    envelopes.write("a", Some(to("w1", 2)));
     assert_eq!((envelopes.len(), envelopes.listed()), (1, 1));
     assert_eq!(envelopes.get("a").map(|t| t.gen), Some(2), "the counters are the last written");
-    envelopes.insert("a", to("w2", 3));
+    envelopes.write("a", Some(to("w2", 3)));
     assert_eq!(walked(&envelopes, "w2"), ["a"]);
     assert!(walked(&envelopes, "w1").is_empty(), "no longer the first one's");
-    envelopes.insert("b", to("w1", 1));
-    assert_eq!(envelopes.drop_orphans(|call_ref| call_ref == "b"), 1);
-    assert_eq!((envelopes.len(), envelopes.listed()), (1, 1));
-    envelopes.remove("b");
+    envelopes.write("a", None);
     assert_eq!((envelopes.len(), envelopes.listed()), (0, 0));
 }

@@ -22,6 +22,7 @@ mod flush_body;
 #[cfg(test)]
 mod gauges_tests;
 mod index;
+mod inner;
 mod local_release;
 mod materialise;
 mod measured;
@@ -55,9 +56,9 @@ pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
 };
 pub use envelope::{CallTopology, Enveloped};
-use envelopes::Envelopes;
 pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
+use inner::{shrink_idle, Envelope, Inner};
 pub use measured::Measured;
 pub(crate) use memory::InMemoryCallStore;
 pub(crate) use poison::*;
@@ -65,7 +66,6 @@ pub use poison::{LOCKS, LOCK_RECOVERIES};
 pub use reconcile::Reconciled;
 pub use takeover::TakeoverProbe;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use call::{call_index_keys, Call, CallModelState, MsgpackCodec};
@@ -99,110 +99,6 @@ pub enum MaterialiseOrigin {
     Takeover,
     /// This node's own call re-served from `pri:{self}`.
     Reclaim,
-}
-
-#[derive(Default)]
-struct Inner {
-    /// Boxed so a bucket is a pointer, not the whole record: the table's
-    /// doubling step and its footprint after a drain stay small, and a call's
-    /// own memory goes back to the allocator when it is removed.
-    calls: HashMap<String, Arc<Call>>,
-    /// The store envelope of each resident call placed under a worker pair
-    /// (ADR-0055 §7): written at every entry and every write of its call,
-    /// removed with it.
-    topologies: Envelopes,
-    /// SIP routing index: a [`call::index_key`] key → callRef.
-    sip_index: HashMap<String, String>,
-    /// The index keys each call currently owns (for clean re-index on update).
-    indexed: HashMap<String, Vec<String>>,
-    /// Per-callRef serialization lock (the second FIFO layer over the
-    /// dispatcher, [`call_lock`]).
-    locks: HashMap<String, Arc<call_lock::LockEntry>>,
-    /// **Live acting-backup takeover copies** (ADR-0011 X11 / ADR-0014): the set
-    /// of call_refs this node currently serves as a *reactive* takeover after a
-    /// primary failed over to it. Membership only — the router reads it
-    /// ([`is_takeover`](CallState::is_takeover)) to drive **self-release**: once the
-    /// transaction(s) the backup served for a marked call reach a terminal state,
-    /// the backup [`drop_local`](CallState::drop_local)s the live copy (the `bak:`
-    /// replica + reverse-flushed deltas remain). No wall-clock, no watermark
-    /// handshake. Local-only; never serialized/replicated. Cleared on
-    /// drop_local/remove.
-    takeover: takeover::TakeoverMarks,
-    /// Reclaimed calls resident here and not yet armed (`parked`): cleared on
-    /// arming and on drop_local.
-    parked: std::collections::HashSet<String>,
-    /// Resident calls a stuck poll holds, being discharged (ADR-0057 §6):
-    /// the delete of each states the discharge. Cleared on drop_local.
-    discharging: std::collections::HashSet<String>,
-    /// **Last-touched stamps** (ADR-0020 X4) — the call reaper's only liveness
-    /// input: epoch-ms of the last dispatched event that reached the handler
-    /// (`router::process` touches), stamped at every entry
-    /// (create / materialise). Node-local, NEVER a `Call` field
-    /// (touching must not dirty the call or trigger a replication flush).
-    /// Membership mirrors `calls` exactly: stamped at insertion, cleared in
-    /// `remove`/`drop_local`; an orphan never enters either.
-    touched: HashMap<String, i64>,
-    /// **Setup-CANCEL marks**: `(call_ref, INVITE CSeq)` of the initial
-    /// INVITEs whose server transaction the txn layer already finalized (200
-    /// to the CANCEL, 487 to the INVITE) while their turn, or its decision
-    /// round trip, is still parked on the per-call FIFO — the queued
-    /// `Cancelled` event cannot reach the call model until that turn ends, so
-    /// the model alone cannot tell the seam the caller is gone. Keyed by CSeq
-    /// so a retry waiting behind its identity's previous call keeps its own.
-    /// Set at `Cancelled` ingress (router run loop) — only while that INVITE
-    /// is admitted and waiting, or is the live call's own — read by that
-    /// INVITE's turn
-    /// (`router::process::initial_invite_turn`). Node-local, never
-    /// serialized; the router's release of the call clears every mark no
-    /// waiting INVITE holds ([`retain_setup_cancelled`](Self::retain_setup_cancelled)).
-    /// The marked CSeqs of each `callRef`; no entry is empty.
-    setup_cancelled: HashMap<String, Vec<u32>>,
-    /// The initial INVITEs whose turn awaits their setup-CANCEL mark while
-    /// their decision runs, by `(callRef, INVITE CSeq)`: the mark wakes it.
-    /// Removed when its `SetupCancelWatch` drops, unless a later watch replaced it.
-    setup_cancel_watches: HashMap<(String, u32), Arc<tokio::sync::Notify>>,
-    /// Resident calls that run uncounted (`CallLimiterState::runs_uncounted`):
-    /// moved by every insertion, replacement and removal of `calls`, so it is
-    /// exact at every write, and published as `b2bua_limiter_uncounted_calls`.
-    uncounted: u64,
-}
-
-/// Below this many buckets a table is never shrunk: the saving is noise and a
-/// small node would rehash on every removal.
-const SHRINK_MIN_CAPACITY: usize = 1024;
-
-/// Give a drained table back to the allocator: once it is under a quarter full
-/// it is rehashed to twice its length. The factor-of-four gap is the hysteresis
-/// that keeps a table oscillating around one size from rehashing on every removal.
-fn shrink_idle<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) {
-    let cap = map.capacity();
-    if cap > SHRINK_MIN_CAPACITY && map.len() < cap / 4 {
-        map.shrink_to(map.len() * 2);
-    }
-}
-
-impl Inner {
-    /// Account one call slot of `calls` going from a resident call that ran
-    /// uncounted (`was`) to one that does (`is`); an absent call runs
-    /// nothing.
-    fn restate_uncounted(&mut self, was: bool, is: bool) {
-        match (was, is) {
-            (false, true) => self.uncounted += 1,
-            (true, false) => self.uncounted = self.uncounted.saturating_sub(1),
-            _ => {}
-        }
-    }
-
-    /// Shrink the per-call maps after a removal (see [`shrink_idle`]); the
-    /// membership sets hold pointer-sized buckets and are left as they are.
-    fn shrink_idle(&mut self) {
-        shrink_idle(&mut self.calls);
-        self.topologies.shrink_idle();
-        shrink_idle(&mut self.sip_index);
-        shrink_idle(&mut self.indexed);
-        shrink_idle(&mut self.locks);
-        shrink_idle(&mut self.touched);
-    }
 }
 
 /// The call store. Clone-cheap (one `Arc`); share across the stack.
@@ -297,23 +193,15 @@ impl CallState {
     }
 
     /// Insert a freshly-created call, placed under `topology`, + index it.
-    /// Returns its `callRef`. The index, the stamp, the envelope and the
-    /// uncounted tally are written before the call itself, so a panic between
-    /// them leaves only entries the sweep drops.
+    /// Returns its `callRef`.
     pub fn create(&self, call: Call, topology: Option<CallTopology>) -> String {
         let call_ref = call.call_ref.clone();
         let now_ms = self.clock.now_ms();
-        let is = call.limiter.runs_uncounted();
         let keys = call_index_keys(&call);
+        let call = Arc::new(call);
         let mut inner = self.locked();
-        let was = inner.calls.get(&call_ref).is_some_and(|c| c.limiter.runs_uncounted());
-        Self::reindex(&mut inner, &call_ref, keys);
-        inner.touched.insert(call_ref.clone(), now_ms);
-        Self::place(&mut inner, &call_ref, topology);
-        inner.restate_uncounted(was, is);
+        let replaced = inner.enter(&call, keys, topology, now_ms);
         self.publish_uncounted(&inner);
-        let replaced = inner.calls.insert(call_ref.clone(), Arc::new(call));
-        inner.keep_lock(&call_ref);
         drop(inner);
         drop(replaced);
         call_ref
@@ -325,12 +213,7 @@ impl CallState {
     /// freezes — exactly the staleness signal). Monotonic-max, no-op for a
     /// non-resident call (membership mirrors the live map).
     pub fn touch(&self, call_ref: &str, now_ms: i64) {
-        let mut inner = self.locked();
-        if !inner.calls.contains_key(call_ref) {
-            return;
-        }
-        let stamp = inner.touched.entry(call_ref.to_string()).or_insert(now_ms);
-        *stamp = (*stamp).max(now_ms);
+        self.locked().touch(call_ref, now_ms);
     }
 
     /// The current last-touched stamp, or `None` for a non-resident call — the
@@ -452,12 +335,13 @@ impl CallState {
     fn update_counted(&self, call: Arc<Call>, changed: bool) {
         let keys = call_index_keys(&call);
         let mut inner = self.locked();
-        if let Some(t) = inner.topologies.counters_mut(&call.call_ref) {
+        if let Some(t) = inner.counters_mut(&call.call_ref) {
             self.count_write(t, &call.call_ref, changed);
         }
-        let released = self.replace_locked(&mut inner, call, keys);
+        let replaced = inner.replace(&call, keys, Envelope::Kept);
+        self.publish_uncounted(&inner);
         drop(inner);
-        drop(released);
+        drop(replaced);
     }
 
     /// Replace the in-memory call for a quiet turn or a meeting: the same
@@ -468,9 +352,10 @@ impl CallState {
         let call = call.into();
         let keys = call_index_keys(&call);
         let mut inner = self.locked();
-        let released = self.replace_locked(&mut inner, call, keys);
+        let replaced = inner.replace(&call, keys, Envelope::Kept);
+        self.publish_uncounted(&inner);
         drop(inner);
-        drop(released);
+        drop(replaced);
     }
 
     /// Replace the in-memory call with a record nobody writes, the next write
@@ -483,27 +368,6 @@ impl CallState {
             true => self.update_quiet(call),
             false => self.update(call),
         }
-    }
-
-    /// Put `call`, indexed under `keys`, in place of its resident copy.
-    /// Returns what leaves the map, the replaced copy or `call` itself when
-    /// none is resident, for the caller to drop once the lock is released.
-    fn replace_locked(
-        &self,
-        inner: &mut Inner,
-        call: Arc<Call>,
-        keys: Vec<String>,
-    ) -> Option<Arc<Call>> {
-        let Some(was) = inner.calls.get(&call.call_ref).map(|c| c.limiter.runs_uncounted()) else {
-            return Some(call);
-        };
-        Self::reindex(inner, &call.call_ref, keys);
-        if was != call.limiter.runs_uncounted() {
-            inner.restate_uncounted(was, call.limiter.runs_uncounted());
-            self.publish_uncounted(inner);
-        }
-        let slot = inner.calls.get_mut(&call.call_ref)?;
-        Some(std::mem::replace(slot, call))
     }
 
     /// Publish the resident calls that run uncounted.

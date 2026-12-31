@@ -44,18 +44,14 @@ impl CallState {
         crate::trace::adopt_replicated(&mut call, now_ms);
         call.limiter.enter_epoch();
         let keys = call_index_keys(&call);
+        let call = Arc::new(call);
         {
             let mut inner = self.locked();
             if inner.calls.contains_key(&call_ref) {
                 return false;
             }
-            Self::reindex(&mut inner, &call_ref, keys);
-            inner.touched.insert(call_ref.clone(), now_ms);
-            Self::place(&mut inner, &call_ref, topology);
-            inner.restate_uncounted(false, call.limiter.runs_uncounted());
+            inner.enter(&call, keys, topology, now_ms);
             self.publish_uncounted(&inner);
-            inner.calls.insert(call_ref.clone(), Arc::new(call));
-            inner.keep_lock(&call_ref);
         }
         if origin == MaterialiseOrigin::Reclaim {
             if let (Some(repl), Some(backup)) = (self.repl_store(), backup) {
