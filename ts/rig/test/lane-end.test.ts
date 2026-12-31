@@ -64,4 +64,12 @@ describe("an end over TCP or TLS", () => {
   ])("of a file that states %s, the fault says what to state", (_, lines, says) => {
     expect(read(SIDES, ...lines)).toMatch(says)
   })
+
+  it.each([
+    ["a system", `system = "192.0.2.10:5061"\ncalled = "192.0.2.21:5060"\n[caller]\nat = "192.0.2.20:5061"\ntransport = "tcp"`, "caller"],
+    ["no system", `[called]\nat = "192.0.2.20:5061"\n${TLS}`, "called"],
+    ["a target", `[target.called]\naddresses = ["192.0.2.20:5061"]\n${TLS}\n[[target.chain]]\nname = "in-process"\nmedia = false\ncall_id = "replaced"`, "target.called"]
+  ])("is of no simulated lane, whose calls a program places in its own process: the fault of one stating %s says so", (_, lines, end) => {
+    expect(read(`clock = "simulated"`, lines, `[fuzz]\ngenerator = "places-calls"`)).toContain(`${end}.transport: a simulated lane's system runs in process`)
+  })
 })
