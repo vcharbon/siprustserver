@@ -71,10 +71,9 @@ come back before it. Relayed between the parties, it runs only where both suppor
 - **L5.** A header a peer puts on an UPDATE without a body no longer reaches the other party.
 - **L6.** After a node is lost, its quiet call is refreshed and ended by nobody until a party writes or
   the node is back: a backup's copy runs timers only while it serves an exchange (ADR-0014). A
-  message past the expiry then ends the call. One nobody writes to is dropped with its copy, no BYE
-  sent.
+  message past the expiry then ends the call.
 - **L7.** A route applied after a callee's refusal gives the caller no timer: where the first stated
-  none, a `timer` she requires is not served.
+  none, a `timer` she requires is neither served nor refused 420.
 - **L8.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
   when the second INVITE fails.
 

@@ -3,6 +3,7 @@
 //! carries her call on.
 
 use call::features::{SessionTimer, SessionTimers};
+use call::{TerminationCause, TimeoutKind};
 
 use super::*;
 
@@ -16,10 +17,7 @@ async fn timed(name: &str) -> Scene {
         route.features.session_timers = Some(timers);
         NewCallResponse::Route(route)
     });
-    let s = Scene::with(name, decision.build(), |c| c.keepalive_interval_sec = 3600).await;
-    let why = "she can be reached on the connection she opened alone, wherever her Contact says";
-    s.h.waive(WaiverScope::rule("mid-dialog-wire-destination", why).on_party("b2bua"));
-    s
+    Scene::with(name, decision.build(), |c| c.keepalive_interval_sec = 3600).await
 }
 
 /// [`Scene::established`], alice taking an UPDATE.
@@ -49,6 +47,7 @@ async fn she_is_refreshed(s: &mut Scene) {
 #[tokio::test(start_paused = true)]
 async fn a_caller_back_from_another_port_is_refreshed_there() {
     let mut s = timed("known-peers-refreshed").await;
+    s.reached_where_connected();
     let (hers, _his) = up(&mut s).await;
     s.h.advance(Duration::from_secs(290)).await;
     drop(std::mem::replace(&mut s.alice, connect(&s.net, "192.0.2.1:49200").await));
@@ -65,6 +64,7 @@ async fn a_caller_back_from_another_port_is_refreshed_there() {
 #[tokio::test(start_paused = true)]
 async fn a_caller_away_at_the_refresh_is_refreshed_once_back() {
     let mut s = timed("known-peers-refreshed-once-back").await;
+    s.reached_where_connected();
     let (hers, _his) = up(&mut s).await;
     s.h.advance(Duration::from_secs(290)).await;
     let (away, _) = tokio::io::duplex(1);
@@ -76,5 +76,25 @@ async fn a_caller_away_at_the_refresh_is_refreshed_once_back() {
     s.h.advance(Duration::from_secs(230)).await;
     assert_eq!(s.alice.heard().await, Vec::<String>::new());
     s.hangs_up(&hers).await;
+    s.finish().await;
+}
+
+/// She never comes back: bob is hung up on when her session expires, and nothing is
+/// left of the call.
+#[tokio::test(start_paused = true)]
+async fn a_caller_gone_for_good_ends_the_call_at_the_expiry() {
+    let mut s = timed("known-peers-never-back").await;
+    let (_hers, _his) = up(&mut s).await;
+    s.h.advance(Duration::from_secs(290)).await;
+    let (away, _) = tokio::io::duplex(1);
+    drop(std::mem::replace(&mut s.alice, Caller(Box::new(away))));
+    s.h.advance(Duration::from_secs(277)).await;
+    assert!(s.bob.take_queued().await.is_none(), "her session still runs");
+    s.h.advance(Duration::from_secs(1)).await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.sut.is_reaped()).await;
+    let cdrs = s.sut.cdr_records();
+    let causes: Vec<_> = cdrs.iter().map(|c| c.termination.as_ref().map(|t| t.cause)).collect();
+    assert_eq!(causes, [Some(TerminationCause::Timeout(TimeoutKind::SessionExpired))]);
     s.finish().await;
 }

@@ -1,6 +1,6 @@
 //! The caller's session timer where a route is refused and another applies: a
-//! callee's refusal leaves it as the first route stated it, and a route the
-//! limiter refused before anybody was dialled gives her none.
+//! callee's refusal leaves it as the first route stated it, none included, and a
+//! route the limiter refused before anybody was dialled gives her none.
 
 use std::sync::Arc;
 
@@ -80,6 +80,24 @@ async fn a_callees_refusal_leaves_the_caller_her_timer() {
         s.bob.receive("ACK").await;
         let hers = (&["600;refresher=uac"][..], Some((600, RefreshedBy::Peer)));
         carol_takes_it((s, carol), call, asked, hers).await;
+    }
+}
+
+/// The first route states no timer, so the one she requires is the callee's to
+/// serve. The next route states one for her side, or for its callee's alone: she is
+/// given none, and no 420 (ADR-0094, L7).
+#[tokio::test(start_paused = true)]
+async fn a_timer_only_the_next_route_states_is_not_the_callers() {
+    let of = |caller| Some(SessionTimers { caller, callee: every(600) });
+    let requires = [("Require", "timer"), ("Session-Expires", "600;refresher=uac")];
+    for (name, next) in
+        [("own-timer-late-both", of(every(600))), ("own-timer-late-callee", of(None))]
+    {
+        let (s, carol) = two_routes(name, (None, next), |_| {}).await;
+        let call = invite(&s, &requires).send().await;
+        s.bob.receive("INVITE").await.respond(486, "Busy Here").await;
+        s.bob.receive("ACK").await;
+        carol_takes_it((s, carol), call, &["600"], (&[], None)).await;
     }
 }
 
