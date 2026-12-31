@@ -62,6 +62,7 @@ use super::departure::{keeps_calls_of, take_over_read_dead};
 use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
 use crate::repl::ReplicationSupervisor;
+use crate::turn_probe::SharedStep;
 
 /// The last notice taken from one proxy incarnation on one worker.
 #[derive(Clone, Copy)]
@@ -452,14 +453,7 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
                 }
                 return;
             }
-            for Routed { event, refuted } in &held {
-                match refuted {
-                    Refuted::Left => super::one_owner::leave(&task_ctx, event, &ordinal).await,
-                    Refuted::DroppedAsForeign { .. } => {
-                        super::foreign_copy::drop_copy(&task_ctx, event).await;
-                    }
-                }
-            }
+            let_go_refuted(&task_ctx, &ordinal, &held).await;
             if !noticed {
                 tracing::debug!(
                     node = observe::node(),
@@ -481,6 +475,18 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
     ctx.dispatcher.track(task.abort_handle());
 }
 
+/// Give each message `held` on the confirmation of `ordinal`'s death what it
+/// was held with, the confirmation refuted.
+async fn let_go_refuted(ctx: &RouterCtx, ordinal: &str, held: &[Routed]) {
+    for Routed { event, refuted } in held {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Refuted(event));
+        match refuted {
+            Refuted::Left => super::one_owner::leave(ctx, event, ordinal).await,
+            Refuted::DroppedAsForeign { .. } => super::foreign_copy::drop_copy(ctx, event).await,
+        }
+    }
+}
+
 /// Whether `received` verifies under `key`.
 fn verify(key: Option<&SigningKey>, received: &ReceivedNotice) -> Result<(), Refusal> {
     let key = key.ok_or(Refusal::NoKey)?;
@@ -492,5 +498,7 @@ fn verify(key: Option<&SigningKey>, received: &ReceivedNotice) -> Result<(), Ref
     Ok(())
 }
 
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

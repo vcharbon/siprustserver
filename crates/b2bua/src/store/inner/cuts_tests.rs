@@ -72,6 +72,14 @@ impl Scene {
         scene
     }
 
+    /// The call on the written reference is one that entered since: it has no
+    /// mark an earlier call left.
+    fn assert_unmarked(&self, at: &str) {
+        let inner = self.state.locked();
+        let marks = [inner.takeover.len(), inner.parked.len(), inner.discharging.len()];
+        assert_eq!(marks, [0; 3], "{at}: marks of the call before it");
+    }
+
     /// Every table states the resident calls and nothing else.
     fn assert_whole(&self, at: &str) {
         let inner = self.state.locked();
@@ -115,6 +123,8 @@ enum Between {
     TheSameWrite,
     /// The call leaves.
     ItsRemoval,
+    /// Another call enters on the reference.
+    ANewerCall,
 }
 
 /// Cut `write` at each of its steps on a fresh `scene`, then run `between` and
@@ -124,8 +134,8 @@ async fn cut_everywhere<F: Future<Output = Scene>>(
     scene: impl Fn() -> F,
     write: impl Fn(&Scene),
 ) {
-    use Between::{AnotherWrite, ItsRemoval, Nothing, TheSameWrite};
-    for between in [Nothing, AnotherWrite, TheSameWrite, ItsRemoval] {
+    use Between::{ANewerCall, AnotherWrite, ItsRemoval, Nothing, TheSameWrite};
+    for between in [Nothing, AnotherWrite, TheSameWrite, ItsRemoval, ANewerCall] {
         let mut last = None;
         for step in 0.. {
             let at = format!("{name}, cut at step {step}, then {between:?}");
@@ -145,6 +155,10 @@ async fn cut_everywhere<F: Future<Output = Scene>>(
                 }
                 TheSameWrite => write(&scene),
                 ItsRemoval => scene.state.remove(&scene.written),
+                ANewerCall => {
+                    scene.state.create(call("written", "newer@192.0.2.9"), backed_by("w2"));
+                    scene.assert_unmarked(&at);
+                }
             }
             last = Some(scene.state.reconcile(7));
             assert!(scene.state.contains(&scene.beside), "{at}: the call beside");

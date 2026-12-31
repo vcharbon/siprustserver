@@ -22,6 +22,7 @@ use super::departure::peer_departed;
 use super::RouterCtx;
 use crate::limiter::LimiterHeld;
 use crate::store::PartitionRole;
+use crate::turn_probe::SharedStep;
 use shared_loop::AbortOnDrop;
 
 /// How many bodies the pass reads between two pauses.
@@ -90,6 +91,7 @@ async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
     if ctx.state.contains(call_ref) {
         return;
     }
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Refresh(call_ref));
     let Ok((body, _)) = ctx.state.peek_replica(call_ref).await else { return };
     let limiter = &body.call.limiter;
     if body.call.state == CallModelState::Active && limiter.counted() {
@@ -99,5 +101,7 @@ async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
 
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

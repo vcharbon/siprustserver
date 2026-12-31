@@ -188,6 +188,11 @@ pub enum SharedStep<'a> {
     Arming(&'a str),
     /// A timer of the call is due; its fire is handed to the router next.
     Firing(&'a str),
+    /// The body of a gone primary's call is read next, its limiter set to be
+    /// marked due.
+    Refresh(&'a str),
+    /// The message, held on a dead verdict that is refuted, is let go next.
+    Refuted(&'a CallEvent),
 }
 
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.

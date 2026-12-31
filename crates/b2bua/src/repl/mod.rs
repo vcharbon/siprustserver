@@ -128,6 +128,8 @@ mod stated_answer_tests;
 mod frame_cap_tests;
 #[cfg(test)]
 mod panicked_entry_tests;
+#[cfg(test)]
+mod rewritten_entry_tests;
 
 #[cfg(test)]
 mod reused_ref_tests;
