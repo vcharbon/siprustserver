@@ -92,6 +92,17 @@ impl Open {
         passes(ANSWERED).await;
     }
 
+    /// The callee refuses the re-INVITE at the primary, behind the backup's
+    /// write: the caller has the refusal at once, and the call goes on.
+    async fn refused_behind_the_backup(mut self) {
+        self.the_backup_writes().await;
+        let left = Instant::now();
+        self.asked.respond(488, "Not Acceptable Here").await;
+        self.round.expect(488).await;
+        assert!(left.elapsed() < AT_ONCE, "{:?} after the callee refused", left.elapsed());
+        self.ends().await;
+    }
+
     /// The primary's own endpoint reads ready, and the call ends on the
     /// caller's BYE.
     async fn ends(mut self) {
@@ -136,11 +147,18 @@ async fn a_late_refusal_of_a_reinvite_reaches_the_caller() {
     passes(T1).await;
     open.info.expect_tolerating(200, &["OPTIONS"]).await;
     open.s.bob.try_send_datagram(&first.raw, first.to).await.expect("the 200 leaves again");
-    open.the_backup_writes().await;
+    open.refused_behind_the_backup().await;
+}
 
-    let left = Instant::now();
-    open.asked.respond(488, "Not Acceptable Here").await;
-    open.round.expect(488).await;
-    assert!(left.elapsed() < AT_ONCE, "{:?} after the callee refused", left.elapsed());
-    open.ends().await;
+/// As above, but what the callee repeats is his 200 to the INFO: the primary
+/// writes that turn, though nothing a meeting compares.
+#[tokio::test(start_paused = true)]
+async fn a_late_refusal_behind_a_write_of_the_primary_reaches_the_caller() {
+    let name = "a_late_refusal_behind_a_write_of_the_primary_reaches_the_caller";
+    let mut open = Open::returned(name).await;
+    open.asked_info.respond(200, "OK").await;
+    passes(T1).await;
+    open.info.expect_tolerating(200, &["OPTIONS"]).await;
+    repeats_its_200(&open.s.cluster.fh, &open.s.bob).await;
+    open.refused_behind_the_backup().await;
 }
