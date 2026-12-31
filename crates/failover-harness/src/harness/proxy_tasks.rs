@@ -12,6 +12,7 @@ use sip_proxy::health::{DeadNotifier, HealthProbe, HealthProbeConfig};
 use sip_proxy::load_observer::WorkerLoadObserver;
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::WorkerRegistry;
+use sip_proxy::ProxyMetrics;
 use sip_txn::IdGen;
 use tokio::task::JoinHandle;
 
@@ -78,6 +79,7 @@ impl FailoverHarness {
         cadence: HealthProbeConfig,
         registry: &SimulatedWorkerRegistry,
         observer: Arc<WorkerLoadObserver>,
+        metrics: &Arc<ProxyMetrics>,
     ) -> JoinHandle<()> {
         let (probe_ep, _psock) = self.harness.bind_sut("proxy-probe", at).await;
         let registry_dyn: Arc<dyn WorkerRegistry> = Arc::new(registry.clone());
@@ -92,18 +94,22 @@ impl FailoverHarness {
             Arc::new(IdGen::seeded(0x9809BE)),
             cadence,
         )
+        .with_metrics(metrics.clone())
         .with_signing_key(b2bua_harness::cluster_key());
         tokio::spawn(node.scope(probe.run()))
     }
 
     /// The dead notifier of the proxy at `proxy` over `registry`, on an
-    /// endpoint of its own above [`NOTICE_PORT_OFFSET`] ports up, run as `node`.
+    /// endpoint of its own above [`NOTICE_PORT_OFFSET`] ports up, run as `node`; the
+    /// run's teardown reads what panicked of that proxy in `metrics`.
     pub(super) async fn spawn_dead_notifier(
         &self,
         node: &NodeScope,
         proxy: SocketAddr,
         registry: &SimulatedWorkerRegistry,
+        metrics: &Arc<ProxyMetrics>,
     ) -> Option<JoinHandle<()>> {
+        self.harness.remains.watch_proxy(proxy, metrics.clone());
         let nth = NOTIFIERS.fetch_add(1, Ordering::Relaxed) % NOTICE_PORT_OFFSET;
         let at = SocketAddr::new(proxy.ip(), proxy.port() + NOTICE_PORT_OFFSET + nth);
         let (ep, _) = self.harness.bind_sut("proxy-notice", &at.to_string()).await;
@@ -118,6 +124,7 @@ impl FailoverHarness {
                 b2bua_harness::cluster_key(),
                 id_gen,
             )
+            .with_metrics(metrics)
         });
         Some(tokio::spawn(node.scope(notifier.run())))
     }

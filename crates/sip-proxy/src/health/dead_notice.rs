@@ -38,6 +38,7 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::stated_host::stated_host;
+use crate::observability::ProxyMetrics;
 use crate::registry::{WorkerEntry, WorkerId, WorkerRegistry};
 
 /// The sender of dead notices. Owns a UAC endpoint of its own.
@@ -90,6 +91,13 @@ impl DeadNotifier {
             id_gen,
             told: AtomicU64::new(0),
         }
+    }
+
+    /// Counts the turns that panic under a notice as
+    /// `sip_proxy_txn_turn_panics_total`; without it they are not counted.
+    pub fn with_metrics(self, metrics: &ProxyMetrics) -> Self {
+        metrics.watch_notifier(self.txn.metrics());
+        self
     }
 
     /// Tell every verdict until the transaction layer or the registry closes

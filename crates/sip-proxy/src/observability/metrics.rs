@@ -183,7 +183,7 @@ pub struct ProxyMetrics {
     /// path, so this is the delta dashboards need under overload.
     send_failures: AtomicU64,
     /// The datagrams the parser refused or panicked on, and those whose
-    /// handling panicked.
+    /// handling panicked, with the turns that did under the proxy's own requests.
     parse: ParseCounts,
     /// Endpoint receive-queue stats, one slot per recv shard, published by
     /// each core's maintenance tick — without them a tail-dropping queue shows

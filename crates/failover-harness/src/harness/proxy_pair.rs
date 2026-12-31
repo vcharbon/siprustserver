@@ -146,7 +146,7 @@ impl FailoverHarness {
         });
         let b2bua_harness::ProxyCoreParts { addr: sock, registry, metrics, observer: _, task } =
             parts;
-        let notices = self.spawn_dead_notifier(&node, sock, &registry).await;
+        let notices = self.spawn_dead_notifier(&node, sock, &registry, &metrics).await;
         self.views.watch_proxy([lane], registry.clone(), None);
         ProxySut {
             addr: sock,

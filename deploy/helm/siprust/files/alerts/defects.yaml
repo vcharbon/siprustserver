@@ -75,6 +75,12 @@ groups:
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
+          increase(sip_proxy_txn_turn_panics_total[10m]) > 0
+          or (sip_proxy_txn_turn_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning, family: sip_proxy_txn_turn_panics_total }
+        annotations: *panic
+      - alert: SiprustPanic
+        expr: >-
           increase(sip_proxy_udp_pre_ingress_panics_total[10m]) > 0
           or (sip_proxy_udp_pre_ingress_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_udp_pre_ingress_panics_total }

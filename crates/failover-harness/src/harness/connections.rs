@@ -276,6 +276,7 @@ impl FailoverHarness {
                     self.proxy_limits.clone(),
                 )
             });
+            self.harness.remains.watch_proxy(addr, parts.metrics.clone());
             metrics.push(parts.metrics);
             tasks.push(parts.task);
         }

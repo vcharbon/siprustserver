@@ -1,10 +1,11 @@
 //! The end of a run, R3: once its calls are over, the limiter holds none of
 //! their sets, each released at its call's end rather than freed by its
 //! lease, and within the copy lifetime no worker holds a call, copy, SIP
-//! transaction or call timer; and no turn of a worker panicked, unless the
-//! run declares it. [`FailoverHarness::tear_down`] asserts it;
+//! transaction or call timer; and no turn of a worker or of a proxy panicked,
+//! unless the run declares it. [`FailoverHarness::tear_down`] asserts it;
 //! the harness's drop fails a run whose workers never met it.
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,21 +14,23 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
 use call_limiter::{CallStore, LimiterConfig};
 use sip_clock::Clock;
+use sip_proxy::ProxyMetrics;
 use sip_txn::TransactionMetrics;
 
 use super::lapses::Lapses;
 use super::FailoverHarness;
 use crate::TRANSACTION_LINGER;
 
-/// Every worker incarnation of a run and every limiter it watches, read at
-/// its teardown.
+/// Every worker incarnation and every proxy of a run and every limiter it
+/// watches, read at its teardown.
 #[derive(Default)]
 pub(crate) struct Remains {
     incarnations: Mutex<Vec<Watched>>,
+    proxies: Mutex<Vec<(SocketAddr, Arc<ProxyMetrics>)>>,
     limiters: Mutex<Vec<Arc<CallStore>>>,
     pub(super) lapses: Lapses,
     torn_down: AtomicBool,
-    /// The run makes a worker's turn panic on purpose.
+    /// The run makes a worker or a proxy panic on purpose.
     panics_declared: AtomicBool,
     /// The RFC audit of the run's trace as its calls ended, which the drop
     /// gates on.
@@ -72,6 +75,12 @@ impl Remains {
         self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
     }
 
+    /// Watch the proxy at `at`.
+    pub(crate) fn watch_proxy(&self, at: SocketAddr, metrics: Arc<ProxyMetrics>) {
+        let mut proxies = self.proxies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        proxies.push((at, metrics));
+    }
+
     /// Whether a teardown is owed: some worker ran, and no teardown ran.
     pub(crate) fn owed(&self) -> bool {
         !self.torn_down.load(Ordering::SeqCst)
@@ -100,12 +109,16 @@ impl Remains {
             .collect()
     }
 
-    /// The incarnations, dead ones included, whose turns panicked, by key.
+    /// The incarnations, dead ones included, and the proxies whose turns panicked,
+    /// by key.
     fn panicked(&self) -> Vec<String> {
         let incarnations =
             self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let panicked = incarnations.iter().filter(|w| w.panics() > 0);
-        panicked.map(|w| w.key.clone()).collect()
+        let workers = panicked.map(|w| w.key.clone());
+        let proxies = self.proxies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let panicked = proxies.iter().filter(|(_, metrics)| metrics.contained_panics() > 0);
+        workers.chain(panicked.map(|(at, _)| format!("the proxy at {at}"))).collect()
     }
 
     /// The longest copy lifetime of a living incarnation.
@@ -139,7 +152,7 @@ impl Remains {
 }
 
 impl FailoverHarness {
-    /// Declare that this run makes a worker's turn panic on purpose: the
+    /// Declare that this run makes a worker or a proxy panic on purpose: the
     /// teardown no longer fails on one.
     pub fn expect_handler_panics(&self) {
         self.harness.remains.panics_declared.store(true, Ordering::SeqCst);
@@ -165,7 +178,7 @@ impl FailoverHarness {
     /// watched limiter is back at zero, no set freed by its lease unless the
     /// run [lost a call no copy knows ended](Self::lost_a_call_no_copy_knows_ended) or
     /// [declared a known defect's lapses](Self::lapses_owned_by); no turn of
-    /// any incarnation panicked, nor what a turn sends, unless the run
+    /// any incarnation or proxy panicked, nor what a turn sends, unless the run
     /// [declared it](Self::expect_handler_panics); then,
     /// past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything

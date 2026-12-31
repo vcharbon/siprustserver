@@ -139,6 +139,8 @@ What a panic outside a call's own task costs, each counted once:
   as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends again. An
   INVITE whose CANCEL was reported takes the 200 and the 487 still owed. The
   backlog's retry is armed again, and the sends a turn owes at its end are taken one by one.
+  A worker counts such a turn on `b2bua_txn_turn_panics_total`, a proxy one of its probe's and of its
+  dead notifier's on `sip_proxy_txn_turn_panics_total`.
 
 The router's loop, the timer driver, the transaction layer's and a proxy's recv shard end once
 messages of 32 calls panicked in a row (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does

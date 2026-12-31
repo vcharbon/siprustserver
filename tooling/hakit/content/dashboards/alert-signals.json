@@ -1901,6 +1901,21 @@
           "expr": "sum by (pod) (increase(panics_repeated_total[$__rate_interval]))",
           "refId": "J",
           "legendFormat": "panics_repeated_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_record_panics_total[$__rate_interval]))",
+          "refId": "K",
+          "legendFormat": "b2bua_repl_record_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_txn_turn_panics_total[$__rate_interval]))",
+          "refId": "L",
+          "legendFormat": "b2bua_txn_turn_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_txn_turn_panics_total[$__rate_interval]))",
+          "refId": "M",
+          "legendFormat": "sip_proxy_txn_turn_panics_total {{pod}}"
         }
       ],
       "fieldConfig": {
