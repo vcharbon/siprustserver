@@ -113,6 +113,14 @@ impl Node {
         held
     }
 
+    /// A connection that the box at `last` opens, proven to be `who`'s.
+    async fn connects(&self, last: u8, who: &str) -> ByteStream {
+        let mut stream = self.net.streams().connect(at(last), at(SERVER)).await.expect("connects");
+        stream.write_all(format!("{who}\n").as_bytes()).await.expect("writes");
+        elapse(50).await;
+        stream
+    }
+
     fn dials(&self, last: u8, dial: Dial) {
         self.net.streams().set_dial(at(last), dial);
     }
@@ -167,6 +175,38 @@ async fn what_waits_for_a_peer_goes_to_the_first_of_its_places_that_answers() {
     assert_eq!(node.listener.address_of(&name("trunk")), Some(at(7)), "where it is open");
     assert!(taken(&other).is_empty());
     assert!(not_connected(node.send(4, NOWHERE, "nobody").await));
+}
+
+/// A peer that connects beside the connection to one of its places is called at that
+/// place, the first stated of those open: the connection it opened may be of a box
+/// nobody is at any more.
+#[tokio::test(start_paused = true)]
+async fn a_connection_at_a_place_goes_before_a_newer_one_from_elsewhere() {
+    let node = Node::new(&[("trunk", 5), ("trunk", 6)], &[]).await;
+    let first = node.serve(5, "trunk", Duration::ZERO).await;
+    let second = node.serve(6, "trunk", Duration::ZERO).await;
+    node.send(1, 6, "trunk").await.expect("waits");
+    elapse(100).await;
+    let mut elsewhere = node.connects(7, "trunk").await;
+    let address = || node.listener.address_of(&name("trunk"));
+    assert_eq!(address(), Some(at(6)), "though the first place is not connected to");
+    node.send(2, 6, "trunk").await.expect("sends");
+    assert_eq!(heard(&mut taken(&second)[0]).await, messages(1..3));
+    assert_eq!(heard(&mut elsewhere).await, "");
+
+    node.send(3, 6, "trunk").await.expect("waits");
+    elapse(100).await;
+    node.send(4, 5, "trunk").await.expect("waits");
+    elapse(100).await;
+    let mut open = (taken(&first), taken(&second));
+    let _newest = node.connects(8, "trunk").await;
+    assert_eq!(address(), Some(at(5)), "in the order stated");
+    open.0.clear();
+    elapse(100).await;
+    assert_eq!(address(), Some(at(6)));
+    open.1.clear();
+    elapse(100).await;
+    assert_eq!(address(), Some(at(8)), "the newest where no place is open");
 }
 
 /// A place that takes a connection and never proves who it is hides no other.

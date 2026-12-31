@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use call::TxnKind;
 use sip_message::parser::custom::CustomParser;
-use sip_net::stream::{ByteStream, ByteStreams, PeerName};
+use sip_net::stream::{ByteStream, ByteStreams, PeerName, Securing};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{PeersByAddress, SimulatedSignalingNetwork};
 use sip_txn::timers::TIMER_B;
@@ -21,6 +21,7 @@ mod aside;
 mod by_peer;
 mod late;
 mod seeds;
+mod where_it_went;
 mod zones;
 
 const PEER_BOX: &str = "192.0.2.7:49152";
@@ -33,11 +34,14 @@ struct Layer {
 
 impl Layer {
     async fn new(config: TransactionConfig) -> Self {
+        Self::secured_by(config, Arc::new(PeersByAddress)).await
+    }
+
+    async fn secured_by(config: TransactionConfig, securing: Arc<dyn Securing>) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let opts = BindStreamOpts::new(BindUdpOpts::new(addr(B2BUA), 1_024))
             .counted_in(config.traffic.clone());
-        let endpoint =
-            net.bind_stream(opts.secured_by(Arc::new(PeersByAddress))).await.expect("binds");
+        let endpoint = net.bind_stream(opts.secured_by(securing)).await.expect("binds");
         let (txn, events) =
             TransactionLayer::spawn(endpoint, Arc::new(CustomParser::new()), config);
         Self { net, txn, events }
