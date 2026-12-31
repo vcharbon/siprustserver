@@ -29,7 +29,7 @@ impl ProxySelfGate for Closed {
     }
 }
 
-fn shared() -> SharedRouting {
+pub(super) fn shared() -> SharedRouting {
     let clock = Clock::test_at(0);
     let id_gen = Arc::new(IdGen::seeded(7));
     SharedRouting {
