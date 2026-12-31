@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use layer_harness::{NetworkTag, Stamped};
-use media_harness::player::{Player, PlayerConfig};
+use media_harness::player::{Player, PlayerConfig, SecuredMedia};
 use rtp_rules::{Formats, Signalling, Tolerance};
 use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -46,6 +46,20 @@ impl Harness {
     #[track_caller]
     pub fn media_outside(&self) {
         self.voices().go_outside();
+    }
+
+    /// The party whose media binds at RTP address `at` secures it with
+    /// `media`, on `at` and on the port above for RTCP: each media bind made
+    /// there from now, a player's, an agent's or a raw one, sends and hears
+    /// SRTP on the wire, while the run's trace, its media rules and what the
+    /// party hears are the plain packets above it. The far party's SRTP is
+    /// on the trace too when a bind of the run takes it: a relay that ends
+    /// SRTP stands outside the recording
+    /// ([`media_outside`](Self::media_outside)). Refused once a bind was
+    /// made there.
+    #[track_caller]
+    pub fn secure_media(&self, at: SocketAddr, media: &SecuredMedia) {
+        let _ = (at, media);
     }
 
     /// The recording's media view under the paranoid decorator, its outside

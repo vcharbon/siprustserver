@@ -36,6 +36,7 @@ mod media_plane;
 mod media_player;
 mod media_quality;
 mod media_rules;
+mod media_secured;
 mod media_translated;
 mod non_2xx_ack_hop;
 mod over_connections;

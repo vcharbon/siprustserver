@@ -4347,6 +4347,7 @@ dependencies = [
 name = "rtp-player"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "lock-poison",
  "media-harness",
  "rtp-player-core",
@@ -4354,6 +4355,7 @@ dependencies = [
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
+ "srtp",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -4636,6 +4638,7 @@ dependencies = [
  "sip-template",
  "sip-tls",
  "sip-tls-testkit",
+ "srtp",
  "tokio",
  "tracing",
 ]

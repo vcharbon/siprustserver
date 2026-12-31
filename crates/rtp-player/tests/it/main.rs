@@ -5,4 +5,5 @@ mod release;
 mod report_blocks;
 mod retarget;
 mod scene;
+mod secured;
 mod two_way;

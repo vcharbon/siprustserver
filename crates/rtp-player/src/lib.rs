@@ -9,6 +9,9 @@
 //! pair sends its RTCP reports, when configured, from the port above its
 //! RTP port, at their deadlines, and a BYE when it stops.
 //!
+//! A party that secures its media plays over a [`SecuredEndpoint`], which
+//! protects and unprotects its packets by the keys of its [`SecuredMedia`].
+//!
 //! The endpoint and the clock are the caller's: over the simulated fabric
 //! under a paused clock a play sends each packet at its own instant as the
 //! test advances time, and over real UDP it is the same code.
@@ -37,6 +40,7 @@
 mod config;
 mod pace;
 mod player;
+mod secured;
 mod send_errors;
 mod shared;
 
@@ -48,4 +52,5 @@ pub use rtp_player_core::{
     ReportConfig, Script, ScriptError, StreamConfig, Tape, TapedPacket, ToneEvent, Verb,
     EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES, MAX_PTIME_MS, PTIME,
 };
+pub use secured::{SecuredCounts, SecuredEndpoint, SecuredMedia};
 pub use send_errors::SendErrors;

@@ -63,6 +63,8 @@ tokio = { workspace = true }
 alloc-counter = { path = "../alloc-counter" }
 # The RTP packets the media-plane tests send.
 rtp-wire = { path = "../rtp-wire" }
+# The keys of a party whose media is secured.
+srtp = { path = "../srtp" }
 # The HTTP sample runs on real sockets too.
 http-net = { path = "../http-net", features = ["real"] }
 # Test-only: the harness itself never emits. Its own tests log through the
