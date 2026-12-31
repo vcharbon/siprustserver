@@ -38,22 +38,23 @@ use crate::request_settled_by_the_copy::{routed_to_bob, Scene};
 
 /// One way of the replication between the two owners, inside the bound of one
 /// round trip (`docs/guide/ha.md`, R1).
-const LINK: Duration = Duration::from_millis(20);
+pub(crate) const LINK: Duration = Duration::from_millis(20);
 /// What the callee sends is this long on its way.
-const TRANSIT: Duration = Duration::from_millis(30);
+pub(crate) const TRANSIT: Duration = Duration::from_millis(30);
 /// The first rung of the callee's 2xx (RFC 3261 §13.3.1.4).
-const T1: Duration = Duration::from_millis(500);
+pub(crate) const T1: Duration = Duration::from_millis(500);
 /// The caller hangs up this long after her ACK.
-const HUNG_UP: Duration = Duration::from_millis(15);
+pub(crate) const HUNG_UP: Duration = Duration::from_millis(15);
 /// The callee's answer to the INFO, behind the BYE.
-const ANSWERED: Duration = Duration::from_millis(200);
+pub(crate) const ANSWERED: Duration = Duration::from_millis(200);
 /// Past the meeting the readmission gate held.
-const MET_WITHIN: Duration = Duration::from_secs(1);
+pub(crate) const MET_WITHIN: Duration = Duration::from_secs(1);
 
 /// `party`'s last 200 goes on the wire again.
-async fn repeats_its_200(fh: &FailoverHarness, party: &Agent) {
+pub(crate) async fn repeats_its_200(fh: &FailoverHarness, party: &Agent) {
     let sent = fh.sip_entries().into_iter().filter(|e| e.from == party.addr());
-    let last = sent.filter(|e| e.raw.starts_with(b"SIP/2.0 200")).last().expect("a 200 sent");
+    let mut finals = sent.filter(|e| e.raw.starts_with(b"SIP/2.0 200"));
+    let last = finals.next_back().expect("a 200 sent");
     party.try_send_datagram(&last.raw, last.to).await.expect("the 200 leaves again");
 }
 
