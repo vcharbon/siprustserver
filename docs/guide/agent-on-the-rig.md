@@ -21,6 +21,9 @@ You need:
   ([an example with FreeSWITCH](../../ts/foreign-system-example/README.md));
 - [Claude Code](https://code.claude.com), or another client that speaks MCP over HTTP.
 
+If you have a workspace, lanes or a pack from an older version, read
+[Upgrade the test rig](rig-upgrade.md) first.
+
 Write in the `description` of the lane which numbers your system accepts. The agent reads it. If
 it is not there, the agent loses time on calls that your system answers with 404.
 

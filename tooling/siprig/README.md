@@ -11,6 +11,10 @@ kit tar <dir> [--tag T] [--base IMAGE] [--stamp F] [--out DIR]  the pack's image
 kit stamp <dir> [--full]                                        SHA=, DIRTY=, DIFF= of the checkout holding <dir>, as an image's labels state them; --full adds BRANCH=
 ```
 
+What a new version asks of a workspace, a pack or a program built on the rig is
+[Upgrade the test rig](../../docs/guide/rig-upgrade.md): a change that asks something of one adds
+its entry there.
+
 `kit pack` defaults `T` to the short sha of the checkout holding the pack and `IMAGE` to
 `siprig:<this checkout's short sha>`. It needs this repository's TypeScript installed
 (`pnpm -C ts install`): it reads the manifest with `ts/siprig/src/kit-cli.ts`.
