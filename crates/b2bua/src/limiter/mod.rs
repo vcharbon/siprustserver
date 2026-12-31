@@ -12,6 +12,8 @@ pub mod lease;
 mod port;
 pub mod refresh_batch;
 pub(crate) mod refresh_turn;
+#[cfg(test)]
+mod refused_batch_tests;
 pub mod release_queue;
 mod worker;
 
