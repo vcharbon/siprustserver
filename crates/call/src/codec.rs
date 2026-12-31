@@ -67,19 +67,54 @@ impl MsgpackCodec {
     /// counted without building it; `None` when the serializer refuses the
     /// call.
     pub fn encoded_len(&self, call: &Call) -> Option<u64> {
-        let mut counter = Counter(0);
-        rmp_serde::encode::write(&mut counter, call).ok()?;
-        Some(counter.0)
+        self.encoded_len_within(call, u64::MAX)
+    }
+
+    /// [`encoded_len`](Self::encoded_len), the count ended once it is past
+    /// `limit`: a body past it reads some length past it.
+    pub fn encoded_len_within(&self, call: &Call, limit: u64) -> Option<u64> {
+        let mut counter = Bounded { limit, len: 0, body: None };
+        let written = rmp_serde::encode::write(&mut counter, call);
+        (written.is_ok() || counter.len > limit).then_some(counter.len)
+    }
+
+    /// The body [`encode`](CallBodyCodec::encode) gives `call`, or `None` where
+    /// it is past `limit` bytes, built no further.
+    pub fn encode_within(
+        &self,
+        call: &Call,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, CallEncodeError> {
+        let mut out = Bounded { limit, len: 0, body: Some(Vec::new()) };
+        if let Err(refused) = rmp_serde::encode::write(&mut out, call) {
+            let past = out.len > limit;
+            return if past { Ok(None) } else { Err(CallEncodeError::Encode(refused.to_string())) };
+        }
+        let bytes = out.body.unwrap_or_default();
+        // The decoder's own bound, walked over the body without building it.
+        IgnoredAny::deserialize(&mut bounded(&bytes)).map_err(|_| CallEncodeError::TooDeep)?;
+        Ok(Some(bytes))
     }
 }
 
-/// A writer that keeps only the count of the bytes written to it.
-struct Counter(u64);
+/// A writer that counts the bytes written to it, keeps them where it has a
+/// `body`, and refuses the write that goes past `limit`.
+struct Bounded {
+    limit: u64,
+    len: u64,
+    body: Option<Vec<u8>>,
+}
 
-impl std::io::Write for Counter {
+impl std::io::Write for Bounded {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let n = u64::try_from(buf.len()).unwrap_or(u64::MAX);
-        self.0 = self.0.saturating_add(n);
+        self.len = self.len.saturating_add(n);
+        if self.len > self.limit {
+            return Err(std::io::Error::other("the body is past its limit"));
+        }
+        if let Some(body) = &mut self.body {
+            body.extend_from_slice(buf);
+        }
         Ok(buf.len())
     }
 
@@ -90,10 +125,7 @@ impl std::io::Write for Counter {
 
 impl CallBodyCodec for MsgpackCodec {
     fn encode(&self, call: &Call) -> Result<Vec<u8>, CallEncodeError> {
-        let bytes = rmp_serde::to_vec(call).map_err(|e| CallEncodeError::Encode(e.to_string()))?;
-        // The decoder's own bound, walked over the body without building it.
-        IgnoredAny::deserialize(&mut bounded(&bytes)).map_err(|_| CallEncodeError::TooDeep)?;
-        Ok(bytes)
+        self.encode_within(call, u64::MAX).map(Option::unwrap_or_default)
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<Call, CallDecodeError> {
