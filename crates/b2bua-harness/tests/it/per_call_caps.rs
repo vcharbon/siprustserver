@@ -406,10 +406,11 @@ fn record_peak(s: &B2buaScene) -> u64 {
     s.b2bua.metrics().cap_peak_of(Cap::RecordBytes)
 }
 
-/// The encoded size of `call_ref`'s live record.
+/// The size of `call_ref`'s live record, its encoded body and its index keys.
 fn live_record_bytes(s: &B2buaScene, call_ref: &str) -> u64 {
     let call = s.b2bua.live_call(call_ref).expect("the call is live");
-    MsgpackCodec::new().encoded_len(&call).expect("the call encodes")
+    let body = MsgpackCodec::new().encoded_len(&call).expect("the call encodes");
+    body + call::index_keys_len_within(&call, u64::MAX)
 }
 
 /// A record-size cap one turn alone crosses: `before`, the largest record

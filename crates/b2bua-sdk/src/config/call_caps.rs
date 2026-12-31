@@ -14,7 +14,7 @@
 //! | [`Cap::HeaderUpdates`] | `B2BUA_CAP_HEADER_UPDATES` | header statements stored | defect |
 //! | [`Cap::ExtBytes`] | `B2BUA_CAP_EXT_BYTES` | one service's ext value, JSON-encoded | defect |
 //! | [`Cap::ActionsPerTurn`] | `B2BUA_CAP_ACTIONS_PER_TURN` | actions one turn returns | defect |
-//! | [`Cap::RecordBytes`] | `B2BUA_CAP_RECORD_BYTES` | the call record's encoded body, bytes | peer |
+//! | [`Cap::RecordBytes`] | `B2BUA_CAP_RECORD_BYTES` | the call record's encoded body and index keys, bytes | peer |
 //!
 //! `B2BUA_CAP_SERVICE_HTTP_TIMEOUT_MS` clamps a service's HTTP timeout; it
 //! trips nothing.
@@ -200,7 +200,9 @@ pub struct CallCaps {
     pub ext_bytes: u64,
     pub actions_per_turn: u64,
     /// The bytes of the call record's body as the call codec encodes it for
-    /// a store write, its envelope left out. The decoded record holds a few
+    /// a store write, its envelope left out, and of the index keys that write
+    /// carries, so the cap bounds what one call puts on the replication
+    /// stream every call shares. The decoded record holds a few
     /// times its body in process (measured on a reference worker: about 4.5
     /// times for a record grown to every count cap, 6 for a plain call), so
     /// the body bounds what the call holds

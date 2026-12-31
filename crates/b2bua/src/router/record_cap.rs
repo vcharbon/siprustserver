@@ -1,5 +1,5 @@
-//! The record-size cap (ADR-0057): the record a turn lands, measured as its
-//! write encodes it ([`crate::store::Measured`]), past
+//! The record-size cap (ADR-0057): the record a turn lands, its encoded body
+//! and its index keys as its write carries them ([`crate::store::Measured`]), past
 //! `B2BUA_CAP_RECORD_BYTES` trips the turn before the write: the turn's
 //! record is neither stored nor replicated, and its effects never leave.
 //! Only a write of a live call is held: a quiet turn writes nothing, and a
