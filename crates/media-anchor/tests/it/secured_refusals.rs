@@ -26,7 +26,7 @@ fn refused(response: &SipResponse, why: &str) {
 async fn an_offer_without_srtp_is_refused_488_before_the_relay_is_asked() {
     let good = line(1, GCM_256, &key(GCM_256, 0x10));
     let short = line(1, "AES_CM_128_HMAC_SHA1_32", &key(SHA1_80, 0x10));
-    let feedback = securing(OFFER, &[good.clone()]).replace("RTP/SAVP", "RTP/SAVPF");
+    let feedback = securing(OFFER, std::slice::from_ref(&good)).replace("RTP/SAVP", "RTP/SAVPF");
     let rows: [(&str, String, MediaSecurity); 5] = [
         ("no-srtp", OFFER.to_string(), secured_caller()),
         ("no-srtp", format!("{OFFER}{good}\r\n"), secured_caller()),

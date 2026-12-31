@@ -192,7 +192,7 @@ pub(crate) async fn allocated(
                 if anchoring.birth {
                     disown_session(&mut call);
                 }
-                let refused = rejected(call, a_invite, config, now_ms, (488, why.reason()));
+                let refused = not_acceptable(call, a_invite, config, now_ms, why.reason());
                 return Initial::Final(Box::new(refused));
             }
             match anchoring.allocate(&mut call, &route.features, budget).await {
@@ -275,7 +275,17 @@ pub(crate) fn obligations(given: bool) -> ObligationSet {
 /// `call`, whose caller's INVITE is `a_invite`, refused because the relay
 /// granted it no session: its caller gets a 503 (ADR-0022).
 fn refused(call: Call, a_invite: &SipRequest, config: &B2buaConfig, now_ms: i64) -> HandlerResult {
-    rejected(call, a_invite, config, now_ms, (503, NO_ANCHOR_REASON.to_string()))
+    crate::initial_invite::reject_call(
+        call,
+        a_invite,
+        503,
+        Some(NO_ANCHOR_REASON.to_string()),
+        None,
+        &[],
+        &config.minted_final_advertisement,
+        now_ms,
+        TerminationCause::Admission,
+    )
 }
 
 /// Why the offer of `a_invite` is refused for its media keys on a call routed
@@ -291,19 +301,20 @@ fn keys_refused(
     b2bua_core::anchor::first_offer_refused(security.unwrap_or(&plain), a_invite.sdp()?)
 }
 
-/// `call`, whose caller's INVITE is `a_invite`, ended with the final
-/// `(status, reason)`.
-fn rejected(
+/// `call`, whose caller's INVITE is `a_invite`, ended with a 488 (RFC 3261
+/// §21.4.26) for `reason`: the relay cannot carry the media she offers as she
+/// offers it.
+fn not_acceptable(
     call: Call,
     a_invite: &SipRequest,
     config: &B2buaConfig,
     now_ms: i64,
-    (status, reason): (u16, String),
+    reason: String,
 ) -> HandlerResult {
     crate::initial_invite::reject_call(
         call,
         a_invite,
-        status,
+        488,
         Some(reason),
         None,
         &[],
@@ -330,5 +341,5 @@ fn unreachable(
     config: &B2buaConfig,
     now_ms: i64,
 ) -> HandlerResult {
-    rejected(call, a_invite, config, now_ms, (488, FOREIGN_FAMILY_REASON.to_string()))
+    not_acceptable(call, a_invite, config, now_ms, FOREIGN_FAMILY_REASON.to_string())
 }
