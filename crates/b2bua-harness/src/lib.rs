@@ -62,7 +62,7 @@ pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
 pub use live_core::LiveLimiter;
-pub use pair::one_worker;
+pub use pair::{one_worker, replayed};
 pub use probe::{probe_signature, signed_probe};
 pub use proxy_core::{
     spawn_proxy_core, spawn_proxy_over, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts,
@@ -104,6 +104,8 @@ pub struct B2buaSut {
     /// unnamed home.
     homes: homes::BoundHomes,
     live: live_core::LiveCore,
+    /// What the worker's backup counts, under a replay that gives it one.
+    backup: Option<reaped::Counted>,
     /// What restarts the worker under a replay that does ([`pair`]).
     _restarts: Option<pair::Restarts>,
 }
@@ -484,6 +486,7 @@ impl B2buaSutBuilder {
             shell,
             homes,
             live: core,
+            backup: restarts.as_ref().map(pair::Restarts::backup_counts),
             _restarts: restarts,
         }
     }

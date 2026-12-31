@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use b2bua::metrics::shell::shell_faults;
 use b2bua::metrics::B2buaMetrics;
+use sip_txn::TransactionMetrics;
 use tokio::time::Instant;
 
 use crate::{settle_until, B2buaSut};
@@ -46,6 +47,9 @@ impl ShellFaults {
         assert_eq!(met, 0, "shell defect: {met} poisoned lock(s) recovered or task(s) restarted");
     }
 }
+
+/// What one worker counts: itself, and its transaction layer.
+pub(crate) type Counted = (B2buaMetrics, TransactionMetrics);
 
 impl B2buaSut {
     /// [`is_released`](Self::is_released) and the timer service holds
@@ -97,6 +101,11 @@ impl B2buaSut {
     /// calls-reaped oracle no longer asserts check 11.
     pub fn expect_handler_panics(&self) {
         self.shell.panics_declared.store(true, Ordering::Relaxed);
+    }
+
+    /// The metrics of the backup of a SUT that has one, under a replay.
+    pub fn backup_metrics(&self) -> Option<&B2buaMetrics> {
+        self.backup.as_ref().map(|(worker, _)| worker)
     }
 
     /// Declare that this test injects a store, lock or task fault on purpose:

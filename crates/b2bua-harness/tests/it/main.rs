@@ -252,6 +252,7 @@ mod reack_retransmitted_2xx;
 mod realcall_functional;
 mod realign_reliable_answer;
 mod reaped_limiter_check;
+mod reaped_panics_check;
 mod reaped_shell_check;
 mod reaped_timer_check;
 mod reaper;
