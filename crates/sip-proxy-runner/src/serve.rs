@@ -153,6 +153,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
 
     let draining = Arc::new(AtomicBool::new(false));
     let pulses: Vec<_> = cores.iter().map(ProxyCore::pulse).collect();
+    let watched = pulses.len();
     let proxy_probes = shared.probes(
         pulses.clone(),
         draining.clone(),
@@ -219,6 +220,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     let _debug_server = crate::debug_server::start(cfg.debug).await;
 
     let probe_task = tokio::spawn(shared.health(probe, notice_ep, cfg.cluster_key.clone()));
+    debug_assert_eq!(watched, cores.len(), "the probes read the pulse of every recv shard");
     let mut core_tasks = tokio::task::JoinSet::new();
     for core in cores {
         core_tasks.spawn(core.run());

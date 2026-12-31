@@ -6,8 +6,8 @@
 //! cookie of the proxy's own Via.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use shared_loop::{AbortOnDrop, LoopPulse};
@@ -45,7 +45,20 @@ fn addr(s: &str) -> SocketAddr {
 }
 
 /// Forwards every request to [`WORKER`], but panics on the calls named to.
-struct Panicking(ForwardAllStrategy);
+struct Panicking {
+    forward: ForwardAllStrategy,
+    /// Of the shard it routes for.
+    pulse: OnceLock<Arc<LoopPulse>>,
+    /// Whether the shard read as on a message when it last asked for a target.
+    asked_on_a_turn: AtomicBool,
+}
+
+impl Panicking {
+    /// Whether the shard reads as on a message it took, however long ago.
+    fn on_a_turn(&self) -> bool {
+        self.pulse.get().is_some_and(|pulse| pulse.busy_for().is_some())
+    }
+}
 
 impl RoutingStrategy for Panicking {
     fn name(&self) -> &str {
@@ -56,32 +69,33 @@ impl RoutingStrategy for Panicking {
         msg: &SipMessage,
         opts: SelectOpts,
     ) -> Result<ProxyAddr, SelectError> {
+        self.asked_on_a_turn.store(self.on_a_turn(), Ordering::Relaxed);
         if let SipMessage::Request(req) = msg {
             assert!(!req.call_id().as_str().starts_with(REQUEST_PANICS), "expected: injected");
         }
-        self.0.select_for_new_dialog(msg, opts)
+        self.forward.select_for_new_dialog(msg, opts)
     }
     fn decode_stickiness(&self, params: &RouteParams, msg: &SipMessage) -> DecodeResult {
-        self.0.decode_stickiness(params, msg)
+        self.forward.decode_stickiness(params, msg)
     }
     fn encode_stickiness(&self, target: &ProxyAddr, msg: &SipMessage) -> Option<RouteParams> {
-        self.0.encode_stickiness(target, msg)
+        self.forward.encode_stickiness(target, msg)
     }
     fn stickiness_primary<'p>(&self, params: &'p RouteParams) -> Option<&'p str> {
-        self.0.stickiness_primary(params)
+        self.forward.stickiness_primary(params)
     }
     fn verified_cookie(&self, params: &RouteParams, msg: &SipMessage) -> Option<RouteParams> {
         if let SipMessage::Response(resp) = msg {
             assert!(!resp.call_id().as_str().starts_with(ANSWER_PANICS), "expected: injected");
         }
-        self.0.verified_cookie(params, msg)
+        self.forward.verified_cookie(params, msg)
     }
 }
 
 struct Rig {
     task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
-    pulse: Arc<LoopPulse>,
+    routing: Arc<Panicking>,
     caller: Box<dyn UdpEndpoint>,
     worker: Box<dyn UdpEndpoint>,
     sent: AtomicUsize,
@@ -95,9 +109,14 @@ impl Rig {
         let caller = bind(CALLER).await.expect("bind the caller");
         let worker = bind(WORKER).await.expect("bind the worker");
         let metrics = Arc::new(ProxyMetrics::new());
+        let routing = Arc::new(Panicking {
+            forward: ForwardAllStrategy::new(ProxyAddr::from(addr(WORKER))),
+            pulse: OnceLock::new(),
+            asked_on_a_turn: AtomicBool::new(false),
+        });
         let core = ProxyCoreBuilder::new(
             ProxyAddr::from(addr(PROXY)),
-            Arc::new(Panicking(ForwardAllStrategy::new(ProxyAddr::from(addr(WORKER))))),
+            routing.clone(),
             Arc::new(StaticWorkerRegistry::from_entries(vec![])),
             Arc::new(IdGen::seeded(0x51)),
             CustomParser::new(),
@@ -105,9 +124,9 @@ impl Rig {
         .clock(Clock::test_at(0))
         .metrics(metrics.clone())
         .build(endpoint);
-        let pulse = core.pulse();
+        let _ = routing.pulse.set(core.pulse());
         let task = AbortOnDrop(tokio::spawn(core.run()));
-        Rig { task, metrics, pulse, caller, worker, sent: AtomicUsize::new(0) }
+        Rig { task, metrics, routing, caller, worker, sent: AtomicUsize::new(0) }
     }
 
     /// A new `method` request of the call `call_id`, a transaction of its own.
@@ -155,21 +174,18 @@ impl Rig {
         let line = text.lines().find(|l| l.starts_with("sip_proxy_handling_panics_total "))?;
         line.split_once(' ')?.1.parse().ok()
     }
-
-    /// Whether the shard reads as still on a message it took, however long ago.
-    fn stalled(&self) -> bool {
-        self.pulse.busy_for().is_some()
-    }
 }
 
 /// A request panics the routing on every copy its sender makes of it until its Timer F: each
-/// panic is counted, the shard reads idle after it, and it serves another call.
+/// panic is counted, the shard reads busy during it and idle after it, and it serves another
+/// call.
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_routing_panics_costs_that_request_alone() {
     let rig = Rig::new().await;
     let request = rig.request("MESSAGE", REQUEST_PANICS);
     assert_eq!(rig.forwarded(&request).await, None);
-    assert!(!rig.stalled(), "the shard waits for its next message");
+    assert!(rig.routing.asked_on_a_turn.load(Ordering::Relaxed), "the shard is on the request");
+    assert!(!rig.routing.on_a_turn(), "the shard waits for its next message");
     for gap in COPY_GAPS_MS {
         sleep(Duration::from_millis(gap)).await;
         assert_eq!(rig.forwarded(&request).await, None);
@@ -191,7 +207,7 @@ async fn a_response_whose_routing_panics_costs_that_response_alone() {
         rig.worker.send_to(ok.image(), addr(PROXY)).await.expect("sent");
         sleep(SETTLE).await;
         assert!(rig.caller.try_recv().is_none(), "the response that panicked is dropped");
-        assert!(!rig.stalled(), "the shard waits for its next message");
+        assert!(!rig.routing.on_a_turn(), "the shard waits for its next message");
     }
     rig.serves("MESSAGE").await;
     assert_eq!(rig.counted(), Some(2));
