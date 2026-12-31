@@ -5,13 +5,14 @@
 //! side carries nothing, never media in the clear.
 
 use std::borrow::Cow;
+use std::net::SocketAddr;
 
 use call::features::SrtpSuite;
 use serde::{Deserialize, Serialize};
 use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
 use sip_message::sdp_secure::{
     accept_answer, accept_later_offer, accept_offer, accept_plain_offer, secure_description,
-    stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamProfile, StreamSecurity,
+    stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamSecurity,
 };
 
 use super::{granted_in, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
@@ -31,6 +32,21 @@ pub struct SecuredSide {
     /// offer stated every one of `ours`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offered: Option<SrtpSuite>,
+    /// Where and how the relay last spoke under `ours`; `None` before it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<Spoken>,
+    /// The legs dialled while the side held `ours`: their parties, and no
+    /// other, may know them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offered_on: Vec<String>,
+}
+
+/// Where the relay speaks to a secured party, and under which of its keys. A
+/// side closed since stands at no party's address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spoken {
+    pub at: SocketAddr,
+    pub suite: SrtpSuite,
 }
 
 /// A key the relay granted a side.
@@ -62,6 +78,13 @@ pub struct ToldKeys {
 pub enum KeysRefused {
     Offer(OfferRefused),
     Answer(AnswerRefused),
+    /// The answer states another address than its party is spoken to at:
+    /// nothing answers an answer, so no new key of the relay's could reach
+    /// it ([`super::renewal`]).
+    MovedInAnswer,
+    /// The answer of a fork that took another suite than the one the relay
+    /// speaks to its callee under.
+    ForkSuite,
 }
 
 impl KeysRefused {
@@ -76,6 +99,8 @@ impl KeysRefused {
             Self::Offer(OfferRefused::OwnKeyReturned)
             | Self::Answer(AnswerRefused::OwnKeyReturned) => "own-key-returned",
             Self::Answer(AnswerRefused::BadAnswer) => "bad-answer",
+            Self::MovedInAnswer => "moved-in-answer",
+            Self::ForkSuite => "fork-suite",
         }
     }
 
@@ -126,12 +151,27 @@ impl PartyKey {
 impl SecuredSide {
     /// A side granted `ours`, its party not heard yet.
     pub fn granted(ours: Vec<OurKey>) -> Self {
-        Self { ours, in_use: None, offered: None }
+        Self { ours, in_use: None, offered: None, spoken: None, offered_on: Vec::new() }
     }
 
     /// What the shell is told of a party that speaks under `party`.
     pub(super) fn told(&self, party: PartyKey) -> Option<ToldKeys> {
         Some(ToldKeys { party: party.handle, ours: *self.key_of(party.suite)? })
+    }
+
+    /// The side told `at` as its party's address: spoken to there under the
+    /// key of `keys`, or, told none, closed there once it was spoken to.
+    pub(super) fn speaks(&mut self, keys: Option<ToldKeys>, at: SocketAddr) {
+        self.spoken = match keys {
+            Some(keys) => Some(Spoken { at, suite: keys.ours.suite }),
+            None => self.spoken.map(|spoken| Spoken { at, ..spoken }),
+        };
+    }
+
+    /// Whether a party that speaks `suite` may be spoken to: the suite the
+    /// side is spoken under, or any before it was.
+    pub(super) fn serves(&self, suite: SrtpSuite) -> bool {
+        self.spoken.is_none_or(|spoken| spoken.suite == suite)
     }
 
     fn key_of(&self, suite: SrtpSuite) -> Option<&OurKey> {
@@ -202,11 +242,22 @@ impl CallAnchor {
 
     /// The line of `side`'s party in effect, inside the early dialog `early`
     /// where one is named before the answer.
-    fn line_in_effect(&self, side: AnchorSideId, early: Option<&EarlyKey>) -> Option<PartyKey> {
+    pub(super) fn line_in_effect(
+        &self,
+        side: AnchorSideId,
+        early: Option<&EarlyKey>,
+    ) -> Option<PartyKey> {
         match early.filter(|_| side == AnchorSideId::Callee && !self.answered) {
             Some(key) => self.early.iter().find(|d| d.dialog == *key)?.stated?.key,
             None => self.side(side).secured.as_ref()?.in_use,
         }
+    }
+
+    /// The suite an offer to `side`'s party states alone, inside the early
+    /// dialog `early` where one is named: that of its line in effect. `None`:
+    /// it states every one.
+    fn suite_in_effect(&self, side: AnchorSideId, early: Option<&EarlyKey>) -> Option<SrtpSuite> {
+        self.line_in_effect(side, early).map(|line| line.suite)
     }
 
     /// The line taken of `sdp`, a description by `side`'s party inside the
@@ -239,24 +290,10 @@ impl CallAnchor {
             return Ok(None);
         };
         match part {
-            Part::Offer => {
-                let in_use = self.line_in_effect(side, early).map(|line| line.suite);
-                secured.of_offer(&stated, in_use)
-            }
+            Part::Offer => secured.of_offer(&stated, self.suite_in_effect(side, early)),
             Part::Answer(_) => secured.of_answer(&stated, &secured.offer(secured.offered)),
             Part::Dialling => secured.of_answer(&stated, &secured.offer(None)),
         }
-    }
-
-    /// Whether `sdp`, an answer by `side`'s party, states over SRTP the key
-    /// and suite in effect for it, and nothing else.
-    pub(super) fn restates_the_line(&self, side: AnchorSideId, sdp: &[u8]) -> bool {
-        let in_use = self.side(side).secured.as_ref().and_then(|secured| secured.in_use);
-        let Some((in_use, stated)) = in_use.zip(stream_security(sdp)) else { return false };
-        let [line] = stated.lines.as_slice() else { return false };
-        let same =
-            |line: PartyKey| line.suite == in_use.suite && line.handle.is_same_key(&in_use.handle);
-        stated.profile == StreamProfile::Secured && PartyKey::of(line).is_some_and(same)
     }
 
     /// The lines a description to `side`'s party states, `part` of its
@@ -277,7 +314,7 @@ impl CallAnchor {
                 let asked = self.line_asked(side, early, offer);
                 return Some(asked.and_then(|asked| secured.answer(asked)).into_iter().collect());
             }
-            Part::Offer => self.line_in_effect(side, early).map(|line| line.suite),
+            Part::Offer => self.suite_in_effect(side, early),
             Part::Dialling => None,
         };
         let lines = secured.offer(alone);

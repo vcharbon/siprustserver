@@ -5,7 +5,7 @@
 //! or an UPDATE inside an early dialog (RFC 5009 §8).
 
 use b2bua_sdk::caller_invite;
-use call::Call;
+use call::{Call, LegState};
 use sip_message::early_media::early_media_of_request;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::{
@@ -28,8 +28,9 @@ use crate::rules::relay::Part;
 /// is noted in `effects` ([`BufferedObservabilityEffect::EarlyDialogUntracked`]),
 /// and so is a 2xx that closed the callee side
 /// ([`BufferedObservabilityEffect::EarlyAnswerClosed`]).
-/// A call carrying no grant, a table the answer closed, and any other
-/// response are left as they are.
+/// A call carrying no grant, a table the answer closed, a leg that ended or
+/// that the callee side's keys were not offered on, and any other response
+/// are left as they are.
 pub fn callee_responded(
     call: &mut Call,
     effects: &mut HandlerEffects,
@@ -38,6 +39,9 @@ pub fn callee_responded(
 ) {
     let Some(mut anchor) = anchor_of(call) else { return };
     if anchor.answered || !answers_dialling_invite(call, leg_id, resp) {
+        return;
+    }
+    if !speaks_for_the_callee(call, &anchor, leg_id) {
         return;
     }
     let dialog = EarlyKey::new(leg_id, resp.to().tag().unwrap_or_default());
@@ -62,6 +66,15 @@ pub fn callee_responded(
         _ => return,
     }
     set_anchor(call, &anchor);
+}
+
+/// Whether the party of `leg_id` may be the one `anchor`'s callee side faces:
+/// its leg has not ended, and was dialled under the keys the side has.
+fn speaks_for_the_callee(call: &Call, anchor: &CallAnchor, leg_id: &str) -> bool {
+    let ended = |leg: &call::Leg| leg.leg_id == leg_id && leg.state() == LegState::Terminated;
+    let secured = anchor.callee.secured.as_ref();
+    !call.b_legs.iter().any(ended)
+        && secured.is_none_or(|side| side.offered_on.iter().any(|leg| leg == leg_id))
 }
 
 /// What `sdp`, a description of `dialog` in a response to the INVITE that

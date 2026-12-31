@@ -31,7 +31,9 @@ use crate::obligations::{Obligation, ObligationKind};
 /// state none); a change of it alone is told too. Before the answer each
 /// direction is bounded by what the features let cross then
 /// (`FeatureActivations::media_before_answer`, both ways where they state
-/// none). Idempotent.
+/// none). A secured side whose party moved is not told where under the keys
+/// it has ([`super::renewal`]), and one not spoken to yet under them is told
+/// before the other. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
@@ -39,11 +41,15 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut changed = !anchor.answered && early::prune(&mut anchor, call);
     let failed = !anchor.answered && attempt_failed(call);
-    let routed = (media_sources(call), media_before_answer(call));
     let session = session_name(call);
-    let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
-    for (id, now) in sides.into_iter().zip(in_effect(&anchor, routed)) {
-        let Some(now) = now.filter(|_| !failed) else { continue };
+    let mut sides = [AnchorSideId::Caller, AnchorSideId::Callee];
+    let mut now = in_effect(&anchor, routing(call));
+    if !anchor.newly_keyed(AnchorSideId::Caller) && anchor.newly_keyed(AnchorSideId::Callee) {
+        sides.reverse();
+        now.reverse();
+    }
+    for (id, now) in sides.into_iter().zip(now) {
+        let Some(now) = now.filter(|now| !failed && !anchor.moves(id, now)) else { continue };
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
         let security = match side.secured {
@@ -54,6 +60,10 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
             continue;
         }
         changed = true;
+        let nowhere = Told::closed(side.local).rtp();
+        if let (Some(secured), Some(at)) = (&mut side.secured, now.rtp().or(nowhere)) {
+            secured.speaks(now.keys, at);
+        }
         if now == Told::closed(side.local) {
             effects.buffered.push(BufferedObservabilityEffect::AnchorSideClosed);
         }
@@ -77,6 +87,11 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
 /// attempt failed, and the call has not gone on to another.
 fn attempt_failed(call: &Call) -> bool {
     !call.b_legs.is_empty() && call.b_legs.iter().all(|l| l.state() == LegState::Terminated)
+}
+
+/// What the features of the route last applied to `call` state of its media.
+pub(super) fn routing(call: &Call) -> (MediaSources, MediaBeforeAnswer) {
+    (media_sources(call), media_before_answer(call))
 }
 
 /// The media source of each side of `call`'s anchor: what the features of

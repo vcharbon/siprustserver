@@ -24,7 +24,8 @@ impl ActionExecutor<'_> {
     /// [`Self::begin_termination`] (every confirmed leg BYEd, every ringing one
     /// CANCELled) and `Break` stops the rule's remaining actions, which
     /// presumed the leg. A leg naming a home the node does not serve is
-    /// refused alike, its `Reject` CDR at 503 naming the home. An admitted leg
+    /// refused alike, its `Reject` CDR at 503 naming the home, and so is any
+    /// leg of a call whose relay renewed no key for it. An admitted leg
     /// lives on the home it names, else on the one a route that states none is
     /// dialled from (ADR-0080), and is recorded with its `InviteSent` as its INVITE leaves,
     /// under the decision current at this turn. A leg dialled for an attempt
@@ -49,33 +50,17 @@ impl ActionExecutor<'_> {
         let stated = relay::StatedHome { name: home, transport: None, peer };
         let suffixes = &self.config.worker_allowed_target_suffixes;
         if !crate::destination_allowlist::admits(&destination.0, peer, suffixes) {
-            add_cdr_event(
-                call,
-                CdrEvent {
-                    event_type: call::CdrEventType::Reject,
-                    timestamp: self.now_ms,
-                    leg_id: ctx.source_leg_id.to_string(),
-                    status_code: Some(503),
-                    reason: Some(format!("admission_reject host={}", destination.0)),
-                    decision_ordinal: 0,
-                },
-            );
+            self.reject_leg(call, ctx, format!("admission_reject host={}", destination.0));
+            return self.refuse_leg(call, fx, ctx);
+        }
+        if crate::anchor::dial_refused(call) {
+            self.reject_leg(call, ctx, "media_keys_not_renewed".to_string());
             return self.refuse_leg(call, fx, ctx);
         }
         let home = match relay::dialled_home(self.config, call, stated) {
             Ok(home) => home,
             Err(relay::UnknownHome(name)) => {
-                add_cdr_event(
-                    call,
-                    CdrEvent {
-                        event_type: call::CdrEventType::Reject,
-                        timestamp: self.now_ms,
-                        leg_id: ctx.source_leg_id.to_string(),
-                        status_code: Some(503),
-                        reason: Some(format!("unknown_home home={name}")),
-                        decision_ordinal: 0,
-                    },
-                );
+                self.reject_leg(call, ctx, format!("unknown_home home={name}"));
                 return self.refuse_leg(call, fx, ctx);
             }
         };
@@ -220,6 +205,21 @@ impl ActionExecutor<'_> {
             },
         );
         self.refuse_leg(call, fx, ctx)
+    }
+
+    /// The `Reject` CDR, at 503, of a leg refused for `reason`.
+    fn reject_leg(&self, call: &mut Call, ctx: &RuleContext, reason: String) {
+        add_cdr_event(
+            call,
+            CdrEvent {
+                event_type: call::CdrEventType::Reject,
+                timestamp: self.now_ms,
+                leg_id: ctx.source_leg_id.to_string(),
+                status_code: Some(503),
+                reason: Some(reason),
+                decision_ordinal: 0,
+            },
+        );
     }
 
     /// End the call whose rule asked for a leg that is not created.

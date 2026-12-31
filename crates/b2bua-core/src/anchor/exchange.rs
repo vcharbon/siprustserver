@@ -49,6 +49,18 @@ pub(super) fn note(
     settle(anchor, side, early, stated);
 }
 
+/// `anchor`, `side`'s party having stated `stated`, inside the early dialog
+/// `early` where one is named, in an offer the stack answers itself: it is in
+/// effect at once.
+pub(super) fn answered_here(
+    anchor: &mut CallAnchor,
+    side: AnchorSideId,
+    early: Option<EarlyKey>,
+    stated: Statement,
+) {
+    settle(anchor, side, early, Some(stated));
+}
+
 /// Whether `side`'s party, inside the early dialog `early` where one is
 /// named, holds a far address already: a description it states then is an
 /// offer, held until answered.

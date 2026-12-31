@@ -31,6 +31,25 @@ pub(crate) fn anchor_dialled_invite(
     Ok(())
 }
 
+/// None is: no side is secured without the feature.
+pub(crate) fn dial_refused(_call: &Call) -> bool {
+    false
+}
+
+/// None is: no side is secured without the feature.
+pub(crate) fn offer_refused_for(_ctx: &b2bua_sdk::model::RuleContext) -> Option<KeysRefused> {
+    None
+}
+
+/// No description is refused for its keys without the feature.
+pub(crate) enum KeysRefused {}
+
+impl KeysRefused {
+    pub(crate) fn reason(self) -> String {
+        match self {}
+    }
+}
+
 /// `call` left as `cross` makes it, and what `cross` returns: no call holds
 /// an anchor without the feature, so a previewed answer has no held offer
 /// or side to keep as it was.

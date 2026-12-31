@@ -360,6 +360,14 @@ define_service! {
                         content_type: None,
                     }]);
                 };
+                if let Some(why) = crate::anchor::offer_refused_for(ctx) {
+                    return ok(vec![RuleAction::Respond {
+                        status: 488,
+                        reason: why.reason(),
+                        body: vec![],
+                        content_type: None,
+                    }]);
+                }
 
                 // Bob is answered out of the offer HE was sent, under the next
                 // version of that session in this early dialog (RFC 3264 §8);

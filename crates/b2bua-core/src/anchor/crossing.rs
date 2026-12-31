@@ -7,7 +7,9 @@ use sip_message::sdp_sealed::without_keys;
 use sip_message::sdp_secure::{secure_description, StatedSecurity};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
-use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
+use super::{
+    anchor_of, facing, session_owed, set_anchor, AnchorSideId, CallAnchor, EarlyKey, Statement,
+};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::body::{request_description, restated, spliced};
 use crate::rules::relay::{description_in, Author, Carried, Leaving, Part, UnreadableAddress};
@@ -58,6 +60,7 @@ pub fn anchor_dialled_invite(
     if !session_owed(call) {
         return Ok(());
     }
+    offered_on(call, &leg.leg_id);
     let Some(at) = request_description(req) else { return Ok(()) };
     let caller = call.a_leg.leg_id.clone();
     let author = by.unwrap_or(Author::Leg(&caller));
@@ -72,6 +75,15 @@ pub fn anchor_dialled_invite(
     Ok(())
 }
 
+/// `call`'s callee side offering its keys, if it has any, to the party of
+/// `leg_id`, now or in the answer to the offer that party makes.
+fn offered_on(call: &mut Call, leg_id: &str) {
+    let Some(mut anchor) = anchor_of(call) else { return };
+    let Some(secured) = &mut anchor.callee.secured else { return };
+    secured.offered_on.push(leg_id.to_string());
+    set_anchor(call, &anchor);
+}
+
 /// The refusal of an INVITE whose moved description cannot be stated, for
 /// `why`.
 fn unstatable(why: &dyn std::fmt::Display) -> UnreadableAddress {
@@ -82,7 +94,8 @@ fn unstatable(why: &dyn std::fmt::Display) -> UnreadableAddress {
 /// `call`'s anchor facing `leg_id`, whose own early dialog it leaves in is
 /// `inside` where it is one the stack dials; the side facing a peer `author`
 /// notes what it states inside the early dialog `early` where it spoke in one
-/// ([`super::exchange`]). Its author's keys are left out of it on a node that
+/// ([`super::exchange`]). An answer of the stack's own puts in effect what the
+/// secured party it answers offered. Its author's keys are left out of it on a node that
 /// seals them; where a side is secured, it states the transport and the lines
 /// of the side it leaves on ([`super::secured`]). `None` when `call` carries
 /// no anchor.
@@ -114,13 +127,33 @@ fn anchored(
             part => part,
         };
         let key = anchor.line_taken(from, early.as_ref(), spoken, sdp);
+        let key = key.or_else(|| anchor.line_in_effect(from, early.as_ref()));
         let stated = anchored_stream(sdp).map(|stated| Statement { key, ..stated.into() });
         super::exchange::note(&mut anchor, from, early, carried, stated);
+    } else if let Some(offer) = answered_here(&anchor, to, inside.as_ref(), part, sdp) {
+        super::exchange::answered_here(&mut anchor, to, inside, offer);
     }
     if anchor != before {
         set_anchor(call, &anchor);
     }
     Some(moved)
+}
+
+/// What the offer of `to`'s party, secured, states, where `sdp`, a
+/// description of the stack's own, answers it as `part` of its exchange and
+/// takes its anchored stream.
+fn answered_here(
+    anchor: &CallAnchor,
+    to: AnchorSideId,
+    inside: Option<&EarlyKey>,
+    part: Part<'_>,
+    sdp: &[u8],
+) -> Option<Statement> {
+    let Part::Answer(Some(offer)) = part else { return None };
+    anchor.side(to).secured.as_ref()?;
+    anchored_stream(sdp)?;
+    let key = anchor.line_taken(to, inside, Part::Offer, offer)?;
+    Some(Statement { key: Some(key), ..anchored_stream(offer)?.into() })
 }
 
 /// The early dialog of `from`, a leg the stack dials, that a description

@@ -30,6 +30,7 @@ mod heard;
 mod negotiated;
 mod port;
 mod reach;
+mod renewal;
 mod secured;
 
 pub use call::features::{
@@ -44,15 +45,17 @@ pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewi
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};
-pub(crate) use negotiated::breaks_negotiation;
+pub(crate) use negotiated::{breaks_negotiation, offer_refused_for};
 pub use negotiated::{first_offer_refused, unsecured_offer_rules};
 pub use port::{
     AnchorCommand, Direction, Far, FarKeys, FarSecurity, KeyRef, NoticeAddress, Release,
     Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
+pub(crate) use renewal::dial_refused;
+pub use renewal::{renewal_owed, renewed, unrenewed, Renewal, RenewalCause};
 pub(crate) use secured::in_the_clear;
-pub use secured::{KeysRefused, OurKey, PartyKey, SecuredSide, ToldKeys};
+pub use secured::{KeysRefused, OurKey, PartyKey, SecuredSide, Spoken, ToldKeys};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
@@ -204,6 +207,14 @@ impl Told {
             keys: None,
         }
     }
+
+    /// The IP literal the side is told to speak at.
+    fn rtp(&self) -> Option<SocketAddr> {
+        match self.far {
+            PartyAddress::At { rtp, .. } => Some(rtp),
+            PartyAddress::Named => None,
+        }
+    }
 }
 
 /// One side of the relay session.
@@ -260,6 +271,16 @@ pub enum AnchorSideId {
     Caller,
     /// The side facing every leg the stack dials.
     Callee,
+}
+
+impl AnchorSideId {
+    /// The session's other side.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Caller => Self::Callee,
+            Self::Callee => Self::Caller,
+        }
+    }
 }
 
 impl CallAnchor {

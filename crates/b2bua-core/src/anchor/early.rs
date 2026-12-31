@@ -105,9 +105,15 @@ enum Room {
 
 /// The dialog `anchor`'s callee side is attached to before the answer:
 /// among the early dialogs that stated a description, the claiming one of
-/// highest rank, else the one of highest rank.
+/// highest rank, else the one of highest rank. On a secured side, among those
+/// of the suite its callee was first spoken to under.
 pub fn attached(anchor: &CallAnchor) -> Option<&EarlyDialog> {
-    anchor.early.iter().filter(|d| d.stated.is_some()).max_by_key(|d| (d.claims(), d.rank))
+    let served = |stated: Statement| match (&anchor.callee.secured, stated.key) {
+        (Some(secured), Some(key)) => secured.serves(key.suite),
+        _ => true,
+    };
+    let stated = anchor.early.iter().filter(|d| d.stated.is_some_and(served));
+    stated.max_by_key(|d| (d.claims(), d.rank))
 }
 
 /// `anchor` once a provisional of `dialog` said `heard`. A table the answer
@@ -169,7 +175,8 @@ pub(super) fn leg_failed(anchor: &mut CallAnchor, leg: &str) {
 /// gives no address of the dialog's own (a dialog the table does not hold,
 /// or one that never stated an address), the side is closed
 /// ([`PartyAddress::closed`]), whatever it held before: never another
-/// fork's address. Whether it was closed. A table already closed is left as
+/// fork's address. A secured side is spoken to there under the keys every
+/// fork was offered. Whether it was closed. A table already closed is left as
 /// it is.
 pub(super) fn answered(
     anchor: &mut CallAnchor,
@@ -200,6 +207,9 @@ pub(super) fn answered(
             true
         }
     };
+    if let (Some(secured), Some(PartyAddress::At { rtp, .. })) = (&mut side.secured, side.far) {
+        secured.speaks(None, rtp);
+    }
     anchor.early.clear();
     anchor.answered = true;
     shut
