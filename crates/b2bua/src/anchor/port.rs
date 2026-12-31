@@ -11,7 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use srtp::{sdes, MasterKey};
 
-use super::{AnchorCommand, SideSecurity, Unbuilt};
+use super::{AnchorCommand, AnchorSideId, SideSecurity, Unbuilt};
 
 /// Open the session `session` of two sides on the relay pair `pair`: the
 /// session allocated if the relay holds none of that name, its grant
@@ -52,21 +52,55 @@ impl Open {
     /// no key twice, on either side, and no two of a side under one name.
     pub fn keyed_by(&self, keys: &GrantedKeys) -> bool {
         let sides = [(&self.caller, &keys.caller), (&self.callee, &keys.callee)];
-        let as_asked = sides.iter().all(|(side, granted)| {
-            let asked = side.security.suites().unwrap_or_default().iter().map(|suite| suite.name());
-            let distinct: HashSet<u32> = granted.iter().map(|key| key.tag).collect();
-            asked.eq(granted.iter().map(|key| key.key.suite().name()))
-                && distinct.len() == granted.len()
-                && side.security.suites().is_some() != granted.is_empty()
-        });
+        let as_asked = sides.iter().all(|(side, granted)| as_asked(&side.security, granted));
         let all: Vec<&RelayKey> = keys.caller.iter().chain(&keys.callee).collect();
-        let written: HashSet<String> =
-            all.iter().map(|key| sdes::write(&key.key).as_str().to_string()).collect();
-        as_asked && written.len() == all.len()
+        as_asked && distinct(&all)
     }
 }
 
-/// What an [`Open`] asks of one side: fixed for the session's life.
+/// Renew the keys of one side of the session `session`: the side carries
+/// `security` from now on, under keys never given before, its address and
+/// every other thing it was opened with unchanged. It carries nothing, in
+/// the clear or not, from the renewal until it is stated again, and a
+/// statement naming a key it had before is refused. The other side keeps
+/// its keys. The controller sends no command naming the session while a
+/// renewal of it runs, then states each side that holds a party again, the
+/// renewed one first where both do. A renewal refused, or not answered,
+/// leaves the side as it was or carrying nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renew {
+    pub session: String,
+    pub side: AnchorSideId,
+    pub security: SideSecurity,
+}
+
+impl Renew {
+    /// Whether `keys` are what this renewal asks: one for each suite, in
+    /// that order, none for a plain side, no key and no name twice.
+    pub fn keyed_by(&self, keys: &[RelayKey]) -> bool {
+        as_asked(&self.security, keys) && distinct(&keys.iter().collect::<Vec<_>>())
+    }
+}
+
+/// Whether `granted` holds one key at least and one for each suite `security`
+/// asks, in that order, no two under one name; none for a plain side.
+fn as_asked(security: &SideSecurity, granted: &[RelayKey]) -> bool {
+    let asked = security.suites().unwrap_or_default().iter().map(|suite| suite.name());
+    let names: HashSet<u32> = granted.iter().map(|key| key.tag).collect();
+    asked.eq(granted.iter().map(|key| key.key.suite().name()))
+        && names.len() == granted.len()
+        && security.suites().is_some() != granted.is_empty()
+}
+
+/// Whether no key of `keys` is there twice.
+fn distinct(keys: &[&RelayKey]) -> bool {
+    let written: HashSet<String> =
+        keys.iter().map(|key| sdes::write(&key.key).as_str().to_string()).collect();
+    written.len() == keys.len()
+}
+
+/// What an [`Open`] asks of one side: fixed for the session's life, but its
+/// security, which a [`Renew`] restates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenSide {
     /// The relay interface the side is opened on; `None`: the relay's
@@ -200,6 +234,13 @@ pub trait AnchorPort: Send + Sync {
 
     /// Open the session `open` names.
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused>;
+
+    /// Renew the keys of a side ([`Renew`]): the keys granted, one for each
+    /// suite asked, in that order. A port whose relay secures media serves it;
+    /// one that wraps another forwards it.
+    async fn renew(&self, renew: &Renew) -> Result<Vec<RelayKey>, AnchorRefused> {
+        Err(AnchorRefused(format!("no key of {:?} is renewed", renew.side)))
+    }
 
     /// Send `command` and answer what the relay made of it.
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable>;

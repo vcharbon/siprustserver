@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use b2bua::anchor::{
     notice_channel, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, NoticeAddress,
-    NoticeInbox, NoticeSender, Open, Probe, Unreachable,
+    NoticeInbox, NoticeSender, Open, Probe, RelayKey, Renew, Unreachable,
 };
 use b2bua_harness::{callflow, B2buaScene, B2buaSut, B2buaSutBuilder, NoticeSource};
 use media_anchor::{NoticeForwarder, RelayAnchor};
@@ -90,6 +90,10 @@ impl AnchorPort for Named {
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         self.opened.lock().unwrap().push(open.clone());
         self.port.open(open).await
+    }
+
+    async fn renew(&self, renew: &Renew) -> Result<Vec<RelayKey>, AnchorRefused> {
+        self.port.renew(renew).await
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
@@ -405,6 +409,10 @@ impl AnchorPort for Pairing {
         self.element.pair(grant.caller, grant.callee);
         self.element.pair(rtcp(grant.caller), rtcp(grant.callee));
         Ok(grant)
+    }
+
+    async fn renew(&self, renew: &Renew) -> Result<Vec<RelayKey>, AnchorRefused> {
+        self.inner.renew(renew).await
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

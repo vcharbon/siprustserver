@@ -53,7 +53,7 @@ pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
 pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, GrantedKeys, Open, OpenSide, Probe, RelayKey,
-    SessionReport, SideReport, Tally, Unreachable,
+    Renew, SessionReport, SideReport, Tally, Unreachable,
 };
 pub use queue::{RelayBacklog, RelayCounts};
 pub use record::{MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, DEFAULT_RECORD_BOUND};

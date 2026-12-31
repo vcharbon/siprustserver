@@ -72,7 +72,7 @@ pub use proxy_core::{
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 #[cfg(feature = "media")]
-pub use securing_port::{FakeSecuringPort, ToldSecurity};
+pub use securing_port::{FakeSecuringPort, Renewals, Stated, ToldSecurity};
 pub use settle::settle_until;
 #[cfg(feature = "media")]
 pub use spawn_core::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
