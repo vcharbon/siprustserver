@@ -56,6 +56,8 @@ topology = { path = "../topology" }
 observe = { path = "../observe", default-features = false }
 
 [dev-dependencies]
+# The seam that counts a panic of the parser, which the reaped check must show.
+sip-txn = { path = "../sip-txn", features = ["testkit"] }
 # Real TLS between the parties of a call, its authority and its names in memory.
 sip-tls = { path = "../sip-tls" }
 sip-tls-testkit = { path = "../sip-tls-testkit" }

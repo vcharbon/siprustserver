@@ -28,6 +28,12 @@ impl TransactionMetrics {
         self.inner.parse_panics.load(Ordering::Relaxed)
     }
 
+    /// Count an inbound packet the parser panicked on, the layer untouched.
+    #[cfg(feature = "testkit")]
+    pub fn count_parse_panic(&self) {
+        self.inner.parse_panics.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Turns of the layer's loop that panicked, each costing the transaction it was
     /// for (counter).
     pub fn turn_panics(&self) -> u64 {

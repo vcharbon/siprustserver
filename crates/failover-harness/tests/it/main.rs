@@ -259,6 +259,7 @@ mod swept_call_primary_returns;
 mod takeover_copy_across_two_bootstrap_passes;
 mod takeover_meets_a_failing_backend;
 mod takeover_request_uri_rewritten;
+mod teardown_panics_check;
 mod thaw_after_a_takeover;
 mod thaw_behind_a_dispatched_turn;
 mod thaw_drops_a_request_turn;
