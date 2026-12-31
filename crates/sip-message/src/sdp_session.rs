@@ -445,6 +445,26 @@ mod tests {
         ));
     }
 
+    /// Slots are appended up to the bound on a description's media sections;
+    /// past it a stream takes the first slot left of another media type
+    /// (§8.3.3), so no description leaves with more than its reader takes.
+    #[test]
+    fn a_session_at_the_bound_on_media_sections_grows_no_slot() {
+        let of = |kind: &str, n: usize| {
+            let head = "v=0\r\no=carol 900 3 IN IP4 198.51.100.7\r\ns=-\r\nc=IN IP4 198.51.100.7\r\nt=0 0\r\n";
+            head.to_string() + &format!("m={kind} 30000 RTP/AVP 0\r\n").repeat(n)
+        };
+        let max = crate::DescriptionBound::DEFAULT.media;
+        let held = stated(of("audio", max - 1).as_bytes());
+        let two = of("video", 2);
+        let out = restate(two.as_bytes(), OriginLine::Next(&held), Placement::ByKind).unwrap();
+        let mut slots = vec![None; max];
+        slots[max - 1] = Some(0);
+        slots[0] = Some(1);
+        assert_eq!(out.slots, slots);
+        assert_eq!(crate::DescriptionBound::DEFAULT.past(&out.sdp), None);
+    }
+
     /// The author's own description keeps each stream at its own position,
     /// its rejected first stream included, where restating by media type
     /// would move its live audio into the first audio slot; at the stated
