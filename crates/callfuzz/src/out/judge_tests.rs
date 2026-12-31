@@ -114,7 +114,7 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
     put(&dir, RECORDS, &[record("c1", "status_486"), record("c2", "ok:rejected")]);
     put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2"), refused("c3")].concat());
     draws(&dir, &[(1, "c1"), (2, "c2"), (3, "c3")]);
-    let command = ["bin/callfuzz-loadgen", "--fuzz-seed", "5"];
+    let command = ["bin/callfuzz-loadgen", "--cps", "5"];
     put(&dir, LOAD_RESULT, &[json!({"meta": {"target": SUT, "commandLine": command}})]);
 
     let verdict = judge(&dir, None).unwrap();

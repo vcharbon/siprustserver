@@ -88,7 +88,7 @@ fn a_call_is_placed_again_under_the_run_s_command() {
 /// run's own flag, however it was typed.
 #[test]
 fn a_replay_takes_a_network_fault_of_the_run_away() {
-    let faults = ["--fuzz-seed=1", "--drop-rate=0.03", "--late-rate", "0", "--echo-rate", "0.05"];
+    let faults = ["--drop-rate=0.03", "--late-rate", "0", "--echo-rate", "0.05"];
     let run = recorded("faults", &[&["callfuzz-loadgen"][..], &faults].concat()).unwrap();
     assert_eq!(run.faults("fz_cell", &[]), ["drop-rate=0.03", "echo-rate=0.05"]);
     assert_eq!(run.faults("fz_cell", &["drop-rate=0".to_string()]), ["echo-rate=0.05"]);
@@ -103,7 +103,7 @@ fn a_replay_takes_a_network_fault_of_the_run_away() {
         stretch: None,
     };
     let args = run.again(&call, Path::new("r")).unwrap().join(" ");
-    assert!(args.starts_with("--fuzz-seed=1 --late-rate 0 --scenario"), "{args}");
+    assert!(args.starts_with("--late-rate 0 --scenario"), "{args}");
     assert!(args.ends_with("--echo-rate 0 --drop-rate 0"), "{args}");
 }
 
@@ -141,8 +141,9 @@ fn a_replay_takes_the_loss_of_the_mix_away() {
 }
 
 /// Its finding names the reader beside the generator, and by its bare name where
-/// another program drew the calls; a run whose command states nothing of the
-/// fuzzer, or that states no command, has no replay.
+/// another program drew the calls; the mix of a run of the generator may be in
+/// its profile alone. A run of another program whose command states nothing of
+/// the fuzzer, or that states no command, has no replay.
 #[test]
 fn only_a_run_drawn_from_a_seed_states_a_replay() {
     let run = recorded("fuzzed", &RUN).unwrap();
@@ -150,6 +151,8 @@ fn only_a_run_drawn_from_a_seed_states_a_replay() {
     assert_eq!(run.replay().as_deref(), Some(replay));
     let hosted = recorded("hosted", &["places-calls", "--lane", "paused", "--scenario=fz_cell=1"]);
     assert_eq!(hosted.unwrap().replay().as_deref(), Some("callfuzz-out replay {dir} {seed}"));
+    let profiled = ["./target/release/callfuzz-loadgen", "--load-profile", "mix.json"];
+    assert_eq!(recorded("profiled", &profiled).unwrap().replay().as_deref(), Some(replay));
     let plain = recorded("plain", &["loadgen", "--cps", "5"]).unwrap();
     assert_eq!(plain.replay(), None);
     let call = Again {

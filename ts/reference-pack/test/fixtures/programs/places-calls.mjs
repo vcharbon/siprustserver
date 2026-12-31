@@ -2,9 +2,9 @@
 /**
  * A program that a simulated lane names to place its drawn calls
  * (docs/testing/callfuzz.md), as small as its contract lets it be: it hosts no
- * system, and writes what one that refuses a folded header would leave. A call
- * of an even seed draws that header beside a jitter. A flag beyond the
- * contract ends it with exit 2.
+ * system, and writes what one that refuses a folded header, and relays no audio,
+ * would leave. A call of an even seed draws that header beside a jitter. A flag
+ * beyond the contract ends it with exit 2.
  */
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -72,6 +72,9 @@ const ANSWERED = [[request("INVITE"), "1 INVITE"], ["SIP/2.0 200 OK", "1 INVITE"
 const dir = last("--out-dir")
 const cps = Number(last("--cps"))
 const startedMs = Date.now()
+const talks = stated.has("--fuzz-audio")
+const audio = path.join(last("--fuzz-audio") ?? dir, "audio.jsonl")
+if (talks) fs.writeFileSync(audio, "")
 const add = (file, line) => fs.appendFileSync(file, `${JSON.stringify(line)}\n`)
 for (let n = 0; n < Math.round(cps * Number(last("--duration"))); n++) {
   const seed = stated.has("--fuzz-call-seed") ? BigInt(last("--fuzz-call-seed")) : BigInt(last("--fuzz-seed")) * 1000n + BigInt(n)
@@ -86,6 +89,7 @@ for (let n = 0; n < Math.round(cps * Number(last("--duration"))); n++) {
   add(process.env.CALLFUZZ_DRAWS, { token: `${n}`, seed: `0x${seed.toString(16)}`, call_id, desc: `${cell} | Wrap | generated_cell ${drawn.join(" ")}`.trim(), refusals: [], final_within_ms: null })
   const came = fails ? { ending: "rejected", producer_verdict: "status_400" } : { ending: "completed", producer_verdict: "ok:answered" }
   add(path.join(dir, "call-outcomes.jsonl"), { call_id, source: "simulated", shape: "fz_cell", ...came, failures: [], faults: { lost: 0, held: 0 } })
+  if (talks && !fails) add(audio, { call_id, talked: true, held: [], unverified: [], findings: [{ check: "media", clause: "media-lost" }] })
 }
 const meta = { commandLine: process.argv.slice(1), target: SYSTEM, cps, startedMs, finishedMs: Date.now() }
 fs.writeFileSync(path.join(dir, "load-result.json"), JSON.stringify({ meta }))
