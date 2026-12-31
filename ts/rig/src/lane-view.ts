@@ -16,6 +16,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Lane from "./lane.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneFuzz from "./lane-fuzz.js"
 import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
@@ -124,6 +125,8 @@ export interface Simulated extends Common {
   readonly fabric?: Fabric
   /** How a campaign paces its cells (`[pacing.campaign]`), where it states it. */
   readonly campaign?: Target["campaign"]
+  /** Who places drawn calls on it; absent where it runs none. */
+  readonly fuzz?: LaneFuzz.ByProgram
   /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
   readonly byAudio?: LaneMedia.ByAudio
 }
@@ -136,6 +139,8 @@ export interface Hosted extends Common {
   readonly backendMode: Lane.BackendMode
   /** Where the rig serves or relays the backend; absent where the mode is `none`. */
   readonly backendListen: string | undefined
+  /** Where its system sends the generator's calls; absent where it runs none. */
+  readonly fuzz?: LaneFuzz.ByAddress
   /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
   readonly byAudio?: LaneMedia.ByAudio
 }
@@ -176,6 +181,10 @@ const tagListsOf = (lane: Lane.LaneFile): TagLists => ({ run: lane.tags?.run ?? 
 const differencesOf = (lane: Lane.LaneFile): { readonly differences?: LaneDifferences.Differences } =>
   lane.differences === undefined ? {} : { differences: LaneDifferences.differencesOf(lane.differences) }
 
+const byProgramOf = ({ fuzz }: Lane.LaneFile): Pick<Simulated, "fuzz"> => fuzz !== undefined && LaneFuzz.isByProgram(fuzz) ? { fuzz } : {}
+
+const byAddressOf = ({ fuzz }: Lane.LaneFile): Pick<Hosted, "fuzz"> => fuzz !== undefined && !LaneFuzz.isByProgram(fuzz) ? { fuzz } : {}
+
 /** The keys of a lane file the built-in lane's own file may not state: its SUT is the in-process worker. */
 const SIMULATED_FIXED = ["timers", "pacing", "known_bugs", "order"] as const
 
@@ -200,6 +209,7 @@ export const simulatedOf = (loaded: Lanes.Loaded, timers: Timers): Result.Result
     timers,
     tags: tagListsOf(loaded.lane),
     ...differencesOf(loaded.lane),
+    ...byProgramOf(loaded.lane),
     ...fabricOf(loaded.lane.target)
   })
 }
@@ -241,6 +251,7 @@ export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refus
     timers: lane.timers ?? {},
     tags: tagListsOf(lane),
     ...differencesOf(lane),
+    ...byProgramOf(lane),
     ...fabricOf(lane.target),
     ...(campaign === undefined ? {} : { campaign }),
     ...(byAudio === undefined ? {} : { byAudio })
@@ -288,6 +299,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
     timers: lane.timers ?? {},
     tags: tagListsOf(lane),
     ...differencesOf(lane),
+    ...byAddressOf(lane),
     ...(byAudio === undefined ? {} : { byAudio })
   })
 }

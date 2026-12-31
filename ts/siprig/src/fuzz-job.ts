@@ -33,7 +33,7 @@ export const linesOf = ({ failed, placed, signatures }: FuzzRun.Judged): Readonl
   ...signatures.map(({ count, line, seed }) => `  ${counted(count, "call", "calls")}, first seed ${seed}: ${line}`)
 ]
 
-/** The calls of `ask` placed on the lane as the job `id`, whose run is in `dir`; 1 where one failed. */
+/** The calls of `ask` placed on the lane by `binaries`, its programs, as the job `id`, whose run is in `dir`; 1 where one failed. */
 export const run = Effect.fn("FuzzJob.run")(function*(
   jobs: Jobs.Interface,
   id: number,
@@ -42,17 +42,17 @@ export const run = Effect.fn("FuzzJob.run")(function*(
   binaries: FuzzGenerator.Binaries,
   dir: string
 ) {
-  const { fuzz, lane } = fuzzed
+  const { lane } = fuzzed
   const progress = progressOf(jobs, id)
   yield* (yield* FileSystem.FileSystem).makeDirectory(dir, { recursive: true })
-  yield* FuzzGenerator.prepared(lane, fuzz, dir)
+  yield* FuzzGenerator.prepared(fuzzed, dir)
   yield* progress.planned(ask.calls)
-  yield* say(`${counted(ask.calls, "call", "calls")} at ${ask.cps} a second on ${lane.id}, seed ${ask.seed}${ask.cells === "" ? "" : `, cells ${ask.cells}`}: ${dir}`)
+  yield* say(`${counted(ask.calls, "call", "calls")}${fuzzed.placedBy === "program" ? "" : ` at ${ask.cps} a second`} on ${lane.id}, seed ${ask.seed}${ask.cells === "" ? "" : `, cells ${ask.cells}`}: ${dir}`)
   const waits = (whom: string | undefined) => Effect.andThen(progress.waiting(whom), whom === undefined ? Effect.void : say(`waits for ${whom}`))
   const { box, system } = yield* FuzzLane.held(lane, `fuzz job ${id}`, path.dirname(dir), { waitMs: Locks.DEFAULT_WAIT_MS }, waits)
   const over = Effect.flatMap(FuzzRun.counter(dir), progress.judged)
   const { code, said } = yield* Effect.raceFirst(
-    FuzzGenerator.ran(binaries.generator, FuzzGenerator.argsOf(lane, fuzz, ask, dir), { CALLFUZZ_DRAWS: path.join(dir, "draws.jsonl") }),
+    FuzzGenerator.ran(binaries.generator, FuzzGenerator.argsOf(fuzzed, ask, dir), { CALLFUZZ_DRAWS: path.join(dir, "draws.jsonl") }),
     Effect.forever(Effect.andThen(Effect.sleep("1 second"), over))
   )
   yield* over

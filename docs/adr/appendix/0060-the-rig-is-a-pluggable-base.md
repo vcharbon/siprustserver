@@ -591,7 +591,7 @@ reason = "…"
 [media]                        # a hosted lane whose target carries media: how its media is judged
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
-[fuzz]                         # where its system sends the calls the generator draws; absent, it runs none
+[fuzz]                         # real clock: where its system sends the calls the generator draws; absent, it runs none
 called = "127.0.0.1:5171"      # where the generator binds the called party, by IP address
 # caller = "127.0.0.2:5171"    # where it binds the caller; absent, the port before `called`
 # transfer = "127.0.0.3:5171"  # where it binds the transfer target; absent, the port after `called`
@@ -601,6 +601,8 @@ match = "to-user"              # what tells its calls apart there: to-user | hea
 # black_box = true             # a system that is not the reference one: only calls no compliant system may fail
 # cells = "end!=keepalive-unanswered"   # the calls its system can pass, as `--fuzz-cells` states them; a run's own `=` on a dimension holds over it
 # rates = ["refer=0"]          # the share of the calls a part of the draw takes, as `--fuzz-rate` states it
+# generator = "places-calls"   # simulated clock: the program that hosts the system and places the calls, on the PATH
+                               # or an absolute path; beside it black_box, cells and rates alone
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
 # site_refusal = "…"            # top level: why the site starts no replay on this lane (a capture's,
@@ -780,8 +782,10 @@ where stated. The table says nothing on a lane whose target carries no media, an
 `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
 its block as before.
 
-`[fuzz]` lets a fuzz job run on a lane on the real clock (ADR-0092 item 15, `docs/testing/callfuzz.md`).
-The lane's locks cover the three addresses of the generator; two of them on one address, or one on port 0, refuse
+`[fuzz]` lets a fuzz job run on a lane (ADR-0092 item 15, `docs/testing/callfuzz.md`). Its form is that of the
+lane's clock, and a key of the other form refuses the file. On the simulated clock `generator` names the program
+that hosts the system and places the calls: nothing stands, no lock is taken, and a program that is not there
+refuses the job. On the real clock the lane's locks cover the three addresses of the generator; two of them on one address, or one on port 0, refuse
 the file. The generator pins each call to the called
 address by `X-Api-Call`, but on a standing lane with fixed called addresses and no `b2bua-runner` part, whose
 system routes the call itself.

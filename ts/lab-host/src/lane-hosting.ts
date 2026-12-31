@@ -18,8 +18,7 @@ const placed = (address: string): boolean => !address.endsWith(":0")
  * (`@sip/rig` `Part.addressesOf`).
  */
 export const addressesOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
-  const { called } = lane.sip
-  const { fuzz } = lane.loaded.lane
+  const { fuzz, sip: { called } } = lane
   const stated = [
     ...lane.chain.elements.flatMap((element) => [element.caller_side, element.called_side]),
     ...(called.kind === "fixed" ? called.addresses : []),

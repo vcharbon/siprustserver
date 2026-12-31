@@ -50,6 +50,25 @@ In an agent's session (ADR-0092), `fuzz({ lane })` starts the job, and each of i
 reads, places again and reduces its call. The binaries are those of `CALLFUZZ_BIN_DIR`, else the
 checkout's release build.
 
+### On a simulated lane
+
+A lane on the simulated clock names in `[fuzz]` the program that places its calls, `generator`, a command
+on the `PATH` or an absolute path, beside `cells`, `rates` and `black_box`. The program hosts the system in
+its own process, on a paused clock, and binds no address. The job, the judge, `replay` and `minimise` are the
+same as on any lane, for a program that keeps to this contract:
+
+- It takes `--lane <id>` and, as `callfuzz-loadgen` does, `--scenario fz_cell=1`, `--fuzz-seed`,
+  `--fuzz-call-seed`, `--fuzz-cells`, `--fuzz-rate`, `--fuzz-only`, `--fuzz-stretch`, `--fuzz-black-box`,
+  `--fuzz-audio`, `--fuzz-audio-by`, `--cps`, `--duration`, `--out-dir`, `--message-records`,
+  `--message-records-whole`, `--background-record-every` and `--metrics-addr`, which it may ignore.
+  `--cps` times `--duration`, rounded, is the number of calls; the rate paces nothing.
+- `--list-shapes`, beside `--lane` and the words of the draw, places nothing: exit 0, or a line
+  `error: <why>` and another exit where they leave no call.
+- It makes `--out-dir` and writes there `call-outcomes.jsonl`, a line as each call ends, `audio.jsonl` where
+  asked, and `load-result.json`, whose `meta` holds `target`, `cps` and `commandLine`, its own path first. The
+  draws go to the file `CALLFUZZ_DRAWS` names, the messages to `--message-records`.
+- It exits 0 once every call is over, whatever they came to, else with another code. SIGTERM ends it.
+
 ## What `--fuzz-black-box` leaves out
 
 What a compliant element may fail. A `--fuzz-rate` holds over it, and so does a `=` term of
@@ -154,7 +173,9 @@ PRACK.
 
 ## Reduce
 
-Both verbs place calls: the element is still running, the generator's run has ended.
+Both verbs place calls: the element is still running, the generator's run has ended. They start the
+program that the run's own command names, or the `callfuzz-loadgen` beside `callfuzz-out` where the run's
+is gone. A program that hosts the element, on a simulated lane, needs nothing running.
 
 ```bash
 ./target/release/callfuzz-out replay run <seed> --times 5

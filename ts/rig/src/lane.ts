@@ -10,8 +10,8 @@
  * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
- * media is judged (`[media]`, `lane-media.ts`), where its system sends the
- * calls the generator draws (`[fuzz]`, `lane-fuzz.ts`), the checks it does not make
+ * media is judged (`[media]`, `lane-media.ts`), how drawn calls run on it
+ * (`[fuzz]`, `lane-fuzz.ts`), the checks it does not make
  * (`[not_checked]`, never the call's nor the base's own lines,
  * `Verification.ALWAYS_CHECKED`), why the site starts no replay on it
  * (`site_refusal`), its order, its tags;
@@ -229,8 +229,8 @@ const LaneShape = Schema.Struct({
   differences: Schema.optionalKey(LaneDifferences.Table),
   /** How its shape-mode media is judged (`lane-media.ts`). */
   media: Schema.optionalKey(LaneMedia.Table),
-  /** Where its system sends the calls the generator draws (`lane-fuzz.ts`). */
-  fuzz: Schema.optionalKey(LaneFuzz.Table),
+  /** How drawn calls run on it (`lane-fuzz.ts`). */
+  fuzz: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
   not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
   /**
@@ -246,9 +246,10 @@ const LaneShape = Schema.Struct({
   operations: Schema.optionalKey(Schema.Record(Name, Schema.Union([Name, Binding])))
 })
 
-/** A lane file as read: its `[collectors]` table read by {@link Collection.laneCollectorsOf}. */
-export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "collectors"> {
+/** A lane file as read: its `[collectors]` table read by {@link Collection.laneCollectorsOf}, its `[fuzz]` one in the form of its clock by {@link LaneFuzz.tableOf}. */
+export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "collectors" | "fuzz"> {
   readonly collectors?: Collection.LaneCollectors
+  readonly fuzz?: LaneFuzz.Table
 }
 
 const decode = decoderOf(LaneShape)
@@ -373,15 +374,19 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
   const differences = lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
   if (differences !== undefined) return differences
-  const fuzz = lane.fuzz === undefined ? undefined : LaneFuzz.meaningOf(lane.fuzz)
-  if (fuzz !== undefined) return fuzz
   const always = Object.keys(lane.not_checked ?? {}).find((name) => Verification.ALWAYS_CHECKED.includes(name))
   if (always !== undefined) return `not_checked.${always}: every lane checks ${always}`
   return undefined
 }
 
+type Read = Omit<Schema.Schema.Type<typeof LaneShape>, "fuzz"> & Pick<LaneFile, "fuzz">
+
+/** `raw` with its `[fuzz]` table read, or why the table does not hold (`fuzz.<key>: …`). */
+const withFuzz = ({ fuzz, ...rest }: Schema.Schema.Type<typeof LaneShape>): Result.Result<Read, string> =>
+  fuzz === undefined ? Result.succeed(rest) : Result.map(LaneFuzz.tableOf(fuzz, rest.clock), (table) => ({ ...rest, fuzz: table }))
+
 /** `raw` with its `[collectors]` table read, or why the table does not hold (`collectors.<key>: …`). */
-const withCollectors = (raw: Schema.Schema.Type<typeof LaneShape>): Result.Result<LaneFile, string> => {
+const withCollectors = (raw: Read): Result.Result<LaneFile, string> => {
   const { collectors, ...rest } = raw
   if (collectors === undefined) return Result.succeed(rest)
   return Result.mapBoth(Collection.laneCollectorsOf(collectors), {
@@ -392,7 +397,7 @@ const withCollectors = (raw: Schema.Schema.Type<typeof LaneShape>): Result.Resul
 
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const read = Result.flatMap(Result.flatMap(Result.map(tomlOf(text), filled), decode), withCollectors)
+  const read = tomlOf(text).pipe(Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz), Result.flatMap(withCollectors))
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)
   return why === undefined ? Result.succeed(read.success) : Result.fail(refuse([file], why))

@@ -1,20 +1,23 @@
 /**
- * The generator of drawn calls (`callfuzz-loadgen`, docs/testing/callfuzz.md)
- * and the reader of its runs (`callfuzz-out`) as processes: where they are,
- * the line a run on a lane has, and how one ends. The reader starts the
- * generator beside it to place a call again, so each leads a process group,
- * and an interruption signals the group: the generator ends its calls by BYE
- * or CANCEL, and nothing goes on before the last process of the group has.
+ * The generator of drawn calls (docs/testing/callfuzz.md), `callfuzz-loadgen`
+ * or the program a simulated lane names, and the reader of its runs
+ * (`callfuzz-out`) as processes: where they are, the line a run on a lane has,
+ * and how one ends. The reader starts the generator to place a call again, so
+ * each leads a process group, and an interruption signals the group: the
+ * generator ends its calls by BYE or CANCEL, and nothing goes on before the
+ * last process of the group has.
  */
-import { LaneFuzz, type LaneView } from "@sip/rig"
+import { LaneFuzz } from "@sip/rig"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
+import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import { spawn } from "node:child_process"
 import * as path from "node:path"
 import { createInterface } from "node:readline"
 import { BIN_DIR_VARIABLE, routesItself } from "./base-lane-hosting.ts"
+import type { Called, Fuzzed, InProcess } from "./fuzz-lane.ts"
 
 /** The variable naming the directory of both binaries, ahead of any other place. */
 export const FUZZ_BIN_VARIABLE = "CALLFUZZ_BIN_DIR"
@@ -30,6 +33,39 @@ export const binariesOf = (env: NodeJS.ProcessEnv, checkout: string): Binaries =
   return { generator: path.resolve(dir, "callfuzz-loadgen"), reader: path.resolve(dir, "callfuzz-out") }
 }
 
+/** A program that a run needs is not there: `detail` names it, `next` says what to do. */
+export class ProgramAbsent extends Data.TaggedError("ProgramAbsent")<{ readonly detail: string; readonly next: string }> {
+  override get message(): string {
+    return this.detail
+  }
+}
+
+const isProgram = (file: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.stat(file)).pipe(
+    Effect.map(({ mode, type }) => type === "File" && (mode & 0o111) !== 0),
+    Effect.orElseSucceed(() => false)
+  )
+
+/** The program that the simulated lane of `fuzzed` names: absolute, or the first of its name in the directories of `searched`, a `PATH`. */
+const placerOf = Effect.fnUntraced(function*({ fuzz: { generator }, lane }: InProcess, searched: string) {
+  const bare = !path.isAbsolute(generator)
+  const files = bare ? searched.split(path.delimiter).map((dir) => path.resolve(dir, generator)) : [generator]
+  const found = yield* Effect.findFirst(files, isProgram)
+  if (Option.isSome(found)) return found.value
+  return yield* new ProgramAbsent({
+    detail: `the lane ${lane.id} names ${generator} to place its drawn calls, and there is no such program${bare ? " on the PATH" : ""}`,
+    next: `Build or install it, or correct generator in the table [fuzz] of ${lane.file ?? lane.id}.`
+  })
+})
+
+/** The programs of a run on the lane of `fuzzed`, each there: the reader of `binaries`, and its generator or the one the lane names, looked for in `searched`, a `PATH`. */
+export const programsOf = Effect.fn("FuzzGenerator.programsOf")(function*(fuzzed: Fuzzed, binaries: Binaries, searched: string) {
+  const programs: Binaries = fuzzed.placedBy === "program" ? { ...binaries, generator: yield* placerOf(fuzzed, searched) } : binaries
+  const absent = yield* Effect.findFirst([programs.generator, programs.reader], (file) => Effect.map(isProgram(file), (there) => !there))
+  if (Option.isNone(absent)) return programs
+  return yield* new ProgramAbsent({ detail: `there is no program ${absent.value}`, next: `Build callfuzz-load and callfuzz, or name their directory with ${FUZZ_BIN_VARIABLE}.` })
+})
+
 /** What a run places. */
 export interface Ask {
   /** The words of the cells to draw among; every cell where empty. */
@@ -42,7 +78,7 @@ export interface Ask {
   readonly audio: boolean
 }
 
-const matchOf = ({ extract, header, match }: LaneFuzz.Table): ReadonlyArray<string> => [
+const matchOf = ({ extract, header, match }: LaneFuzz.ByAddress): ReadonlyArray<string> => [
   "--correlate",
   match,
   ...(header === undefined ? [] : ["--correlation-header", header]),
@@ -70,7 +106,7 @@ const drawOf = (fuzz: LaneFuzz.Table, asked: string): ReadonlyArray<string> => {
   ]
 }
 
-const audioOf = (lane: LaneView.Hosted, dir: string): ReadonlyArray<string> => [
+const audioOf = ({ lane }: Fuzzed, dir: string): ReadonlyArray<string> => [
   "--fuzz-audio",
   dir,
   "--fuzz-audio-by",
@@ -83,8 +119,8 @@ export const endpointsFile = (dir: string): string => path.resolve(dir, "endpoin
 /** How long the generator waits on one message, in milliseconds. */
 const RECEIVES_WITHIN_MS = 5000
 
-/** Where the generator binds each party of its calls on `lane`, which states `fuzz`, and the system it calls: its `--endpoint-config`. */
-const endpointsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table) => {
+/** Where the generator binds each party of its calls on the lane, and the system it calls: its `--endpoint-config`. */
+const endpointsOf = ({ fuzz, lane }: Called) => {
   const { called, caller, transfer } = LaneFuzz.partiesOf(fuzz)
   return {
     infraShape: "loadgen-mux",
@@ -95,19 +131,23 @@ const endpointsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table) => {
 }
 
 /** Writes in `dir` what {@link argsOf} reads there. */
-export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(lane: LaneView.Hosted, fuzz: LaneFuzz.Table, dir: string) {
-  yield* (yield* FileSystem.FileSystem).writeFileString(endpointsFile(dir), `${JSON.stringify(endpointsOf(lane, fuzz), undefined, 2)}\n`)
+export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(fuzzed: Fuzzed, dir: string) {
+  if (fuzzed.placedBy === "program") return
+  yield* (yield* FileSystem.FileSystem).writeFileString(endpointsFile(dir), `${JSON.stringify(endpointsOf(fuzzed), undefined, 2)}\n`)
 })
 
-/** The generator's arguments for `ask` on `lane`, which states `fuzz`, its run in `dir`, which is {@link prepared}. */
-export const argsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table, ask: Ask, dir: string): ReadonlyArray<string> => {
+/** The system that the calls cross: the endpoints beside it, or the lane whose system the program hosts. */
+const systemOf = (fuzzed: Fuzzed, dir: string): ReadonlyArray<string> =>
+  fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : ["--endpoint-config", endpointsFile(dir), ...matchOf(fuzzed.fuzz)]
+
+/** The generator's arguments for `ask` on the lane of `fuzzed`, its run in `dir`, which is {@link prepared}. */
+export const argsOf = (fuzzed: Fuzzed, ask: Ask, dir: string): ReadonlyArray<string> => {
   const seconds = Math.max(1, Math.ceil(ask.calls / ask.cps))
   return [
-    ...["--endpoint-config", endpointsFile(dir)],
-    ...matchOf(fuzz),
+    ...systemOf(fuzzed, dir),
     ...["--scenario", "fz_cell=1", "--fuzz-seed", ask.seed],
-    ...drawOf(fuzz, ask.cells),
-    ...(ask.audio ? audioOf(lane, dir) : []),
+    ...drawOf(fuzzed.fuzz, ask.cells),
+    ...(ask.audio ? audioOf(fuzzed, dir) : []),
     ...["--cps", String(ask.calls / seconds), "--duration", String(seconds)],
     ...["--metrics-addr", "127.0.0.1:0", "--background-record-every", "1", "--out-dir", dir],
     ...["--message-records", path.join(dir, "message-log.jsonl"), "--message-records-whole"]
@@ -161,8 +201,8 @@ export const ran = (command: string, args: ReadonlyArray<string>, env: Readonly<
     return child.pid === undefined ? Effect.void : ended(child.pid)
   })
 
-/** Why the generator `binary` draws no call among `cells` on a lane that states `fuzz`, or `undefined`: a word that no call spells, words that leave no call. */
-export const refusalOf = (binary: string, fuzz: LaneFuzz.Table, cells: string): Effect.Effect<string | undefined, GeneratorFailed> =>
-  Effect.map(ran(binary, [...drawOf(fuzz, cells), "--list-shapes"]), ({ code, said }) => (code === 0 ? undefined : /^error: (.*)$/m.exec(said)?.[1] ?? said.trim()))
+/** Why the generator `binary` draws no call among `cells` on the lane of `fuzzed`, or `undefined`: a word that no call spells, words that leave no call. */
+export const refusalOf = (binary: string, fuzzed: Fuzzed, cells: string): Effect.Effect<string | undefined, GeneratorFailed> =>
+  Effect.map(ran(binary, [...(fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : []), ...drawOf(fuzzed.fuzz, cells), "--list-shapes"]), ({ code, said }) => (code === 0 ? undefined : /^error: (.*)$/m.exec(said)?.[1] ?? said.trim()))
 
 export * as FuzzGenerator from "./fuzz-generator.ts"
