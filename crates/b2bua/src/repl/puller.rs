@@ -687,4 +687,6 @@ impl Puller {
 #[cfg(test)]
 mod panicked_record_tests;
 #[cfg(test)]
+mod record_cost_tests;
+#[cfg(test)]
 mod tests;
