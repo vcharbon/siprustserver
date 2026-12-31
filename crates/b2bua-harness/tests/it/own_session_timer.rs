@@ -2,6 +2,7 @@
 
 mod by_reinvite;
 mod crossing;
+mod crossing_by_reinvite;
 mod expiry;
 mod extremes;
 mod hostile;

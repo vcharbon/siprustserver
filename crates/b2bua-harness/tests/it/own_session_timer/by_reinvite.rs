@@ -38,7 +38,8 @@ async fn refreshed(s: &B2buaScene, (party, other): (&Agent, &Agent), held: &[u8]
 
 /// bob, his `Allow` without UPDATE, is offered what alice's INVITE stated; then
 /// what her hold stated; then, once he has refused another session she offered,
-/// the hold again under the version after that one's (RFC 3264 §8).
+/// the hold again under the version after that one's (RFC 3264 §8). Her next
+/// offer still reaches him.
 #[tokio::test(start_paused = true)]
 async fn no_update_in_allow_refreshes_by_reinvite() {
     let s = scene("own-timer-by-reinvite", None, every(600)).await;
@@ -82,6 +83,14 @@ async fn no_update_in_allow_refreshes_by_reinvite() {
     }
     refreshed(&s, both, raised.as_bytes(), &held_answer).await;
 
+    let resumes = OFFER_SDP.replace("alice 1 1", "alice 1 4");
+    let mut resume =
+        call.alice.send_request(InDialogMethod::Invite).with_sdp(&resumes).send().await;
+    let resumed = ANSWER_SDP.replace("bob 1 1", "bob 1 3");
+    s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(&resumed).await;
+    resume.expect(200).await;
+    call.alice.ack(None).await;
+    s.bob.receive("ACK").await;
     s.hangup(&mut call.alice).await;
     let _report = s.finish().await;
 }
