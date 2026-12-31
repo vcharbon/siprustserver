@@ -102,6 +102,22 @@ fn a_peer_that_starts_its_counter_again_is_followed() {
     }
 }
 
+/// A source not heard under the new key goes on from its counter while a place
+/// is left for those that come.
+#[test]
+fn a_silent_source_keeps_its_place_while_one_is_left() {
+    for suite in Suite::ALL {
+        let (_, receiver) = ends_at_counter_2(suite);
+        let mut receiver = receiver.rekeyed(new(suite)).expect("another key");
+        let mut sender = counted_under_the_new_key(suite, &OVER_TWO_ROLLOVERS);
+        let packet = protected_rtp(&mut sender, &rtp(B, 1)).expect("protected");
+        assert_eq!(unprotected_rtp(&mut receiver, &packet), Ok(rtp(B, 1)));
+        assert_eq!(receiver.sources_held(), 2);
+        let packet = protected_rtp(&mut sender, &rtp(A, 10_001)).expect("protected");
+        assert_eq!(unprotected_rtp(&mut receiver, &packet), Ok(rtp(A, 10_001)));
+    }
+}
+
 /// Two trials at most: a source carried at counter 2 is not looked for at 1.
 #[test]
 fn no_counter_but_the_carried_one_and_0_is_tried() {

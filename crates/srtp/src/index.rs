@@ -98,15 +98,15 @@ fn nearest(highest: u64, seq: u16) -> Result<u64, Refusal> {
 ///
 /// `carried` is the highest index of the source under the key before: its
 /// rollover counter goes on (RFC 3711 §3.3.1), or the peer started it again at
-/// 0. Without one the counter is 0 (RFC 4568 §6.4), or 1 where a low number may
-/// come after a rollover whose first packets were missed.
+/// 0. Without one, or where it goes on at 0, the counter is 0 (RFC 4568 §6.4),
+/// or 1 where a low number may come after a rollover whose first packets were
+/// missed.
 pub(crate) fn first_indices(seq: u16, carried: Option<u64>) -> (u64, Option<u64>) {
     let at_zero = u64::from(seq);
     match carried.map(|highest| nearest(highest, seq)) {
         Some(Ok(index)) if index != at_zero => (index, Some(at_zero)),
-        Some(_) => (at_zero, None),
-        None if u32::from(seq) < HALF_SEQUENCE => (at_zero, Some(at_zero | FIRST_ROLLOVER)),
-        None => (at_zero, None),
+        _ if u32::from(seq) < HALF_SEQUENCE => (at_zero, Some(at_zero | FIRST_ROLLOVER)),
+        _ => (at_zero, None),
     }
 }
 

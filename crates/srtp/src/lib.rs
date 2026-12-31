@@ -13,13 +13,17 @@
 //!   (RFC 4568 §6.4). A receiver takes a source it first hears at counter 0,
 //!   or at 1 with a number under 2^15. One first heard later it refuses for
 //!   good, as [`Refusal::AuthenticationFailed`].
-//! - A new description of the session: under the same key the context is kept,
-//!   and [`Protector::holds`] and [`Unprotector::holds`] tell it; under another
-//!   key at the same address and port, `rekeyed` carries the rollover counters
-//!   on; at another address or port, `new` starts them again.
+//! - A new description of the session: under the same key, which
+//!   [`Protector::holds`] and [`Unprotector::holds`] tell, the context is kept,
+//!   and `restated` takes another MKI or lifetime; under another key, `rekeyed`
+//!   carries the rollover counters on.
+//! - `new` starts the counters again, under a key never used, for the end that
+//!   sends from another address or port (RFC 4568 §7.1.4). Its own key is the
+//!   one that MUST change. A peer that moved is given a new key of ours too: its
+//!   new endpoint may not hold our counters.
 //! - What the caller owes: a master key of its own per direction and per
-//!   session, and random (RFC 3711 §9.1), never one it retired. This crate
-//!   sees a key given twice only through `holds` and `rekeyed`.
+//!   session, and random (RFC 3711 §9.1), given to one context. This crate sees
+//!   a key given twice only through `holds` and along one line of `rekeyed`.
 //!
 //! No input panics: the crate indexes nothing, and every addition,
 //! subtraction and multiplication is checked, wrapping or saturating by name.

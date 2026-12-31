@@ -29,8 +29,15 @@ pub(crate) struct Budget {
 
 impl Budget {
     pub(crate) fn new(lifetime: Option<Lifetime>) -> Self {
-        let stated = lifetime.map_or(MAX_SRTP, |l| l.packets().saturating_sub(1));
-        Self { rtp: 0, rtcp: 0, max_rtp: stated, max_rtcp: stated.min(MAX_SRTCP) }
+        let mut budget = Self { rtp: 0, rtcp: 0, max_rtp: 0, max_rtcp: 0 };
+        budget.limit(lifetime);
+        budget
+    }
+
+    /// The most packets the key serves, those already taken among them.
+    pub(crate) fn limit(&mut self, lifetime: Option<Lifetime>) {
+        self.max_rtp = lifetime.map_or(MAX_SRTP, |l| l.packets().saturating_sub(1));
+        self.max_rtcp = self.max_rtp.min(MAX_SRTCP);
     }
 
     /// Whether the key serves one more packet. Either kind used up retires

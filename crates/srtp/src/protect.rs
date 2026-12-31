@@ -48,17 +48,26 @@ pub struct Protector {
 
 impl Protector {
     /// A context for `key`, of `max_sources` sources at most, each at rollover
-    /// counter 0: the first of a session, or the one a new address or port
-    /// starts again (RFC 4568 §7.1.4).
+    /// counter 0. No context ran under `key` before.
+    ///
+    /// It is the first of a session, or the one that starts it again once this
+    /// end sends from another address or port (RFC 4568 §7.1.4). Once the peer
+    /// has moved, it may have lost our rollover counters with its context: it is
+    /// given a new key of ours too, in a context made here.
     pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
         Self { session: Session::open(key), sources: Sources::new(max_sources) }
     }
 
-    /// The context that follows this one under a new `key`, at the same address
-    /// and port. Each source goes on where it is, its rollover counter, the
-    /// numbers it used and its SRTCP index with it (RFC 3711 §3.3.1, §3.4), and
-    /// the packets of the new key are counted from 0. A source that used its
-    /// last index stays refused.
+    /// The context that follows this one under a new `key`, both ends at the
+    /// addresses and ports they had. Each source goes on where it is, its
+    /// rollover counter, the numbers it used and its SRTCP index with it
+    /// (RFC 3711 §3.3.1, §3.4), and the packets of the new key are counted from
+    /// 0. A source that used its last index stays refused.
+    ///
+    /// A key the session ran under, this one's or one before it, is
+    /// [`RekeyError::SameKey`]; a key past the [`MAX_KEYS`](crate::MAX_KEYS)th is
+    /// [`RekeyError::TooManyKeys`]: the session goes on with `new` alone, from
+    /// another address or port.
     pub fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
         Ok(Self { session: self.session.rekeyed(key)?, sources: self.sources.carried(Sent::clone) })
     }

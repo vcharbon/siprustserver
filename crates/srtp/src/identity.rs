@@ -9,7 +9,7 @@ use crate::key::MasterKey;
 
 /// The HMAC-SHA1 of a suite's name under its master key and salt. Two are
 /// equal for one suite, key and salt alone, and are compared in constant time.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Identity(CtOutput<Hmac<Sha1>>);
 
 impl Identity {

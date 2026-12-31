@@ -51,6 +51,10 @@ impl Received {
 /// the replay windows, the sources held, the packets counted against the key.
 /// The indices of a refused packet can come again in a good one.
 ///
+/// A source with no packet taken since the last `rekeyed` gives its place, and
+/// the rollover counter it had, to the first authentic packet of a new one when
+/// every place is taken: the one silent for the most keys does.
+///
 /// The tag of a packet is checked at one index, or at two while its source has
 /// had no SRTP packet taken under the key.
 pub struct Unprotector {
@@ -60,22 +64,29 @@ pub struct Unprotector {
 
 impl Unprotector {
     /// A context for `key`, of `max_sources` sources at most, each at rollover
-    /// counter 0, or 1 when its first packet taken has a number under 2^15: the
-    /// first of a session, or the one a new address or port starts again
-    /// (RFC 4568 §7.1.4).
+    /// counter 0, or 1 when its first packet taken has a number under 2^15. No
+    /// context ran under `key` before.
+    ///
+    /// It is the first of a session, or the one that starts it again once the
+    /// peer, whose key it is, sends from another address or port (RFC 4568
+    /// §7.1.4).
     pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
         Self { session: Session::open(key), sources: Sources::new(max_sources) }
     }
 
-    /// The context that follows this one under a new `key`, at the same address
-    /// and port. Each source goes on from the rollover counter it has here
+    /// The context that follows this one under a new `key`, the peer at the
+    /// address and port it had. Each source goes on from the rollover counter it has here
     /// (RFC 3711 §3.3.1), or from 0 when its first packet verifies there alone;
     /// the packets of the new key are counted from 0. This context still takes
     /// what the peer sent under its own key: a refusal by one leaves the packet
     /// for the other.
+    ///
+    /// A key the session ran under, this one's or one before it, is
+    /// [`RekeyError::SameKey`]; a key past the [`MAX_KEYS`](crate::MAX_KEYS)th is
+    /// [`RekeyError::TooManyKeys`].
     pub fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
         let session = self.session.rekeyed(key)?;
-        Ok(Self { session, sources: self.sources.carried(Received::under_a_new_key) })
+        Ok(Self { session, sources: self.sources.silenced(Received::under_a_new_key) })
     }
 
     /// Takes the key this context runs under as a new description states it, with
@@ -89,7 +100,7 @@ impl Unprotector {
 
     /// Whether `key` is the one this context runs under, whatever its lifetime
     /// and MKI, told in constant time. A description that repeats the key keeps
-    /// the context.
+    /// the context, and [`restated`](Self::restated) takes what it changes.
     pub fn holds(&self, key: &MasterKey) -> bool {
         self.session.holds(key)
     }
@@ -103,7 +114,8 @@ impl Unprotector {
         self.session.budget.left()
     }
 
-    /// The sources that took a place, of the most the context was given.
+    /// The sources that took a place, of the most the context was given, those
+    /// silent since a key before among them.
     pub fn sources_held(&self) -> usize {
         self.sources.len()
     }

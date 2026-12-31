@@ -2,7 +2,7 @@
 
 use crate::budget::Budget;
 use crate::identity::Identity;
-use crate::key::{MasterKey, OtherKey, RekeyError};
+use crate::key::{MasterKey, OtherKey, RekeyError, MAX_KEYS};
 use crate::mki::Mki;
 use crate::refusal::Refusal;
 use crate::suite::Suite;
@@ -14,6 +14,8 @@ pub(crate) struct Session {
     pub(crate) budget: Budget,
     mki: Option<Mki>,
     identity: Identity,
+    /// The keys the session ran under before this one.
+    retired: Vec<Identity>,
 }
 
 impl Session {
@@ -23,21 +25,35 @@ impl Session {
             transforms: Transforms::derive(&key),
             budget: Budget::new(key.lifetime()),
             identity: Identity::of(&key),
+            retired: Vec::new(),
             mki: key.into_mki(),
         }
     }
 
-    /// The session that follows this one under a new `key`. The key this one
-    /// holds is refused: its indices would be free to use again.
+    /// The session that follows this one under a new `key`. One it ran under is
+    /// refused, told from all of them in constant time: its indices would be free
+    /// to use again.
     pub(crate) fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
-        if self.holds(&key) {
+        let new = Self::open(key);
+        let mut retired = self.retired.clone();
+        retired.push(self.identity.clone());
+        if retired.iter().fold(false, |served, before| served | (*before == new.identity)) {
             return Err(RekeyError::SameKey);
         }
-        Ok(Self::open(key))
+        if retired.len() >= MAX_KEYS {
+            return Err(RekeyError::TooManyKeys);
+        }
+        Ok(Self { retired, ..new })
     }
 
-    pub(crate) fn restated(&mut self, _key: MasterKey) -> Result<(), OtherKey> {
-        Err(OtherKey)
+    /// Takes the MKI and the lifetime `key` states, once it is the key held.
+    pub(crate) fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
+        if !self.holds(&key) {
+            return Err(OtherKey);
+        }
+        self.budget.limit(key.lifetime());
+        self.mki = key.into_mki();
+        Ok(())
     }
 
     pub(crate) fn holds(&self, key: &MasterKey) -> bool {
