@@ -72,11 +72,11 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
     (`SIP/2.0 503`). It is no decision and marks nothing in the decision log. Detail:
     [appendix §10](appendix/0043-outbound-backend-client-policy.md#10-a-decision-backend-failure-is-a-bare-503).
 11. **Backend gate on the OPTIONS self-health only** (`Readiness::gate_options_on`): while a
-    gating backend's breaker is open, a `Ready` node answers OPTIONS `503` not-ready, and `200`
-    again once it closes; never latched. `/ready` and the replication membership ignore it. The
-    limiter never gates. Detail: [appendix §11](appendix/0043-outbound-backend-client-policy.md#11-backend-gate-on-the-options-self-health-only).
-12. **Proxy fallback**: `select_for_new_dialog` takes the not-ready workers only when no worker
-    is alive, whatever the cause. In-dialog routing is unchanged. Detail:
+    gating backend's breaker is open, a `Ready` node answers OPTIONS `200` with `X-Readiness:
+    new=refuse; cause=backend`, never latched. `/ready` and the replication membership ignore
+    it. The limiter never gates. Detail: [appendix §11](appendix/0043-outbound-backend-client-policy.md#11-backend-gate-on-the-options-self-health-only).
+12. **Proxy fallback**: `select_for_new_dialog` takes the `Alive` workers that refuse new calls
+    only when none accepts. In-dialog routing reads liveness only. Detail:
     [appendix §12](appendix/0043-outbound-backend-client-policy.md#12-proxy-fallback).
 13. **No blocking lookup on the router task**: per-peer failure attribution reads the outbound
     proxy's kept addresses and starts its lookup off the task. A named hop other than the proxy
@@ -104,7 +104,7 @@ CDR export over AMQP and OTLP trace export bound every wait of their own. Detail
   at once once its breaker opens, and routes through the backend once the name resolves and a
   probe is answered.
 - Only silence opens the limiter's breaker: a limiter answering every request `5xx` keeps it
-  closed. Refreshes and releases count as requests.
+  closed. The refresh batch is one asker.
 - An unanswered `/call/failure` consult never relays the failed leg's final (ADR-0039).
 
 Tests: [appendix, consequences](appendix/0043-outbound-backend-client-policy.md#consequences).

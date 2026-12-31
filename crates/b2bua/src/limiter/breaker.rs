@@ -4,11 +4,14 @@
 //! The breaker is the limiter client's backend breaker
 //! ([`crate::limiter::LimiterHealth::breaker`], `http_net::backend`): it opens when the last
 //! 2 s saw requests in flight to the limiter for at least 3 askers (each
-//! call's admits, the refresh batch, the release queue) and not one HTTP
-//! response, and its probe asks the limiter's health every second until any
-//! response closes it. Each probe looks the limiter's name up afresh, so it
-//! reaches a limiter that moved, and falls back on the address kept when that
-//! lookup finds nothing.
+//! call's admits, the refresh batch) and not one HTTP response, and its probe
+//! asks the limiter's health every second until any response closes it. Each
+//! probe looks the limiter's name up afresh, so it reaches a limiter that
+//! moved, and falls back on the address kept when that lookup finds nothing.
+//! The release queue is an asker of this breaker only when the releases have
+//! no client of their own
+//! ([`crate::limiter::http::HttpCallLimiter::with_release_client`]), as a
+//! runner gives them.
 //!
 //! **Open**, an admit sends nothing and answers [`AdmitOutcome::NotSent`] at
 //! once: the call owes no release by that admit, and stays as it was (an

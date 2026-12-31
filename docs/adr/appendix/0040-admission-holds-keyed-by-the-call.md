@@ -281,9 +281,13 @@ waits is the limiter's as the worker last learnt it (decision 12).
 
 ### Decision 10
 
-**No call pays the timeout of a limiter that keeps failing.** Each worker
+**No call pays the timeout of a limiter whose breaker is open.** Each worker
 runs the limiter client's backend breaker in front of its limiter; when it
-opens is ADR-0043 §8's rule. Open,
+opens is ADR-0043 §8's rule: three askers inside 2 s with no answer, each
+call one and the refresh batch one. Under about one admit a second, or one
+every two seconds while a refresh goes unanswered too, it stays closed, and
+each admit waits its budget (`LIMITER_TIMEOUT_MS`, 150 ms) before its call
+goes on uncounted. Open,
 an admit sends nothing and answers at once: the call owes no release by
 that admit unless its turn owed it already (decision 6) and stays as it
 was (an initial admit leaves it uncounted for

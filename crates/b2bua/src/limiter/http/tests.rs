@@ -584,3 +584,36 @@ async fn a_call_and_each_batch_count_once_at_the_breaker_however_often_they_ask(
     assert_eq!(client.release(&["d#k".to_string()]).await, ReleaseAnswer::Unavailable);
     assert!(*breaker.borrow(), "a call, the refresh batch and the release queue: three askers");
 }
+
+/// On a cut limiter, releases sent through a client of their own count at that
+/// client's breaker alone: the release queue, its one asker, leaves it closed
+/// however often it sends again, and is no asker of the admits' breaker, which
+/// a call and the refresh batch leave closed and a second call opens.
+#[tokio::test(start_paused = true)]
+async fn releases_over_a_client_of_their_own_count_at_no_other_breaker() {
+    let (net, _server) = served().await;
+    let releases = BackendClient::new(
+        Arc::new(net.clone()),
+        Arc::new(ResolvedTarget::addr(laddr())),
+        ClientSettings::with_max_in_flight(MAX_IN_FLIGHT),
+        breaker_config(BUDGET),
+    );
+    let client = HttpCallLimiter::new(Arc::new(net.clone()), laddr(), BUDGET)
+        .with_release_client(releases.clone());
+    let admits = client.health().unwrap().breaker();
+    net.apply_fault(Fault::Cut { dst: laddr() });
+    for n in 1..=4 {
+        assert_eq!(client.release(&[format!("d{n}#k")]).await, ReleaseAnswer::Unavailable);
+        assert!(!releases.is_open(), "release {n} of the one queue");
+    }
+    let held = LimiterHeld::default();
+    let due = [RefreshCall { key: "a#k".into(), held: held_of(&["x".into()]) }];
+    assert_eq!(client.refresh(&due).await, RefreshAnswer::Unavailable);
+    let first = client.admit("c1#k", 1, &held, &entries(), false).await;
+    assert_eq!(first, AdmitOutcome::Unavailable);
+    assert!(!*admits.borrow(), "the refresh batch and a call: two askers");
+    let second = client.admit("c2#k", 1, &held, &entries(), false).await;
+    assert_eq!(second, AdmitOutcome::Unavailable);
+    assert!(*admits.borrow(), "a second call");
+    assert!(!releases.is_open(), "the releases' own breaker");
+}

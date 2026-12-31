@@ -7,7 +7,8 @@
 //! flight, and its breaker probing `GET /v1/health`. The breaker counts who
 //! asks: an admit is asked by its call key, every refresh by the worker's
 //! refresh batch, every release by its release queue, so neither one call nor
-//! a batch sent again opens it. The **timeout budgets
+//! a batch sent again opens it; a release sent over a client of its own
+//! counts at that client's breaker instead. The **timeout budgets
 //! live here**: every request is one attempt, never retried, under its
 //! budget, and a timeout *or* any transport error (a target name that does
 //! not resolve included) *or* the breaker open *or* a non-200 status maps to

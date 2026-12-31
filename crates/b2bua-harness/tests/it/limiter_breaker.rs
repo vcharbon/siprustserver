@@ -1,12 +1,13 @@
-//! The limiter circuit breaker: no call pays the admit timeout of a limiter
-//! that keeps failing.
+//! The limiter circuit breaker: once it is open, no call pays the admit
+//! timeout of a limiter that keeps failing.
 //!
-//! Three requests inside 2 s that get no HTTP response at all (a stalled
-//! limiter, a cut one) open the limiter client's breaker: from then on an
-//! admit sends no request and waits nothing, the call runs uncounted and owes
-//! no release, and the release queue sends nothing. A background probe asks
-//! the limiter's health every second; the first response closes the breaker,
-//! the queue sends what waited, and the next call is counted again.
+//! Requests of three askers inside 2 s (three calls' admits) that get no HTTP
+//! response at all (a stalled limiter, a cut one) open the limiter client's
+//! breaker: from then on an admit sends no request and waits nothing, the call
+//! runs uncounted and owes no release, and the release queue sends nothing. A
+//! background probe asks the limiter's health every second; the first response
+//! closes the breaker, the queue sends what waited, and the next call is
+//! counted again.
 //!
 //! Every call holds three limiters.
 

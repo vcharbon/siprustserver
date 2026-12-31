@@ -77,10 +77,12 @@ one HTTP response of any status arrived inside it, evaluated each time a
 request ends without one. A request names its asker
 (`BackendClient::asked_by`), and an asker counts once whatever it sends: a
 call's decision consults and its services' requests are asked by its a-leg
-Call-ID, a limiter admit by its call key, the limiter's refreshes and
-releases each by the worker's one batch or queue. So one call, or one batch
-sent again and again, never fails the requests of the others. A request that
-names no asker is one of its own. Below the threshold a dead backend leaves
+Call-ID, a limiter admit by its call key, the limiter's refreshes by the
+worker's one batch. So one call, or one batch sent again and again, never
+fails the requests of the others. The limiter's releases go through a client
+of their own, with a breaker of its own whose one asker is the release queue:
+it opens at a threshold of 1 only, and the queue's own backoff spaces its
+sends. A request that names no asker is one of its own. Below the threshold a dead backend leaves
 the breaker closed and each request waits out its own budget, so a threshold
 is weighed against the lowest call rate it must open at.
 
@@ -124,7 +126,9 @@ cluster never empties the service.
 
 ### 12. Proxy fallback
 
-A node not-ready on a backend still serves calls.
+A worker whose backend's breaker is open keeps its dialogs. A new call reaches
+it when no `Alive` worker accepts: it answers its own refusal and writes the
+call's record (ADR-0050 §6).
 
 ### 14. Per-connection ejection
 
@@ -249,7 +253,8 @@ refuses boot with one error naming every variable involved.
   answered.
 - The limiter's breaker follows the same rule: a limiter answering every
   request `5xx` keeps it closed (each admit fails open on its own budget);
-  only silence opens it. Refreshes and releases count as requests.
+  only silence opens it. The refresh batch is one of its askers, the release
+  queue none (8).
 - The unanswered `/call/failure` consult relays none of the failed leg's
   final (ADR-0039's fold of an unanswered consult is this 503).
 - Pinned by: `http-net` `tests/it/backend.rs` (retry, cap, rotation, breaker,
@@ -270,4 +275,4 @@ refuses boot with one error naming every variable involved.
   `unanswered_failure_consult`, `decision_deadline`, `refer_consult_error`,
   `service_http` (the adaptation port's retry),
   `options_backend_gate`, `limiter_breaker`; `sip-proxy` `load_balancer`
-  (the not-ready fallback and its two guards).
+  (the fallback on refusing workers and its two guards).

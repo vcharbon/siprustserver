@@ -59,10 +59,11 @@ and a lost release cannot be retried.
    queue, so the CDR and the removal never wait. The queue batches, backs off, gives up an entry
    after one lease or at its cap, and is not replicated. A planned exit flushes it within
    `B2BUA_DRAIN_RELEASE_FLUSH_MS`. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-9).
-10. **No call pays the timeout of a limiter that keeps failing.** Each worker runs the limiter
-    client's backend breaker (ADR-0043 §8). Open, an admit sends nothing and answers at once,
-    and the release queue and refresh batch are held. Its close resumes both. A limiter whose
-    address is not known starts open. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-10).
+10. **No call pays the timeout of a limiter whose breaker is open.** Each worker runs the
+    limiter client's backend breaker (ADR-0043 §8). Open, an admit sends nothing and answers at
+    once, and the release queue and refresh batch are held. Its close resumes both. Under about
+    one admit a second a silent limiter leaves it closed, and each admit waits its 150 ms budget.
+    A limiter whose address is not known starts open. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-10).
 11. **A refresh is one request per worker per tick, and no call waits on it.** The batch sends
     every key due, at most `LIMITER_REFRESH_BATCH_MAX` per request. Each answer that states
     another set returns to its call as an internal event.
