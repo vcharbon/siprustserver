@@ -26,6 +26,7 @@ mod judgement;
 mod latency;
 mod quality;
 mod run;
+mod secured;
 mod shared;
 mod state;
 mod talk;

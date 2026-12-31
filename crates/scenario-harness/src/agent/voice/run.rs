@@ -17,6 +17,7 @@ use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork, RfcFi
 use super::judgement::{Hearing, JUDGED_FROM};
 use super::latency::path_latency;
 use super::quality::{Level, ListenerQuality};
+use super::secured::SecuredParties;
 use super::Voice;
 
 /// The first RTP port a voice binds: the start of the dynamic range RTP
@@ -53,15 +54,17 @@ pub(crate) struct Voices {
     hears: Mutex<Vec<Hearing>>,
     sends: SendLedger,
     outside: bool,
+    secured: SecuredParties,
 }
 
 impl Voices {
     /// The voices of the run `recording` records on `recorder`, bound on
-    /// its outside media view where `outside`.
+    /// its outside media view where `outside`, those of `secured` secured.
     pub(super) fn new(
         recording: RecordingSignalingNetwork,
         recorder: Recorder,
         outside: bool,
+        secured: SecuredParties,
     ) -> Self {
         Self {
             recording,
@@ -71,6 +74,7 @@ impl Voices {
             hears: Mutex::default(),
             sends: SendLedger::default(),
             outside,
+            secured,
         }
     }
 
@@ -106,10 +110,7 @@ impl Voices {
         self.recorder.register_lane(at, lane.clone(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let opts = BindUdpOpts::new(at, QUEUE_MAX).with_roles(roles);
-        let view = match self.outside {
-            true => self.recording.media_view_outside(),
-            false => self.recording.media_view(),
-        };
+        let view = self.secured.view(&self.recording, self.outside);
         let network = ParanoidSignalingNetwork::new(Arc::new(view));
         let endpoint = network
             .bind_udp(opts)

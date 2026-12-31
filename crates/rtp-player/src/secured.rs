@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use lock_poison::Recoveries;
+use rtp_wire::{demux, Demux};
 use sip_net::types::{SendError, SocketBuffers, UdpEndpointCounters, UdpPacket};
 use sip_net::UdpEndpoint;
-use srtp::{MasterKey, Protector, RekeyError, Unprotector};
+use srtp::{MasterKey, Protector, Refusal, RekeyError, Unprotector};
 
 /// The named lock of a party's contexts.
 static LOCKS: Recoveries<1> = Recoveries::new(["rtp_player_secured"]);
@@ -108,14 +109,98 @@ impl SecuredMedia {
         SecuredEndpoint { inner: endpoint, media: self.clone() }
     }
 
+    /// `packet` protected, `None` where no packet may leave for it.
+    fn protect(&self, packet: &[u8]) -> Option<Vec<u8>> {
+        let mut contexts = self.contexts();
+        let protected = contexts.sends.as_mut().and_then(|sends| protected(sends, packet));
+        match protected {
+            Some(_) => contexts.counts.protected += 1,
+            None => contexts.counts.not_protected += 1,
+        }
+        protected
+    }
+
+    /// `packet` as its owner reads it: unprotected, or `None` for one that
+    /// does not verify.
+    fn open(&self, packet: UdpPacket) -> Option<UdpPacket> {
+        let mut contexts = self.contexts();
+        let Contexts { hears, heard_before, counts, .. } = &mut *contexts;
+        let mut replayed = false;
+        let mut open = |context: &mut Option<Unprotector>| {
+            let context = context.as_mut()?;
+            opened(context, &packet.raw)
+                .inspect_err(|refusal| {
+                    replayed |= matches!(refusal, Refusal::Repeated | Refusal::TooOld);
+                })
+                .ok()
+        };
+        let plain = match open(hears) {
+            Some(plain) => {
+                counts.opened += 1;
+                Some(plain)
+            }
+            None => open(heard_before).inspect(|_| counts.opened_by_key_before += 1),
+        };
+        match plain {
+            Some(plain) => Some(UdpPacket { raw: plain.into(), parsed: None, ..packet }),
+            None => {
+                counts.replayed += u64::from(replayed);
+                counts.refused += u64::from(!replayed);
+                None
+            }
+        }
+    }
+
     fn contexts(&self) -> MutexGuard<'_, Contexts> {
         LOCKS.mutex(&self.0, "rtp_player_secured")
     }
 }
 
+/// The RTP or RTCP `packet` protected by `sends`, `None` for what is neither
+/// and for one the context refuses.
+fn protected(sends: &mut Protector, packet: &[u8]) -> Option<Vec<u8>> {
+    let len = packet.len();
+    let room = |overhead: usize| {
+        let mut buffer = packet.to_vec();
+        buffer.resize(len.saturating_add(overhead), 0);
+        buffer
+    };
+    let (mut buffer, protected) = match demux(packet) {
+        Demux::Rtp => {
+            let mut buffer = room(sends.rtp_overhead());
+            let protected = sends.protect_rtp(&mut buffer, len).map(<[u8]>::len);
+            (buffer, protected)
+        }
+        Demux::Rtcp => {
+            let mut buffer = room(sends.rtcp_overhead());
+            let protected = sends.protect_rtcp(&mut buffer, len).map(<[u8]>::len);
+            (buffer, protected)
+        }
+        Demux::Neither => return None,
+    };
+    buffer.truncate(protected.ok()?);
+    Some(buffer)
+}
+
+/// The SRTP or SRTCP `packet` opened by `hears`.
+fn opened(hears: &mut Unprotector, packet: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut buffer = packet.to_vec();
+    let opened = match demux(packet) {
+        Demux::Rtcp => hears.unprotect_rtcp(&mut buffer),
+        Demux::Rtp | Demux::Neither => hears.unprotect_rtp(&mut buffer),
+    };
+    let len = opened?.len();
+    buffer.truncate(len);
+    Ok(buffer)
+}
+
 /// One endpoint of a party whose media is secured. Its owner sends and
 /// receives plain RTP and RTCP; what crosses the endpoint below is SRTP and
 /// SRTCP. A packet that does not verify is counted and never delivered.
+///
+/// It has no delivery tap to give: a recording above it records an arrival as
+/// its owner reads it, plain. The packets queued and not read, and the
+/// counters, are those of the endpoint below.
 pub struct SecuredEndpoint {
     inner: Box<dyn UdpEndpoint>,
     media: SecuredMedia,
@@ -124,15 +209,27 @@ pub struct SecuredEndpoint {
 #[async_trait]
 impl UdpEndpoint for SecuredEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        self.inner.send_to(buf, dst).await
+        let Some(protected) = self.media.protect(buf) else {
+            return Err(SendError::stated("SRTP: no key, or a packet its context refuses"));
+        };
+        self.inner.send_to(&protected, dst).await
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
-        self.inner.recv().await
+        loop {
+            let packet = self.inner.recv().await?;
+            if let Some(plain) = self.media.open(packet) {
+                return Some(plain);
+            }
+        }
     }
 
     fn try_recv(&self) -> Option<UdpPacket> {
-        self.inner.try_recv()
+        std::iter::from_fn(|| self.inner.try_recv()).find_map(|packet| self.media.open(packet))
+    }
+
+    fn peek_queued(&self) -> Vec<UdpPacket> {
+        self.inner.peek_queued()
     }
 
     fn local_addr(&self) -> SocketAddr {

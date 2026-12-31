@@ -59,17 +59,15 @@ impl Harness {
     /// made there.
     #[track_caller]
     pub fn secure_media(&self, at: SocketAddr, media: &SecuredMedia) {
-        let _ = (at, media);
+        self.voices().secured().secure(at, media);
     }
 
     /// The recording's media view under the paranoid decorator, its outside
     /// view on a run whose media goes outside the recording; the run's view
     /// for good from now.
     fn media_view_network(&self) -> Arc<dyn SignalingNetwork> {
-        let view = match self.voices().take_view() {
-            true => self.recording.media_view_outside(),
-            false => self.recording.media_view(),
-        };
+        let outside = self.voices().take_view();
+        let view = self.voices().secured().view(&self.recording, outside);
         Arc::new(ParanoidSignalingNetwork::new(Arc::new(view)))
     }
 
@@ -137,7 +135,7 @@ impl Harness {
     pub async fn media_bind(&self, addr: SocketAddr) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX);
         self.voices().take_view();
-        let view = self.recording.media_view_outside();
+        let view = self.voices().secured().view(&self.recording, true);
         ParanoidSignalingNetwork::new(Arc::new(view)).bind_udp(opts).await
     }
 

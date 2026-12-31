@@ -15,6 +15,7 @@ use sip_net_testkit::{RecordingSignalingNetwork, RfcFinding};
 
 use super::quality::{Level, ListenerQuality};
 use super::run::{lock, media_lane, Voices, LISTENER_DEGRADED};
+use super::secured::SecuredParties;
 use crate::agent::waiver::WaiverState;
 
 /// The run's voices, never built for a run that binds none, what the
@@ -30,6 +31,7 @@ pub(crate) struct RunVoices {
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
     outside: AtomicBool,
     viewed: AtomicBool,
+    secured: SecuredParties,
 }
 
 impl RunVoices {
@@ -47,7 +49,13 @@ impl RunVoices {
             judged: OnceLock::new(),
             outside: AtomicBool::new(false),
             viewed: AtomicBool::new(false),
+            secured: SecuredParties::default(),
         }
+    }
+
+    /// The parties whose media the run secures.
+    pub(crate) fn secured(&self) -> &SecuredParties {
+        &self.secured
     }
 
     /// The run's voices, once built.
@@ -58,7 +66,8 @@ impl RunVoices {
     /// The run's voices, built now if they were not.
     pub(crate) fn built(&self) -> &Voices {
         self.built.get_or_init(|| {
-            Voices::new(self.recording.clone(), self.recorder.clone(), self.outside())
+            let (recording, recorder) = (self.recording.clone(), self.recorder.clone());
+            Voices::new(recording, recorder, self.outside(), self.secured.clone())
         })
     }
 
