@@ -125,8 +125,8 @@ pub use prack_disposition::{
 pub use record::{add_cdr_event, add_originated_b_leg, deactivate_rule, dump_cursors};
 pub use reliable::{
     acknowledge_shown, admits_reliable_provisional, advance_shown_ladder, arrival,
-    cease_shown_ladder, described_before, leg_shown, note_responder_ack, provisional,
-    record_provisional, responder_of, show_provisional, shown_as, shown_emission,
+    cease_shown_ladder, cease_shown_ladders, described_before, leg_shown, note_responder_ack,
+    provisional, record_provisional, responder_of, show_provisional, shown_as, shown_emission,
     start_shown_ladder, starts_shown_sequence, Arrival,
 };
 pub use request_records::{

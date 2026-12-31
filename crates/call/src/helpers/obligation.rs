@@ -49,13 +49,16 @@ pub enum Scope<'a> {
 pub fn obligations_in(call: &Call, scope: &Scope<'_>) -> Vec<Obligation> {
     match scope {
         Scope::Obligation(o) => vec![o.clone()],
-        Scope::Leg(leg_id) => unacked_2xx(call)
-            .into_iter()
-            .filter(|o| o.leg() == Some(leg_id))
-            .chain(awaited_pracks(call, |p, tag| {
-                p.id.leg == *leg_id || crate::helpers::leg_shown(call, tag) == Some(leg_id)
-            }))
-            .collect(),
+        Scope::Leg(leg_id) => {
+            let shown_on = super::reliable::LegsByShownTag::of(call);
+            unacked_2xx(call)
+                .into_iter()
+                .filter(|o| o.leg() == Some(leg_id))
+                .chain(awaited_pracks(call, |p, tag| {
+                    p.id.leg == *leg_id || shown_on.get(tag).is_some_and(|l| l.leg_id == *leg_id)
+                }))
+                .collect()
+        }
         Scope::Transaction { leg_id, cseq } => {
             awaited_pracks(call, |p, _| p.id.leg == *leg_id && p.id.invite_cseq.as_i64() == *cseq)
         }

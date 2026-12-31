@@ -9,7 +9,8 @@
 //! that BYE.
 
 use call::helpers::Scope;
-use call::{Behind, Call, DialogId, Obligation, QueuedRequest, TimerType};
+use call::{Behind, Call, Ceased, DialogId, Obligation, QueuedRequest, TimerType};
+use lookup_map::LookupSet;
 
 use crate::effects::HandlerEffects;
 
@@ -46,12 +47,13 @@ impl ActionExecutor<'_> {
     ) {
         let mut obligations = call::helpers::obligations_in(call, &scope);
         if scope == Scope::Call {
-            for o in call.timers.iter().filter_map(|t| t.key.obligation_of()) {
-                if !obligations.contains(o) {
-                    obligations.push(o.clone());
-                }
-            }
+            let mut named: LookupSet<Obligation> = obligations.iter().cloned().collect();
+            let guarded = call.timers.iter().filter_map(|t| t.key.obligation_of());
+            obligations.extend(guarded.filter(|o| named.insert((*o).clone())).cloned());
         }
+        let (pracks, obligations): (Vec<Obligation>, Vec<Obligation>) =
+            obligations.into_iter().partition(|o| matches!(o, Obligation::AwaitPrack { .. }));
+        self.end_provisional_ladders(call, fx, pracks.into_iter().collect());
         let held: Vec<Obligation> =
             obligations.iter().filter(|o| bye_behind(call, o).is_some()).cloned().collect();
         for obligation in obligations {
@@ -82,6 +84,21 @@ impl ActionExecutor<'_> {
             }),
             Scope::Obligation(_) | Scope::Transaction { .. } | Scope::Provisionals => {}
         }
+    }
+
+    /// End the ladder of each PRACK `awaited` names, in one walk of the timers
+    /// and one of the provisionals: a call keeps every provisional it showed.
+    fn end_provisional_ladders(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        awaited: LookupSet<Obligation>,
+    ) {
+        if awaited.is_empty() {
+            return;
+        }
+        self.scrub_where(call, fx, |t| t.key.obligation_of().is_some_and(|o| awaited.contains(o)));
+        call::helpers::cease_shown_ladders(call, &awaited, Ceased::Final);
     }
 
     /// The 2xx `obligation` names was given up on (RFC 3261 §13.3.1.4): the

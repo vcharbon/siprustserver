@@ -16,9 +16,12 @@
 
 use std::time::Duration;
 
+use lookup_map::{LookupMap, LookupSet};
+
+use super::leg::every_leg;
 use crate::model::{
-    CSeq, Call, Ceased, Ladder, Provisional, ProvisionalId, RSeq, RequestRecord, ResponderAck,
-    RetainedEmission, Shown,
+    CSeq, Call, Ceased, Ladder, Leg, Obligation, Provisional, ProvisionalId, RSeq, RequestRecord,
+    ResponderAck, RetainedEmission, Shown,
 };
 
 /// What a reliable provisional arriving now is, read against the record
@@ -36,13 +39,14 @@ pub enum Arrival {
     OutOfOrder,
 }
 
-/// The record of the provisional `id` names.
+/// The record of the provisional `id` names, looked for from the newest: the
+/// one a turn is about costs nothing for the ones before it.
 pub fn provisional<'a>(call: &'a Call, id: &ProvisionalId) -> Option<&'a Provisional> {
-    call.provisionals.iter().find(|p| p.id == *id)
+    call.provisionals.iter().rev().find(|p| p.id == *id)
 }
 
 fn provisional_mut<'a>(call: &'a mut Call, id: &ProvisionalId) -> Option<&'a mut Provisional> {
-    call.provisionals.iter_mut().find(|p| p.id == *id)
+    call.provisionals.iter_mut().rev().find(|p| p.id == *id)
 }
 
 /// Whether the record of `id` is a copy, out of order, or the next of its
@@ -201,12 +205,14 @@ pub fn show_provisional(
 pub fn shown_as<'a>(call: &'a Call, tag: &str, rseq: RSeq) -> Option<&'a Provisional> {
     call.provisionals
         .iter()
+        .rev()
         .find(|p| p.shown.as_ref().is_some_and(|s| s.tag == tag && s.rseq == rseq))
 }
 
 fn shown_mut<'a>(call: &'a mut Call, tag: &str, rseq: RSeq) -> Option<&'a mut Shown> {
     call.provisionals
         .iter_mut()
+        .rev()
         .filter_map(|p| p.shown.as_mut())
         .find(|s| s.tag == tag && s.rseq == rseq)
 }
@@ -258,9 +264,23 @@ pub fn advance_shown_ladder(
 /// are never sent again. An acknowledged or already ceased ladder stands.
 pub fn cease_shown_ladder(call: &mut Call, tag: &str, rseq: RSeq, why: Ceased) {
     if let Some(s) = shown_mut(call, tag, rseq) {
-        if matches!(s.ladder, Ladder::Unsent | Ladder::Repeating(_)) {
-            s.ladder = Ladder::Ceased(why);
+        cease(s, why);
+    }
+}
+
+/// [`cease_shown_ladder`] for each PRACK `awaited` names, in one walk of the
+/// provisionals.
+pub fn cease_shown_ladders(call: &mut Call, awaited: &LookupSet<Obligation>, why: Ceased) {
+    for s in call.provisionals.iter_mut().filter_map(|p| p.shown.as_mut()) {
+        if awaited.contains(&Obligation::AwaitPrack { tag: s.tag.clone(), rseq: s.rseq }) {
+            cease(s, why);
         }
+    }
+}
+
+fn cease(shown: &mut Shown, why: Ceased) {
+    if matches!(shown.ladder, Ladder::Unsent | Ladder::Repeating(_)) {
+        shown.ladder = Ladder::Ceased(why);
     }
 }
 
@@ -311,4 +331,24 @@ pub fn leg_shown<'a>(call: &'a Call, shown_tag: &str) -> Option<&'a str> {
         .chain(call.b_legs.iter())
         .find(|leg| leg.dialogs.iter().any(|d| d.our_tag == shown_tag))
         .map(|leg| leg.leg_id.as_str())
+}
+
+/// The leg each of this stack's dialog tags is shown on, read once: what a
+/// walk over many shown provisionals asks [`leg_shown`] of.
+pub(super) struct LegsByShownTag<'a>(LookupMap<&'a str, &'a Leg>);
+
+impl<'a> LegsByShownTag<'a> {
+    pub(super) fn of(call: &'a Call) -> Self {
+        let mut legs = LookupMap::new();
+        for leg in every_leg(call) {
+            for dialog in &leg.dialogs {
+                legs.entry(dialog.our_tag.as_str()).or_insert(leg);
+            }
+        }
+        Self(legs)
+    }
+
+    pub(super) fn get(&self, shown_tag: &str) -> Option<&'a Leg> {
+        self.0.get(shown_tag).copied()
+    }
 }
