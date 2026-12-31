@@ -183,13 +183,14 @@ async fn record_full(name: &str) -> RecordFull {
 /// its dialog 64·T1 later (§13.3.1.4).
 #[tokio::test(start_paused = true)]
 async fn a_call_torn_down_for_its_record_sends_the_bye_it_held_past_twice_the_cap() {
-    let RecordFull { s, mut call, uas, .. } = record_full("forced-end-record-cap").await;
+    let RecordFull { s, mut call, mut uas, last } = record_full("forced-end-record-cap").await;
     let why = "the answer that passed twice the cap is read by no call";
     s.h.waive(WaiverScope::rule("no-ack-to-dialog-creating-2xx", why).on_party("b2bua"));
     s.alice.receive("BYE").await.respond(200, "OK").await;
     call.ack().await;
     s.bob.drain_expecting(HOPS, &["BYE"]).await;
     s.h.advance(Duration::from_secs(32)).await;
+    uas.adopt_to_tag(&last);
     uas.dialog().bye().await.expect(481).await;
     let _ = s.finish().await;
 }
