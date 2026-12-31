@@ -489,8 +489,9 @@ no axis moves, nothing flushes. The quiet list is closed
 5. an inbound copy of such a final owed no re-ACK (ADR-0057 §10), or of a
    final no leg holds whose answer the shell's book absorbed (ADR-0063 §2),
 6. on a call going away, any message that changes no compared field of the
-   record and sends no request of the stack's own (ADR-0057 §4), outside the
-   list and its metric (`b2bua/src/router/going_away.rs`).
+   record and sends no request of the stack's own (ADR-0057 §4), and on a live
+   one a request refused out of order (`b2bua/src/router/refused_request.rs`):
+   both outside the list and its metric (`b2bua/src/router/going_away.rs`).
 
 A rung is quiet only while the ladder goes on: a copy left and the next rung
 is armed, so the body differs from the last write by the rung index and the

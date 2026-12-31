@@ -224,8 +224,8 @@ timeout. One rule holds what a message costs the calls beside such a call, whate
 message (`router/going_away.rs`, `router/record_cap.rs`; each kind of message a row of
 `router/going_away_messages_tests.rs`):
 
-- one that changes no compared field of the record (ADR-0055 §7) is no write. Its counts,
-  its sequence, its ring rows, its CDR events and the final kept for its copies stay on the
+- one that changes no compared field of the record (ADR-0055 §7), and any request refused
+  before the rules (§3), is no write. Its counts, its sequence, its ring rows, its CDR events and the final kept for its copies stay on the
   live copy and ride the next write; past twice the record-size cap the rows, the events and
   that final are left out, the rows counted as dropped, which the CDR states;
 - one that changes the call, a further dialog above all, is a write held to twice the
