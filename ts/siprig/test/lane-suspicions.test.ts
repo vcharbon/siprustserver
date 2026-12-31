@@ -9,7 +9,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { suspicionsOf, unlostOf } from "../src/lane-suspicions.ts"
+import { suspicionsOf, unlostOf, unreached } from "../src/lane-suspicions.ts"
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lane-suspicions-"))
 afterAll(() => fs.rmSync(DIR, { recursive: true, force: true }))
@@ -28,9 +28,13 @@ beforeAll(() => {
 })
 
 /** The lane of a party on TLS named `name`, its drawn calls taking `rates`; its system is at an address of documentation. */
-const laneOf = (name: string, rates = ""): LaneView.Hosted => {
+const laneOf = (
+  name: string,
+  rates = "",
+  over = `transport = "tls"\nlistens = false\ncertificates = "."\nname = "${name}"\nsystem_name = "sbc.example"`
+): LaneView.Hosted => {
   const file = path.join(DIR, "lab.toml")
-  const text = `system = "192.0.2.10:5061"\ncalled = "192.0.2.21:5060"\n[caller]\nat = "127.0.0.1:5061"\ntransport = "tls"\ncertificates = "."\nname = "${name}"\nsystem_name = "sbc.example"\n` +
+  const text = `system = "192.0.2.10:5061"\ncalled = "192.0.2.21:5060"\n[caller]\nat = "127.0.0.1:5061"\n${over}\n` +
     `[correlation]\nstrategy = "to-user"\n[fuzz]\nmatch = "to-user"\n${rates}\n`
   return Result.getOrThrow(Result.flatMap(Lane.parse(file, text), (lane) =>
     LaneView.hostedOf({ id: "lab", file, lane, parts: new Map(), operations: new Map(), capabilities: new Set() }, "simulated")))
@@ -56,6 +60,13 @@ describe("the certificate of a party", () => {
   it("is said unknown to an authority that did not sign it", async () => {
     expect(await certificatesOf("stranger", 1)).toEqual([expect.stringMatching(/stranger\.pem is one that .*ca\.pem does not vouch for/)])
   })
+})
+
+it("a party that does not listen is said unreached over TCP, where nothing else tells the system its connection", () => {
+  const over = (transport: string, listens: string) => unreached(laneOf("customer", "", `transport = "${transport}"\n${listens}`))
+  expect(over("tcp", "listens = false")).toEqual([expect.stringMatching(/^127\.0\.0\.1:5061 is over TCP and does not listen/)])
+  expect(over("tcp", "")).toEqual([])
+  expect(unreached(laneOf("customer"))).toEqual([])
 })
 
 it("a loss of messages is said to do nothing on a connection, where one is drawn", () => {

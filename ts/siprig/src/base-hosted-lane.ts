@@ -53,7 +53,7 @@ import { spawn } from "node:child_process"
 import { mkdirSync, rmSync } from "node:fs"
 import { isIPv4, isIPv6 } from "node:net"
 import * as path from "node:path"
-import { suspicionsOf, warningOf } from "./lane-suspicions.ts"
+import { suspicionsOf, unheard, warningOf } from "./lane-suspicions.ts"
 
 /** The part kind a hosted lane of the base names its runner's addresses in. */
 export const RUNNER_PART = "b2bua-runner"
@@ -195,6 +195,10 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   return null
 }
 
+/** What to say where nothing takes SIP at an address `lane`'s system is stated at; none where something does, or it is another host's over UDP. */
+export const unboundWarning = (lane: LaneView.Hosted): Effect.Effect<string | undefined> =>
+  Effect.map(unheard(lane), (said) => (said.length === 0 ? undefined : said.map((one) => warningOf(lane.id, one)).join("\n")))
+
 /**
  * The B2BUA runner `env` names: {@link RUNNER_VARIABLE}, else `b2bua-runner`
  * in the prebuilt binaries' directory `binDir`, else the release build in
@@ -317,9 +321,10 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
  * either way what the lane is suspected of is said and the calls are placed.
  */
 export const standSut = (runner: string, lane: LaneView.Hosted, under: string, variables?: Readonly<Record<string, string>>) =>
-  Effect.tap(Sut.stand(sutPackOf(runner), lane, under, variables), () =>
-    Effect.flatMap(suspicionsOf(lane), (said) => Effect.sync(() => {
-      for (const one of said) console.warn(warningOf(lane.id, one))
-    })))
+  Effect.flatMap(Sut.stand(sutPackOf(runner), lane, under, variables), (sut) =>
+    Effect.map(suspicionsOf(lane), (suspicions) => {
+      for (const one of suspicions) console.warn(warningOf(lane.id, one))
+      return sut === undefined ? undefined : { ...sut, suspicions }
+    }))
 
 export * as BaseHostedLane from "./base-hosted-lane.ts"

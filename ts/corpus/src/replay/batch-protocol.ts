@@ -121,6 +121,8 @@ export interface Restood {
 export interface SutHandle {
   /** Where it publishes Prometheus text, where it publishes any. */
   readonly metrics: string | undefined
+  /** What the lane was suspected of as the SUT stood, one line each; absent where nothing looked at it. */
+  readonly suspicions?: ReadonlyArray<string>
   /** The process a managed SUT is now; none for a standing one. */
   readonly pid?: () => number
   /**

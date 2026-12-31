@@ -1,8 +1,8 @@
 /**
  * What the lane file of a hosted lane, set against this host and the time,
  * makes its calls likely to fail on: a side of the system where nothing takes
- * SIP; a certificate out of its dates, or that the lane's authority does not
- * vouch for; drawn calls that lose messages, asked of a party on connections.
+ * SIP; a party over TCP that does not listen; a certificate out of its dates,
+ * or that the lane's authority does not vouch for; drawn calls that lose messages, asked of a party on connections.
  * Each is said and the calls are placed: none refuses the lane.
  */
 import { type LaneEnd, type LaneFuzz, LaneView } from "@sip/rig"
@@ -42,7 +42,10 @@ const UNTAKEN = ["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT"]
 const untakenAt = (address: string, from: string): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     const socket = connect({ host: hostOf(address), port: portOf(address), localAddress: hostOf(from) })
-    socket.once("connect", () => resume(Effect.succeed(false)))
+    socket.once("connect", () => {
+      socket.destroy()
+      resume(Effect.succeed(false))
+    })
     socket.once("error", (error: NodeJS.ErrnoException) => resume(Effect.succeed(UNTAKEN.includes(error.code ?? ""))))
     return Effect.sync(() => void socket.destroy())
   }).pipe(Effect.timeoutOrElse({ duration: TAKEN_WITHIN, orElse: () => Effect.succeed(true) }))
@@ -55,7 +58,8 @@ const udpSides = ({ chain, sip: { ingress, over } }: LaneView.Hosted): ReadonlyA
   ])
 ]
 
-const unheard = (lane: LaneView.Hosted): Effect.Effect<ReadonlyArray<string>> =>
+/** What of the sides of the system of `lane` nothing takes SIP at. */
+export const unheard = (lane: LaneView.Hosted): Effect.Effect<ReadonlyArray<string>> =>
   Effect.gen(function*() {
     const up = lane.loaded.lane.sip?.up
     const how = up === undefined ? "" : `: ${up}`
@@ -88,7 +92,7 @@ const ofCertificates = (own: string, chain: ReadonlyArray<X509Certificate>, ca: 
         : now < Date.parse(validFrom)
         ? [`the certificate ${file} is not valid before ${validFrom}: check the clock of this host, or make another`]
         : []))
-  return isVouchedFor(chain, authorities) ? dated : [...dated, `the certificate ${own} is one that ${ca} does not vouch for, and the system may refuse the party: have that authority sign it, or put its own in ca.pem`]
+  return isVouchedFor(chain, authorities) ? dated : [...dated, `the certificate ${own} is one that ${ca} does not vouch for: the system refuses the party unless it trusts the signer by other means`]
 }
 
 /** What the certificates of the parties connected as `tls` says are suspected of. Files that do not read are the replay's and the generator's to name. */
@@ -113,13 +117,18 @@ export const unlostOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.ByAddress, cells:
     : `${asked.trim()} asks for messages lost, and a connection loses none: nothing is lost of what goes to or from ${parties.map(({ address }) => address).join(" and ")}`
 }
 
+/** The parties of `lane` over TCP that do not listen: a system that opens a connection for what it sends one never reaches it. */
+export const unreached = (lane: LaneView.Hosted): ReadonlyArray<string> =>
+  LaneView.partiesOf(lane).filter(({ listens, transport }) => transport === "tcp" && !listens).map(({ address }) =>
+    `${address} is over TCP and does not listen: a system that opens a connection of its own for a request, as the BYE of the other party, does not reach it`)
+
 /** What `lane` is suspected of, one line each. */
 export const suspicionsOf = (lane: LaneView.Hosted) =>
   Effect.gen(function*() {
     const { over } = lane.sip
     const secured = [over?.caller?.tls, over?.called?.tls].filter((tls) => tls !== undefined)
     const certified = yield* Effect.forEach(secured, uncertified)
-    return [...(yield* unheard(lane)), ...new Set(certified.flat())]
+    return [...(yield* unheard(lane)), ...new Set(certified.flat()), ...unreached(lane)]
   })
 
 /** `suspicion` of the lane `id` as it is said. */

@@ -113,6 +113,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     readonly turn: Semaphore.Semaphore
     readonly runs: Set<Running>
     stand?: Standing<L> | undefined
+    /** The stand a run has told the suspicions of. */
+    told?: Standing<L> | undefined
     /** Those its batch process keeps for calls that failed. */
     readonly numbers: RunNumbers
     /** Why the lane went down since its last run. */
@@ -258,6 +260,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
 
     const hosted = (cells: ReadonlyArray<C>, box: Effect.Success<typeof takes>) => Effect.gen(function*() {
       const stand = keeper.stand ?? (yield* standing(keeper, found as Extract<L, { readonly kind: "hosted" }>, catalog, hosting))
+      if (keeper.told !== stand) notes.push(...(stand.sut?.suspicions ?? []).map((one) => `warning: ${one}`))
+      keeper.told = stand
       const { note, open } = yield* openBefore(stand, waits)
       if (note !== undefined) notes.push(note)
       return { stand, open, box, lent: stand.lend(cells.length, follow.hears) }
