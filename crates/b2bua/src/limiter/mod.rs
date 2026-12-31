@@ -10,6 +10,8 @@ pub mod bounded;
 pub mod breaker;
 pub mod http;
 pub mod lease;
+#[cfg(test)]
+mod outage_end_tests;
 mod port;
 pub mod refresh_batch;
 pub(crate) mod refresh_turn;
