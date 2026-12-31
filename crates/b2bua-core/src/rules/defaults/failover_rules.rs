@@ -36,9 +36,10 @@ fn failure_let_stand_cause(payload: &serde_json::Value) -> TerminationCause {
 
 /// The caller's final when a failure with no final of its own is let stand,
 /// authored in the terminating turn so it precedes the record's cut: 480 for
-/// a callee that never answered or a next hop that answered nothing by the
-/// first-response deadline, 503 for one no connection opened to, 408 for a
-/// transaction that answered and then drew no final.
+/// a callee that never answered, a next hop that answered nothing by the
+/// first-response deadline or an INVITE that could not leave, 503 for a hop no
+/// connection opened to, 408 for a transaction that answered and then drew no
+/// final.
 fn let_stand_final(payload: &serde_json::Value) -> RuleAction {
     let field = |k: &str| payload.get(k).and_then(|v| v.as_str());
     timeout_final(match (field("origin"), field("timeout_kind")) {
@@ -49,8 +50,9 @@ fn let_stand_final(payload: &serde_json::Value) -> RuleAction {
 }
 
 /// The caller's final for a b-leg INVITE that drew none: a 480 where nothing
-/// answered, a 503 where the INVITE could not leave (RFC 3261 §8.1.3.1), a 408
-/// where the callee answered and then drew no final.
+/// answered or the INVITE could not leave, a 503 where no connection opened to
+/// its next hop (RFC 3261 §8.1.3.1), a 408 where the callee answered and then
+/// drew no final.
 pub(super) fn timeout_final(kind: TxnTimeoutKind) -> RuleAction {
     let (status, reason) = match kind {
         TxnTimeoutKind::Response => (480, "Temporarily Unavailable"),
