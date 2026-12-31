@@ -14,7 +14,7 @@ use crate::session::{FarAddress, Session, SessionReport, SideState};
 /// The media state of a set of sessions, each decided by itself. Every
 /// instant it is given is a [`Duration`] since one origin its owner keeps.
 /// The instants of its commands and polls never go back; a datagram's is the
-/// instant it was read, which may be older than one given before. A datagram
+/// instant it arrived, which may be older than one given before. A datagram
 /// forwarded before a poll is activity at its instant for that poll, an
 /// instant equal to the poll's included; one given after the poll that
 /// raised its session's notice is forwarded, and the notice stands.
@@ -59,10 +59,11 @@ impl MediaSessions {
     /// side's datagrams go, RTP only while its direction receives. It takes
     /// effect at the next datagram.
     ///
-    /// An address on one of the relay's own IPs, whatever its port, or on
-    /// port 0 is refused, the RTP address checked before the RTCP one; a
-    /// refused statement, and one of the far address already stated,
-    /// changes nothing.
+    /// An address the relay does not send to (`usable`) is refused, the RTP
+    /// address checked before the RTCP one, unless the statement closes the
+    /// side: the unspecified address, `Inactive`, with no RTCP address and its
+    /// source stated. A refused statement, and one of the far address already
+    /// stated, changes nothing.
     pub fn expect_far(
         &mut self,
         session: SessionId,
@@ -75,12 +76,9 @@ impl MediaSessions {
             .get_mut(&session)
             .and_then(|s| s.side_slot(side).as_mut())
             .ok_or(ExpectFarError::NotHeld(session))?;
-        for address in [Some(far.rtp), far.rtcp].into_iter().flatten() {
-            if self.config.is_own_ip(address.ip()) {
-                return Err(ExpectFarError::OwnAddress(address));
-            }
-            if address.port() == 0 {
-                return Err(ExpectFarError::PortZero(address));
+        if !far.closes() {
+            for address in [Some(far.rtp), far.rtcp].into_iter().flatten() {
+                self.config.usable(address)?;
             }
         }
         if state.stated == Some(far) {

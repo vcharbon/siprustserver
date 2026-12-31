@@ -60,10 +60,13 @@ gives no RTCP address. When both descriptions of the exchange state
 `a=rtcp-mux`, the party takes RTCP on its RTP address (RFC 5761 §5.1.1), and
 that is its RTCP address. `sip_message` has one reader of these rules. A relay side hears its party
 only from this address and sends to it; a changed far address takes effect
-at the next datagram, and the same one stated again changes nothing. A far
-address on one of the relay's own IPs, whatever its port, is refused, since
-the relay would send into itself, and so is one on port 0, a disabled stream
-(RFC 3264 §5.1). It carries the direction the party's SDP states (RFC 3264
+at the next datagram, and the same one stated again changes nothing. An
+address on one of the relay's own IPs, whatever its port, at the unspecified,
+a multicast or a broadcast IP, or on port 0 is refused, and never learned as a
+source: the relay would send into itself, or to no single party. A relay on
+the unspecified IP is told the IPs it is reached at, or does not start. The
+unspecified address stated `inactive`, stated in source and with no RTCP
+address, closes the side. It carries the direction the party's SDP states (RFC 3264
 §6.1): the relay withholds RTP from a party whose direction receives
 nothing (`sendonly`, `inactive`), counting it on the side it arrived on as
 received and withheld, and sends RTCP whatever the direction (RFC 3264
@@ -187,7 +190,7 @@ heard, unless its side's media source is learned: the side then holds the
 source its learning window held last, and past the window every other
 source is foreign. What it costs at a call's start: a callee sends from its answer, and
 its first packets reach the relay while that answer reaches the element
-that states the callee's address to it; those the relay reads before then
+that states the callee's address to it; those that reach the relay before then
 are dropped, the first packet at most where media and signalling take the
 same hop.
 Toward the caller, the element states the callee's address before
@@ -198,8 +201,8 @@ sooner than that is dropped.
 What a relay session raises once when the relay forwarded none of its
 datagrams, RTP or RTCP, for the configured inactivity time. A datagram
 dropped, for any reason, is no activity, so a session with a side never
-stated raises its notice while the other side's party sends. A datagram read
-at the instant the notice is due may be forwarded after it: the notice
+stated raises its notice while the other side's party sends. A datagram that
+arrives at the instant the notice is due may be forwarded after it: the notice
 stands. The session stays, and forwards, until its controller releases it.
 
 **Session gone notice**:

@@ -13,10 +13,11 @@
 //! any other source, another port of the stated IP included, and before an
 //! address is stated it hears no one (**strict source**). A datagram leaves
 //! toward the other side's stated address. A changed far address takes
-//! effect at the next datagram. A far address on one of the relay's own IPs,
-//! which would send the relay's datagrams back into it, or on port 0, a
-//! disabled stream (RFC 3264 §5.1), is refused. A party behind an address
-//! translator, whose source is not its stated address, is not heard, unless
+//! effect at the next datagram. An address that names no single party (one
+//! of the relay's own, the unspecified one, multicast, broadcast, or any on
+//! port 0) is refused when it is stated and never learned (`usable`); the
+//! unspecified one stated for a side that carries nothing closes that side.
+//! A party behind an address translator, whose source is not its stated address, is not heard, unless
 //! its far address states its source **learned**: the side then holds a
 //! source of each of its ports, admitted by a window of [`LEARNING_WINDOW`]
 //! from each statement that changes its RTP address, its RTCP address or
@@ -30,7 +31,7 @@
 //!
 //! A session raises one [`Notice::Inactive`] and stays until it is released.
 //! A notice is due when the relay forwarded no datagram of the session, RTP
-//! or RTCP, for the configured **inactivity** time. A datagram read at the
+//! or RTCP, for the configured **inactivity** time. A datagram that arrives at the
 //! instant the notice is due may be forwarded after the notice was raised:
 //! the notice stands, and the session is notified once.
 //!
@@ -75,6 +76,7 @@ mod ports;
 mod session;
 mod sessions;
 mod source;
+mod usable;
 
 pub use answers::{AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Verdict};
 pub use config::{ConfigError, RelayConfig};

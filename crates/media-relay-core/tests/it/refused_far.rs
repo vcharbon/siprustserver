@@ -100,6 +100,18 @@ fn a_far_address_on_another_ip_with_a_port_inside_the_relays_range_is_accepted()
 }
 
 #[test]
+fn an_address_of_no_single_host_is_refused_by_its_name() {
+    let (mut relay, a, b) = call();
+    for text in ["0.0.0.0:5004", "[::ffff:0.0.0.0]:5004", "224.0.0.1:5004", "255.255.255.255:5004"]
+    {
+        let nobody = addr(text);
+        let refused = relay.expect_far(SESSION, Side::B, FarAddress::new(nobody), at_ms(50));
+        assert_eq!(refused, Err(ExpectFarError::NotOneHost(nobody)));
+    }
+    assert_bob_still_hears_alice(&mut relay, a.rtp, b.rtp);
+}
+
+#[test]
 fn a_far_rtp_port_0_is_refused() {
     let (mut relay, a, b) = call();
     let disabled = addr("198.51.100.20:0");

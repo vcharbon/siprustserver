@@ -55,6 +55,15 @@ impl FarAddress {
         Self { source, ..self }
     }
 
+    /// Whether it closes its side: at the unspecified address, with nothing
+    /// to hear there and nothing to send.
+    pub(crate) fn closes(&self) -> bool {
+        self.rtp.ip().to_canonical().is_unspecified()
+            && self.rtcp.is_none()
+            && self.direction == Direction::Inactive
+            && self.source == Source::Stated
+    }
+
     /// The address of `component`.
     pub(crate) fn of(&self, component: Component) -> Option<SocketAddr> {
         match component {

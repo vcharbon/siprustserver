@@ -10,9 +10,9 @@ use crate::ids::PortPair;
 
 /// A validated relay configuration. The range holds `pairs` pairs from
 /// `first_port`: pair `i` is `(first_port + 2i, first_port + 2i + 1)`, every
-/// one of them inside the port space. `own` holds `ip` and every IP added by
-/// [`with_own_ip`](Self::with_own_ip), each in its canonical form
-/// ([`IpAddr::to_canonical`]).
+/// one of them inside the port space. `own` holds `ip` and every other IP
+/// stated as the relay's, each in its canonical form
+/// ([`IpAddr::to_canonical`]); one of them at least is not unspecified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayConfig {
     ip: IpAddr,
@@ -35,13 +35,34 @@ pub enum ConfigError {
     PastPortSpace { first_port: u16, pairs: u16 },
     #[error("the inactivity time is zero")]
     ZeroInactivity,
+    /// The relay could not tell its own datagrams, sent back to it, from a
+    /// party's.
+    #[error(
+        "the ports are on the unspecified IP {0}, and no IP the relay is reached at is stated"
+    )]
+    NoOwnIp(IpAddr),
 }
 
 impl RelayConfig {
     /// A relay whose ports are on `ip`, over a range of `pairs` pairs from the
     /// even `first_port`, with the time without a forwarded datagram after
-    /// which a session raises its inactivity notice.
+    /// which a session raises its inactivity notice. On the unspecified IP it
+    /// is refused: [`reached_at`](Self::reached_at) states the relay's own.
     pub fn new(
+        ip: IpAddr,
+        first_port: u16,
+        pairs: u16,
+        inactivity: Duration,
+    ) -> Result<Self, ConfigError> {
+        Self::reached_at([], ip, first_port, pairs, inactivity)
+    }
+
+    /// [`new`](Self::new), `own` being the relay's own IPs besides `ip`:
+    /// every address of the host its ports are reached at when `ip` is the
+    /// unspecified one, the host's loopback addresses apart, which are then
+    /// its own unstated.
+    pub fn reached_at(
+        own: impl IntoIterator<Item = IpAddr>,
         ip: IpAddr,
         first_port: u16,
         pairs: u16,
@@ -59,7 +80,11 @@ impl RelayConfig {
         if inactivity.is_zero() {
             return Err(ConfigError::ZeroInactivity);
         }
-        let own = BTreeSet::from([ip.to_canonical()]);
+        let own: BTreeSet<IpAddr> =
+            own.into_iter().chain([ip]).map(|own| own.to_canonical()).collect();
+        if own.iter().all(IpAddr::is_unspecified) {
+            return Err(ConfigError::NoOwnIp(ip));
+        }
         let config = Self { ip, own, first_port, pairs, inactivity };
         match config.last_port() {
             Some(_) => Ok(config),
@@ -69,8 +94,7 @@ impl RelayConfig {
 
     /// The configuration with `ip` added to the relay's own IPs: one it is
     /// reached at besides the one its ports are on, such as the address a
-    /// translator in front of it gives it, or each address of the host when
-    /// its ports are on the unspecified address.
+    /// translator in front of it gives it.
     #[must_use]
     pub fn with_own_ip(mut self, ip: IpAddr) -> Self {
         self.own.insert(ip.to_canonical());
@@ -84,7 +108,9 @@ impl RelayConfig {
 
     /// Whether `ip`, in any spelling of it, is one of the relay's own IPs.
     pub fn is_own_ip(&self, ip: IpAddr) -> bool {
-        self.own.contains(&ip.to_canonical())
+        let ip = ip.to_canonical();
+        let on_every_ip = self.ip.to_canonical().is_unspecified();
+        self.own.contains(&ip) || (on_every_ip && ip.is_loopback())
     }
 
     /// The even port of the range's first pair.

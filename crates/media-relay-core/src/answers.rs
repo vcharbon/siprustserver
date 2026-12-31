@@ -22,8 +22,8 @@ pub enum DropReason {
     /// [`RelayCounters`](crate::RelayCounters).
     UnknownPort,
     /// A foreign source: not exactly the side's stated address of the port's
-    /// component (another port of the stated IP included). Counted on the
-    /// arrival side.
+    /// component (another port of the stated IP included), or one a learned
+    /// side does not admit (`source`). Counted on the arrival side.
     StrictSource,
     /// The side's far address is not stated yet, so it hears no one. Counted
     /// on the arrival side.
@@ -54,6 +54,11 @@ pub enum ExpectFarError {
     /// relay would send its datagrams back into itself.
     #[error("{0} is on one of the relay's own IPs")]
     OwnAddress(SocketAddr),
+    /// The address names no single host: it is unspecified, multicast or
+    /// broadcast. The unspecified address stated `Inactive`, with no RTCP
+    /// address and its source stated, is taken: it closes the side.
+    #[error("{0} names no single host")]
+    NotOneHost(SocketAddr),
     /// The address's port is 0: the stream is disabled (RFC 3264 §5.1), and
     /// no datagram can be sent to it.
     #[error("{0} is on port 0, a disabled stream (RFC 3264 §5.1)")]

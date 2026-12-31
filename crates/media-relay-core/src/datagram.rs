@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::answers::{DropReason, Verdict};
+use crate::config::RelayConfig;
 use crate::counters::SideCounters;
 use crate::ids::{Component, Place, Side};
 use crate::session::Session;
@@ -36,7 +37,7 @@ impl MediaSessions {
         let verdict = self
             .sessions
             .get_mut(&session)
-            .and_then(|held| held.on_datagram(side, component, src, datagram, now));
+            .and_then(|held| held.on_datagram((side, component), src, datagram, now, &self.config));
         verdict.unwrap_or_else(|| {
             self.dropped_unknown_port = self.dropped_unknown_port.saturating_add(1);
             Verdict::Drop(DropReason::UnknownPort)
@@ -48,18 +49,18 @@ impl Session {
     /// The verdict on `datagram`, counted; `None` when `side` holds no port.
     fn on_datagram(
         &mut self,
-        side: Side,
-        component: Component,
+        (side, component): (Side, Component),
         src: SocketAddr,
         datagram: &[u8],
         now: Duration,
+        config: &RelayConfig,
     ) -> Option<Verdict> {
         let (arrival, departure) = match side {
             Side::A => (&mut self.a, &mut self.b),
             Side::B => (&mut self.b, &mut self.a),
         };
         let arrival = arrival.as_mut()?;
-        if let Err(reason) = arrival.admit(component, src, now) {
+        if let Err(reason) = arrival.admit(component, src, now, config) {
             return Some(dropped(&mut arrival.counters, reason));
         }
         arrival.counters.received.add(datagram.len());

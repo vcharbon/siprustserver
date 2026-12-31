@@ -54,3 +54,20 @@ fn the_own_ips_are_the_ports_ip_and_each_one_added_in_any_spelling() {
     assert!(config.is_own_ip("::ffff:203.0.113.1".parse().unwrap()), "IPv4-mapped spelling");
     assert!(!config.is_own_ip("203.0.113.3".parse().unwrap()));
 }
+
+/// On the unspecified IP the host's loopback addresses are the relay's too.
+#[test]
+fn a_relay_on_the_unspecified_ip_states_the_ips_it_is_reached_at() {
+    let unspecified: IpAddr = "0.0.0.0".parse().unwrap();
+    let on =
+        |own: &[IpAddr]| RelayConfig::reached_at(own.iter().copied(), unspecified, 30000, 4, T);
+    assert_eq!(on(&[]), Err(ConfigError::NoOwnIp(unspecified)));
+    assert_eq!(on(&[unspecified]), Err(ConfigError::NoOwnIp(unspecified)));
+    let config = on(&[RELAY_IP]).unwrap();
+    assert_eq!(config.ip(), unspecified);
+    assert!(config.is_own_ip(RELAY_IP));
+    assert!(config.is_own_ip("127.0.0.1".parse().unwrap()));
+    assert!(!config.is_own_ip("203.0.113.3".parse().unwrap()));
+    let on_one = RelayConfig::new(RELAY_IP, 30000, 4, T).unwrap();
+    assert!(!on_one.is_own_ip("127.0.0.1".parse().unwrap()));
+}

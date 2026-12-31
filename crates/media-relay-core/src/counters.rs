@@ -24,8 +24,8 @@ impl Flow {
 pub struct SideCounters {
     pub received: Flow,
     pub sent: Flow,
-    /// Datagrams from a foreign source: not exactly the side's stated address
-    /// of the port's component.
+    /// Datagrams from a foreign source
+    /// ([`StrictSource`](crate::DropReason::StrictSource)).
     pub dropped_strict_source: u64,
     /// Datagrams that arrived before the side's far address was stated.
     pub dropped_not_stated: u64,
