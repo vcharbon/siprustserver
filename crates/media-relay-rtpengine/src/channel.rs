@@ -84,10 +84,19 @@ impl Channel {
         settings: &Settings,
         counters: Arc<Counters>,
     ) -> Result<(Arc<Channel>, JoinHandle<()>), BindError> {
-        let endpoint: Arc<dyn UdpEndpoint> =
-            Arc::from(net.bind_udp(BindUdpOpts::new(settings.bind, QUEUE_MAX)).await?);
+        let endpoint = net.bind_udp(BindUdpOpts::new(settings.bind, QUEUE_MAX)).await?;
+        Ok(Self::over(endpoint, settings, counters))
+    }
+
+    /// The channel on `endpoint` and the task reading its replies
+    /// ([`start`](Self::start)).
+    fn over(
+        endpoint: Box<dyn UdpEndpoint>,
+        settings: &Settings,
+        counters: Arc<Counters>,
+    ) -> (Arc<Channel>, JoinHandle<()>) {
         let channel = Arc::new(Channel {
-            endpoint,
+            endpoint: Arc::from(endpoint),
             control: settings.control,
             retransmits: settings.retransmits.clone(),
             send_bound: settings.send_bound,
@@ -99,7 +108,7 @@ impl Channel {
         });
         let run = channel.clone();
         let reader = task_restart::spawn_restarting(&RESTARTS, READER, move || run.clone().read());
-        Ok((channel, reader))
+        (channel, reader)
     }
 
     /// The address the channel's endpoint is bound on.
@@ -299,6 +308,9 @@ impl Drop for Waiter {
         }
     }
 }
+
+#[cfg(test)]
+mod slow_poll_tests;
 
 #[cfg(test)]
 mod tests {

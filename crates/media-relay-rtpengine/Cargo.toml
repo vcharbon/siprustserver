@@ -37,4 +37,6 @@ http-net-testkit = { path = "../http-net-testkit" }
 observe-testkit = { path = "../observe-testkit" }
 scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The reply reader beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }
