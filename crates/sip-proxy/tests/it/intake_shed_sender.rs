@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::CustomParser;
 use sip_net::types::PreIngressHook;
@@ -32,7 +33,6 @@ use sip_proxy::{
     RoutingStrategy,
 };
 use sip_txn::IdGen;
-use tokio::task::JoinHandle;
 use topology::{Peer, SimulatedMembership};
 
 /// The proxy's one face, or the internal face of the dual-face proxy.
@@ -86,7 +86,7 @@ fn hook_at_watermark_0(
 }
 
 struct Rig {
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
     worker: Box<dyn UdpEndpoint>,
     translated: Box<dyn UdpEndpoint>,
@@ -136,7 +136,8 @@ impl Rig {
             builder = builder.external_face(ExternalFaceParts { endpoint, advertised });
         }
         let core = builder.build(endpoint);
-        Rig { task: tokio::spawn(core.run()), metrics, worker, translated, unlisted, outsider, far }
+        let task = AbortOnDrop(tokio::spawn(core.run()));
+        Rig { _task: task, metrics, worker, translated, unlisted, outsider, far }
     }
 
     async fn settle(&self) {
@@ -189,12 +190,6 @@ impl Rig {
         tokio::time::sleep_until(sent_at + TIMER_B).await;
         assert!(Rig::drained(sender).is_empty(), "{what}: nothing answers it");
         shed
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

@@ -54,20 +54,20 @@ const pickRange = (): { readonly floor: number; readonly ceiling: number } => {
   return { floor, ceiling }
 }
 
-/** A socket of `kind` bound to loopback `port`, its release, or `undefined` where the port is taken. */
-const hold = async (kind: "udp" | "tcp", port: number): Promise<(() => Promise<void>) | undefined> => {
+/** A socket of `kind` bound to `port` of the loopback address `host`, its release, or `undefined` where the port is taken. */
+const hold = async (kind: "udp" | "tcp", port: number, host = "127.0.0.1"): Promise<(() => Promise<void>) | undefined> => {
   if (kind === "tcp") {
     const server = net.createServer()
     const bound = await new Promise<boolean>((resolve) => {
       server.once("error", () => resolve(false))
-      server.listen(port, "127.0.0.1", () => resolve(true))
+      server.listen(port, host, () => resolve(true))
     })
     return bound ? () => new Promise<void>((resolve) => server.close(() => resolve())) : undefined
   }
   const socket = dgram.createSocket("udp4")
   const bound = await new Promise<boolean>((resolve) => {
     socket.once("error", () => resolve(false))
-    socket.bind(port, "127.0.0.1", () => resolve(true))
+    socket.bind(port, host, () => resolve(true))
   })
   if (!bound) socket.close()
   return bound ? () => new Promise<void>((resolve) => socket.close(() => resolve())) : undefined
@@ -104,12 +104,15 @@ export const freeAddresses = async (kinds: ReadonlyArray<"udp" | "tcp">): Promis
   return picked.map((port) => `127.0.0.1:${port}`)
 }
 
-/** A loopback address free on this box as it was picked, with the port before and the port after it, picked as {@link freeAddresses} picks. */
+/** A loopback address free on this box as it was picked, with the port before and the port after it, and its port on the two addresses after it, picked as {@link freeAddresses} picks. */
 const freeWithNeighbours = async (): Promise<string> => {
   const { floor, ceiling } = pickRange()
   for (let tried = 0; tried < TRIES; tried++) {
     const middle = floor + 1 + Math.floor(Math.random() * (ceiling - floor - 2))
-    const held = await Promise.all([middle - 1, middle, middle + 1].map((port) => hold("udp", port)))
+    const held = await Promise.all([
+      ...[middle - 1, middle, middle + 1].map((port) => hold("udp", port)),
+      ...["127.0.0.2", "127.0.0.3"].map((host) => hold("udp", middle, host))
+    ])
     await Promise.all(held.map((release) => release?.()))
     if (held.every((release) => release !== undefined)) return `127.0.0.1:${middle}`
   }

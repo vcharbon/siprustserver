@@ -34,15 +34,14 @@ fn pool(health: WorkerHealth) -> Arc<dyn WorkerRegistry> {
 
 fn sources(
     pool: Arc<dyn WorkerRegistry>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     view: Arc<FirstView>,
 ) -> ProbeSources {
     let reach = WorkerReach::unheard();
     reach.answered();
     ProbeSources {
         draining: Arc::new(AtomicBool::new(false)),
-        pulse,
-        clock: Clock::test_at(10_000),
+        pulses: vec![Arc::default(), pulse],
         stall_ms: STALL_MS,
         registry: pool,
         first_view: view,
@@ -60,7 +59,7 @@ async fn serve(sources: ProbeSources) -> ProbeServer {
 
 async fn server_over(
     pool: Arc<dyn WorkerRegistry>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     view: Arc<FirstView>,
 ) -> ProbeServer {
     serve(sources(pool, pulse, view)).await
@@ -68,15 +67,25 @@ async fn server_over(
 
 async fn server_with_face(
     pool: Arc<dyn WorkerRegistry>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     view: Arc<FirstView>,
     face: Option<Arc<FaceMonitor>>,
 ) -> ProbeServer {
     serve(ProbeSources { external_face: face, ..sources(pool, pulse, view) }).await
 }
 
-async fn server(pulse: Arc<ShardPulse>) -> ProbeServer {
+async fn server(pulse: Arc<LoopPulse>) -> ProbeServer {
     server_over(pool(WorkerHealth::Alive), pulse, FirstView::given()).await
+}
+
+/// The pulse of a shard on one message since `ms`.
+async fn busy_for(ms: u64) -> Arc<LoopPulse> {
+    let pulse = LoopPulse::new();
+    pulse.turning();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(ms)).await;
+    tokio::time::resume();
+    Arc::new(pulse)
 }
 
 fn is_ok(resp: &str) -> bool {
@@ -88,9 +97,7 @@ fn is_ok(resp: &str) -> bool {
 /// `/fitz`, which the route guard follows.
 #[tokio::test]
 async fn a_stalled_shard_fails_healthz_readyz_and_fitz() {
-    let pulse = Arc::new(ShardPulse::new(2));
-    pulse.took_packet(1, 10_000 - STALL_MS - 1);
-    let s = server(pulse).await;
+    let s = server(busy_for(STALL_MS + 1).await).await;
     for path in ["/healthz", "/readyz", "/fitz"] {
         let resp = get(s.addr(), path).await;
         assert!(resp.starts_with("HTTP/1.1 503"), "{path}: {resp}");
@@ -103,9 +110,7 @@ async fn a_stalled_shard_fails_healthz_readyz_and_fitz() {
 /// take never carries it past the threshold.
 #[tokio::test]
 async fn an_idle_or_turning_proxy_passes_healthz_and_readyz() {
-    let pulse = Arc::new(ShardPulse::new(2));
-    pulse.took_packet(0, 10_000 - STALL_MS / 2);
-    let s = server(pulse).await;
+    let s = server(busy_for(STALL_MS / 2).await).await;
     for path in ["/healthz", "/readyz"] {
         assert!(is_ok(&get(s.addr(), path).await), "{path}");
     }
@@ -117,8 +122,7 @@ async fn an_idle_or_turning_proxy_passes_healthz_and_readyz() {
 #[tokio::test]
 async fn before_the_first_view_readyz_fails_and_healthz_passes() {
     let view = FirstView::pending();
-    let s =
-        server_over(pool(WorkerHealth::Alive), Arc::new(ShardPulse::new(1)), view.clone()).await;
+    let s = server_over(pool(WorkerHealth::Alive), Arc::default(), view.clone()).await;
     assert!(is_ok(&get(s.addr(), "/healthz").await));
     let ready = get(s.addr(), "/readyz").await;
     assert!(ready.starts_with("HTTP/1.1 503") && ready.contains("not-ready"), "{ready}");
@@ -134,9 +138,7 @@ async fn before_the_first_view_readyz_fails_and_healthz_passes() {
 /// (ADR-0056).
 #[tokio::test]
 async fn with_the_view_in_and_no_worker_alive_readyz_fails() {
-    let s =
-        server_over(pool(WorkerHealth::Unknown), Arc::new(ShardPulse::new(1)), FirstView::given())
-            .await;
+    let s = server_over(pool(WorkerHealth::Unknown), Arc::default(), FirstView::given()).await;
     assert!(is_ok(&get(s.addr(), "/healthz").await));
     assert!(get(s.addr(), "/readyz").await.starts_with("HTTP/1.1 503"));
 }
@@ -174,13 +176,9 @@ fn with_no_endpoint_ready_readiness_follows_the_workers_answers() {
 async fn an_unusable_external_face_fails_readyz_only() {
     let face =
         FaceMonitor::new(FaceCheck { interface: "readyz-test-ext0".into(), next_hops: vec![] });
-    let s = server_with_face(
-        pool(WorkerHealth::Alive),
-        Arc::new(ShardPulse::new(1)),
-        FirstView::given(),
-        Some(face),
-    )
-    .await;
+    let s =
+        server_with_face(pool(WorkerHealth::Alive), Arc::default(), FirstView::given(), Some(face))
+            .await;
     assert!(is_ok(&get(s.addr(), "/healthz").await));
     let ready = get(s.addr(), "/readyz").await;
     assert!(ready.starts_with("HTTP/1.1 503") && ready.contains("not-ready"), "{ready}");
@@ -219,7 +217,7 @@ fn readiness_ignores_acceptance() {
 /// route guard acts on it.
 #[tokio::test(start_paused = true)]
 async fn an_isolated_proxy_is_unfit_and_still_ready() {
-    let src = sources(pool(WorkerHealth::Alive), Arc::new(ShardPulse::new(1)), FirstView::given());
+    let src = sources(pool(WorkerHealth::Alive), Arc::default(), FirstView::given());
     let reach = src.reach.clone();
     let p = probes(src);
     assert_eq!((p.fit)(), Fitness::Fit);
@@ -234,8 +232,7 @@ async fn an_isolated_proxy_is_unfit_and_still_ready() {
 /// the readiness path's; unfit naming the first `/readyz` cause otherwise.
 #[tokio::test]
 async fn fitz_ignores_the_drain_and_names_the_first_cause() {
-    let src =
-        sources(pool(WorkerHealth::Alive), Arc::new(ShardPulse::new(1)), FirstView::pending());
+    let src = sources(pool(WorkerHealth::Alive), Arc::default(), FirstView::pending());
     let view = src.first_view.clone();
     let draining = src.draining.clone();
     let s = serve(src).await;

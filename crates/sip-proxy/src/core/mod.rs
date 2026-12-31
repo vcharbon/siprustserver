@@ -34,7 +34,6 @@ mod maddr_tests;
 mod named_worker_face_tests;
 #[cfg(test)]
 mod owner_rule_tests;
-mod panic_run;
 #[cfg(test)]
 mod panicking_registry_tests;
 mod request;
@@ -56,6 +55,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use shared_loop::{AbortOnDrop, LoopPulse, PanicRun};
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::Bytes;
@@ -66,7 +66,6 @@ use crate::addr::ProxyAddr;
 use crate::cancel_lru::CancelBranchLru;
 use crate::face::EgressPolicy;
 use crate::health::{FirstView, WorkerCapabilities};
-use crate::liveness::ShardPulse;
 use crate::observability::metrics::Face;
 use crate::observability::{ProxyMetrics, UdpShardStats};
 use crate::parse_refusals::ParseRefusals;
@@ -80,7 +79,6 @@ use crate::worker_signs::WorkerSigns;
 pub use builder::ProxyCoreBuilder;
 use connections::Whose;
 use handling::Work;
-use panic_run::PanicRun;
 use undelivered::Missed;
 
 /// The per-peer bucket a failed send belongs in: an oversize datagram accuses
@@ -154,8 +152,6 @@ pub(crate) struct ProxyCoreParts {
     /// The per-call trace tier (ADR-0026). ONE registry across every recv
     /// shard, so the active-trace cap bounds the process rather than a socket.
     pub traces: Arc<ProxyTraces>,
-    /// Liveness stamps, one cell per shard; this core owns cell `shard`.
-    pub pulse: Arc<ShardPulse>,
     /// The proxy's first worker view, shared with its probe.
     pub first_view: Arc<FirstView>,
     /// What reads a datagram no intake hook parsed: the process's one parser.
@@ -197,7 +193,7 @@ pub struct ProxyCore {
     named: NamedForwarder,
     shard: usize,
     pub(super) traces: Arc<ProxyTraces>,
-    pulse: Arc<ShardPulse>,
+    pulse: Arc<LoopPulse>,
     first_view: Arc<FirstView>,
     supervision: Option<Arc<WorkerCapabilities>>,
     /// Drawn as the core is built, where its outside face carries connections: a Via that
@@ -256,7 +252,7 @@ impl ProxyCore {
             parser: parts.parser,
             named,
             shard: parts.shard,
-            pulse: parts.pulse,
+            pulse: Arc::default(),
             traces: parts.traces,
             first_view: parts.first_view,
             supervision: parts.supervision,
@@ -275,6 +271,12 @@ impl ProxyCore {
 
     pub fn metrics(&self) -> Arc<ProxyMetrics> {
         self.metrics.clone()
+    }
+
+    /// Whether the recv loop is turning: on one message past a threshold it is stalled,
+    /// waiting on an empty socket it never is (ADR-0033 §4).
+    pub fn pulse(&self) -> Arc<LoopPulse> {
+        self.pulse.clone()
     }
 
     pub fn advertised(&self) -> &ProxyAddr {
@@ -433,9 +435,14 @@ impl ProxyCore {
     /// and the messages of 32 calls panicking in a row end the loop
     /// (`PanicRun`). It ends too when either face's socket closes, and the
     /// runner exits for a restart. Each read spends a
-    /// unit of the cooperative budget: a flood ends the poll every 128 datagrams.
-    /// ADR-0057 §6.
+    /// unit of the cooperative budget: a flood ends the poll every 128 datagrams
+    /// (ADR-0057 §6), and any free thread takes the loop up from there
+    /// ([`shared_loop::run`]).
     pub async fn run(self) {
+        shared_loop::run(self.turns()).await;
+    }
+
+    async fn turns(self) {
         self.cancel_lru.ensure_sweeper(self.metrics.clone());
 
         let stats = {
@@ -465,7 +472,7 @@ impl ProxyCore {
         let _stats_guard = AbortOnDrop(stats);
 
         let mut unreached = self.watch_unreached();
-        let mut panics = PanicRun::default();
+        let mut panics = PanicRun::new("the recv shard only panics: it ends");
         loop {
             let work = match &self.external {
                 Some(ext) => tokio::select! {
@@ -476,26 +483,16 @@ impl ProxyCore {
                 None => self.endpoint.recv().await.map(|p| Work::Received(p, Face::Internal)),
             };
             let Some(work) = work else { break };
-            self.pulse.took_packet(self.shard, self.now_ms());
+            self.pulse.turning();
             let came = self.came(&work);
             let handling = pin!(self.handle(work, &came));
             let handled = match AssertUnwindSafe(handling).catch_unwind().await {
                 Ok(handled) => handled,
                 Err(panic) => Box::pin(self.panicked(panic, &came)).await,
             };
-            self.pulse.waiting(self.shard);
+            self.pulse.waiting();
             panics.note(handled, || self.call_read_again(&came));
         }
-    }
-}
-
-/// Abort a spawned task when dropped — ties a helper task's lifetime to the
-/// owning future (surviving task aborts, not just clean loop exits).
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

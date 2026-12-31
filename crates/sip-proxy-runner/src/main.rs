@@ -87,6 +87,7 @@
 //!                    before the proxy exits with the watchdog's code, its
 //!                    routes then withdrawn (ADR-0057 §6), ms 100..=600000
 //!                    (default 10000); only the poll's own CPU counts
+//!   TOKIO_WORKER_THREADS  the runtime's threads, ≥ 2 (default the cores, 2 at least)
 //!   PROXY_EXT_INTERFACE / PROXY_EXT_NEXT_HOPS / PROXY_EXT_FACE_CHECK_MS  the
 //!                    external interface, its IPv4 next hops, read every 500 ms:
 //!                    /readyz wants it up, one hop resolved (default: no check)
@@ -170,22 +171,24 @@
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+use std::process::ExitCode;
+
 use sip_proxy_runner::config::ProxyConfig;
 use sip_proxy_runner::outside::OutsideFaces;
 
-fn main() -> std::process::ExitCode {
-    sip_proxy_runner::runtime::block_on(serve())
+fn main() -> ExitCode {
+    sip_proxy_runner::runtime::block_on("sip-proxy-runner", serve())
 }
 
 /// The proxy from boot to exit. A refused boot is logged once while the log
 /// writer runs; a refused boot or a data-path task that ended exits
 /// non-zero, after the writer has drained.
-async fn serve() {
+async fn serve() -> ExitCode {
     let observe_guard = match observe::init_production("sip-proxy-runner") {
         Ok(guard) => guard,
         Err(e) => {
             eprintln!("sip-proxy-runner FATAL: {e}");
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     };
     let exit_code = match run().await {
@@ -199,6 +202,7 @@ async fn serve() {
     if exit_code != 0 {
         std::process::exit(exit_code);
     }
+    ExitCode::SUCCESS
 }
 
 async fn run() -> Result<i32, String> {

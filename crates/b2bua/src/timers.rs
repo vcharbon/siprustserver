@@ -118,7 +118,7 @@ impl TimerService {
         // deadlock against the router draining via cmd.
         let (fire_tx, fire_rx) = mpsc::unbounded_channel();
         let driver =
-            observe::spawn_keeping_node(stealable::run(driver(clock, cmd_rx, fire_tx, metrics)));
+            observe::spawn_keeping_node(shared_loop::run(driver(clock, cmd_rx, fire_tx, metrics)));
         (Self { cmd_tx, driver: driver.abort_handle() }, fire_rx)
     }
 

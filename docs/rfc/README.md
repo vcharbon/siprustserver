@@ -67,6 +67,10 @@ errata at snapshot time: 3263, 3311, 3326, 3551, 3892, 4412, 4475, 4488, 5009,
 - [rfc3550.txt](rfc3550.txt) — RTP: A Transport Protocol for Real-Time Applications
 - [rfc3551.txt](rfc3551.txt) — RTP Profile for Audio and Video Conferences
 - [rfc5761.txt](rfc5761.txt) — Multiplexing RTP Data and Control Packets on a Single Port (rtcp-mux)
+- [rfc3711.txt](rfc3711.txt) — The Secure Real-time Transport Protocol (SRTP)
+- [rfc4568.txt](rfc4568.txt) — SDP Security Descriptions for Media Streams (SDES, `a=crypto`)
+- [rfc6188.txt](rfc6188.txt) — The Use of AES-192 and AES-256 in Secure RTP (the key derivation of AEAD_AES_256_GCM)
+- [rfc7714.txt](rfc7714.txt) — AES-GCM Authenticated Encryption in SRTP
 - [rfc5022.txt](rfc5022.txt) — Media Server Control Markup Language (MSCML)
 
 ## MIME

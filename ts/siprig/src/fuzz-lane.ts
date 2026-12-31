@@ -30,8 +30,9 @@ export const fuzzedOf = (lane: LaneView.View): Result.Result<Fuzzed, Refused> =>
   const { file, lane: { fuzz } } = lane.loaded
   return fuzz !== undefined ? Result.succeed({ lane, fuzz }) : Result.fail({
     detail: `the lane ${lane.id} does not say where its system sends the generator's calls`,
-    next: `Add the table [fuzz] to ${file}: called = "<host:port>", the address the system sends them to, and match = "${LaneFuzz.MATCHES.join(`" or "`)}", ` +
-      `what tells the calls apart there. A system that is not the reference one takes black_box = true too.`
+    next: `Add the table [fuzz] to ${file}: called = "<ip:port>", the address the system sends them to, and match = "${LaneFuzz.MATCHES.join(`" or "`)}", ` +
+      `what tells the calls apart there. The generator calls from the port before and takes a transferred call on the port after; ` +
+      `a system that tells its peers by the address a request comes from takes caller = "<ip:port>" and transfer = "<ip:port>" too. A system that is not the reference one takes black_box = true too.`
   })
 }
 

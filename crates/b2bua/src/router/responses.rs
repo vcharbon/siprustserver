@@ -16,7 +16,7 @@ use sip_message::types::SipHeader;
 use sip_message::worker_report::{
     incarnation_value, Readiness as WorkerReadiness, X_INCARNATION, X_OVERLOAD, X_READINESS,
 };
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{PastDescription, SipRequest, SipResponse};
 use sip_txn::StatelessTagger;
 
 use crate::overload::OverloadSignal;
@@ -30,6 +30,20 @@ fn hdr(name: &str, value: impl Into<String>) -> SipHeader {
 /// `200 OK` to `req`, a request in a dialog, under the To-tag it carries.
 pub(super) fn build_200(req: &SipRequest) -> Result<SipResponse, GenerateError> {
     generate_response(req, 200, "OK", &GenerateResponseOpts::default())
+}
+
+/// `200 OK` to `req`, a PRACK, carrying `answer`, the answer to the offer it
+/// makes, where it makes one (RFC 3262 §5).
+pub(super) fn build_prack_200(
+    req: &SipRequest,
+    answer: Option<Vec<u8>>,
+) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts {
+        content_type: answer.is_some().then(b2bua_core::rules::relay::sdp),
+        body: answer.unwrap_or_default(),
+        ..Default::default()
+    };
+    generate_response(req, 200, "OK", &opts)
 }
 
 /// `200 OK` to `req`, a request in a dialog, stating `advertisement` (RFC
@@ -83,6 +97,20 @@ pub(super) fn build_422(req: &SipRequest, floor: u32) -> Result<SipResponse, Gen
         ..Default::default()
     };
     generate_response(req, 422, "Session Interval Too Small", &opts)
+}
+
+/// `488 Not Acceptable Here` to `req`, a re-INVITE or UPDATE whose description
+/// passes `past` of its bound: its `Warning` names it (RFC 3261 §21.4.26).
+pub(super) fn build_488(
+    req: &SipRequest,
+    past: PastDescription,
+) -> Result<SipResponse, GenerateError> {
+    let warning = b2bua_core::initial_invite::description_warning(past);
+    let opts = GenerateResponseOpts {
+        extra_headers: vec![hdr(HeaderName::Warning.as_wire_str(), warning)],
+        ..Default::default()
+    };
+    generate_response(req, 488, "Not Acceptable Here", &opts)
 }
 
 /// `481 Call/Transaction Does Not Exist` to `req`: an in-dialog request naming

@@ -34,7 +34,8 @@
 //! method below its dialog's last CSeq draws 500 (§12.2.2). A re-INVITE or
 //! UPDATE its dialog passes that supports the session timer and asks an
 //! interval below its floor draws 422 stating it (RFC 4028 §8.1,
-//! [`Verdict::IntervalTooSmall`]). A refusal changes
+//! [`Verdict::IntervalTooSmall`]). One offering a session past the bound on a
+//! description draws 488 ([`Verdict::DescriptionTooLarge`]). A refusal changes
 //! no state (§8.2): nothing reaches the rules or the peer, and the dialog, its
 //! last CSeq and its session stay as they were. A request of such a method
 //! the gate passes, or answers 200 or 487, sets that last CSeq
@@ -60,19 +61,29 @@
 //! ([`Verdict::RoundEnded`]). A 1xx to the INVITE that dialled the leg, once
 //! that INVITE took a non-2xx final, answers an INVITE whose early dialogs
 //! all ended (§12.3): dropped unread, whatever its tag and whether a
-//! transaction matched it ([`Verdict::LateProvisional`]).
+//! transaction matched it ([`Verdict::LateProvisional`]). So is an unreliable
+//! 1xx that would open a further early dialog on a call going away.
+//!
+//! The descriptions the rules read are bounded ([`DescriptionBound`]): the gate
+//! counts each that rides an offer/answer exchange of a live leg. One past the
+//! bound in an ACK, a PRACK or a response below 300 cannot be refused where it
+//! stands, and half an exchange is no session: the call ends
+//! ([`Verdict::EndsCall`]). One on a leg going away, or in a losing fork's
+//! 2xx, passes: that message is only acknowledged and its dialog ended. A
+//! body outside any exchange is relayed as written, read by nothing.
 
 use b2bua_sdk::event::CallEvent;
 use call::helpers::{response_origin, Resolved, ResponseFacts, ResponseOrigin};
-use call::{Call, Dialog, DialogEnd, DialogState, DialogUsage};
+use call::{Call, CallModelState, Dialog, DialogEnd, DialogState, DialogUsage};
 use sip_message::generators::{self, InDialogMethod};
 use sip_message::header::{SubscriptionState, Unsupported};
-use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use sip_message::{DescriptionBound, Method, PastDescription, SipMessage, SipRequest, SipResponse};
 
 use crate::config::B2buaConfig;
 use crate::rules::actions::possibly_confirmed;
 use crate::rules::evidence::acks_unanswered_invite;
 use crate::rules::method_table::{usage_of, OnEnding};
+use crate::rules::relay::{self, rides_an_exchange};
 
 /// The gate's reading of a message.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +111,13 @@ pub enum Verdict {
     /// this floor: 422 stating it in `Min-SE` (RFC 4028 §8.1). It changes no
     /// state of its dialog (§8.2).
     IntervalTooSmall(u32),
+    /// A re-INVITE or UPDATE whose description passes this part of its bound:
+    /// 488 (RFC 3261 §21.4.26), its `Warning` naming the bound. It changes no
+    /// state of its dialog (§8.2).
+    DescriptionTooLarge(PastDescription),
+    /// An ACK, a PRACK or a response whose description passes this part of
+    /// its bound: the message goes no further and the call ends.
+    EndsCall(PastDescription),
     /// An ACK naming no dialog that takes it: dropped unanswered (§17.1.1.3).
     Drop,
     /// An ACK of an INVITE the record holds no final sent for, on a call no
@@ -113,7 +131,8 @@ pub enum Verdict {
     /// dropped unread and unanswered, the dialog untouched, and counted.
     RoundEnded,
     /// A 1xx to the INVITE that dialled its leg, past that INVITE's non-2xx
-    /// final (RFC 3261 §12.3): it creates or keeps no early dialog and owes no
+    /// final (RFC 3261 §12.3), or an unreliable one that would open a further
+    /// early dialog on a call going away: it creates or keeps no early dialog and owes no
     /// PRACK (RFC 3262 §3); dropped unread and unanswered, the leg untouched.
     LateProvisional,
 }
@@ -130,7 +149,9 @@ impl Verdict {
             Verdict::BadExtension(_) => Some(420),
             Verdict::BadRequest => Some(400),
             Verdict::IntervalTooSmall(_) => Some(422),
+            Verdict::DescriptionTooLarge(_) => Some(488),
             Verdict::Pass(_)
+            | Verdict::EndsCall(_)
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
@@ -150,6 +171,8 @@ impl Verdict {
             | Verdict::BadExtension(_)
             | Verdict::BadRequest
             | Verdict::IntervalTooSmall(_)
+            | Verdict::DescriptionTooLarge(_)
+            | Verdict::EndsCall(_)
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
@@ -170,13 +193,53 @@ pub fn verdict(
     copy_served: impl FnOnce() -> bool,
 ) -> Verdict {
     let CallEvent::Sip { message, .. } = event else { return Verdict::Pass(Resolved::default()) };
-    match message.as_ref() {
+    let read = match message.as_ref() {
         SipMessage::Response(resp) => response_verdict(call, leg_id, resp, config),
         SipMessage::Request(req) if acks_no_final_held(call, leg_id, req) && !copy_served() => {
             Verdict::UnexplainedAck
         }
         SipMessage::Request(req) => request_verdict(call, leg_id, req),
+    };
+    match read {
+        Verdict::Pass(resolved) => {
+            past_description(call, leg_id, message, &resolved).unwrap_or(Verdict::Pass(resolved))
+        }
+        refused => refused,
     }
+}
+
+/// What the gate makes of `message`, which `leg_id` of `call` takes as
+/// `resolved` says, for the description it carries; `None` where it carries
+/// none past the bound, or one nothing negotiates with: outside any exchange,
+/// on a leg going away, in the response of a fork another dialog of its leg
+/// won over, or in an INVITE naming no dialog, a copy of the caller's.
+fn past_description(
+    call: &Call,
+    leg_id: &str,
+    message: &SipMessage,
+    resolved: &Resolved,
+) -> Option<Verdict> {
+    let (method, status, description) = match message {
+        SipMessage::Request(req) => (req.method(), None, req.sdp()),
+        SipMessage::Response(resp) => (resp.cseq().method(), Some(resp.status()), resp.sdp()),
+    };
+    let description = description.filter(|_| rides_an_exchange(method, status))?;
+    let leg = call::helpers::find_leg(call, leg_id);
+    if call.state != CallModelState::Active
+        || leg.is_some_and(|leg| call::helpers::leg_is_going_away(call.state, leg))
+    {
+        return None;
+    }
+    let offers = matches!(method, Method::Invite | Method::Update) && status.is_none();
+    if offers && resolved.dialog.is_none() {
+        return None;
+    }
+    let won_over = |d: &Dialog| resolved.dialog.as_ref() != Some(&d.id());
+    if status.is_some() && leg.and_then(|leg| leg.dialogs.confirmed()).is_some_and(won_over) {
+        return None;
+    }
+    let past = DescriptionBound::DEFAULT.past(description)?;
+    Some(if offers { Verdict::DescriptionTooLarge(past) } else { Verdict::EndsCall(past) })
 }
 
 /// How the gate reads `req` arriving on `leg_id` of `call`, whoever served it.
@@ -426,6 +489,9 @@ fn response_verdict(
     match response_origin(call, leg_id, facts) {
         ResponseOrigin::Stray => Verdict::Stray,
         _ if provisional_past_rejection(call, leg_id, resp) => Verdict::LateProvisional,
+        ResponseOrigin::Creates if rings_on_an_ending_call(call, leg_id, resp) => {
+            Verdict::LateProvisional
+        }
         ResponseOrigin::Dialog(resolved) if answers_ended_round(call, leg_id, &resolved, resp) => {
             Verdict::RoundEnded
         }
@@ -448,6 +514,18 @@ fn provisional_past_rejection(call: &Call, leg_id: &str, resp: &SipResponse) -> 
     let dialling = leg.dialled_cseq() == Some(i64::from(cseq.seq()));
     let rejected = leg.outbound_invite().and_then(|i| i.final_received).is_some_and(|s| s >= 300);
     dialling && rejected
+}
+
+/// Whether `resp`, which would open a dialog on `leg_id`, is an unreliable 1xx
+/// to its dialling INVITE on a call going away, the leg holding a dialog
+/// already: the call has nothing left to ring, and the INVITE's CANCEL, freed
+/// by the leg's first provisional (RFC 3261 §9.1), needs no further one. A
+/// reliable one is owed its PRACK (RFC 3262 §4) and passes.
+fn rings_on_an_ending_call(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
+    call.state != CallModelState::Active
+        && resp.status() < 200
+        && relay::reliable_rseq(resp).is_none()
+        && call::helpers::find_leg(call, leg_id).is_some_and(|leg| !leg.dialogs.is_empty())
 }
 
 /// Whether `resp`, resolved to a dialog of `leg_id`, is a 2xx to an INVITE

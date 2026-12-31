@@ -38,6 +38,21 @@ fn each_reason_a_leg_is_not_dialled_for_is_its_own_series() {
     }
 }
 
+/// Every part of the bound on a description is a series of its own, at 0 from
+/// the start and counted on it alone.
+#[test]
+fn each_part_of_the_description_bound_is_its_own_series() {
+    use sip_message::PastDescription;
+    let m = B2buaMetrics::new();
+    for past in PastDescription::ALL {
+        let series = format!("b2bua_descriptions_past_bound_total{{bound=\"{}\"}}", past.label());
+        assert!(m.prometheus_text().contains(&format!("{series} 0\n")), "{series}");
+        m.record_description_past_bound(past);
+        assert_eq!(m.descriptions_past_bound_of(past), 1, "{series}");
+        assert!(m.prometheus_text().contains(&format!("{series} 1\n")), "{series}");
+    }
+}
+
 #[test]
 fn unroutable_classes_render_apart() {
     let m = B2buaMetrics::new();

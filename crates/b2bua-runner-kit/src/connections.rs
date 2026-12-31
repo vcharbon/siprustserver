@@ -7,12 +7,13 @@ use std::sync::Arc;
 use b2bua::admission::Refusals;
 use b2bua::config::Home;
 use b2bua::message_limit::limited;
+use poll_watchdog::runtime;
 use sip_message::{CustomParser, Transport};
 use sip_net::stream::{Securing, TrustZoneOf};
 use sip_net::types::{BindUdpOpts, PreIngressHook};
 use sip_net::{BindStreamOpts, MessageLimit, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint};
 
-use crate::{threads, Links, RunnerEnv};
+use crate::{Links, RunnerEnv};
 
 /// What secures each home over TLS, or the links of the front proxies that do, where the
 /// peers of all are counted, and what holds them to a number of messages.
@@ -155,7 +156,7 @@ impl Connections {
             net.bind_udp(opts).await
         } else {
             let securing = self.of(home)?;
-            let securing_on = securing.as_ref().map(|_| threads::securing()).transpose()?;
+            let securing_on = securing.as_ref().map(|_| runtime::securing()).transpose()?;
             let opts =
                 BindStreamOpts::new(opts).with_limits(limits).counted_in(self.traffic.clone());
             net.bind_stream(BindStreamOpts {

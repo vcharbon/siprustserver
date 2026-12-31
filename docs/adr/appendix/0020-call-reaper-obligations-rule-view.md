@@ -48,7 +48,7 @@ Everything behind them (strike ledger, sweep cadence, wedge criteria,
 watermarks) is implementation. There is no second teardown vocabulary: a verdict that rides
 the CORE_LAYER rules makes reaps visible in the docgen state diagrams, and the RFC audit gates
 reaper-emitted BYEs like any message. `reaper-stale` mirrors `terminating-safety-timeout`: the
-call is dead. `reaper-fatal-error` follows a handler panic whose peers are alive, so its
+call is dead, and only what it held to send leaves (`RuleAction::TerminateCall`). `reaper-fatal-error` follows a handler panic whose peers are alive, so its
 teardown sends a BYE to each confirmed leg, a CANCEL to each early b-leg, and the final the
 caller is owed. The discharge bypasses the rules because the rules are the thing that failed.
 No `CallEvent` variant and no SDK change come with the reaper.

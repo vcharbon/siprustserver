@@ -53,7 +53,6 @@ pub mod message_limit;
 pub mod metrics;
 pub mod parse_refusal;
 mod poison;
-pub mod pulse;
 pub mod rng;
 pub mod seed;
 mod signed_probe;
@@ -88,6 +87,6 @@ pub use metrics::{CopyKind, RetransmitRow, TransactionMetrics};
 pub use rng::{EntropyUnavailable, IdGen};
 pub use stateless_tag::StatelessTagger;
 // Whether the owner loop is turning (`TransactionLayer::owner_pulse`).
-pub use pulse::LoopPulse;
+pub use shared_loop::LoopPulse;
 // This crate's named locks and their recoveries from a panic (ADR-0051 §7).
 pub use poison::{LOCKS, LOCK_RECOVERIES};

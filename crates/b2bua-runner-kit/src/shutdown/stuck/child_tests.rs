@@ -327,7 +327,7 @@ fn child() {
     let watchdog = Watchdog::process();
     crate::threads::start().expect("the runtime threads start");
     let workers = std::env::var(WORKERS).expect("the parent states it").parse().expect("a count");
-    let runtime = crate::runtime::runtime_of(workers).expect("the runtime builds");
+    let runtime = poll_watchdog::runtime::runtime_of(workers).expect("the runtime builds");
     let code = runtime.block_on(async {
         let pair = Pair::start(spin).await;
         let call_ref = pair.ringing_call().await;

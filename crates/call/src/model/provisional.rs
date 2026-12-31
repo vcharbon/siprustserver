@@ -54,6 +54,18 @@ pub struct ProvisionalId {
     pub rseq: RSeq,
 }
 
+impl ProvisionalId {
+    /// Whether the two are equal, the parts that tell most apart read first:
+    /// a walk over a call's provisionals reads a number of each, not a tag.
+    pub fn names_as(&self, other: &ProvisionalId) -> bool {
+        let ProvisionalId { leg, responder_tag, invite_cseq, rseq } = other;
+        self.rseq == *rseq
+            && self.invite_cseq == *invite_cseq
+            && self.responder_tag == *responder_tag
+            && self.leg == *leg
+    }
+}
+
 /// Where the PRACK the responder is owed stands (RFC 3262 §4). Each
 /// provisional is PRACKed at most once toward its responder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

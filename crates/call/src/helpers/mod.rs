@@ -75,7 +75,9 @@ pub use attempt::{
     dialled_leg_ended, end_attempt, find_attempt, join_attempt, next_attempt_id, open_attempt,
     settle_attempts,
 };
-pub use compared::{merge_exempt, same_state, with_later_answer_deadlines, with_own_running};
+pub use compared::{
+    merge_exempt, same_state, with_later_answer_deadlines, with_own_running, without_growth,
+};
 pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
@@ -114,9 +116,9 @@ pub use obligation::{
     restate_leg_invite, restate_retained, retained_for, Scope,
 };
 pub use peering::{
-    a_tag_shown, all_peered_legs, bridged_peer, call_carrying_legs, carries_call, fronting_dialog,
-    get_peer, merge_leg, note_shown, relay_peer_dialog, relay_peer_dialog_ready,
-    resolve_relay_peer, split_leg, RelayPeer,
+    a_tag_shown, all_peered_legs, bridged_peer, carries_call, fronting_dialog, get_peer, merge_leg,
+    note_shown, relay_peer_dialog, relay_peer_dialog_ready, resolve_relay_peer, split_leg,
+    RelayPeer,
 };
 pub use prack_disposition::{
     answerable_shown, named_by, prack_disposition, responder_dialog_carries_prack, AnswerableShown,

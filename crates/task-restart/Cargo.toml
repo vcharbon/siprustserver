@@ -17,8 +17,10 @@ workspace = true
 
 [dependencies]
 observe = { path = "../observe", default-features = false }
+shared-loop = { path = "../shared-loop" }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }

@@ -57,7 +57,7 @@ sip-ids = { path = "../sip-ids" }
 lock-poison = { path = "../lock-poison" }
 task-restart = { path = "../task-restart" }
 # The loops many calls share are taken up by any free thread.
-stealable = { path = "../stealable" }
+shared-loop = { path = "../shared-loop" }
 # The CDR drainer catches a panic of the sink's write (cdr/buffered/drainer.rs).
 futures-util = "0.3"
 # The class a retained emission's ladder paces by (ADR-0032 X3).
@@ -98,7 +98,7 @@ repl-net-testkit = { path = "../repl-net-testkit" }
 # The fixed-key turns the rule-engine `ActionExecutor` draws from in tests.
 sip-ids = { path = "../sip-ids", features = ["testkit"] }
 # A loop beside a slow poll of its runtime, on real threads.
-stealable = { path = "../stealable", features = ["testkit"] }
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
 # The test caller the shell's tests build their calls from.
 b2bua-core = { path = "../b2bua-core", features = ["testkit"] }
 # ADR-0020 X7 refactor gate: the obligation extraction must be effect-multiset

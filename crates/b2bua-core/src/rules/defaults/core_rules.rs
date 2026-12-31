@@ -1018,31 +1018,11 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
             Match::timer()
                 .timer_type(TimerType::TerminatingTimeout)
                 .call_state(CallModelState::Terminating),
-            |ctx| {
-                // A BYE we sent went unanswered within TERMINATING_TIMEOUT_MS (a lost
-                // BYE, a dead UAC/UAS, or proxy churn during teardown). The call is
-                // wedged in Terminating with a non-terminal `ByeSent` leg, so
-                // `is_fully_resolved` never passes, `RemoveCall` is never emitted, and
-                // the call — its `active_calls` slot AND its memory — leaks forever.
-                // Force every still-unresolved leg terminal (mirroring the
-                // `is_fully_resolved` predicate) so the invariant promotes
-                // Terminating→Terminated→RemoveCall and the call is reaped + the
-                // replication delete propagates. If the call already resolved, the
-                // loop yields no actions and this stays the harmless canary it was.
-                let mut actions = Vec::new();
-                for leg in std::iter::once(ctx.call.a_leg()).chain(ctx.call.b_legs().iter()) {
-                    // Force every still-unresolved leg terminal. `leg_is_resolved` also
-                    // covers a leg wedged in `Cancelling` (an internal CANCEL whose 487
-                    // / crossing 200 never arrived): TerminateLeg clears the disposition
-                    // so the deferred termination can finally promote → RemoveCall.
-                    if !call::helpers::leg_is_resolved(leg) {
-                        actions.push(RuleAction::TerminateLeg {
-                            leg_id: leg.leg_id.clone(),
-                            end: LegEnd::Abandon,
-                        });
-                    }
-                }
-                ok(actions)
+            |_| {
+                ok(vec![RuleAction::TerminateCall {
+                    cause: TerminationCause::Supervisor,
+                    by_leg: None,
+                }])
             },
         )
         .runs_while_terminating(),
@@ -1064,7 +1044,7 @@ fn unmodelled(method: &Method) -> bool {
 
 /// The three `RAck` tokens a PRACK carries (RFC 3262 §7.2), or `None` when it
 /// carries no readable `RAck`.
-fn rack_tokens(req: &SipRequest) -> Option<RAckTokens> {
+pub(crate) fn rack_tokens(req: &SipRequest) -> Option<RAckTokens> {
     let rack = req.header::<RAck>().and_then(Result::ok)?;
     Some(RAckTokens {
         rseq: RSeq(rack.rseq()),

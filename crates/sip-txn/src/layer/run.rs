@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
+use shared_loop::LoopPulse;
 use sip_net::UdpPacket;
 use tokio::sync::mpsc;
 use tokio_util::time::DelayQueue;
 
-use crate::pulse::LoopPulse;
 use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 
 use super::handle::{Command, Forget};

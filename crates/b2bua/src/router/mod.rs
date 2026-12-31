@@ -14,8 +14,8 @@
 //! `session_gone_gate` the drop of a relay session gone that names no live
 //! call of its incarnation here,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
-//! held to, `turn_mark` a turn's marks at the turn-point
-//! seam, `callouts` the fire-and-forget
+//! held to, `going_away` what a message on a call going away costs the others,
+//! `turn_mark` a turn's marks at the turn-point seam, `callouts` the fire-and-forget
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
 //! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
@@ -68,6 +68,11 @@ mod foreign_copy;
 #[cfg(test)]
 mod foreign_copy_tests;
 mod generation_missing;
+mod going_away;
+#[cfg(test)]
+mod going_away_messages_tests;
+#[cfg(test)]
+mod going_away_turn_tests;
 mod inbox;
 mod incarnation_gate;
 mod ingress;
@@ -114,6 +119,8 @@ mod record_cap_tests;
 mod refer_result;
 mod refresh;
 mod refused_request;
+#[cfg(test)]
+mod refused_request_tests;
 mod release;
 mod reply_to;
 mod resend;
@@ -553,7 +560,7 @@ pub async fn run(
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
     let mut caught_up = caught_up::CaughtUpWrites::default();
-    let mut panics = intake::PanicRun::default();
+    let mut panics = shared_loop::PanicRun::new("the router only panics: its loop ends");
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
         let work =
@@ -571,12 +578,13 @@ pub async fn run(
         for _ in 0..thaw_hold::FREED_PER_TURN {
             let freed = ctx.thaw.as_ref().and_then(|fence| thaw.next_free(fence));
             let Some((ev, arrival)) = freed else { break };
-            let reclaiming = intake::Reclaiming {
+            let amid = intake::Amid {
                 bulk: &mut bulk,
                 readmission: &mut readmission,
                 parks: &mut parks,
+                panics: &mut panics,
             };
-            panics.note(intake::take(&ctx, ev, arrival, reclaiming, None).await);
+            intake::take(&ctx, ev, arrival, amid, None).await;
         }
         let mut cmds = Vec::new();
         match work {
@@ -590,18 +598,18 @@ pub async fn run(
                         }
                     }
                 } else {
-                    let reclaiming = intake::Reclaiming {
+                    let amid = intake::Amid {
                         bulk: &mut bulk,
                         readmission: &mut readmission,
                         parks: &mut parks,
+                        panics: &mut panics,
                     };
-                    let taken = intake::take(&ctx, ev, arrival, reclaiming, Some(&mut thaw));
-                    panics.note(taken.await);
+                    intake::take(&ctx, ev, arrival, amid, Some(&mut thaw)).await;
                 }
             }
             Work::Thawed => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
-            Work::Repl(cmd) => cmds.extend(readmission.admit(cmd)),
+            Work::Repl(cmd) => cmds.extend(readmission::admit(&ctx, &mut readmission, cmd)),
             Work::Released(released) => {
                 if released.arm || !released.deferred.is_empty() {
                     let (deferred, then) = (released.deferred, released.cmds);

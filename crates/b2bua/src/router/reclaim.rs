@@ -23,6 +23,7 @@ mod ending;
 mod meeting;
 mod panicked_restore;
 mod reap;
+mod write_or_meet;
 #[cfg(test)]
 pub(super) use bulk::bench::{answered_trunk_call, status_kb, Shape};
 use bulk::reclaim_into_live;
@@ -34,6 +35,7 @@ pub(super) use meeting::meet_live;
 #[cfg(test)]
 pub(super) use parked_probe_tests::backups_probe;
 pub(crate) use reap::reap_expired_replicas;
+pub(super) use write_or_meet::write_or_meet;
 
 /// Apply a backup's reverse-flushed copy that the puller just landed in our
 /// `pri:{self}` partition (ADR-0014 Reclaim-tail reconcile, extended to the

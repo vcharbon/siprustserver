@@ -91,7 +91,7 @@ fn a_started_watchdog_keeps_running_on_a_second_start() {
 #[test]
 fn a_runtime_thread_registers_the_thread_that_serves_it() {
     let watchdog = Watchdog::new();
-    let runtime = watchdog.runtime_thread("watched", 256 * 1024).expect("the thread starts");
+    let runtime = watchdog.runtime_thread("watched").expect("the thread starts");
     let (polled, tid) = mpsc::channel();
     runtime.spawn(async move {
         let _ = polled.send(schedstat::own_tid().expect("tid"));
@@ -104,7 +104,7 @@ fn a_runtime_thread_registers_the_thread_that_serves_it() {
 /// runtimes share no thread.
 #[test]
 fn a_task_on_a_thread_of_its_own_runs_while_its_spawner_is_held() {
-    let runtime = unwatched_thread("test", 1 << 20).expect("the thread starts");
+    let runtime = unwatched_thread("test").expect("the thread starts");
     let (ran, done) = mpsc::channel();
     runtime.spawn(async move {
         let _ = ran.send(std::thread::current().name().map(str::to_owned));

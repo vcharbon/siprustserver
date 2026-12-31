@@ -1,9 +1,14 @@
-//! A request of a live call the router answers without running the rules: one
+//! A request of a call the router answers without running the rules: one
 //! the dialog gate refused or answered on an ending dialog (RFC 3261
 //! §12.2.2), a CANCEL matching no transaction (§9.2). It is a message of the
 //! call's as any other: it counts in the call's window, and the record that
 //! keeps it is held to the record-size cap (ADR-0057). Past a limit the call
 //! ends as that limit ends it, behind the answer this request is owed.
+//!
+//! On a call going away it draws the same answer and counts the same, and is no
+//! write, kept as any other message there ([`super::going_away`]). What the
+//! backup then lacks is the last CSeq of a dialog being ended, where no request
+//! is acted on.
 
 use std::sync::Arc;
 
@@ -33,13 +38,17 @@ pub(super) struct Refused<'a> {
 /// Land `refused` on `call` and answer it behind what it lands: the ring
 /// records it and its answer as a turn of their own, and the version of a
 /// description it carries counts as one its sender stated
-/// ([`relay::note_stated`]), no far party receiving it. The record is written to
-/// the change log only when the request was taken in order, a change its
-/// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
-/// and the next write carries it. A call past a limit of its window is then
-/// torn down on a turn of its own ([`super::runaway`]), which reads nothing of
-/// `refused`. The record-size cap is told no trigger, so a BYE naming no
-/// dialog has no teardown's exemption. The caller holds the per-call lock.
+/// ([`relay::note_stated`]), no far party receiving it, on a live call: one
+/// going away shows no party another. The record is written to
+/// the change log only when a call not going away took the request in order, a
+/// change its answer waits on (ADR-0055 §3); otherwise the live copy alone is
+/// replaced, and the next write carries it. The write gives way to one the
+/// call's backup stored past the live copy, which the two then meet on
+/// ([`super::reclaim::write_or_meet`]): the request is answered all the same.
+/// A call past a limit of its window is then torn down on a turn of its own
+/// ([`super::runaway`]), which reads nothing of `refused`. The record-size cap
+/// is told no trigger, so a BYE naming no dialog has no teardown's exemption.
+/// The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -51,7 +60,8 @@ pub(super) async fn land(
     let config = ctx.ending_config_of(&call);
     let Refused { event, leg_id, answer, in_order } = refused;
     let passed = count(&config, &mut call, event, &mut turn.notes);
-    if let CallEvent::Sip { message, .. } = event {
+    let live = call.state == CallModelState::Active;
+    if let (true, CallEvent::Sip { message, .. }) = (live, event) {
         relay::note_stated(&mut call, leg_id, message);
     }
     let ring = Ring::of(&config);
@@ -60,8 +70,12 @@ pub(super) async fn land(
         call = ring.refused(call, leg_id, req, answer.as_deref(), now_ms);
         call::helpers::seal_turn(&mut call);
     }
-    let writes_live = call.state == CallModelState::Active && (recorded || in_order);
-    let measured = match super::record_cap::hold(ctx, &call, writes_live, None) {
+    if !live {
+        call =
+            super::going_away::within_the_cap(ctx, ctx.state.resident(call_ref).as_deref(), call);
+    }
+    let writes = live && in_order;
+    let measured = match super::record_cap::hold(ctx, &call, live && (recorded || in_order), None) {
         Ok(measured) => measured,
         Err(tripped) => {
             let safepoint = ctx.state.peek(call_ref);
@@ -72,15 +86,10 @@ pub(super) async fn land(
             return;
         }
     };
-    match measured {
-        Some(measured) if in_order => {
-            ctx.state.write_measured(call, measured);
-        }
-        None if in_order => {
-            ctx.state.write(call);
-        }
-        _ if recorded => ctx.state.update(call),
-        _ => ctx.state.update_quiet(call),
+    if writes {
+        let _ = super::reclaim::write_or_meet(ctx, call, measured);
+    } else {
+        ctx.state.update_unlogged(call);
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
     super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;

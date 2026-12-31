@@ -4,8 +4,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use shared_loop::testkit::on_one_of_two_threads;
 use sip_net::{BindUdpOpts, PreIngressAction, RealSignalingNetwork, SignalingNetwork};
-use stealable::testkit::on_one_of_two_threads;
 
 /// More datagrams than one budget reads, and fewer than a default receive
 /// buffer holds.

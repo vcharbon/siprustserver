@@ -85,7 +85,8 @@ pub struct B2buaConfig {
     /// [`new_call_queue_headroom`](Self::new_call_queue_headroom).
     pub new_call_queue_headroom_percent: u8,
     /// The SIP messages a call may take in one window, the time between two
-    /// keepalive fires, the first from its INVITE: past them it ends. Each
+    /// keepalive fires, the first from its INVITE: past them it ends, a call
+    /// already going away past twice as many. Each
     /// request, ACK and CANCEL included, and each response the transaction
     /// layer hands the call counts, one dropped unread too; what the node sends
     /// or the layer absorbs (a 100, a retransmission) does not (ADR-0057 §1).

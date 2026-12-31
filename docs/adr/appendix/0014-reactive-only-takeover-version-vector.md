@@ -487,17 +487,21 @@ no axis moves, nothing flushes. The quiet list is closed
    neither a 2xx's ACK nor a refusal's (RFC 3261 §17.2.1), and no ACK is owed
    toward the peer for it (§13.2.2.4),
 5. an inbound copy of such a final owed no re-ACK (ADR-0057 §10), or of a
-   final no leg holds whose answer the shell's book absorbed (ADR-0063 §2).
+   final no leg holds whose answer the shell's book absorbed (ADR-0063 §2),
+6. on a call going away, any message that changes no compared field of the
+   record and sends no request of the stack's own (ADR-0057 §4), and on a live
+   one a request refused out of order (`b2bua/src/router/refused_request.rs`):
+   both outside the list and its metric (`b2bua/src/router/going_away.rs`).
 
 A rung is quiet only while the ladder goes on: a copy left and the next rung
 is armed, so the body differs from the last write by the rung index and the
 rung timer's due instant. The class is decided from the turn's effect set,
 not from the action that repeated: a quiet turn is one outbound repeat of the
 retained datagram on an `Active` call, and for a rung its own re-arm, and
-nothing else; an absorbed ACK or final's copy is a turn with no effect at all that leaves the
+nothing else, item 6 apart; an absorbed ACK or final's copy is a turn with no effect at all that leaves the
 body as the rules read it. The rung that ceases the ladder, a spent fire, a give-up, a
-keepalive OPTIONS turn, a request refused into the message ring, a re-ACK a
-rule emits beside a BYE or a CDR event, a re-ACK on a terminating call and
+keepalive OPTIONS turn, a request refused in order on a live call, a re-ACK a
+rule emits beside a BYE or a CDR event and
 every other turn is a write and bumps. A transaction-level retransmission
 never reaches the call model. A turn that passes a limit of the call's window is
 the teardown, never quiet.

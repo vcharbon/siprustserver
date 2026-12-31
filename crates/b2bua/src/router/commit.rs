@@ -10,7 +10,9 @@
 //! watchdog read stuck, fenced off before its call's discharge, stops at the
 //! next of the commit's fence checks (ADR-0057 §6). The model invariants and
 //! the stated text a turn's messages left out are reported only for a turn
-//! whose record the commit keeps: a turn a cap discards reads nothing.
+//! whose record the commit keeps: a turn a cap discards reads nothing. They,
+//! and the turn's notes, precede the write, so one that gives way to the
+//! backup's has reported them.
 
 mod held;
 mod rider;
@@ -27,6 +29,7 @@ use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage, SipRequest};
 
 use super::departure::primary_departed;
+use super::going_away;
 use super::release::{release_call, ReleaseKind};
 use super::turn_mark::{reach, TurnKind};
 use super::RouterCtx;
@@ -34,7 +37,7 @@ use crate::effects::{
     BufferedObservabilityEffect, CriticalStateEffect, FireAndForgetEffect, HandlerEffects,
     HandlerResult, QuietTurn, SoftBoundedEffect,
 };
-use crate::store::Measured;
+use crate::store::{Measured, StoreError};
 use crate::turn_probe::TurnPoint;
 use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
@@ -53,6 +56,9 @@ enum CommitKind {
     /// Replaces the live copy of a terminated call the turn does not remove,
     /// logging nothing.
     Update,
+    /// Replaces the live copy of a call going away on a message that changed
+    /// nothing of it ([`super::going_away`]), and writes nothing.
+    Unchanged,
     /// Writes the record: `Terminating` too, whose teardown a reclaim racing
     /// the in-flight BYE resumes from the written `our_cseq`.
     Write,
@@ -76,6 +82,11 @@ impl CommitKind {
     /// The turn ends the call here.
     fn removes(self) -> bool {
         matches!(self, Self::DeleteBeforeSend | Self::DeleteAfterDrain)
+    }
+
+    /// The turn neither writes nor ends the call's record.
+    fn leaves_the_record(self) -> bool {
+        matches!(self, Self::Quiet(_) | Self::Unchanged)
     }
 }
 
@@ -165,10 +176,9 @@ struct Prepared<'a> {
 }
 
 impl Prepared<'_> {
-    /// The turn writes the record of a live call: the one write the
-    /// record-size cap holds.
-    fn writes_live(&self) -> bool {
-        self.commit == CommitKind::Write && self.call.state == CallModelState::Active
+    /// The turn writes its call's record.
+    fn writes(&self) -> bool {
+        self.commit == CommitKind::Write
     }
 }
 
@@ -181,7 +191,8 @@ impl Prepared<'_> {
 /// thaw fence holds or rechecks lands once the call's backup caught up, and
 /// not at all when that backup wrote the call meanwhile ([`thaw_landing`]):
 /// the request `trigger` carries is then left unanswered for its next copy.
-/// `false`
+/// Nor does a turn whose write gives way to one that backup had stored past
+/// the copy the turn read ([`persist`]): the two copies meet. `false`
 /// when it tripped or landed nothing, so no outbox entry took what the layer
 /// holds for `trigger` ([`release_untaken`]).
 pub(super) async fn commit_turn(
@@ -193,9 +204,8 @@ pub(super) async fn commit_turn(
     trigger: Option<&CallEvent>,
     notes: Option<&mut TurnScope>,
 ) -> bool {
-    if thaw_landing::reads_the_store(ctx, call_ref)
-        && Box::pin(thaw_landing::superseded(ctx, call_ref)).await
-    {
+    let checked = thaw_landing::reads_the_store(ctx, call_ref);
+    if checked && Box::pin(thaw_landing::superseded(ctx, call_ref)).await {
         drop(result);
         if let Some(scope) = notes {
             super::notes::drain_discarded(ctx, scope);
@@ -207,12 +217,18 @@ pub(super) async fn commit_turn(
         drain_notes(ctx, call_ref, notes);
         return true;
     };
-    match super::record_cap::hold(ctx, &prepared.call, prepared.writes_live(), trigger) {
+    match super::record_cap::hold(ctx, &prepared.call, prepared.writes(), trigger) {
         Ok(measured) => {
+            if checked && !prepared.commit.leaves_the_record() {
+                thaw_landing::records(ctx, call_ref);
+            }
             report_model(ctx, call_ref, &prepared, turn);
             drain_notes(ctx, call_ref, notes);
-            write_and_send(ctx, call_ref, prepared, measured, now_ms).await;
-            true
+            let landed = write_and_send(ctx, call_ref, prepared, measured, now_ms).await;
+            if !landed {
+                Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
+            }
+            landed
         }
         Err(tripped) => {
             drop(prepared);
@@ -239,7 +255,9 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
 /// Commit `result`, the safepoint of `call_ref`'s failed turn, past a
 /// per-call cap ([`super::tripped::fail_turn`]) or panicked
 /// ([`super::panicked`]), as [`commit_turn`] does with the record-size cap
-/// off: the record is the call before that turn, its event settled.
+/// off: the record is the call before that turn, its event settled. It gives
+/// way to the backup's write as a turn does; the request the failed turn took
+/// is its caller's to answer or let go.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -287,8 +305,15 @@ fn prepare<'a>(
     let mut result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
     super::dialled_peer::name(ctx, &mut result);
     let kind = TurnKind::of(&result, received);
-    let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
-    let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
+    let resident = ctx.state.resident(call_ref);
+    let awaited_before = resident.as_ref().is_some_and(|c| !c.awaited.is_empty());
+    let mut commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
+    if commit == CommitKind::Write
+        && going_away::unwritten(trigger, resident.as_deref(), &result.call)
+    {
+        commit = CommitKind::Unchanged;
+        result.call = going_away::within_the_cap(ctx, resident.as_deref(), result.call);
+    }
     let cdr =
         result.effects.buffered.iter().any(|e| matches!(e, BufferedObservabilityEffect::WriteCdr));
     let HandlerResult { call, effects } = result;
@@ -336,14 +361,15 @@ fn report_model(
 }
 
 /// Write the `prepared` turn's record, `measured` when the record-size cap
-/// held it, and queue what it sends behind the write.
+/// held it, and queue what it sends behind the write. `false` when the write
+/// gave way to the backup's ([`persist`]): the turn sends and arms nothing.
 async fn write_and_send(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     prepared: Prepared<'_>,
     measured: Option<Measured>,
     now_ms: i64,
-) {
+) -> bool {
     let Prepared {
         call,
         effects,
@@ -357,9 +383,10 @@ async fn write_and_send(
         cancel,
     } = prepared;
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
-    let wrote = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
+    let written = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
+    let Ok(wrote) = written else { return false };
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     super::quiesced::rearm_after_answer(ctx, call_ref, awaited_before, &call).await;
@@ -386,14 +413,14 @@ async fn write_and_send(
             ..TurnEntry::new(ctx, call_ref, call, now_ms, effects.outbound, mark)
         };
         if fenced(ctx, call_ref) {
-            return;
+            return true;
         }
         note_rewrites(ctx, &effects.buffered);
         push(ctx, call_ref, entry).await;
         admission.sent(ctx);
         ctx.outboxes.drained(call_ref).await;
         release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
-        return;
+        return true;
     }
     let mut relinquish = Vec::new();
     for eff in effects.critical {
@@ -447,13 +474,13 @@ async fn write_and_send(
         ..TurnEntry::new(ctx, call_ref, call, now_ms, effects.outbound, mark)
     };
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
     note_rewrites(ctx, &effects.buffered);
     push(ctx, call_ref, entry).await;
     admission.sent(ctx);
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
 
     // A turn that ends the call releases it once its outbox drained: the call
@@ -461,7 +488,7 @@ async fn write_and_send(
     if commit.removes() {
         ctx.outboxes.drained(call_ref).await;
         if fenced(ctx, call_ref) {
-            return;
+            return true;
         }
         if commit == CommitKind::DeleteAfterDrain {
             ctx.state.log_delete(call_ref);
@@ -473,13 +500,18 @@ async fn write_and_send(
             let _ = ctx.reentry_tx.send(ev.stamped(&incarnation));
         }
     }
+    true
 }
 
 /// Persist `call` as `commit` states, a write carrying the body `measured`
 /// built. A commit that ends the call enqueues its CDR (`cdr`) first: a record
 /// here that reads ended has its CDR written, and a CDR write that panics
 /// leaves the call live for the reaper's verdict, which writes it (ADR-0020
-/// X6). `true` when the record was logged for the call's backup.
+/// X6), so it takes the place of whatever the call's backup stored: the call
+/// is over on both sides. A write that leaves the call live gives way to one
+/// the backup stored past the live copy, its ending included
+/// ([`write_or_meet`](super::reclaim::write_or_meet)). `Ok` says whether the
+/// record was logged for the call's backup.
 async fn persist(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -488,35 +520,38 @@ async fn persist(
     cdr: bool,
     measured: Option<Measured>,
     now_ms: i64,
-) -> bool {
+) -> Result<bool, StoreError> {
     if commit.removes() {
         if cdr {
             ctx.cdr.write(call, now_ms).await;
         }
         if fenced(ctx, call_ref) {
-            return false;
+            return Ok(false);
         }
     }
     match commit {
         CommitKind::Quiet(kind) => {
             ctx.state.update_quiet(Arc::clone(call));
             ctx.metrics.record_quiet_turn(kind.kind());
-            false
+            Ok(false)
+        }
+        CommitKind::Unchanged => {
+            ctx.state.update_quiet(Arc::clone(call));
+            Ok(false)
         }
         CommitKind::Update => {
             ctx.state.update(Arc::clone(call));
-            false
+            Ok(false)
         }
-        CommitKind::Write | CommitKind::DeferToPrimary => match measured {
-            Some(measured) => ctx.state.write_measured(Arc::clone(call), measured),
-            None => ctx.state.write(Arc::clone(call)),
-        },
-        CommitKind::DeleteAfterDrain => ctx.state.write(Arc::clone(call)),
+        CommitKind::Write | CommitKind::DeferToPrimary => {
+            super::reclaim::write_or_meet(ctx, Arc::clone(call), measured)
+        }
+        CommitKind::DeleteAfterDrain => Ok(ctx.state.write(Arc::clone(call))),
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
             ctx.state.log_delete(call_ref);
-            backed
+            Ok(backed)
         }
     }
 }
@@ -649,5 +684,7 @@ async fn push(ctx: &Arc<RouterCtx>, call_ref: &str, entry: TurnEntry) {
 
 #[cfg(test)]
 mod cdr_first_tests;
+#[cfg(test)]
+mod gives_way_tests;
 #[cfg(test)]
 mod tests;

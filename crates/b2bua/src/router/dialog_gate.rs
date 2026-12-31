@@ -3,8 +3,8 @@
 //! 500, 200 (an OPTIONS stating what this stack supports, §11.2), 487, 420
 //! (an option tag required that this stack does not understand, §8.2.2.3) or
 //! 400 (a REFER without exactly one Refer-To value, RFC 3515 §2.4.2) or 422
-//! (a session interval below its floor, RFC 4028 §8.1), each under the call's
-//! stated headers — and whether another owner served
+//! (a session interval below its floor, RFC 4028 §8.1) or 488 (a description
+//! past its bound, RFC 3261 §21.4.26), each under the call's stated headers — and whether another owner served
 //! the call is read off this node's topology for the ACK the verdict asks it
 //! of. An ACK that proves nothing on a call no other owner served has a metric,
 //! and so has a 2xx to an INVITE whose round ended; a 1xx to a leg's dialling
@@ -14,12 +14,12 @@
 use call::helpers::Resolved;
 use call::Call;
 use sip_ids::TurnIds;
-use sip_message::{Method, SipMessage, SipResponse};
+use sip_message::{Method, PastDescription, SipMessage, SipResponse};
 
 use super::resolve::Resolution;
 use super::responses::{
     build_200, build_200_advertising, build_400, build_420, build_422, build_481, build_487,
-    build_bare_500,
+    build_488, build_bare_500,
 };
 use super::RouterCtx;
 use b2bua_core::dialog_gate::{verdict, Verdict};
@@ -35,6 +35,9 @@ pub(super) enum Gate {
     /// caller to send through the call's outbox, and the dialog it was taken
     /// in order on, if any.
     Answered { answer: Option<Box<SipResponse>>, in_order: Option<Resolved> },
+    /// A message carrying a description past this part of its bound that
+    /// nothing can refuse: it reaches no rule, and the call ends.
+    EndsCall(PastDescription),
     /// A response that answers nothing of this stack's, dropped unread.
     Dropped,
     /// A response owed nothing, dropped unread and unanswered: a 2xx to an
@@ -57,6 +60,10 @@ pub(super) fn admit(
     let served = || copy_served(ctx, call);
     let refused = match verdict(call, leg_id, event, &ctx.config, served) {
         Verdict::Pass(resolved) => return Gate::Pass(resolved),
+        Verdict::EndsCall(past) => {
+            ctx.metrics.record_description_past_bound(past);
+            return Gate::EndsCall(past);
+        }
         Verdict::Stray => return Gate::Dropped,
         Verdict::RoundEnded => {
             ctx.metrics.bump_late_2xx_dropped();
@@ -83,9 +90,14 @@ pub(super) fn admit(
         Verdict::BadExtension(unsupported) => build_420(req, &unsupported, None),
         Verdict::BadRequest => build_400(req),
         Verdict::IntervalTooSmall(floor) => build_422(req, floor),
+        Verdict::DescriptionTooLarge(past) => {
+            ctx.metrics.record_description_past_bound(past);
+            build_488(req, past)
+        }
         Verdict::OutOfOrder => build_bare_500(req),
         Verdict::NoDialog
         | Verdict::Pass(_)
+        | Verdict::EndsCall(_)
         | Verdict::Drop
         | Verdict::UnexplainedAck
         | Verdict::Stray

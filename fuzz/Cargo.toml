@@ -94,6 +94,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "srtp_unprotect"
+path = "fuzz_targets/srtp_unprotect.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "repl_frame"
 path = "fuzz_targets/repl_frame.rs"
 test = false
@@ -117,6 +124,13 @@ bench = false
 [[bin]]
 name = "relay_core"
 path = "fuzz_targets/relay_core.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sdes_key"
+path = "fuzz_targets/sdes_key.rs"
 test = false
 doc = false
 bench = false

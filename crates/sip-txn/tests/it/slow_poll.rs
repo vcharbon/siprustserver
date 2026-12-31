@@ -4,11 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::testkit::on_one_of_two_threads;
 use sip_message::CustomParser;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{Flood, SimulatedSignalingNetwork};
 use sip_txn::TransactionLayer;
-use stealable::testkit::on_one_of_two_threads;
 
 use crate::common::*;
 

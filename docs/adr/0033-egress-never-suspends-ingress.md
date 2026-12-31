@@ -33,10 +33,10 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    With 1 and 2, one dead L2 peer pins under 0.5 % of a socket; 256 dead peers at once would be
    needed to reach the buffer.
 4. **A recv shard states its liveness.** Each proxy shard stamps the instant it dequeued a
-   packet and clears it on return to waiting (`sip_proxy::liveness::ShardPulse`). A shard on
+   packet and clears it on return to waiting (`shared_loop::LoopPulse`). A shard on
    one packet past `PROXY_SHARD_STALL_MS` (2 000) fails `/readyz` and `/healthz` (ADR-0046 D4)
    and raises `sip_proxy_recv_shards_stalled`. The b2bua's transaction owner and router state
-   theirs the same way (`sip_txn::LoopPulse`, `b2bua::loops`): past `B2BUA_LOOP_STALL_MS`
+   theirs the same way (`b2bua::loops`): past `B2BUA_LOOP_STALL_MS`
    `/ready` and `/healthz` answer 503 and `b2bua_loop_stalled{loop}` rises (`/healthz` counts
    only the time the control thread ran, so a process frozen whole reads live at its thaw); past
    `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, the process exits non-zero. No router turn
@@ -63,10 +63,11 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    the probe witnesses the data path. The poll watchdog watches main, control and repl, never
    cdr (ADR-0057 §6). The main runtime's threads are shared: the loops of the worker and every
    call's turn run on them. A turn that holds one thread stops none of the loops: one out of its
-   cooperative budget, or that yields, is taken up by any free thread (`stealable`), and the
+   cooperative budget, or that yields, is taken up by any free thread (`shared-loop`), and the
    control thread wakes a free one every 10 ms to drive the sockets and timers, which tokio leaves
    to the thread that ran last on them. All stop once every thread is held. The runtime has two
-   threads at least, and `TOKIO_WORKER_THREADS` stated below that refuses boot. A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
+   threads at least, and `TOKIO_WORKER_THREADS` stated below that refuses boot. The proxy serves on
+   the same runtime (`poll_watchdog::runtime`), its shards' loops held to the same. A CDR is handed off by `try_reserve`, a full queue counted as a drop; the
    sink's close waits at most `B2BUA_DRAIN_CDR_FLUSH_MS`; a broker's `connection.blocked` drops
    each record at once, counted `blocked`.
 

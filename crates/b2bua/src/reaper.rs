@@ -111,6 +111,9 @@ pub struct Reaper {
     /// Calls that crossed their lifetime message cap and were sent their one
     /// verdict. Pruned against the live map each sweep.
     capped: Arc<Mutex<Ledger<()>>>,
+    /// Calls going away whose record passed twice its cap and which were sent
+    /// their one verdict. Pruned against the live map each sweep.
+    forced: Arc<Mutex<Ledger<()>>>,
     /// Calls whose dispatch overflow reached its ceiling: swept while Active.
     /// Pruned each sweep.
     condemned: Arc<Mutex<Ledger<()>>>,
@@ -141,6 +144,7 @@ impl Reaper {
             condemned_attempts: Arc::default(),
             overflow_aborts: Arc::default(),
             capped: Arc::default(),
+            forced: Arc::default(),
             reentry_tx,
             metrics,
         }
@@ -157,15 +161,33 @@ impl Reaper {
     /// none past it: the sweep, paced, has what is left (ADR-0020 X6). An abort
     /// the overflow ladder asked for strikes nothing; a trip strikes only a
     /// call not struck yet, or the verdict's own turn, its verdict naming the
-    /// cap (ADR-0057 §4).
+    /// cap (ADR-0057 §4); a description past its bound strikes only a call not
+    /// struck yet. A trip that forces the end of a call going away
+    /// ([`b2bua_core::caps::Tripped::forces_the_end`]) strikes nothing: one
+    /// `fatal-error` verdict ends the call, what it held to send leaving, which
+    /// a discharge would drop.
     pub fn report(&self, call_ref: &str, failure: HandlerFailure) {
         if failure == HandlerFailure::Aborted && ledger(&self.overflow_aborts).remove(call_ref) {
             return;
         }
+        if let HandlerFailure::Tripped(t) = failure {
+            if t.forces_the_end() {
+                if ledger(&self.forced).write(call_ref).1 {
+                    let payload = serde_json::json!({ "cap": t.cap.label() });
+                    self.send_verdict(call_ref, OUTCOME_FATAL, payload);
+                }
+                return;
+            }
+        }
         let strike = {
             let mut strikes = ledger(&self.strikes);
             let struck = strikes.contains(call_ref);
-            if matches!(failure, HandlerFailure::Tripped(t) if !t.verdict) && struck {
+            let once = match failure {
+                HandlerFailure::Tripped(t) => !t.verdict,
+                HandlerFailure::PastDescription(_) => true,
+                HandlerFailure::Panicked | HandlerFailure::Aborted => false,
+            };
+            if once && struck {
                 return;
             }
             let (s, _) = strikes.write(call_ref);
@@ -182,6 +204,9 @@ impl Reaper {
             HandlerFailure::Tripped(t) => {
                 serde_json::json!({ "strike": strike, "cap": t.cap.label() })
             }
+            HandlerFailure::PastDescription(past) => {
+                serde_json::json!({ "strike": strike, "description": past.label() })
+            }
             HandlerFailure::Panicked => serde_json::json!({ "strike": strike, "panicked": true }),
             HandlerFailure::Aborted => serde_json::json!({ "strike": strike }),
         };
@@ -189,10 +214,11 @@ impl Reaper {
     }
 
     /// Forget what the reaper holds of `call_ref`, released from this node:
-    /// its strikes and its lifetime-cap mark.
+    /// its strikes and the marks of its verdicts sent once.
     pub fn forget(&self, call_ref: &str) {
         ledger(&self.strikes).remove(call_ref);
         ledger(&self.capped).remove(call_ref);
+        ledger(&self.forced).remove(call_ref);
     }
 
     /// Hears a call whose dispatch overflow reached its ceiling: it is
@@ -333,12 +359,14 @@ impl Reaper {
         let condemned_attempts = gone(listing(&self.condemned_attempts));
         let overflow_aborts = gone(listing(&self.overflow_aborts));
         let capped = gone(listing(&self.capped));
+        let forced = gone(listing(&self.forced));
         between();
         prune(&self.strikes, strikes);
         prune(&self.attempts, attempts);
         prune(&self.condemned_attempts, condemned_attempts);
         prune(&self.overflow_aborts, overflow_aborts);
         prune(&self.capped, capped);
+        prune(&self.forced, forced);
     }
 
     /// One rung of `call_ref`'s escalation on `ladder`: the verdict `verdict`

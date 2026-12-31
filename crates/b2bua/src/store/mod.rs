@@ -445,10 +445,21 @@ impl CallState {
     /// outside the map lock: the caller holds the call's own.
     pub fn update(&self, call: impl Into<Arc<Call>>) {
         let call = call.into();
-        let Some(resident) = self.resident(&call.call_ref) else {
-            return;
-        };
-        let changed = !call::helpers::same_state(&resident, &call);
+        if let Some(changed) = self.changes_state(&call) {
+            self.update_counted(call, changed);
+        }
+    }
+
+    /// Whether `call` changes a compared field of its resident copy
+    /// ([`call::helpers::same_state`]); `None` when none is resident.
+    fn changes_state(&self, call: &Call) -> Option<bool> {
+        let resident = self.resident(&call.call_ref)?;
+        Some(!call::helpers::same_state(&resident, call))
+    }
+
+    /// [`update`](Self::update), with what [`changes_state`](Self::changes_state)
+    /// read of `call`.
+    fn update_counted(&self, call: Arc<Call>, changed: bool) {
         let keys = call_index_keys(&call);
         let mut inner = self.locked();
         if let Some(t) = inner.topologies.get_mut(&call.call_ref) {
@@ -470,6 +481,18 @@ impl CallState {
         let released = self.replace_locked(&mut inner, call, keys);
         drop(inner);
         drop(released);
+    }
+
+    /// Replace the in-memory call with a record nobody writes, the next write
+    /// carrying it: no counter moves ([`update_quiet`](Self::update_quiet))
+    /// unless a compared field changed, which [`update`](Self::update) stamps.
+    pub fn update_unlogged(&self, call: impl Into<Arc<Call>>) {
+        let call = call.into();
+        let resident = self.resident(&call.call_ref);
+        match resident.is_some_and(|resident| call::helpers::same_state(&resident, &call)) {
+            true => self.update_quiet(call),
+            false => self.update(call),
+        }
     }
 
     /// Put `call`, indexed under `keys`, in place of its resident copy.
@@ -614,8 +637,8 @@ impl CallState {
     }
 
     /// Like [`peek_reclaimable`](Self::peek_reclaimable) but it reads an expired
-    /// body too (`peek_body_raw`): a reverse-flushed *terminal* the live primary is
-    /// about to meet is met whatever its TTL, so the reconcile writes its CDR.
+    /// body too: a reverse-flushed *terminal* the live primary is about to meet
+    /// is met whatever its TTL, so the reconcile writes its CDR.
     /// Used by the reverse-flush reconcile to classify the body; a non-terminal one
     /// is then materialised through the TTL-gated read. Returns the decoded call
     /// plus its persisted receive-time clock-skew offset (`0` when none).
@@ -625,17 +648,16 @@ impl CallState {
         if role != PartitionRole::Primary {
             return None;
         }
-        let body = repl.peek_body_raw(role, &primary, call_ref).await?;
-        let copy = envelope::decode(&self.codec, &body).ok()?;
-        let skew = repl.skew_offset_ms(call_ref).unwrap_or(0);
-        Some((copy, skew))
+        let (body, skew) = repl.body_and_skew(role, &primary, call_ref, true)?;
+        Some((envelope::decode(&self.codec, &body).ok()?, skew))
     }
 
     /// The one narrow partition read behind [`peek_replica`](Self::peek_replica)
-    /// and [`peek_reclaimable`](Self::peek_reclaimable): the TTL-gated `get_call`
-    /// of `call_ref` in the partition this node holds for it, which must be
-    /// `required`. Every miss is typed so the router can tell a ref this node
-    /// plays the other role for from a body that is gone or unreadable.
+    /// and [`peek_reclaimable`](Self::peek_reclaimable): the TTL-gated body
+    /// of `call_ref`, with the clock offset of that same write, in the partition
+    /// this node holds for it, which must be `required`. Every miss is typed so
+    /// the router can tell a ref this node plays the other role for from a body
+    /// that is gone or unreadable.
     async fn read_partition(
         &self,
         required: PartitionRole,
@@ -646,14 +668,9 @@ impl CallState {
         if role != required {
             return Err(ReplicaMiss::WrongRole);
         }
-        let body = repl
-            .get_call(role, &primary, call_ref)
-            .await
-            .ok()
-            .flatten()
-            .ok_or(ReplicaMiss::Absent)?;
+        let (body, skew) =
+            repl.body_and_skew(role, &primary, call_ref, false).ok_or(ReplicaMiss::Absent)?;
         let copy = envelope::decode(&self.codec, &body).map_err(|_| ReplicaMiss::Undecodable)?;
-        let skew = repl.skew_offset_ms(call_ref).unwrap_or(0);
         Ok((copy, skew))
     }
 
@@ -678,15 +695,9 @@ impl CallState {
     /// replicas keep the long backstop (refreshed every keepalive), so a held call's
     /// replica never expires mid-call.
     pub fn flush_with_ttl(&self, call: &Call, ttl_ms: i64) {
-        self.flush_carrying(call, ttl_ms, None);
-    }
-
-    /// Like [`flush_with_ttl`](Self::flush_with_ttl), the body written around
-    /// `inner` when the caller holds the codec's body of `call`.
-    fn flush_carrying(&self, call: &Call, ttl_ms: i64, inner: Option<Vec<u8>>) {
         // The authoritative envelope is the store's (bumped by `update`).
         let stored = self.topology(&call.call_ref);
-        let _ = self.flush_at(call, ttl_ms, inner, stored, None);
+        let _ = self.flush_at(call, ttl_ms, None, stored, None);
     }
 
     pub fn active_count(&self) -> usize {

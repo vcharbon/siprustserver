@@ -340,7 +340,7 @@ Definitions: [media-relay.md](docs/glossary/media-relay.md).
 - **Media relay**: what forwards a call's media datagrams between its two far parties, unread.
 - **Relay session**: one call's media path through a media relay, named by its controller.
 - **Relay side**: one end of a relay session: a port pair facing one far party.
-- **Relay interface**: the network interface a relay side opens on, named in the opening of its session.
+- **Relay interface**: the network interface a relay side opens on.
 - **Port pair**: a relay side's local ports, RTP on the even one and RTCP on the odd one above.
 - **Far address**: the address a relay side's controller states for its far party.
 - **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component.
@@ -364,7 +364,8 @@ Definitions: [rtp-wire.md](docs/glossary/rtp-wire.md).
 - **Extended sequence number** (`ExtendedSeq`): a sequence number with its stream's wraps counted above it.
 - **Arrival**: what a sequence number is to its stream so far.
 - **Reception**: the RFC 3550 A.3 figures of one source a report block carries.
-- **Shared port**: a port carrying RTP and RTCP, told apart by the second octet.
+- **Shared port**: a port carrying both RTP and RTCP.
+- **Packet index** (SRTP): a sequence number under its rollover counter.
 
 ## RTP player vocabulary
 

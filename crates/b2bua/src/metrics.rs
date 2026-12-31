@@ -641,6 +641,7 @@ impl B2buaMetrics {
         rows.retransmits.render(&mut s);
         rows.outbound_unsent.render(&mut s);
         rows.legs_not_dialled.render(&mut s);
+        rows.descriptions_past_bound.render(&mut s);
         rows.unroutable_dropped.render(&mut s);
         rows.unroutable_refused.render(&mut s);
         rows.unroutable_internal.render(&mut s);

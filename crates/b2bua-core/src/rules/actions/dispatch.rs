@@ -159,6 +159,7 @@ impl ActionExecutor<'_> {
             RuleAction::TerminateCall { cause, by_leg } => {
                 let now_ms = self.now_ms;
                 settle(call, fx, Legs::Every, Cause::LegEnd(self), now_ms);
+                self.release_held(call, fx);
                 terminate_all(call, self.now_ms, *cause, by_leg.clone());
             }
             RuleAction::BeginTermination { reason, cause, by_leg } => {

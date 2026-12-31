@@ -14,9 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_http::{FitFn, Fitness, LiveFn, ProbeState, ReadyFn};
-use sip_clock::Clock;
+use shared_loop::LoopPulse;
 use sip_proxy::health::{FirstView, WorkerReach};
-use sip_proxy::liveness::ShardPulse;
 use sip_proxy::registry::WorkerRegistry;
 
 use crate::external_face::FaceMonitor;
@@ -112,8 +111,8 @@ pub struct ProxyProbes {
 pub struct ProbeSources {
     /// Latched by SIGTERM.
     pub draining: Arc<AtomicBool>,
-    pub pulse: Arc<ShardPulse>,
-    pub clock: Clock,
+    /// Of each recv shard.
+    pub pulses: Vec<Arc<LoopPulse>>,
     /// A shard on one packet longer than this is stalled.
     pub stall_ms: u64,
     pub registry: Arc<dyn WorkerRegistry>,
@@ -132,8 +131,7 @@ pub struct ProbeSources {
 pub fn probes(sources: ProbeSources) -> ProxyProbes {
     let ProbeSources {
         draining,
-        pulse,
-        clock,
+        pulses,
         stall_ms,
         registry,
         first_view,
@@ -141,9 +139,8 @@ pub fn probes(sources: ProbeSources) -> ProxyProbes {
         reach,
         isolation_window,
     } = sources;
-    let stalled = Arc::new(move || {
-        !pulse.stalled(u64::try_from(clock.now_ms()).unwrap_or(0), stall_ms).is_empty()
-    });
+    let threshold = Duration::from_millis(stall_ms);
+    let stalled = Arc::new(move || pulses.iter().any(|pulse| pulse.stalled(threshold)));
     let face_usable = Arc::new(move || external_face.as_ref().is_none_or(|face| face.usable()));
     let ready: ReadyFn = {
         let (stalled, face_usable, registry, first_view) =

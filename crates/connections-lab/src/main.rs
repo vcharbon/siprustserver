@@ -35,15 +35,10 @@ fn clock() -> Result<Clock, String> {
 
 fn main() -> ExitCode {
     match Verb::parse() {
-        Verb::Proxy => {
-            let serving = logged("connections-lab-proxy", serve_proxy());
-            let to_its_end = async {
-                if serving.await != ExitCode::SUCCESS {
-                    std::process::exit(1);
-                }
-            };
-            sip_proxy_runner::runtime::block_on(to_its_end)
-        }
+        Verb::Proxy => sip_proxy_runner::runtime::block_on(
+            "connections-lab-proxy",
+            logged("connections-lab-proxy", serve_proxy()),
+        ),
         Verb::Worker => b2bua_runner_kit::runtime::block_on(
             "connections-lab-worker",
             logged("connections-lab-worker", serve_worker()),

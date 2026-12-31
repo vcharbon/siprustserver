@@ -5,9 +5,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use media_relay_core::Place;
+use shared_loop::AbortOnDrop;
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint, UdpPacket};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::contained::contained_task;
@@ -40,7 +40,7 @@ pub(crate) struct Datagram {
 /// the reader and every sender on its endpoint are gone.
 pub(crate) struct BoundPort {
     endpoint: Arc<dyn UdpEndpoint>,
-    reader: Option<JoinHandle<()>>,
+    reader: Option<AbortOnDrop>,
 }
 
 /// The datagrams an unbound port received and handed to no one. Those its
@@ -75,10 +75,10 @@ impl BoundPort {
     /// of the bind numbered `bind`.
     pub(crate) fn read(&mut self, place: Place, bind: u64, arrivals: mpsc::Sender<Arrival>) {
         let endpoint = self.endpoint.clone();
-        self.reader = Some(tokio::spawn(stealable::run(async move {
+        self.reader = Some(AbortOnDrop(tokio::spawn(shared_loop::run(async move {
             let _ = contained_task(hand_over(endpoint, place, bind, &arrivals)).await;
             let _ = arrivals.send(Arrival { place, bind, datagram: None }).await;
-        })));
+        }))));
     }
 
     /// The datagrams that found no room at the port, its socket's included.
@@ -94,20 +94,12 @@ impl BoundPort {
     /// the address is free on the network, once no owner holds the endpoint.
     pub(crate) async fn unbind(mut self) -> Lost {
         if let Some(mut reader) = self.reader.take() {
-            reader.abort();
-            let _ = (&mut reader).await;
+            reader.0.abort();
+            let _ = (&mut reader.0).await;
         }
         self.endpoint.close().await;
         let unread = u64::try_from(self.endpoint.queue_depth()).unwrap_or(u64::MAX);
         Lost { unread, overflowed: self.overflowed() }
-    }
-}
-
-impl Drop for BoundPort {
-    fn drop(&mut self) {
-        if let Some(reader) = &self.reader {
-            reader.abort();
-        }
     }
 }
 

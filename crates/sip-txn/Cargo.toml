@@ -35,7 +35,7 @@ sip-clock = { path = "../sip-clock" }
 # The refusals memo recovers from poison, counted per named lock (ADR-0051 §7).
 lock-poison = { path = "../lock-poison" }
 # The owner loop is taken up by any free thread.
-stealable = { path = "../stealable" }
+shared-loop = { path = "../shared-loop" }
 tracing.workspace = true
 # Identifiers are HMAC-SHA256 over a counter, keyed from the OS RNG (`rng.rs`).
 sip-ids = { path = "../sip-ids" }
@@ -55,7 +55,7 @@ scenario-harness = { path = "../scenario-harness" }
 proptest.workspace = true
 wire-mutations = { path = "../wire-mutations" }
 # A loop beside a slow poll of its runtime, on real threads.
-stealable = { path = "../stealable", features = ["testkit"] }
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
 
 [features]
 # Harness seams on the layer's counters, for a post-call gate proven to fire.

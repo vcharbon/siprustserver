@@ -14,6 +14,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::{CustomParser, HeaderName, SipMessage, SipParser, SipResponse};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -23,7 +24,6 @@ use sip_proxy::registry::WorkerRegistry;
 use sip_proxy::{ForwardAllStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
 use sip_txn::parse_refusal::PARSE_REFUSAL_BURST;
 use sip_txn::IdGen;
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 const PROXY: &str = "192.0.2.1:5060";
@@ -36,7 +36,7 @@ fn addr(s: &str) -> SocketAddr {
 }
 
 struct Rig {
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
     net: SimulatedSignalingNetwork,
     metrics: Arc<ProxyMetrics>,
     caller: Box<dyn UdpEndpoint>,
@@ -65,7 +65,8 @@ impl Rig {
         .clock(Clock::test_at(0))
         .metrics(metrics.clone())
         .build(endpoint);
-        Rig { task: tokio::spawn(core.run()), net, metrics, caller, worker }
+        let task = AbortOnDrop(tokio::spawn(core.run()));
+        Rig { _task: task, net, metrics, caller, worker }
     }
 
     async fn bind(&self, at: &str) -> Box<dyn UdpEndpoint> {
@@ -108,12 +109,6 @@ impl Rig {
         let readable =
             String::from_utf8_lossy(invite).replace("Max-Forwards: abc", "Max-Forwards: 70");
         ack_final(addr(PROXY), from, readable.as_bytes(), refusal).await;
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::CustomParser;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -22,7 +23,6 @@ use sip_proxy::resolver::{HostResolver, ResolverConfig};
 use sip_proxy::{ForwardAllStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics};
 use sip_txn::IdGen;
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, Instant};
 
 use crate::common::call_end::{answered_at_callee, request_of};
@@ -97,7 +97,7 @@ impl Scripted {
 }
 
 struct Rig {
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
     metrics: Arc<ProxyMetrics>,
     resolver: Arc<Scripted>,
     worker: Box<dyn UdpEndpoint>,
@@ -127,8 +127,8 @@ impl Rig {
         .resolver(resolver.clone())
         .resolver_config(cfg)
         .build(endpoint);
-        let task = tokio::spawn(core.run());
-        Rig { task, metrics, resolver, worker, callee, sent: AtomicUsize::new(0) }
+        let task = AbortOnDrop(tokio::spawn(core.run()));
+        Rig { _task: task, metrics, resolver, worker, callee, sent: AtomicUsize::new(0) }
     }
 
     /// The worker sends a request of `call` to `name`, a transaction of its own.
@@ -166,12 +166,6 @@ impl Rig {
 
     fn past_share(&self) -> u64 {
         self.metrics.named_send_count("dropped_call_share")
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

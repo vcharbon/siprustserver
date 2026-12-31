@@ -93,6 +93,12 @@ impl Carried {
     }
 }
 
+/// Whether a description in a `method` request, or in a response of `status`
+/// to one, rides an offer/answer exchange: any other is a body like another.
+pub(crate) fn rides_an_exchange(method: &Method, status: Option<u16>) -> bool {
+    Carried::of(method, status, true) != Carried::Outside
+}
+
 /// Whether a description answers an offer of the peer it goes to (RFC 3264
 /// §6), and which: the one whose m-lines it then carries, position by
 /// position.

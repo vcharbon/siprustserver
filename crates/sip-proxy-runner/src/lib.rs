@@ -28,8 +28,9 @@ pub mod metrics_body;
 pub mod outside;
 pub mod readiness;
 pub mod route_rank;
-pub mod runtime;
 pub mod serve;
 pub mod shards;
 pub mod signal;
 pub mod sweeps;
+
+pub use poll_watchdog::runtime;

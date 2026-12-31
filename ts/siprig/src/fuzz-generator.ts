@@ -6,9 +6,10 @@
  * and an interruption signals the group: the generator ends its calls by BYE
  * or CANCEL, and nothing goes on before the last process of the group has.
  */
-import type { LaneFuzz, LaneView } from "@sip/rig"
+import { LaneFuzz, type LaneView } from "@sip/rig"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
 import * as Schedule from "effect/Schedule"
 import { spawn } from "node:child_process"
 import * as path from "node:path"
@@ -76,15 +77,34 @@ const audioOf = (lane: LaneView.Hosted, dir: string): ReadonlyArray<string> => [
   lane.byAudio === undefined ? "packets" : "audio"
 ]
 
-/** The generator's arguments for `ask` on `lane`, which states `fuzz`, its run in `dir`. */
+/** The file of a run's directory that says where the generator binds each party ({@link endpointsOf}), absolute: a call placed again reads it from another working directory. */
+export const endpointsFile = (dir: string): string => path.resolve(dir, "endpoints.json")
+
+/** How long the generator waits on one message, in milliseconds. */
+const RECEIVES_WITHIN_MS = 5000
+
+/** Where the generator binds each party of its calls on `lane`, which states `fuzz`, and the system it calls: its `--endpoint-config`. */
+const endpointsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table) => {
+  const { called, caller, transfer } = LaneFuzz.partiesOf(fuzz)
+  return {
+    infraShape: "loadgen-mux",
+    roles: { alice: caller, bob: called, charlie: transfer, lb: lane.sip.ingress },
+    recvTimeoutMs: RECEIVES_WITHIN_MS,
+    egress: routesItself(lane) ? "transparent" : "api-call-pin"
+  }
+}
+
+/** Writes in `dir` what {@link argsOf} reads there. */
+export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(lane: LaneView.Hosted, fuzz: LaneFuzz.Table, dir: string) {
+  yield* (yield* FileSystem.FileSystem).writeFileString(endpointsFile(dir), `${JSON.stringify(endpointsOf(lane, fuzz), undefined, 2)}\n`)
+})
+
+/** The generator's arguments for `ask` on `lane`, which states `fuzz`, its run in `dir`, which is {@link prepared}. */
 export const argsOf = (lane: LaneView.Hosted, fuzz: LaneFuzz.Table, ask: Ask, dir: string): ReadonlyArray<string> => {
   const seconds = Math.max(1, Math.ceil(ask.calls / ask.cps))
-  const colon = fuzz.called.lastIndexOf(":")
   return [
-    ...["--target", lane.sip.ingress],
-    ...["--bind-ip", fuzz.called.slice(0, colon), "--base-port", String(Number(fuzz.called.slice(colon + 1)) - 1)],
+    ...["--endpoint-config", endpointsFile(dir)],
     ...matchOf(fuzz),
-    ...(routesItself(lane) ? [] : ["--route-pin-to-uas"]),
     ...["--scenario", "fz_cell=1", "--fuzz-seed", ask.seed],
     ...drawOf(fuzz, ask.cells),
     ...(ask.audio ? audioOf(lane, dir) : []),

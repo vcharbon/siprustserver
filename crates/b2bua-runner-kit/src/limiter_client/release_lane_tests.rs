@@ -66,12 +66,9 @@ fn limiter_on(runtime: &Handle) -> (SocketAddr, Arc<CallStore>, Box<dyn HttpServ
 /// reaches the limiter and frees the call's set.
 #[test]
 fn a_release_leaves_while_the_runtime_that_sent_the_admits_is_held() {
-    let served = poll_watchdog::unwatched_thread("limiter", crate::runtime::THREAD_STACK_BYTES)
-        .expect("the limiter's thread starts");
-    let main = poll_watchdog::unwatched_thread("main", crate::runtime::THREAD_STACK_BYTES)
-        .expect("the main thread starts");
-    let control = poll_watchdog::unwatched_thread("control", crate::runtime::THREAD_STACK_BYTES)
-        .expect("the control thread starts");
+    let served = poll_watchdog::unwatched_thread("limiter").expect("the limiter's thread starts");
+    let main = poll_watchdog::unwatched_thread("main").expect("the main thread starts");
+    let control = poll_watchdog::unwatched_thread("control").expect("the control thread starts");
     let (addr, store, _binding) = limiter_on(&served);
     let name = addr.to_string();
     let names = Arc::new(MemoryResolver::new());

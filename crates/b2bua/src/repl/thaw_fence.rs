@@ -25,8 +25,9 @@
 //!   dispatcher holds nothing.
 //! - **After the answer**, each call the peer backs, and each call this node
 //!   reclaims whenever it does, reads its stored record at the start of a turn
-//!   and before that turn lands, until one finds no write of the backup past
-//!   its live copy ([`rechecks`](ThawFence::rechecks)). At the start, the
+//!   and before that turn lands, until one that finds no write of the backup
+//!   past its live copy writes the call ([`rechecks`](ThawFence::rechecks)), and
+//!   again from a write whose meeting waits. At the start, the
 //!   copies meet ahead of the turn (`router::reclaim::meet_ahead`); a turn its
 //!   worker took before the catch-up ended, or that such a write reached while
 //!   it ran, lands nothing over that write.
@@ -260,15 +261,15 @@ impl ThawFence {
     }
 
     /// Whether a turn of `call_ref` reads the call's stored record before it
-    /// lands: the call's backup answered a catch-up, or this node reclaimed the
-    /// call, since a turn of it last found no write of that backup past its
-    /// live copy.
+    /// lands: the call's backup answered a catch-up, this node reclaimed the
+    /// call, or a write of it gave way to that backup's, since a turn that
+    /// found no write of that backup past its live copy last wrote it.
     pub(crate) fn rechecks(&self, call_ref: &str) -> bool {
         self.0.state.borrow().rechecked.contains_key(call_ref)
     }
 
-    /// A turn of `call_ref` found no write of its backup past its live copy.
-    /// No waiter is woken: none waits on the rechecks.
+    /// A turn of `call_ref` that found no write of its backup past its live copy
+    /// writes the call. No waiter is woken: none waits on the rechecks.
     pub(crate) fn recheck_passed(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
             s.rechecked.remove(call_ref);
@@ -280,6 +281,26 @@ impl ThawFence {
     /// it is rechecked from now, whenever its backup answered. No waiter is
     /// woken: none waits on the rechecks.
     pub(crate) fn reclaimed(&self, call_ref: &str) {
+        self.recheck(call_ref);
+    }
+
+    /// A write of this node's call `call_ref` gave way to one its backup had
+    /// stored past the live copy: it is rechecked from now, so its next turn
+    /// meets that write first.
+    pub(crate) fn overtaken(&self, call_ref: &str) {
+        self.recheck(call_ref);
+    }
+
+    /// The backup's write of `call_ref` is stored and its meeting waits: the
+    /// call, when live here, is rechecked from now. One that is not is rechecked
+    /// once [`reclaimed`](Self::reclaimed).
+    pub(crate) fn meeting_held(&self, call_ref: &str) {
+        if self.0.calls.topology(call_ref).is_some() {
+            self.recheck(call_ref);
+        }
+    }
+
+    fn recheck(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
             s.rechecked.insert(call_ref.to_string(), None);
             false

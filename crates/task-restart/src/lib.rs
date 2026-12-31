@@ -27,6 +27,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use tokio::task::JoinHandle;
 
 /// How long a task whose run panicked waits before its next run: a run that
@@ -85,20 +86,11 @@ impl<const N: usize> Restarts<N> {
     }
 }
 
-/// Aborts the run it holds when dropped, so aborting the supervisor aborts
-/// the run in flight.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 /// Spawn the long-lived task `name` of `restarts`, each run made by `make`,
 /// serving the node of the code that spawns it. A run that panics is counted
 /// and made again [`RESTART_DELAY`] later; a run that returns ends the task.
-/// Aborting the handle aborts the run in flight.
+/// Aborting the handle aborts the run in flight. A run goes on while a slow
+/// poll holds its thread ([`shared_loop::run`]).
 ///
 /// `make` only builds the run: it clones what the run holds and does no
 /// work, which belongs in the future it returns. A `make` that panics all
@@ -119,7 +111,7 @@ where
                 tokio::time::sleep(RESTART_DELAY).await;
                 continue;
             };
-            let mut run = AbortOnDrop(observe::spawn_keeping_node(run));
+            let mut run = AbortOnDrop(observe::spawn_keeping_node(shared_loop::run(run)));
             match (&mut run.0).await {
                 Err(e) if e.is_panic() => {
                     restarts.restarted(name);
@@ -131,6 +123,8 @@ where
     })
 }
 
+#[cfg(test)]
+mod held_thread_tests;
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};

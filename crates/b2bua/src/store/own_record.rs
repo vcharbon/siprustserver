@@ -2,9 +2,13 @@
 //! in one step: a write of the call's backup, its ending included, that lands
 //! between the two is never written over.
 
+use std::sync::Arc;
+
 use call::Call;
 
-use super::{envelope, partition_of, CallState, Enveloped, PartitionRole};
+use super::{
+    envelope, partition_of, role_of, CallState, Enveloped, Measured, PartitionRole, StoreError,
+};
 
 impl CallState {
     /// The body stored in this node's own partition for `call_ref`, with its
@@ -17,31 +21,38 @@ impl CallState {
         if role != PartitionRole::Primary {
             return None;
         }
-        let (body, meta) = repl.entry(role, &primary, call_ref)?;
-        let copy = envelope::decode(&self.codec, &body).ok()?;
-        Some((copy, meta.skew_offset_ms.unwrap_or(0)))
+        let (body, skew) = repl.body_and_skew(role, &primary, call_ref, false)?;
+        Some((envelope::decode(&self.codec, &body).ok()?, skew))
     }
 
-    /// Write the resident `call` once, as [`update`](Self::update) and
-    /// [`flush`](Self::flush) do, unless the call's backup wrote the stored
-    /// record past the live copy's backup counter: that write is the record,
-    /// and the live copy is to meet it at the counters it stands at. Whether
-    /// the call was written. The caller holds the call's lock.
-    pub(crate) fn write_unless_backup_wrote(&self, call: Call) -> bool {
-        let Some(resident) = self.resident(&call.call_ref) else { return false };
-        let read = self.topology(&call.call_ref);
-        let read_bak_gen = read.as_ref().map(|t| t.bak_gen);
-        let counted = read.map(|mut t| {
-            let changed = !call::helpers::same_state(&resident, &call);
-            self.count_write(&mut t, &call.call_ref, changed);
-            t
-        });
-        let ttl_ms = self.replicated_ttl_ms;
-        if self.flush_at(&call, ttl_ms, None, counted, read_bak_gen).is_err() {
-            return false;
+    /// [`write`](Self::write) `call`, the record of a resident call, carrying
+    /// the body `measured` built, unless this node is the call's primary and
+    /// its backup wrote the stored record past the live copy's backup counter:
+    /// that write is the record, and the live copy is to meet it at the
+    /// counters it stands at ([`StoreError::BackupWroteSince`]). `Ok` says
+    /// whether the write was logged. The caller holds the call's lock.
+    pub(crate) fn write_unless_backup_wrote(
+        &self,
+        call: impl Into<Arc<Call>>,
+        measured: Option<Measured>,
+    ) -> Result<bool, StoreError> {
+        let call = call.into();
+        let call_ref = &call.call_ref;
+        let Some(changed) = self.changes_state(&call) else { return Ok(false) };
+        if self.backup_of(call_ref).is_none() {
+            self.update_counted(call, changed);
+            return Ok(false);
         }
-        self.update(call);
-        true
+        let mut topology = self.topology(call_ref);
+        let owns = role_of(&self.self_ordinal, call_ref) == PartitionRole::Primary;
+        let read_bak_gen = topology.as_ref().filter(|_| owns).map(|t| t.bak_gen);
+        if let Some(t) = &mut topology {
+            self.count_write(t, call_ref, changed);
+        }
+        let body = measured.and_then(Measured::into_body);
+        self.flush_at(&call, self.replicated_ttl_ms, body, topology, read_bak_gen)?;
+        self.update_counted(call, changed);
+        Ok(true)
     }
 }
 

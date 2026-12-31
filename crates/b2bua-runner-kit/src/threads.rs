@@ -12,9 +12,8 @@
 //!   broker session's tasks run there). The poll watchdog never watches it:
 //!   a sink that stalls costs records, counted, never the process.
 //!
-//! - `securing`: the handshakes of the homes over TLS, started with the first such
-//!   home, so a flood of them takes this thread's time and never a call's. Unwatched:
-//!   each handshake is bounded in time, and as many as run at once.
+//! The handshakes of the homes over TLS have one more, started with the first
+//! such home ([`poll_watchdog::runtime::securing`]).
 //!
 //! [`start`] runs once, before the worker serves ([`crate::runtime::block_on`]).
 //! A process that never started them (a test on a runtime of its own) runs
@@ -25,8 +24,6 @@ use std::sync::OnceLock;
 
 use poll_watchdog::{unwatched_thread, Watchdog};
 use tokio::runtime::Handle;
-
-use crate::runtime::THREAD_STACK_BYTES;
 
 /// The started threads' runtimes.
 struct Threads {
@@ -44,23 +41,12 @@ pub fn start() -> io::Result<()> {
         return Ok(());
     }
     let threads = Threads {
-        control: Watchdog::process().runtime_thread("control", THREAD_STACK_BYTES)?,
-        repl: Watchdog::process().runtime_thread("repl", THREAD_STACK_BYTES)?,
-        cdr: unwatched_thread("cdr", THREAD_STACK_BYTES)?,
+        control: poll_watchdog::runtime::control().map_err(io::Error::other)?,
+        repl: Watchdog::process().runtime_thread("repl")?,
+        cdr: unwatched_thread("cdr")?,
     };
     let _ = THREADS.set(threads);
     Ok(())
-}
-
-/// The securing thread's runtime, started on the first call and one for the process's
-/// life. `Err` when it does not start: the worker refuses to boot.
-pub(crate) fn securing() -> Result<Handle, String> {
-    static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
-    let start = || {
-        unwatched_thread("securing", THREAD_STACK_BYTES)
-            .map_err(|e| format!("the securing thread: {e}"))
-    };
-    SECURING.get_or_init(start).clone()
 }
 
 /// The control thread's runtime, or the calling task's when [`start`] has

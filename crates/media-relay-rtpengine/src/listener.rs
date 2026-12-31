@@ -34,8 +34,8 @@ use http_net::{
     ServerLimits,
 };
 use rtpengine_ng::callback;
+use shared_loop::AbortOnDrop;
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::task::JoinHandle;
 
 use crate::confirm::{self, Queue};
 use crate::notice_counters::{NoticeCounters, NoticeCounts, NoticeReader};
@@ -135,7 +135,7 @@ impl NoticeSettings {
 pub struct NoticeListener {
     hearing: Arc<Hearing>,
     server: Box<dyn HttpServerHandle>,
-    confirmer: JoinHandle<()>,
+    _confirmer: AbortOnDrop,
 }
 
 impl NoticeListener {
@@ -158,11 +158,8 @@ impl NoticeListener {
         let limits = settings.limits;
         let hearing = Arc::new(Hearing { path: settings.path, sources, queue, counts, limits });
         match http.serve(settings.bind, hearing.clone()).await {
-            Ok(server) => Ok(NoticeListener { hearing, server, confirmer }),
-            Err(refused) => {
-                confirmer.abort();
-                Err(StartError::Listen(format!("{}: {refused}", settings.bind)))
-            }
+            Ok(server) => Ok(NoticeListener { hearing, server, _confirmer: confirmer }),
+            Err(refused) => Err(StartError::Listen(format!("{}: {refused}", settings.bind))),
         }
     }
 
@@ -188,12 +185,6 @@ impl NoticeListener {
     /// The address the listener is bound on.
     pub fn local_addr(&self) -> SocketAddr {
         self.server.local_addr()
-    }
-}
-
-impl Drop for NoticeListener {
-    fn drop(&mut self) {
-        self.confirmer.abort();
     }
 }
 

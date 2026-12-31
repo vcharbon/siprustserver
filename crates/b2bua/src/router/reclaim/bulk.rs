@@ -20,9 +20,10 @@ use super::super::undecided::{
     is_undecided, owe_unrecorded_admit, settle_off_the_loop, settle_undecided,
 };
 use super::super::unrecoverable::record_reads;
-use super::super::{ReplCommand, RouterCtx};
+use super::super::RouterCtx;
 use super::deferred;
 use super::panicked_restore::{arm_again, park_again, Taken};
+use super::write_or_meet::write_or_meet;
 use crate::store::PartitionRole;
 use crate::turn_probe::SharedStep;
 
@@ -403,22 +404,12 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
         .peek_enveloped(&call.call_ref)
         .and_then(|held| held.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && write_or_meet(ctx, call)
+    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && announced(ctx, call)
 }
 
-/// Write the resident `call`, its lock held, unless its backup's stored
-/// write, its ending included, is past the live copy
-/// ([`write_unless_backup_wrote`]): the two then meet on a turn of the call,
-/// asked for here ([`ReplCommand::ReclaimCall`]). Whether it wrote.
-///
-/// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
-fn write_or_meet(ctx: &RouterCtx, call: Call) -> bool {
-    let call_ref = call.call_ref.clone();
-    let wrote = ctx.state.write_unless_backup_wrote(call);
-    if let (false, Some(router)) = (wrote, &ctx.repl_tx) {
-        let _ = router.send(ReplCommand::ReclaimCall(call_ref));
-    }
-    wrote
+/// Write the reclaimed `call` ([`write_or_meet`]). Whether it wrote.
+fn announced(ctx: &RouterCtx, call: Call) -> bool {
+    write_or_meet(ctx, call, None).is_ok()
 }
 
 /// Write `call_ref` once on its own turn after this node caught up with its
@@ -436,7 +427,7 @@ pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str
     if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
-    write_or_meet(ctx, call)
+    announced(ctx, call)
 }
 
 #[cfg(test)]

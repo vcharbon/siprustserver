@@ -40,6 +40,7 @@
 //! - `teardown` — termination policy + the CANCEL builder
 //! - `relayed_teardown` — what a minted BYE or CANCEL carries of the peer
 //! - `bye` — the BYE this stack sends on a confirmed dialog
+//! - `release_held` — what a call still holds to send as it ends at once
 //! - `reinvite_cancel` — the transaction-scoped CANCEL of a relayed re-INVITE
 //! - `select` — shared leg/dialog selection views
 //! - `straggler` — the ACK and BYE a fork straggler's 2xx draws
@@ -70,6 +71,7 @@ mod relay_pending_response;
 mod relay_request;
 mod relay_response;
 mod relayed_teardown;
+mod release_held;
 mod request_record;
 mod request_to_leg_method;
 mod resend_overtaken;

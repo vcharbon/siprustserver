@@ -172,7 +172,8 @@ impl ActionExecutor<'_> {
             );
             return;
         };
-        let Some(dialog) = call::helpers::dialog_with_peer(leg, &id.responder_tag).cloned() else {
+        let dialog = call::helpers::dialog_with_peer(leg, &id.responder_tag);
+        let Some(t_id) = dialog.map(call::Dialog::id) else {
             self.turn.notes.defect(
                 crate::turn_notes::PRACK_HAS_A_DIALOG,
                 format!(
@@ -183,16 +184,16 @@ impl ActionExecutor<'_> {
             );
             return;
         };
-        let t_id = dialog.id();
         let answer = answer.map(|answer| {
             let whole = sip_message::DescriptionAt::whole(answer.len());
             relay::own_on_dialog(call, &id.leg, &t_id, answer, Some(whole))
         });
         let Some(leg) = leg_at(call, &id.leg) else { return };
+        let Some(dialog) = call::helpers::dialog_with_peer(leg, &id.responder_tag) else { return };
         // Per-dialog CSeq (RFC 3261 §12.2.1.1): each forked early dialog has
         // its own sequence.
         let outbound_cseq = dialog.next_cseq();
-        let gen_dialog = relay::to_gen_dialog(leg, &dialog);
+        let gen_dialog = relay::to_gen_dialog(leg, dialog);
         let branch = self.turn.ids.new_branch();
         let marks = self.marks(call);
         let opts = GenerateInDialogRequestOpts {

@@ -72,8 +72,8 @@ use repl_net::frame::{Frame, Op, Partition, Watermark, PROTO_VER};
 use repl_net::transport::{ReplicationConnection, SendError};
 
 use super::changelog::{BodySource, Changelog};
-use crate::abort_on_drop::AbortOnDrop;
 use crate::store::PartitionRole;
+use shared_loop::AbortOnDrop;
 
 /// Max entries drained + sent per drain. A full batch means "more pending" →
 /// the loop streams the next batch immediately (filling the TCP buffer); a short
@@ -275,7 +275,7 @@ impl ReplServer {
         }
         // The peer's back-channel: positions in, and a close that ends us.
         let (closed_tx, mut closed) = tokio::sync::watch::channel(false);
-        let _recv = AbortOnDrop(observe::spawn_keeping_node(stealable::run({
+        let _recv = AbortOnDrop(observe::spawn_keeping_node(shared_loop::run({
             let conn = conn.clone();
             let changelog = self.changelog.clone();
             let source = self.source.clone();

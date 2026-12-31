@@ -59,9 +59,9 @@ use super::materialise::{
 use super::restore_hygiene::reanchor;
 use super::undecided::{is_undecided, settle_undecided};
 use super::RouterCtx;
-use crate::abort_on_drop::AbortOnDrop;
 use crate::rules::actions::possibly_confirmed;
 use crate::store::PartitionRole;
+use shared_loop::AbortOnDrop;
 
 /// Whether `call_ref`'s primary is another node that has departed.
 pub(super) fn primary_departed(ctx: &RouterCtx, call_ref: &str) -> bool {
@@ -184,7 +184,7 @@ async fn sweep<F, Fut>(
     let mut released = 0usize;
     for (i, call_ref) in refs.into_iter().enumerate() {
         if i % YIELD_EVERY == YIELD_EVERY - 1 {
-            stealable::yield_now().await;
+            shared_loop::yield_now().await;
         }
         ctx.turn_probe.sweep_step(&ctx.config.self_ordinal).await;
         let mut run = AbortOnDrop(observe::spawn_keeping_node(step(ctx.clone(), call_ref.clone())));

@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use shared_loop::LoopPulse;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::stream::{PeerName, TrustZone};
 use sip_net::{PeerAt, UdpEndpoint};
@@ -15,7 +16,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::event::ClientTransactionHandle;
 use crate::metrics::{MetricsInner, TransactionMetrics};
-use crate::pulse::LoopPulse;
 use crate::seed::{HomedSeed, Reoffer};
 use call::TxnKind;
 
@@ -156,7 +156,7 @@ impl TransactionLayer {
         let owner_pulse = Arc::new(LoopPulse::new());
         let unreached = super::unreached::watch(&homes);
         let turns = run(owner, homes, cmd_rx, forget_rx, unreached, owner_pulse.clone());
-        let owner_abort = tokio::spawn(stealable::run(turns)).abort_handle();
+        let owner_abort = tokio::spawn(shared_loop::run(turns)).abort_handle();
 
         (
             Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served, secured },

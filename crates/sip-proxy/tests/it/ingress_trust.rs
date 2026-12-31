@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::SipResponse;
 use sip_net::types::BindUdpOpts;
@@ -77,13 +78,7 @@ struct Lab {
     far: Box<dyn UdpEndpoint>,
     gate: Arc<CountingGate>,
     metrics: Arc<ProxyMetrics>,
-    core: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        self.core.abort();
-    }
+    _core: AbortOnDrop,
 }
 
 fn id_gen(seed: u64) -> Arc<sip_txn::IdGen> {
@@ -160,8 +155,8 @@ async fn proxy_lab(dual: bool, admit: bool) -> Lab {
         .self_gate(gate.clone())
         .build(ep)
     };
-    let core = tokio::spawn(core.run());
-    Lab { worker, unlisted_worker, translated_worker, outsider, far, gate, metrics, core }
+    let core = AbortOnDrop(tokio::spawn(core.run()));
+    Lab { worker, unlisted_worker, translated_worker, outsider, far, gate, metrics, _core: core }
 }
 
 fn header_lines(bytes: &[u8], name: &str) -> Vec<String> {

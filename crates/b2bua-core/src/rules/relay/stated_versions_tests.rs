@@ -76,6 +76,24 @@ fn each_session_of_a_leg_keeps_its_own_versions() {
     assert!(!passes(&c, "second", 1, 3));
 }
 
+/// An origin line at the bound on a line is kept; one past it, its two
+/// versions with it, is not, and the sessions already kept stand.
+#[test]
+fn an_origin_line_past_the_bound_on_a_line_is_not_kept() {
+    let bound = sip_message::DescriptionBound::DEFAULT.line_bytes;
+    let around = " 1 1 IN IP4 192.0.2.1".len();
+    for (value_bytes, kept) in [(bound, true), (bound + 1, false)] {
+        let user = "u".repeat(value_bytes - around);
+        let mut c = call();
+        for version in [1, 2, 3] {
+            updates(&mut c, &sdp("alice", version));
+            updates(&mut c, &sdp(&user, version));
+        }
+        assert_eq!(passes(&c, &user, 1, 3), kept, "an origin value of {value_bytes} bytes");
+        assert!(passes(&c, "alice", 1, 3), "the session beside it");
+    }
+}
+
 /// A peer that opens a new session in every description leaves a bounded
 /// record, its latest sessions kept.
 #[test]

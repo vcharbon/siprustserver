@@ -411,6 +411,28 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
     merged
 }
 
+/// `landed`, a turn's record on `before` holding the same legs, without what
+/// the turn added to the exempt lists: each leg's message ring as `before`
+/// holds it, the rows added since counted as dropped, no CDR event and no
+/// answered request more, both lists oldest first. Its counters and sequences
+/// stand.
+pub fn without_growth(mut landed: Call, before: &Call) -> Call {
+    let legs = LegsById::of(before);
+    let restore = |leg: &mut Leg| {
+        let Some(was) = legs.same_as(leg) else { return };
+        let added = leg.messages.entries.iter().filter(|e| e.seq > before.message_seq).count();
+        leg.messages = was.messages.clone();
+        let added = u32::try_from(added).unwrap_or(u32::MAX);
+        leg.messages.dropped = leg.messages.dropped.saturating_add(added);
+    };
+    restore(&mut landed.a_leg);
+    landed.b_legs.iter_mut().for_each(restore);
+    landed.cdr_events.truncate(before.cdr_events.len());
+    let mut held = before.answered.iter();
+    landed.answered.retain(|a| held.any(|b| b == a));
+    landed
+}
+
 /// `leg` with, for every 2xx a dialog `other` holds too counts the copies of
 /// — the one to its last sent INVITE, and each one whose earlier ACK that
 /// INVITE keeps — the higher count of that 2xx's copies and the later of the

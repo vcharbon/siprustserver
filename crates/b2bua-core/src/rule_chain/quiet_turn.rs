@@ -49,8 +49,8 @@ pub(super) fn name_candidate(
 /// [`QuietTurn::OwnRung`]; a [`QuietTurn::AbsorbedAck`] or
 /// [`QuietTurn::AbsorbedCopy`] has no effect at all.
 /// A rule that reaches the re-ACK beside anything else — a BYE, a CDR event, a
-/// timer — is a write, as is a re-ACK on a terminating call, whose flush the
-/// teardown needs.
+/// timer — is a write; on a call going away the router decides, by what the
+/// message changed.
 pub fn class(result: &HandlerResult) -> Option<QuietTurn> {
     let kind = result.effects.quiet?;
     let fx = &result.effects;

@@ -143,7 +143,7 @@ impl BulkReclaim {
                 }
             },
         };
-        stealable::yield_now().await;
+        shared_loop::yield_now().await;
         then
     }
 

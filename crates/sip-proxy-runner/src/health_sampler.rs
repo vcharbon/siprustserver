@@ -8,8 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sip_clock::Clock;
-use sip_proxy::liveness::ShardPulse;
+use shared_loop::LoopPulse;
 use sip_proxy::observability::ProxyMetrics;
 use sip_proxy::registry::{WorkerHealth, WorkerRegistry};
 use topology::K8sMembership;
@@ -21,8 +20,8 @@ pub struct HealthSampler {
     /// The EndpointSlice watch, `None` for a fixed pool.
     pub discovery: Option<Arc<K8sMembership>>,
     pub metrics: Arc<ProxyMetrics>,
-    pub pulse: Arc<ShardPulse>,
-    pub clock: Clock,
+    /// Of each recv shard, in order.
+    pub pulses: Vec<Arc<LoopPulse>>,
     pub stall_ms: u64,
     /// The external face `/readyz` requires, `None` for none.
     pub external_face: Option<Arc<FaceMonitor>>,
@@ -54,8 +53,10 @@ impl HealthSampler {
     /// and the current ones are returned.
     fn sample(&self, stalled_before: Vec<usize>) -> Vec<usize> {
         let m = &self.metrics;
-        let now_ms = u64::try_from(self.clock.now_ms()).unwrap_or(0);
-        let stalled = self.pulse.stalled(now_ms, self.stall_ms);
+        let threshold = Duration::from_millis(self.stall_ms);
+        let is_stalled =
+            |shard: &usize| self.pulses.get(*shard).is_some_and(|p| p.stalled(threshold));
+        let stalled: Vec<_> = (0..self.pulses.len()).filter(is_stalled).collect();
         m.set_recv_shards_stalled(stalled.len() as u64);
         if stalled != stalled_before {
             if stalled.is_empty() {

@@ -4,6 +4,8 @@
 
 use b2bua_sdk::event::CallEvent;
 use call::{call_index_keys, Call, Dialog, DialogState, MsgpackCodec};
+use sip_message::parser::custom::CustomParser;
+use sip_message::SipParser;
 
 use super::record_cap::hold;
 use super::test_support::{invite, node_with, src};
@@ -123,4 +125,50 @@ async fn the_index_keys_of_a_record_count_in_its_cap() {
     resident_call(ctx);
     let tripped = hold(ctx, &call, true, None).map(|m| m.map(|m| m.bytes()));
     assert_eq!(tripped, Err(Tripped { cap: Cap::RecordBytes, verdict: false }));
+}
+
+/// A 180 to an INVITE.
+fn ringing() -> CallEvent {
+    let raw = b"SIP/2.0 180 Ringing\r\n\
+Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-dial\r\n\
+From: <sip:5550100@192.0.2.2>;tag=ours\r\n\
+To: <sip:5550100@192.0.2.20>;tag=fork\r\n\
+Call-ID: dialled\r\n\
+CSeq: 1 INVITE\r\n\
+Content-Length: 0\r\n\r\n";
+    let resp = CustomParser::new().parse(raw).expect("a readable 180");
+    CallEvent::sip(resp, "192.0.2.20:5060".parse().expect("an address"))
+}
+
+/// The caller's BYE of `call`.
+fn her_bye(call: &Call) -> CallEvent {
+    let raw = super::test_support::caller_bye(call);
+    CallEvent::sip(CustomParser::new().parse(&raw).expect("a readable BYE"), src())
+}
+
+/// On a call that was going away each write is held to twice the cap, whatever
+/// its turn took, and strikes a call struck before; the turn that begins the
+/// teardown, a BYE's and a verdict's are not held.
+#[tokio::test(start_paused = true)]
+async fn a_write_of_a_call_going_away_is_held_to_twice_the_cap_but_a_byes() {
+    let probe = node_with("w0", |_| {}).await;
+    let mut going = resident_call(probe.core.router_ctx());
+    going.state = call::CallModelState::Terminating;
+    let bytes = record_bytes(&going);
+    let past = Err(Tripped { cap: Cap::RecordBytes, verdict: true });
+    for (cap, held) in [(bytes.div_ceil(2), Ok(Some(bytes))), ((bytes - 1) / 2, past)] {
+        let node = node_with("w0", |c| c.caps.record_bytes = cap).await;
+        let ctx = node.core.router_ctx();
+        resident_call(ctx);
+        let read = |trigger: Option<&CallEvent>| {
+            hold(ctx, &going, true, trigger).map(|m| m.map(|m| m.bytes()))
+        };
+        assert_eq!(read(Some(&ringing())), Ok(None), "the turn that begins the teardown");
+        ctx.state.update(going.clone());
+        for trigger in [Some(&ringing()), None] {
+            assert_eq!(read(trigger), held, "of a record of {bytes} under a cap of {cap}");
+        }
+        assert_eq!(read(Some(&her_bye(&going))), Ok(None), "a BYE's turn");
+        assert_eq!(read(Some(&verdict(&going.call_ref))), Ok(None), "a verdict's turn");
+    }
 }

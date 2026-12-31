@@ -240,8 +240,11 @@ async fn initial_invite_turn(
         ctx.metrics.new_calls().reject(Refusal::StartBound, class);
     } else if spent {
         ctx.metrics.new_calls().reject(Refusal::SetupBudget, class);
-    } else if on_sight.is_some() {
+    } else if let Some(why) = &on_sight {
         ctx.metrics.new_calls().reject(Refusal::OnSight, class);
+        if let crate::initial_invite::OnSight::DescriptionTooLarge(past) = why {
+            ctx.metrics.record_description_past_bound(*past);
+        }
     } else {
         ctx.metrics.new_calls().accept(class);
         // The `adm` published on X-Overload counts non-emergency calls only:

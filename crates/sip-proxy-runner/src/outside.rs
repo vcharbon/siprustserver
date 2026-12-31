@@ -8,7 +8,7 @@
 //! cannot serve every one of them serves none.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sip_message::Transport;
@@ -23,10 +23,10 @@ use sip_net::{
 use sip_proxy::message_limit::limited;
 use sip_proxy::registry::WorkerRegistry;
 use sip_proxy::{Closing, ExternalFaceParts, IsLinked, ProxyAddr, ProxyCore, RoutingStrategy};
-use tokio::runtime::Handle;
 
 use crate::binds::bind_with_retry;
 use crate::config::ProxyConfig;
+use crate::runtime;
 use crate::shards::SharedRouting;
 
 /// The messages that wait to be taken at one outside address by default, all its
@@ -205,10 +205,6 @@ impl OutsideFaces {
         Ok(self.closing)
     }
 
-    pub fn len(&self) -> usize {
-        self.faces.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.faces.is_empty()
     }
@@ -351,7 +347,7 @@ impl OutsideFaces {
             .with_clock(shared.clock.clone());
         let opts =
             BindStreamOpts::new(bind).with_limits(face.limits).counted_in(self.traffic.clone());
-        let securing_on = face.securing.as_ref().map(|_| securing_thread()).transpose()?;
+        let securing_on = face.securing.as_ref().map(|_| runtime::securing()).transpose()?;
         let (securing, zone_of) = (face.securing.clone(), face.zone_of.clone());
         let opts = BindStreamOpts { securing, zone_of, securing_on, ..opts };
         let (interval, deadline) = (cfg.bind_retry_interval, cfg.bind_retry_deadline);
@@ -381,17 +377,6 @@ impl OutsideFaces {
         let others = others.map(|other| (other.advertise.clone(), other.address));
         udp.chain(others).flat_map(|(stated, bound)| [stated, bound.into()]).collect()
     }
-}
-
-/// The runtime handshakes run on, one thread for the process's life, so that a flood of
-/// them takes its time and never a call's.
-fn securing_thread() -> Result<Handle, String> {
-    static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
-    let start = || {
-        poll_watchdog::unwatched_thread("securing", crate::runtime::THREAD_STACK_BYTES)
-            .map_err(|e| format!("the securing thread: {e}"))
-    };
-    SECURING.get_or_init(start).clone()
 }
 
 #[cfg(test)]

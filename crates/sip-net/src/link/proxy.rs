@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::sync::watch;
@@ -303,24 +304,16 @@ async fn tell(shared: Arc<Shared>, outside: Outside, mut opened: watch::Receiver
     }
 }
 
-/// The task of one worker's link, ended once dropped, and the link with it.
-struct Keeping(JoinHandle<()>);
-
-impl Drop for Keeping {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
+/// Keeps one link open to each of `workers`, ended with its task.
 async fn keep(shared: Arc<Shared>, mut workers: watch::Receiver<Arc<[SocketAddr]>>) {
-    let mut kept: HashMap<SocketAddr, Keeping> = HashMap::new();
+    let mut kept: HashMap<SocketAddr, AbortOnDrop> = HashMap::new();
     loop {
         let wanted: HashSet<SocketAddr> =
             workers.borrow_and_update().iter().map(|worker| canonical(*worker)).collect();
         kept.retain(|worker, _| wanted.contains(worker));
         for worker in wanted {
             let keeping =
-                || Keeping(tokio::spawn(stealable::run(keep_open(shared.clone(), worker))));
+                || AbortOnDrop(tokio::spawn(shared_loop::run(keep_open(shared.clone(), worker))));
             kept.entry(worker).or_insert_with(keeping);
         }
         if workers.changed().await.is_err() {

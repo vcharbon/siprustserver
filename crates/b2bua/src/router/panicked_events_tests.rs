@@ -1,6 +1,6 @@
 //! How many calls in a row, an event of each panicking, the router loop
-//! outlives (ADR-0051 §5): a call counts once, a SIP message it serves in
-//! between starts the count again, an out-of-dialog OPTIONS it answers and an
+//! outlives (ADR-0051 §5): a call counts once, a SIP message it serves of
+//! another call starts the count again, an out-of-dialog OPTIONS it answers and an
 //! event of its own leave it as it stands, and a loop that only panics ends as
 //! a panic of its own ends it, for the host to see.
 
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
-use sip_message::SipMessage;
+use sip_message::{Method, SipMessage};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -54,6 +54,11 @@ fn of_one_call(event: &CallEvent) -> bool {
         SipMessage::Request(req) => req.call_id().as_str() == ONE_CALL,
         SipMessage::Response(_) => false,
     }
+}
+
+fn info(event: &CallEvent) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    matches!(message.as_ref(), SipMessage::Request(req) if *req.method() == Method::Info)
 }
 
 struct Scene {
@@ -199,18 +204,20 @@ async fn a_loop_that_panics_on_every_probe_of_the_proxy_ends() {
     assert!(!s.runs(), "{FATAL} in a row end the loop");
 }
 
-/// Panics more than 64·T1 behind the last one are another run: every copy of
-/// what drew the first ones is spent.
+/// The INFO of each call panics and its BYE is served: a loop that serves no
+/// call but those it lost a message of ends.
 #[tokio::test(start_paused = true)]
-async fn a_run_of_panics_long_past_is_forgotten() {
-    let s = Scene::new().await;
-    s.takes(POISONED, FATAL - 1).await;
-    tokio::time::sleep(Duration::from_secs(33)).await;
-    s.takes(POISONED, FATAL - 1).await;
-    assert!(s.runs(), "two runs, neither fatal");
-    tokio::time::sleep(Duration::from_secs(31)).await;
-    s.takes(POISONED, 1).await;
-    assert!(!s.runs(), "the second run goes on within 64·T1");
+async fn a_message_served_of_a_call_of_the_run_starts_no_count_again() {
+    let s = Scene::panicking_on(info).await;
+    for nth in 1..=FATAL {
+        assert!(s.runs(), "{} panics in a row end nothing", nth - 1);
+        s.sends_of(&format!("BYE-{nth}@unit"), "INFO", ";tag=unknown", nth).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if nth < FATAL {
+            s.serves_a_bye(nth).await;
+        }
+    }
+    assert!(!s.runs(), "{FATAL} in a row end the loop");
 }
 
 /// A call whose every message panics, whether its `callRef` reads or its

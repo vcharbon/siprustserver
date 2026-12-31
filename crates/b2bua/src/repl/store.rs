@@ -252,11 +252,7 @@ impl ReplicatingCallStore {
     }
 
     /// Read a body whatever its TTL. [`get_call`](Self::get_call) reads an
-    /// expired body as absent; the live reverse-flush reconcile reads through
-    /// here ([`CallState::peek_reclaimable_raw`]) so it can still meet an
-    /// expired terminal. Pure read of the backing store; no meta change.
-    ///
-    /// [`CallState::peek_reclaimable_raw`]: crate::store::CallState::peek_reclaimable_raw
+    /// expired body as absent. Pure read of the backing store; no meta change.
     pub async fn peek_body_raw(
         &self,
         role: PartitionRole,
@@ -275,12 +271,40 @@ impl ReplicatingCallStore {
         call_ref: &str,
     ) -> Option<(Arc<[u8]>, RefMeta)> {
         let now = self.clock.now_ms();
+        self.read_entry(role, primary, call_ref, Some(now), RefMeta::clone)
+    }
+
+    /// The body held for `call_ref` with the offset it is stored under
+    /// ([`RefMeta::skew_offset_ms`], `0` when none), both of one write. An
+    /// expired body reads as absent, but to a reader of `any_age`.
+    pub(crate) fn body_and_skew(
+        &self,
+        role: PartitionRole,
+        primary: &str,
+        call_ref: &str,
+        any_age: bool,
+    ) -> Option<(Arc<[u8]>, i64)> {
+        let now = (!any_age).then(|| self.clock.now_ms());
+        let skew = |m: &RefMeta| m.skew_offset_ms.unwrap_or(0);
+        self.read_entry(role, primary, call_ref, now, skew)
+    }
+
+    /// The body held for `call_ref` and what `read` takes of its metadata,
+    /// under the lock every write holds; `None` when it expired by `now`.
+    fn read_entry<T>(
+        &self,
+        role: PartitionRole,
+        primary: &str,
+        call_ref: &str,
+        now: Option<i64>,
+        read: impl FnOnce(&RefMeta) -> T,
+    ) -> Option<(Arc<[u8]>, T)> {
         let meta = locked(&self.meta, REPLICA_METADATA);
         let m = meta.get(call_ref)?;
-        if matches!(m.expiry_at_ms, Some(e) if now >= e) {
+        if m.expiry_at_ms.zip(now).is_some_and(|(expiry, now)| now >= expiry) {
             return None;
         }
-        Some((self.inner.body(role, primary, call_ref)?, m.meta.clone()))
+        Some((self.inner.body(role, primary, call_ref)?, read(&m.meta)))
     }
 
     /// Re-establish the denormalised `CallMeta.backup` for a `pri:{self}` call

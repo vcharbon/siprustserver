@@ -37,6 +37,7 @@ jemalloc-stats = { path = "../jemalloc-stats" }
 # `flamegraph`) — one module shared with the b2bua worker.
 probe-http = { path = "../probe-http" }
 sip-net = { path = "../sip-net" }
+shared-loop = { path = "../shared-loop" }
 sip-message = { path = "../sip-message" }
 # The external face check reads the kernel's neighbour table over a
 # NETLINK_ROUTE socket (safe socket2 calls, libc's constants).
@@ -74,6 +75,7 @@ sip-tls-testkit = { path = "../sip-tls-testkit" }
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 sip-net-testkit = { path = "../sip-net-testkit" }
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
 # The restart delay a restarted sweep waits out.
 task-restart = { path = "../task-restart" }
 # A stand-in API server for the discovery test: kube::Client over a tower

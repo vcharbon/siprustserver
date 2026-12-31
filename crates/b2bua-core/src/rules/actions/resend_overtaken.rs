@@ -142,8 +142,12 @@ impl ActionExecutor<'_> {
 
 /// `later`, this stack's own request, leaves on `leg_id`'s dialog `id`: the
 /// own requests of its method and usage still awaiting their final there,
-/// numbered below it, are [`RequestRecord::resend_barred`].
+/// numbered below it, are [`RequestRecord::resend_barred`]. A method no
+/// refusal sends again ([`RESENT`]) bars nothing.
 pub(super) fn bar_earlier(call: &mut Call, leg_id: &str, id: &DialogId, later: &RequestRecord) {
+    if !RESENT.contains(&later.method.as_str()) {
+        return;
+    }
     let earlier = |r: &RequestRecord| {
         r.is_own()
             && r.method == later.method

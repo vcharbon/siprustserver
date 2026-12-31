@@ -28,6 +28,7 @@ sip-net = { path = "../sip-net" }
 # Every std lock recovers from poison, counted per named lock (ADR-0051 §7).
 lock-poison = { path = "../lock-poison" }
 task-restart = { path = "../task-restart" }
+shared-loop = { path = "../shared-loop" }
 sip-clock = { path = "../sip-clock" }
 sip-txn = { path = "../sip-txn" } # IdGen (To-tags), timer constants, and the health prober's client transactions
 # The ladder a sender re-sends a refused request on, which its copies are answered by (ADR-0063 §1).
@@ -55,6 +56,8 @@ tracing = { workspace = true }
 observe = { path = "../observe", default-features = false }
 
 [dev-dependencies]
+# A shard beside a slow poll of its runtime, on real threads.
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
 observe-testkit = { path = "../observe-testkit" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 scenario-harness = { path = "../scenario-harness" }

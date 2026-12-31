@@ -14,6 +14,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use topology::Membership;
 
@@ -31,7 +32,7 @@ const RECONCILE_PERIOD: Duration = Duration::from_secs(5);
 /// membership loop is aborted on drop.
 pub struct ComposedWorkerRegistry {
     set: Arc<WorkerSet>,
-    task: tokio::task::JoinHandle<()>,
+    _task: AbortOnDrop,
 }
 
 impl ComposedWorkerRegistry {
@@ -64,19 +65,13 @@ impl ComposedWorkerRegistry {
                 .await;
             }
         });
-        Self { set, task }
+        Self { set, _task: AbortOnDrop(task) }
     }
 
     /// The OPTIONS health-write seam. Writes land in the annotation overlay (never
     /// membership) and trigger a recompose.
     pub fn control(&self) -> Arc<dyn WorkerRegistryControl> {
         Arc::new(WorkerSetControl::new(self.set.clone()))
-    }
-}
-
-impl Drop for ComposedWorkerRegistry {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -221,6 +216,6 @@ mod tests {
             RESTARTS.count(REGISTRY_MEMBERSHIP) - before > counted,
             "the supervisor still runs after {counted} panics"
         );
-        assert!(!reg.task.is_finished(), "the follower's supervisor is alive");
+        assert!(!reg._task.0.is_finished(), "the follower's supervisor is alive");
     }
 }

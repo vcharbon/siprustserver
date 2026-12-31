@@ -23,7 +23,7 @@ testkit = []
 media-relay-core = { path = "../media-relay-core" }
 sip-net = { path = "../sip-net" }
 # The relay's tasks are taken up by any free thread.
-stealable = { path = "../stealable" }
+shared-loop = { path = "../shared-loop" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 

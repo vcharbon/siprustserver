@@ -266,8 +266,9 @@ pub enum RuleAction {
         key: TimerKey,
     },
     CancelAllTimers,
-    /// Hard-terminate every leg and the call, no wire traffic: the firing
-    /// rule owns any final or BYE already sent. `cause` and `by_leg` are the
+    /// Hard-terminate every leg and the call: the firing rule owns any final or
+    /// BYE already sent, and what the call still held to send, a BYE waiting
+    /// for an ACK or behind a NOTIFY, leaves first. `cause` and `by_leg` are the
     /// call's termination record (`Call::termination`, written once by the
     /// first termination).
     TerminateCall {

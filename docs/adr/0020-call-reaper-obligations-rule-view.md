@@ -23,7 +23,7 @@ exactly once, through `release_call` + `invariants::{finalize, enforce}`, with e
 
 A reaper verdict is a synthetic `CallEvent::InternalEvent { topic: "reaper" }` down the
 re-entry channel, through the per-call FIFO and lock, handled by CORE_LAYER rules in
-`defaults.rs`. `reaper-stale` forces the legs terminal with no wire message.
+`defaults.rs`. `reaper-stale` forces the call terminal, sending only what it held.
 `reaper-fatal-error` (strike 1) tears an Active call down on the wire through the ordinary
 teardown and forces a terminating call terminal (ADR-0051 §5). Two verdicts bypass the rules:
 the strike-2 discharge, which still runs `finalize → enforce → process_result →

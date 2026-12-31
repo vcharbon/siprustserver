@@ -19,7 +19,10 @@
 //!   the primary dies after its backup    the callee's 2xx repeat draws the
 //!     applied, the ACK still held        copy's ACK (§13.2.2.4)
 //!   delayed 20 ms each way, the callee's the dialog gate's in-order 200 trails
-//!     INFO on a dialog it is ending      the round trip of the CSeq it takes
+//!     INFO on the ending dialog of a     the round trip of the CSeq it takes
+//!     fork the live call lost
+//!   the same INFO on a call going away   its 200 waits for nothing: the request
+//!                                        is no write there (ADR-0057 §4)
 //!   delayed 20 ms each way, the callee   the turn ending the call relays the
 //!     refuses the call                   486 once the backup applied the
 //!                                        delete, its CDR already written, the
@@ -39,6 +42,7 @@ use failover_harness::{
     ReplicatedB2buaSut, WorkerHealth,
 };
 use scenario_harness::{Agent, Dialog};
+use sip_message::generators::InDialogMethod;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
@@ -209,7 +213,7 @@ async fn a_stalled_backup_holds_the_final_to_a_request_no_longer_than_the_cap() 
     c.fh.advance(Duration::from_millis(300)).await;
     c.fh.stall(&primary, &backup);
 
-    let mut info = bob_dialog.request(sip_message::generators::InDialogMethod::Info, None).await;
+    let mut info = bob_dialog.request(InDialogMethod::Info, None).await;
     let mut relayed = c.alice.receive("INFO").await;
     let answered = tokio::time::Instant::now();
     relayed.respond(200, "OK").await;
@@ -326,9 +330,68 @@ async fn an_ack_the_kill_takes_is_resent_by_the_copy_to_the_2xx_repeat() {
     ends(c, dialog, &call_ref).await;
 }
 
+/// The replication delay each way of the gate's scenes.
+const LAG_MS: u64 = 20;
+
+/// How long the 200 to bob's INFO on `dialog` took, the replication between
+/// the call's primary and its backup delayed by [`LAG_MS`] each way.
+async fn info_answered(
+    c: &mut Cluster,
+    (primary, backup): (&str, &str),
+    dialog: &mut Dialog,
+) -> Duration {
+    c.fh.delay(primary, backup, LAG_MS);
+    c.fh.delay(backup, primary, LAG_MS);
+    let sent = tokio::time::Instant::now();
+    dialog.request(InDialogMethod::Info, None).await.expect(200).await;
+    let after = sent.elapsed();
+    c.fh.heal(primary, backup);
+    c.fh.heal(backup, primary);
+    after
+}
+
+/// bob answers twice, a proxy past him having forked: the call lives on his
+/// first dialog, and the second is ACKed and BYEd (RFC 3261 §13.2.2.4). The
+/// CSeq his INFO takes on it is a write of the live call, and its 200 waits
+/// for it.
 #[tokio::test(start_paused = true)]
 async fn the_gates_in_order_200_trails_the_replication_of_the_cseq_it_takes() {
     let mut c = cluster("held-gate-200-delayed").await;
+    let mut call = c.alice.invite(&c.bob).with_sdp(OFFER).through(c._proxy.addr()).send().await;
+    let mut uas = c.bob.receive("INVITE").await;
+    let (primary, backup) = worker_ordinals(uas.request());
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let dialog = call.ack().await;
+    c.bob.receive("ACK").await;
+    let primary_node = if primary == "b1" { &c.w_b1 } else { &c.w_b2 };
+    let call_ref = primary_node.scan_primary(&primary).pop().expect("the primary holds the call");
+    uas.respond(200, "OK").with_to_tag("fork").with_sdp(ANSWER).await;
+    let mut fork = uas.dialog();
+    assert_eq!(fork.local_tag(), "fork");
+    c.bob.receive("ACK").await;
+    let mut released = c.bob.receive("BYE").await;
+    c.fh.advance(Duration::from_millis(300)).await;
+
+    let after = info_answered(&mut c, (&primary, &backup), &mut fork).await;
+    assert!(
+        after >= Duration::from_millis(2 * LAG_MS),
+        "the gate's 200 left before the backup applied its CSeq: {after:?}"
+    );
+    assert!(
+        after < CAP,
+        "the gate's 200 left once the backup applied it, not at the cap: {after:?}"
+    );
+    released.respond(200, "OK").await;
+    ends(c, dialog, &call_ref).await;
+}
+
+/// alice hangs up, and bob sends an INFO on his dialog while he holds the
+/// relayed BYE: on a call going away the request is no write, so its 200 waits
+/// for no backup (ADR-0055 §3).
+#[tokio::test(start_paused = true)]
+async fn the_gates_200_on_a_call_going_away_waits_for_no_replication() {
+    let mut c = cluster("gate-200-going-away").await;
     let mut call = c.alice.invite(&c.bob).with_sdp(OFFER).through(c._proxy.addr()).send().await;
     let mut uas = c.bob.receive("INVITE").await;
     let (primary, backup) = worker_ordinals(uas.request());
@@ -340,29 +403,11 @@ async fn the_gates_in_order_200_trails_the_replication_of_the_cseq_it_takes() {
     c.fh.advance(Duration::from_millis(300)).await;
     let primary_node = if primary == "b1" { &c.w_b1 } else { &c.w_b2 };
     let call_ref = primary_node.scan_primary(&primary).pop().expect("the primary holds the call");
-
-    // ── alice hangs up; bob's dialog is ending while he holds the relayed BYE ─
     let mut bye = dialog.bye().await;
     let mut relayed_bye = c.bob.receive("BYE").await;
-    c.fh.delay(&primary, &backup, 20);
-    c.fh.delay(&backup, &primary, 20);
 
-    // ── bob's INFO on the ending dialog is answered by the gate, in order ─────
-    let sent = tokio::time::Instant::now();
-    let mut info = bob_dialog.request(sip_message::generators::InDialogMethod::Info, None).await;
-    info.expect(200).await;
-    let after = sent.elapsed();
-    assert!(
-        after >= Duration::from_millis(40),
-        "the gate's 200 left before the backup applied its CSeq: {after:?}"
-    );
-    assert!(
-        after < CAP,
-        "the gate's 200 left once the backup applied it, not at the cap: {after:?}"
-    );
-
-    c.fh.heal(&primary, &backup);
-    c.fh.heal(&backup, &primary);
+    let after = info_answered(&mut c, (&primary, &backup), &mut bob_dialog).await;
+    assert!(after < Duration::from_millis(LAG_MS), "the 200 waited for the backup: {after:?}");
     relayed_bye.respond(200, "OK").await;
     bye.expect(200).await;
     let drained =

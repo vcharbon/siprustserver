@@ -22,7 +22,7 @@ lock-poison = { path = "../lock-poison" }
 media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
 # The forwarder of the relay's notices is taken up by any free thread.
-stealable = { path = "../stealable" }
+shared-loop = { path = "../shared-loop" }
 tokio = { workspace = true }
 
 [dev-dependencies]

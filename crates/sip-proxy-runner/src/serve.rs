@@ -15,7 +15,7 @@ use sip_proxy::security::hmac::{HmacKey, StaticHmacKeyProvider};
 use sip_proxy::security::own_final_tag::own_final_tagger;
 use sip_proxy::self_gate::{AlwaysAdmitGate, EluCpsGate, IntakeAgeRecorder, ProxySelfGate};
 use sip_proxy::strategies::LoadBalancerStrategy;
-use sip_proxy::{ExternalFaceParts, RoutingStrategy};
+use sip_proxy::{ExternalFaceParts, ProxyCore, RoutingStrategy};
 
 use crate::binds::{bind_sockets, ShardSockets, Sockets};
 use crate::config::{refusal, ProxyConfig};
@@ -65,8 +65,6 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     let id_gen = Arc::new(entropy::keyed_id_gen()?);
 
     let intake_age = IntakeAgeRecorder::default();
-    let pulse =
-        Arc::new(sip_proxy::liveness::ShardPulse::new(recv_shards.saturating_add(outside.len())));
     let self_gate: Option<EluCpsGate> =
         cfg.self_gate.map(|gate_cfg| EluCpsGate::intake(intake_age.clone(), gate_cfg));
     let gate_dyn: Arc<dyn ProxySelfGate> = match &self_gate {
@@ -115,7 +113,6 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
         intake_age,
         resolver: resolver_cfg,
         traces,
-        pulse: pulse.clone(),
         first_view: FirstView::pending(),
         reach: WorkerReach::unheard(),
         capabilities: WorkerCapabilities::unheard(),
@@ -155,15 +152,21 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     log_listening(&cfg, registry.as_ref());
 
     let draining = Arc::new(AtomicBool::new(false));
-    let proxy_probes =
-        shared.probes(draining.clone(), shard_stall_ms, face.clone(), cfg.isolation_window);
+    let pulses: Vec<_> = cores.iter().map(ProxyCore::pulse).collect();
+    let watched = pulses.len();
+    let proxy_probes = shared.probes(
+        pulses.clone(),
+        draining.clone(),
+        shard_stall_ms,
+        face.clone(),
+        cfg.isolation_window,
+    );
 
     HealthSampler {
         registry: registry.clone(),
         discovery: pool.discovery.clone(),
         metrics: metrics.clone(),
-        pulse: pulse.clone(),
-        clock: clock.clone(),
+        pulses,
         stall_ms: shard_stall_ms,
         external_face: face,
     }
@@ -199,9 +202,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
         ready: proxy_probes.ready,
         fit: Some(proxy_probes.fit),
     };
-    let control = watchdog
-        .runtime_thread("control", crate::runtime::THREAD_STACK_BYTES)
-        .map_err(|e| format!("the control thread did not start: {e}"))?;
+    let control = crate::runtime::control()?;
     let _metrics_server = metrics_listener
         .into_std()
         .and_then(|listener| {
@@ -219,6 +220,7 @@ pub async fn run(cfg: ProxyConfig, outside: OutsideFaces) -> Result<i32, String>
     let _debug_server = crate::debug_server::start(cfg.debug).await;
 
     let probe_task = tokio::spawn(shared.health(probe, notice_ep, cfg.cluster_key.clone()));
+    debug_assert_eq!(watched, cores.len(), "the probes read the pulse of every recv shard");
     let mut core_tasks = tokio::task::JoinSet::new();
     for core in cores {
         core_tasks.spawn(core.run());
