@@ -2,9 +2,8 @@
 //! costs that message, counted, and the loop goes on ([`PanicRun`] bounds how long). Where
 //! nothing had left for it, its sender is told what it is owed
 //! ([`refuse_panicked`](ProxyCore::refuse_panicked)): a second panic there is counted and leaves
-//! it untold. What a handling cut short had written stays, as after a forward or an answer that
-//! got lost: a memo of the hop its message would have taken, a refusal its next copy draws, a
-//! token spent.
+//! it untold. What a handling cut short had written stays, as after an answer that got lost: a
+//! refusal its next copy draws, a token spent.
 //!
 //! [`PanicRun`]: super::panic_run::PanicRun
 
@@ -54,7 +53,7 @@ pub(super) struct Came {
 
 /// How a message came to the loop.
 #[derive(Clone, Copy)]
-enum Way {
+pub(super) enum Way {
     /// From this source, on this face.
     In(SocketAddr, Face),
     /// From the link of a worker, there, which gives it back.
@@ -146,7 +145,7 @@ impl ProxyCore {
     pub(super) async fn panicked(&self, panic: Box<dyn Any + Send>, came: &Came) -> Handled {
         self.metrics.record_handling_panic();
         let read = self.read_again(came);
-        let call = read.as_ref().and_then(call_of);
+        let call = read.as_ref().and_then(|read| self.call_of_read(read, came.way));
         if !self.has_sent.load(Ordering::Relaxed) {
             let told = AssertUnwindSafe(self.tell_panicked(read, came)).catch_unwind();
             if told.await.is_err() {
@@ -159,7 +158,16 @@ impl ProxyCore {
 
     /// The call of the message that came as `came` says.
     pub(super) fn call_read_again(&self, came: &Came) -> Option<String> {
-        self.read_again(came).as_ref().and_then(call_of)
+        self.call_of_read(&self.read_again(came)?, came.way)
+    }
+
+    /// The call of `read`, which came by `way`, unless it is of no call.
+    fn call_of_read(&self, read: &Result<SipMessage, SipParseError>, way: Way) -> Option<String> {
+        match read {
+            Ok(msg) if is_options(msg) => None,
+            Ok(msg) => Some(self.call_in_the_run(msg, way)),
+            Err(error) => Some(error.partial()?.call_id().as_str().to_owned()),
+        }
     }
 
     fn read_again(&self, came: &Came) -> Option<Result<SipMessage, SipParseError>> {
@@ -188,17 +196,6 @@ impl ProxyCore {
             (Way::In(..) | Way::Back(..), _) => {}
         }
     }
-}
-
-/// The Call-ID of `read`, unless it is of no call.
-fn call_of(read: &Result<SipMessage, SipParseError>) -> Option<String> {
-    let call_id = match read {
-        Ok(msg) if is_options(msg) => return None,
-        Ok(SipMessage::Request(req)) => req.call_id(),
-        Ok(SipMessage::Response(resp)) => resp.call_id(),
-        Err(error) => error.partial()?.call_id(),
-    };
-    Some(call_id.as_str().to_owned())
 }
 
 /// Whether `msg` is an OPTIONS or the answer to one.

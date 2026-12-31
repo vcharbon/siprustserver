@@ -112,14 +112,19 @@ The 32nd panicked event of a run ends the loop. A served SIP message ends the ru
 out-of-dialog OPTIONS and the node's own events aside; so does 64·T1 with no panic.
 
 A message the proxy panics on (`sip-proxy` `core/handling.rs`, `core/panic_run.rs`) is lost
-alone, and its sender told where nothing had been given to a socket for it. An initial INVITE
+alone, and its sender told where nothing had been given to a socket for it, nor for an earlier
+copy: a copy of a request that was forwarded or rejected draws nothing, so an INVITE its worker
+has is refused by no copy and its CANCEL goes to that worker. The hop of a request and its reject
+are remembered as they leave, which is what tells such a copy. An initial INVITE
 draws the bare 503, and its copies the same one: its previous hop reroutes it. Any other request
 that came on a connection draws what one nobody takes draws there (ADR-0090 §4), and one on its
 way to nobody the refusal it was owed. Any other datagram is dropped: its sender's next copy is
-handled anew. What the cut handling had written stays: a memo of the hop chosen, a refusal noted
-(its next copy draws it), a token spent. The messages of 32 calls panicking in a row end the
-shard, and the process with it: a call counts once, and so do all OPTIONS together, so neither a
-call nor a peer's supervision ends the loop the others share. A name lookup that panics costs the
+handled anew. What the cut handling had written stays: a refusal noted (its next copy draws it), a
+token spent. The messages of 32 calls panicking in a row end the shard, and the process with it.
+A call counts at most twice whatever its legs: by the Call-ID of the INVITE that opens it, and as
+its worker states it (`core/whose_call.rs`), on its own Via (`cr`), which the answers of a peer
+repeat, and in its Contact (`callRef`), which the requests of a peer are for. All OPTIONS count
+as one. So neither a call nor a peer's supervision ends the loop the others share. A name lookup that panics costs the
 packets waiting on it, and the send of one of them that packet: the name is looked up again.
 
 Residuals:
@@ -134,6 +139,8 @@ Residuals:
   `sip_proxy_handling_panics_total` and
   `sip_proxy_rejects_total{reason="handling_panicked"}` climb, and the alert `SiprustPanic` fires
   for as long as they do;
+- 32 calls of one peer, all panicking less than 64·T1 apart on a shard that serves no other call
+  meanwhile, end the process, and so the calls of its other shards;
 - a request on a connection whose handling panics behind something given to a socket for it is
   not answered: a forward may have left, and a 503 would contradict its answer;
 - a stored record whose read panics too stays until its TTL runs out, its CDR counted lost and

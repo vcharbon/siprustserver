@@ -95,9 +95,16 @@ pub fn stated_owners(worker_via: &Via) -> StatedOwners {
 }
 
 /// The call a worker states on its own Via, one for all the call's legs, as the worker encodes
-/// it. Read only off a worker's request, on the internal face.
+/// it. What it is charged for is read only off a worker's request, on the internal face: a peer
+/// that answers one repeats it as it likes.
 pub fn stated_call(worker_via: &Via) -> Option<&str> {
     worker_via.param("cr").and_then(ParamValue::as_str).filter(|call| !call.is_empty())
+}
+
+/// The call of the dialog whose request goes to `uri`, the Contact a worker gave its peer: as
+/// that worker encodes it on its own Via ([`stated_call`]).
+pub fn stated_call_of_contact(uri: &Uri) -> Option<&str> {
+    uri.param("callRef").and_then(ParamValue::as_str).filter(|call| !call.is_empty())
 }
 
 /// Whether a worker's Via states the call's primary: the Via of a leg's

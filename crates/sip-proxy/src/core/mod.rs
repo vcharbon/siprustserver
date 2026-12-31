@@ -35,11 +35,14 @@ mod named_worker_face_tests;
 #[cfg(test)]
 mod owner_rule_tests;
 mod panic_run;
+#[cfg(test)]
+mod panicking_registry_tests;
 mod request;
 mod response;
 #[cfg(test)]
 mod supervision_tests;
 mod undelivered;
+mod whose_call;
 #[cfg(test)]
 mod whose_call_tests;
 #[cfg(test)]

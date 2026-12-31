@@ -178,15 +178,23 @@ impl Refusals {
     /// remembered then in the preflight memo, and for a copy on its sender's
     /// schedule ([`Repeat`]).
     pub fn preflight(&self, req: &SipRequest, now_ms: u64) -> bool {
+        self.repeat_reject(req, now_ms).unwrap_or_else(|| {
+            self.remember_reject(req, now_ms);
+            true
+        })
+    }
+
+    /// Whether `req`, a copy at `now_ms` of a request in the preflight memo, is owed its reject
+    /// again. `None` when `req` is no such copy.
+    pub fn repeat_reject(&self, req: &SipRequest, now_ms: u64) -> Option<bool> {
         let key = self.key(req, req.method().as_str());
-        match self.preflight.with(key, now_ms, |rejected| rejected.copies.copy(now_ms)) {
-            Some(owed) => owed,
-            None => {
-                let rejected = Refused::first(req.method(), now_ms, None, self.to_tag(req).into());
-                self.preflight.note(key, rejected, now_ms);
-                true
-            }
-        }
+        self.preflight.with(key, now_ms, |rejected| rejected.copies.copy(now_ms))
+    }
+
+    /// Remember in the preflight memo that `req` was rejected at `now_ms`, its first arrival.
+    pub fn remember_reject(&self, req: &SipRequest, now_ms: u64) {
+        let rejected = Refused::first(req.method(), now_ms, None, self.to_tag(req).into());
+        self.preflight.note(self.key(req, req.method().as_str()), rejected, now_ms);
     }
 
     /// Remember, at `now_ms`, the final this hop answered the in-dialog INVITE

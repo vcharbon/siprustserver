@@ -23,8 +23,8 @@ impl ProxyCore {
         let refusal = self.parse_refusals.refuse(error, src, agent, self.now_ms());
         match (refusal, error.partial()) {
             (ParseRefusal::Answer(response), Some(partial)) => {
-                self.refusals.remember_parse_refused(partial, self.now_ms());
                 self.send_own_final_to(partial.call_id().as_str(), arrival, &response).await;
+                self.refusals.remember_parse_refused(partial, self.now_ms());
                 self.metrics.record_parse_refusal_answered();
             }
             (ParseRefusal::Capped, _) => self.metrics.record_parse_refusal_capped(),
