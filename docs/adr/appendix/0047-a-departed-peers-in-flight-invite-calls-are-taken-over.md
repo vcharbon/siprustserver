@@ -332,7 +332,7 @@ stands down when:
   the copy's writes before it reclaims, so its reclaim write covers them; it makes that
   write before it is routable, its calls parked until then (ADR-0055 §8). A copy's write,
   its ending included, that lands after the reclaim read the body refuses the reclaim
-  write (`store/own_record.rs`): the turn it draws meets it; or
+  write (`store/own_record.rs`), which then asks for the turn that meets it; or
 - the primary deleted the call (the same incarnation, or one the delete does not name),
   and the copy holds no request, its keepalive probe apart, whose final only it sees.
 

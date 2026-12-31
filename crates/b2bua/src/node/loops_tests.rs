@@ -67,7 +67,7 @@ async fn seeded(n: &Node, cid: &str) -> String {
 }
 
 fn send(n: &Node, cmd: ReplCommand) {
-    n.core._repl_tx.as_ref().expect("a wired node").send(cmd).unwrap();
+    n.core.fail_back_sender().expect("a wired node").send(cmd).unwrap();
 }
 
 /// Holds the router loop's next turn once armed, until the test lets it go.

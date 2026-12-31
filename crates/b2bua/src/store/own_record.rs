@@ -25,8 +25,8 @@ impl CallState {
     /// Write the resident `call` once, as [`update`](Self::update) and
     /// [`flush`](Self::flush) do, unless the call's backup wrote the stored
     /// record past the live copy's backup counter: that write is the record,
-    /// and the live copy meets it at the counters it stands at. Whether the
-    /// call was written. The caller holds the call's lock.
+    /// and the live copy is to meet it at the counters it stands at. Whether
+    /// the call was written. The caller holds the call's lock.
     pub(crate) fn write_unless_backup_wrote(&self, call: Call) -> bool {
         let Some(resident) = self.resident(&call.call_ref) else { return false };
         let read = self.topology(&call.call_ref);

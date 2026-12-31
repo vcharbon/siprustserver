@@ -20,7 +20,7 @@ use super::super::undecided::{
     is_undecided, owe_unrecorded_admit, settle_off_the_loop, settle_undecided,
 };
 use super::super::unrecoverable::record_reads;
-use super::super::RouterCtx;
+use super::super::{ReplCommand, RouterCtx};
 use super::deferred;
 use super::panicked_restore::{arm_again, park_again, Taken};
 use crate::store::PartitionRole;
@@ -396,18 +396,29 @@ pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> b
 /// the copy beside the reclaimed call ([`super::meet_live`]). A quiet call the backup
 /// never wrote has no copy and is not written, so the reclaim of a large
 /// partition stays write-free for those. A write the backup stored past the
-/// live copy, its ending included, is not written over: the turn it draws
-/// takes it ([`write_unless_backup_wrote`]). Whether it wrote.
-///
-/// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
+/// live copy is not written over ([`write_or_meet`]). Whether it wrote.
 pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> bool {
     let backup_wrote = ctx
         .state
         .peek_enveloped(&call.call_ref)
         .and_then(|held| held.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    (backup_wrote || may_be_taken_over_for_an_invite(&call))
-        && ctx.state.write_unless_backup_wrote(call)
+    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && write_or_meet(ctx, call)
+}
+
+/// Write the resident `call`, its lock held, unless its backup's stored
+/// write, its ending included, is past the live copy
+/// ([`write_unless_backup_wrote`]): the two then meet on a turn of the call,
+/// asked for here ([`ReplCommand::ReclaimCall`]). Whether it wrote.
+///
+/// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
+fn write_or_meet(ctx: &RouterCtx, call: Call) -> bool {
+    let call_ref = call.call_ref.clone();
+    let wrote = ctx.state.write_unless_backup_wrote(call);
+    if let (false, Some(router)) = (wrote, &ctx.repl_tx) {
+        let _ = router.send(ReplCommand::ReclaimCall(call_ref));
+    }
+    wrote
 }
 
 /// Write `call_ref` once on its own turn after this node caught up with its
@@ -425,7 +436,7 @@ pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str
     if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
-    ctx.state.write_unless_backup_wrote(call)
+    write_or_meet(ctx, call)
 }
 
 #[cfg(test)]

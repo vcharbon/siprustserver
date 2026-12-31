@@ -298,6 +298,10 @@ pub struct RouterCtx {
     /// answer per request the call sent: every internal event waits past all
     /// of the call's dispatch bounds (`dispatch::class`).
     pub reentry_tx: mpsc::UnboundedSender<CallEvent>,
+    /// The router's own replication commands, taken in as the pullers' are,
+    /// behind the readmission gate. `None` on an unwired node: the receiver is
+    /// created with this sender, so the router then has none to poll.
+    pub(crate) repl_tx: Option<mpsc::UnboundedSender<ReplCommand>>,
     /// Keepalive-failure burst aggregation keyed by the failed leg's egress hop
     /// (ADR-0026): a peer going away is ONE episode — rising edge, ~5 s
     /// summaries, falling-edge totals — not one line per dead call.
@@ -451,7 +455,10 @@ pub enum ReplCommand {
     ReclaimAll,
     /// **Reactive reclaim** of one call a backup just reverse-flushed to us — the
     /// flip-race straggler an acting-backup took over *after* the bulk sweep.
-    /// Held with the bulk reclaim while the node's own endpoint does not read ready.
+    /// Asked by the router itself for a call whose announce met a write of its
+    /// backup (`reclaim::announce_reclaim`): a write a bootstrap scan stored
+    /// draws no other command. Held with the bulk reclaim while the node's own
+    /// endpoint does not read ready.
     ReclaimCall(String),
     /// A backup's reverse flush the store did not take — the stored copy
     /// contains it or the two diverged — or one the store already read: the
