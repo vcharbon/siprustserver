@@ -62,8 +62,15 @@ impl Canary {
     pub(crate) fn new(suite: Suite, first: u8) -> Self {
         let octets: Vec<u8> = (first..).take(suite.key_len() + suite.salt_len()).collect();
         let (key, salt) = octets.split_at(suite.key_len());
-        let params = sdes::write(&MasterKey::new(suite, key, salt).unwrap()).as_str().to_string();
+        Self::stated(suite, sdes::write(&MasterKey::new(suite, key, salt).unwrap()).as_str())
+    }
+
+    /// The key of `suite` a description states as `params`.
+    pub(crate) fn stated(suite: Suite, params: &str) -> Self {
+        let params = params.to_string();
         let base64 = params.strip_prefix("inline:").unwrap().to_string();
+        let octets = octets_of(&base64);
+        let key = &octets[..suite.key_len()];
         let hex: String = key.iter().map(|octet| format!("{octet:02x}")).collect();
         let debug = format!("{key:?}");
         let debug = debug.trim_matches(['[', ']']).to_string();
@@ -84,6 +91,19 @@ impl Canary {
             assert!(!found, "{place} holds {:?}", String::from_utf8_lossy(form));
         }
     }
+}
+
+/// The octets `base64` writes.
+fn octets_of(base64: &str) -> Vec<u8> {
+    let alphabet: Vec<u8> =
+        (b'A'..=b'Z').chain(b'a'..=b'z').chain(b'0'..=b'9').chain(*b"+/").collect();
+    let sextet = |c: u8| alphabet.iter().position(|of| *of == c).map(|at| at as u32);
+    let sextets: Vec<u32> = base64.bytes().map_while(sextet).collect();
+    let octets = sextets.chunks(4).flat_map(|four| {
+        let word = (0..4).fold(0, |word, at| word << 6 | four.get(at).copied().unwrap_or(0));
+        word.to_be_bytes()[1..four.len()].to_vec()
+    });
+    octets.collect()
 }
 
 /// `call`'s record as it is stored, each body in it byte for byte.

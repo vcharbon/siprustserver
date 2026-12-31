@@ -21,6 +21,7 @@ mod forked_failover;
 mod forked_inside;
 mod forked_property;
 mod framed;
+mod granted_keys;
 mod held_party;
 mod hold;
 mod interfaces;
