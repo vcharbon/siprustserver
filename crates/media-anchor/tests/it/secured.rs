@@ -2,6 +2,7 @@
 //! sides with test keys ([`FakeSecuringPort`]), a route that states which
 //! side is secured, and the descriptions of a party that speaks SRTP.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use b2bua::anchor::{AnchorPort, MediaSecurity, SideSecurity, SrtpSuite};
@@ -73,6 +74,13 @@ impl Secured {
     pub async fn finish(self) -> RunReport {
         assert_eq!(self.port.refused(), Vec::<String>::new(), "the relay takes every command");
         self.anchored.finish().await
+    }
+
+    /// [`finish`](Self::finish), `party` having answered an offer of SRTP in
+    /// the clear.
+    pub async fn finish_answered_in_the_clear_by(self, party: SocketAddr) -> RunReport {
+        assert_eq!(self.port.refused(), Vec::<String>::new(), "the relay takes every command");
+        self.anchored.finish_with_peer_finding(&[("answer-stream-matches-offer", party)]).await
     }
 }
 
