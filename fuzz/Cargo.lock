@@ -110,6 +110,7 @@ dependencies = [
  "sip-net",
  "sip-retransmit",
  "sip-txn",
+ "stealable",
  "task-restart",
  "thiserror",
  "tokio",
@@ -1561,6 +1562,7 @@ dependencies = [
  "sip-clock",
  "sip-message",
  "socket2",
+ "stealable",
  "thiserror",
  "tokio",
  "tracing",
@@ -1672,6 +1674,7 @@ dependencies = [
  "sip-message",
  "sip-net",
  "sip-retransmit",
+ "stealable",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1721,6 +1724,13 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "stealable"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
