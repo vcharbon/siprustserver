@@ -25,6 +25,8 @@ mod handling;
 #[cfg(test)]
 mod handling_tests;
 #[cfg(test)]
+mod left_before_panic_tests;
+#[cfg(test)]
 mod liveness_routing_tests;
 #[cfg(test)]
 mod maddr_tests;
@@ -38,6 +40,8 @@ mod response;
 #[cfg(test)]
 mod supervision_tests;
 mod undelivered;
+#[cfg(test)]
+mod whose_call_tests;
 #[cfg(test)]
 mod worker_ack_tests;
 
