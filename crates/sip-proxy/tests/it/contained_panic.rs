@@ -236,3 +236,21 @@ async fn a_shard_every_call_panics_ends_on_the_thirty_second_in_a_row() {
     let ended = (&mut rig.task).await.expect_err("the shard ends on the panic");
     assert!(ended.is_panic(), "{ended:?}");
 }
+
+/// What is left of a call whose message panicked shows no other call served: the ACK of the 503
+/// its INVITE drew leaves the count as it stands, so a shard every new INVITE panics ends.
+#[tokio::test(start_paused = true)]
+async fn the_ack_of_a_panicked_invite_s_refusal_starts_no_count_again() {
+    let mut rig = Rig::new().await;
+    for n in 0..32 {
+        assert!(!rig.task.is_finished(), "{n} calls in a row leave the shard serving");
+        let invite = rig.request("INVITE", &format!("{REQUEST_PANICS}-{n}"));
+        assert_eq!(rig.forwarded(&invite).await, None);
+        let refusal = rig.caller.try_recv().expect("refused at once");
+        assert!(refusal.raw.starts_with(b"SIP/2.0 503"), "{:?}", refusal.raw);
+        let ack = String::from_utf8(invite).expect("text").replace("INVITE", "ACK");
+        assert_eq!(rig.forwarded(ack.as_bytes()).await, None);
+    }
+    assert!(rig.task.is_finished(), "the 32nd ends the shard");
+    assert!((&mut rig.task).await.expect_err("it ends on the panic").is_panic());
+}
