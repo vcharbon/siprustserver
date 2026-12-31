@@ -100,10 +100,19 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    transaction unanswered and relinquished: its next copy is served on the met
    call. A timer whose turn lands nothing stays on the ledger, and the meeting
    arms it again.
+   What the router holds of one call costs the others nothing. Its events stay
+   in order. A call with 32 held moves: they, then its later ones, go to its
+   own queue, whose bounds and refusals are theirs, and its turn waits at the
+   commit. That turn has a dispatcher permit, so one call per 8 permits moves
+   at a time; past those a full call keeps what no peer sends again (timers,
+   transaction outcomes, its own notices, a CANCEL answered) and the rest is
+   refused as at a full queue. After the answer, the loop takes 64 held events
+   per turn, one per call in turn, reading the fence again for each.
    An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
-   backup wrote nothing of: a copy taken over on the verdict stands down on
+   backup wrote nothing of, 128 calls looked at per turn of the loop once the
+   held work is free: a copy taken over on the verdict stands down on
    it (ADR-0047 D7).
 
 ### Settings and their env keys

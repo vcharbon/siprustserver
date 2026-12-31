@@ -62,8 +62,8 @@ pub(super) struct Reclaiming<'a> {
 }
 
 /// Take `event` in off the loop: the call whose INVITE it copies parked first,
-/// held in `thaw` while the fence holds its call, `None` for an event the
-/// fence held before.
+/// held or refused in `thaw` while the fence holds its call, `None` for an
+/// event the fence held before.
 pub(super) async fn take(
     ctx: &Arc<RouterCtx>,
     event: CallEvent,
@@ -78,11 +78,15 @@ pub(super) async fn take(
         if let Some(event) = &event {
             bulk.park_ahead(ctx, event, readmission, parks);
         }
-        if let Some(thaw) = thaw {
-            thaw.take(ctx, &mut event, &arrival);
-        }
+        let refused = thaw.and_then(|thaw| thaw.take(ctx, &mut event, &arrival));
         served &= event.is_some();
-        ingress::judge(ctx, &mut event, &arrival, Some(parks)).await;
+        let Some(refused) = refused else {
+            return ingress::judge(ctx, &mut event, &arrival, Some(parks)).await;
+        };
+        if let Some(event) = &event {
+            ingress::meter(ctx, event);
+            refused.answer(ctx, event).await;
+        }
     })
     .catch_unwind()
     .await;

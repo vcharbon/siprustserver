@@ -7,7 +7,8 @@
 //! turn. Among themselves the other sources keep `select!`'s fairness: the
 //! transaction event queue, the timer fires, the re-entry channel, the
 //! fail-back commands, what readmission releases and the thaw hold falling
-//! due. A bulk reclaim's next batch, while a pass runs, comes right after the
+//! due. The next batch, of a bulk reclaim's pass or of the writes a catch-up
+//! drew ([`super::caught_up`]), comes right after the
 //! keepalive lane, but after a batch turn every other source that is ready
 //! comes first for one turn: the pass takes every other turn at most under
 //! load, and work waits for one batch at most. The unattributed lane,
@@ -78,7 +79,7 @@ pub(super) struct Inbox {
     repl_rx: Option<mpsc::UnboundedReceiver<ReplCommand>>,
     /// Whether the last turn taken was an OPTIONS from the lane.
     after_keepalive: bool,
-    /// Whether the last turn taken was a bulk reclaim batch.
+    /// Whether the last turn taken was a batch.
     after_batch: bool,
     /// When a refusing gate is due another reading, kept across turns.
     gate_due: Option<Instant>,
@@ -108,8 +109,7 @@ impl Inbox {
         }
     }
 
-    /// The next thing the loop takes; a bulk reclaim batch among them while
-    /// `batch_due`.
+    /// The next thing the loop takes; a batch among them while `batch_due`.
     pub(super) async fn next(
         &mut self,
         ctx: &RouterCtx,
