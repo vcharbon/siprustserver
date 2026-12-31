@@ -1,6 +1,6 @@
 //! media-relay — a media relay on a [`sip_net::SignalingNetwork`].
 //!
-//! [`spawn`] starts two kinds of task (ADR-0091). The **control task** holds
+//! [`spawn`] starts two kinds of task (ADR-0093). The **control task** holds
 //! the [`media_relay_core::Directory`]: it takes the commands in order,
 //! binds a side's port pair through `bind_udp` when the side is allocated,
 //! passing over a pair the network refuses for the next free one, and

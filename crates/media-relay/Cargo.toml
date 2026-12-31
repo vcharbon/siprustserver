@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A media relay on a SignalingNetwork (ADR-0091): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each hold the media state of their sessions, feed the core every datagram at the tokio instant it was read and send what it decides. A flooded port drops its own surplus and a panic ends one session. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same code runs on the simulated fabric under a paused clock and on real UDP."
+description = "A media relay on a SignalingNetwork (ADR-0093): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each hold the media state of their sessions, feed the core every datagram at the tokio instant it was read and send what it decides. A flooded port drops its own surplus and a panic ends one session. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same code runs on the simulated fabric under a paused clock and on real UDP."
 
 [package.metadata.purity]
 tier = "shell"

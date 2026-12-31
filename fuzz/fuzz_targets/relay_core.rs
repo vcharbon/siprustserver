@@ -1,4 +1,4 @@
-//! The media relay's core (ADR-0091): commands, datagrams and advances of
+//! The media relay's core (ADR-0093): commands, datagrams and advances of
 //! the clock drawn from the input, the invariants read from the core's own
 //! reports after each.
 

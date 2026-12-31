@@ -9,7 +9,7 @@ pass alike. `media-relay-core` holds its state, sans-IO: commands, datagrams
 and time come in as arguments, decisions go out as values. `media-relay`
 binds its ports on a `SignalingNetwork`, in one control task, and carries the
 datagrams in its **media owners**, one or several: tasks that each hold the
-media state of their sessions, a session with one for its life (ADR-0091).
+media state of their sessions, a session with one for its life (ADR-0093).
 _Avoid_: "media leg", which is a leg dialled toward a media server; "RTP
 proxy".
 
@@ -208,7 +208,7 @@ controller (`Notice::Gone`). Every notice `media-relay` hands out
 (`RelayNotice`) carries the session's name and the notice address last
 stated with one of its far addresses, that of the node that last commanded
 it; the relay keeps the address only while it holds the session. `media-relay`
-lets a session go when a step made for it panics (ADR-0091 §4), and at a
+lets a session go when a step made for it panics (ADR-0093 §4), and at a
 test's `expire`; each unbinds and frees it as a release does and counts it
 released.
 

@@ -15,7 +15,7 @@ impl MediaSessions {
     /// lets through: the port (a side the session holds), the source
     /// (`source`), where a learned side learns, the destination, the
     /// session's activity. A step that authenticates the datagram goes
-    /// between the port and the source (ADR-0091 §5). No byte of it is read.
+    /// between the port and the source (ADR-0093 §5). No byte of it is read.
     ///
     /// A port takes a datagram only from its side's stated address of the
     /// port's component, or, on a learned side, from the sources its window
