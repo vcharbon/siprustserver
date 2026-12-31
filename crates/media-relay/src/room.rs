@@ -71,4 +71,14 @@ mod tests {
         assert!(!waiting.has_room(1, 2), "full again");
         assert!(waiting.has_room(BYTES_MAX, 0), "nothing waits");
     }
+
+    #[test]
+    fn a_datagram_past_the_count_has_no_room() {
+        let mut waiting = Waiting::default();
+        for depth in 0..DATAGRAMS_MAX {
+            assert!(waiting.has_room(1, depth));
+        }
+        assert!(!waiting.has_room(1, DATAGRAMS_MAX));
+        assert!(waiting.has_room(1, DATAGRAMS_MAX - 1), "one was read");
+    }
 }
