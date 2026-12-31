@@ -24,6 +24,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 media-harness = { path = "../media-harness" }
 rtp-rules = { path = "../rtp-rules" }
 rtp-trace = { path = "../rtp-trace" }

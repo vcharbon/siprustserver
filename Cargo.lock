@@ -2928,6 +2928,7 @@ dependencies = [
 name = "media-relay"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "media-harness",
  "media-relay-core",
  "rtp-rules",

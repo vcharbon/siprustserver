@@ -3,14 +3,18 @@
 //! the odd ports, strict source, a refused far address, a reused pair, a
 //! refused bind, inactivity at its deadline, release, what the layer audit
 //! says of media, and the media records and streams of the run's report, a
-//! player's reports and telephone event among them. The cost of media on the
-//! fabric is the `cost` bench.
+//! player's reports and telephone event among them; and, on the plain fabric,
+//! what one session may cost the others: nothing, flooded or panicked. The
+//! cost of media on the fabric is the `cost` bench.
 
 mod allocate;
 mod audio;
 mod audit;
 mod expire;
 mod inactivity;
+mod isolation;
+mod panicked;
+mod plain;
 mod recorded_media;
 mod recorded_reports;
 mod refused_far;

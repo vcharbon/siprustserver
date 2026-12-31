@@ -1,0 +1,202 @@
+//! The relay on the plain simulated fabric, 1 ms a hop, behind a network the
+//! test gives its costs: what a send and a bind take of the paused clock, and
+//! an address no send toward returns from. A send that takes time stands for
+//! the processor a datagram costs the relay, which the paused clock counts as
+//! none. Parties send numbered datagrams and keep the instant each arrives.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use media_relay::{RelayHandle, RelayNotice};
+use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
+use sip_net::{
+    BindError, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint, UdpEndpointCounters,
+    UdpPacket, UndeliveredPacket,
+};
+use sip_net_testkit::SimulatedSignalingNetwork;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::time::Instant;
+
+pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
+pub const FIRST_PORT: u16 = 30000;
+pub const PAIRS: u16 = 8;
+pub const INACTIVITY: Duration = Duration::from_secs(30);
+/// One packet time of a party's stream.
+pub const PTIME: Duration = Duration::from_millis(20);
+
+/// What the relay's network costs it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Costs {
+    /// What each send takes.
+    pub send: Duration,
+    /// A port whose bind takes a time of its own.
+    pub bind: Option<(u16, Duration)>,
+    /// The address a send toward panics.
+    pub panics_toward: Option<SocketAddr>,
+}
+
+struct Costly {
+    inner: Arc<dyn SignalingNetwork>,
+    costs: Costs,
+}
+
+#[async_trait]
+impl SignalingNetwork for Costly {
+    async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        if let Some((port, takes)) = self.costs.bind {
+            if opts.addr.port() == port {
+                tokio::time::sleep(takes).await;
+            }
+        }
+        let inner = self.inner.bind_udp(opts).await?;
+        Ok(Box::new(CostlyEndpoint { inner, costs: self.costs }))
+    }
+
+    async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
+        self.inner.drain_undeliverable().await
+    }
+
+    fn transit_delay_ms(&self) -> Option<u64> {
+        self.inner.transit_delay_ms()
+    }
+
+    fn in_flight(&self) -> i64 {
+        self.inner.in_flight()
+    }
+
+    fn bump_in_flight(&self, delta: i64) {
+        self.inner.bump_in_flight(delta);
+    }
+
+    fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
+        self.inner.queue_depths()
+    }
+
+    async fn await_in_flight(&self, timeout: Duration) {
+        self.inner.await_in_flight(timeout).await;
+    }
+}
+
+struct CostlyEndpoint {
+    inner: Box<dyn UdpEndpoint>,
+    costs: Costs,
+}
+
+#[async_trait]
+impl UdpEndpoint for CostlyEndpoint {
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        assert_ne!(self.costs.panics_toward, Some(dst), "the send the test makes panic");
+        if !self.costs.send.is_zero() {
+            tokio::time::sleep(self.costs.send).await;
+        }
+        self.inner.send_to(buf, dst).await
+    }
+    async fn recv(&self) -> Option<UdpPacket> {
+        self.inner.recv().await
+    }
+    fn try_recv(&self) -> Option<UdpPacket> {
+        self.inner.try_recv()
+    }
+    fn local_addr(&self) -> SocketAddr {
+        self.inner.local_addr()
+    }
+    fn queue_depth(&self) -> usize {
+        self.inner.queue_depth()
+    }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
+    fn queue_max(&self) -> usize {
+        self.inner.queue_max()
+    }
+    fn counters(&self) -> UdpEndpointCounters {
+        self.inner.counters()
+    }
+}
+
+/// A relay of [`PAIRS`] pairs from [`FIRST_PORT`] and the fabric under it.
+pub struct Plain {
+    pub net: Arc<dyn SignalingNetwork>,
+    pub relay: RelayHandle,
+    pub notices: UnboundedReceiver<RelayNotice>,
+}
+
+impl Plain {
+    pub fn new(costs: Costs) -> Self {
+        let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
+        let config = RelayConfig::new(RELAY_IP, FIRST_PORT, PAIRS, INACTIVITY).unwrap();
+        let costly = Arc::new(Costly { inner: net.clone(), costs });
+        let (relay, notices) = media_relay::spawn(costly, config);
+        Self { net, relay, notices }
+    }
+
+    /// Both sides of `session` opened under `name`, side A facing `a_party`
+    /// and side B facing `b_party`.
+    pub async fn call(
+        &self,
+        session: SessionId,
+        name: &str,
+        [a_party, b_party]: [&str; 2],
+    ) -> (PortPair, PortPair) {
+        let a = self.relay.open(session, name, Side::A).await.unwrap();
+        let b = self.relay.open(session, name, Side::B).await.unwrap();
+        for (side, party) in [(Side::A, a_party), (Side::B, b_party)] {
+            let far = FarAddress::new(party.parse().unwrap());
+            self.relay.expect_far(session, side, far).await.unwrap();
+        }
+        (a, b)
+    }
+
+    /// The party at `addr`, hearing from now on.
+    pub async fn party(&self, addr: &str) -> Party {
+        let opts = BindUdpOpts::new(addr.parse().unwrap(), 1 << 14);
+        let endpoint: Arc<dyn UdpEndpoint> = Arc::from(self.net.bind_udp(opts).await.unwrap());
+        let heard: Arc<Mutex<Vec<(u32, Instant)>>> = Arc::default();
+        let (hears, keeps) = (endpoint.clone(), heard.clone());
+        tokio::spawn(async move {
+            while let Some(packet) = hears.recv().await {
+                let number = u32::from_be_bytes(packet.raw[..4].try_into().unwrap());
+                keeps.lock().unwrap().push((number, Instant::now()));
+            }
+        });
+        Party { endpoint, heard }
+    }
+
+    /// Whether `port` of the relay is free on the network.
+    pub async fn is_free(&self, port: u16) -> bool {
+        self.net.bind_udp(BindUdpOpts::new(at(port), 8)).await.is_ok()
+    }
+}
+
+/// The relay's address of local port `port`.
+pub fn at(port: u16) -> SocketAddr {
+    SocketAddr::new(RELAY_IP, port)
+}
+
+/// A party sending numbered datagrams of one packet of PCMU's length.
+pub struct Party {
+    endpoint: Arc<dyn UdpEndpoint>,
+    heard: Arc<Mutex<Vec<(u32, Instant)>>>,
+}
+
+impl Party {
+    pub async fn send(&self, number: u32, to: SocketAddr) {
+        let mut datagram = vec![0x80; 172];
+        datagram[..4].copy_from_slice(&number.to_be_bytes());
+        self.endpoint.send_to(&datagram, to).await.unwrap();
+    }
+
+    /// The numbers heard so far, in the order they arrived.
+    pub fn heard(&self) -> Vec<u32> {
+        self.heard.lock().unwrap().iter().map(|(number, _)| *number).collect()
+    }
+
+    /// The longest of the times from `sent[number]` to the arrival of
+    /// `number`, over what was heard.
+    pub fn worst_delay(&self, sent: &[Instant]) -> Duration {
+        let heard = self.heard.lock().unwrap();
+        heard.iter().map(|(n, at)| *at - sent[*n as usize]).max().unwrap_or_default()
+    }
+}
