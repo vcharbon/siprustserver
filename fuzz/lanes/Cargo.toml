@@ -21,5 +21,6 @@ sip-net = { path = "../../crates/sip-net" }
 sip-net-testkit = { path = "../../crates/sip-net-testkit" }
 sip-proxy = { path = "../../crates/sip-proxy" }
 sip-txn = { path = "../../crates/sip-txn" }
+srtp = { path = "../../crates/srtp" }
 tokio = { version = "1", features = ["full", "test-util"] }
 wire-mutations = { path = "../../crates/wire-mutations" }
