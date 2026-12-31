@@ -84,6 +84,8 @@ mod home;
 mod ingress;
 mod key;
 mod leave;
+#[cfg(test)]
+mod leaving_tests;
 mod lifetime;
 mod new_call_gate;
 mod next_hop;

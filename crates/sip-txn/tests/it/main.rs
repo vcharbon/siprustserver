@@ -25,6 +25,7 @@ mod cancel_on_evict;
 mod cancel_retransmit;
 mod cancelled_reinvite;
 mod copy_schedule;
+mod cut_turn;
 mod first_provisional;
 mod flooded_owner;
 mod fsm;
