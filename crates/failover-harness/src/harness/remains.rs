@@ -1,9 +1,9 @@
 //! The end of a run, R3: once its calls are over, the limiter holds none of
 //! their sets, each released at its call's end rather than freed by its
 //! lease, and within the copy lifetime no worker holds a call, copy, SIP
-//! transaction or call timer; and no turn of a worker or of a proxy panicked,
-//! unless the run declares it. [`FailoverHarness::tear_down`] asserts it;
-//! the harness's drop fails a run whose workers never met it.
+//! transaction or call timer; and to its very end nothing of a worker or of a
+//! proxy panicked, unless the run declares it. [`FailoverHarness::tear_down`]
+//! asserts it; the harness's drop fails a run whose workers never met it.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use b2bua::metrics::B2buaMetrics;
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
+use b2bua::node::panics::PanicsProbe;
 use call_limiter::{CallStore, LimiterConfig};
 use sip_clock::Clock;
 use sip_proxy::ProxyMetrics;
-use sip_txn::TransactionMetrics;
 
 use super::lapses::Lapses;
 use super::FailoverHarness;
@@ -32,12 +32,27 @@ pub(crate) struct Remains {
     torn_down: AtomicBool,
     /// The run makes a worker or a proxy panic on purpose.
     panics_declared: AtomicBool,
+    /// [`shell_faults`] as the run started: the process counts them, its earlier
+    /// runs' too.
+    shell_since: u64,
     /// The RFC audit of the run's trace as its calls ended, which the drop
     /// gates on.
     audit: Mutex<Option<Vec<(String, String)>>>,
 }
 
+/// The locks this process recovered from poison and the tasks of a worker or of
+/// a proxy it restarted, so far.
+fn shell_faults() -> u64 {
+    use sip_proxy::supervise::{RESTARTS, TASKS};
+    let proxys: u64 = (0..TASKS.len()).map(|at| RESTARTS.count_at(at)).sum();
+    b2bua::metrics::shell::shell_faults() + proxys
+}
+
 impl Remains {
+    pub(super) fn from_now() -> Self {
+        Self { shell_since: shell_faults(), ..Self::default() }
+    }
+
     /// The RFC audit the teardown took, once.
     pub(super) fn take_audit(&self) -> Option<Vec<(String, String)>> {
         self.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
@@ -50,14 +65,14 @@ struct Watched {
     alive: Arc<AtomicBool>,
     holdings: HoldingsProbe,
     copy_lifetime: Duration,
-    metrics: (B2buaMetrics, TransactionMetrics),
+    metrics: (B2buaMetrics, PanicsProbe),
 }
 
 impl Watched {
     /// What panicked of it and was contained.
     fn panics(&self) -> u64 {
-        let (worker, txn) = &self.metrics;
-        worker.contained_panics_total() + txn.turn_panics()
+        let (worker, under) = &self.metrics;
+        worker.contained_panics_total() + under()
     }
 }
 
@@ -69,7 +84,7 @@ impl Remains {
         alive: Arc<AtomicBool>,
         holdings: HoldingsProbe,
         copy_lifetime: Duration,
-        metrics: (B2buaMetrics, TransactionMetrics),
+        metrics: (B2buaMetrics, PanicsProbe),
     ) {
         let watched = Watched { key, alive, holdings, copy_lifetime, metrics };
         self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
@@ -179,7 +194,8 @@ impl FailoverHarness {
     /// run [lost a call no copy knows ended](Self::lost_a_call_no_copy_knows_ended) or
     /// [declared a known defect's lapses](Self::lapses_owned_by); no turn of
     /// any incarnation or proxy panicked, nor what a turn sends, unless the run
-    /// [declared it](Self::expect_handler_panics); then,
+    /// [declared it](Self::expect_handler_panics), and no lock was poisoned nor
+    /// task restarted, both read once more at the very end; then,
     /// past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything
     /// of any call: no call, copy, SIP transaction or call timer. Panics on
@@ -209,13 +225,7 @@ impl FailoverHarness {
         if let Some(why) = remains.lapses.breach(remains.lapsed()) {
             panic!("[{}] {why}", self.name);
         }
-        let panicked = remains.panicked();
-        assert!(
-            panicked.is_empty() || remains.panics_declared.load(Ordering::SeqCst),
-            "[{}] handler defect: a turn panicked on {}",
-            self.name,
-            panicked.join(", "),
-        );
+        self.assert_nothing_contained();
         if self.report_on_drop.get() {
             let write = std::panic::AssertUnwindSafe(|| self.write_report_on_drop());
             let _ = std::panic::catch_unwind(write);
@@ -236,6 +246,26 @@ impl FailoverHarness {
             "[{}] R3: {lifetime:?} after its calls ended, a worker still holds: {}",
             self.name,
             left.join("; "),
+        );
+        self.assert_nothing_contained();
+    }
+
+    /// No worker nor proxy panicked so far, unless the run declares it, and no
+    /// lock was poisoned nor task restarted.
+    fn assert_nothing_contained(&self) {
+        let remains = &self.harness.remains;
+        let panicked = remains.panicked();
+        assert!(
+            panicked.is_empty() || remains.panics_declared.load(Ordering::SeqCst),
+            "[{}] handler defect: a turn panicked on {}",
+            self.name,
+            panicked.join(", "),
+        );
+        let met = shell_faults().saturating_sub(remains.shell_since);
+        assert_eq!(
+            met, 0,
+            "[{}] shell defect: {met} poisoned lock(s) recovered or task(s) restarted",
+            self.name
         );
     }
 

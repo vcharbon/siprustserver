@@ -372,7 +372,7 @@ impl Restarts {
 
     pub(crate) fn backup_counts(&self) -> Counted {
         let backup = &self.recipe.backup;
-        (backup.metrics().clone(), backup.txn_metrics().clone())
+        (backup.metrics().clone(), backup.panics_probe())
     }
 }
 

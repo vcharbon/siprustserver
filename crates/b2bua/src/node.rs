@@ -39,6 +39,7 @@ mod introspection;
 mod leave;
 #[cfg(test)]
 mod loops_tests;
+pub mod panics;
 mod readiness;
 mod release_all;
 mod repl_wiring;

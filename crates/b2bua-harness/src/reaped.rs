@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use b2bua::metrics::shell::shell_faults;
 use b2bua::metrics::B2buaMetrics;
-use sip_txn::TransactionMetrics;
+use b2bua::node::panics::PanicsProbe;
 use tokio::time::Instant;
 
 use crate::{settle_until, B2buaSut};
@@ -48,8 +48,8 @@ impl ShellFaults {
     }
 }
 
-/// What one worker counts: itself, and its transaction layer.
-pub(crate) type Counted = (B2buaMetrics, TransactionMetrics);
+/// What one worker counts, and what panicked under it.
+pub(crate) type Counted = (B2buaMetrics, PanicsProbe);
 
 impl B2buaSut {
     /// [`is_released`](Self::is_released) and the timer service holds
@@ -109,8 +109,8 @@ impl B2buaSut {
         let backup = self
             .backup
             .as_ref()
-            .map_or(0, |(worker, txn)| worker.contained_panics_total() + txn.turn_panics());
-        self.metrics.contained_panics_total() + self.live.txn_turn_panics() + backup
+            .map_or(0, |(worker, under)| worker.contained_panics_total() + under());
+        self.metrics.contained_panics_total() + self.live.panics() + backup
     }
 
     /// The metrics of the backup of a SUT that has one, under a replay.
@@ -185,8 +185,15 @@ impl B2buaSut {
             "timer leak: {live} live timer(s), {} tombstone(s) left queued",
             queue.saturating_sub(live)
         );
-        // 8. the store's sweep corrected nothing, and no lock was poisoned nor
-        //    a supervised task restarted: each is a defect unless declared.
+        self.assert_nothing_contained();
+    }
+
+    /// Checks 8 and 11 of [`assert_fully_reaped`](Self::assert_fully_reaped): the
+    /// store's sweep corrected nothing, no lock was poisoned nor a supervised
+    /// task restarted, and nothing panicked, unless the test declared it. They
+    /// hold to the end of the run.
+    #[track_caller]
+    pub(crate) fn assert_nothing_contained(&self) {
         self.shell.assert_none(&self.metrics);
         let panics = self.contained_panics();
         assert!(

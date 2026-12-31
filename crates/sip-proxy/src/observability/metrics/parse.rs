@@ -33,9 +33,12 @@ impl ParseCounts {
         c::PARSE_REFUSALS_CAPPED.render_value(s, load(&self.capped));
     }
 
+    fn layers(&self) -> impl Iterator<Item = &TransactionMetrics> {
+        [&self.probe_txn, &self.notifier_txn].into_iter().filter_map(OnceLock::get)
+    }
+
     fn txn_turn_panics(&self) -> u64 {
-        let layers = [&self.probe_txn, &self.notifier_txn];
-        layers.into_iter().filter_map(OnceLock::get).map(TransactionMetrics::turn_panics).sum()
+        self.layers().map(TransactionMetrics::turn_panics).sum()
     }
 }
 
@@ -68,10 +71,11 @@ impl ProxyMetrics {
         let _ = self.parse.notifier_txn.set(txn.clone());
     }
 
-    /// What panicked of the proxy and was contained: the handling of a message, a
-    /// turn under a request of its own.
+    /// What panicked of the proxy and was contained: the parse of a datagram, the
+    /// handling of a message, a turn under a request of its own.
     pub fn contained_panics(&self) -> u64 {
-        self.handling_panics() + self.parse.txn_turn_panics()
+        let parsed = self.parse.layers().map(TransactionMetrics::parse_panics).sum::<u64>();
+        self.parse_panics() + self.handling_panics() + self.parse.txn_turn_panics() + parsed
     }
 
     /// One inbound datagram the parser refused, dropped unanswered.

@@ -125,6 +125,8 @@ impl B2buaScene {
         self.h.serve_parties_until(|| self.b2bua.is_released_leaving(&leak)).await;
         settle_until(|| self.b2bua.is_reaped_leaving(&leak)).await;
         self.b2bua.assert_fully_reaped_leaving(leak);
-        self.h.finish().await
+        let report = self.h.finish().await;
+        self.b2bua.assert_nothing_contained();
+        report
     }
 }
