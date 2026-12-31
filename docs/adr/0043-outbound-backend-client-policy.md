@@ -90,7 +90,7 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
 
 Read at boot under the backend's prefix (`BackendConfig::from_lookup`; the limiter's prefix is
 `LIMITER`). Unset takes the default. A value that is not a positive integer, or a health path
-not starting with `/`, refuses boot. At a high call rate the breaker's request threshold
+not starting with `/`, refuses boot. Where an open breaker refuses calls, its threshold
 belongs well above 3. Keys and defaults: [appendix, settings](appendix/0043-outbound-backend-client-policy.md#settings-and-their-env-keys).
 
 ### Other outbound clients (checked, unchanged)
