@@ -176,7 +176,6 @@ fn report(
 
 /// Keep a wait for `what` the router loop entered on its own task, for `of`
 /// ([`crate::loop_waits`]), the first since a [`mark`] with where it stands.
-#[cfg(debug_assertions)]
 pub(crate) fn loop_waits(what: &str, of: &str) {
     let detail = format!("{what}, for {of}");
     let kept = Kept {

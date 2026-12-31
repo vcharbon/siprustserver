@@ -23,35 +23,22 @@ pub(crate) const LIMITER_ADMIT: &str = "a limiter admit";
 /// The decision engine's answer.
 pub(crate) const DECISION: &str = "a decision request";
 
-#[cfg(debug_assertions)]
 tokio::task_local! {
     static ON_THE_LOOP: ();
 }
 
 /// `run`, the router loop, its waits on one call noted.
-#[cfg(debug_assertions)]
 pub(crate) fn watched<F: Future>(run: F) -> impl Future<Output = F::Output> {
     ON_THE_LOOP.scope((), run)
 }
 
-/// `run`, the router loop.
-#[cfg(not(debug_assertions))]
-pub(crate) fn watched<F: Future>(run: F) -> impl Future<Output = F::Output> {
-    run
-}
-
 /// Note a wait for `what`, on behalf of `of`: the call it is for, or the
 /// request that is made.
-#[cfg(debug_assertions)]
 pub(crate) fn entered(what: &'static str, of: &str) {
-    if ON_THE_LOOP.try_with(|()| ()).is_ok() {
+    if cfg!(debug_assertions) && ON_THE_LOOP.try_with(|()| ()).is_ok() {
         crate::model_invariants::loop_waits(what, of);
     }
 }
-
-/// Notes nothing.
-#[cfg(not(debug_assertions))]
-pub(crate) fn entered(_what: &'static str, _of: &str) {}
 
 #[cfg(test)]
 mod tests;
