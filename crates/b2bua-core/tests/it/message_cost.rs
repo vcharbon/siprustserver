@@ -309,15 +309,19 @@ fn work(play: &Play) -> f64 {
     least.expect("a user-space instruction counter") as f64
 }
 
-/// What is wrong with `play(n)` against `play(2 n)`, each past `play(0)`.
+/// What is wrong with `play(n)` against `play(2 n)`, each past `play(0)`. What
+/// each sends is judged: a message grown past a datagram is refused in a few
+/// bytes.
 fn judged(name: &str, n: usize, play: impl Fn(usize) -> Play) -> Option<String> {
     let [none, one, two] = [0, n, 2 * n].map(play);
     let [base, few, many] = [&none, &one, &two].map(work);
     let growth = (many - base) / (few - base).max(1.0);
-    let (taken, sends, own) = (two.taken, (two.take)(), (none.take)());
-    let bounded = own + AMPLIFIED * taken;
-    let line = format!("{name}: work ×{growth:.2}, {sends} B sent for {taken} B heard");
-    (growth >= GROWTH || sends > bounded).then_some(line)
+    let own = (none.take)();
+    let [half, whole] = [&one, &two].map(|play| ((play.take)(), play.taken));
+    let amplified = |(sends, heard): (usize, usize)| sends > own + AMPLIFIED * heard;
+    (growth >= GROWTH || amplified(half) || amplified(whole)).then(|| {
+        format!("{name}: work ×{growth:.2}, bytes sent for bytes heard {half:?} then {whole:?}")
+    })
 }
 
 fn assert_none(breaches: &[String]) {
