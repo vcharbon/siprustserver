@@ -140,6 +140,12 @@ const drawn = (place: Place, session: string, id: string) =>
     return { read, log: yield* valued(place, session, "", `log${started.id}`), dir: path.join(place.workspace, "runs", "_jobs", String(started.id)) }
   })
 
+/** The triage the replay `said` it wrote, each failed call's messages with their times in it. The test's run and its files go with it. */
+const triageOf = (said: string): string | undefined => {
+  const at = /^read (.*TRIAGE\.md)$/m.exec(said)?.[1]
+  return at === undefined ? undefined : fs.readFileSync(at, "utf8")
+}
+
 const only = (party: string) => [{ party, happened: "opened", isOwn: true }]
 
 describe.skipIf(!served || skipping)("a lane one end of which is on connections", () => {
@@ -160,7 +166,7 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
 
         const { seed } = JSON.parse(fs.readFileSync(path.join(dir, "fuzz", "draws.jsonl"), "utf8").split("\n")[0]!)
         const again = yield* FuzzGenerator.ran(path.join(FUZZ_BINARIES, "callfuzz-out"), ["replay", path.join(dir, "fuzz"), seed])
-        expect([again.code, again.said]).toEqual([0, expect.stringMatching(/\b0 of 1\b/)])
+        expect([again.code, again.said], triageOf(again.said)).toEqual([0, expect.stringMatching(/\b0 of 1\b/)])
       })))
 
   it("calls from a core on UDP to a customer on TLS never connected to, on the one connection the customer opened, called and drawn", () =>
