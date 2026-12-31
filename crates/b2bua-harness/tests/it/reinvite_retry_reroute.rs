@@ -289,7 +289,7 @@ async fn the_callers_2xx_to_the_realign_keeps_nothing_of_the_streams_it_displace
     let call_ref = call::derive_call_ref("w0", id, t.alice_dialog.local_tag());
     let displaced = |b2bua: &B2buaSut| {
         let live = b2bua.live_call(&call_ref).expect("the call is live");
-        live.a_leg.sdp_session.sent_description.expect("the a-realign offer").displaced
+        live.a_leg.sdp_session.sent_description.expect("the a-realign offer").displaced.clone()
     };
     assert!(displaced(&t.b2bua).is_some(), "the offer is open");
     t.a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;

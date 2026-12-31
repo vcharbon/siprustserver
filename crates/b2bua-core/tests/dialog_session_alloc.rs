@@ -21,7 +21,7 @@ static ALLOC: CountingAlloc = CountingAlloc;
 const FORKS: usize = 200;
 
 /// The bytes of each text the opening description states.
-const LONG: usize = 4000;
+const LONG: usize = 8000;
 
 fn tag(k: usize) -> String {
     format!("f{k}")
