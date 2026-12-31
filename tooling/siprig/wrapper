@@ -89,10 +89,12 @@ running() { [ "$(docker inspect -f '{{.State.Running}}' "$(container)" 2>/dev/nu
 need_running() { running || die "the workspace's container $(container) is not running: \`$NAME up\`"; }
 
 # The flags every container over the workspace gets, in FLAGS: its network, named to it as
-# SIPRIG_NETWORK, the mount at its own path, and SIPRIG_ENV_FILE's variables where it names a
-# file; one naming no file is refused.
+# SIPRIG_NETWORK, each of the directories $@ mounted at its own path, and SIPRIG_ENV_FILE's
+# variables where it names a file; one naming no file is refused.
 container_flags() {
-  FLAGS=(--network "$NETWORK" -e "SIPRIG_NETWORK=$NETWORK" -v "$workspace:$workspace" -e "SIPRIG_WORKSPACE=$workspace")
+  local dir
+  FLAGS=(--network "$NETWORK" -e "SIPRIG_NETWORK=$NETWORK" -e "SIPRIG_WORKSPACE=$workspace")
+  for dir in "$@"; do FLAGS+=(-v "$dir:$dir"); done
   [ -z "$ENV_FILE" ] && return 0
   [ -f "$ENV_FILE" ] || die "SIPRIG_ENV_FILE names no file: $ENV_FILE"
   FLAGS+=(--env-file "$ENV_FILE")
@@ -125,14 +127,20 @@ repository_mounted() {
   for dir in "${OUTSIDE[@]}"; do grep -qxF -- "$dir" <<<"$mounts" || return 1; done
 }
 
+# The directories of OUTSIDE, in one line.
+outside() {
+  printf '%s' "${OUTSIDE[0]}"
+  [ ${#OUTSIDE[@]} -eq 1 ] || printf ' and %s' "${OUTSIDE[@]:1}"
+}
+
 tell_not_mounted() {
-  echo "$NAME: git does not work in the container: the repository that holds $workspace is not mounted," \
-    "so an agent cannot commit. \`$NAME down\`, then \`$NAME up --repository\` mounts it"
+  echo "$NAME: git does not work in the container, which has only a part of the repository, so an agent" \
+    "cannot commit. \`$NAME down\`, then \`$NAME up --repository\` mounts $(outside)"
 }
 
 # A one-off container over the workspace, as the caller's uid/gid.
 oneoff() {
-  container_flags
+  container_flags "$workspace"
   docker run --rm --user "$(id -u):$(id -g)" "${FLAGS[@]}" "$@"
 }
 
@@ -184,7 +192,7 @@ refuse_shared_workspace() {
 }
 
 up() {
-  local lab=0 repository=0 compose="" memory="${SIPRIG_MEMORY:-16g}" extra=()
+  local lab=0 repository=0 compose="" memory="${SIPRIG_MEMORY:-16g}" extra=() mounts=("$workspace")
   while [ $# -gt 0 ]; do
     case "$1" in
       --lab) lab=1; shift ;;
@@ -225,9 +233,12 @@ up() {
     extra+=(-v "$compose:$compose:ro" -e "SIPRIG_COMPOSE=$compose" --label "org.siprig.compose=$compose")
   fi
   if [ "$repository" = 1 ]; then
-    for dir in "${OUTSIDE[@]}"; do extra+=(-v "$dir:$dir"); done
+    for dir in "${OUTSIDE[@]}"; do
+      case "$workspace/" in "$dir"/*) mounts=() ;; esac
+    done
+    mounts+=("${OUTSIDE[@]}")
   fi
-  container_flags
+  container_flags "${mounts[@]}"
   docker run -d --name "$name" \
     --user "$uid:$gid" "${FLAGS[@]}" \
     --tmpfs "/run:rw,exec,nosuid,size=64m,uid=$uid,gid=$gid,mode=0755" \

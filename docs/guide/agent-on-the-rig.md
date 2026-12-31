@@ -98,6 +98,8 @@ Then type `/mcp` in Claude Code. `siprig` must show as connected.
 The tests of a project can be a directory of its repository, here `sip-tests`. The project needs no
 other file of the rig.
 
+First get the wrapper: step 1 of [Turn it on](#turn-it-on).
+
 Use the image of the reference pack, or the image of the project's own pack. The image of another
 product's pack can limit an agent's own cases to the lanes of that product.
 
@@ -113,15 +115,26 @@ claude mcp add --transport http siprig http://127.0.0.1:5175/mcp \
   --header "Authorization: Bearer $(cat .siprig/mcp-token)"
 ```
 
-Then write the lane of your system, and ask. `rigref` uses the current directory if it holds a
-`rig.toml`. From another directory, name the workspace with `-w <directory>` or `SIPRIG_WORKSPACE`.
+Then type `/mcp` in Claude Code. `siprig` must show as connected. Write the lane of your system, and
+ask.
+
+`rigref` uses the current directory if it holds a `rig.toml`. From another directory, name the
+workspace with `-w <directory>` or `SIPRIG_WORKSPACE`.
 
 **What `--repository` does.** Without it, the container has only the workspace. If the workspace is a
 subdirectory, a worktree or a submodule, git does not work there, and the agent cannot commit. `up`
-tells you. With `--repository`, the container also has the repository that holds the workspace, and
-the git directory of a worktree or a submodule. The holder of the token can then change all of that
+tells you, and names the directories that `--repository` mounts. Read them: the repository can be your
+home directory. To give the agent the workspace only, use `git init` in the workspace: its commits then
+stay apart from those of the project.
+
+With `--repository`, the container also has the repository that holds the workspace, and the git
+directory of a worktree or a submodule. The holder of the token can then change all of that
 repository, and the hooks that your own git runs. `restart` keeps the option. After `down`, give it
 to `up` again.
+
+The other worktrees of the project are not in the container. Do not use `git worktree prune` there: it
+deletes their git records. A repository made with `git clone --shared` or `--reference` keeps objects
+in another repository, which the container does not have. Use a full clone.
 
 **The author of the commits.** The container does not have your global git configuration. A commit is
 by `siprig <siprig@localhost>`, unless the repository states a name:
@@ -144,7 +157,8 @@ another tool stops the commit.
 | `collectors/`, `judges/`, `operations/`, `parts/`, if you write some | `.siprig/mcp-token`: the token |
 
 If the directory has a `.gitignore`, `init` and each start add the lines it does not have, at its
-end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`.
+end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
+commit a part of one, use two lines, such as `/pcaps/*` and `!/pcaps/golden/`.
 
 **Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
 place. The database, the results and the token go with it. The site keeps the full path of each job's
@@ -159,14 +173,20 @@ time. Give each its own port in `rig.toml`:
 port = 5176
 ```
 
-Then use that port in the URL of the MCP server.
+Then use that port in the URL of the MCP server. In one project, Claude Code permits one server of each
+name. Give the second one another name:
+
+```
+claude mcp add --transport http siprig-2 http://127.0.0.1:5176/mcp \
+  --header "Authorization: Bearer $(cat .siprig/mcp-token)"
+```
 
 The database uses no port of the machine. The lanes do: two workspaces do not know about each
 other, thus give their lanes different addresses, or do not run them at the same time.
 
 **What is not in the directory.** Docker keeps the image, and the container until `down`. Its `/tmp`
 goes with the container. Claude Code keeps the token in its own configuration: `claude mcp remove
-siprig` removes it.
+siprig`, or the other name you gave, removes it.
 
 ## Ask
 

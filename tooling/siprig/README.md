@@ -106,7 +106,8 @@ The image's `git` answers the provenance questions of `@sip/toolchain` `git.ts` 
 `DIR` from that stamp, read as data (a value is never run; a missing key fails, naming it),
 and is the real git outside `/opt/siprig`. A commit there is by `siprig <siprig@localhost>`
 (`image/gitconfig`) unless the repository states its own `user.name` and `user.email`: the
-caller's global configuration is not in the container.
+caller's global configuration is not in the container. No gc there prunes a worktree's record: the
+repository's other worktrees are not in the container either.
 
 ## An agent on the site
 
@@ -152,10 +153,10 @@ run off every other machine; `--lab` and `--compose` are refused there. Every co
 starts gets the variables of the docker env file `SIPRIG_ENV_FILE` names, such as a proxy's.
 
 The container holds the workspace alone. Where the repository of the workspace reaches outside it (a
-subdirectory, a worktree, a submodule), git does not work there, and `up` says so. `up --repository`
-mounts, at their own paths, the top of the work tree and the git directory where it lies outside that
-top. It is refused where the workspace is in no repository, and never the default: the holder of the
-MCP token then writes in the whole repository
+subdirectory, a worktree, a submodule), git does not work there, and `up` says so and names what
+`up --repository` mounts, at their own paths: the top of the work tree, in place of the workspace it
+holds, and the git directory where it lies outside that top. It is refused where the workspace is in no
+repository, and never the default: the holder of the MCP token then writes in the whole repository
 ([Tests for another project](../../docs/guide/agent-on-the-rig.md#tests-for-another-project)).
 
 ## Proof

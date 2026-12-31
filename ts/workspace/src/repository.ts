@@ -19,6 +19,7 @@
  * tree and gives no component, and one whose `.git` names a git directory
  * outside it (a worktree, a submodule) is recorded with no commit and no dirty
  * state, its content hash still taken, and the run says why ({@link NOT_VISIBLE}).
+ * One whose repository has no commit yet is recorded that way too ({@link NO_COMMIT}).
  */
 import { RigPath } from "@sip/rig"
 import type { Model } from "@sip/store"
@@ -55,7 +56,10 @@ const skippedPart = (part: string): boolean => part === "node_modules" || part =
 
 const skipped = (relative: string): boolean => relative.split(path.sep).some(skippedPart)
 
-/** Why a workspace with a `.git` of its own records no commit. */
+/** Why a workspace in a repository without a commit records none. */
+export const NO_COMMIT = "the workspace's repository has no commit yet: no commit and no dirty state are recorded; commit the workspace first"
+
+/** Why a workspace with a `.git` of its own that git cannot read records no commit. */
 export const NOT_VISIBLE = "the workspace's git directory is not visible here (a worktree or a submodule mounted alone): its commit and dirty state are not recorded; start its container with `up --repository`"
 
 /** The paths `git status --porcelain -z` names, a rename's origin left out. */
@@ -107,8 +111,9 @@ export const contentOf = (readPaths: ReadonlyArray<string>, root: string) =>
 /**
  * The workspace at `root` as a provenance component: its commit, whether the
  * files under `readPaths` differ from it (tracked or untracked), their content
- * hash; with no commit where its `.git` names a git directory not visible
- * here (`note` says so); none where `root` lies in no git work tree.
+ * hash; with no commit where its repository has none yet or its `.git` names
+ * a git directory not visible here (`note` says which); none where `root` lies
+ * in no git work tree.
  */
 export const componentOf = (
   readPaths: ReadonlyArray<string>,
@@ -128,11 +133,13 @@ export const componentOf = (
       )
     const tree = yield* contentOf(readPaths, root).pipe(Effect.orElseSucceed(() => null))
     const top = yield* git(["rev-parse", "--show-toplevel"])
-    const sha = top === null ? null : yield* git(["rev-parse", "HEAD"])
-    if (top === null || sha === null) {
+    const uncommitted = { name: WORKSPACE_COMPONENT, sha: null, dirty: null, tree }
+    if (top === null) {
       const own = yield* fs.exists(path.join(root, ".git")).pipe(Effect.orElseSucceed(() => false))
-      return own ? { component: { name: WORKSPACE_COMPONENT, sha: null, dirty: null, tree }, note: NOT_VISIBLE } : undefined
+      return own ? { component: uncommitted, note: NOT_VISIBLE } : undefined
     }
+    const sha = yield* git(["rev-parse", "HEAD"])
+    if (sha === null) return { component: uncommitted, note: NO_COMMIT }
     const real = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root))
     const under = path.relative(top, real)
     const status = yield* git(["status", "--porcelain", "-z", "--untracked-files=all", "--", ...readPaths])
