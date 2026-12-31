@@ -4,7 +4,7 @@
 //!
 //! A source's first packet stands where it arrived, a playout depth later
 //! where one is given, and each other one where its timestamp puts it from
-//! there, so that jitter leaves no hole. One that arrived over [`SLACK_MS`]
+//! there, so that jitter leaves no hole. One that arrived over `SLACK_MS`
 //! from there (a longer path, a jump of the timestamps) stands where it
 //! arrived, at the earliest past what its source said before, and the ones
 //! after it follow. Two sources heard at once are added, a sample past 16

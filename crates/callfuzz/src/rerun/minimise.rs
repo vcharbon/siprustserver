@@ -32,7 +32,7 @@ const ACT_REQUESTS: [&str; 6] = ["BYE", "CANCEL", "INFO", "OPTIONS", "PRACK", "U
 /// pieces it drew and the words of its shape are taken away in halves while the
 /// failure shows at least half as often as in the call as drawn. What is left is
 /// then placed once more, and where any word is, a plain call as long and one of
-/// as many messages in its place ([`controls`]): one that fails so, by that
+/// as many messages in its place (`controls`): one that fails so, by that
 /// length or that count, takes the place of the words. The line `needs:` states the cause, and the commands that
 /// place it follow, the generator's said to make the directory it names. A
 /// failure the call does not show again, at the start or in what is left, is
