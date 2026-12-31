@@ -147,8 +147,8 @@ pub struct TurnMark<'a> {
 
 /// A step of the work a node's calls share, outside any call's turn: the
 /// router's intake of an event, the reclaim of one call, the reap of one
-/// expired body and the timer driver's turn on one timer. A call's own turn takes the reclaim's steps too, when it runs
-/// one deferred to it.
+/// expired body and the timer driver's turn on one timer. A call's own turn
+/// takes the reclaim's steps too, when it runs one deferred to it.
 #[derive(Clone, Copy, Debug)]
 pub enum SharedStep<'a> {
     /// The router takes the event in, nothing of it judged yet.

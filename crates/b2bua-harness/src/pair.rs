@@ -75,8 +75,9 @@ pub fn replayed(mode: &'static str) {
 
 impl Replay {
     /// The replay the test ([`replayed`]) or else the environment asks for; none,
-    /// which is the default, on one worker. A SUT one of `kept`'s conditions holds for stays on one worker, as
-    /// does one of a test that declares it ([`one_worker`]); the census says why.
+    /// which is the default, on one worker. A SUT one of `kept`'s conditions
+    /// holds for stays on one worker, as does one of a test that declares it
+    /// ([`one_worker`]); the census says why.
     pub(crate) fn asked(kept: &[(bool, &str)]) -> Option<Self> {
         let environment = std::env::var("SCENARIO_HA");
         let mode = REPLAYED.get().or(environment.as_deref().ok()).unwrap_or("off");
