@@ -123,6 +123,8 @@ where
 }
 
 #[cfg(test)]
+mod held_thread_tests;
+#[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;

@@ -2,7 +2,7 @@
 //! holds a real one at its watermark: its loop ends its task poll every
 //! cooperative budget of datagrams, so the poll watchdog never reads it stuck,
 //! and the other tasks of its thread (the probe server among them) run while
-//! the flood lasts.
+//! the flood lasts, as it runs on while a slow poll holds that thread.
 //!
 //! The runtime's poll hooks count the datagrams the shard takes inside each of
 //! its polls: the watchdog's reading of a poll, in datagrams instead of CPU
@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use shared_loop::testkit::on_one_of_two_threads;
+use shared_loop::AbortOnDrop;
 use sip_clock::Clock;
 use sip_message::CustomParser;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -283,4 +285,19 @@ fn a_flooded_shard_on_a_multi_thread_runtime_ends_each_poll_within_a_budget() {
         "no poll of the shard takes more than a budget of datagrams ({} of {LONG_FLOOD})",
         longest.longest()
     );
+}
+
+/// A slow poll begins as the shard is out of its budget, datagrams waiting in
+/// its queue: the free thread takes the shard up.
+#[test]
+fn a_flooded_shard_goes_on_while_its_thread_is_held() {
+    let went_on = on_one_of_two_threads(|busy| async move {
+        let net = SimulatedSignalingNetwork::new(1);
+        let (core, flood) = single_face(&net, FLOOD).await;
+        let _shard = AbortOnDrop(tokio::spawn(core.run()));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        flood.start(DEPTH);
+        busy.slow_poll(move || !flood.lasts()).await.expect("it ends")
+    });
+    assert!(went_on, "the shard waited out the slow poll");
 }
