@@ -140,11 +140,17 @@ Content-Length: 0\r\n\r\n";
     CallEvent::sip(resp, "192.0.2.20:5060".parse().expect("an address"))
 }
 
-/// On a call that was going away the turn of an answer to an INVITE is held to
-/// twice the cap, and strikes a call struck before; every other turn, and the
-/// one that begins the teardown, is not held.
+/// The caller's BYE of `call`.
+fn her_bye(call: &Call) -> CallEvent {
+    let raw = super::test_support::caller_bye(call);
+    CallEvent::sip(CustomParser::new().parse(&raw).expect("a readable BYE"), src())
+}
+
+/// On a call that was going away each write is held to twice the cap, whatever
+/// its turn took, and strikes a call struck before; the turn that begins the
+/// teardown, a BYE's and a verdict's are not held.
 #[tokio::test(start_paused = true)]
-async fn an_answer_to_an_invite_on_a_call_going_away_is_held_to_twice_the_cap() {
+async fn a_write_of_a_call_going_away_is_held_to_twice_the_cap_but_a_byes() {
     let probe = node_with("w0", |_| {}).await;
     let mut going = resident_call(probe.core.router_ctx());
     going.state = call::CallModelState::Terminating;
@@ -154,12 +160,15 @@ async fn an_answer_to_an_invite_on_a_call_going_away_is_held_to_twice_the_cap() 
         let node = node_with("w0", |c| c.caps.record_bytes = cap).await;
         let ctx = node.core.router_ctx();
         resident_call(ctx);
-        let read = |trigger: &CallEvent| {
-            hold(ctx, &going, true, Some(trigger)).map(|m| m.map(|m| m.bytes()))
+        let read = |trigger: Option<&CallEvent>| {
+            hold(ctx, &going, true, trigger).map(|m| m.map(|m| m.bytes()))
         };
-        assert_eq!(read(&ringing()), Ok(None), "the turn that begins the teardown");
+        assert_eq!(read(Some(&ringing())), Ok(None), "the turn that begins the teardown");
         ctx.state.update(going.clone());
-        assert_eq!(read(&ringing()), held, "of a record of {bytes} under a cap of {cap}");
-        assert_eq!(hold(ctx, &going, true, None).map(|m| m.map(|m| m.bytes())), Ok(None));
+        for trigger in [Some(&ringing()), None] {
+            assert_eq!(read(trigger), held, "of a record of {bytes} under a cap of {cap}");
+        }
+        assert_eq!(read(Some(&her_bye(&going))), Ok(None), "a BYE's turn");
+        assert_eq!(read(Some(&verdict(&going.call_ref))), Ok(None), "a verdict's turn");
     }
 }

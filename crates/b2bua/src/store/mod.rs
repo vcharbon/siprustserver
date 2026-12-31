@@ -483,6 +483,18 @@ impl CallState {
         drop(released);
     }
 
+    /// Replace the in-memory call with a record nobody writes, the next write
+    /// carrying it: no counter moves ([`update_quiet`](Self::update_quiet))
+    /// unless a compared field changed, which [`update`](Self::update) stamps.
+    pub fn update_unlogged(&self, call: impl Into<Arc<Call>>) {
+        let call = call.into();
+        let resident = self.resident(&call.call_ref);
+        match resident.is_some_and(|resident| call::helpers::same_state(&resident, &call)) {
+            true => self.update_quiet(call),
+            false => self.update(call),
+        }
+    }
+
     /// Put `call`, indexed under `keys`, in place of its resident copy.
     /// Returns what leaves the map, the replaced copy or `call` itself when
     /// none is resident, for the caller to drop once the lock is released.

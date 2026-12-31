@@ -285,7 +285,8 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   too: when it took the request in order (the dialog's CSeq advanced), the
   turn writes that change to the change log and the answer waits for it; a
   change to the message ring alone is not written, nor is either on a call
-  going away, whose dialogs act on nothing more. The turn that ends a call
+  going away, whose dialogs act on nothing more: there no message that changes
+  no compared field is a write (ADR-0057 §4), and its answer waits for none. The turn that ends a call
   enqueues the CDR, then logs the delete, and its entries wait for the
   delete like any other: a kill then adds a second CDR, never loses one
   (§5). A turn that ends the call with the non-2xx final that answers the

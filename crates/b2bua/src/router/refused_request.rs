@@ -5,11 +5,10 @@
 //! keeps it is held to the record-size cap (ADR-0057). Past a limit the call
 //! ends as that limit ends it, behind the answer this request is owed.
 //!
-//! On a call going away it draws the same answer and counts the same, and costs
-//! the calls beside it nothing: its record keeps the request only within twice
-//! the cap ([`super::record_cap::holds_going_away`]), and none is a write of
-//! its own. What the backup then lacks is the last CSeq of a dialog being
-//! ended, where no request is acted on.
+//! On a call going away it draws the same answer and counts the same, and is no
+//! write, kept as any other message there ([`super::going_away`]). What the
+//! backup then lacks is the last CSeq of a dialog being ended, where no request
+//! is acted on.
 
 use std::sync::Arc;
 
@@ -39,7 +38,8 @@ pub(super) struct Refused<'a> {
 /// Land `refused` on `call` and answer it behind what it lands: the ring
 /// records it and its answer as a turn of their own, and the version of a
 /// description it carries counts as one its sender stated
-/// ([`relay::note_stated`]), no far party receiving it. The record is written to
+/// ([`relay::note_stated`]), no far party receiving it, on a live call: one
+/// going away shows no party another. The record is written to
 /// the change log only when a call not going away took the request in order, a
 /// change its answer waits on (ADR-0055 §3); otherwise the live copy alone is
 /// replaced, and the next write carries it. The write gives way to one the
@@ -61,8 +61,7 @@ pub(super) async fn land(
     let Refused { event, leg_id, answer, in_order } = refused;
     let passed = count(&config, &mut call, event, &mut turn.notes);
     let live = call.state == CallModelState::Active;
-    let unrecorded = (!live).then(|| call.clone());
-    if let CallEvent::Sip { message, .. } = event {
+    if let (true, CallEvent::Sip { message, .. }) = (live, event) {
         relay::note_stated(&mut call, leg_id, message);
     }
     let ring = Ring::of(&config);
@@ -71,10 +70,10 @@ pub(super) async fn land(
         call = ring.refused(call, leg_id, req, answer.as_deref(), now_ms);
         call::helpers::seal_turn(&mut call);
     }
-    let call = match unrecorded {
-        Some(unrecorded) if !super::record_cap::holds_going_away(ctx, &call) => unrecorded,
-        _ => call,
-    };
+    if !live {
+        call =
+            super::going_away::within_the_cap(ctx, ctx.state.resident(call_ref).as_deref(), call);
+    }
     let writes = live && in_order;
     let measured = match super::record_cap::hold(ctx, &call, live && (recorded || in_order), None) {
         Ok(measured) => measured,
@@ -87,10 +86,10 @@ pub(super) async fn land(
             return;
         }
     };
-    match (writes, recorded) {
-        (true, _) => _ = super::reclaim::write_or_meet(ctx, call, measured),
-        (false, true) => ctx.state.update(call),
-        (false, false) => ctx.state.update_quiet(call),
+    if writes {
+        let _ = super::reclaim::write_or_meet(ctx, call, measured);
+    } else {
+        ctx.state.update_unlogged(call);
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
     super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;

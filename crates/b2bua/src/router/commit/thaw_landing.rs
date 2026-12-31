@@ -56,9 +56,9 @@ pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
 
 /// A turn of `call_ref` that [`superseded`] checked and let land is about to
 /// write or end the call's record: the call is rechecked no longer. Never of a
-/// turn that read no store, nor of a quiet turn: it writes nothing a takeover
-/// copy could stand down on, so the copy may write again, and the next turn
-/// meets that write first.
+/// turn that read no store, nor of one that leaves the record as it is: it
+/// writes nothing a takeover copy could stand down on, so the copy may write
+/// again, and the next turn meets that write first.
 pub(super) fn records(ctx: &RouterCtx, call_ref: &str) {
     if let Some(fence) = &ctx.thaw {
         fence.recheck_passed(call_ref);

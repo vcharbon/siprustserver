@@ -29,6 +29,7 @@ use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage, SipRequest};
 
 use super::departure::primary_departed;
+use super::going_away;
 use super::release::{release_call, ReleaseKind};
 use super::turn_mark::{reach, TurnKind};
 use super::RouterCtx;
@@ -55,6 +56,9 @@ enum CommitKind {
     /// Replaces the live copy of a terminated call the turn does not remove,
     /// logging nothing.
     Update,
+    /// Replaces the live copy of a call going away on a message that changed
+    /// nothing of it ([`super::going_away`]), and writes nothing.
+    Unchanged,
     /// Writes the record: `Terminating` too, whose teardown a reclaim racing
     /// the in-flight BYE resumes from the written `our_cseq`.
     Write,
@@ -78,6 +82,11 @@ impl CommitKind {
     /// The turn ends the call here.
     fn removes(self) -> bool {
         matches!(self, Self::DeleteBeforeSend | Self::DeleteAfterDrain)
+    }
+
+    /// The turn neither writes nor ends the call's record.
+    fn leaves_the_record(self) -> bool {
+        matches!(self, Self::Quiet(_) | Self::Unchanged)
     }
 }
 
@@ -210,7 +219,7 @@ pub(super) async fn commit_turn(
     };
     match super::record_cap::hold(ctx, &prepared.call, prepared.writes(), trigger) {
         Ok(measured) => {
-            if checked && !matches!(prepared.commit, CommitKind::Quiet(_)) {
+            if checked && !prepared.commit.leaves_the_record() {
                 thaw_landing::records(ctx, call_ref);
             }
             report_model(ctx, call_ref, &prepared, turn);
@@ -296,8 +305,15 @@ fn prepare<'a>(
     let mut result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
     super::dialled_peer::name(ctx, &mut result);
     let kind = TurnKind::of(&result, received);
-    let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
-    let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
+    let resident = ctx.state.resident(call_ref);
+    let awaited_before = resident.as_ref().is_some_and(|c| !c.awaited.is_empty());
+    let mut commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
+    if commit == CommitKind::Write
+        && going_away::unwritten(trigger, resident.as_deref(), &result.call)
+    {
+        commit = CommitKind::Unchanged;
+        result.call = going_away::within_the_cap(ctx, resident.as_deref(), result.call);
+    }
     let cdr =
         result.effects.buffered.iter().any(|e| matches!(e, BufferedObservabilityEffect::WriteCdr));
     let HandlerResult { call, effects } = result;
@@ -517,6 +533,10 @@ async fn persist(
         CommitKind::Quiet(kind) => {
             ctx.state.update_quiet(Arc::clone(call));
             ctx.metrics.record_quiet_turn(kind.kind());
+            Ok(false)
+        }
+        CommitKind::Unchanged => {
+            ctx.state.update_quiet(Arc::clone(call));
             Ok(false)
         }
         CommitKind::Update => {

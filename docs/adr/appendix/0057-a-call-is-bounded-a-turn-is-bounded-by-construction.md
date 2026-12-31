@@ -76,7 +76,9 @@ confirmed (ADR-0055 §4) among them, its legs are forced terminal, its CDR is
 written, and a 2xx still to come is ACKed and BYEd on no call's behalf (§13.2.2.4).
 The BYE waiting for the caller's ACK leaves too, without it: §15 has the callee side
 wait for that ACK or for the end of its 2xx's transaction, and here the call that
-would wait is over. The other choice leaves her in a dialog nobody ends. A CANCEL
+would wait is over. The other choice leaves her in a dialog nobody ends. A caller whose
+copies of the 2xx were all lost so far, on a call its callee then floods to that end,
+gets the BYE while her INVITE is still pending: a loss and a hostile peer together. A CANCEL
 not yet allowed on the wire (§9.1) is the INVITE transaction's to send, past the call. Every entry a peer can add to the record of such a call takes one
 message of its own, so these limits bound its dialogs, requests, timers, CDR
 events and ring turns together, where the collection caps below are off (§4).
@@ -158,9 +160,7 @@ Its tags are kept whole. A request refused before the rules (one naming no dialo
 a stray CANCEL, an ACK) counts toward both limits of the window and its record is held to the
 record-size cap, a BYE's too, since it ends no dialog; past either the call ends
 behind the answer that request is owed (`router/refused_request.rs`). On a call
-going away the request is answered and counted the same; the ring keeps it only while
-the record stays within twice the record-size cap, and it is no write of its own, so a
-flood there takes nothing of the stream the other calls are replicated on.
+going away the request is answered and counted the same, and is no write (§4).
 
 A service's HTTP request carries a timeout no longer than
 `B2BUA_CAP_SERVICE_HTTP_TIMEOUT_MS`; a longer one is clamped.
@@ -220,10 +220,22 @@ strike's discharge would leave the parties connected. So does every turn on a
 call already terminating, for the same reason: the answers to its teardown and
 its `TerminatingTimeout` would trip, and the call would never end. What a
 peer sends in that window is bounded by twice the window's limits (§1) and that
-timeout. A provisional or a 2xx to an INVITE may open a dialog there under a tag
-of any length: the write of its turn is held to twice the record-size cap, which
-a replication frame still carries, and past it the call is forced terminal as past a window's limit, by one
-`fatal-error` verdict outside the strike ladder. An
+timeout. One rule holds what a message costs the calls beside such a call, whatever the
+message (`router/going_away.rs`, `router/record_cap.rs`; each kind of message a row of
+`router/going_away_messages_tests.rs`):
+
+- one that changes no compared field of the record (ADR-0055 §7) is no write. Its counts,
+  its sequence, its ring rows, its CDR events and the final kept for its copies stay on the
+  live copy and ride the next write; past twice the record-size cap the rows, the events and
+  that final are left out, the rows counted as dropped, which the CDR states;
+- one that changes the call, a further dialog above all, is a write held to twice the
+  record-size cap, which a replication frame still carries. Past it the call is forced
+  terminal as past a window's limit, by one `fatal-error` verdict outside the strike ladder.
+  A BYE's turn is not held, at most one for each dialog, nor is the turn that begins the
+  teardown.
+
+The stack's own turns there, a fire or the answer to its own work, are writes: no peer sets
+their number. An
 unreliable provisional that would open a further early dialog on a leg is
 absorbed at the dialog gate (ADR-0041): the call has nothing left to ring. A
 reliable one is owed its PRACK (RFC 3262 §4) and is served. A verdict turn that fails

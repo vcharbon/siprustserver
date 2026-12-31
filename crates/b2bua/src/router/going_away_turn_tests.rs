@@ -65,6 +65,8 @@ fn rows(call: &Call) -> u32 {
     u32::try_from(ring.entries.len()).expect("a count") + ring.dropped
 }
 
+/// Nor does one end the check of the call's stored record (ADR-0045 item 12):
+/// that is a writing turn's.
 #[tokio::test(start_paused = true)]
 async fn copies_of_an_ack_on_a_call_going_away_are_no_write() {
     let driver = driver();
@@ -73,12 +75,15 @@ async fn copies_of_an_ack_on_a_call_going_away_are_no_write() {
     let node = serving(&call, 1 << 20).await;
     let logged = node.store.changelog().head();
     let call_ref = call.call().call_ref.clone();
+    let fence = node.core.router_ctx().thaw.as_ref().expect("a fence");
+    fence.reclaimed(&call_ref);
     for n in 1..=20 {
         let ack = from_alice(&mut call, Step::AliceAcks);
         let held = after(&node, &call_ref, &ack).await;
         assert!(held.message_count >= Some(n), "each counts");
     }
     assert_eq!(node.store.changelog().head(), logged, "none is a write");
+    assert!(fence.rechecks(&call_ref), "none ends the check");
 }
 
 #[tokio::test(start_paused = true)]
@@ -90,9 +95,13 @@ async fn pracks_past_a_rejection_keep_the_record_within_twice_the_cap() {
     let node = serving(&call, cap).await;
     let call_ref = call.call().call_ref.clone();
     let mut largest = 0;
+    let mut finals = Vec::new();
     for _ in 0..200 {
         let prack = from_alice(&mut call, Step::Sends("a", Method::Prack));
-        largest = largest.max(length(&after(&node, &call_ref, &prack).await));
+        let held = after(&node, &call_ref, &prack).await;
+        largest = largest.max(length(&held));
+        assert!(held.answered.starts_with(&finals), "a final kept stays kept");
+        finals = held.answered;
     }
     assert!(largest > cap, "past the cap of a live call: {largest} of {cap}");
     assert!(largest <= 2 * cap, "within twice the cap: {largest} of {cap}");

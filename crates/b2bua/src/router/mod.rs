@@ -14,8 +14,8 @@
 //! `session_gone_gate` the drop of a relay session gone that names no live
 //! call of its incarnation here,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
-//! held to, `turn_mark` a turn's marks at the turn-point
-//! seam, `callouts` the fire-and-forget
+//! held to, `going_away` what a message on a call going away costs the others,
+//! `turn_mark` a turn's marks at the turn-point seam, `callouts` the fire-and-forget
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
 //! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
@@ -68,6 +68,9 @@ mod foreign_copy;
 #[cfg(test)]
 mod foreign_copy_tests;
 mod generation_missing;
+mod going_away;
+#[cfg(test)]
+mod going_away_messages_tests;
 #[cfg(test)]
 mod going_away_turn_tests;
 mod inbox;
