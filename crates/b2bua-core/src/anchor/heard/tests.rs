@@ -15,7 +15,7 @@ const CALLEE: &str = "b-1";
 fn at(host: &str) -> Statement {
     let rtp = SocketAddr::new(host.parse().unwrap(), 5004);
     let far = PartyAddress::At { rtp, rtcp: Some(SocketAddr::new(rtp.ip(), 5005)) };
-    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false }
+    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false, key: None }
 }
 
 /// An anchored call whose callee leg has two early dialogs: `a`, which

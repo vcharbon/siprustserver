@@ -19,11 +19,18 @@ use super::gone::{GoneOutcome, GoneSource};
 use super::keys::Keys;
 use super::notices::NoticeInbox;
 use super::opening::OpenRefused;
-use super::queue::{CommandQueue, GonePost, RelayBacklog, RelayCounts, BACKOFF_MAX};
+use super::queue::{
+    CommandQueue, GonePost, OpeningRefused, RelayBacklog, RelayCounts, BACKOFF_MAX,
+};
 use super::record::{MediaRecordSink, Recorder};
-use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
+use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
+
+/// Why an opening of a secured side is refused on a relay that secures none.
+const UNSECURED: &str = "the relay does not secure media";
+/// Why a grant is refused whose keys are not those its opening asked.
+const MISKEYED: &str = "the relay's grant does not key the session as asked";
 
 /// The longest a planned exit's flush that gave commands up waits past its
 /// bound for the media records of those give-ups: 100 ms.
@@ -255,22 +262,39 @@ impl WorkerRelay {
         self.port.pair()
     }
 
-    /// Open the session `open` names, within `budget` (`opening`).
+    /// Open the session `open` names, within `budget` (`opening`). A secured
+    /// side is refused before the relay is asked where the relay secures no
+    /// media, and once it answered where its keys are not those asked
+    /// ([`Open::keyed_by`]).
     pub(crate) async fn open(
         &self,
         open: Open,
         budget: SetupBudget,
     ) -> Result<AnchorGrant, OpenRefused> {
-        super::opening::open(&self.port, &self.queue, &self.breaker, self.bounds.open, open, budget)
-            .await
+        if self.keys.is_none() && open.is_secured() {
+            self.queue.refused(OpeningRefused::ByRelay);
+            return Err(OpenRefused::unasked(UNSECURED));
+        }
+        let asked = open.clone();
+        let (port, queue, bound) = (&self.port, &self.queue, self.bounds.open);
+        let grant = super::opening::open(port, queue, &self.breaker, bound, open, budget).await?;
+        if asked.keyed_by(&grant.keys) {
+            Ok(grant)
+        } else {
+            self.queue.refused(OpeningRefused::ByRelay);
+            Err(OpenRefused::asked(AnchorRefused(MISKEYED.to_string())))
+        }
     }
 
-    /// Queue `command`, a far address stating this worker's notice
-    /// address, a release forgetting the session's keys; never waits for the
+    /// Queue `command`, a far address stating this worker's notice address
+    /// and the keys its side speaks under, a release forgetting the session's keys; never waits for the
     /// relay.
     pub(crate) fn hand_over(&self, mut command: AnchorCommand) {
         if let AnchorCommand::Far(far) = &mut command {
             far.notices = Some(self.notices.clone());
+            if let Some(keys) = &self.keys {
+                keys.put_in(far);
+            }
         }
         if let (AnchorCommand::Release(release), Some(keys)) = (&command, &self.keys) {
             keys.forget(&release.session);

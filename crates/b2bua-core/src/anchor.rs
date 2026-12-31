@@ -29,13 +29,15 @@ mod gone;
 mod heard;
 mod port;
 mod reach;
+mod secured;
 
 pub use call::features::{
     Crossing, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource, MediaSources,
     SideSecurity, SrtpSuite,
 };
 pub use commands::{state_far_addresses, AnchorObligation};
-pub use crossing::{anchor_dialled_invite, anchor_on_leg};
+pub use crossing::anchor_dialled_invite;
+pub(crate) use crossing::anchor_on_leg;
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
 pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewing};
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
@@ -46,6 +48,7 @@ pub use port::{
     Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
+pub use secured::{OurKey, PartyKey, SecuredSide, ToldKeys};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
@@ -118,6 +121,10 @@ pub struct Statement {
     /// Whether it states `a=rtcp-mux` (RFC 5761 §5.1.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rtcp_mux: bool,
+    /// The line of it taken on a secured side; `None` on a plain one, and
+    /// where it states none that may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<PartyKey>,
 }
 
 impl From<AnchoredStream> for Statement {
@@ -125,7 +132,7 @@ impl From<AnchoredStream> for Statement {
         let far = stated.address.map(PartyAddress::from);
         let direction = Direction::from(stated.direction);
         let direction = if far.is_some() { direction } else { direction.unreceiving() };
-        Self { far, direction, rtcp_mux: stated.rtcp_mux }
+        Self { far, direction, rtcp_mux: stated.rtcp_mux, key: None }
     }
 }
 
@@ -171,6 +178,10 @@ pub struct Told {
     pub direction: Direction,
     #[serde(default, skip_serializing_if = "is_stated")]
     pub source: MediaSource,
+    /// The keys a secured side was told; `None` on a plain one, and on one
+    /// told closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<ToldKeys>,
 }
 
 fn is_stated(source: &MediaSource) -> bool {
@@ -186,6 +197,7 @@ impl Told {
             far: PartyAddress::closed(local),
             direction: Direction::Inactive,
             source: MediaSource::Stated,
+            keys: None,
         }
     }
 }
@@ -209,11 +221,31 @@ pub struct AnchorSide {
     pub rtcp_mux: bool,
     /// What the shell was last told of this side.
     pub stated: Option<Told>,
+    /// The keys of the side; `None`: it is plain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secured: Option<SecuredSide>,
 }
 
 impl AnchorSide {
     fn new(local: SocketAddr) -> Self {
-        Self { local, far: None, direction: Direction::SendRecv, rtcp_mux: false, stated: None }
+        Self {
+            local,
+            far: None,
+            direction: Direction::SendRecv,
+            rtcp_mux: false,
+            stated: None,
+            secured: None,
+        }
+    }
+}
+
+impl AnchorSide {
+    /// The side's party speaking under `line` from now on; a plain side is
+    /// left as it is.
+    fn speaks_under(&mut self, line: Option<PartyKey>) {
+        if let Some(secured) = &mut self.secured {
+            secured.in_use = line;
+        }
     }
 }
 
@@ -239,6 +271,13 @@ impl CallAnchor {
             answered: false,
             keys_sealed: false,
         }
+    }
+
+    /// This grant, `side` secured under `ours`, the keys the relay granted
+    /// it.
+    pub fn with_keys(mut self, side: AnchorSideId, ours: Vec<OurKey>) -> Self {
+        self.side_mut(side).secured = Some(SecuredSide::granted(ours));
+        self
     }
 
     fn side_mut(&mut self, side: AnchorSideId) -> &mut AnchorSide {

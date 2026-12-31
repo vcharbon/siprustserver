@@ -19,7 +19,7 @@ use sip_txn::IdGen;
 use srtp::sdes::{self, KeyParams, SdesError};
 use srtp::{MasterKey, Suite};
 
-use super::{session_name, session_owed, AnchorSideId};
+use super::{session_name, session_owed, AnchorSideId, Far, FarSecurity};
 
 /// The keys taken of one message; the lines past them are refused.
 const KEYS_A_MESSAGE: usize = 16;
@@ -73,8 +73,15 @@ struct Held {
 }
 
 impl Keys {
+    /// An empty table, its secret drawn from the operating system: no seed a
+    /// host states gives it. A worker that can draw none does not start.
+    #[expect(clippy::expect_used, reason = "a guessable secret would let a peer write a handle")]
+    pub(crate) fn at_random() -> Self {
+        Self::drawn(&IdGen::from_entropy().expect("the operating system's random source answers"))
+    }
+
     /// An empty table, its secret 32 bytes of four tags drawn from `id_gen`.
-    pub(crate) fn drawn(id_gen: &IdGen) -> Self {
+    fn drawn(id_gen: &IdGen) -> Self {
         let mut secret = [0u8; 32];
         let drawn = (0..4).flat_map(|_| id_gen.new_tag().into_bytes());
         for (slot, byte) in secret.iter_mut().zip(drawn) {
@@ -165,6 +172,38 @@ impl Keys {
         if held.is_empty() {
             sessions.remove(session);
         }
+    }
+
+    /// Hold `key` as the relay's grant for `side` of the session `session`,
+    /// once however often it is granted; its handle.
+    pub(crate) fn grant(
+        &self,
+        session: &str,
+        side: AnchorSideId,
+        key: &Arc<MasterKey>,
+    ) -> KeyHandle {
+        let handle = self.handle(key);
+        let mut table = self.table();
+        let held = table.sessions.entry(session.to_string()).or_default();
+        if held.iter().all(|held| held.handle != handle || held.ours_for != Some(side)) {
+            held.push(Held { handle, key: key.clone(), ours_for: Some(side) });
+        }
+        handle
+    }
+
+    /// The keys of `far`, a far address of a secured side, beside their
+    /// handles; one this worker does not hold is left out, and the relay
+    /// refuses the command.
+    pub(crate) fn put_in(&self, far: &mut Far) {
+        let FarSecurity::Secured(Some(keys)) = &mut far.security else { return };
+        let table = self.table();
+        let Some(held) = table.sessions.get(&far.session) else { return };
+        let key_of = |handle: KeyHandle, ours_for: Option<AnchorSideId>| {
+            let of = held.iter().find(|h| h.handle == handle && h.ours_for == ours_for)?;
+            Some(of.key.clone())
+        };
+        keys.party.key = key_of(keys.party.handle, None);
+        keys.ours.key = key_of(keys.ours.handle, Some(far.side));
     }
 
     /// Forget every key of the session `session`, released.
@@ -259,15 +298,6 @@ impl Drop for Heard {
 
 #[cfg(test)]
 impl Keys {
-    /// Hold `key` as the relay's grant for `side` of the session `session`;
-    /// its handle.
-    pub(crate) fn grant(&self, session: &str, side: AnchorSideId, key: MasterKey) -> KeyHandle {
-        let handle = self.handle(&key);
-        let held = Held { handle, key: Arc::new(key), ours_for: Some(side) };
-        self.table().sessions.entry(session.to_string()).or_default().push(held);
-        handle
-    }
-
     /// How many keys the table holds, those of turns in progress included.
     pub(crate) fn held(&self) -> usize {
         let table = self.table();

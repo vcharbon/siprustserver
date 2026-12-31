@@ -7,7 +7,7 @@ use call::{Call, DialogId};
 use sip_message::{SipRequest, SipResponse};
 
 use crate::effects::{HandlerEffects, OutboundSipEffect};
-use crate::rules::relay::{Author, Carried, Leaving, UnreadableAddress};
+use crate::rules::relay::{Author, Carried, Leaving, Part, UnreadableAddress};
 
 /// `leaving`, as handed.
 pub(crate) fn anchor_on_leg(
@@ -15,7 +15,7 @@ pub(crate) fn anchor_on_leg(
     _leg_id: &str,
     _dialog: Option<&DialogId>,
     _author: Author<'_>,
-    _carried: Carried,
+    _stands: (Carried, Part<'_>),
     leaving: Leaving,
 ) -> Leaving {
     leaving

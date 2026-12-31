@@ -1,0 +1,216 @@
+//! A side of an anchored call whose media is secured: the keys the relay
+//! granted it, one a suite, the line of its party's in effect, and the lines
+//! its party is given (RFC 4568). Every key is its handle (ADR-0095). A line
+//! of the party's is taken only as the negotiation allows; where none is, its
+//! side carries nothing, never media in the clear.
+
+use call::features::SrtpSuite;
+use serde::{Deserialize, Serialize};
+use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
+use sip_message::sdp_secure::{
+    accept_answer, accept_later_offer, accept_offer, stream_security, StreamSecurity,
+};
+
+use super::{AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
+use crate::rules::relay::Part;
+
+/// The keys of a secured side.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecuredSide {
+    /// The keys the relay protects under toward the side's party, one for
+    /// each suite it may be spoken to in, the preferred first.
+    pub ours: Vec<OurKey>,
+    /// The line of the party's in effect; `None` before it stated one, and
+    /// where its last description stated none that may be taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_use: Option<PartyKey>,
+    /// The suite the last offer to the party stated alone; `None`: that
+    /// offer stated every one of `ours`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<SrtpSuite>,
+}
+
+/// A key the relay granted a side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OurKey {
+    pub suite: SrtpSuite,
+    pub handle: KeyHandle,
+    /// The relay's own name for the key.
+    pub relay_tag: u32,
+}
+
+/// The line of a party's description the negotiation takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyKey {
+    pub tag: u32,
+    pub suite: SrtpSuite,
+    pub handle: KeyHandle,
+}
+
+/// The keys the shell was told a secured side speaks under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldKeys {
+    pub party: KeyHandle,
+    pub ours: OurKey,
+}
+
+impl From<ToldKeys> for FarKeys {
+    fn from(told: ToldKeys) -> Self {
+        Self {
+            suite: told.ours.suite,
+            party: KeyRef::named(told.party),
+            ours: KeyRef::named(told.ours.handle),
+            relay_tag: told.ours.relay_tag,
+        }
+    }
+}
+
+impl OurKey {
+    fn line(&self, tag: u32) -> CryptoLine {
+        let suite = self.suite.name().to_string();
+        CryptoLine { tag: tag.to_string(), suite, key: Ok(self.handle) }
+    }
+}
+
+impl PartyKey {
+    /// `line` as taken; `None` for one that states no key of a served suite.
+    fn of(line: &CryptoLine) -> Option<Self> {
+        let suite = SrtpSuite::from_name(&line.suite)?;
+        Some(Self { tag: line.tag.parse().ok()?, suite, handle: line.key.ok()? })
+    }
+}
+
+impl SecuredSide {
+    /// A side granted `ours`, its party not heard yet.
+    pub fn granted(ours: Vec<OurKey>) -> Self {
+        Self { ours, in_use: None, offered: None }
+    }
+
+    /// What the shell is told of a party that speaks under `party`.
+    pub(super) fn told(&self, party: PartyKey) -> Option<ToldKeys> {
+        Some(ToldKeys { party: party.handle, ours: *self.key_of(party.suite)? })
+    }
+
+    fn key_of(&self, suite: SrtpSuite) -> Option<&OurKey> {
+        self.ours.iter().find(|ours| ours.suite == suite)
+    }
+
+    /// The lines of an offer to the party: `alone`'s where one is stated,
+    /// else every suite's, tagged from 1 in order.
+    fn offer(&self, alone: Option<SrtpSuite>) -> Vec<CryptoLine> {
+        let stated = self.ours.iter().filter(|ours| alone.is_none_or(|suite| ours.suite == suite));
+        (1..).zip(stated).map(|(tag, ours)| ours.line(tag)).collect()
+    }
+
+    /// The line of an answer to the party's own line `asked`.
+    fn answer(&self, asked: PartyKey) -> Option<CryptoLine> {
+        Some(self.key_of(asked.suite)?.line(asked.tag))
+    }
+
+    /// The line taken of `offer`, the party's, the suite `in_use` staying.
+    fn of_offer(&self, offer: &StreamSecurity, in_use: Option<SrtpSuite>) -> Option<PartyKey> {
+        let ours = self.handles();
+        let taken = match in_use {
+            Some(suite) => accept_later_offer(offer, suite.name(), &ours),
+            None => {
+                let allowed: Vec<&str> = self.ours.iter().map(|ours| ours.suite.name()).collect();
+                accept_offer(offer, &allowed, &ours)
+            }
+        };
+        PartyKey::of(taken.ok()?)
+    }
+
+    /// The line taken of `answer`, the party's, to the lines `offered` it.
+    fn of_answer(&self, answer: &StreamSecurity, offered: &[CryptoLine]) -> Option<PartyKey> {
+        PartyKey::of(accept_answer(answer, offered, &self.handles()).ok()?)
+    }
+
+    fn handles(&self) -> Vec<KeyHandle> {
+        self.ours.iter().map(|ours| ours.handle).collect()
+    }
+}
+
+impl CallAnchor {
+    /// Whether either side is secured.
+    pub(super) fn is_secured(&self) -> bool {
+        self.caller.secured.is_some() || self.callee.secured.is_some()
+    }
+
+    /// The line of `side`'s party in effect, inside the early dialog `early`
+    /// where one is named before the answer.
+    fn line_in_effect(&self, side: AnchorSideId, early: Option<&EarlyKey>) -> Option<PartyKey> {
+        match early.filter(|_| side == AnchorSideId::Callee && !self.answered) {
+            Some(key) => self.early.iter().find(|d| d.dialog == *key)?.stated?.key,
+            None => self.side(side).secured.as_ref()?.in_use,
+        }
+    }
+
+    /// The line taken of `sdp`, a description by `side`'s party inside the
+    /// early dialog `early` where one is named, which is `part` of its
+    /// exchange; `None` where it states none that may be, and on a plain
+    /// side.
+    pub(super) fn line_taken(
+        &self,
+        side: AnchorSideId,
+        early: Option<&EarlyKey>,
+        part: Part<'_>,
+        sdp: &[u8],
+    ) -> Option<PartyKey> {
+        let secured = self.side(side).secured.as_ref()?;
+        let stated = stream_security(sdp)?;
+        match part {
+            Part::Offer => {
+                let in_use = self.line_in_effect(side, early).map(|line| line.suite);
+                secured.of_offer(&stated, in_use)
+            }
+            Part::Answer(_) => secured.of_answer(&stated, &secured.offer(secured.offered)),
+            Part::Dialling => secured.of_answer(&stated, &secured.offer(None)),
+        }
+    }
+
+    /// The lines a description to `side`'s party states, `part` of its
+    /// exchange, inside the early dialog `early` where one is named: in an
+    /// offer the suite in use there or, with none, every suite; in an answer
+    /// the line taken of the party's offer. None on a plain side; an answer
+    /// to an offer no line is taken of states no line, and is one the party
+    /// refuses.
+    pub(super) fn lines_toward(
+        &mut self,
+        side: AnchorSideId,
+        early: Option<&EarlyKey>,
+        part: Part<'_>,
+    ) -> Option<Vec<CryptoLine>> {
+        let secured = self.side(side).secured.as_ref()?;
+        let alone = match part {
+            Part::Answer(offer) => {
+                let asked = self.line_asked(side, early, offer);
+                return Some(asked.and_then(|asked| secured.answer(asked)).into_iter().collect());
+            }
+            Part::Offer => self.line_in_effect(side, early).map(|line| line.suite),
+            Part::Dialling => None,
+        };
+        let lines = secured.offer(alone);
+        if let Some(secured) = &mut self.side_mut(side).secured {
+            secured.offered = alone;
+        }
+        Some(lines)
+    }
+
+    /// The line taken of the offer of `side`'s party that is being answered:
+    /// `offer` where its bytes are known, else the one held, else the line in
+    /// effect, which an offer that crossed took.
+    fn line_asked(
+        &self,
+        side: AnchorSideId,
+        early: Option<&EarlyKey>,
+        offer: Option<&[u8]>,
+    ) -> Option<PartyKey> {
+        if let Some(offer) = offer {
+            return self.line_taken(side, early, Part::Offer, offer);
+        }
+        match self.offered.as_ref().filter(|held| held.side == side) {
+            Some(held) => held.stated?.key,
+            None => self.line_in_effect(side, early),
+        }
+    }
+}

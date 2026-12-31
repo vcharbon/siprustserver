@@ -4,11 +4,12 @@
 //! [`AnchorPort::probe`] read what the relay holds.
 
 use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use srtp::MasterKey;
+use srtp::{sdes, MasterKey};
 
 use super::{AnchorCommand, SideSecurity, Unbuilt};
 
@@ -37,6 +38,31 @@ impl Open {
             caller: OpenSide::default(),
             callee: OpenSide::default(),
         }
+    }
+}
+
+impl Open {
+    /// Whether a side is asked secured.
+    pub fn is_secured(&self) -> bool {
+        [&self.caller, &self.callee].iter().any(|side| side.security.suites().is_some())
+    }
+
+    /// Whether `keys` are what this opening asks: for each secured side one
+    /// key at least and one for each suite it asks, in that order, and none for a plain one;
+    /// no key twice, on either side, and no two of a side under one name.
+    pub fn keyed_by(&self, keys: &GrantedKeys) -> bool {
+        let sides = [(&self.caller, &keys.caller), (&self.callee, &keys.callee)];
+        let as_asked = sides.iter().all(|(side, granted)| {
+            let asked = side.security.suites().unwrap_or_default().iter().map(|suite| suite.name());
+            let distinct: HashSet<u32> = granted.iter().map(|key| key.tag).collect();
+            asked.eq(granted.iter().map(|key| key.key.suite().name()))
+                && distinct.len() == granted.len()
+                && side.security.suites().is_some() != granted.is_empty()
+        });
+        let all: Vec<&RelayKey> = keys.caller.iter().chain(&keys.callee).collect();
+        let written: HashSet<String> =
+            all.iter().map(|key| sdes::write(&key.key).as_str().to_string()).collect();
+        as_asked && written.len() == all.len()
     }
 }
 
@@ -74,7 +100,7 @@ impl AnchorGrant {
 }
 
 /// The keys a relay granted each side of a session: for a secured side one
-/// for each suite asked, drawn at random for that side of that session and
+/// for each suite asked, in the order asked, drawn at random for that side of that session and
 /// given to no other; for a plain side none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrantedKeys {

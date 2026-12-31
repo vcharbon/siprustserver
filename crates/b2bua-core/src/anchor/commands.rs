@@ -2,14 +2,12 @@
 //! parties stated since the shell was last told, once, and the release of its
 //! session when it ends ([`AnchorObligation`], ADR-0020 X7).
 
-use std::net::SocketAddr;
-
 use call::{Call, CallModelState, LegState};
 
 use super::{
     anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
-    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, MediaBeforeAnswer, MediaSource,
-    MediaSources, PartyAddress, Release, Statement, Told, Unaddressed,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, FarKeys, FarSecurity, MediaBeforeAnswer,
+    MediaSource, MediaSources, PartyAddress, PartyKey, Release, Statement, Told, Unaddressed,
 };
 use crate::effects::{BufferedObservabilityEffect, FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
@@ -48,6 +46,10 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
         let Some(now) = now.filter(|_| !failed) else { continue };
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
+        let security = match side.secured {
+            Some(_) => FarSecurity::Secured(now.keys.map(FarKeys::from)),
+            None => FarSecurity::Plain,
+        };
         if before == Some(now) {
             continue;
         }
@@ -57,7 +59,9 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
         }
         let command = match now.far {
             PartyAddress::At { rtp, rtcp } => AnchorCommand::Far(
-                Far::new(session, id, rtp, rtcp, now.direction).with_source(now.source),
+                Far::new(session, id, rtp, rtcp, now.direction)
+                    .with_source(now.source)
+                    .with_security(security),
             ),
             PartyAddress::Named if before.is_some_and(|b| b.far == now.far) => continue,
             PartyAddress::Named => AnchorCommand::Unaddressed(Unaddressed::new(session, id)),
@@ -121,8 +125,8 @@ pub(super) fn in_effect(
     let [to_caller, to_callee] = directions::told(caller.direction, callee.direction, allowed);
     let muxed = caller.rtcp_mux && callee.rtcp_mux;
     [
-        caller.told((to_caller, sources.caller), muxed, anchor.caller.local),
-        callee.told((to_callee, sources.callee), muxed, anchor.callee.local),
+        caller.told((to_caller, sources.caller), muxed, &anchor.caller),
+        callee.told((to_callee, sources.callee), muxed, &anchor.callee),
     ]
 }
 
@@ -132,12 +136,19 @@ struct Party {
     far: Option<PartyAddress>,
     direction: Direction,
     rtcp_mux: bool,
+    key: Option<PartyKey>,
     closed: bool,
 }
 
 impl Party {
     fn of(side: &AnchorSide) -> Self {
-        Self { far: side.far, direction: side.direction, rtcp_mux: side.rtcp_mux, closed: false }
+        Self {
+            far: side.far,
+            direction: side.direction,
+            rtcp_mux: side.rtcp_mux,
+            key: side.secured.as_ref().and_then(|secured| secured.in_use),
+            closed: false,
+        }
     }
 
     fn stating(stated: Statement) -> Self {
@@ -145,6 +156,7 @@ impl Party {
             far: stated.far,
             direction: stated.direction,
             rtcp_mux: stated.rtcp_mux,
+            key: stated.key,
             closed: false,
         }
     }
@@ -152,19 +164,26 @@ impl Party {
     /// The callee side before the answer with no early dialog attached:
     /// closed once `told_before`, else holding no party yet.
     fn unattached(told_before: bool) -> Self {
-        Self { far: None, direction: Direction::Inactive, rtcp_mux: false, closed: told_before }
+        Self {
+            far: None,
+            direction: Direction::Inactive,
+            rtcp_mux: false,
+            key: None,
+            closed: told_before,
+        }
     }
 
     /// The party told flowing `direction`, its source known by `source`, its
-    /// RTCP on its RTP address where `muxed`, on a side whose relay address
-    /// is `local`; closed where the side holds no party or its party's
-    /// address is of another family.
+    /// RTCP on its RTP address where `muxed`, on `side`; closed where the side holds no party or its party's
+    /// address is of another family. A secured side whose party has no key in
+    /// effect is told nothing, and is closed once it was told anything.
     fn told(
         &self,
         (direction, source): (Direction, MediaSource),
         muxed: bool,
-        local: SocketAddr,
+        side: &AnchorSide,
     ) -> Option<Told> {
+        let local = side.local;
         if self.closed {
             return Some(Told::closed(local));
         }
@@ -176,7 +195,16 @@ impl Party {
             PartyAddress::At { rtp, .. } if muxed => PartyAddress::At { rtp, rtcp: Some(rtp) },
             far => far,
         };
-        Some(Told { far, direction, source })
+        let keys = match (&side.secured, far) {
+            (Some(secured), PartyAddress::At { .. }) => {
+                match self.key.and_then(|party| secured.told(party)) {
+                    Some(keys) => Some(keys),
+                    None => return side.stated.map(|_| Told::closed(local)),
+                }
+            }
+            _ => None,
+        };
+        Some(Told { far, direction, source, keys })
     }
 }
 

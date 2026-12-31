@@ -185,8 +185,9 @@ pub(super) fn answered(
         None => own,
     };
     let side = &mut anchor.callee;
+    side.speaks_under(taken.and_then(|t| t.key));
     let shut = match taken {
-        Some(Statement { far: Some(far), direction, rtcp_mux }) => {
+        Some(Statement { far: Some(far), direction, rtcp_mux, .. }) => {
             side.far = Some(far);
             side.direction = direction;
             side.rtcp_mux = rtcp_mux;

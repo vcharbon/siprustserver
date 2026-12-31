@@ -9,14 +9,16 @@ use call::Call;
 use sip_message::early_media::early_media_of_request;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::{
-    anchored_media_line, anchored_stream, early_media, Method, SipRequest, SipResponse,
+    anchored_media_line, anchored_stream, early_media, read_stored, Method, SipMessage, SipRequest,
+    SipResponse,
 };
 
 use super::early::{self, EarlyKey, Provisional};
-use super::{anchor_of, set_anchor, Direction, Statement};
+use super::{anchor_of, set_anchor, AnchorSideId, CallAnchor, Direction, Statement};
 use crate::effects::{
     BufferedObservabilityEffect, HandlerEffects, OutboundBody, OutboundSipEffect,
 };
+use crate::rules::relay::Part;
 
 /// `call`'s anchor once `resp`, from `leg_id`, answered the INVITE that
 /// dialled that leg: a 101–198 is a provisional of the early dialog its To
@@ -39,7 +41,7 @@ pub fn callee_responded(
         return;
     }
     let dialog = EarlyKey::new(leg_id, resp.to().tag().unwrap_or_default());
-    let stated = resp.sdp().and_then(anchored_stream).map(Statement::from);
+    let stated = resp.sdp().and_then(|sdp| stated_by(call, &anchor, &dialog, sdp));
     match resp.status() {
         199 => early::ended(&mut anchor, &dialog),
         101..=198 => {
@@ -60,6 +62,31 @@ pub fn callee_responded(
         _ => return,
     }
     set_anchor(call, &anchor);
+}
+
+/// What `sdp`, a description of `dialog` in a response to the INVITE that
+/// dialled its leg, states: the answer to that INVITE's offer, or an offer
+/// where it made none. On a secured side, nothing where no line of it is
+/// taken.
+fn stated_by(call: &Call, anchor: &CallAnchor, dialog: &EarlyKey, sdp: &[u8]) -> Option<Statement> {
+    let stated = Statement::from(anchored_stream(sdp)?);
+    if anchor.callee.secured.is_none() {
+        return Some(stated);
+    }
+    let part = if dialled_an_offer(call, &dialog.leg) { Part::Dialling } else { Part::Offer };
+    let key = anchor.line_taken(AnchorSideId::Callee, Some(dialog), part, sdp)?;
+    Some(Statement { key: Some(key), ..stated })
+}
+
+/// Whether the INVITE that dialled `leg_id` made an offer; the caller's own,
+/// where the record keeps no image of the one dialled.
+fn dialled_an_offer(call: &Call, leg_id: &str) -> bool {
+    let leg = call.b_legs.iter().find(|leg| leg.leg_id == leg_id);
+    let sent = leg.and_then(|leg| read_stored(&leg.dialled_sent()?.image).ok());
+    match sent {
+        Some(SipMessage::Request(invite)) => invite.sdp().is_some(),
+        _ => caller_invite::description(&call.a_leg_invite).is_some(),
+    }
 }
 
 /// `call`'s anchor once `resp`, from `leg_id`, a 2xx to a PRACK or an UPDATE

@@ -127,6 +127,33 @@ pub(super) enum Answers<'a> {
     Given,
 }
 
+/// What a description is to its exchange, for the keys of a secured side it
+/// crosses: an offer, or the answer to an offer, its bytes as the peer sent
+/// them where the stack holds them.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(feature = "media"),
+    expect(dead_code, reason = "no side is secured where no call is anchored")
+)]
+pub(crate) enum Part<'a> {
+    Offer,
+    Answer(Option<&'a [u8]>),
+    /// The offer of an INVITE that dials a leg; of the party dialled, its
+    /// answer to that offer.
+    Dialling,
+}
+
+impl<'a> Answers<'a> {
+    /// The part of a description that answers this.
+    pub(super) fn part(self) -> Part<'a> {
+        match self {
+            Self::Nothing => Part::Offer,
+            Self::Offer(offer) => Part::Answer(Some(offer)),
+            Self::Crossed(_) | Self::Unread | Self::Given => Part::Answer(None),
+        }
+    }
+}
+
 /// What a method's messages are to the offer/answer exchange of their dialog
 /// (RFC 3264 §4, RFC 3262 §5, RFC 3311 §5): one row per method.
 #[derive(Clone, Copy)]

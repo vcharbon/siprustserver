@@ -8,7 +8,7 @@ use crate::anchor::{
     Statement,
 };
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
-use crate::rules::relay::{Author, Carried, Leaving};
+use crate::rules::relay::{Author, Carried, Leaving, Part};
 
 const CALLEE: &str = "b-1";
 const ALICE: &str = "192.0.2.10:49170";
@@ -34,7 +34,7 @@ fn crossed(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> HandlerE
     let caller = call.a_leg.leg_id.clone();
     let to = if from == caller { CALLEE.to_string() } else { caller };
     let body = Leaving::description(sdp.as_bytes().to_vec());
-    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, body);
+    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), (carried, Part::Offer), body);
     let mut effects = HandlerEffects::new();
     state_far_addresses(call, &mut effects);
     effects
@@ -175,7 +175,7 @@ fn statement(at: &str) -> Statement {
     let rtp = addr(at);
     let far =
         PartyAddress::At { rtp, rtcp: Some(addr(&format!("{}:{}", rtp.ip(), rtp.port() + 1))) };
-    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false }
+    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false, key: None }
 }
 
 /// `call` once the early dialog `tag` of `leg` stated a description received

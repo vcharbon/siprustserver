@@ -148,7 +148,7 @@ fn the_parties_keys_are_held_while_the_record_names_them() {
     drop(turn);
     assert_eq!(worker.held(), 1, "the key named, once");
     let ours = MasterKey::new(Suite::AeadAes128Gcm, &[9; 16], &[9; 12]).unwrap();
-    worker.grant(session_name(&call), AnchorSideId::Callee, ours);
+    worker.grant(session_name(&call), AnchorSideId::Callee, &Arc::new(ours));
     worker.settle(&naming);
     assert_eq!(worker.held(), 2);
     worker.settle(&call);

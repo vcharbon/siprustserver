@@ -17,6 +17,7 @@
 use std::time::Duration;
 
 use b2bua_core::anchor::{disown_session, grant_session, owe_session};
+use call::features::FeatureActivations;
 use call::{Call, TerminationCause};
 use sip_message::SipRequest;
 
@@ -44,8 +45,9 @@ pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, FarKeys, FarSecurity,
     HeldOffer, KeyRef, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
-    MediaSources, NoticeAddress, PartyAddress, Release, SideSecurity, SrtpSuite, Statement, Told,
-    Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
+    MediaSources, NoticeAddress, OurKey, PartyAddress, PartyKey, Release, SecuredSide,
+    SideSecurity, SrtpSuite, Statement, Told, ToldKeys, Unaddressed, Unbuilt, ANCHOR_EXT,
+    EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
@@ -84,25 +86,39 @@ impl<'a> Anchoring<'a> {
         ctx.anchor.as_ref().map(|relay| Self { relay, birth: false })
     }
 
-    /// `call`, routed, holding its session, opened within `budget` with each
-    /// side on the interface `interfaces` names, else on the relay's choice.
+    /// `call`, routed by `features`, holding its session, opened within
+    /// `budget` with each side on the interface they name, else on the relay's
+    /// choice, and secured as they state, else plain; the relay's keys are held
+    /// by the worker, the call naming each by its handle.
     /// The call owes the release whatever the relay answers; a birth consult
     /// refused before the relay was asked owes none. A resumed consult opens on
     /// the interfaces its own route states, whatever an earlier owner's named.
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
-        interfaces: Option<&MediaInterfaces>,
+        features: &FeatureActivations,
         budget: SetupBudget,
     ) -> Result<(), AnchorRefused> {
         let pair = self.relay.pair();
         owe_session(call, pair);
-        let open = opening(session_name(call), pair, interfaces);
+        let open = opening(session_name(call), pair, features);
         match self.relay.open(open, budget).await {
             Ok(grant) => {
-                let granted = CallAnchor::granted(grant.caller, grant.callee);
                 let keys_sealed = self.relay.keys().is_some();
-                grant_session(call, pair, &CallAnchor { keys_sealed, ..granted });
+                let granted = CallAnchor::granted(grant.caller, grant.callee);
+                let mut granted = CallAnchor { keys_sealed, ..granted };
+                let secured = features.media_security.as_ref();
+                let sides = [
+                    (AnchorSideId::Caller, secured.map(|s| &s.caller), &grant.keys.caller),
+                    (AnchorSideId::Callee, secured.map(|s| &s.callee), &grant.keys.callee),
+                ];
+                for (side, security, keys) in sides {
+                    if let Some(suites) = security.and_then(SideSecurity::suites) {
+                        let ours = self.held(session_name(call), side, suites, keys);
+                        granted = granted.with_keys(side, ours);
+                    }
+                }
+                grant_session(call, pair, &granted);
                 Ok(())
             }
             Err(refused) => {
@@ -113,17 +129,40 @@ impl<'a> Anchoring<'a> {
             }
         }
     }
+
+    /// `keys`, granted `side` of `session` for `suites`, held by the worker,
+    /// as the call names them.
+    fn held(
+        &self,
+        session: &str,
+        side: AnchorSideId,
+        suites: &[SrtpSuite],
+        keys: &[RelayKey],
+    ) -> Vec<OurKey> {
+        let Some(table) = self.relay.keys() else { return Vec::new() };
+        let suites = suites.iter().zip(keys);
+        let ours = suites.map(|(suite, granted)| OurKey {
+            suite: *suite,
+            handle: table.grant(session, side, &granted.key),
+            relay_tag: granted.tag,
+        });
+        ours.collect()
+    }
 }
 
 /// The opening of the session `session` on `pair`, each side on the
-/// interface `interfaces` names for it: the only opening a call's session
-/// is asked with, so a side's interface is the one the consult that opened
-/// it stated.
-fn opening(session: &str, pair: &str, interfaces: Option<&MediaInterfaces>) -> Open {
+/// interface `features` name for it, secured as they state: the only opening a call's session
+/// is asked with, so a side's interface and security are those the
+/// consult that opened it stated.
+fn opening(session: &str, pair: &str, features: &FeatureActivations) -> Open {
     let mut open = Open::new(session, pair);
-    if let Some(MediaInterfaces { caller, callee }) = interfaces {
+    if let Some(MediaInterfaces { caller, callee }) = &features.media_interfaces {
         open.caller.interface.clone_from(caller);
         open.callee.interface.clone_from(callee);
+    }
+    if let Some(MediaSecurity { caller, callee }) = &features.media_security {
+        open.caller.security.clone_from(caller);
+        open.callee.security.clone_from(callee);
     }
     open
 }
@@ -147,8 +186,7 @@ pub(crate) async fn allocated(
 ) -> Initial {
     match (anchor, treated) {
         (Some(anchoring), Initial::Route { mut call, route }) => {
-            let interfaces = route.features.media_interfaces.as_ref();
-            match anchoring.allocate(&mut call, interfaces, budget).await {
+            match anchoring.allocate(&mut call, &route.features, budget).await {
                 Ok(()) if out_of_reach(&call, a_invite) => {
                     Initial::Final(Box::new(unreachable(*call, a_invite, config, now_ms)))
                 }

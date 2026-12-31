@@ -3,7 +3,7 @@ use call::Call;
 use super::{exchange_opened, offer_moves_nothing, offer_refused, previewing};
 use crate::anchor::tests::{addr, anchored};
 use crate::anchor::{anchor_of, anchor_on_leg, AnchorSideId, PartyAddress};
-use crate::rules::relay::{Author, Carried, Leaving};
+use crate::rules::relay::{Author, Carried, Leaving, Part};
 
 const CALLEE: &str = "b-1";
 const ALICE: &str = "192.0.2.10:49170";
@@ -22,7 +22,7 @@ fn cross(call: &mut Call, from: &str, carried: Carried, at: &str) {
     let caller = call.a_leg.leg_id.clone();
     let to = if from == caller { CALLEE.to_string() } else { caller };
     let sdp = Leaving::description(description(at).into_bytes());
-    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, sdp);
+    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), (carried, Part::Offer), sdp);
 }
 
 /// The IP literal `side`'s party receives at, by `call`'s anchor.

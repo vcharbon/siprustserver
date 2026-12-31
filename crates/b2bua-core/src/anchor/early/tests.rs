@@ -16,7 +16,7 @@ fn key(tag: &str) -> EarlyKey {
 fn at(host: &str) -> Statement {
     let rtp = SocketAddr::new(host.parse().unwrap(), 5004);
     let far = PartyAddress::At { rtp, rtcp: Some(SocketAddr::new(rtp.ip(), 5005)) };
-    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false }
+    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false, key: None }
 }
 
 fn said(anchor: &mut CallAnchor, tag: &str, stated: Option<Statement>, em: Option<Direction>) {
@@ -105,7 +105,7 @@ fn the_end_of_the_attached_dialog_falls_back_to_the_claiming_one_else_the_latest
 fn a_hold_keeps_the_address_the_dialog_held() {
     let mut anchor = anchor();
     said(&mut anchor, "a", Some(at("198.51.100.20")), None);
-    let held = Statement { far: None, direction: Direction::SendOnly, rtcp_mux: false };
+    let held = Statement { far: None, direction: Direction::SendOnly, rtcp_mux: false, key: None };
     said(&mut anchor, "a", Some(held), None);
     let entry = attached(&anchor).unwrap().stated.unwrap();
     assert_eq!((entry.far, entry.direction), (at("198.51.100.20").far, Direction::SendOnly));
@@ -158,7 +158,7 @@ fn an_answer_whose_description_is_not_held_closes_the_callee_side() {
 /// another fork's.
 #[test]
 fn an_answer_with_no_address_of_its_own_closes_the_side_whatever_it_held() {
-    let hold = Statement { far: None, direction: Direction::SendOnly, rtcp_mux: false };
+    let hold = Statement { far: None, direction: Direction::SendOnly, rtcp_mux: false, key: None };
     for stated in [None, Some(hold)] {
         for before in [None, at("198.51.100.30").far] {
             let mut anchor = anchor();
@@ -177,7 +177,7 @@ fn an_answer_with_no_address_of_its_own_closes_the_side_whatever_it_held() {
 fn an_answer_stating_a_hold_keeps_the_dialogs_address() {
     let mut anchor = anchor();
     said(&mut anchor, "a", Some(at("198.51.100.20")), None);
-    let held = Statement { far: None, direction: Direction::Inactive, rtcp_mux: false };
+    let held = Statement { far: None, direction: Direction::Inactive, rtcp_mux: false, key: None };
     answered(&mut anchor, &key("a"), Some(held));
     assert_eq!(anchor.callee.far, at("198.51.100.20").far);
     assert_eq!(anchor.callee.direction, Direction::Inactive);

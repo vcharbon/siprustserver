@@ -111,7 +111,7 @@ impl Rig {
 
     /// The relay's grant of `key` for `side` of the call's session.
     fn granted(&self, side: AnchorSideId, key: MasterKey) -> KeyHandle {
-        self.keys().grant(session_name(&self.call), side, key)
+        self.keys().grant(session_name(&self.call), side, &Arc::new(key))
     }
 
     /// The 200 to alice's UPDATE on [`BRANCH`], its description stating

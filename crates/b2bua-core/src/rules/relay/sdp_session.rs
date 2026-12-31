@@ -191,9 +191,10 @@ pub fn continue_on_leg(
     leaving: Leaving,
     policy: &dyn SdpFormPolicy,
 ) -> Leaving {
-    let carried = role(rides, None).carried;
+    let crossing = role(rides, None);
+    let stands = (crossing.carried, crossing.answers.part());
     let wrote = author.leg().and_then(|_| StatedSession::of(leaving.stated()?));
-    let leaving = crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, leaving);
+    let leaving = crate::anchor::anchor_on_leg(call, leg_id, dialog, author, stands, leaving);
     let later = later(call, leg_id, dialog, author, rides);
     let leaving = match later {
         Some(LaterResponse::Withholds) => leaving.without_description(),

@@ -5,7 +5,7 @@ use call::Call;
 use super::*;
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
 use crate::obligations::ObligationKind;
-use crate::rules::relay::{Author, Carried, Leaving};
+use crate::rules::relay::{Author, Carried, Leaving, Part};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\n\
                      t=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
@@ -63,7 +63,14 @@ fn a_call_with_no_anchor_is_left_as_it_is_and_owes_nothing() {
     let before = call.clone();
     let offer = Leaving::description(OFFER.into());
     let author = Author::Leg("a");
-    let left = anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, offer.clone());
+    let left = anchor_on_leg(
+        &mut call,
+        "b-1",
+        None,
+        author,
+        (Carried::Opening, Part::Offer),
+        offer.clone(),
+    );
     assert_eq!(left, offer);
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);
@@ -78,7 +85,14 @@ fn a_crossing_names_the_side_facing_its_leg_and_notes_its_authors_address_once()
     let mut call = anchored();
     let caller = call.a_leg.leg_id.clone();
     let offer = Leaving::description(OFFER.into());
-    let left = anchor_on_leg(&mut call, "b-1", None, Author::Leg(&caller), Carried::Opening, offer);
+    let left = anchor_on_leg(
+        &mut call,
+        "b-1",
+        None,
+        Author::Leg(&caller),
+        (Carried::Opening, Part::Offer),
+        offer,
+    );
     let moved = String::from_utf8(left.body.clone()).unwrap();
     assert!(moved.contains("c=IN IP4 203.0.113.1\r\n") && moved.contains("m=audio 30002 "));
     assert_eq!(left, Leaving::description(moved.into_bytes()), "typed and stated as it came");
@@ -102,7 +116,8 @@ fn a_named_address_is_moved_and_told_unaddressed_once() {
     let caller = call.a_leg.leg_id.clone();
     let author = Author::Leg(&caller);
     let named = Leaving::description(named.into());
-    let left = anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, named);
+    let left =
+        anchor_on_leg(&mut call, "b-1", None, author, (Carried::Opening, Part::Offer), named);
     let moved = String::from_utf8(left.body).unwrap();
     assert!(moved.contains("c=IN IP4 203.0.113.1\r\n") && moved.contains("m=audio 30002 "));
 
@@ -118,7 +133,8 @@ fn a_description_outside_any_exchange_is_not_anchored() {
     let mut call = anchored();
     let offer = Leaving::description(OFFER.into());
     let author = Author::Leg("a");
-    let left = anchor_on_leg(&mut call, "b-1", None, author, Carried::Outside, offer);
+    let left =
+        anchor_on_leg(&mut call, "b-1", None, author, (Carried::Outside, Part::Offer), offer);
     assert_eq!(left.body, OFFER.as_bytes());
 }
 
@@ -140,7 +156,8 @@ fn a_slot_with_no_grant_owes_the_release_and_anchors_nothing() {
     let before = call.clone();
     let offer = Leaving::description(OFFER.into());
     let author = Author::Leg("a");
-    let left = anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, offer);
+    let left =
+        anchor_on_leg(&mut call, "b-1", None, author, (Carried::Opening, Part::Offer), offer);
     assert_eq!(left.body, OFFER.as_bytes(), "no grant names a relay side");
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);

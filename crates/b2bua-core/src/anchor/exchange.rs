@@ -76,6 +76,7 @@ fn settle(
     let side = anchor.side_mut(side);
     side.direction = stated.direction;
     side.rtcp_mux = stated.rtcp_mux;
+    side.speaks_under(stated.key);
     if let Some(far) = stated.far {
         side.far = Some(far);
     }
