@@ -16,7 +16,7 @@ use the name of yours.
 ## How to upgrade
 
 With an image, get the wrapper from the new image, because a wrapper names its image. Keep the old
-wrapper and the old image until you are sure of the new ones.
+image until you are sure of the new one: the old wrapper is in it.
 
 ```
 rigref down
@@ -149,7 +149,7 @@ wrapper fails on an unknown flag.
 
 **The pack's own `siprig-campaign`** receives `--campaign <name>` for the campaigns of the workspace
 too: the base's site offers their start. If it looks for the name in `pack.toml` only, it refuses them.
-Read them with `definedOf` of `@sip/siprig/base-campaigns`.
+Read them with `definedOf` of `ts/siprig/src/base-campaigns.ts`.
 
 **The pack's own site** serves `/mcp` only if it mounts `McpRoute.layer(modules)` of
 `@sip/site/mcp-route`. The base's site does it.
@@ -178,7 +178,10 @@ away now. Use `Session.forLane({ lane, patience }, what)`. Nothing tells you.
 - each `HostedLane` states `hangup`: `host.hangup(&spec_path)` for a cell of a batch,
   `HangUp::default()` for a cell alone;
 - a `match` on `Failure` without a `_` arm has `Failure::Stopped`;
-- nothing calls `Host::placed`. `Registered::end` receives the cells.
+- nothing calls `Host::placed`. `Registered::end` receives the cells;
+- a program that builds a `Lane` of `pivot-interpreter` states its `hangup`, and one that calls
+  `Bound::release` gives it a `Duration`: zero where it gave `true`, `sip_mux::RELEASE_HOLD` where it
+  gave `false`.
 
 `Registered::end` can run more than one time in a batch: at each request for the gates, then at the end.
 It receives the cells since the last time, and they can be none. If yours does something that must
@@ -188,7 +191,8 @@ occur only one time, move it.
 
 1. `rigref down`.
 2. In `rig.toml`, remove the table `[mcp]`. The old version refuses it: `mcp: not a key of rig.toml`.
-3. Start the workspace with the old wrapper. It names the old image.
+3. Get the wrapper from the old image, as in [How to upgrade](#how-to-upgrade), and use
+   `rigref up`.
 4. Put back the dump that the upgrade wrote. All that ran after the upgrade is lost. `siprig` is the
    default name of the database. If `[database] url` in `rig.toml` names another, use it.
 
