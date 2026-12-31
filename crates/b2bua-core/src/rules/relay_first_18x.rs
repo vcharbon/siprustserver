@@ -50,6 +50,7 @@ use call::{Call, CdrEventType, Direction, LegDisposition, LegState, TimerKey, Ti
 use sip_message::answer_reoffer_both_ways;
 
 use super::relay;
+use crate::anchor::in_the_clear;
 use b2bua_sdk::model::{
     Effect, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition, RuleHandleResult,
     TimerDelay,
@@ -378,7 +379,9 @@ define_service! {
                     .zip(caller.sdp())
                     .zip(origin)
                     .and_then(|((sent, original), o)| {
-                        answer_reoffer_both_ways(offer, sent, original, &o)
+                        let clear = |sdp| in_the_clear(ctx.call.ext(), sdp);
+                        let (offer, sent, original) = (clear(offer), clear(sent), clear(original));
+                        answer_reoffer_both_ways(&offer, &sent, &original, &o)
                     });
                 match both {
                     Some(both) => ok(vec![

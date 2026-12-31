@@ -328,9 +328,10 @@ impl ActionExecutor<'_> {
             _ => return None,
         };
         let own = caller.sdp().and_then(|own| {
+            let clear = |sdp| crate::anchor::in_the_clear(call.ext.as_ref(), sdp);
             sip_message::sdp_answer::answer_from_own(
-                &offer,
-                own,
+                &clear(&offer),
+                &clear(own),
                 sip_message::sdp_answer::FormatPreference::Offerer,
                 None,
             )

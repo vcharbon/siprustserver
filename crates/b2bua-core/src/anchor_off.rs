@@ -38,6 +38,14 @@ pub(crate) fn previewing<R>(call: &mut Call, cross: impl FnOnce(&mut Call) -> R)
     cross(call)
 }
 
+/// `sdp`, as handed.
+pub(crate) fn in_the_clear<'a>(
+    _ext: Option<&call::ExtMap>,
+    sdp: &'a [u8],
+) -> std::borrow::Cow<'a, [u8]> {
+    std::borrow::Cow::Borrowed(sdp)
+}
+
 /// No relay address: no call carries a grant.
 pub(crate) fn relay_address_facing(_call: &Call, _leg_id: &str) -> Option<std::net::IpAddr> {
     None

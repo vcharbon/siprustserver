@@ -4,14 +4,17 @@
 //! of the party's is taken only as the negotiation allows; where none is, its
 //! side carries nothing, never media in the clear.
 
+use std::borrow::Cow;
+
 use call::features::SrtpSuite;
 use serde::{Deserialize, Serialize};
 use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
 use sip_message::sdp_secure::{
-    accept_answer, accept_later_offer, accept_offer, stream_security, StreamSecurity,
+    accept_answer, accept_later_offer, accept_offer, secure_description, stream_security,
+    StatedSecurity, StreamSecurity,
 };
 
-use super::{AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
+use super::{granted_in, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
 use crate::rules::relay::Part;
 
 /// The keys of a secured side.
@@ -127,6 +130,19 @@ impl SecuredSide {
 
     fn handles(&self) -> Vec<KeyHandle> {
         self.ours.iter().map(|ours| ours.handle).collect()
+    }
+}
+
+/// `sdp`, a description the stack composes another from, in the terms it
+/// composes in: on a call with a secured side, whose extension map is `ext`,
+/// in the clear and without a key, since each side's own are stated as a
+/// description leaves on it. Any other is as it stands.
+pub(crate) fn in_the_clear<'a>(ext: Option<&call::ExtMap>, sdp: &'a [u8]) -> Cow<'a, [u8]> {
+    match granted_in(ext) {
+        Some(anchor) if anchor.is_secured() => {
+            Cow::Owned(secure_description(sdp, StatedSecurity::Plain))
+        }
+        _ => Cow::Borrowed(sdp),
     }
 }
 

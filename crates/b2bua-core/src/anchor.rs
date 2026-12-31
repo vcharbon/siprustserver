@@ -48,6 +48,7 @@ pub use port::{
     Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
+pub(crate) use secured::in_the_clear;
 pub use secured::{OurKey, PartyKey, SecuredSide, ToldKeys};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
