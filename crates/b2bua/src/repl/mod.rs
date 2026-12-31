@@ -126,6 +126,8 @@ mod stated_answer_tests;
 
 #[cfg(test)]
 mod frame_cap_tests;
+#[cfg(test)]
+mod panicked_entry_tests;
 
 #[cfg(test)]
 mod bootstrap_link_rate_tests;
