@@ -52,9 +52,8 @@ pub(super) fn refused(
     result
 }
 
-/// End `call_ref`, resident as `call`, whose pinned generation this node
-/// does not hold, on the turn of the event `in_hand` at `now_ms`. The caller
-/// holds the per-call lock.
+/// End `call_ref`, resident as `call`, whose pinned generation this node does
+/// not hold, on the turn of the event `in_hand` at `now_ms`.
 pub(super) async fn end_missing(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

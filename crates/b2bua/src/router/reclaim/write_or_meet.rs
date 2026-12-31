@@ -7,9 +7,9 @@ use std::sync::Arc;
 use call::Call;
 
 use super::super::{ReplCommand, RouterCtx};
-use crate::store::{Measured, StoreError};
+use crate::store::{LockHeld, Measured, StoreError};
 
-/// Write the resident `call`, its lock held, carrying the body `measured`
+/// Write the resident `call`, whose lock is `held`, carrying the body `measured`
 /// built, unless its backup's stored write, its ending included, is past the
 /// live copy ([`write_unless_backup_wrote`]). The two then meet ahead of the
 /// call's next turn ([`super::meet_ahead`]), or on one asked for here
@@ -20,11 +20,12 @@ use crate::store::{Measured, StoreError};
 /// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
 pub(in crate::router) fn write_or_meet(
     ctx: &RouterCtx,
+    held: &impl LockHeld,
     call: impl Into<Arc<Call>>,
     measured: Option<Measured>,
 ) -> Result<bool, StoreError> {
     let call = call.into();
-    let written = ctx.state.write_unless_backup_wrote(Arc::clone(&call), measured);
+    let written = ctx.state.write_unless_backup_wrote(held, Arc::clone(&call), measured);
     if written.is_err() {
         let call_ref = &call.call_ref;
         tracing::info!(

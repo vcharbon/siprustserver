@@ -11,7 +11,7 @@
 //! Each entry re-arms under its key and generation; a later rule-emitted
 //! `ScheduleTimer` for the same key supersedes the restored entry.
 //!
-//! The caller holds the per-call lock. In order:
+//! In order:
 //! 1. residency — a call already live is handed back untouched
 //!    ([`Materialised::Resident`]); its timers are live and never re-armed. A
 //!    parked one is armed first ([`arm`]) and handed back as served, except
@@ -192,8 +192,7 @@ fn held_read<T: Send + 'static>(
     })
 }
 
-/// Materialise `call_ref` from the partition `origin` names (module doc). The
-/// caller holds the per-call lock.
+/// Materialise `call_ref` from the partition `origin` names (module doc).
 pub(super) async fn materialise(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

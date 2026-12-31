@@ -7,7 +7,7 @@ impl CallState {
     /// **Local-only self-release teardown** (ADR-0014): drop a live acting-backup
     /// **takeover copy** from the in-memory map + routing index + takeover set,
     /// with **no** store mutation and **no** replication propagation — unlike
-    /// [`remove`](Self::remove), which propagates a delete. The call lives on at
+    /// [`log_delete`](Self::log_delete), which propagates a delete. The call lives on at
     /// its reclaiming primary (which is the node now forward-refreshing this
     /// node's backup `Element`); this node merely sheds the active role once the
     /// transaction(s) it served reached a terminal state. The router pairs this

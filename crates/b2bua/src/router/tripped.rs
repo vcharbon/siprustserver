@@ -23,16 +23,15 @@ use crate::effects::HandlerResult;
 use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
-/// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before
-/// the turn: the resident record, or the record an initial INVITE's turn
-/// wrote before its first fold, or the one a CANCEL during its consult
-/// wrote; a relay session the turn's consult allocated is owed by the
-/// safepoint's anchor slot, which its creation wrote. `in_hand` is the
-/// in-dialog event the turn handled: a request among them is answered `500`
-/// here, and what the transaction layer made true of it is written on the
-/// safepoint ([`super::tripped_event::settle`]). The caller's initial
-/// INVITE is none: its final is the verdict's teardown's (ADR-0022). The
-/// caller holds the per-call lock.
+/// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before the
+/// turn: the resident record, or the record an initial INVITE's turn wrote
+/// before its first fold, or the one a CANCEL during its consult wrote; a relay
+/// session the turn's consult allocated is owed by the safepoint's anchor slot,
+/// which its creation wrote. `in_hand` is the in-dialog event the turn handled:
+/// a request among them is answered `500` here, and what the transaction layer
+/// made true of it is written on the safepoint
+/// ([`super::tripped_event::settle`]). The caller's initial INVITE is none: its
+/// final is the verdict's teardown's (ADR-0022).
 pub(super) async fn fail_turn(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,
@@ -78,7 +77,7 @@ pub(super) async fn fail_answering(
 /// passes `past` of its bound and which cannot be refused (an ACK, a PRACK, a
 /// response below 300): no rule read it, and the call ends as one whose turn
 /// crossed a cap ([`fail_turn`]), the reliability of its provisionals kept
-/// ([`b2bua_core::unread_description`]). The caller holds the per-call lock.
+/// ([`b2bua_core::unread_description`]).
 pub(super) async fn end_unread(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

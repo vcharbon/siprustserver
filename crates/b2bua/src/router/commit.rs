@@ -184,7 +184,8 @@ impl Prepared<'_> {
 }
 
 /// Commit the handler `result` of the turn `guard` holds the call of, which
-/// must be the call `result` lands (`own_lock`). `turn` names what the
+/// must be the call `result` lands: another call's lands nothing and is counted
+/// (`own_lock`). `turn` names what the
 /// turn handled, for a model-invariant violation, and `trigger` is the event
 /// it handled, when it handled one. `notes` is the turn's scope when its
 /// notes are still undrained: they are drained once the record-size cap held
@@ -210,15 +211,15 @@ pub async fn commit_turn(
     let checked = thaw_landing::reads_the_store(ctx, call_ref);
     if checked && Box::pin(thaw_landing::superseded(ctx, call_ref)).await {
         drop(result);
-        if let Some(scope) = notes {
-            super::notes::drain_discarded(ctx, scope);
-        }
-        Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
-        return false;
+        return land_nothing(ctx, trigger, notes).await;
     }
-    let Some(prepared) = prepare(ctx, guard, result, now_ms, trigger) else {
-        drain_notes(ctx, call_ref, notes);
-        return true;
+    let prepared = match prepare(ctx, guard, result, now_ms, trigger) {
+        Ok(prepared) => prepared,
+        Err(Unlanded::Fenced) => {
+            drain_notes(ctx, call_ref, notes);
+            return true;
+        }
+        Err(Unlanded::AnothersLock) => return land_nothing(ctx, trigger, notes).await,
     };
     match super::record_cap::hold(ctx, &prepared.call, prepared.writes(), trigger) {
         Ok(measured) => {
@@ -247,6 +248,21 @@ pub async fn commit_turn(
     }
 }
 
+/// Discard the turn of `trigger`, its result dropped: its notes drain as a
+/// discarded turn's and its request is let go. `false`, as [`commit_turn`]
+/// returns for it.
+async fn land_nothing(
+    ctx: &RouterCtx,
+    trigger: Option<&CallEvent>,
+    notes: Option<&mut TurnScope>,
+) -> bool {
+    if let Some(scope) = notes {
+        super::notes::drain_discarded(ctx, scope);
+    }
+    Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
+    false
+}
+
 /// Drain the notes of the turn whose scope is `notes`, when undrained.
 fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
     if let Some(scope) = notes {
@@ -268,7 +284,7 @@ pub(super) async fn commit_safepoint(
     turn: &(dyn std::fmt::Display + Sync),
 ) {
     let call_ref = guard.call_ref();
-    if let Some(prepared) = prepare(ctx, guard, result, now_ms, None) {
+    if let Ok(prepared) = prepare(ctx, guard, result, now_ms, None) {
         report_model(ctx, call_ref, &prepared, turn);
         write_and_send(ctx, guard, prepared, None, now_ms).await;
     }
@@ -282,18 +298,29 @@ fn opens_the_call(event: &CallEvent) -> bool {
     *r.method() == Method::Invite && r.to().tag().is_none()
 }
 
-/// Land `result` on the call `guard` holds and classify its commit; `None` when
-/// the turn runs on a body fenced off, or lands another call ([`own_lock`]).
+/// Why a turn's result lands nowhere.
+enum Unlanded {
+    /// The turn runs on a body fenced off ([`fenced`]).
+    Fenced,
+    /// The result is another call's than the lock the turn holds
+    /// ([`own_lock`]).
+    AnothersLock,
+}
+
+/// Land `result` on the call `guard` holds and classify its commit.
 fn prepare<'a>(
     ctx: &'a Arc<RouterCtx>,
     guard: &TurnGuard,
     result: HandlerResult,
     now_ms: i64,
     trigger: Option<&'a CallEvent>,
-) -> Option<Prepared<'a>> {
+) -> Result<Prepared<'a>, Unlanded> {
     let call_ref = guard.call_ref();
-    if fenced(ctx, call_ref) || !own_lock::holds(ctx, guard, &result.call) {
-        return None;
+    if fenced(ctx, call_ref) {
+        return Err(Unlanded::Fenced);
+    }
+    if !own_lock::holds(ctx, guard, &result.call) {
+        return Err(Unlanded::AnothersLock);
     }
     let message = trigger.and_then(|e| match e {
         CallEvent::Sip { message, .. } => Some(message.as_ref()),
@@ -322,7 +349,7 @@ fn prepare<'a>(
         result.effects.buffered.iter().any(|e| matches!(e, BufferedObservabilityEffect::WriteCdr));
     let HandlerResult { call, effects } = result;
     let call = Arc::new(call);
-    Some(Prepared {
+    Ok(Prepared {
         call,
         effects,
         admission,
@@ -550,9 +577,9 @@ async fn persist(
             Ok(false)
         }
         CommitKind::Write | CommitKind::DeferToPrimary => {
-            super::reclaim::write_or_meet(ctx, Arc::clone(call), measured)
+            super::reclaim::write_or_meet(ctx, guard, Arc::clone(call), measured)
         }
-        CommitKind::DeleteAfterDrain => Ok(ctx.state.write(Arc::clone(call))),
+        CommitKind::DeleteAfterDrain => Ok(ctx.state.write(guard, Arc::clone(call))),
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
@@ -656,7 +683,7 @@ pub(super) async fn commit_cancel(
     let mut marked = call.clone();
     marked.setup_cancelled = true;
     let call = Arc::new(marked);
-    let wrote = ctx.state.write(Arc::clone(&call));
+    let wrote = ctx.state.write(guard, Arc::clone(&call));
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
     let kind = TurnKind::on_request();
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;

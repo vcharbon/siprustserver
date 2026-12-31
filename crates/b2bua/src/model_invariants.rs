@@ -2,7 +2,8 @@
 //! checked before the record lands (`router::commit::commit_turn`) when
 //! [`B2buaConfig::model_invariants`](crate::B2buaConfig) is on, and the
 //! defects a turn's notes report (ADR-0052 §8). A violation never stops the
-//! turn: it is kept in the process's record (its first line names the
+//! turn, but for a commit under another call's lock, which is refused
+//! (ADR-0010 X2): it is kept in the process's record (its first line names the
 //! invariant, the turn and the detail, then the call's dump follows), logged
 //! as one error line and counted in `b2bua_model_defects_total{invariant}`.
 //! A harness fails its run from the record.

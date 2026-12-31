@@ -164,7 +164,7 @@ pub const MODEL_INVARIANT: Dim = Dim::new("invariant", &crate::model_invariants:
 pub const MODEL_DEFECTS: Family = Family::counter(
     "b2bua_model_defects_total",
     Labels::Product(&[MODEL_INVARIANT]),
-    "model invariants a turn's landing record broke and defects a turn met (ADR-0052 §8): each one a defect of this node's own; the turn landed all the same",
+    "model invariants a turn's landing record broke and defects a turn met (ADR-0052 §8): each one a defect of this node's own; the turn landed all the same, but for a-call-lands-under-its-own-lock, whose commit is refused",
 );
 
 pub const REPL_QUIET_TURNS: Family = Family::counter(

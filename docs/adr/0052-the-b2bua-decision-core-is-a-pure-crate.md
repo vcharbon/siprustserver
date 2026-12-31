@@ -86,7 +86,7 @@ Detail: [appendix §7](appendix/0052-the-b2bua-decision-core-is-a-pure-crate.md#
 
 The model invariant check and the defect report stay in the shell, in every build. Neither
 panics. Each violation is recorded, logged and counted in `b2bua_model_defects_total{invariant}`,
-and the turn lands. A harness with the flag on fails its run on a recorded violation.
+and the turn lands, a commit under another call's lock alone refused (ADR-0010 X2). A harness with the flag on fails its run on a recorded violation.
 Detail: [appendix §8](appendix/0052-the-b2bua-decision-core-is-a-pure-crate.md#8-the-model-invariant-oracle).
 
 ### 9. What moves out of the shell crates the core needs

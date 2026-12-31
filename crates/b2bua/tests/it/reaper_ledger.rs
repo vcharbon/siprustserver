@@ -81,7 +81,7 @@ async fn ledger_is_monotonic_and_mirrors_the_call_map() {
     assert_eq!(s.touched_count(), 1);
 
     // Eviction clears the stamp.
-    s.remove(&r);
+    s.drop_local(&r);
     assert_eq!(s.last_touched(&r), None);
     assert_eq!(s.touched_count(), 0, "no stamp survives removal");
 }

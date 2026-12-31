@@ -64,7 +64,7 @@ pub(super) async fn discharge_met_ending(
         list: rounds_answered(ours),
         owners: ctx.owners(call_ref),
     };
-    ctx.state.update_enveloped(Enveloped::new(before.clone(), topology));
+    ctx.state.update_enveloped(guard, Enveloped::new(before.clone(), topology));
     let ending = off_wire::Ending::Met { before, body, actions };
     let label = &"the discharge of the other copy's ending";
     off_wire::end(ctx, guard, ending, off_wire::Caller::Leave, now_ms, label).await;

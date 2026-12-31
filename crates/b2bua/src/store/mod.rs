@@ -51,6 +51,7 @@ mod unwired_tests;
 
 pub(crate) use backed::Backed;
 pub use backup::HoldTarget;
+pub(crate) use call_lock::LockHeld;
 pub use call_lock::{TriedGuard, TurnGuard};
 pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
@@ -107,7 +108,7 @@ pub struct CallState {
     inner: Arc<Mutex<Inner>>,
     /// The replicating store, present only on a wired node. It is the one switch
     /// on the store write path: `None` and
-    /// [`flush`](CallState::flush)/[`remove`](CallState::remove) touch the store
+    /// [`flush`](CallState::flush)/[`log_delete`](CallState::log_delete) touch the store
     /// not at all, whatever topology a call carries (the front proxy stamps a
     /// backup peer on every call whenever two workers are alive, and nothing
     /// reads what an unwired node would write). `Some` and a call with a backup
@@ -361,7 +362,7 @@ impl CallState {
     /// Replace the in-memory call with a record nobody writes, the next write
     /// carrying it: no counter moves ([`update_quiet`](Self::update_quiet))
     /// unless a compared field changed, which [`update`](Self::update) stamps.
-    pub fn update_unlogged(&self, call: impl Into<Arc<Call>>) {
+    pub fn update_unlogged(&self, _guard: &TurnGuard, call: impl Into<Arc<Call>>) {
         let call = call.into();
         let resident = self.resident(&call.call_ref);
         match resident.is_some_and(|resident| call::helpers::same_state(&resident, &call)) {
@@ -422,14 +423,10 @@ impl CallState {
         }
     }
 
-    /// Drop a call from memory, and from the store when a replication store is
-    /// wired (its txns/queue are torn down by the router's turn commit, not
-    /// here). The propagated delete states whether the resident copy had
-    /// answered the caller (ADR-0031 D3): the last flush, compacted into the
-    /// delete, does not carry it. With no
-    /// resident copy the store is left alone: the delete would name no call, and
-    /// what the store holds for the ref may be another one.
-    pub fn remove(&self, call_ref: &str) {
+    /// The delete ([`log_delete`](Self::log_delete)) and the drop
+    /// ([`drop_local`](Self::drop_local)) of a call in one step.
+    #[cfg(test)]
+    pub(crate) fn remove(&self, call_ref: &str) {
         self.write_the_delete(call_ref);
         self.drop_local(call_ref);
     }
@@ -437,7 +434,8 @@ impl CallState {
     /// Write the delete of the resident call `guard` holds to the store, when a
     /// replication store is wired, leaving the call resident: a terminal turn
     /// logs its delete before its effects leave (ADR-0055 §3) and evicts the
-    /// call after them. The delete states whether the copy had answered the
+    /// call after them. With no resident copy the store is left alone: the
+    /// delete would name no call. The delete states whether the copy had answered the
     /// caller (ADR-0031 D3) and whether the call is being discharged
     /// ([`mark_discharging`](Self::mark_discharging)), and names the call it
     /// removes, so its tombstone buries that call, not a later one born on

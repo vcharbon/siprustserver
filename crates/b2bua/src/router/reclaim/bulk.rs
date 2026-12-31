@@ -24,7 +24,7 @@ use super::super::RouterCtx;
 use super::deferred;
 use super::panicked_restore::{arm_again, park_again, Taken};
 use super::write_or_meet::write_or_meet;
-use crate::store::PartitionRole;
+use crate::store::{LockHeld, PartitionRole, TurnGuard};
 use crate::turn_probe::SharedStep;
 
 /// The `callRef` of every live body of this node's own `pri:{self}`
@@ -122,7 +122,7 @@ fn park_now(
     taken: &mut Option<Taken>,
 ) -> Option<Deferral> {
     let absent = || !ctx.state.contains(call_ref);
-    *taken = ctx.state.try_lock(call_ref).map(|guard| Taken { _guard: guard, absent: absent() });
+    *taken = ctx.state.try_lock(call_ref).map(|guard| Taken { guard, absent: absent() });
     let (mut copy, skew) = ctx.state.own_record(call_ref)?;
     tally.scanned += 1;
     if taken.as_ref().is_some_and(|taken| !taken.absent) {
@@ -131,7 +131,7 @@ fn park_now(
     reanchor(&mut copy.call, skew);
     let now_ms = ctx.clock.now_ms();
     let ends = ends_on_its_turn(&copy.call, now_ms);
-    if ends || taken.is_none() {
+    let Some(held) = taken.as_ref().filter(|_| !ends) else {
         *taken = None;
         if !deferred::offer_park(ctx, call_ref) {
             return None;
@@ -139,12 +139,12 @@ fn park_now(
         tally.deferred += 1;
         let call_ref = call_ref.to_string();
         return Some(Deferral { scanned: (!ends).then_some(copy.call), call_ref });
-    }
+    };
     ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Park(call_ref));
     owe_unrecorded_admit(&mut copy.call);
     if let Materialised::Parked(call) = place_parked(ctx, copy, now_ms) {
         tally.materialized += 1;
-        tally.announced += u64::from(announce_reclaim(ctx, call));
+        tally.announced += u64::from(announce_reclaim(ctx, &held.guard, call));
     }
     None
 }
@@ -376,7 +376,7 @@ pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> b
         Materialised::Served { call, seeded } => {
             // The write goes first: a takeover copy asking the same decision
             // stands down on it (ADR-0047 D7).
-            announce_reclaim(ctx, call.clone());
+            announce_reclaim(ctx, &guard, call.clone());
             if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
                 settle_undecided(ctx, &guard, call, seeded).await;
             }
@@ -398,21 +398,25 @@ pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> b
 /// never wrote has no copy and is not written, so the reclaim of a large
 /// partition stays write-free for those. A write the backup stored past the
 /// live copy is not written over ([`write_or_meet`]). Whether it wrote.
-pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> bool {
+pub(in crate::router) fn announce_reclaim(
+    ctx: &Arc<RouterCtx>,
+    held: &impl LockHeld,
+    call: Call,
+) -> bool {
     let backup_wrote = ctx
         .state
         .peek_enveloped(&call.call_ref)
-        .and_then(|held| held.topology)
+        .and_then(|live| live.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && announced(ctx, call)
+    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && announced(ctx, held, call)
 }
 
 /// Write the reclaimed `call` ([`write_or_meet`]). Whether it wrote.
-fn announced(ctx: &RouterCtx, call: Call) -> bool {
-    write_or_meet(ctx, call, None).is_ok()
+fn announced(ctx: &RouterCtx, held: &impl LockHeld, call: Call) -> bool {
+    write_or_meet(ctx, held, call, None).is_ok()
 }
 
-/// Write `call_ref` once on its own turn after this node caught up with its
+/// Write the call `guard` holds once on its own turn after this node caught up with its
 /// backup, when it has an INVITE transaction to serve and the backup wrote
 /// none of it: the backup may have taken it over and written nothing, and the
 /// write stands its copy down (ADR-0047 D7, ADR-0045 item 12). A call the
@@ -420,14 +424,15 @@ fn announced(ctx: &RouterCtx, call: Call) -> bool {
 /// wrote it; one whose stored record holds a backup write past the live copy
 /// waits for that meeting, which the readmission gate may hold past the
 /// catch-up, and is not written over it. Whether it wrote.
-pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
+pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, guard: &TurnGuard) -> bool {
+    let call_ref = guard.call_ref();
     let live = ctx.state.peek_enveloped(call_ref).and_then(|held| held.topology);
     let live_bak_gen = live.map_or(0, |topology| topology.bak_gen);
     let Some(call) = ctx.state.peek(call_ref) else { return false };
     if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
-    announced(ctx, call)
+    announced(ctx, guard, call)
 }
 
 #[cfg(test)]

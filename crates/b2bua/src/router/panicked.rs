@@ -82,9 +82,9 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     settle_held(ctx, &guard, event, &"the safepoint of a turn that panicked").await;
 }
 
-/// Write on `call_ref`'s resident record, its lock held and when it changes
-/// it, what the transaction layer made true of `event`, and that the call owes
-/// the release of its limiter key ([`settled`]); the write takes both to the
+/// Write on the resident record of the call `guard` holds, when it changes it,
+/// what the transaction layer made true of `event`, and that the call owes the
+/// release of its limiter key ([`settled`]); the write takes both to the
 /// backup. `label` names the write.
 pub(super) async fn settle_held(
     ctx: &Arc<RouterCtx>,

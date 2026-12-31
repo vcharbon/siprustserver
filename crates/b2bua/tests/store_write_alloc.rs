@@ -72,7 +72,7 @@ fn a_write_of_the_call_map_allocates_no_more_than_its_entries() {
     let born = || (0..ITERS).map(|_| (Call::clone(&one), envelope())).collect();
     let life = per_write(born, |(call, envelope)| {
         let call_ref = state.create(call, envelope);
-        state.remove(&call_ref);
+        state.drop_local(&call_ref);
     });
 
     state.create(Call::clone(&one), envelope());

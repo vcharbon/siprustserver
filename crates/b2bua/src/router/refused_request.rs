@@ -40,16 +40,15 @@ pub(super) struct Refused<'a> {
 /// records it and its answer as a turn of their own, and the version of a
 /// description it carries counts as one its sender stated
 /// ([`relay::note_stated`]), no far party receiving it, on a live call: one
-/// going away shows no party another. The record is written to
-/// the change log only when a call not going away took the request in order, a
-/// change its answer waits on (ADR-0055 §3); otherwise the live copy alone is
-/// replaced, and the next write carries it. The write gives way to one the
-/// call's backup stored past the live copy, which the two then meet on
-/// ([`super::reclaim::write_or_meet`]): the request is answered all the same.
-/// A call past a limit of its window is then torn down on a turn of its own
+/// going away shows no party another. The record is written to the change log
+/// only when a call not going away took the request in order, a change its
+/// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
+/// and the next write carries it. The write gives way to one the call's backup
+/// stored past the live copy, which the two then meet on
+/// ([`super::reclaim::write_or_meet`]): the request is answered all the same. A
+/// call past a limit of its window is then torn down on a turn of its own
 /// ([`super::runaway`]), which reads nothing of `refused`. The record-size cap
 /// is told no trigger, so a BYE naming no dialog has no teardown's exemption.
-/// The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,
@@ -89,9 +88,9 @@ pub(super) async fn land(
         }
     };
     if writes {
-        let _ = super::reclaim::write_or_meet(ctx, call, measured);
+        let _ = super::reclaim::write_or_meet(ctx, guard, call, measured);
     } else {
-        ctx.state.update_unlogged(call);
+        ctx.state.update_unlogged(guard, call);
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
     super::runaway::end_past(ctx, guard, passed, now_ms, turn).await;

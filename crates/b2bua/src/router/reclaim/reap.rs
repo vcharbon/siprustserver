@@ -231,11 +231,10 @@ async fn end(ctx: &Arc<RouterCtx>, guard: TurnGuard, expired: Expired) {
     }
 }
 
-/// End `reaped`, its call's lock held, unless a copy of the call is live here:
-/// a ghost is left to that copy; a deferred terminal is evicted
-/// ([`evict`]), its ended call not the one the copy serves. A discharge of a
-/// primary read dead and not ready is counted by kind. A discharge that
-/// panics is released ([`panicked::release`]).
+/// End `reaped` unless a copy of the call is live here: a ghost is left to that
+/// copy; a deferred terminal is evicted ([`evict`]), its ended call not the one
+/// the copy serves. A discharge of a primary read dead and not ready is counted
+/// by kind. A discharge that panics is released ([`panicked::release`]).
 async fn end_locked(ctx: &Arc<RouterCtx>, guard: &TurnGuard, reaped: Reaped, now_ms: i64) {
     let Reaped { body, kind, gone } = reaped;
     let call_ref = guard.call_ref();

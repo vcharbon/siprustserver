@@ -18,10 +18,10 @@ use super::RouterCtx;
 use crate::store::{Enveloped, MaterialiseOrigin, TurnGuard};
 
 /// Whether the materialised `copy` rebuilds its caller's INVITE and every image
-/// its seeds name at `now_ms` reads back. One that fails either cannot serve the
-/// transactions its record names, and the record may be behind the wire, so it
-/// sends nothing: it is made resident under `origin` and discharged. An image no
-/// seed names costs a live call nothing. The caller holds the per-call lock.
+/// its seeds name at `now_ms` reads back. One that fails either cannot serve
+/// the transactions its record names, and the record may be behind the wire, so
+/// it sends nothing: it is made resident under `origin` and discharged. An
+/// image no seed names costs a live call nothing.
 pub(super) async fn copy_recoverable(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,
@@ -54,8 +54,7 @@ pub(super) fn record_reads(call: &Call, now_ms: i64) -> Result<(), String> {
 /// caller's INVITE ([`crate::turn_notes::TurnNotes::unrecoverable`]): the
 /// turn's result is dropped, the resident call is discharged, and the request
 /// `event` carries is answered as one for a vanished call, its To-tag drawn
-/// from `ids`. Returns whether a resident call was discharged. The caller
-/// holds the per-call lock.
+/// from `ids`. Returns whether a resident call was discharged.
 pub(super) async fn discharge_after_turn(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

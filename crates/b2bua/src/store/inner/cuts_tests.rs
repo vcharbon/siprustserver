@@ -65,10 +65,11 @@ impl Scene {
         let scene = Self::alone();
         scene.state.create(uncounted(call("written", b_call_id)), backed_by("w1"));
         scene.state.update_quiet(uncounted(call("beside", SHARED)));
-        drop(scene.state.lock(&scene.written).await);
+        let guard = scene.state.lock(&scene.written).await;
         scene.state.mark_takeover(&scene.written);
         scene.state.park(&scene.written);
-        scene.state.mark_discharging(&scene.written);
+        scene.state.mark_discharging(&guard);
+        drop(guard);
         scene
     }
 
@@ -215,7 +216,11 @@ async fn a_replacement_cut_anywhere_is_repaired_by_one_pass() {
         cut_everywhere(
             &format!("a meeting, {from} to {to}"),
             || Scene::both(from),
-            |s| s.state.update_enveloped(Enveloped::new(call("written", to), backed_by("w2"))),
+            |s| {
+                let held = s.state.try_lock(&s.written).expect("free");
+                let met = Enveloped::new(call("written", to), backed_by("w2"));
+                s.state.update_enveloped(&held, met);
+            },
         )
         .await;
     }

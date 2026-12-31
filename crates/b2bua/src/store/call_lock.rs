@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{poison, CallState, Inner};
+use crate::dispatch::Fenced;
 use crate::loop_waits;
 
 /// A call's lock entry: its mutex, and whether a guard dropping it must check
@@ -109,6 +110,9 @@ impl Drop for EntryGuard {
 ///     let guard = state.lock(call_ref).await;
 ///     state.log_delete(&guard);
 /// }
+/// fn a_pass_that_never_waits(state: &CallState, call_ref: &str) -> bool {
+///     state.try_lock(call_ref).is_some()
+/// }
 /// ```
 ///
 /// A commit on the router loop, under the lock it took free:
@@ -155,6 +159,14 @@ impl TriedGuard {
     }
 }
 
+/// One call's lock held, a turn's ([`TurnGuard`]) or tried ([`TriedGuard`]):
+/// what a write of the call's record that waits on nothing takes.
+pub(crate) trait LockHeld {}
+
+impl LockHeld for TurnGuard {}
+
+impl LockHeld for TriedGuard {}
+
 impl Inner {
     /// The call `call_ref` leaves the live map: its lock entry goes now when no
     /// task holds or waits on it, else with the last guard.
@@ -191,9 +203,10 @@ impl CallState {
     }
 
     /// The guard of the discharge of `call_ref`, the call a stuck turn holds:
-    /// that turn keeps the mutex and never returns, its body fenced off, so
-    /// this guard holds the entry alone (ADR-0057 §6).
-    pub(crate) fn in_place_of_the_stuck_turn(&self, call_ref: &str) -> TurnGuard {
+    /// that turn keeps the mutex as long as its poll is stuck, and lands
+    /// nothing after, its body `_fenced` off, so this guard holds the entry
+    /// alone (ADR-0057 §6).
+    pub(crate) fn in_place_of_the_stuck_turn(&self, call_ref: &str, _fenced: &Fenced) -> TurnGuard {
         TurnGuard(self.lock_entry(call_ref).0)
     }
 

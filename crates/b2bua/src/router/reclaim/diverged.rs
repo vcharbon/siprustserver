@@ -113,7 +113,7 @@ async fn end_from(
 ) {
     let call_ref = guard.call_ref();
     resync_timers(ctx, call_ref, live, &mut union.call, now_ms).await;
-    ctx.state.update_enveloped(union.clone());
+    ctx.state.update_enveloped(guard, union.clone());
     let owners = ctx.owners_of(&union);
     end_cleanly(ctx, guard, &union.call, owners, now_ms).await;
 }

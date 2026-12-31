@@ -8,8 +8,8 @@ use crate::store::TurnGuard;
 use crate::turn_notes::{Defect, LANDS_UNDER_ITS_LOCK};
 
 /// Whether `call` may land under `guard`. A guard of another call is a defect
-/// of the model ([`crate::model_invariants::defect`]), counted; a debug build
-/// refuses the commit, a release build lands it (ADR-0051).
+/// of the model ([`crate::model_invariants::defect`]), counted, and its commit
+/// is refused: a turn of `call` may be landing at the same time.
 pub(super) fn holds(ctx: &RouterCtx, guard: &TurnGuard, call: &Call) -> bool {
     if guard.call_ref() == call.call_ref {
         return true;
@@ -20,7 +20,7 @@ pub(super) fn holds(ctx: &RouterCtx, guard: &TurnGuard, call: &Call) -> bool {
         &ctx.metrics,
         &Defect { name: LANDS_UNDER_ITS_LOCK, detail, call },
     );
-    !cfg!(debug_assertions)
+    false
 }
 
 #[cfg(test)]

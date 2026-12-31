@@ -238,7 +238,7 @@ groups:
         labels: { severity: warning, family: b2bua_model_defects_total }
         annotations:
           summary: "A call record broke the invariant {{ $labels.invariant }} on {{ $labels.pod }}"
-          description: "The turn landed all the same (ADR-0052 §8). The pod's log names the call."
+          description: "The turn landed all the same, unless it was to commit under another call's lock (ADR-0052 §8). The pod's log names the call."
       - alert: SiprustCallCapDefect
         expr: >-
           increase(b2bua_cap_trips_total{kind="defect"}[10m]) > 0

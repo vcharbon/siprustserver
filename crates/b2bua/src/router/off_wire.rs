@@ -82,10 +82,9 @@ pub(super) fn scope(ctx: &RouterCtx) -> TurnScope {
     TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot()).unfueled()
 }
 
-/// End `call_ref` off the wire at `now_ms`: the ending lands at once, and
-/// the returned future commits it, as [`commit_turn`] states. `label` names
-/// what the turn handled, for a model-invariant violation. The caller holds
-/// the per-call lock.
+/// End `call_ref` off the wire at `now_ms`: the ending lands at once, and the
+/// returned future commits it, as [`commit_turn`] states. `label` names what
+/// the turn handled, for a model-invariant violation.
 pub(super) fn end<'a>(
     ctx: &'a Arc<RouterCtx>,
     guard: &'a TurnGuard,

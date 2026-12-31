@@ -25,9 +25,8 @@ use crate::store::TurnGuard;
 
 pub(super) mod stored;
 
-/// Release `call_ref` when its resident record reads ended; `false` when it
-/// is live, or not resident. The caller holds the per-call lock, so the turn
-/// that ended the call is over.
+/// Release `call_ref` when its resident record reads ended; `false` when it is
+/// live, or not resident. `guard` held, the turn that ended the call is over.
 pub(super) async fn release_if_ended(ctx: &Arc<RouterCtx>, guard: &TurnGuard) -> bool {
     let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return false };
@@ -94,9 +93,8 @@ pub(super) async fn send_stated_final(
 
 /// Send the caller of the live `call_ref` the final its record states ahead of
 /// the verdict a panicked turn drew: that turn may have panicked behind its
-/// write with the final unsent, and no rule answers her twice. The verdict
-/// goes on past a panic here, which strikes nothing. The caller holds the
-/// per-call lock.
+/// write with the final unsent, and no rule answers her twice. The verdict goes
+/// on past a panic here, which strikes nothing.
 pub(super) async fn answer_ahead_of_the_verdict(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let mut steps = Steps::default();
@@ -104,14 +102,13 @@ pub(super) async fn answer_ahead_of_the_verdict(ctx: &Arc<RouterCtx>, call_ref: 
     steps.close(ctx, call_ref, "the caller's final ahead of a verdict");
 }
 
-/// Release `call_ref`, which neither the rules nor the shared ending could
-/// end, at `now_ms`: its CDR when none is written, her 503 for a caller whose
-/// INVITE has no final, the final its record states otherwise, the releases it
-/// owes, its delete and its runtime state, each a step whatever panicked
-/// before it. A takeover copy whose primary has not departed leaves here only:
-/// a live one with its transactions relinquished, nothing sent, the call being
-/// its primary's. The caller holds the per-call lock; the panics of its steps
-/// strike nothing.
+/// Release `call_ref`, which neither the rules nor the shared ending could end,
+/// at `now_ms`: its CDR when none is written, her 503 for a caller whose INVITE
+/// has no final, the final its record states otherwise, the releases it owes,
+/// its delete and its runtime state, each a step whatever panicked before it. A
+/// takeover copy whose primary has not departed leaves here only: a live one
+/// with its transactions relinquished, nothing sent, the call being its
+/// primary's. The panics of its steps strike nothing.
 pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, guard: &TurnGuard, now_ms: i64) {
     let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return };

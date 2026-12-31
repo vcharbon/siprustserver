@@ -68,7 +68,9 @@ async fn a_write_that_gave_way_has_the_next_turn_meet_the_backups() {
     assert_eq!(n.metrics.repl_met_ahead_total(), 0, "no turn reads the store any more");
 
     let live = ctx.state.peek(&call_ref).expect("live");
-    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    let held = ctx.state.lock(&call_ref).await;
+    assert!(write_or_meet(ctx, &held, live, None).is_err(), "the backup's write is the record");
+    drop(held);
     assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "the live copy as the turn read it");
     meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
@@ -85,7 +87,9 @@ async fn a_write_that_gave_way_asks_for_the_meeting() {
     assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "nothing else asks for it");
     let ctx = n.core.router_ctx();
     let live = ctx.state.peek(&call_ref).expect("live");
-    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    let held = ctx.state.lock(&call_ref).await;
+    assert!(write_or_meet(ctx, &held, live, None).is_err(), "the backup's write is the record");
+    drop(held);
     sip_clock::testkit::settle().await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }

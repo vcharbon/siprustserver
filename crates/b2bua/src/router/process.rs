@@ -461,7 +461,7 @@ async fn resident_or_materialised(
         Materialised::Refused(Reason::NotBackupRole) => {
             let reclaimed = materialise(ctx, guard, Origin::Reclaim).await;
             if let Materialised::Served { call, .. } = &reclaimed {
-                super::reclaim::announce_reclaim(ctx, call.clone());
+                super::reclaim::announce_reclaim(ctx, guard, call.clone());
             }
             reclaimed
         }

@@ -27,8 +27,7 @@ pub(super) fn counted_own(ctx: &RouterCtx, mut result: HandlerResult) -> Counted
 }
 
 /// Commit the turn of `event` that `counted` states, as [`commit_turn`] does
-/// and returns, and end the call behind it past its limit ([`end_past`]). The
-/// caller holds the per-call lock.
+/// and returns, and end the call behind it past its limit ([`end_past`]).
 pub(super) async fn commit_counted(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,
@@ -45,8 +44,7 @@ pub(super) async fn commit_counted(
 
 /// Count `event`, a response the dialog gate dropped unread, in the window of
 /// `call`, and change nothing else of it: the live copy takes the counts, which
-/// ride its next write. Past a limit the call ends. The caller holds the
-/// per-call lock.
+/// ride its next write. Past a limit the call ends.
 pub(super) async fn count_dropped(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,
@@ -61,8 +59,7 @@ pub(super) async fn count_dropped(
 }
 
 /// End the resident call `call_ref` when its landed turn `passed` a limit it is
-/// still past: torn down, or, its teardown sent already, forced terminal. The
-/// caller holds the per-call lock.
+/// still past: torn down, or, its teardown sent already, forced terminal.
 pub(super) async fn end_past(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

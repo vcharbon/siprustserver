@@ -82,18 +82,16 @@ pub(super) fn owe_unrecorded_admit(call: &mut Call) {
     }
 }
 
-/// Settle the undecided `call` this node just materialised with no message,
-/// under the per-call lock its caller holds. `seeded` is what the
-/// materialisation seeded: an undecided call names one transaction, the
-/// caller's INVITE, so none seeded means another transaction here already
-/// holds its branch — the caller's retransmission placed as a call of its own
-/// — and an answer would reach that call's caller: the call then ends with
-/// nothing on the wire, as does a setup the caller CANCELed, the call's own
-/// record or its setup-CANCEL mark saying so, with the cancel's cause and
-/// event. Otherwise its
-/// decision is asked again on a turn of its own ([`reask_turn`]). A takeover
-/// copy defers its CDR to the call's primary, a reclaim writes it
-/// (ADR-0020 X3).
+/// Settle the undecided `call` this node just materialised with no message.
+/// `seeded` is what the materialisation seeded: an undecided call names one
+/// transaction, the caller's INVITE, so none seeded means another transaction
+/// here already holds its branch — the caller's retransmission placed as a call
+/// of its own — and an answer would reach that call's caller: the call then
+/// ends with nothing on the wire, as does a setup the caller CANCELed, the
+/// call's own record or its setup-CANCEL mark saying so, with the cancel's
+/// cause and event. Otherwise its decision is asked again on a turn of its own
+/// ([`reask_turn`]). A takeover copy defers its CDR to the call's primary, a
+/// reclaim writes it (ADR-0020 X3).
 pub(super) async fn settle_undecided(
     ctx: &Arc<RouterCtx>,
     guard: &TurnGuard,

@@ -65,10 +65,10 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
     meet_stored(ctx, &guard).await;
 }
 
-/// The two copies of `call_ref` meet ahead of a turn of it, under the per-call
-/// lock its caller holds, when the thaw fence rechecks the call and its backup
-/// wrote it past the live copy (ADR-0045 item 12): the turn then runs on the
-/// met call, or finds it gone. Each write is met once here
+/// The two copies of the call `guard` holds meet ahead of a turn of it when the
+/// thaw fence rechecks the call and its backup wrote it past the live copy
+/// (ADR-0045 item 12): the turn then runs on the met call, or finds it gone.
+/// Each write is met once here
 /// ([`meets_ahead`](crate::repl::ThawFence::meets_ahead)). The meeting the
 /// readmission gate holds (ADR-0055 §8) finds the copies met.
 pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, guard: &TurnGuard) {
@@ -207,11 +207,10 @@ pub(super) async fn meet_refused_flush(
     meet_live(ctx, direction, &guard, &live, replica, now_ms).await;
 }
 
-/// Discharge the live `call_ref` the rules failed on twice, off the wire
-/// ([`off_wire::Ending::Forced`]), its caller answered if she still waits on
-/// this node. Reached only by the reaper's discharge outcome; a takeover copy
-/// defers its discharge to the primary (`commit_turn`). The caller holds the
-/// per-call lock.
+/// Discharge the live call `guard` holds, which the rules failed on twice, off
+/// the wire ([`off_wire::Ending::Forced`]), its caller answered if she still
+/// waits on this node. Reached only by the reaper's discharge outcome; a
+/// takeover copy defers its discharge to the primary (`commit_turn`).
 pub(super) async fn discharge_as_own(ctx: &Arc<RouterCtx>, guard: &TurnGuard, now_ms: i64) {
     let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return };

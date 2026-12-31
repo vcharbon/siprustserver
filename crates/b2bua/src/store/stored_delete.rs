@@ -1,14 +1,14 @@
 //! The delete of a call from the body that holds it, resident here or not.
 
 use super::envelope::Enveloped;
-use super::CallState;
+use super::{CallState, TurnGuard};
 
 impl CallState {
     /// Write the delete of the call `stored` holds, as
     /// [`log_delete`](Self::log_delete) writes a resident one's: at its place
     /// in the store, for the backup its topology names, stating whether its
     /// caller was answered and which call it removes.
-    pub fn log_delete_of(&self, stored: &Enveloped) {
+    pub fn log_delete_of(&self, _guard: &TurnGuard, stored: &Enveloped) {
         let Some(repl) = self.repl.as_ref() else { return };
         let call = &stored.call;
         let bak = stored.topology.as_ref().map(|t| t.bak.clone());

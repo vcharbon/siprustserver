@@ -26,7 +26,7 @@ use crate::turn_probe::SharedStep;
 
 /// The lock a park took on its call.
 pub(super) struct Taken {
-    pub(super) _guard: TriedGuard,
+    pub(super) guard: TriedGuard,
     /// The call was not resident as the lock was taken.
     pub(super) absent: bool,
 }
@@ -57,7 +57,7 @@ fn count(ctx: &RouterCtx, call_ref: &str) {
     tracing::error!(call_ref, "the park of a reclaimed call panicked");
 }
 
-/// Park `call_ref`, its lock held, at its `nth` try; `false` when it
+/// Park the call `guard` holds, at its `nth` try; `false` when it
 /// panicked, counted. A second try that finds the call parked announces it
 /// ([`announce_placed`]): the first may have panicked before it did.
 pub(super) async fn park_behind_a_boundary(
@@ -68,9 +68,9 @@ pub(super) async fn park_behind_a_boundary(
     let call_ref = guard.call_ref();
     let parking = async {
         match materialise(ctx, guard, Origin::Park).await {
-            Materialised::Parked(call) => _ = announce_reclaim(ctx, call),
+            Materialised::Parked(call) => _ = announce_reclaim(ctx, guard, call),
             Materialised::Resident(call) if nth == Try::Second && ctx.state.is_parked(call_ref) => {
-                announce_placed(ctx, call).await
+                announce_placed(ctx, guard, call).await
             }
             _ => {}
         }
@@ -98,10 +98,10 @@ pub(super) fn leave_for_the_second_try(ctx: &RouterCtx, call_ref: &str) -> bool 
 
 /// Announce the parked `call` ([`announce_reclaim`]) while its stored record
 /// has not ended: one that did is the meeting's to take.
-async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
+async fn announce_placed(ctx: &Arc<RouterCtx>, guard: &TurnGuard, call: Call) {
     let stored = ctx.state.peek_reclaimable_raw(&call.call_ref).await;
     if stored.is_some_and(|(stored, _)| !over_for_its_primary(&stored.call)) {
-        announce_reclaim(ctx, call);
+        announce_reclaim(ctx, guard, call);
     }
 }
 
