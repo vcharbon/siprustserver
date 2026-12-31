@@ -559,3 +559,28 @@ async fn a_request_refused_a_slot_counts_as_no_request() {
     assert_eq!(m.requests_total(LimiterOp::Refresh), MAX_IN_FLIGHT as u64);
     assert_eq!(m.refresh_keys_sent_total(), MAX_IN_FLIGHT as u64, "one key each");
 }
+
+/// On a cut limiter one call's admits, however many, are one asker of the
+/// breaker, the refresh batch sent again a second and the release queue sent
+/// again a third: only then, three askers inside the window, does it open.
+#[tokio::test(start_paused = true)]
+async fn a_call_and_each_batch_count_once_at_the_breaker_however_often_they_ask() {
+    let (net, _server) = served().await;
+    let client = HttpCallLimiter::new(Arc::new(net.clone()), laddr(), BUDGET);
+    let breaker = client.health().unwrap().breaker();
+    net.apply_fault(Fault::Cut { dst: laddr() });
+    for change in 1..=4 {
+        let admit = client.admit("c1#k", change, &LimiterHeld::default(), &entries(), false).await;
+        assert_eq!(admit, AdmitOutcome::Unavailable);
+        assert!(!*breaker.borrow(), "admit {change} of one call");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let call = |key: &str| RefreshCall { key: key.into(), held: held_of(&["x".into()]) };
+    for calls in [["a#k", "b#k"], ["a#k", "b#k"], ["b#k", "c#k"]] {
+        assert_eq!(client.refresh(&calls.map(call)).await, RefreshAnswer::Unavailable);
+        assert!(!*breaker.borrow(), "the refresh batch is one asker");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(client.release(&["d#k".to_string()]).await, ReleaseAnswer::Unavailable);
+    assert!(*breaker.borrow(), "a call, the refresh batch and the release queue: three askers");
+}
