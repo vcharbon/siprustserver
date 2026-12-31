@@ -227,6 +227,12 @@ pub enum RuleAction {
         status: u16,
         reason: String,
     },
+    /// Refuse for now the relayed request, an INVITE or not, whose transaction
+    /// the current `Timeout` ended: its originator is answered 500 with
+    /// `Retry-After`, or 487 where it had cancelled it, the offer it made is
+    /// refused, and its record closes. Nothing is sent toward the target. Draws
+    /// nothing on any other event, nor for a request no relay made.
+    RefuseUnreached,
     /// Resolve locally, never relayed, the target's final to a relayed re-INVITE
     /// whose originator already holds this stack's final: a 2xx is ACKed on
     /// `leg_id`'s dialog (RFC 3261 §13.2.2.4), an offer it made answered with

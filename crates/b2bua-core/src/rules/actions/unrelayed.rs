@@ -20,6 +20,14 @@ use super::ActionExecutor;
 /// one second.
 const NOT_NOW_RETRY_AFTER_SEC: u32 = 1;
 
+/// The `Retry-After` line of a request refused for now.
+pub(super) fn not_now_retry_after() -> SipHeader {
+    SipHeader {
+        name: SipStr::owned(HeaderName::RetryAfter.as_wire_str()),
+        value: SipStr::owned(&NOT_NOW_RETRY_AFTER_SEC.to_string()),
+    }
+}
+
 /// Why a request is answered here instead of relayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Unrelayed {
@@ -70,12 +78,8 @@ impl ActionExecutor<'_> {
                 self.refuse_unrelayable(call, fx, ctx, req);
             }
             Unrelayed::NotNow => {
-                let retry_after = SipHeader {
-                    name: SipStr::owned(HeaderName::RetryAfter.as_wire_str()),
-                    value: SipStr::owned(&NOT_NOW_RETRY_AFTER_SEC.to_string()),
-                };
                 let reason = "Server Internal Error";
-                self.respond(call, fx, ctx, 500, reason, &[], None, vec![retry_after]);
+                self.respond(call, fx, ctx, 500, reason, &[], None, vec![not_now_retry_after()]);
             }
             Unrelayed::Unbuildable => {
                 self.respond(call, fx, ctx, 500, "Server Internal Error", &[], None, vec![]);

@@ -6,7 +6,7 @@
 //! | settled by | relay | own | held |
 //! |---|---|---|---|
 //! | its final | the final is relayed to the originator | nothing more; a 500 behind a later CSeq may send it once more (ADR-0073) | — |
-//! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2) | the method table's own timeout, read by `handle-timeout` | — |
+//! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2); a 500 where it reached nobody on a leg whose session timer runs ([`super::unreached_relay`]) | the method table's own timeout, read by `handle-timeout` | — |
 //! | its leg's end | the method table's owed final (RFC 3261 §8.2.6) | stays until its final or timeout | 487 (§15.1.2) |
 //! | the call's release | as its leg's end | as its leg's end | 487 |
 //! | its deadline | — | — | 500 (RFC 4320 §4.2) |
@@ -296,6 +296,19 @@ pub(super) fn answer_received(
     body: Vec<u8>,
     content_type: Option<MediaType>,
 ) {
+    let answer = received_answer(record, &record.method, status, reason, body, content_type);
+    send_answer(call, fx, originator, record, answer);
+}
+
+/// `answer`, this stack's final to the received half of `record`, sent on the
+/// leg `originator` as [`answer_received`] sends one.
+pub(super) fn send_answer(
+    call: &Call,
+    fx: &mut HandlerEffects,
+    originator: &str,
+    record: &RequestRecord,
+    answer: Result<SipResponse, GenerateError>,
+) {
     let Some(dest) = record.source_vias.first().and_then(|v| via_response_target(v)) else {
         tracing::warn!(
             call_ref = %call.call_ref,
@@ -305,8 +318,7 @@ pub(super) fn answer_received(
         );
         return;
     };
-    let Ok(answer) = received_answer(record, &record.method, status, reason, body, content_type)
-    else {
+    let Ok(answer) = answer else {
         tracing::warn!(
             call_ref = %call.call_ref,
             leg_id = %originator,
@@ -316,10 +328,10 @@ pub(super) fn answer_received(
         return;
     };
     fx.outbound.push(OutboundSipEffect {
+        label: format!("{} {} → {originator}", answer.status(), record.method),
         body: OutboundBody::Response(answer),
         mode: OutboundTxnMode::ServerResponse,
         destination: dest,
-        label: format!("{status} {} → {originator}", record.method),
         leg_id: Some(originator.to_string()),
         provenance: Provenance::Authored,
         from_leg: None,

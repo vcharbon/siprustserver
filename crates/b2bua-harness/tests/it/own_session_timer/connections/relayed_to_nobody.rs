@@ -8,7 +8,7 @@ use std::time::Duration;
 use b2bua_harness::settle_until;
 use call::features::SessionTimers;
 use call::{TerminationCause, TimeoutKind};
-use scenario_harness::Dialog;
+use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipResponse;
@@ -62,6 +62,9 @@ async fn a_request_to_a_party_that_is_away_is_refused_for_now() {
     s.until(&call, 140).await;
     s.nobody_hears().await;
     s.he_is_back();
+    let why = "the offers between never reached him (RFC 3261 §8.1.3.1), which the wire hides";
+    let open_offer = WaiverScope::rule("no-new-offer-while-offer-pending", why);
+    s.h.waive(open_offer.on_party("b2bua/tls"));
 
     let mut hold = call.hers.request(InDialogMethod::Invite, Some(HOLD)).await;
     let mut held = s.bob.receive("INVITE").await;

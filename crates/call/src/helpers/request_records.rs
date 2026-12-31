@@ -124,6 +124,19 @@ pub fn record_with_branch(
     })
 }
 
+/// The relayed INVITE still awaiting its final whose transaction left on
+/// `branch` from `leg`, and where it is kept: the request of a timeout
+/// [`record_with_branch`] names none for.
+pub fn relayed_invite_with_branch(
+    leg: &Leg,
+    branch: &str,
+) -> Option<(RecordHolder, RequestRecord)> {
+    let named = |r: &&RequestRecord| r.branch().is_some_and(|b| b.eq_ignore_ascii_case(branch));
+    leg.dialogs.iter().find_map(|d| {
+        super::invite_records::invite_relay(d).filter(named).map(|r| (holder_of(d), r.clone()))
+    })
+}
+
 /// Close the sent non-INVITE record `holder` keeps with outbound CSeq `cseq`
 /// on `leg_id`: its transaction settled. An INVITE's record stays for the
 /// ACK its 2xx owes; a non-2xx closes it

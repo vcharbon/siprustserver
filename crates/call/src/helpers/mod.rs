@@ -134,8 +134,8 @@ pub use reliable::{
 pub use request_records::{
     add_record, answered_record, cancel_relay, close_held, close_record, drop_keepalive_records,
     end_subscribed, every_record, find_relay, held_record, holds_relayed_cancel,
-    next_held_deadline, record_with_branch, relay_cancel, remove_relay, take_overdue_held, Answers,
-    RecordHolder,
+    next_held_deadline, record_with_branch, relay_cancel, relayed_invite_with_branch, remove_relay,
+    take_overdue_held, Answers, RecordHolder,
 };
 pub use resolved::{
     leg_of_own_dialog, response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED,

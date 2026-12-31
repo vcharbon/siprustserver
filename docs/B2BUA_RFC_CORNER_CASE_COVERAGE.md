@@ -339,6 +339,7 @@ Severity = operational risk if the behaviour is wrong.
 | SESSTIMER-7 | §8.1 | Refresh-only re-INVITE/UPDATE | With a timer stated: an UPDATE without a body answered on its leg; a re-INVITE relayed, its 2xx refreshing both legs | high | ✅ | `refresh::the_callee_refreshes`, `expiry::a_relayed_reinvite_refreshes_both_legs` |
 | SESSTIMER-10 | §10 | ST + OPTIONS keepalive both active | With a timer stated: no OPTIONS on its leg, unless its interval outlasts the idle window | high | ✅ | `probes::no_options_on_a_leg_with_a_timer`, `probes::an_interval_past_the_idle_window_is_probed` |
 | SESSTIMER-11 | §9 | B2BUA is refresher | With a timer stated: UPDATE, or re-INVITE where the peer takes none, at half the interval; sent again until the expiry where it reaches nobody | high | ✅ | `refresh::we_refresh_a_callee_that_leaves_us_the_role`, `by_reinvite::no_update_in_allow_refreshes_by_reinvite`, `connections::a_refresh_lost_with_its_connection_is_sent_again` |
+| SESSTIMER-12 | 3261 §8.1.3.1 | A relayed request finds its party disconnected | With a timer running there: its sender answered 500 + `Retry-After`, the call kept | high | ✅ | `relayed_to_nobody::a_request_to_a_party_that_is_away_is_refused_for_now` |
 
 > Note: the B2BUA relays `Session-Expires`, `Min-SE`, the `timer` tag of a
 > session request's `Require`, and the re-INVITE / UPDATE refreshes, so two

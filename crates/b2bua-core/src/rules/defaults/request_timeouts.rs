@@ -21,7 +21,9 @@
 //! ([`b2bua_sdk::model::RuleContext::timed_out_record`] names the rule that
 //! sent it); keeping the call after a carrying leg's re-INVITE timeout is a
 //! departure from §14.1 that service states. The refresh of a session this
-//! stack runs is `session-refresh-unanswered`'s (`super::session_refresh`).
+//! stack runs is `session-refresh-unanswered`'s (`super::session_refresh`), and
+//! a relayed request that reached nobody on a leg with such a session
+//! `relayed-request-unreached`'s (`super::unreached_relay`).
 
 use b2bua_sdk::model::{LegEnd, Match, RuleAction, RuleContext, RuleDefinition};
 use b2bua_sdk::provisional::originator_final_sent;

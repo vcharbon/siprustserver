@@ -156,6 +156,7 @@ impl ActionExecutor<'_> {
             RuleAction::AnswerRelayOriginator { status, reason } => {
                 self.answer_relay_originator(call, fx, ctx, *status, reason);
             }
+            RuleAction::RefuseUnreached => self.refuse_unreached(call, fx, ctx),
             RuleAction::TerminateCall { cause, by_leg } => {
                 let now_ms = self.now_ms;
                 settle(call, fx, Legs::Every, Cause::LegEnd(self), now_ms);

@@ -50,6 +50,12 @@ come back before it. Relayed between the parties, it runs only where both suppor
     provisional opened a dialog, is the failure. The second INVITE is the first as it left, with what
     a deployment's rewrite did to it, but for its transaction and the timer's lines, which are ours.
     It puts no setup deadline off.
+11. **A relayed request that reaches nobody ends no call whose timer watches that party.** Its sender
+    is answered 500 with `Retry-After: 1`, or 487 where it cancelled its re-INVITE, and may send it
+    again. A transport failure stands for a 503 (RFC 3261 §8.1.3.1), which a proxy passes on as 500
+    (§16.7): our node is not the one out of service. A 408 is no answer to a non-INVITE (RFC 4320
+    §4.2). 500 ends neither the dialog nor its usage (RFC 5057 §5.1), where 480 and 481 end one. A
+    PRACK draws no answer. On a leg without a running timer the request ends the call, as before.
 
 ## Departures from the RFCs
 
@@ -74,7 +80,9 @@ come back before it. Relayed between the parties, it runs only where both suppor
   message past the expiry then ends the call.
 - **L7.** A route applied after a callee's refusal gives the caller no timer: where the first stated
   none, a `timer` she requires is neither served nor refused 420.
-- **L8.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
+- **L8.** A relayed request that draws silence ends the call at Timer F or B, a timer running or not:
+  one written to a connection that then broke is such a request.
+- **L9.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
   when the second INVITE fails.
 
 ## Considered

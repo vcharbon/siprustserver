@@ -46,6 +46,7 @@ mod route_fold;
 mod session_expiry;
 mod session_refresh;
 mod straggler;
+mod unreached_relay;
 mod update_answers;
 
 pub use compose::{default_rules, default_rules_with, ComposeOptions};

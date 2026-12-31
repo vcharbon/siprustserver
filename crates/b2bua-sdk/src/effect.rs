@@ -135,6 +135,7 @@ impl RuleAction {
             | RuleAction::CancelPendingReinvite { .. }
             | RuleAction::RejectPendingReinvite { .. }
             | RuleAction::AnswerRelayOriginator { .. }
+            | RuleAction::RefuseUnreached
             | RuleAction::TerminateLeg { .. }
             | RuleAction::SendRequestToLeg { .. }
             | RuleAction::SendProvisionalToLeg { .. }

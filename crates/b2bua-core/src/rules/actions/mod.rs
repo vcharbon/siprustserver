@@ -91,6 +91,7 @@ mod straggler;
 mod subscription;
 pub(crate) mod target_refresh;
 mod teardown;
+mod unreached_relay;
 mod unrelayed;
 
 use call::helpers::{disarm_timer, keepalive_fire_at, retire_timers};
@@ -109,6 +110,7 @@ pub use provisional_arrival::{invite_open, keep_unshown_answer, Taken};
 pub(crate) use request_record::refer_settled;
 pub(crate) use settle::{settle, Cause, Legs};
 pub(crate) use subscription::holds_requests;
+pub(crate) use unreached_relay::relay_timed_out;
 
 /// Executes rule actions against a working copy of the call, drawing every
 /// identifier it mints from its turn and noting there what it reports.

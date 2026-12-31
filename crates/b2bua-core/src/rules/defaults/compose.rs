@@ -82,6 +82,7 @@ pub fn default_rules_with(options: &ComposeOptions) -> Vec<RuleDefinition> {
     rules.push(super::update_answers::session_refresh_answered_locally());
     rules.push(super::session_expiry::session_expired_rule());
     rules.extend(super::session_refresh::session_refresh_rules());
+    rules.push(super::unreached_relay::relayed_request_unreached_rule());
     rules.extend(crate::rules::operator_release::operator_release_rules());
     rules.extend(crate::anchor::session_gone_rules());
     rules.extend(crate::rules::relay_first_18x::relay_first_18x_rules());
