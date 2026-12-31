@@ -94,9 +94,9 @@ fn own_open_rounds(
     let legs = || std::iter::once(&record.a_leg).chain(record.b_legs.iter());
     let (mut answered_there, mut ours) = (Vec::new(), Vec::new());
     for leg in legs() {
-        let theirs = call::helpers::find_leg(ending, &leg.leg_id);
+        let theirs = call::helpers::find_leg(ending, &leg.leg_id).map(|l| l.dialogs.indexed());
         for d in leg.dialogs.iter() {
-            let held = theirs.and_then(|l| l.dialogs.by_tags(&d.our_tag, &d.peer_tag));
+            let held = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
             let open =
                 call::helpers::invite_relay(d).filter(|p| !p.cancelled && p.relayed_by == *by);
             if let Some(p) = open {

@@ -35,8 +35,13 @@ fn worker() -> RelayOwner {
 /// five times what it does over 100: linear in the dialogs, with a quarter of
 /// slack.
 fn assert_linear(name: &str, op: impl Fn(&Call, &Call)) {
+    assert_linear_from(0, name, op);
+}
+
+/// [`assert_linear`], the other copy's dialogs tagged from `first`.
+fn assert_linear_from(first: usize, name: &str, op: impl Fn(&Call, &Call)) {
     let cost = |n: usize| {
-        let (held, other) = (forked(n, 0), forked(n, 0));
+        let (held, other) = (forked(n, 0), forked(n, first));
         least_of_three(|| op(&held, &other)).expect("a user-space instruction counter")
     };
     let (few, many) = (cost(100), cost(400));
@@ -65,9 +70,9 @@ fn the_sequences_of_two_copies_are_met_in_linear_time() {
 #[test]
 fn the_dialogs_of_two_copies_are_united_in_linear_time() {
     assert_linear("keep_dialogs", |held, other| drop_late(keep_dialogs(held.clone(), other)));
-    assert_linear("keep_dialogs, none in common", |held, other| {
-        let apart = forked(other.b_legs[0].dialogs.len(), 1000);
-        let kept = keep_dialogs(held.clone(), &apart);
-        assert_eq!(kept.b_legs[0].dialogs.len(), 2 * apart.b_legs[0].dialogs.len());
+    assert_linear_from(1000, "keep_dialogs, none in common", |held, other| {
+        let kept = keep_dialogs(held.clone(), other);
+        assert_eq!(kept.b_legs[0].dialogs.len(), 2 * other.b_legs[0].dialogs.len());
+        drop_late(kept);
     });
 }

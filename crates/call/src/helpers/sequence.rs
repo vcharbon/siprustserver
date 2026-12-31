@@ -35,8 +35,9 @@ use super::leg::{every_leg, find_leg};
 pub fn holds_records_of(held: Option<&Call>, other: &Call, by: &RelayOwner) -> bool {
     every_leg(other).all(|other_leg| {
         let held_leg = held.and_then(|h| find_leg(h, &other_leg.leg_id));
+        let held_dialogs = held_leg.map(|l| l.dialogs.indexed());
         other_leg.dialogs.iter().all(|o| {
-            let ours = held_leg.and_then(|l| l.dialogs.by_tags(&o.our_tag, &o.peer_tag));
+            let ours = held_dialogs.as_ref().and_then(|held| held.same_as(o));
             let holds = |p: &RequestRecord| match p.is_keepalive() {
                 true => ours.is_none_or(|d| strays_final_of(d, p)),
                 false => ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))),
@@ -92,10 +93,9 @@ pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
     let mut settled = Vec::new();
     for leg in every_leg(live) {
         let Some(their_leg) = find_leg(other, &leg.leg_id) else { continue };
+        let their_dialogs = their_leg.dialogs.indexed();
         for d in leg.dialogs.iter() {
-            let Some(theirs) = their_leg.dialogs.by_tags(&d.our_tag, &d.peer_tag) else {
-                continue;
-            };
+            let Some(theirs) = their_dialogs.same_as(d) else { continue };
             let open = |r: &RequestRecord| theirs.requests.iter().any(|t| same_record(t, r));
             let sent = |r: &RequestRecord| r.method != "INVITE" && r.sent.is_some();
             settled.extend(d.requests.iter().filter(|r| sent(r) && !open(r)));
@@ -136,15 +136,16 @@ pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
 pub fn sent_past(held: &Call, other: &Call) -> bool {
     every_leg(other).any(|leg| {
         let Some(ours) = find_leg(held, &leg.leg_id) else { return false };
-        let counts = |d: &Dialog| ours.dialogs.by_tags(&d.our_tag, &d.peer_tag);
-        leg.dialogs.iter().any(|d| counts(d).is_some_and(|o| d.our_cseq > o.our_cseq))
+        let ours = ours.dialogs.indexed();
+        leg.dialogs.iter().any(|d| ours.same_as(d).is_some_and(|o| d.our_cseq > o.our_cseq))
     })
 }
 
 fn raise_leg(leg: &mut Leg, incoming: &Call) {
     let Some(theirs) = find_leg(incoming, &leg.leg_id) else { return };
+    let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
-        if let Some(t) = theirs.dialogs.by_tags(&d.our_tag, &d.peer_tag) {
+        if let Some(t) = theirs.same_as(d) {
             d.our_cseq = d.our_cseq.max(t.our_cseq);
             d.peer_cseq = d.peer_cseq.max(t.peer_cseq);
         }
@@ -159,12 +160,7 @@ fn raise_leg(leg: &mut Leg, incoming: &Call) {
 pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
     let keep = |leg: &mut Leg| {
         let Some(mine) = find_leg(held, &leg.leg_id) else { return };
-        for d in mine.dialogs.iter() {
-            match leg.dialogs.by_tags_mut(&d.our_tag, &d.peer_tag) {
-                Some(ours) => union_refers(ours, d),
-                None => leg.dialogs.insert(d.clone()),
-            }
-        }
+        leg.dialogs.unite(&mine.dialogs, union_refers);
     };
     keep(&mut ending.a_leg);
     ending.b_legs.iter_mut().for_each(keep);

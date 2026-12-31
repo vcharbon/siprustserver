@@ -124,14 +124,14 @@ async fn end_from(
 fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
     let up = |d: &Dialog| matches!(d.state, DialogState::Early | DialogState::Confirmed);
     let leg_only_here = live.b_legs.iter().any(|leg| {
-        let theirs =
-            ending.b_legs.iter().find(|l| l.leg_id == leg.leg_id && l.call_id == leg.call_id);
+        let theirs = ending
+            .b_legs
+            .iter()
+            .find(|l| l.leg_id == leg.leg_id && l.call_id == leg.call_id)
+            .map(|l| l.dialogs.indexed());
         let held_there = |d: &Dialog| {
-            theirs.is_some_and(|t| {
-                t.dialogs
-                    .by_tags(&d.our_tag, &d.peer_tag)
-                    .is_some_and(|t| rank(&t.state) >= rank(&d.state))
-            })
+            let there = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
+            there.is_some_and(|t| rank(&t.state) >= rank(&d.state))
         };
         leg.dialogs.iter().any(|d| up(d) && !held_there(d))
     });
@@ -193,10 +193,11 @@ pub(super) fn own_records(mut call: Call, live: &Call, by: &RelayOwner) -> Call 
     let mine = |r: &RequestRecord| r.relayed_by == *by;
     let legs = std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut());
     for leg in legs {
-        let theirs =
-            call::helpers::find_leg(live, &leg.leg_id).filter(|l| l.call_id == leg.call_id);
+        let theirs = call::helpers::find_leg(live, &leg.leg_id)
+            .filter(|l| l.call_id == leg.call_id)
+            .map(|l| l.dialogs.indexed());
         for d in leg.dialogs.iter_mut() {
-            let held = theirs.and_then(|l| l.dialogs.by_tags(&d.our_tag, &d.peer_tag));
+            let held = theirs.as_ref().and_then(|theirs| theirs.same_as(d));
             d.requests = held
                 .map(|h| h.requests.iter().filter(|r| mine(r)).cloned().collect())
                 .unwrap_or_default();
@@ -218,12 +219,7 @@ pub(super) fn union_leg(ours: &mut Leg, theirs: &Leg) {
     if ours.own_tag.is_none() {
         ours.own_tag.clone_from(&theirs.own_tag);
     }
-    for d in theirs.dialogs.iter() {
-        match ours.dialogs.by_tags_mut(&d.our_tag, &d.peer_tag) {
-            Some(o) => union_dialog(o, d),
-            None => ours.dialogs.insert(d.clone()),
-        }
-    }
+    ours.dialogs.unite(&theirs.dialogs, union_dialog);
 }
 
 /// `ours`, a dialog both copies hold, with `theirs` folded in: the further of

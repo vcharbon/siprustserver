@@ -411,8 +411,9 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
 /// sent a later INVITE while the other has not.
 fn raise_copy_counts(leg: &mut Leg, other: &Call) {
     let Some(theirs) = super::leg::find_leg(other, &leg.leg_id) else { return };
+    let theirs = theirs.dialogs.indexed();
     for d in leg.dialogs.iter_mut() {
-        let Some(t) = theirs.dialogs.by_tags(&d.our_tag, &d.peer_tag) else { continue };
+        let Some(t) = theirs.same_as(d) else { continue };
         let (Some(mine), Some(their_invite)) = (d.sent_invite.as_mut(), t.sent_invite.as_ref())
         else {
             continue;

@@ -6,12 +6,26 @@
 
 use serde::{Deserialize, Serialize};
 
+use lookup_map::LookupMap;
+
 use super::dialog::Dialog;
 
 /// The dialogs of one leg, in every state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Dialogs(Vec<Dialog>);
+
+/// The dialogs of one leg by the two tags naming each, read once: what a walk
+/// over the dialogs of another copy of the leg meets each of its own in, at a
+/// cost in the dialogs of the two.
+pub struct DialogsByTags<'a>(LookupMap<(&'a str, &'a str), &'a Dialog>);
+
+impl<'a> DialogsByTags<'a> {
+    /// The dialog named as `dialog` is ([`Dialogs::by_tags`]).
+    pub fn same_as(&self, dialog: &Dialog) -> Option<&'a Dialog> {
+        self.0.get(&(dialog.our_tag.as_str(), dialog.peer_tag.as_str())).copied()
+    }
+}
 
 impl Dialogs {
     pub fn new() -> Dialogs {
@@ -45,6 +59,29 @@ impl Dialogs {
             Some(d) => *d = dialog,
             None => self.0.push(dialog),
         }
+    }
+
+    /// The dialogs, to meet those of another copy of the leg in.
+    pub fn indexed(&self) -> DialogsByTags<'_> {
+        DialogsByTags(
+            self.0.iter().map(|d| ((d.our_tag.as_str(), d.peer_tag.as_str()), d)).collect(),
+        )
+    }
+
+    /// Take in the dialogs of `theirs`, another copy of the leg: `both` folds
+    /// one the two hold into this copy's, and one this copy lacks is added,
+    /// in their order.
+    pub fn unite(&mut self, theirs: &Dialogs, both: impl Fn(&mut Dialog, &Dialog)) {
+        let held = theirs.indexed();
+        for ours in &mut self.0 {
+            if let Some(theirs) = held.same_as(ours) {
+                both(ours, theirs);
+            }
+        }
+        let ours = self.indexed();
+        let lacked: Vec<Dialog> =
+            theirs.0.iter().filter(|d| ours.same_as(d).is_none()).cloned().collect();
+        self.0.extend(lacked);
     }
 
     /// Keep only the dialogs `keep` accepts.
