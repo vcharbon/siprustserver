@@ -25,6 +25,7 @@ mod cancel_on_evict;
 mod cancel_retransmit;
 mod cancelled_reinvite;
 mod copy_schedule;
+mod cut_cancel;
 mod cut_probed;
 mod cut_turn;
 mod cut_turns;
