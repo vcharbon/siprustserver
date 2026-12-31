@@ -435,9 +435,14 @@ impl ProxyCore {
     /// and the messages of 32 calls panicking in a row end the loop
     /// (`PanicRun`). It ends too when either face's socket closes, and the
     /// runner exits for a restart. Each read spends a
-    /// unit of the cooperative budget: a flood ends the poll every 128 datagrams.
-    /// ADR-0057 §6.
+    /// unit of the cooperative budget: a flood ends the poll every 128 datagrams
+    /// (ADR-0057 §6), and any free thread takes the loop up from there
+    /// ([`shared_loop::run`]).
     pub async fn run(self) {
+        shared_loop::run(self.turns()).await;
+    }
+
+    async fn turns(self) {
         self.cancel_lru.ensure_sweeper(self.metrics.clone());
 
         let stats = {
