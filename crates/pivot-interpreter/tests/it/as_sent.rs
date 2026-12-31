@@ -76,10 +76,12 @@ async fn a_raw_invite_opens_the_call_the_stack_acknowledges_and_ends() {
 }
 
 /// Bytes that are no SIP leave exactly as stored, draw nothing for the stated
-/// time, and teach the leg nothing: the OPTIONS behind them is its first.
+/// time, and teach the leg nothing: the OPTIONS behind them is its first. Over
+/// datagrams alone: on a stream such bytes have no end (RFC 3261 §18.3).
 #[tokio::test(start_paused = true)]
 async fn bytes_that_are_no_sip_leave_as_stored_and_teach_the_leg_nothing() {
-    let bench = Bench::new("no-sip").await;
+    let reason = "bytes that frame no message have no end on a stream";
+    let bench = Bench::over_datagrams("no-sip", reason).await;
     let junk = b"\x00\xff\xfe INVITE\r\nnot: sip\r\n\r\n\x80";
     bench.resource("junk.bin", junk);
     let system = async {
