@@ -77,9 +77,10 @@ _Avoid_: "muxed port", which also names the BUNDLE of several streams.
 **Packet index**:
 What a source's packet is counted by under one SRTP master key (RFC 3711
 §3.3.1): the 16-bit sequence number with a 32-bit rollover counter above it.
-The counter is on no packet: each end counts it from 0 by itself, so a receiver
-that first hears a source after a rollover never joins it. An SRTCP packet
-carries its own 31-bit index. One index is used once per key and source: the
+The counter is on no packet: each end counts it from 0 by itself, on over a new
+key at an unchanged address. A receiver that first hears a source just after its
+first rollover finds the counter by trying 1; later it never does. An SRTCP
+packet carries its own 31-bit index. One index is used once per key and source: the
 sender refuses the packet that would use it again, and the receiver the one
 that did, as it refuses an index too far behind the highest to tell.
 _Avoid_: "extended sequence number", which counts from any first value and may
