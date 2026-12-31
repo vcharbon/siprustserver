@@ -16,6 +16,8 @@ pub(crate) mod refresh_turn;
 #[cfg(test)]
 mod refused_batch_tests;
 pub mod release_queue;
+#[cfg(test)]
+mod unanswered_batch_tests;
 mod worker;
 
 pub use b2bua_core::limiter::*;
