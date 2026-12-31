@@ -15,10 +15,13 @@ use crate::plan::{CompiledStep, Discriminator};
 
 /// Whether `step` sends a final response to an INVITE.
 pub fn is_final_to_invite(step: &CompiledStep) -> bool {
-    step.is_send()
-        && matches!(&step.discriminator,
-            Discriminator::Response { status, cseq_method: Some(method) }
-                if *status >= 200 && Method::from_wire(method) == Method::Invite)
+    step.is_send() && names_invite_final(step)
+}
+
+fn names_invite_final(step: &CompiledStep) -> bool {
+    matches!(&step.discriminator,
+        Discriminator::Response { status, cseq_method: Some(method) }
+            if *status >= 200 && Method::from_wire(method) == Method::Invite)
 }
 
 /// Whether `step` takes an INVITE.
@@ -26,6 +29,11 @@ fn takes_invite(step: &CompiledStep) -> bool {
     step.is_expect()
         && matches!(&step.discriminator, Discriminator::Request { method }
             if Method::from_wire(method) == Method::Invite)
+}
+
+/// Whether `step` takes a final response to an INVITE.
+fn takes_invite_final(step: &CompiledStep) -> bool {
+    step.is_expect() && names_invite_final(step)
 }
 
 /// The CSeq of the INVITE the final `steps[at]` answers, read off `ladder` (its
@@ -136,10 +144,13 @@ pub fn scripts_reject_ack(
 /// `took` took or was retired by: a pending (`!complete`) ACK `send` on the leg
 /// behind that step, before the next step sending an INVITE. An ACK in an
 /// `alt` branch that never runs stays pending, so it counts as scripted.
+/// `stray` is a final to an INVITE stated beside the leg's own (§11): its ACK
+/// comes before the next final the leg takes, which the ACK behind is of.
 pub fn scripts_final_ack(
     steps: &[&CompiledStep],
     leg: &str,
     took: &str,
+    stray: bool,
     complete: impl Fn(&str) -> bool,
 ) -> bool {
     let Some(at) = steps.iter().position(|s| s.id == took) else { return false };
@@ -151,6 +162,7 @@ pub fn scripts_final_ack(
         .iter()
         .filter(|s| s.leg == leg)
         .take_while(|s| !(s.is_send() && is_method(s, Method::Invite)))
+        .take_while(|s| !(stray && takes_invite_final(s)))
         .any(|s| s.is_send() && !complete(&s.id) && is_method(s, Method::Ack))
 }
 
@@ -427,11 +439,11 @@ mod tests {
         let plan = plan(&flow);
         let steps = plan.steps();
         let pending = |id: &str| id != "k2";
-        assert!(!scripts_final_ack(&steps, "A", "f1", pending), "k2 is behind i2, not f1's");
-        assert!(scripts_final_ack(&steps, "A", "f2", pending));
-        assert!(!scripts_final_ack(&steps, "A", "f2", |_| true), "k2 already ran");
-        assert!(!scripts_final_ack(&steps, "B", "f2", pending), "another leg's ACK");
-        assert!(!scripts_final_ack(&steps, "A", "nope", pending), "no such step");
+        assert!(!scripts_final_ack(&steps, "A", "f1", false, pending), "k2 is behind i2, not f1's");
+        assert!(scripts_final_ack(&steps, "A", "f2", false, pending));
+        assert!(!scripts_final_ack(&steps, "A", "f2", false, |_| true), "k2 already ran");
+        assert!(!scripts_final_ack(&steps, "B", "f2", false, pending), "another leg's ACK");
+        assert!(!scripts_final_ack(&steps, "A", "nope", false, pending), "no such step");
     }
 
     /// §9.2: a scripted 2xx is no answer to a CANCELled INVITE.

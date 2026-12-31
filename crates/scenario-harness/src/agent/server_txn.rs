@@ -374,7 +374,8 @@ impl ServerTxn {
             local_cseq: self.agent.answers_as.first_cseq() - 1,
             route_set: self.route_set.clone(),
         };
-        let fallback = next_hop(&dialog, top_via_addr(req).unwrap_or(self.agent.addr));
+        let fallback =
+            next_hop(&dialog, top_via_addr(req).unwrap_or(self.agent.addr), &*self.agent.ep);
         Dialog::new(self.agent.clone(), fallback, dialog)
     }
 }

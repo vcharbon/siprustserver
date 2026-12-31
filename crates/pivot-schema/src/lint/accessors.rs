@@ -14,8 +14,11 @@
 //! that branch. `${step:<alt-id>.branch}` obeys the same rule: which branch ran
 //! is not known until the alt has completed.
 
+use std::path::Path;
+
 use crate::accessor::{Accessor, StepField};
-use crate::deviation::CseqValue;
+use crate::as_sent::{self, Piece};
+use crate::deviation::{CseqValue, RAW_MESSAGE};
 use crate::lint::strings::{deviation_strings, node_strings, postcondition_strings, step_strings};
 use crate::lint::{at, reach, Index, Place, Reach, Report};
 
@@ -50,7 +53,15 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
             .and_then(|id| index.place_of(id))
             .unwrap_or(Place::AFTER_EVERYTHING);
         for found in deviation_strings(deviation) {
-            scan(index, report, &format!("{path}.{}", found.field), place, found.text);
+            let sending = deviation.step.as_deref().filter(|_| found.field == "lines[].value");
+            let at = format!("{path}.{}", found.field);
+            for accessor in accessors(report, &at, found.text) {
+                let own = matches!(&accessor, Accessor::Step { step, field }
+                    if sending == Some(step.as_str()) && field.read_while_sending());
+                if !own {
+                    resolve(index, report, &at, place, &accessor);
+                }
+            }
         }
         if let Some(CseqValue::Relative(computed)) = &deviation.value {
             resolve(index, report, &format!("{path}.value.from"), place, &computed.from);
@@ -58,10 +69,68 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
     }
 }
 
+/// Hold the accessors of every raw resource, read under `base_dir`, to the
+/// rules of a stated line: the message reads its own branch anywhere, and its
+/// body's length in its header block alone.
+pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path) {
+    for deviation in index.pivot.deviations.iter().filter(|d| d.kind == RAW_MESSAGE) {
+        let (Some(reference), Some(step)) = (&deviation.reference, deviation.step.as_deref())
+        else {
+            continue;
+        };
+        let path = format!("{}.ref {reference}", at("deviations", &deviation.id));
+        let stored = match std::fs::read(base_dir.join(reference)) {
+            Ok(stored) => stored,
+            Err(error) => {
+                report.error(
+                    "deviation/raw-message-unread",
+                    &path,
+                    format!("the datagram step {step:?} sends does not read: {error}"),
+                    "store the datagram beside the document, under the path `ref` names",
+                );
+                continue;
+            }
+        };
+        let place = index.place_of(step).unwrap_or(Place::AFTER_EVERYTHING);
+        let (head, body) = as_sent::head_and_body(&stored);
+        for (part, in_head) in [(head, true), (body, false)] {
+            for piece in as_sent::pieces(part) {
+                let accessor = match piece {
+                    Piece::Bytes(_) => continue,
+                    Piece::Accessor(Ok(accessor)) => accessor,
+                    Piece::Accessor(Err(error)) => {
+                        report.error("accessor/malformed", &path, error, RAW_FORMS);
+                        continue;
+                    }
+                };
+                let own = matches!(&accessor, Accessor::Step { step: named, field }
+                if named == step && match field {
+                    StepField::BodyLength => in_head,
+                    field => field.read_while_sending(),
+                });
+                if !own {
+                    resolve(index, report, &path, place, &accessor);
+                }
+            }
+        }
+    }
+}
+
+/// What a raw resource may write between `${` and `}`.
+const RAW_FORMS: &str = "use `${leg:<id>.<field>}`, `${early:<id>.<field>}`, `${step:<id>.<field>}` or `${num:<identity>:<form>}`; a literal `$` before a `{` is written `${$}`";
+
 fn scan(index: &Index<'_>, report: &mut Report, path: &str, place: Place, text: &str) {
+    for accessor in accessors(report, path, text) {
+        resolve(index, report, path, place, &accessor);
+    }
+}
+
+/// The accessors `text` holds, each malformed one reported.
+fn accessors(report: &mut Report, path: &str, text: &str) -> Vec<Accessor> {
+    let mut read = Vec::new();
     for found in Accessor::scan(text) {
         match found {
-            Ok(accessor) => resolve(index, report, path, place, &accessor),
+            Ok(accessor) => read.push(accessor),
             Err(error) => report.error(
                 "accessor/malformed",
                 path,
@@ -70,6 +139,7 @@ fn scan(index: &Index<'_>, report: &mut Report, path: &str, place: Place, text: 
             ),
         }
     }
+    read
 }
 
 fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, accessor: &Accessor) {
@@ -80,7 +150,10 @@ fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, acc
                     "accessor/leg-unknown",
                     path,
                     format!("{accessor} names leg {leg:?}, which is not declared"),
-                    "name a leg from `legs`",
+                    format!(
+                        "name a leg from `legs`: {}",
+                        index.legs.iter().copied().collect::<Vec<_>>().join(", ")
+                    ),
                 );
             }
         }
@@ -125,6 +198,15 @@ fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, acc
                     path,
                     format!("{accessor} asks which branch ran, but {step:?} is no `alt`"),
                     "only an `alt` node reports a branch; name one",
+                );
+                return;
+            }
+            if *field == StepField::BodyLength {
+                report.error(
+                    "accessor/body-length-elsewhere",
+                    path,
+                    format!("{accessor} is read away from the lines step {step:?} states"),
+                    "only a `stated-lines` or `raw-message` deviation of the step itself reads the length of the body it sends",
                 );
                 return;
             }

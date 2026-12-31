@@ -943,13 +943,25 @@ export interface Deviation {
   /**
    * Open token naming the non-compliance. The kinds with a stated payload:
    * `cseq-override` (`value`), `suppress-auto` (`step`, an auto step),
-   * `raw-order` and `verbatim-emission` (`preserve`).
+   * `raw-order` and `verbatim-emission` (`preserve`), `stated-lines`
+   * (`step`, `lines`, `omit`), `raw-message` (`step`, `ref`).
    */
   kind: string
   /**
    * The leg the deviation applies to.
    */
   leg?: string | null
+  /**
+   * The lines a `stated-lines` send carries in place of the stack's: every
+   * line the stack writes of a name goes, and the stated ones of that name
+   * stand where the first was, else at the end of the header block.
+   */
+  lines?: StatedLine[]
+  /**
+   * The header names a `stated-lines` send leaves out, which the stack
+   * would write.
+   */
+  omit?: string[]
   /**
    * What must survive emission byte-for-byte (e.g. `header-order`,
    * `casing`).
@@ -959,6 +971,11 @@ export interface Deviation {
    * The other step this one races with.
    */
   races?: string | null
+  /**
+   * The resource a `raw-message` send puts on the wire: the whole datagram,
+   * any bytes, its `${…}` resolved and nothing else touched.
+   */
+  ref?: string | null
   /**
    * Retransmissions the capture shows, where the deviation IS the repeat.
    */
@@ -977,6 +994,22 @@ export interface Deviation {
    * number, or an offset from a CSeq the run already saw.
    */
   value?: CseqValue | null
+}
+/**
+ * One line of a `stated-lines` deviation.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StatedLine".
+ */
+export interface StatedLine {
+  /**
+   * The header's name as the line spells it, or [`START_LINE`].
+   */
+  name: string
+  /**
+   * What follows `name: `, or the whole start line.
+   */
+  value: string
 }
 /**
  * Relative to a CSeq the run observed: `{ from: "${step:s7.cseq}",
@@ -2060,6 +2093,13 @@ export interface Postconditions {
   claims?: {
     [k: string]: unknown
   }
+  /**
+   * Nothing arrives on any leg for this long after the last flow node, but
+   * what a `background` policy answers. An INVITE an as-sent deviation put
+   * on the wire (`stated-lines`, `raw-message`) and nothing answers is then
+   * no `invite-unanswered`.
+   */
+  silent_ms?: number | null
 }
 /**
  * The records the run must have written.

@@ -25,6 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::accessor::Accessor;
+use crate::as_sent;
 use crate::flow::FlowNode;
 use crate::lint::strings::{deviation_strings, postcondition_strings, step_strings};
 use crate::lint::{at, Index, Report};
@@ -153,6 +154,9 @@ fn authored_constructs(index: &Index<'_>, report: &mut Report) {
                 "postcondition field checks",
             );
         }
+        if postconditions.silent_ms.is_some() {
+            refuse(report, "subset/silent", "postconditions".to_string(), "a stated silence");
+        }
         for found in postcondition_strings(postconditions) {
             if Accessor::run_time_in(found.text) {
                 refuse(
@@ -166,6 +170,9 @@ fn authored_constructs(index: &Index<'_>, report: &mut Report) {
     }
     for deviation in &index.pivot.deviations {
         let path = at("deviations", &deviation.id);
+        if as_sent::is_as_sent(&deviation.kind) {
+            refuse(report, "subset/as-sent", path.clone(), "a message stated as it is sent");
+        }
         for found in deviation_strings(deviation) {
             if Accessor::run_time_in(found.text) {
                 refuse(

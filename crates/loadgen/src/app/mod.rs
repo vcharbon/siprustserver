@@ -13,12 +13,14 @@ use sip_clock::Clock;
 use crate::case::CaseLoader;
 use crate::outcome::OutcomeSink;
 use crate::{
-    serve_metrics, CallConfig, Driver, DriverCfg, EgressPolicy, EndpointSpec, LoadRunMeta,
-    MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role, ScenarioInputs,
+    serve_metrics, CallConfig, CallTuning, Correlation, Driver, DriverCfg, EgressPolicy,
+    EndpointSpec, LoadRunMeta, MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter,
+    ReporterCfg, Role, ScenarioInputs,
 };
 
 mod args;
 mod mix;
+mod over;
 pub mod product;
 mod view;
 
@@ -26,6 +28,7 @@ pub use args::Args;
 use args::{base_tuning, correlation, endpoint_config, outcome_sink};
 pub use mix::check_from_user_mix;
 use mix::{resolve_mix, Mix};
+pub use over::{Over, OverArgs, CONNECTIONS_FILE};
 pub use product::{command, main, parse_from, NoFlags, Product, RunLayout, Shipped};
 use view::RunView;
 
@@ -58,6 +61,43 @@ fn drain_on_usr1(rate: RateHandle) -> std::io::Result<()> {
         }
     });
     Ok(())
+}
+
+/// The parties of `roles`, alice, bob and charlie, bound on `fabric`: a port-0 request
+/// takes the address it resolved to.
+async fn bind(
+    fabric: &over::Fabric,
+    roles: [(&str, SocketAddr); 3],
+    correlation: Correlation,
+    sample_cap: u32,
+    recv_timeout: Duration,
+    clock: &Clock,
+) -> std::io::Result<Arc<MuxTransport>> {
+    let [uac, uas, refer] = roles.map(|(_, addr)| addr);
+    let core = MuxCore::bind_on(
+        &*fabric.network,
+        vec![
+            EndpointSpec { addr: uac, role: Role::Caller },
+            EndpointSpec { addr: uas, role: Role::Callee },
+            EndpointSpec { addr: refer, role: Role::Callee },
+        ],
+        correlation.clone(),
+        256,
+        sample_cap as usize,
+        recv_timeout,
+        clock.clone(),
+    )
+    .await?;
+    let bound = |requested| core.local_addr(requested).expect("every role's address is bound");
+    Ok(Arc::new(MuxTransport {
+        uac_addr: bound(uac),
+        uas_addr: bound(uas),
+        refer_addr: bound(refer),
+        core: core.clone(),
+        correlation,
+        recv_timeout,
+        clock: clock.clone(),
+    }))
 }
 
 /// Run the complete loadgen application for `product`: its `flags` and the
@@ -156,32 +196,13 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let egress = endpoint.egress_policy();
     let recv_timeout = endpoint.recv_timeout();
 
-    let core = MuxCore::bind(
-        vec![
-            EndpointSpec { addr: uac, role: Role::Caller },
-            EndpointSpec { addr: uas, role: Role::Callee },
-            EndpointSpec { addr: refer, role: Role::Callee },
-        ],
-        correlation.clone(),
-        256,
-        sample_cap as usize,
-        recv_timeout,
-        clock.clone(),
-    )
-    .await?;
-    // The transport addresses the bound endpoints (a port-0 request resolves).
-    let bound = |requested| core.local_addr(requested).expect("every role's address is bound");
-    let (uac, uas, refer) = (bound(uac), bound(uas), bound(refer));
-
-    let transport = Arc::new(MuxTransport {
-        core: core.clone(),
-        uac_addr: uac,
-        uas_addr: uas,
-        refer_addr: refer,
-        correlation,
-        recv_timeout,
-        clock: clock.clone(),
-    });
+    let changes_datagrams =
+        base_tuning.changes_datagrams() || tuning.values().any(CallTuning::changes_datagrams);
+    let roles = [("alice", uac), ("bob", uas), ("charlie", refer)];
+    let fabric = over::fabric(&args.over, &roles, via, changes_datagrams, &clock)?;
+    let transport = bind(&fabric, roles, correlation, sample_cap, recv_timeout, &clock).await?;
+    let core = transport.core.clone();
+    let uas = transport.uas_addr;
 
     let reporter = Arc::new(Reporter::new(ReporterCfg {
         sample_cap,
@@ -204,7 +225,9 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     };
 
     reporter.declare_scenarios(scenarios.iter().map(|entry| entry.id));
-    let outcomes = Arc::new(outcome_sink(&args, name, clock.now_ms())?);
+    let outcomes =
+        outcome_sink(&args, name, clock.now_ms())?.with_connections(fabric.parties(&roles));
+    let outcomes = Arc::new(outcomes);
     let driver =
         Driver::new(cfg, scenarios, reporter.clone(), transport).with_outcomes(outcomes.clone());
     let driver = beside.into_iter().fold(driver, Driver::with_beside);
@@ -277,6 +300,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         args.metrics_addr
     );
     eprintln!("[{name}] live report: http://{}/", args.metrics_addr);
+    fabric.connected(&core).await?;
     driver.run().await;
 
     // Stop the snapshot task BEFORE the final write: aborting and awaiting the
@@ -292,6 +316,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     reporter.tick(core.stats().late_answered.load(std::sync::atomic::Ordering::Relaxed));
     reporter.write_report(&args.out_dir, &view.index(true))?;
     outcomes.close();
+    fabric.write_log(&args.out_dir)?;
     // The final `/metrics` body, for whoever reads the run's counters once the
     // process is gone.
     std::fs::write(

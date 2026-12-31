@@ -5,7 +5,8 @@
 use pivot_schema::bundle::RecordedMessage;
 use sip_message::SipParser;
 
-use super::view;
+use super::calls::Call;
+use super::{calls, view};
 
 /// A non-2xx final this leg SENT to an INVITE it took and the peer has not
 /// acknowledged: the server transaction is Completed (RFC 3261 §17.2.1) until
@@ -23,9 +24,9 @@ pub struct UnackedFinal {
 /// peer's own request (§13.2.2.4), not the transaction's closer. Nothing else
 /// the leg answers is owed an ACK, so a non-INVITE final never appears.
 pub fn unacked_finals(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Vec<UnackedFinal> {
-    view(reader, messages)
-        .sent_finals
+    calls(messages)
         .into_iter()
+        .flat_map(|call| view(reader, &call.messages).sent_finals)
         .map(|(cseq, (status, sent_at_us))| UnackedFinal { cseq, status, sent_at_us })
         .collect()
 }
@@ -36,17 +37,23 @@ pub fn unacked_finals(reader: &dyn SipParser, messages: &[RecordedMessage]) -> V
 /// and only while it is Calling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingInvite {
+    pub call_id: String,
     pub cseq: u32,
     pub sent_at_us: u64,
     pub proceeding: bool,
 }
 
-/// The INVITEs one leg sent that are still awaiting their final, by CSeq,
-/// read off its recorded ladder. Any final ends the wait, a 2xx included.
+/// The INVITEs one leg sent that are still awaiting their final, each copy
+/// sent on a branch of its own apart, read off its recorded ladder. Any final ends the wait, a 2xx included.
 pub fn pending_invites(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Vec<PendingInvite> {
-    view(reader, messages)
-        .pending_invites
-        .into_iter()
-        .map(|(cseq, (sent_at_us, proceeding))| PendingInvite { cseq, sent_at_us, proceeding })
-        .collect()
+    let pending = |Call { call_id, messages, .. }: Call<'_>| {
+        let invites = view(reader, &messages).pending_invites.into_iter();
+        invites.map(move |(cseq, (sent_at_us, proceeding))| PendingInvite {
+            call_id: call_id.clone(),
+            cseq,
+            sent_at_us,
+            proceeding,
+        })
+    };
+    calls(messages).into_iter().flat_map(pending).collect()
 }

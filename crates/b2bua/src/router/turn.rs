@@ -57,8 +57,8 @@ impl Runnable for Turn {
                 super::resend::resend_turn(&self.ctx, call_ref, only).await;
                 return;
             }
-            if let Some(call_ref) = super::undecided::notice_of(&self.event) {
-                super::undecided::reask_turn(&self.ctx, call_ref, self.budget).await;
+            if let Some(notice) = super::undecided::notice_of(&self.event) {
+                super::undecided::notice_turn(&self.ctx, notice, self.budget).await;
                 return;
             }
             if super::flush_turn::is_notice(&self.event) {

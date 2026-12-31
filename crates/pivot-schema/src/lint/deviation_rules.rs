@@ -13,11 +13,15 @@
 //! These mirror the interpreter's plan refusals, so a generator learns at lint
 //! time rather than at run time.
 
+use crate::as_sent;
 use crate::lint::{at, Index, Report};
 
 pub(super) fn check(index: &Index<'_>, report: &mut Report) {
     for deviation in &index.pivot.deviations {
         let path = at("deviations", &deviation.id);
+        for misuse in as_sent::misuses(index.pivot, deviation) {
+            report.error(misuse.rule, &path, misuse.message, misuse.hint);
+        }
         match deviation.kind.as_str() {
             "cseq-override" if deviation.value.is_none() => report.error(
                 "deviation/cseq-override-no-value",

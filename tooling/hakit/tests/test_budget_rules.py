@@ -4,7 +4,8 @@ never for a spike or any fault; also in the window of a front proxy cut off
 its workers or a plane (ADR-0056 §3), of a worker without the CPU its load
 needs (ADR-0050 §9), and of a worker crash, the fast failure the HA
 guarantee's R6 gives a new call whose primary died before its backup held it
-(docs/guide/ha.md)."""
+(docs/guide/ha.md). Over TCP and TLS, also where a front proxy is lost: a call
+to a peer that has no connection back yet is refused at once (ADR-0090)."""
 
 from __future__ import annotations
 
@@ -25,6 +26,8 @@ STARVED = {"cpu_starve", "spike"}
 # The base's incidents that crash a worker: its backup answers a bare 503 to
 # a retransmitted new INVITE it holds no record of (R6).
 CRASHES = {"kill_worker", "kill_worker_held", "force_delete"}
+# The base's incidents that lose a front proxy, with the connections it holds.
+PROXIES_LOST = {"kill_proxy", "proxy_rollout", "node_stop"}
 
 
 def test_a_503_is_budgeted_only_for_a_loop_a_flood_or_a_crash() -> None:
@@ -35,4 +38,5 @@ def test_a_503_is_budgeted_only_for_a_loop_a_flood_or_a_crash() -> None:
             incidents = set(ev.spec.incidents)
             if any(a.code == 503 for a in allowances):
                 refuses = incidents <= FLOODS | CUTS | CRASHES or ("cpu_starve" in incidents and incidents <= STARVED)
+                refuses = refuses or (budget.quiet is not None and incidents <= PROXIES_LOST)
                 assert refuses, f"{profile.name} {ev.event_id}: budget {budget.name} allows a 503"

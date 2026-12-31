@@ -47,7 +47,9 @@ export const CALL_RECORDS = "call-records"
 export const Postconditions = Schema.Struct({
   cdr: Schema.optionalKey(CdrExpectation),
   claims: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  checks: Schema.optionalKey(Schema.Array(Check))
+  checks: Schema.optionalKey(Schema.Array(Check)),
+  /** Nothing arrives on any leg for this long after the last flow node, but what a `background` policy answers. */
+  silent_ms: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)))
 })
 export interface Postconditions extends Schema.Schema.Type<typeof Postconditions> {}
 

@@ -10,6 +10,7 @@ fn inbound() -> Inbound {
         cseq_method: "INVITE".into(),
         cseq: 1,
         call_id: "call-a@h".into(),
+        via_branch: None,
         rseq: None,
         headers: vec![("To".into(), "<sip:bob@h>;tag=t7".into())].into(),
         body: vec![],

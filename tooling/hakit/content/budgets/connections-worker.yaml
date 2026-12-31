@@ -1,0 +1,23 @@
+schema: budget.v1
+name: connections-worker
+description: >-
+  A worker, or its link to a proxy, lost under calls whose parties are on TCP
+  or TLS connections (ADR-0089, the first row). A call that crossed no message
+  from 100 ms before the loss goes on whole, its next message relayed 0.6 s late
+  at most (ADR-0089 §3), 0.8 s judged. A message on its way at the loss is
+  lost with the worker and no transport repeats it: a call that spoke then may
+  fail its setup or its request, within 2 s of the offered rate, the time the
+  proxies need to read the worker dead. Each such call leaves nothing behind, which
+  the end check of the profile reads. The silent calls counted are those of every
+  worker: that the lost one held some is read from its gauge before the loss.
+quiet:
+  strike: { before_ms: 100, after_ms: 0, late_ms: 800 }
+  min_calls: 20
+setup_failed:
+  - { stream: "*", code: 0, reason: timeout, max_seconds: 2 }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 2 }
+setup_slow:
+  max_seconds: 2
+in_dialog:
+  - { stream: "*", class: dialog_request_failed, detail: "*", max_seconds: 2 }
+  - { stream: "*", class: call_cut, detail: "*", max_seconds: 2 }

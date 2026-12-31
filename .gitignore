@@ -5,6 +5,9 @@
 # ABNF fuzz output (regenerated on demand via `cargo run -p xtask -- abnf-regen`)
 /tmp/abnf-fuzz-out
 
+# The HA lab's certificates (deploy/helm/kind-lab.sh deploy-connections)
+/deploy/helm/.connections-lab-tls/
+
 # Editor / OS
 *.swp
 .DS_Store

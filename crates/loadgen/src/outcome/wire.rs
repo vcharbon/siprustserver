@@ -184,6 +184,9 @@ pub struct WireFacts {
     pub lost_copies: u64,
     /// The copies of the call's datagrams the network held back.
     pub held_copies: u64,
+    /// When each message of the call crossed one of its sides, where it is asked for
+    /// ([`CallWire::with_instants`]).
+    pub crossed_at_ms: Option<Vec<i64>>,
 }
 
 impl WireFacts {
@@ -232,6 +235,12 @@ impl CallWire {
         self
     }
 
+    /// The facts say when each message crossed, those past the verdict too.
+    pub fn with_instants(self) -> Self {
+        self.facts.lock().unwrap().crossed_at_ms = Some(Vec::new());
+        self
+    }
+
     /// The tap the call's mux network feeds.
     pub fn tap(&self) -> WireTap {
         let (clock, facts, view) = (self.clock.clone(), self.facts.clone(), self.losses.clone());
@@ -239,6 +248,7 @@ impl CallWire {
             let now = clock.now_ms();
             let crossed = Crossed { lane, peer, at: view.place(), view: &view, raw: d.raw() };
             let mut f = facts.lock().unwrap();
+            f.crossed_at_ms.iter_mut().for_each(|instants| instants.push(now));
             match lane.side() {
                 Side::Caller if f.caller_stray(dir, d.id()) => {}
                 Side::Caller => {

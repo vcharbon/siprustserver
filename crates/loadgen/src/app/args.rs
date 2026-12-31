@@ -290,6 +290,8 @@ pub struct Args {
     /// the call. Per-scenario override: `--scenario basic_call=4,retransmit`.
     #[arg(long, default_value_t = false)]
     pub auto_retransmit: bool,
+    #[command(flatten)]
+    pub over: super::over::OverArgs,
     /// The clap ids of the flags that were passed explicitly on the command
     /// line (vs. left at their clap default) — the discriminator for the
     /// flag-overrides-profile precedence. Filled by the loadgen parsers; a bin

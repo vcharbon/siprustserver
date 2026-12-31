@@ -121,8 +121,11 @@ Two pages are required reading:
 
 ## Limits
 
-- **UDP only.** No TCP and no TLS for SIP. Each SIP peer must be on a path that carries IP
-  fragments.
+- **UDP, unless you write the binary.** The crates also carry SIP over TCP and TLS, on a
+  worker ([guide](docs/guide/services.md)) or on the front proxy
+  ([guide](docs/guide/proxy-integration.md#peers-on-tcp-and-tls)). The binaries and the chart
+  that ship use UDP. TCP and TLS are not tested yet on a cluster, nor with the equipment of a
+  vendor. Each SIP peer on UDP must be on a path that carries IP fragments.
 - **Signalling only.** The worker relays no RTP.
 - **No digest authentication, no REGISTER, no attended transfer.**
 - **IPv4 on the proxy path.**
@@ -202,7 +205,7 @@ failure.
 | Rate control | Keys in the terminal, or a control socket | HTTP: read the rate, change it, drain the run |
 | Result | Counters and CSV files | An HTML report with a sequence diagram of sampled calls for each result class, Prometheus metrics, one JSON record for each call |
 | Checks | The messages that the XML expects | A result class for each call. The RFC audit and field checks on sampled calls. |
-| Transports | UDP, TCP, TLS, SCTP | UDP |
+| Transports | UDP, TCP, TLS, SCTP | UDP, TCP, TLS |
 | Authentication, REGISTER, RTP | Yes | No |
 | Top rate | Higher | Its help text sizes one worker thread for 400 to 500 calls a second. No measured figure yet. |
 

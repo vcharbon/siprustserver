@@ -24,6 +24,7 @@
 //! continues, so the verdict sees the whole divergence.
 
 mod arbitration;
+mod as_sent;
 mod awaits;
 mod completion;
 mod compose;
@@ -230,6 +231,11 @@ struct Runner<'a, 'p> {
     /// `(leg, CSeq)` of every INVITE a leg sent whose Timer B the settle has
     /// already reported expired in Calling, stated once likewise.
     timer_b_reported: std::collections::BTreeSet<(String, u32)>,
+    /// What the as-sent deviations put on the wire (§11).
+    stated: as_sent::Stated,
+    /// Until when the document has nothing arrive (`postconditions.silent_ms`),
+    /// from the end of a flow that succeeded.
+    silent_until: Option<Instant>,
     /// The ladder rungs still owed, each with the instant it is due. A ladder
     /// is a peer's own transaction timer and gates nothing: it waits BESIDE the
     /// loop, never inside it, so every other leg keeps its own clock while a
@@ -331,6 +337,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             byes_sent: std::collections::BTreeSet::new(),
             timer_h_reported: std::collections::BTreeSet::new(),
             timer_b_reported: std::collections::BTreeSet::new(),
+            stated: as_sent::Stated::default(),
+            silent_until: None,
             pending_repeats: Vec::new(),
             held: None,
             injections: injects::Injections::default(),

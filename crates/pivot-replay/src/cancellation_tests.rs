@@ -313,3 +313,28 @@ fn nothing_stated_cancels_nothing() {
         None
     );
 }
+
+/// A request that states no Via names no transaction: a statement at the very
+/// step that sent it cancels its finding, and no other datagram's.
+#[test]
+fn a_request_that_names_no_transaction_is_met_as_itself() {
+    let mut doc = reinvite_reject_unacked();
+    doc.rfc_violations[0].step = "s15".into();
+    let without_via = |wire: &[u8]| {
+        let text = String::from_utf8_lossy(wire);
+        let rows = text.split_inclusive("\r\n").filter(|row| !row.starts_with("Via:"));
+        rows.collect::<String>().into_bytes()
+    };
+    let bare = without_via(&datagram("INVITE sip:s@h SIP/2.0", "1 INVITE", "z9hG4bK-re"));
+    let sent = vec![recorded(1, Dir::Out, Some("s15"), bare.clone())];
+    let statements = Statements::of(&doc, BTreeMap::from([("B".to_string(), sent)]));
+    let rule = "unacked-invite-non-2xx-final";
+    assert_eq!(statements.actor_named("ep0", &bare).as_deref(), Some("uas1"));
+    assert_eq!(
+        statements.cancelling(rule, "uas1", &bare).as_deref(),
+        Some("rfc_violations: unacked-invite-non-2xx-final at s15 by uas1")
+    );
+    let other = without_via(&datagram("INVITE sip:s@h SIP/2.0", "2 INVITE", "z9hG4bK-o"));
+    assert_eq!(statements.cancelling(rule, "uas1", &other), None, "another datagram");
+    assert_eq!(statements.cancelling(rule, "uac1", &bare), None, "another party");
+}

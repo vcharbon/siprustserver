@@ -66,7 +66,7 @@ export interface Cell {
   readonly dir: string
   /** The document's endpoint ids. */
   readonly endpoints: ReadonlyArray<string>
-  /** The endpoints its calls dial, at its lane's called end, in the order they are dialled (`cases.ts` `calledOf`). */
+  /** The endpoints at its lane's called end: those its calls dial, in that order, or its called parties' where it places none (`cases.ts` `calledOf`). */
   readonly called: ReadonlyArray<string>
   /** The endpoints its calls dial that also place a call, at its lane's caller end (`cases.ts` `dialledCallersOf`); absent where there is none. */
   readonly dialledCallers?: ReadonlyArray<string>

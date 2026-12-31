@@ -153,8 +153,10 @@ export const LEG_FIELDS = [
   "route-set",
   "cseq.local",
   "cseq.remote",
+  "cseq.next",
   "rseq",
-  "local-hostport"
+  "local-hostport",
+  "remote-hostport"
 ] as const
 export type LegField = (typeof LEG_FIELDS)[number]
 
@@ -169,6 +171,8 @@ export type StepField =
   | { readonly _tag: "rseq" }
   | { readonly _tag: "status" }
   | { readonly _tag: "branch" }
+  | { readonly _tag: "via-branch" }
+  | { readonly _tag: "body-length" }
 
 export type AccessorValue =
   | { readonly _tag: "leg"; readonly leg: string; readonly field: LegField }
@@ -247,12 +251,16 @@ const parseStepField = (field: string): StepField => {
       return { _tag: "status" }
     case "branch":
       return { _tag: "branch" }
+    case "via-branch":
+      return { _tag: "via-branch" }
+    case "body-length":
+      return { _tag: "body-length" }
     default:
       break
   }
   if (field === "header.") throw new Error("accessor `header.` names no header")
   if (field.startsWith("header.")) return { _tag: "header", name: field.slice("header.".length) }
-  throw new Error(`step field ${JSON.stringify(field)} is none of header.<name>, cseq, rseq, status, branch`)
+  throw new Error(`step field ${JSON.stringify(field)} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length`)
 }
 
 export const parseAccessor = (token: Accessor | string): AccessorValue => {

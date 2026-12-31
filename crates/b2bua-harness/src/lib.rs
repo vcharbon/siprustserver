@@ -676,25 +676,6 @@ impl B2buaSut {
         self.live.now().lock_count()
     }
 
-    /// Every call created has been removed and every limiter release the
-    /// worker queued has been answered or dropped: the condition to settle on
-    /// before [`assert_fully_reaped`](Self::assert_fully_reaped). A call
-    /// leaves the map ([`active_calls`](Self::active_calls)) before its
-    /// removal is counted, so `active_calls() == 0` alone can hold while a
-    /// removal is still pending; and a call is removed before its release
-    /// leaves the worker's release queue.
-    pub fn is_reaped(&self) -> bool {
-        self.calls_reaped() && self.limiter_releases_waiting() == 0
-    }
-
-    /// Every call created has been removed and no admitted new call is left
-    /// unborn, whatever the limiter releases they owe.
-    pub fn calls_reaped(&self) -> bool {
-        self.metrics.removals_total() == self.metrics.creations_total()
-            && self.live.now().active_calls() == 0
-            && self.live.now().unborn_calls() == 0
-    }
-
     /// Limiter releases the worker has queued and not yet had answered.
     pub fn limiter_releases_waiting(&self) -> usize {
         self.live.now().limiter().waiting()
@@ -753,7 +734,7 @@ impl B2buaSut {
     ///
     /// Call it *after* the teardown has drained: settle on
     /// [`is_reaped`](Self::is_reaped) (see [`settle_until`]), which waits for
-    /// the worker's release queue too.
+    /// the worker's release queue and its timer service too.
     #[track_caller]
     pub fn assert_fully_reaped(&self) {
         self.assert_fully_reaped_leaving(LimiterLeak::NONE)
@@ -780,6 +761,11 @@ impl B2buaSut {
     /// [`is_reaped`](Self::is_reaped) for a scenario that leaves the releases
     /// of `leak.queued` in the worker's release queue on purpose.
     pub fn is_reaped_leaving(&self, leak: &LimiterLeak) -> bool {
+        self.is_released_leaving(leak) && self.timers_cleared()
+    }
+
+    /// [`is_released`](Self::is_released) for such a scenario.
+    pub(crate) fn is_released_leaving(&self, leak: &LimiterLeak) -> bool {
         self.calls_reaped() && self.limiter_waiting_keys() == leak.queued_sorted()
     }
 

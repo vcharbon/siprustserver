@@ -77,6 +77,10 @@ def number(d: Mapping[str, object], key: str, default: float | None = None) -> f
     return float(v)
 
 
+def numbers(d: Mapping[str, object], key: str) -> list[float]:
+    return [number({key: x}, key) for x in lst(d, key)]
+
+
 def opt_number(d: Mapping[str, object], key: str) -> float | None:
     v = d.get(key)
     if v is None:

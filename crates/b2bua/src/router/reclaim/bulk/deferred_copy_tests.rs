@@ -220,7 +220,7 @@ impl Scene {
     }
 
     /// The call's one CDR states the caller's CANCEL: its cause and its event.
-    fn cancel_cdr(&self) {
+    pub(super) fn cancel_cdr(&self) {
         let cdrs = self.n.cdr.snapshot();
         let cdr = cdrs.iter().find(|c| c.call_ref == self.call.call_ref).expect("the call's CDR");
         let cause = cdr.termination.as_ref().map(|t| t.cause);
@@ -257,7 +257,7 @@ pub(super) fn ack_of(response: &str) -> Vec<u8> {
 }
 
 /// The caller's CANCEL of its INVITE (RFC 3261 §9.1).
-fn cancel() -> Vec<u8> {
+pub(super) fn cancel() -> Vec<u8> {
     format!(
         "CANCEL sip:bob@example.com SIP/2.0\r\n\
          Via: SIP/2.0/UDP 10.0.0.9:5060;branch=z9hG4bK-{CID}\r\n\

@@ -6,7 +6,7 @@
  * expectation. One seeded defect per level exits 1 with its line: a case
  * whose tag no workspace declares (compile), a document whose step waits
  * `after` a step it does not hold (schema), two cells filed under one case id
- * (consistency). A pivot schema tool that does not run is refused once,
+ * (consistency). A raw datagram is linted with its document. A pivot schema tool that does not run is refused once,
  * exit 2. Each seeded source is a module under a scratch directory
  * re-exporting the pack's cells changed, named by its absolute path.
  *
@@ -82,6 +82,24 @@ describe.skipIf(skipping)("siprig-campaign validate", () => {
     const { code, stderr } = validate("--sources", source)
     expect(code).toBe(1)
     expect(stderr[0]).toMatch(new RegExp(`^schema ${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: fails the pivot schema lint: alice-calls-bob: ref/after-unknown`))
+  })
+
+  it("names a raw datagram whose variable is none as a schema problem, with the names it may have, exit 1", () => {
+    const source = seeded(
+      "raw-variable",
+      `cells.slice(0, 1).map((cell) => ({
+        ...cell,
+        resources: { ...cell.resources, "resources/s1.sip": "INVITE sip:bob@biloxi.example.com SIP/2.0\\r\\nCall-ID: \${leg:A.callid}\\r\\n\\r\\n" },
+        document: {
+          ...cell.document,
+          deviations: [{ id: "d1", kind: "raw-message", step: "s1", ref: "resources/s1.sip" }],
+          flow: cell.document.flow.map((node) => node.id === "s1" ? { ...node, msg: { method: "INVITE" } } : node)
+        }
+      }))`
+    )
+    const { code, stderr } = validate("--sources", source)
+    expect(code).toBe(1)
+    expect(stderr[0]).toContain("accessor/malformed at deviations[id:d1].ref resources/s1.sip: leg field \"callid\" is none of call-id, local-tag")
   })
 
   it("names two cells filed under one case id as a consistency problem, exit 1", () => {

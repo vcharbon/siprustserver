@@ -29,6 +29,9 @@ pub enum StackError {
     /// composed by the INVITE client transaction it rides (RFC 3261 §17.1.1.3),
     /// so its number is not the core's to state.
     CseqOverrideOnAbsorbedAck { leg: String },
+    /// The ACK of a 2xx to an INVITE stated outside the leg's own call: the
+    /// dialog it opens is not the leg's, which holds no address to send it to.
+    StrayDialog { leg: String, status: u16 },
     /// The message the recipe built does not freeze (a stated or echoed line
     /// does not read as its header), or lacks an input it needs.
     Unbuilt { leg: String, reason: String },
@@ -82,6 +85,11 @@ impl std::fmt::Display for StackError {
                 f,
                 "leg {leg}: the ACK to a non-2xx final is composed by the INVITE client \
                  transaction and its CSeq is not the core's to override"
+            ),
+            StackError::StrayDialog { leg, status } => write!(
+                f,
+                "leg {leg}: the {status} answers an INVITE stated beside the leg's own call, so \
+                 its ACK is a message to state too"
             ),
             StackError::Unbuilt { leg, reason } => write!(f, "leg {leg}: {reason}"),
         }

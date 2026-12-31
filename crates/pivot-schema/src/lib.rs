@@ -36,6 +36,7 @@
 //! enumerates only what SIP itself closes.
 
 pub mod accessor;
+pub mod as_sent;
 pub mod body;
 pub mod bundle;
 pub mod call;

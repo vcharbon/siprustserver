@@ -42,6 +42,7 @@ impl HeldBytes for WireFacts {
             lost_copies: _,
             held_copies: _,
             refusal_unacked: _,
+            crossed_at_ms,
         } = self;
         call_id.held_bytes()
             + names_held(setup_tags)
@@ -54,6 +55,7 @@ impl HeldBytes for WireFacts {
             + legs.held_bytes()
             + pending.held_bytes()
             + finals.held_bytes()
+            + crossed_at_ms.as_ref().map_or(0, Vec::capacity) * std::mem::size_of::<i64>()
     }
 }
 

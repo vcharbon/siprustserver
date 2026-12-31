@@ -250,6 +250,7 @@ mod realcall_functional;
 mod realign_reliable_answer;
 mod reaped_limiter_check;
 mod reaped_shell_check;
+mod reaped_timer_check;
 mod reaper;
 mod reaper_liveness;
 mod refer_allow;

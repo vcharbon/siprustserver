@@ -89,10 +89,18 @@ export interface CompileContext {
   readonly declared: Declared
 }
 
-/** The endpoint the first call's routed b-legs land on: its first attempt's leg's, else its caller's. */
+/** The endpoints of `document`'s parties of `kind`, in its order. */
+const endpointsOfKind = (document: Pivot.PivotV3, kind: "uac" | "uas"): ReadonlyArray<string> =>
+  document.actors.filter((actor) => actor.kind === kind).map((actor) => actor.endpoint)
+
+/**
+ * The endpoint the first call's routed b-legs land on: its first attempt's
+ * leg's, else its caller's. A document placing no call names where a b-leg
+ * nothing should dial would land: its first called party's, else its caller's.
+ */
 export const egressOf = (document: Pivot.PivotV3): string | undefined => {
   const call = document.calls[0]
-  if (call === undefined) return undefined
+  if (call === undefined) return [...endpointsOfKind(document, "uas"), ...endpointsOfKind(document, "uac")][0]
   const legId = call.attempts[0]?.leg ?? call.caller_leg
   const leg = document.legs.find((l) => l.id === legId)
   return document.actors.find((a) => a.id === leg?.actor)?.endpoint
@@ -108,10 +116,15 @@ const dialsOf = (document: Pivot.PivotV3) => {
 
 /**
  * The endpoints at a lane's called end: those an attempt of a call lands on
- * and no call places from, in the order the calls dial them; every other
- * endpoint is at its caller end.
+ * and no call places from, in the order the calls dial them, or, where the
+ * document places no call, its called parties' that no caller speaks from;
+ * every other endpoint is at its caller end.
  */
 export const calledOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
+  if (document.calls.length === 0) {
+    const callers = endpointsOfKind(document, "uac")
+    return [...new Set(endpointsOfKind(document, "uas"))].filter((endpoint) => !callers.includes(endpoint))
+  }
   const { dialled, callers } = dialsOf(document)
   return dialled.filter((endpoint) => !callers.has(endpoint))
 }

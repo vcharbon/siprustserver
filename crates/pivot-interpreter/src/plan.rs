@@ -26,6 +26,7 @@ use pivot_schema::violation::{RfcRule, RfcViolation};
 
 use crate::program::{Branch, Item, ItemKind, Program, StepLoc};
 
+mod deviations;
 mod msg_strings;
 mod step;
 
@@ -81,6 +82,9 @@ pub enum PlanError {
     DeviationMissingPayload { deviation: String, kind: String, missing: String },
     /// A `suppress-auto` naming a step the interpreter never composes.
     SuppressesScriptedStep { deviation: String, step: String },
+    /// An as-sent deviation asks for what no emission gives
+    /// ([`pivot_schema::as_sent::misuses`]).
+    DeviationMisused { deviation: String, kind: String, detail: String },
     /// A deviation that names neither a step nor a leg applies to nothing.
     DeviationTargetsNothing { deviation: String, kind: String },
     /// An `alt` with fewer than two branches.
@@ -208,6 +212,9 @@ impl std::fmt::Display for PlanError {
             }
             PlanError::DeviationMissingPayload { deviation, kind, missing } => {
                 write!(f, "deviation {deviation:?} of kind {kind:?} states no {missing}")
+            }
+            PlanError::DeviationMisused { deviation, kind, detail } => {
+                write!(f, "deviation {deviation:?} of kind {kind:?}: {detail}")
             }
             PlanError::SuppressesScriptedStep { deviation, step } => {
                 write!(f, "deviation {deviation:?} suppresses {step:?}, which is not an auto step")
@@ -1130,76 +1137,6 @@ impl Compiler {
         }
     }
 
-    /// Deviation targets and payloads (§11). `kind` stays open — an unknown kind
-    /// COMPILES, so lint and the run bundle can name it; executing one is what
-    /// [`crate::deviation`] refuses.
-    fn check_deviations(&mut self, legs: &BTreeMap<String, Leg>) {
-        let deviations = self.document.deviations.clone();
-        for d in &deviations {
-            if d.step.is_none() && d.leg.is_none() {
-                self.errors.push(PlanError::DeviationTargetsNothing {
-                    deviation: d.id.clone(),
-                    kind: d.kind.clone(),
-                });
-            }
-            if let Some(leg) = &d.leg {
-                if !legs.contains_key(leg) {
-                    self.errors.push(PlanError::UnknownReference {
-                        site: format!("deviation {:?} leg", d.id),
-                        reference: leg.clone(),
-                    });
-                }
-            }
-            if let Some(step) = &d.step {
-                if !self.node_ids.contains(step) {
-                    self.errors.push(PlanError::UnknownReference {
-                        site: format!("deviation {:?} step", d.id),
-                        reference: step.clone(),
-                    });
-                }
-            }
-            match d.kind.as_str() {
-                "cseq-override" if d.value.is_none() => {
-                    self.errors.push(PlanError::DeviationMissingPayload {
-                        deviation: d.id.clone(),
-                        kind: d.kind.clone(),
-                        missing: "value".into(),
-                    });
-                }
-                "suppress-auto" => match &d.step {
-                    None => self.errors.push(PlanError::DeviationMissingPayload {
-                        deviation: d.id.clone(),
-                        kind: d.kind.clone(),
-                        missing: "step".into(),
-                    }),
-                    Some(step) => {
-                        if self.steps.get(step).is_some_and(|s| !s.auto) {
-                            self.errors.push(PlanError::SuppressesScriptedStep {
-                                deviation: d.id.clone(),
-                                step: step.clone(),
-                            });
-                        }
-                    }
-                },
-                "verbatim-emission" | "raw-order" if d.preserve.is_empty() => {
-                    self.errors.push(PlanError::DeviationMissingPayload {
-                        deviation: d.id.clone(),
-                        kind: d.kind.clone(),
-                        missing: "preserve".into(),
-                    });
-                }
-                "malformed-header" if d.header.is_none() => {
-                    self.errors.push(PlanError::DeviationMissingPayload {
-                        deviation: d.id.clone(),
-                        kind: d.kind.clone(),
-                        missing: "header".into(),
-                    });
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// Postcondition checks (§10) hold the same shape rules as an inline one.
     fn check_postconditions(&mut self) {
         let Some(post) = self.document.postconditions.clone() else { return };
@@ -1351,6 +1288,10 @@ impl Compiler {
                     c.from.to_string(),
                 ));
             }
+            for line in &d.lines {
+                let site = format!("deviation {:?} line {:?}", d.id, line.name);
+                out.push((site, d.step.clone(), line.value.clone()));
+            }
         }
         if let Some(post) = &self.document.postconditions {
             let records = post.call_records().ok().flatten().map(|r| r.checks).unwrap_or_default();
@@ -1412,6 +1353,8 @@ impl Compiler {
                 }
                 Some(_) => {}
             },
+            Accessor::Step { step, field }
+                if from == Some(step.as_str()) && field.read_while_sending() => {}
             Accessor::Step { step, field } => {
                 if *field == StepField::Branch {
                     let is_alt = self

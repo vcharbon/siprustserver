@@ -273,8 +273,6 @@ async fn a_leg_states_the_host_its_home_names_in_its_contact() {
     })
     .await;
     s.h.name_connection("ivy", "192.0.2.1:49152".parse().unwrap());
-    let why = "she resolves no name: hers for the node is the address she is connected to";
-    s.h.waive(WaiverScope::rule("mid-dialog-wire-destination", why).on_party("ivy"));
     let from = "192.0.2.1:49152".parse().unwrap();
     let ivy = s.net.streams().connect(from, NODE.parse().unwrap()).await;
     let mut ivy = Caller(ivy.expect("connects"));

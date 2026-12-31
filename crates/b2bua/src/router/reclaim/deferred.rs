@@ -176,7 +176,7 @@ async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: 
 /// A turn that leaves no call live here and nothing queued behind it releases
 /// the queue it opened, its guard dropped first so a step deferred behind it
 /// runs before the release.
-async fn release_if_left(ctx: &Arc<RouterCtx>, call_ref: &str) {
+pub(in crate::router) async fn release_if_left(ctx: &Arc<RouterCtx>, call_ref: &str) {
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
         release_call(ctx, call_ref, ReleaseKind::Orphan).await;
     }

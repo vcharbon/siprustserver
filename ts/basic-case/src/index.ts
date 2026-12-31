@@ -4,10 +4,13 @@
  * the system under test, in one of two shapes, `basic_call` and
  * `invite_reject`, and compiles it to the cell a case source yields
  * (`@sip/rig` `CaseSource`). A call no shape plays is written on the step
- * builder (`CallFlow`) and made a document by `callDocumentOf`, the parties,
- * endpoints and session descriptions the form's.
+ * builder (`CallFlow`) and made a cell by `defineFlow`, the parties,
+ * endpoints and session descriptions the form's. A message the stack would
+ * not write is a `send` with `lines` or `omit`, or a `sendRaw` of what the
+ * `sip` template writes.
  */
 export { Address, BasicCase, DEFAULT_REJECT, type Ender, FinalCheck, idOf, REJECTS, Refused, type RejectStatus } from "./case.js"
-export { type Call, callDocumentOf, compile, defineBasicCase, documentOf } from "./compile.js"
-export { CallFlow } from "./flow.js"
+export { type Call, callDocumentOf, type CellFacts, compile, defineBasicCase, defineFlow, documentOf } from "./compile.js"
+export { CallFlow, type RawMsg, type SendOptions, type StatedLines } from "./flow.js"
 export { ANSWER, OFFER, RESOURCES, REWRITE } from "./media.js"
+export { bytes, type LegVariables, type OwnVariables, sip, type StepVariables, Variable } from "./raw.js"

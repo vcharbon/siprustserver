@@ -1,7 +1,5 @@
 //! A send step's message, composed by its leg's stack.
 
-use std::collections::BTreeSet;
-
 use pivot_schema::bundle::Failure;
 use pivot_schema::deviation::CseqValue;
 use sip_message::{Method, SipMessage, SipResponse};
@@ -22,7 +20,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// which carries another To-tag, is its own entry.
     pub(super) fn note_final(&mut self, leg: &str, response: &SipResponse) {
         let key = |r: &SipResponse| {
-            (r.cseq().seq(), r.to().tag().map(str::to_string).unwrap_or_default())
+            let tag = r.to().tag().map(str::to_string).unwrap_or_default();
+            (r.call_id().to_string(), r.cseq().seq(), tag)
         };
         let pool = self.finals.entry(leg.to_string()).or_default();
         match pool.iter_mut().find(|held| key(held) == key(response)) {
@@ -32,8 +31,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// The final an auto ACK step acknowledges: the newest one still answering an
-    /// un-ACKed INVITE this leg sent, else the newest the leg received, which
-    /// may name a CSeq the leg never sent ([`Self::foreign_final`]).
+    /// un-ACKed INVITE of the leg's own, else the newest the leg received: the
+    /// refusal of one stated beside its call (§11), or a final naming a CSeq the
+    /// leg never sent ([`Self::foreign_final`]).
     ///
     /// LEG STATE names the transaction, never the step's captured `cseq` (§6.3)
     /// — the same resolution `LegStack::ack_for` composes against, fallback
@@ -47,10 +47,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// second step the final it is modelling an ACK of.
     pub(super) fn final_for(&self, step: &CompiledStep) -> Option<SipResponse> {
         let stack = self.stacks.get(&step.leg)?;
-        let outstanding: BTreeSet<u32> = stack.outstanding_invites().collect();
         let pool = self.finals.get(&step.leg)?;
-        let answering = pool.iter().rev().find(|r| outstanding.contains(&r.cseq().seq()));
-        answering.or_else(|| pool.last()).cloned()
+        pool.iter().rev().find(|r| stack.owes_ack(r)).or_else(|| pool.last()).cloned()
     }
 
     /// The finding of an ACK step whose final names a CSeq no INVITE of its leg
