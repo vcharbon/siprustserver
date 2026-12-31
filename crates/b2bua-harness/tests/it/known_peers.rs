@@ -28,6 +28,7 @@ use crate::common::spawn_lb_proxy;
 
 mod failures;
 mod forged;
+mod refreshed_where_she_is;
 mod shared_identity;
 mod unheard_callee;
 

@@ -1,6 +1,7 @@
 //! The session timers the stack runs on its own account (RFC 4028, ADR-0094).
 
 mod by_reinvite;
+mod connections;
 mod crossing;
 mod crossing_by_reinvite;
 mod expiry;
