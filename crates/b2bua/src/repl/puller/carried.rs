@@ -12,6 +12,7 @@ use repl_net::frame::Watermark;
 use super::Puller;
 use crate::router::{PrimaryWrite, ReplCommand};
 use crate::store::{partition_of, PartitionRole, PutOpts};
+use crate::turn_probe::SharedStep;
 
 /// What the cold passes of one bootstrap of a `(peer, flow)` carried. The
 /// supervisor keeps it beside the flow's watermark, so a puller spawned
@@ -184,6 +185,7 @@ impl Puller {
     /// or a bulk reclaim, is spared. Beyond a tail `Delete`, any change of call
     /// incarnation spares, and a spare counts no refused forward flush.
     async fn drop_uncarried(&self, call_ref: &str, copy: StoredCopy) -> bool {
+        self.turn_probe.shared_step(&self.self_ordinal, SharedStep::Uncarried(call_ref));
         let (role, primary) = self.keyspace(call_ref);
         if !self.is_reclaim()
             && self.element_outlives_the_delete(role, &primary, call_ref, false).await
@@ -211,5 +213,7 @@ impl Puller {
     }
 }
 
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

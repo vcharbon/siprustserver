@@ -24,6 +24,7 @@ use crate::repl::call_bodies_tests::{body_at, call_in};
 use crate::repl::{Puller, PullerConfig, ReplicatingCallStore, RouterSink};
 use crate::router::{PrimaryWrite, ReplCommand};
 use crate::store::{CallStore, PartitionRole, PutOpts, TakeoverProbe};
+use crate::turn_probe::TurnProbes;
 
 /// What a scripted stream does once its frames are read.
 #[derive(Clone, Copy)]
@@ -35,7 +36,7 @@ enum End {
 }
 
 /// One stream `w0` serves.
-struct Pass {
+pub(super) struct Pass {
     frames: Vec<Frame>,
     end: End,
 }
@@ -95,7 +96,7 @@ const FLOWS: [Partition; 2] = [Partition::Bak, Partition::Pri];
 
 /// The key of call `id` on `flow`: a `w0` call `w1` backs up, or a `w1` call
 /// `w1` recovers.
-fn key(flow: Partition, id: &str) -> String {
+pub(super) fn key(flow: Partition, id: &str) -> String {
     match flow {
         Partition::Bak => format!("w0|{id}|t"),
         Partition::Pri => format!("w1|{id}|t"),
@@ -104,7 +105,7 @@ fn key(flow: Partition, id: &str) -> String {
 
 /// `w0`'s `Put` of call `id` at `(gen, counter)` of its changelog, version
 /// `(p, 0)`.
-fn put(flow: Partition, (gen, counter): (u64, u64), id: &str, p: i64) -> Frame {
+pub(super) fn put(flow: Partition, (gen, counter): (u64, u64), id: &str, p: i64) -> Frame {
     Frame::Data {
         at: Watermark::new(gen, counter),
         op: Op::Put,
@@ -122,20 +123,20 @@ fn put(flow: Partition, (gen, counter): (u64, u64), id: &str, p: i64) -> Frame {
     }
 }
 
-fn noop((gen, counter): (u64, u64)) -> Frame {
+pub(super) fn noop((gen, counter): (u64, u64)) -> Frame {
     Frame::noop(Watermark::new(gen, counter))
 }
 
-fn cut(frames: Vec<Frame>) -> Pass {
+pub(super) fn cut(frames: Vec<Frame>) -> Pass {
     Pass { frames, end: End::Cut }
 }
 
-fn quiet(frames: Vec<Frame>) -> Pass {
+pub(super) fn quiet(frames: Vec<Frame>) -> Pass {
     Pass { frames, end: End::Quiet }
 }
 
 /// Advance the paused clock `ms` in 10 ms steps, one scripted frame a step.
-async fn pump(ms: u64) {
+pub(super) async fn pump(ms: u64) {
     for _ in 0..ms / 10 {
         tokio::time::advance(Duration::from_millis(10)).await;
         tokio::task::yield_now().await;
@@ -145,18 +146,19 @@ async fn pump(ms: u64) {
 /// `w1` bootstrapping `flow` from `w0`: its store, metrics, the record of
 /// its passes, the calls its router serves as live takeover copies and the
 /// router commands its pullers send through the node's one sink.
-struct Node {
+pub(super) struct Node {
     flow: Partition,
     store: ReplicatingCallStore,
-    metrics: B2buaMetrics,
+    pub(super) metrics: B2buaMetrics,
     carried: CarriedCopies,
     takeovers: Arc<Mutex<HashSet<String>>>,
+    pub(super) probe: TurnProbes,
     sink: RouterSink,
     rx: mpsc::UnboundedReceiver<ReplCommand>,
 }
 
 impl Node {
-    fn new(flow: Partition) -> Self {
+    pub(super) fn new(flow: Partition) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let takeovers: Arc<Mutex<HashSet<String>>> = Arc::default();
         let served = takeovers.clone();
@@ -167,6 +169,7 @@ impl Node {
             metrics: B2buaMetrics::new(),
             carried: CarriedCopies::default(),
             takeovers,
+            probe: TurnProbes::default(),
             sink: RouterSink::new(tx, probe),
             rx,
         }
@@ -199,12 +202,13 @@ impl Node {
             self.metrics.clone(),
         );
         let puller = puller.with_repl_sink(self.sink.clone()).with_carried(carried);
+        let puller = puller.with_turn_probe(self.probe.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
         tokio::spawn(puller.run(cancel_rx));
         cancel_tx
     }
 
-    fn pull_plain(&self, passes: Vec<Pass>) -> watch::Sender<bool> {
+    pub(super) fn pull_plain(&self, passes: Vec<Pass>) -> watch::Sender<bool> {
         self.pull(passes, PullerConfig::fast_test())
     }
 
@@ -220,7 +224,7 @@ impl Node {
         }
     }
 
-    async fn holds(&self, id: &str) -> bool {
+    pub(super) async fn holds(&self, id: &str) -> bool {
         let (role, primary) = self.keyspace();
         self.store.get_call(role, primary, &key(self.flow, id)).await.unwrap().is_some()
     }
@@ -241,7 +245,7 @@ impl Node {
             .unwrap();
     }
 
-    fn swept(&self) -> u64 {
+    pub(super) fn swept(&self) -> u64 {
         let flow = match self.flow {
             Partition::Bak => "backup",
             Partition::Pri => "recovery",
@@ -251,7 +255,7 @@ impl Node {
 
     /// The drop notices, delete notices of a takeover copy and bulk reclaims
     /// the router was sent, in order.
-    fn reclaim_commands(&mut self) -> Vec<String> {
+    pub(super) fn reclaim_commands(&mut self) -> Vec<String> {
         let mut seen = Vec::new();
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {

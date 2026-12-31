@@ -181,6 +181,9 @@ pub enum SharedStep<'a> {
     /// A peer's record of the call, read off its replication stream, is applied
     /// next.
     Record(&'a str),
+    /// The copy of the call an earlier pass of a bootstrap carried, and the
+    /// last did not, is dropped next.
+    Uncarried(&'a str),
 }
 
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.
