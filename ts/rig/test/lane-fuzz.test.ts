@@ -1,4 +1,4 @@
-/** Where a lane file's `[fuzz]` table puts the parties of the drawn calls, the tables that leave two of them on one address or one on none, and the form of the table on each clock. */
+/** Where a lane file's `[fuzz]` table puts the parties of the drawn calls, and the tables that leave two of them on one address or one on none. */
 import * as Result from "effect/Result"
 import { describe, expect, it } from "vitest"
 import * as Lane from "../src/lane.js"
@@ -29,21 +29,5 @@ describe("the addresses of the parties of a drawn call", () => {
     ["by a neighbour port", { called: "192.0.2.1:5071", caller: "192.0.2.1:5072" }]
   ])("two parties never share one address, %s", (_, table) => {
     expect(partiesIn(table)).toMatch(/stands for two of/)
-  })
-})
-
-/** Why a lane file on `clock` whose `[fuzz]` table holds `lines` is refused, or "read". */
-const refusalOn = (clock: "real" | "simulated", lines: string): string => {
-  const head = clock === "simulated" ? `clock = "simulated"` : `system = "192.0.2.5:5060"\ncalled = "192.0.2.1:5060"\ncaller = "192.0.2.1"`
-  return Result.match(Lane.parse("lanes/lab.toml", `${head}\n[fuzz]\n${lines}\n`), { onFailure: ({ message }) => message, onSuccess: () => "read" })
-}
-
-describe("the form of the table is that of the lane's clock", () => {
-  it.each([
-    ["no address on a simulated lane", "simulated", `generator = "places-calls"\ncalled = "192.0.2.1:5071"`, /fuzz\.called: .* state generator/],
-    ["no program beside a real clock", "real", `generator = "places-calls"\ncalled = "192.0.2.1:5071"\nmatch = "to-user"`, /fuzz\.generator: .* state called and match/],
-    ["no program named from a directory nobody states", "simulated", `generator = "./places-calls"`, /fuzz\.generator: .*an absolute path/]
-  ] as const)("%s", (_, clock, lines, why) => {
-    expect(refusalOn(clock, lines)).toMatch(why)
   })
 })

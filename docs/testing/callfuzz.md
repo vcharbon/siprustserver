@@ -64,7 +64,7 @@ same as on any lane, for a program that keeps to this contract:
   `--cps` times `--duration`, rounded, is the number of calls; the rate paces nothing.
 - `--list-shapes`, beside `--lane` and the words of the draw, places nothing: exit 0, or a line
   `error: <why>` and another exit where they leave no call.
-- It makes `--out-dir` and writes there `call-outcomes.jsonl`, a line as each call ends, `audio.jsonl` where
+- It writes under `--out-dir`, which is there, `call-outcomes.jsonl`, a line as each call ends, `audio.jsonl` where
   asked, and `load-result.json`, whose `meta` holds `target`, `cps` and `commandLine`, its own path first. The
   draws go to the file `CALLFUZZ_DRAWS` names, the messages to `--message-records`.
 - It exits 0 once every call is over, whatever they came to, else with another code. SIGTERM ends it.

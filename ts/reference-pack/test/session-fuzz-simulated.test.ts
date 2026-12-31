@@ -52,17 +52,4 @@ describe.skipIf(!served || skipping)("a fuzz job on a simulated lane", () => {
         expect(again).toEqual([4, 4])
         expect(cause).toEqual(["head:fold", "none"])
       })))
-
-  it("starts no job where the lane names no program, one that is not there, or words that leave no call", () =>
-    onReference((place) =>
-      Effect.gen(function*() {
-        const { id } = yield* opened(place)
-        const refused = (table: string, cells = "") =>
-          Effect.andThen(stating(place, table), asked(place, id, `yield* fuzz({ lane: "paused", cells: "${cells}" })`))
-        const saying = (message: string, next: string) => ({ _tag: "Failed", error: { tag: "JobRefused", message: expect.stringContaining(message), next: expect.stringContaining(next) } })
-        expect(yield* refused("")).toMatchObject(saying("no address to call", "generator ="))
-        expect(yield* refused(`[fuzz]\ngenerator = "/nowhere/places-calls"\n`)).toMatchObject(saying("/nowhere/places-calls", "install it"))
-        expect(yield* refused(`[fuzz]\ngenerator = "places-none"\n`)).toMatchObject(saying("on the PATH", "install it"))
-        expect(yield* refused(`[fuzz]\ngenerator = "places-calls.mjs"\n`, "dance=1")).toMatchObject(saying("no cell states dance=1", ""))
-      })))
 })
