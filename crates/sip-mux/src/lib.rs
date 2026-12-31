@@ -311,6 +311,9 @@ pub(crate) struct MuxSocket {
     pub(crate) clock: Clock,
     /// What the mux does with a request that reaches no known dialog.
     pub(crate) strays: Arc<Strays>,
+    /// The runtime that drives the endpoint: a connection a call opens is every call's, and
+    /// lives there.
+    pub(crate) runtime: tokio::runtime::Handle,
     _dispatcher: JoinHandle<()>,
 }
 
@@ -419,6 +422,7 @@ impl MuxCore {
                     stats: stats.clone(),
                     clock,
                     strays: strays.clone(),
+                    runtime: tokio::runtime::Handle::current(),
                     _dispatcher: dispatcher,
                 }
             });

@@ -2,6 +2,7 @@
 //! that reconnected at once from one that was late. And each one the system opened to a
 //! party that does not listen.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -50,6 +51,17 @@ pub struct ConnectionEvent {
     pub happened: Happened,
 }
 
+/// A connection of a party's own that ended, in the result of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loss {
+    pub party: SocketAddr,
+    pub to: SocketAddr,
+    pub at_ms: i64,
+    /// How long after it the party had one there again; `None` where it had not yet.
+    pub again_after_ms: Option<i64>,
+}
+
 /// The end of a connection, in a call's record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectionEnd {
@@ -58,11 +70,22 @@ pub struct ConnectionEnd {
     pub again_after_ms: Option<i64>,
 }
 
+/// How a party's own connections to one address stand.
+#[derive(Default)]
+struct Standing {
+    open: usize,
+    /// Why some did not open, or broke, each reason once.
+    failed: BTreeSet<String>,
+}
+
 #[derive(Default)]
 struct Events {
     kept: Vec<ConnectionEvent>,
     left_out: u64,
+    opened: u64,
     refused: u64,
+    /// By the party and the address it connects to.
+    own: HashMap<(SocketAddr, SocketAddr), Standing>,
 }
 
 pub struct ConnectionLog {
@@ -90,10 +113,40 @@ impl ConnectionLog {
         if happened == Happened::Refused {
             events.refused = events.refused.saturating_add(1);
         }
+        if is_own {
+            let is_open = happened == Happened::Opened;
+            events.opened = events.opened.saturating_add(is_open.into());
+            let standing = events.own.entry((party, to)).or_default();
+            standing.open = match is_open {
+                true => standing.open.saturating_add(1),
+                false => standing.open.saturating_sub(1),
+            };
+        }
         if events.kept.len() < KEPT {
             events.kept.push(event);
         } else {
             events.left_out = events.left_out.saturating_add(1);
+        }
+    }
+
+    fn failed(&self, Whose { party, to, .. }: Whose, why: String) {
+        let mut events = self.events.lock().expect("the events");
+        events.own.entry((party, to)).or_default().failed.insert(why);
+    }
+
+    /// Why `party` has no connection to `to`, where it has none.
+    pub(super) fn missing(&self, party: SocketAddr, to: SocketAddr) -> Option<String> {
+        let events = self.events.lock().expect("the events");
+        match events.own.get(&(party, to)) {
+            Some(standing) if standing.open > 0 => None,
+            standing => {
+                let failed = standing.map(|standing| &standing.failed);
+                let failed = failed.filter(|failed| !failed.is_empty());
+                Some(failed.map_or_else(
+                    || "nobody took the connection".to_string(),
+                    |failed| failed.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
+                ))
+            }
         }
     }
 
@@ -103,6 +156,16 @@ impl ConnectionLog {
         (events.kept.clone(), events.left_out)
     }
 
+    /// How many connections the parties opened.
+    pub fn opened_so_far(&self) -> u64 {
+        self.events.lock().expect("the events").opened
+    }
+
+    /// The end of each connection the parties opened, so far.
+    pub fn losses(&self) -> Vec<Loss> {
+        self.ends(|_| true)
+    }
+
     /// How many times the system connected to a party that does not listen.
     pub fn refused(&self) -> u64 {
         self.events.lock().expect("the events").refused
@@ -110,13 +173,18 @@ impl ConnectionLog {
 
     /// Each end, from `since` to `until`, of a connection one of `parties` opened.
     fn ended(&self, parties: &[SocketAddr], since: i64, until: i64) -> Vec<ConnectionEnd> {
+        let losses = self
+            .ends(|event| (since..=until).contains(&event.at_ms) && parties.contains(&event.party));
+        let end = |Loss { at_ms, again_after_ms, .. }| ConnectionEnd { at_ms, again_after_ms };
+        losses.into_iter().map(end).collect()
+    }
+
+    /// The end of each connection the parties opened that `is_asked`.
+    fn ends(&self, is_asked: impl Fn(&ConnectionEvent) -> bool) -> Vec<Loss> {
         let events = self.events.lock().expect("the events");
         let own = || events.kept.iter().enumerate().filter(|(_, event)| event.is_own);
-        let ended = own().filter(|(_, event)| {
-            event.happened != Happened::Opened
-                && (since..=until).contains(&event.at_ms)
-                && parties.contains(&event.party)
-        });
+        let ended =
+            own().filter(|(_, event)| event.happened != Happened::Opened && is_asked(event));
         let again = |place: usize, end: &ConnectionEvent| {
             let mut later = own().filter(|(at, _)| *at > place).map(|(_, event)| event);
             let is_it = |event: &&ConnectionEvent| {
@@ -124,9 +192,13 @@ impl ConnectionLog {
             };
             later.find(is_it).map(|event| event.at_ms.saturating_sub(end.at_ms))
         };
-        ended
-            .map(|(at, end)| ConnectionEnd { at_ms: end.at_ms, again_after_ms: again(at, end) })
-            .collect()
+        let loss = |(at, end): (usize, &ConnectionEvent)| Loss {
+            party: end.party,
+            to: end.to,
+            at_ms: end.at_ms,
+            again_after_ms: again(at, end),
+        };
+        ended.map(loss).collect()
     }
 
     pub fn open_now(&self) -> usize {
@@ -137,6 +209,12 @@ impl ConnectionLog {
     pub async fn opened(&self, count: usize) {
         let mut open = self.open.subscribe();
         let _ = open.wait_for(|open| *open >= count).await;
+    }
+
+    /// Resolves once fewer than `count` connections the parties opened are open.
+    pub(super) async fn short_of(&self, count: usize) {
+        let mut open = self.open.subscribe();
+        let _ = open.wait_for(|open| *open < count).await;
     }
 
     /// The events as JSON, one a line, the last line saying how many were left out if any.
@@ -226,6 +304,10 @@ impl Securing for Noting {
         to: &PeerName,
     ) -> Result<Secured, Insecure> {
         let secured = self.party.securing.connect(stream, ends, to).await;
+        if let Err(why) = &secured {
+            let whose = Whose { party: self.party.at, to: ends.peer, is_own: true };
+            self.log.failed(whose, why.to_string());
+        }
         secured.map(|secured| self.noted(secured, ends, true))
     }
 
@@ -274,7 +356,10 @@ impl Noted {
     }
 
     fn seen<T>(&mut self, polled: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
-        if let Poll::Ready(Err(_)) = &polled {
+        if let Poll::Ready(Err(why)) = &polled {
+            if self.whose.is_own && !self.has_ended {
+                self.log.failed(self.whose, why.to_string());
+            }
             self.end(Happened::Broken);
         }
         polled

@@ -22,7 +22,7 @@ mod log;
 mod plain;
 mod tls;
 
-pub use log::{ConnectionEnd, ConnectionEvent, ConnectionLog, Happened, PartyConnections};
+pub use log::{ConnectionEnd, ConnectionEvent, ConnectionLog, Happened, Loss, PartyConnections};
 pub use plain::ByAddress;
 pub use tls::{Outside, Party, TlsParties};
 
@@ -90,16 +90,33 @@ impl OverConnections {
         self.log.clone()
     }
 
-    /// Resolves once every connection the bound parties keep is open and taken up.
+    /// Resolves once every connection the bound parties keep is open and taken up. An error
+    /// states each one that is not, and why.
     pub async fn opened(&self) -> std::io::Result<()> {
-        let count = self.parties.iter().map(|party| party.kept().len()).sum();
-        let opened = tokio::time::timeout(CONNECTED_WITHIN, self.log.opened(count)).await;
-        opened.map_err(|_| {
-            let why = format!("{} of {count} connections opened", self.log.open_now());
+        let kept = |party: &ConnectedParty| {
+            let at = party.at;
+            party.kept().into_iter().map(move |to| (at, to))
+        };
+        let kept: Vec<_> = self.parties.iter().flat_map(kept).collect();
+        let count = kept.len();
+        let taken_up = async {
+            loop {
+                self.log.opened(count).await;
+                let refused = tokio::time::timeout(TAKEN_UP_WITHIN, self.log.short_of(count));
+                if refused.await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(CONNECTED_WITHIN, taken_up).await.map_err(|_| {
+            let missing = |(party, to): &(SocketAddr, SocketAddr)| {
+                let why = self.log.missing(*party, *to)?;
+                Some(format!("; {party} to {to}: {why}"))
+            };
+            let missing: String = kept.iter().filter_map(missing).collect();
+            let why = format!("{} of {count} connections opened{missing}", self.log.open_now());
             Error::new(ErrorKind::TimedOut, why)
-        })?;
-        tokio::time::sleep(TAKEN_UP_WITHIN).await;
-        Ok(())
+        })
     }
 
     /// [`opened`](Self::opened), the parties being endpoints of `core`: each connection is

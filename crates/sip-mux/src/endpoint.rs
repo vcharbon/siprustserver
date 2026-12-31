@@ -4,6 +4,7 @@
 //! endpoint: inbox + shared send socket).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -473,8 +474,18 @@ impl MuxEndpoint {
     }
 }
 
+/// `sending`, whatever it spawns spawned on `runtime`.
+async fn spawning_on<F: Future>(runtime: &tokio::runtime::Handle, sending: F) -> F::Output {
+    let mut sending = std::pin::pin!(sending);
+    std::future::poll_fn(|cx| {
+        let _entered = runtime.enter();
+        sending.as_mut().poll(cx)
+    })
+    .await
+}
+
 /// Hands `buf` to `endpoint` for `dst`, on the connection of `recipient` if it is stated.
-async fn put(
+pub(crate) async fn put(
     endpoint: &dyn UdpEndpoint,
     buf: &[u8],
     dst: SocketAddr,
@@ -555,7 +566,13 @@ impl MuxEndpoint {
             return Ok(());
         }
         self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Delivered));
-        put(self.mux.endpoint.as_ref(), buf, dst, recipient).await
+        let endpoint = self.mux.endpoint.as_ref();
+        let sending = put(endpoint, buf, dst, recipient);
+        if endpoint.transport().is_reliable() {
+            spawning_on(&self.mux.runtime, sending).await
+        } else {
+            sending.await
+        }
     }
 }
 
