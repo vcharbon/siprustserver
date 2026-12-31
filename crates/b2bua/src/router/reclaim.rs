@@ -27,8 +27,8 @@ mod reap;
 pub(super) use bulk::bench::{answered_trunk_call, status_kb, Shape};
 use bulk::reclaim_into_live;
 pub(super) use bulk::{
-    announce_caught_up, announce_reclaim, own_partition, park_one, Arming, BatchEnd, Deferral,
-    ParkTally,
+    announce_caught_up, announce_reclaim, own_partition, park_one, write_or_meet, Arming, BatchEnd,
+    Deferral, ParkTally,
 };
 pub(super) use meeting::meet_live;
 #[cfg(test)]

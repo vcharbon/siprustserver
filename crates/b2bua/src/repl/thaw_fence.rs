@@ -280,6 +280,17 @@ impl ThawFence {
     /// it is rechecked from now, whenever its backup answered. No waiter is
     /// woken: none waits on the rechecks.
     pub(crate) fn reclaimed(&self, call_ref: &str) {
+        self.recheck(call_ref);
+    }
+
+    /// A write of this node's call `call_ref` gave way to one its backup had
+    /// stored past the live copy: it is rechecked from now, so its next turn
+    /// meets that write first.
+    pub(crate) fn overtaken(&self, call_ref: &str) {
+        self.recheck(call_ref);
+    }
+
+    fn recheck(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
             s.rechecked.insert(call_ref.to_string(), None);
             false

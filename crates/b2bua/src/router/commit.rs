@@ -34,7 +34,7 @@ use crate::effects::{
     BufferedObservabilityEffect, CriticalStateEffect, FireAndForgetEffect, HandlerEffects,
     HandlerResult, QuietTurn, SoftBoundedEffect,
 };
-use crate::store::Measured;
+use crate::store::{Measured, StoreError};
 use crate::turn_probe::TurnPoint;
 use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
@@ -181,7 +181,8 @@ impl Prepared<'_> {
 /// thaw fence holds or rechecks lands once the call's backup caught up, and
 /// not at all when that backup wrote the call meanwhile ([`thaw_landing`]):
 /// the request `trigger` carries is then left unanswered for its next copy.
-/// `false`
+/// Nor does a turn whose write gives way to one that backup had stored past
+/// the copy the turn read ([`persist`]): the two copies meet. `false`
 /// when it tripped or landed nothing, so no outbox entry took what the layer
 /// holds for `trigger` ([`release_untaken`]).
 pub(super) async fn commit_turn(
@@ -211,8 +212,11 @@ pub(super) async fn commit_turn(
         Ok(measured) => {
             report_model(ctx, call_ref, &prepared, turn);
             drain_notes(ctx, call_ref, notes);
-            write_and_send(ctx, call_ref, prepared, measured, now_ms).await;
-            true
+            let landed = write_and_send(ctx, call_ref, prepared, measured, now_ms).await;
+            if !landed {
+                Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
+            }
+            landed
         }
         Err(tripped) => {
             drop(prepared);
@@ -336,14 +340,15 @@ fn report_model(
 }
 
 /// Write the `prepared` turn's record, `measured` when the record-size cap
-/// held it, and queue what it sends behind the write.
+/// held it, and queue what it sends behind the write. `false` when the write
+/// gave way to the backup's ([`persist`]): the turn sends and arms nothing.
 async fn write_and_send(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     prepared: Prepared<'_>,
     measured: Option<Measured>,
     now_ms: i64,
-) {
+) -> bool {
     let Prepared {
         call,
         effects,
@@ -357,9 +362,10 @@ async fn write_and_send(
         cancel,
     } = prepared;
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
-    let wrote = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
+    let written = persist(ctx, call_ref, &call, commit, cdr, measured, now_ms).await;
+    let Ok(wrote) = written else { return false };
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     super::quiesced::rearm_after_answer(ctx, call_ref, awaited_before, &call).await;
@@ -386,14 +392,14 @@ async fn write_and_send(
             ..TurnEntry::new(ctx, call_ref, call, now_ms, effects.outbound, mark)
         };
         if fenced(ctx, call_ref) {
-            return;
+            return true;
         }
         note_rewrites(ctx, &effects.buffered);
         push(ctx, call_ref, entry).await;
         admission.sent(ctx);
         ctx.outboxes.drained(call_ref).await;
         release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
-        return;
+        return true;
     }
     let mut relinquish = Vec::new();
     for eff in effects.critical {
@@ -447,13 +453,13 @@ async fn write_and_send(
         ..TurnEntry::new(ctx, call_ref, call, now_ms, effects.outbound, mark)
     };
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
     note_rewrites(ctx, &effects.buffered);
     push(ctx, call_ref, entry).await;
     admission.sent(ctx);
     if fenced(ctx, call_ref) {
-        return;
+        return true;
     }
 
     // A turn that ends the call releases it once its outbox drained: the call
@@ -461,7 +467,7 @@ async fn write_and_send(
     if commit.removes() {
         ctx.outboxes.drained(call_ref).await;
         if fenced(ctx, call_ref) {
-            return;
+            return true;
         }
         if commit == CommitKind::DeleteAfterDrain {
             ctx.state.log_delete(call_ref);
@@ -473,13 +479,18 @@ async fn write_and_send(
             let _ = ctx.reentry_tx.send(ev.stamped(&incarnation));
         }
     }
+    true
 }
 
 /// Persist `call` as `commit` states, a write carrying the body `measured`
 /// built. A commit that ends the call enqueues its CDR (`cdr`) first: a record
 /// here that reads ended has its CDR written, and a CDR write that panics
 /// leaves the call live for the reaper's verdict, which writes it (ADR-0020
-/// X6). `true` when the record was logged for the call's backup.
+/// X6), so it takes the place of whatever the call's backup stored: the call
+/// is over on both sides. A write that leaves the call live gives way to one
+/// the backup stored past the live copy, its ending included
+/// ([`write_or_meet`](super::reclaim::write_or_meet)). `Ok` says whether the
+/// record was logged for the call's backup.
 async fn persist(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -488,35 +499,34 @@ async fn persist(
     cdr: bool,
     measured: Option<Measured>,
     now_ms: i64,
-) -> bool {
+) -> Result<bool, StoreError> {
     if commit.removes() {
         if cdr {
             ctx.cdr.write(call, now_ms).await;
         }
         if fenced(ctx, call_ref) {
-            return false;
+            return Ok(false);
         }
     }
     match commit {
         CommitKind::Quiet(kind) => {
             ctx.state.update_quiet(Arc::clone(call));
             ctx.metrics.record_quiet_turn(kind.kind());
-            false
+            Ok(false)
         }
         CommitKind::Update => {
             ctx.state.update(Arc::clone(call));
-            false
+            Ok(false)
         }
-        CommitKind::Write | CommitKind::DeferToPrimary => match measured {
-            Some(measured) => ctx.state.write_measured(Arc::clone(call), measured),
-            None => ctx.state.write(Arc::clone(call)),
-        },
-        CommitKind::DeleteAfterDrain => ctx.state.write(Arc::clone(call)),
+        CommitKind::Write | CommitKind::DeferToPrimary => {
+            super::reclaim::write_or_meet(ctx, Arc::clone(call), measured)
+        }
+        CommitKind::DeleteAfterDrain => Ok(ctx.state.write(Arc::clone(call))),
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
             ctx.state.log_delete(call_ref);
-            backed
+            Ok(backed)
         }
     }
 }

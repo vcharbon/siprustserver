@@ -36,10 +36,13 @@ pub(super) struct Refused<'a> {
 /// ([`relay::note_stated`]), no far party receiving it. The record is written to
 /// the change log only when the request was taken in order, a change its
 /// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
-/// and the next write carries it. A call past a limit of its window is then
-/// torn down on a turn of its own ([`super::runaway`]), which reads nothing of
-/// `refused`. The record-size cap is told no trigger, so a BYE naming no
-/// dialog has no teardown's exemption. The caller holds the per-call lock.
+/// and the next write carries it. The write gives way to one the call's backup
+/// stored past the live copy, which the two then meet on
+/// ([`super::reclaim::write_or_meet`]): the request is answered all the same.
+/// A call past a limit of its window is then torn down on a turn of its own
+/// ([`super::runaway`]), which reads nothing of `refused`. The record-size cap
+/// is told no trigger, so a BYE naming no dialog has no teardown's exemption.
+/// The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -72,15 +75,10 @@ pub(super) async fn land(
             return;
         }
     };
-    match measured {
-        Some(measured) if in_order => {
-            ctx.state.write_measured(call, measured);
-        }
-        None if in_order => {
-            ctx.state.write(call);
-        }
-        _ if recorded => ctx.state.update(call),
-        _ => ctx.state.update_quiet(call),
+    match (in_order, recorded) {
+        (true, _) => _ = super::reclaim::write_or_meet(ctx, call, measured),
+        (false, true) => ctx.state.update(call),
+        (false, false) => ctx.state.update_quiet(call),
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
     super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;

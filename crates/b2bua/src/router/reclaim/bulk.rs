@@ -23,7 +23,7 @@ use super::super::unrecoverable::record_reads;
 use super::super::{ReplCommand, RouterCtx};
 use super::deferred;
 use super::panicked_restore::{arm_again, park_again, Taken};
-use crate::store::PartitionRole;
+use crate::store::{Measured, PartitionRole, StoreError};
 use crate::turn_probe::SharedStep;
 
 /// The `callRef` of every live body of this node's own `pri:{self}`
@@ -403,22 +403,44 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
         .peek_enveloped(&call.call_ref)
         .and_then(|held| held.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && write_or_meet(ctx, call)
+    (backup_wrote || may_be_taken_over_for_an_invite(&call)) && announced(ctx, call)
 }
 
-/// Write the resident `call`, its lock held, unless its backup's stored
-/// write, its ending included, is past the live copy
-/// ([`write_unless_backup_wrote`]): the two then meet on a turn of the call,
-/// asked for here ([`ReplCommand::ReclaimCall`]). Whether it wrote.
+/// Write the resident `call`, its lock held, carrying the body `measured`
+/// built, unless its backup's stored write, its ending included, is past the
+/// live copy ([`write_unless_backup_wrote`]). The two then meet ahead of the
+/// call's next turn ([`super::meet_ahead`]), or on one asked for here
+/// ([`ReplCommand::ReclaimCall`]), which the readmission gate may hold. `Ok`
+/// says whether the write was logged.
 ///
 /// [`write_unless_backup_wrote`]: crate::store::CallState::write_unless_backup_wrote
-fn write_or_meet(ctx: &RouterCtx, call: Call) -> bool {
-    let call_ref = call.call_ref.clone();
-    let wrote = ctx.state.write_unless_backup_wrote(call);
-    if let (false, Some(router)) = (wrote, &ctx.repl_tx) {
-        let _ = router.send(ReplCommand::ReclaimCall(call_ref));
+pub(in crate::router) fn write_or_meet(
+    ctx: &RouterCtx,
+    call: impl Into<Arc<Call>>,
+    measured: Option<Measured>,
+) -> Result<bool, StoreError> {
+    let call = call.into();
+    let written = ctx.state.write_unless_backup_wrote(Arc::clone(&call), measured);
+    if written.is_err() {
+        let call_ref = &call.call_ref;
+        tracing::info!(
+            node = observe::node(),
+            call_ref,
+            "a write of the call gives way to the one its backup made meanwhile"
+        );
+        if let Some(fence) = &ctx.thaw {
+            fence.overtaken(call_ref);
+        }
+        if let Some(router) = &ctx.repl_tx {
+            let _ = router.send(ReplCommand::ReclaimCall(call_ref.clone()));
+        }
     }
-    wrote
+    written
+}
+
+/// Write the reclaimed `call` ([`write_or_meet`]). Whether it wrote.
+fn announced(ctx: &RouterCtx, call: Call) -> bool {
+    write_or_meet(ctx, call, None).is_ok()
 }
 
 /// Write `call_ref` once on its own turn after this node caught up with its
@@ -436,7 +458,7 @@ pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str
     if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
-    write_or_meet(ctx, call)
+    announced(ctx, call)
 }
 
 #[cfg(test)]

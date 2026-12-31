@@ -42,7 +42,8 @@ fn a_write_the_backup_made_since_the_read_stands() {
     let (state, repl, call) = primary(1);
     backup_writes(&repl, &call, (1, 2));
     let head = repl.changelog().head();
-    assert!(!state.write_unless_backup_wrote(call.clone()));
+    let refused = state.write_unless_backup_wrote(call.clone(), None);
+    assert!(matches!(refused, Err(StoreError::BackupWroteSince)), "{refused:?}");
     assert_eq!(stored_vector(&state, &call), (1, 2), "the backup's write");
     let live = state.topology(&call.call_ref).expect("live");
     assert_eq!(live.vector(), (1, 1), "the live copy counts no write");
@@ -53,7 +54,7 @@ fn a_write_the_backup_made_since_the_read_stands() {
 fn a_record_the_backup_left_alone_is_written_at_the_next_version() {
     let (state, repl, call) = primary(1);
     let head = repl.changelog().head();
-    assert!(state.write_unless_backup_wrote(call.clone()));
+    assert!(state.write_unless_backup_wrote(call.clone(), None).expect("written"), "logged");
     assert_eq!(stored_vector(&state, &call), (2, 1));
     let live = state.topology(&call.call_ref).expect("live");
     assert_eq!((live.vector(), live.stamp()), ((2, 1), (1, 1)), "the call itself is unchanged");

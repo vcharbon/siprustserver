@@ -3,8 +3,6 @@
 //! built when the call has a backup, for the write to carry, so the record is
 //! encoded once; counted alone when the write replicates nothing.
 
-use std::sync::Arc;
-
 use call::Call;
 
 use super::CallState;
@@ -22,6 +20,11 @@ impl Measured {
     /// was measured under, some length past it.
     pub fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// The body the measure built, for the record's write to carry.
+    pub(super) fn into_body(self) -> Option<Vec<u8>> {
+        self.body
     }
 }
 
@@ -48,17 +51,5 @@ impl CallState {
         }
         let body = self.codec.encoded_len_within(call, left).unwrap_or(0);
         Measured { bytes: body.saturating_add(keys), body: None }
-    }
-
-    /// [`write`](Self::write) `call`, the record `measured` measured: a flush
-    /// carries the body the measure built.
-    pub fn write_measured(&self, call: impl Into<Arc<Call>>, measured: Measured) -> bool {
-        let call = call.into();
-        self.update(Arc::clone(&call));
-        let backed = self.backup_of(&call.call_ref).is_some();
-        if backed {
-            self.flush_carrying(&call, self.replicated_ttl_ms, measured.body);
-        }
-        backed
     }
 }

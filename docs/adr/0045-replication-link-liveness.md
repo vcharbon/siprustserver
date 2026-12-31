@@ -90,7 +90,9 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    meanwhile: the backup's write is the record. A turn's outbox entry queued
    before that write sends none of the turn's SIP.
    After the answer, each call the backup backs or this node reclaims keeps
-   that check until a turn finds no backup write past its live copy. The copies
+   that check until a turn finds no backup write past its live copy. Checked or
+   not, a turn's write that leaves the call live gives way to such a write, the
+   two compared as it is stored. The copies
    also meet at the start of such a turn, under its lock, so an event nobody
    repeats is served. A request whose turn lands nothing leaves its server
    transaction unanswered and relinquished: its next copy is served on the met

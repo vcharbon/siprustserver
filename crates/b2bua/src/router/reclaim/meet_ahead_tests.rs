@@ -4,7 +4,7 @@
 use call::CallModelState;
 
 use super::tests::{answered, body, live_versions};
-use super::{meet_ahead, reconcile_reverse_flush};
+use super::{meet_ahead, reconcile_reverse_flush, write_or_meet};
 use crate::router::test_support::{node, Node};
 use crate::setup_budget::SetupBudget;
 use crate::store::{CallStore, PartitionRole, PutOpts};
@@ -49,4 +49,23 @@ async fn every_turn_of_a_call_reclaimed_alone_meets_the_next_write_first() {
         assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "{turn}: the copies met");
         assert_eq!(n.metrics.repl_met_ahead_total(), 1, "{turn}: ahead of it");
     }
+}
+
+/// **A write that gave way to the backup's has the copies met by the next
+/// turn**, whatever a turn before it found (ADR-0045 item 12): it need not
+/// wait for the meeting the readmission gate holds.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_gave_way_has_the_next_turn_meet_the_backups() {
+    let n = node("w0").await;
+    let call_ref = reclaimed_with_a_write_unmet(&n).await;
+    let ctx = n.core.router_ctx();
+    ctx.thaw.as_ref().expect("a fence").recheck_passed(&call_ref);
+    meet_ahead(ctx, &call_ref).await;
+    assert_eq!(n.metrics.repl_met_ahead_total(), 0, "no turn reads the store any more");
+
+    let live = ctx.state.peek(&call_ref).expect("live");
+    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "the live copy as the turn read it");
+    meet_ahead(ctx, &call_ref).await;
+    assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }
