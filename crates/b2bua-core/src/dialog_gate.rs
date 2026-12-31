@@ -292,7 +292,7 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
     if carried_in_dialog(method) && dialog.peer_cseq.is_some_and(|last| cseq < last) {
         return Verdict::OutOfOrder;
     }
-    if let Some(floor) = interval_too_small(req).filter(|_| passes) {
+    if let Some(floor) = interval_too_small(leg, req).filter(|_| passes) {
         return Verdict::IntervalTooSmall(floor);
     }
     let acked_refusal =
@@ -320,13 +320,17 @@ fn bad_extension(req: &SipRequest) -> Option<Unsupported> {
 }
 
 /// The floor a session refresh (a re-INVITE or an UPDATE) that supports the
-/// timer asks an interval below (RFC 4028 §8.1,
-/// [`sip_message::generators::interval_too_small`]).
-fn interval_too_small(req: &SipRequest) -> Option<u32> {
+/// timer asks an interval below (RFC 4028 §8.1): the one it states
+/// ([`sip_message::generators::interval_too_small`]), and that of the timer
+/// `leg` runs, where it runs one.
+fn interval_too_small(leg: &call::Leg, req: &SipRequest) -> Option<u32> {
     if !matches!(req.method(), Method::Invite | Method::Update) {
         return None;
     }
-    generators::interval_too_small(req.headers())
+    match leg.session_timer.as_deref() {
+        Some(timer) => crate::session_timers::interval_refused(timer, req),
+        None => generators::interval_too_small(req.headers()),
+    }
 }
 
 /// What the gate makes of a request with no To-tag, which names no dialog

@@ -520,7 +520,7 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Multipart bodies (RFC 5621) | Yes: keep, replace, attach parts |
 | One session per dialog (RFC 3264 §8) | Yes. See [The origin of a session description](#the-origin-of-a-session-description). |
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
-| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. An interval below the 90 s floor draws 422 when the request supports `timer`, and is raised to the floor when it does not. The worker runs no session timer of its own. |
+| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. An interval below the 90 s floor draws 422 when the request supports `timer`, and is raised to the floor when it does not. Where the route states `features.session_timers`, the worker runs the timer of each stated side itself, hop by hop, and relays nothing of it (ADR-0094). |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
 | Transport | UDP, TCP and TLS: one for each home |
 

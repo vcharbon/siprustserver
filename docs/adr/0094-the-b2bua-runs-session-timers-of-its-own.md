@@ -23,7 +23,9 @@ come back before it. Relayed between the parties, it runs only where both suppor
    nothing changes**: the parties' own timer is relayed, and the wire, the record and the ledger are
    what they are without the option.
 2. **A stated timer is hop by hop.** With one side stated, no `Session-Expires`, `Min-SE` or `timer`
-   requirement crosses the call, in either direction. The other side negotiates none.
+   requirement crosses the call, in either direction. The other side negotiates none. A 422 to a
+   relayed request refuses an interval its sender never asked: the sender is answered 500, and the
+   next request asks the floor the 422 stated.
 3. **The record holds the interval and the role, the ledger the deadlines.** The role is kept as us
    or the peer, since `uac` and `uas` change with each transaction. The two deadlines are of the leg,
    and compared: a node that takes the call over goes on with both.

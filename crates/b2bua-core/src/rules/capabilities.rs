@@ -52,8 +52,9 @@
 //!
 //! Where a face's declared `Supported` lacks `timer`, a relayed re-INVITE or
 //! UPDATE whose sender offers `timer` leaves with no `Session-Expires`
-//! (`relay_request.rs`, RFC 4028 §7.1). The stack runs no session timer of its
-//! own, so it adds no `timer` to a declared list.
+//! (`relay_request.rs`, RFC 4028 §7.1). No `timer` is added to a declared list
+//! but on a leg the stack runs a session timer of its own on
+//! ([`crate::session_timers`]).
 //!
 //! The halves resolve independently — an undeclared `Allow` is relayed while
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands

@@ -58,7 +58,7 @@ async fn a_refresher_that_names_neither_side_leaves_the_role_to_the_stack() {
 /// delay the engine honours.
 #[tokio::test(start_paused = true)]
 async fn the_longest_interval_is_held_to_the_longest_delay() {
-    let longest = b2bua_sdk::timer_delay::MAX_DELAY_MS / 1000 + 1;
+    let longest = b2bua_sdk::timer_delay::MAX_DELAY_MS / 1000;
     let forever = [("Session-Expires", "4294967295;refresher=uac")];
     runs_as("own-timer-forever", &forever, (u32::MAX, RefreshedBy::Us, longest), false).await;
 }

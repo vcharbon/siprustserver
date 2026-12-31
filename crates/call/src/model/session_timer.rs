@@ -87,4 +87,11 @@ impl LegSessionTimer {
         let kept = std::mem::take(&mut self.asked).into_iter().skip(past);
         self.asked = kept.chain([asked]).collect();
     }
+
+    /// Takes what the request numbered `cseq` asked, its final written.
+    pub fn take_asked(&mut self, cseq: i64) -> Option<AskedSessionTimer> {
+        let taken = self.asked.iter().find(|a| a.cseq == cseq).copied();
+        self.asked.retain(|a| a.cseq != cseq);
+        taken
+    }
 }

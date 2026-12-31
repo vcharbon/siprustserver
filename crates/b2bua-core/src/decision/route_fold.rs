@@ -23,7 +23,7 @@ use crate::destination_allowlist::admits;
 use crate::effects::{
     BufferedObservabilityEffect, HandlerEffects, HandlerResult, OutboundBody, OutboundSipEffect,
 };
-use crate::initial_invite::refuse_extension;
+use crate::initial_invite::{refuse_extension, refuse_interval};
 use crate::rules::capabilities;
 use crate::rules::relay;
 use crate::timer_arm::arm;
@@ -73,7 +73,9 @@ pub struct AdmittingRoute {
 /// `503`, To-tag, terminate effects and a Reject CDR before any b-leg state or
 /// limiter hold exists: the send path would otherwise block on name
 /// resolution, and a refused target never acquires a hold. A route naming a
-/// home the node does not serve is refused alike (ADR-0080).
+/// home the node does not serve is refused alike (ADR-0080). The caller's leg
+/// takes the session timer the route states for her side, and an INVITE asking
+/// an interval under that side's floor is refused 422 (ADR-0094).
 pub fn up_to_admit(
     mut call: Call,
     mut route: RouteDecision,
@@ -141,6 +143,13 @@ pub fn up_to_admit(
 
     // Seed per-service ext slices (service-layer activation gate).
     call = super::apply_reject::seed_service_ext(call, std::mem::take(&mut route.service_ext));
+
+    if let Some(floor) = crate::session_timers::latch_caller(&mut call, a_invite) {
+        let advertisement = &config.minted_final_advertisement;
+        let mut refused = refuse_interval(call, a_invite, floor, advertisement, now_ms);
+        refused.effects.buffered.extend(kinds_left_out);
+        return Admitting::Final(Box::new(refused));
+    }
 
     let home = relay::dialled_home(config, &call, route.destination.stated_home());
     // ── Destination allow-list: reject non-IP non-allow-listed destinations early ──
@@ -385,6 +394,7 @@ pub fn admitted(
         },
     );
     relay::own_dialled_invite(&call, &mut leg, &mut effect);
+    crate::session_timers::latch_dialled(&call, &mut leg, None);
     add_originated_b_leg(&mut call, leg, now_ms);
     fx.outbound.push(effect);
     // The leg rings for the attempt's deadline from its first 18x
@@ -544,8 +554,10 @@ fn disable_fake_prack_on_a_delayed_offer(call: &mut Call, offers_sdp: bool) {
 /// toward the destination, is known (RFC 3261 §8.2.2.3): those
 /// [`capabilities::unserved_for_originator_in`] names, and the end-to-end
 /// requirement `dialled` no longer states, whichever statement dropped it (a
-/// route's `Supported`, a face's, the call's withhold). The `Unsupported` of
-/// the 420 she is answered instead of the INVITE leaving.
+/// route's `Supported`, a face's, the call's withhold). On a call that runs a
+/// session timer of its own her side alone decides whether hers is served
+/// ([`crate::session_timers::unserved_of_caller`]). The `Unsupported` of the
+/// 420 she is answered instead of the INVITE leaving.
 fn unserved_by_dialling(
     call: &Call,
     a_invite: &SipRequest,
@@ -553,14 +565,20 @@ fn unserved_by_dialling(
 ) -> Option<Unsupported> {
     let OutboundBody::Request(invite) = &dialled.body else { return None };
     let unserved = capabilities::unserved_for_originator_in(call.features.as_deref());
+    let own = crate::session_timers::unserved_of_caller(call, a_invite, unserved.clone());
+    if let Some(unsupported) = own {
+        return unsupported;
+    }
     sip_message::option_tags::unserved_on_relay(a_invite, &unserved, invite.headers())
 }
 
 /// The option tags the caller's INVITE `a_invite` requires that `call`, on a
 /// route whose dial a service defers, cannot serve
-/// ([`capabilities::unserved_before_a_service_dials_in`]): the `Unsupported`
-/// of the 420 she is answered before the service dials anyone.
+/// ([`capabilities::unserved_before_a_service_dials_in`], and
+/// [`crate::session_timers::unserved_of_caller`] of the timer): the
+/// `Unsupported` of the 420 she is answered before the service dials anyone.
 fn unserved_before_a_service_dials(call: &Call, a_invite: &SipRequest) -> Option<Unsupported> {
     let unserved = capabilities::unserved_before_a_service_dials_in(call.features.as_deref());
-    sip_message::option_tags::unserved(a_invite, &unserved)
+    crate::session_timers::unserved_of_caller(call, a_invite, unserved.clone())
+        .unwrap_or_else(|| sip_message::option_tags::unserved(a_invite, &unserved))
 }

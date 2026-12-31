@@ -407,9 +407,10 @@ fn bye_ended(call: &Call, leg_id: &str) -> bool {
 /// INVITE that solicits no reliable provisional
 /// ([`capabilities::solicits_no_reliable_provisional`]) states no `100rel` the
 /// face declares either. The session timer rides only to a leg dialled into
-/// it, as far as the leg offers it (`relay::settle_session_timer`). A
-/// `Timestamp` the source stated is restated with the turn's clock, `now_ms`
-/// (RFC 3261 §20.38).
+/// it, as far as the leg offers it (`relay::settle_session_timer`), and on a
+/// call that runs one of its own only the requirement it serves
+/// ([`crate::session_timers::keep_served`]). A `Timestamp` the source stated is
+/// restated with the turn's clock, `now_ms` (RFC 3261 §20.38).
 fn relayed_request_headers(
     call: &Call,
     req: &SipRequest,
@@ -451,5 +452,6 @@ fn relayed_request_headers(
         generators::offers_session_timer(&headers)
     };
     relay::settle_session_timer(&mut headers, req.headers(), takes_part, leg_offers);
+    crate::session_timers::keep_served(call, req, &mut headers);
     (headers, advertised)
 }

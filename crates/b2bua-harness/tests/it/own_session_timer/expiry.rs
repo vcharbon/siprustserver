@@ -88,7 +88,8 @@ async fn a_role_given_and_taken_back_leaves_one_refresher() {
     let _report = s.finish().await;
 }
 
-/// A refused re-INVITE leaves both sessions to the expiry they had.
+/// A refused re-INVITE leaves both sessions to the expiry they had, its own
+/// hops nearer.
 #[tokio::test(start_paused = true)]
 async fn a_refused_reinvite_extends_nothing() {
     let s = scene("own-timer-refused-refresh", every(600), every(600)).await;
@@ -101,24 +102,25 @@ async fn a_refused_reinvite_extends_nothing() {
     s.bob.receive("ACK").await;
     refresh.expect(488).await;
     for leg in ["a", "b-1"] {
-        assert_eq!(due_in(&s, leg, &TimerType::SessionExpiry), Some(368), "{leg}");
+        assert_eq!(due_in(&s, leg, &TimerType::SessionExpiry), Some(367), "{leg}");
     }
     s.hangup(&mut call.alice).await;
     let _report = s.finish().await;
 }
 
 /// bob repeats his 2xx to alice's INVITE, then to her re-INVITE, long after
-/// each: a copy is no refresh.
+/// each: a copy is no refresh, and the expiry is 20 seconds and its hops
+/// nearer.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_2xx_extends_nothing() {
     let s = scene("own-timer-repeated-2xx", every(600), every(600)).await;
     let mut call = up(&s, SHE_REFRESHES, HE_REFRESHES).await;
     repeats_his_2xx(&s, 20).await;
-    assert_eq!(due_in(&s, "b-1", &TimerType::SessionExpiry), Some(548));
+    assert_eq!(due_in(&s, "b-1", &TimerType::SessionExpiry), Some(547));
 
     reinvite(&mut call.alice, &s.bob, SHE_REFRESHES, HE_REFRESHES).await;
     repeats_his_2xx(&s, 20).await;
-    assert_eq!(due_in(&s, "b-1", &TimerType::SessionExpiry), Some(548));
+    assert_eq!(due_in(&s, "b-1", &TimerType::SessionExpiry), Some(547));
 
     s.hangup(&mut call.alice).await;
     let _report = s.finish().await;

@@ -20,6 +20,8 @@
 //! - `route_fold` — the shared route-shaped-payload parser + parity actions
 //!   both async route folds (`call-failure-result`, `call-release-result`)
 //!   apply identically.
+//! - `session_expiry` — the end of a call one of whose sessions nobody
+//!   refreshed (ADR-0094).
 //! - `update_answers` — the UPDATEs answered here rather than relayed: glare,
 //!   and no relayable peer dialog.
 //!
@@ -37,6 +39,7 @@ mod reaper_verdicts;
 mod reinvite_cancel;
 mod request_timeouts;
 mod route_fold;
+mod session_expiry;
 mod straggler;
 mod update_answers;
 

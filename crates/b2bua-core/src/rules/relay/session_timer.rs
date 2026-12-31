@@ -1,6 +1,7 @@
 //! Whether a request this stack mints toward a leg carries the session-timer
-//! negotiation of the request it copies (RFC 4028). The stack runs no timer
-//! of its own: it is transparent to the endpoints' timer, and so only a leg
+//! negotiation of the request it copies (RFC 4028), on a call the stack runs no
+//! timer of its own on ([`crate::session_timers`] states one that does as the
+//! turn lands): it is transparent to the endpoints' timer, and so only a leg
 //! whose answers reach the source's sender may carry that negotiation, and
 //! it carries it at or above the 90-second floor (RFC 4028 §5, §8.1).
 

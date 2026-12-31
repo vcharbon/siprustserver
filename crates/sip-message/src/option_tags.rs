@@ -30,7 +30,8 @@ pub const RESOURCE_PRIORITY: &str = "resource-priority";
 /// extensions whose headers and messages this stack relays end to end without
 /// taking part, so the peer is the UAS the requirement is put to. RFC 4028
 /// §7.1: `timer` asks the UAS to support the session timer, whose negotiation
-/// and refreshes cross the back-to-back UA unchanged. On a request that
+/// and refreshes cross the back-to-back UA unchanged, save where the caller
+/// of this module runs a timer of its own. On a request that
 /// negotiates no session, such a tag names nothing this stack carries and is
 /// not understood.
 pub const END_TO_END_OPTION_TAGS: &[&str] = &["timer"];

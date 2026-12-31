@@ -62,7 +62,7 @@ pub(crate) fn take_answer(call: &mut Call, leg_id: &str, resp: &SipResponse, res
 /// Whether `resp`, on `leg_id`'s dialog `id`, answers a target refresh this
 /// stack sent there: the UPDATE whose record the dialog gate resolved, or the
 /// re-INVITE the dialog last sent, the INVITE that dialled the leg aside.
-fn answers_sent_refresh(
+pub(crate) fn answers_sent_refresh(
     call: &Call,
     leg_id: &str,
     id: &DialogId,

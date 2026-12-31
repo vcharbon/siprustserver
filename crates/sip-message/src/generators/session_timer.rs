@@ -96,7 +96,13 @@ pub fn interval_floor(headers: &[SipHeader]) -> u32 {
 /// §8.1, §9). `None` for a request fit to carry on: a request without
 /// `timer` has its interval raised instead ([`raise_to_interval_floor`]).
 pub fn interval_too_small(headers: &[SipHeader]) -> Option<u32> {
-    let floor = interval_floor(headers);
+    interval_under(headers, MIN_SESSION_INTERVAL)
+}
+
+/// [`interval_too_small`] for a receiver that accepts no interval under
+/// `least` either: the floor is the larger of the two.
+pub fn interval_under(headers: &[SipHeader], least: u32) -> Option<u32> {
+    let floor = interval_floor(headers).max(least);
     let asked = session_interval(headers)?;
     (asked < floor && names_session_timer(headers)).then_some(floor)
 }
@@ -129,6 +135,56 @@ pub fn raise_to_interval_floor(headers: &mut Vec<SipHeader>) {
         let name = HeaderName::MinSe.as_wire_str().to_string();
         headers.push(SipHeader { name: name.into(), value: floor.to_string().into() });
     }
+}
+
+/// What an INVITE, an UPDATE or its 2xx states of the session timer its
+/// sender runs itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionTimerLines {
+    /// The `Session-Expires`, in seconds.
+    pub interval: u32,
+    /// The refresher it names; `None` leaves the choice to the receiver.
+    pub refresher: Option<Refresher>,
+    /// The `Min-SE`, in seconds.
+    pub min_se: Option<u32>,
+}
+
+/// State `lines` on `headers`, which carry neither a `Session-Expires` nor a
+/// `Min-SE` ([`withdraw_session_timer`]).
+pub fn state_session_timer(headers: &mut Vec<SipHeader>, lines: SessionTimerLines) {
+    let named = |r: Refresher| format!(";refresher={}", r.as_wire_str());
+    let refresher = lines.refresher.map(named).unwrap_or_default();
+    push_line(headers, HeaderName::SessionExpires, format!("{}{refresher}", lines.interval));
+    if let Some(floor) = lines.min_se {
+        push_line(headers, HeaderName::MinSe, floor.to_string());
+    }
+}
+
+/// Name `timer` in the `Supported` of `headers`, on the line they carry or on
+/// one of its own; nothing where they offer it ([`offers_session_timer`]).
+pub fn offer_session_timer(headers: &mut Vec<SipHeader>) {
+    if offers_session_timer(headers) {
+        return;
+    }
+    let reads = |h: &&mut SipHeader| {
+        HeaderName::Supported.matches(&h.name)
+            && header::Supported::parse(&h.value).is_ok_and(|set| !set.is_empty())
+    };
+    match headers.iter_mut().find(reads) {
+        Some(line) => line.value = format!("{}, {TIMER}", line.value).into(),
+        None => push_line(headers, HeaderName::Supported, TIMER.to_string()),
+    }
+}
+
+/// Require `timer` on a 2xx whose request's sender refreshes the session or
+/// takes part in its timer (RFC 4028 §9); `headers` require it nowhere else.
+pub fn require_session_timer(headers: &mut Vec<SipHeader>) {
+    push_line(headers, HeaderName::Require, TIMER.to_string());
+}
+
+fn push_line(headers: &mut Vec<SipHeader>, name: HeaderName, value: String) {
+    let name = name.as_wire_str().to_string();
+    headers.push(SipHeader { name: name.into(), value: value.into() });
 }
 
 /// Withdraw the session-timer negotiation from a minted message whose leg
@@ -259,6 +315,51 @@ mod tests {
             let before = pairs(&untouched);
             raise_to_interval_floor(&mut untouched);
             assert_eq!(pairs(&untouched), before, "at or above the floor, or no interval");
+        }
+    }
+
+    /// A receiver's own floor holds beside the request's, for a sender that
+    /// can retry.
+    #[test]
+    fn a_receivers_own_floor_is_the_larger_of_the_two() {
+        let asks = |rows: &[(&str, &str)], least| {
+            interval_under(&rows.iter().map(|(n, v)| hdr(n, v)).collect::<Vec<_>>(), least)
+        };
+        let asked = [("Supported", "timer"), ("Session-Expires", "200")];
+        assert_eq!(asks(&asked, 300), Some(300));
+        assert_eq!(asks(&asked, 200), None);
+        assert_eq!(asks(&asked, 0), None, "never under 90, and 200 is above");
+        let floored = [asked[0], asked[1], ("Min-SE", "400")];
+        assert_eq!(asks(&floored, 300), Some(400));
+        assert_eq!(asks(&asked[1..], 300), None, "no timer: it could not retry");
+    }
+
+    /// The lines a sender's own timer adds: the tag joins the `Supported` line
+    /// carried, once, and the refresher and the floor are stated as given.
+    #[test]
+    fn a_senders_own_timer_is_stated_once() {
+        let mut headers = vec![hdr("Supported", "100rel")];
+        offer_session_timer(&mut headers);
+        offer_session_timer(&mut headers);
+        let refresher = Some(Refresher::Uas);
+        let lines = SessionTimerLines { interval: 600, refresher, min_se: Some(120) };
+        state_session_timer(&mut headers, lines);
+        require_session_timer(&mut headers);
+        let stated = [
+            ("Supported", "100rel, timer"),
+            ("Session-Expires", "600;refresher=uas"),
+            ("Min-SE", "120"),
+            ("Require", "timer"),
+        ];
+        assert_eq!(pairs(&headers), stated.map(|(n, v)| (n.to_string(), v.to_string())));
+
+        for carried in [vec![], vec![hdr("Supported", "")]] {
+            let mut headers = carried;
+            offer_session_timer(&mut headers);
+            assert!(offers_session_timer(&headers));
+            let lines = SessionTimerLines { interval: 90, refresher: None, min_se: None };
+            state_session_timer(&mut headers, lines);
+            assert_eq!(headers.last(), Some(&hdr("Session-Expires", "90")));
         }
     }
 

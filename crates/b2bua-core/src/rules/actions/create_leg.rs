@@ -174,6 +174,7 @@ impl ActionExecutor<'_> {
         if let Some(ctx_str) = callback_context {
             call.callback_context = Some(ctx_str.to_string());
         }
+        crate::session_timers::latch_dialled(call, &mut leg, kind);
         add_originated_b_leg(call, leg, self.now_ms);
         fx.outbound.push(effect);
         // The leg rings for its attempt's deadline from its first 18x

@@ -1,6 +1,7 @@
 //! The landing pass a turn's result takes before the shell persists it
 //! (ADR-0052 §6): the answer deadlines of the requests the turn sent off its
-//! turn and the requests themselves, the refresh arming, the stated headers on every outbound message, the
+//! turn and the requests themselves, the refresh arming, the session timers the call
+//! runs itself (ADR-0094) and the stated headers on every outbound message, the
 //! rewrite point's edits of every outbound message (ADR-0078), the
 //! finals it sends to non-INVITE requests and re-INVITEs, the target refreshes it answers, the message
 //! ring's record of what the turn sends and the turn's seal. `config` is the
@@ -38,6 +39,7 @@ pub fn land(result: HandlerResult, landing: &Landing<'_>, now_ms: i64) -> Handle
     // period of the learnt lease, before the record lands: the one arming of
     // the refresh, for the admitting turn, the refresh turn and every other.
     let result = crate::limiter::call::arm_refresh(result, now_ms, landing.refresh_period);
+    let result = crate::session_timers::send::state_own(result, now_ms);
     // Every message the turn sends takes the call's stated headers before the
     // ring records it or the wire sees it.
     let result = crate::rules::stated_headers::stamp_outbound(

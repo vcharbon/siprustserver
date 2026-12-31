@@ -12,6 +12,7 @@
 //! - [`rule_chain`] — the per-turn framework around the rules;
 //! - [`dialog_gate`] — what the dialog gate makes of a message before any
 //!   rule reads it;
+//! - [`session_timers`] — the session timers the stack runs itself;
 //! - [`landing`] — the pass a turn's result takes before the shell persists it;
 //! - [`initial_invite`], [`decision`] — the initial INVITE's folds and the
 //!   decision DTOs;
@@ -79,6 +80,7 @@ pub mod rule_chain;
 #[cfg(any(test, feature = "testkit"))]
 pub mod rule_fixture;
 pub mod rules;
+pub mod session_timers;
 pub mod stack_identity;
 pub(crate) mod stored_image;
 #[cfg(any(test, feature = "testkit"))]

@@ -238,10 +238,8 @@ fn chain_turn(
         exec.turn.notes.copy_past_schedule(crate::copy_schedule::kind(class));
     }
     let absorbed_copy = matches!(counted, Some(CountedCopy::Absorbed(_)));
-    if let CallEvent::Sip { message, .. } = event {
-        if let (SipMessage::Response(resp), false, None) = (message.as_ref(), screened, counted) {
-            target_refresh::take_answer(&mut call, source_leg_id, resp, &resolved);
-        }
+    if !screened && counted.is_none() {
+        note_first_copy(&mut call, &mut ladder_fx, (event, source_leg_id), &resolved, now_ms);
     }
     // The record names the message before the rules read it, so what the
     // turn sends follows what it received.
@@ -257,16 +255,8 @@ fn chain_turn(
         };
         call = ring.received(call, source_leg_id, received, now_ms);
     }
-    // An INVITE (offerless included) or an UPDATE offer the leg's peer sends
-    // opens an exchange on that leg, counted once as it is received, before
-    // the rules read it.
     if let CallEvent::Sip { message, .. } = event {
-        crate::rules::relay::note_stated(&mut call, source_leg_id, message);
-        if let SipMessage::Request(req) = message.as_ref() {
-            let source = resolved.dialog.as_ref();
-            crate::rules::relay::note_request(&mut call, source_leg_id, req, source);
-            target_refresh::note_received(&mut call, source_leg_id, req, source);
-        }
+        note_message(&mut call, source_leg_id, message, &resolved);
     }
     // A decision folding back while its consult is awaited records the routes
     // admission refused before it, then its mark, whichever rule claims it.
@@ -340,6 +330,35 @@ fn chain_turn(
         result = message_cap::tear_down_runaway(fw, &mut exec, result, &rule_ctx, cap);
     }
     settle_turn(fw, &start, result, &mut exec, now_ms)
+}
+
+/// Note `event`, the first copy of a response received on `leg_id`, before the
+/// rules read it: the remote target its answer moves and the session its 2xx
+/// starts from `now_ms`. Any other event says neither.
+fn note_first_copy(
+    call: &mut Call,
+    fx: &mut HandlerEffects,
+    (event, leg_id): (&CallEvent, &str),
+    resolved: &Resolved,
+    now_ms: i64,
+) {
+    let CallEvent::Sip { message, .. } = event else { return };
+    let SipMessage::Response(resp) = message.as_ref() else { return };
+    target_refresh::take_answer(call, leg_id, resp, resolved);
+    crate::session_timers::receive::answered(call, fx, leg_id, resp, resolved, now_ms);
+}
+
+/// Note what `message`, received on `leg_id`, states before the rules read it.
+/// An INVITE (offerless included) or an UPDATE offer the leg's peer sends opens
+/// an exchange on that leg, counted once as it is received.
+fn note_message(call: &mut Call, leg_id: &str, message: &SipMessage, resolved: &Resolved) {
+    crate::rules::relay::note_stated(call, leg_id, message);
+    if let SipMessage::Request(req) = message {
+        let source = resolved.dialog.as_ref();
+        crate::rules::relay::note_request(call, leg_id, req, source);
+        target_refresh::note_received(call, leg_id, req, source);
+        crate::session_timers::receive::asked(call, leg_id, req);
+    }
 }
 
 /// The end of the turn that started at `start` and left `result`. A reliable
