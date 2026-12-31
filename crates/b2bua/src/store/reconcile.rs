@@ -80,11 +80,7 @@ impl CallState {
 fn reconcile_inner(inner: &mut Inner, now_ms: i64) -> Reconciled {
     let mut fixed = Reconciled::default();
     let Inner { calls, touched, indexed, sip_index, topologies, .. } = inner;
-    topologies.retain(|call_ref, _| {
-        let resident = calls.contains_key(call_ref);
-        fixed.orphan_envelopes += u64::from(!resident);
-        resident
-    });
+    fixed.orphan_envelopes += topologies.drop_orphans(|call_ref| calls.contains_key(call_ref));
     touched.retain(|call_ref, _| {
         let resident = calls.contains_key(call_ref);
         fixed.orphan_stamps += u64::from(!resident);

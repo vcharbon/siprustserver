@@ -18,7 +18,7 @@ impl CallState {
     pub(super) fn place(inner: &mut Inner, call_ref: &str, topology: Option<CallTopology>) {
         match topology {
             Some(t) => {
-                inner.topologies.insert(call_ref.to_string(), t);
+                inner.topologies.insert(call_ref, t);
             }
             None => {
                 inner.topologies.remove(call_ref);

@@ -5,6 +5,7 @@
 //! [`MsgpackCodec`] only for flush/replication. Routing uses the in-memory
 //! `sip_index`; the store's `get_index` is the fallback.
 
+mod backed;
 mod backup;
 mod call_lock;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod census;
 pub mod containment;
 mod discharging;
 pub mod envelope;
+mod envelopes;
 mod faults;
 mod flush;
 mod flush_body;
@@ -46,12 +48,14 @@ pub use reap::ReapedBodies;
 #[cfg(test)]
 mod unwired_tests;
 
+pub(crate) use backed::Backed;
 pub use backup::HoldTarget;
 pub use call_lock::CallGuard;
 pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
 };
 pub use envelope::{CallTopology, Enveloped};
+use envelopes::Envelopes;
 pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
 pub use measured::Measured;
@@ -106,7 +110,7 @@ struct Inner {
     /// The store envelope of each resident call placed under a worker pair
     /// (ADR-0055 §7): written at every entry and every write of its call,
     /// removed with it.
-    topologies: HashMap<String, CallTopology>,
+    topologies: Envelopes,
     /// SIP routing index: a [`call::index_key`] key → callRef.
     sip_index: HashMap<String, String>,
     /// The index keys each call currently owns (for clean re-index on update).
@@ -193,7 +197,7 @@ impl Inner {
     /// membership sets hold pointer-sized buckets and are left as they are.
     fn shrink_idle(&mut self) {
         shrink_idle(&mut self.calls);
-        shrink_idle(&mut self.topologies);
+        self.topologies.shrink_idle();
         shrink_idle(&mut self.sip_index);
         shrink_idle(&mut self.indexed);
         shrink_idle(&mut self.locks);
@@ -360,20 +364,6 @@ impl CallState {
             .collect()
     }
 
-    /// The resident calls `self_ordinal` is primary of and `peer` backs;
-    /// takeover copies are not among them. One pass under the inner lock.
-    pub(crate) fn backed_by(&self, self_ordinal: &str, peer: &str) -> Vec<String> {
-        let inner = self.locked();
-        inner
-            .topologies
-            .iter()
-            .filter(|(call_ref, t)| {
-                t.pri == self_ordinal && t.bak == peer && !inner.takeover.contains(call_ref)
-            })
-            .map(|(call_ref, _)| call_ref.clone())
-            .collect()
-    }
-
     /// Snapshot a call (clone) from memory, if present. The copy is made
     /// after the map lock is released.
     pub fn peek(&self, call_ref: &str) -> Option<Call> {
@@ -462,7 +452,7 @@ impl CallState {
     fn update_counted(&self, call: Arc<Call>, changed: bool) {
         let keys = call_index_keys(&call);
         let mut inner = self.locked();
-        if let Some(t) = inner.topologies.get_mut(&call.call_ref) {
+        if let Some(t) = inner.topologies.counters_mut(&call.call_ref) {
             self.count_write(t, &call.call_ref, changed);
         }
         let released = self.replace_locked(&mut inner, call, keys);
@@ -718,6 +708,7 @@ impl CallState {
         [
             ("calls", i.calls.len()),
             ("topologies", i.topologies.len()),
+            ("backed", i.topologies.listed()),
             ("sip_index", i.sip_index.len()),
             ("indexed", i.indexed.len()),
             ("locks", i.locks.len()),

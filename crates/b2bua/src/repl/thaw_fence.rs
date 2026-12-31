@@ -23,7 +23,8 @@
 //!   its SIP). A
 //!   turn acts off the node only through its commit and the outbox, so the
 //!   dispatcher holds nothing.
-//! - **After the answer**, each call the peer backs, and each call this node
+//! - **After the answer**, each call the peer backs, marked before the held
+//!   work proceeds, and each call this node
 //!   reclaims whenever it does, reads its stored record at the start of a turn
 //!   and before that turn lands, until one that finds no write of the backup
 //!   past its live copy writes the call ([`rechecks`](ThawFence::rechecks)), and
@@ -40,7 +41,7 @@
 //!
 //! [`ReplCommand::CaughtUp`]: crate::router::ReplCommand::CaughtUp
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +99,7 @@ struct State {
     last_gap: Option<(Instant, Instant)>,
     /// The calls whose next landing reads their stored record first, each with
     /// the last write of its backup a turn met ahead.
-    rechecked: HashMap<String, Option<i64>>,
+    rechecked: BTreeMap<String, Option<i64>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -201,27 +202,6 @@ impl ThawFence {
             asked = entry.asked;
         });
         asked
-    }
-
-    /// The router read `peer`'s stream answer the catch-up `asked`: each
-    /// call `peer` backs is rechecked from now, before any work the catch-up
-    /// held proceeds.
-    pub(crate) fn caught_up(&self, peer: &str, asked: u64) {
-        if !self.0.state.borrow().peers.get(peer).is_some_and(|e| asked > e.answered) {
-            return;
-        }
-        let mut gone = self.0.state.borrow().rechecked.clone();
-        gone.retain(|call_ref, _| self.0.calls.topology(call_ref).is_none());
-        let backed = self.0.calls.backed_by(&self.0.self_ordinal, peer);
-        self.0.state.send_if_modified(|s| match s.peers.get_mut(peer) {
-            Some(entry) if asked > entry.answered => {
-                entry.answered = asked;
-                s.rechecked.retain(|call_ref, _| !gone.contains_key(call_ref));
-                s.rechecked.extend(backed.into_iter().map(|call_ref| (call_ref, None)));
-                true
-            }
-            _ => false,
-        });
     }
 
     /// Resolves once a catch-up of `peer` later than `opened` is asked.
@@ -435,6 +415,7 @@ impl ThawFence {
     }
 }
 
+mod answer;
 #[cfg(test)]
 #[path = "thaw_fence_tests.rs"]
 mod tests;

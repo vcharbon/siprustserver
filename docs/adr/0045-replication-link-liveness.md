@@ -88,7 +88,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    and none when the backup wrote the call meanwhile: the backup's write is
    the record. A turn's outbox entry queued before that write sends none of
    the turn's SIP.
-   After the answer, each call the backup backs or this node reclaims keeps
+   After the answer, read in batches first, each call the backup backs or this node
+   reclaims keeps
    that check until a turn that finds no backup write past its live copy
    writes it, and is under it again once a meeting waits at the readmission
    gate. The copies also meet at the start of a checked turn, under its lock.
@@ -100,11 +101,11 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    Its events stay in order; past 32 they move to its own queue and its
    bounds, its turn waiting at the commit on a dispatcher permit: one call per
    8 permits at a time, past which it refuses what a full queue would. Freed
-   events are taken 64 per turn of the loop.
+   events are taken 64 per turn.
    An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
-   backup wrote nothing of, a batch of calls per turn of the loop: a copy taken
+   backup wrote nothing of, a batch per turn: a copy taken
    over on the verdict stands down on it (ADR-0047 D7).
 
 ### Settings and their env keys

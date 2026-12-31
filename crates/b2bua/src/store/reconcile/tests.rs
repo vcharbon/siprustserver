@@ -133,7 +133,7 @@ fn the_envelope_of_a_call_that_is_gone_is_dropped() {
 
     let fixed = state.reconcile(9);
     assert_eq!(fixed.orphan_envelopes, 1, "{fixed:?}");
-    assert!(!state.locked().topologies.contains_key("a"), "a's envelope is dropped");
+    assert!(state.locked().topologies.get("a").is_none(), "a's envelope is dropped");
     assert!(state.topology("b").is_some(), "a resident call's envelope stays");
     assert!(state.reconcile(10).is_clean(), "the store is whole again");
 }
