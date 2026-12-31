@@ -16,11 +16,27 @@ pub struct KeyLengthError {
     pub salt: usize,
 }
 
-/// The key given as a new one is the one the context runs under: its indices
-/// were used, and that context is the one to keep.
+/// Why a context takes no new key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the master key is the one the context already runs under")]
-pub struct SameKey;
+pub enum RekeyError {
+    /// The key is the one the context runs under, or one a context before it
+    /// ran under: its indices were used.
+    #[error("the master key already served the session")]
+    SameKey,
+    /// The session ran under [`MAX_KEYS`] keys: it takes no other, since each
+    /// is told from all those before it.
+    #[error("the session ran under as many master keys as it may")]
+    TooManyKeys,
+}
+
+/// The key given as restated is not the one the context runs under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the master key is not the one the context runs under")]
+pub struct OtherKey;
+
+/// The master keys one session runs under, from a context of `new` through
+/// every `rekeyed` after it.
+pub const MAX_KEYS: usize = 64;
 
 /// The packets a master key serves (RFC 4568 §6.1): fewer than this many SRTP
 /// packets and fewer than this many SRTCP packets.

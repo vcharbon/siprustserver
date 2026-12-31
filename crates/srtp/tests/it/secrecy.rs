@@ -2,7 +2,7 @@
 //! from one, prints: the whole text, so a byte of key in it fails.
 
 use srtp::sdes::{read, write, SdesError};
-use srtp::{Lifetime, MasterKey, Mki, SameKey, Suite};
+use srtp::{Lifetime, MasterKey, Mki, RekeyError, Suite};
 
 use crate::common::{ends, key, protected_rtp, rtp, unprotected_rtp};
 
@@ -25,8 +25,10 @@ fn no_debug_prints_key_material() {
     unprotected_rtp(&mut receiver, &packet).expect("taken");
     assert_eq!(format!("{sender:?}"), "Protector { suite: AeadAes128Gcm, sources: 1, .. }");
     assert_eq!(format!("{receiver:?}"), "Unprotector { suite: AeadAes128Gcm, sources: 1, .. }");
+    let other = sender.restated(key(suite, 2)).expect_err("a key it does not hold");
+    assert_eq!(format!("{other:?}"), "OtherKey");
     let same = sender.rekeyed(key(suite, 1)).expect_err("the key it holds");
-    assert_eq!((same, format!("{same:?}")), (SameKey, "SameKey".to_owned()));
+    assert_eq!((same, format!("{same:?}")), (RekeyError::SameKey, "SameKey".to_owned()));
 }
 
 /// Neither form of an error says a byte of what it refused.

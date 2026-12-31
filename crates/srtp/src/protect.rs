@@ -7,7 +7,7 @@ use rtp_wire::{demux, Demux, RtpPacket, Ssrc};
 
 use crate::budget::PacketsLeft;
 use crate::index::Window;
-use crate::key::{fill, MasterKey, SameKey};
+use crate::key::{fill, MasterKey, OtherKey, RekeyError};
 use crate::located::{Clear, Located, ENCRYPTED, RTCP_CLEAR_LEN};
 use crate::refusal::Refusal;
 use crate::session::Session;
@@ -59,8 +59,16 @@ impl Protector {
     /// numbers it used and its SRTCP index with it (RFC 3711 §3.3.1, §3.4), and
     /// the packets of the new key are counted from 0. A source that used its
     /// last index stays refused.
-    pub fn rekeyed(&self, key: MasterKey) -> Result<Self, SameKey> {
+    pub fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
         Ok(Self { session: self.session.rekeyed(key)?, sources: self.sources.carried(Sent::clone) })
+    }
+
+    /// Takes the key this context runs under as a new description states it, with
+    /// another MKI or lifetime. Those two alone change: every counter, every
+    /// number used and every packet counted stays, so a lifetime already spent
+    /// leaves the key used up. Another key is refused, and changes nothing.
+    pub fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
+        self.session.restated(key)
     }
 
     /// Whether `key` is the one this context runs under, whatever its lifetime

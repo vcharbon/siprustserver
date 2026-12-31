@@ -2,7 +2,7 @@
 
 use crate::budget::Budget;
 use crate::identity::Identity;
-use crate::key::{MasterKey, SameKey};
+use crate::key::{MasterKey, OtherKey, RekeyError};
 use crate::mki::Mki;
 use crate::refusal::Refusal;
 use crate::suite::Suite;
@@ -29,11 +29,15 @@ impl Session {
 
     /// The session that follows this one under a new `key`. The key this one
     /// holds is refused: its indices would be free to use again.
-    pub(crate) fn rekeyed(&self, key: MasterKey) -> Result<Self, SameKey> {
+    pub(crate) fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
         if self.holds(&key) {
-            return Err(SameKey);
+            return Err(RekeyError::SameKey);
         }
         Ok(Self::open(key))
+    }
+
+    pub(crate) fn restated(&mut self, _key: MasterKey) -> Result<(), OtherKey> {
+        Err(OtherKey)
     }
 
     pub(crate) fn holds(&self, key: &MasterKey) -> bool {

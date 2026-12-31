@@ -71,7 +71,7 @@ mod unprotect;
 
 pub use budget::PacketsLeft;
 pub use index::REPLAY_WINDOW;
-pub use key::{KeyLengthError, Lifetime, MasterKey, SameKey};
+pub use key::{KeyLengthError, Lifetime, MasterKey, OtherKey, RekeyError, MAX_KEYS};
 pub use mki::Mki;
 pub use protect::Protector;
 pub use refusal::Refusal;

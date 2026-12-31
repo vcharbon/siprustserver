@@ -2,7 +2,7 @@
 //! before, what starts again, and how a key held already is told.
 
 use srtp::{
-    Lifetime, MasterKey, Mki, PacketsLeft, Protector, Refusal, SameKey, Suite, Unprotector,
+    Lifetime, MasterKey, Mki, PacketsLeft, Protector, Refusal, RekeyError, Suite, Unprotector,
 };
 
 use crate::common::{
@@ -172,8 +172,8 @@ fn the_key_held_is_no_new_key() {
     for suite in Suite::ALL {
         let (sender, receiver) = ends(suite, 1);
         let again = || old(suite).with_lifetime(lifetime).with_mki(mki.clone());
-        assert_eq!(sender.rekeyed(again()).map(|_| ()), Err(SameKey));
-        assert_eq!(receiver.rekeyed(again()).map(|_| ()), Err(SameKey));
+        assert_eq!(sender.rekeyed(again()).map(|_| ()), Err(RekeyError::SameKey));
+        assert_eq!(receiver.rekeyed(again()).map(|_| ()), Err(RekeyError::SameKey));
         assert!(sender.holds(&again()) && receiver.holds(&again()));
     }
 }

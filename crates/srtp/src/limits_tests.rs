@@ -72,7 +72,7 @@ fn appendix_a_estimates_at_its_edges() {
 }
 
 /// The indices tried for a source with no packet taken: where the carried
-/// counter gives none, only counter 0 is left.
+/// counter gives none but counter 0, those of a source never heard.
 #[test]
 fn the_first_indices_at_their_edges() {
     let counter = |roc: u64, seq: u64| roc << 16 | seq;
@@ -82,7 +82,11 @@ fn the_first_indices_at_their_edges() {
         (100, Some(counter(5, 60_000)), (counter(6, 100), Some(100))),
         (60_001, Some(counter(0, 60_000)), (60_001, None)),
         (65_000, Some(5), (65_000, None)),
-        (0, Some(LAST_SRTP), (0, None)),
+        (60_000, Some(LAST_SRTP - 65_535), (60_000 | 0xffff_fffe_0000, Some(60_000))),
+        (0, Some(LAST_SRTP), (0, Some(counter(1, 0)))),
+        (14, Some(20_000), (14, Some(counter(1, 14)))),
+        (32_767, Some(20_000), (32_767, Some(counter(1, 32_767)))),
+        (32_768, Some(20_000), (32_768, None)),
     ] {
         assert_eq!(first_indices(seq, carried), tried, "{seq} {carried:?}");
     }
