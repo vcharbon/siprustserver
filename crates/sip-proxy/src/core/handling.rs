@@ -1,11 +1,9 @@
 //! What the recv loop does of one message, behind a panic boundary (ADR-0051 §5): a panic there
-//! costs that message, counted, and the loop goes on ([`PanicRun`] bounds how long). Where
-//! nothing had left for it, its sender is told what it is owed
+//! costs that message, counted, and the loop goes on ([`shared_loop::PanicRun`] bounds how long).
+//! Where nothing had left for it, its sender is told what it is owed
 //! ([`refuse_panicked`](ProxyCore::refuse_panicked)): a second panic there is counted and leaves
 //! it untold. What a handling cut short had written stays, as after an answer that got lost: a
 //! refusal its next copy draws, a token spent.
-//!
-//! [`PanicRun`]: super::panic_run::PanicRun
 
 use std::any::Any;
 use std::net::SocketAddr;
@@ -13,6 +11,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 
 use futures_util::FutureExt;
+use shared_loop::Handled;
 use sip_message::{Bytes, Method, SipMessage, SipParseError, SipParser};
 use sip_net::{framing_of, parse_datagram, ParserPanicked, UdpPacket};
 
@@ -29,18 +28,6 @@ pub(super) enum Work {
     Received(UdpPacket, Face),
     /// A message for the outside face that no connection carried.
     Missed(Missed),
-}
-
-/// How the handling of one message ended.
-pub(super) enum Handled {
-    /// A message of a call is routed, answered or dropped.
-    Served,
-    /// So is an OPTIONS or the answer to one, a message that does not parse, or one a
-    /// connection or another proxy left undelivered.
-    Taken,
-    /// The handling unwound with this panic, on a message of `call`: `None` where none reads,
-    /// and for an OPTIONS or the answer to one, which is of no call.
-    Panicked { panic: Box<dyn Any + Send>, call: Option<String> },
 }
 
 /// What is kept of a [`Work`] while it is handled, for its end where that panics.
@@ -86,7 +73,8 @@ impl ProxyCore {
 
     /// Route the message of `work`, which came as `came` says, or answer or drop it: parsed
     /// once, a refused one answered or dropped (ADR-0054), one the parser panics on dropped
-    /// and counted.
+    /// and counted. An OPTIONS or the answer to one, a message that does not parse, or one a
+    /// connection or another proxy left undelivered, shows no call served.
     pub(super) async fn handle(&self, work: Work, came: &Came) -> Handled {
         self.has_sent.store(false, Ordering::Relaxed);
         let (pkt, face) = match work {

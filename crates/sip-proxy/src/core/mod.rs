@@ -34,7 +34,6 @@ mod maddr_tests;
 mod named_worker_face_tests;
 #[cfg(test)]
 mod owner_rule_tests;
-mod panic_run;
 #[cfg(test)]
 mod panicking_registry_tests;
 mod request;
@@ -56,7 +55,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use shared_loop::{AbortOnDrop, LoopPulse};
+use shared_loop::{AbortOnDrop, LoopPulse, PanicRun};
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::Bytes;
@@ -80,7 +79,6 @@ use crate::worker_signs::WorkerSigns;
 pub use builder::ProxyCoreBuilder;
 use connections::Whose;
 use handling::Work;
-use panic_run::PanicRun;
 use undelivered::Missed;
 
 /// The per-peer bucket a failed send belongs in: an oversize datagram accuses
@@ -469,7 +467,7 @@ impl ProxyCore {
         let _stats_guard = AbortOnDrop(stats);
 
         let mut unreached = self.watch_unreached();
-        let mut panics = PanicRun::default();
+        let mut panics = PanicRun::new("the recv shard only panics: it ends");
         loop {
             let work = match &self.external {
                 Some(ext) => tokio::select! {

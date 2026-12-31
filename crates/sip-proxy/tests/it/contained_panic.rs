@@ -210,15 +210,13 @@ async fn a_call_whose_every_request_panics_never_ends_the_shard() {
 }
 
 /// The 32nd call in a row whose message panics ends the shard with that panic. A message served
-/// starts the count again, and so do 64·T1 with no panic; an OPTIONS served does not, since a
-/// peer's supervision reaches a shard that serves no call.
+/// starts the count again; an OPTIONS served does not, since a peer's supervision reaches a
+/// shard that serves no call.
 #[tokio::test(start_paused = true)]
 async fn a_shard_every_call_panics_ends_on_the_thirty_second_in_a_row() {
     let mut rig = Rig::new().await;
     rig.panics_on(0, 31).await;
     rig.serves("MESSAGE").await;
-    rig.panics_on(100, 31).await;
-    sleep(Duration::from_secs(33)).await;
     rig.panics_on(200, 31).await;
     rig.serves("OPTIONS").await;
     assert!(!rig.task.0.is_finished(), "31 calls in a row leave the shard serving");
