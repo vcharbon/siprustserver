@@ -50,7 +50,7 @@ use std::time::Duration;
 use pivot_schema::bundle::{Abandoned, Dir, Failure, RunConfig, RunTiming, RunVerdict};
 use scenario_harness::absorption::{Absorption, SeenBy, WireEntry};
 use scenario_harness::Agent;
-use sip_message::{SipMessage, SipResponse};
+use sip_message::{SipMessage, SipResponse, Transport};
 use tokio::time::Instant;
 
 use crate::early::{EarlyDialogs, LearnedForks};
@@ -318,11 +318,12 @@ impl<'a, 'p> Runner<'a, 'p> {
                 instance.recording().declare(id);
             }
             let route_target = lane.route_target_of(id);
-            let addr = lane.agents.get(&actor).map(Agent::addr).unwrap_or(route_target);
-            stacks.insert(
-                id.clone(),
-                LegStack::new(id.clone(), addr, route_target, &nonce, String::new(), String::new()),
-            );
+            let agent = lane.agents.get(&actor);
+            let addr = agent.map_or(route_target, Agent::addr);
+            let stack =
+                LegStack::new(id.clone(), addr, route_target, &nonce, String::new(), String::new());
+            let over = agent.map_or(Transport::Udp, Agent::transport);
+            stacks.insert(id.clone(), stack.over(over));
         }
         let early = EarlyDialogs::mint(instance.plan().steps(), &nonce);
         // An ANSWERED fork's tag is minted before the run speaks, so
