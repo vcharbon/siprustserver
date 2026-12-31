@@ -12,7 +12,8 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use crate::sdp_address::{address_type, connection_ip, multiplexes, rtcp_received_at};
+use crate::sdp_address::{connection_ip, multiplexes, rtcp_received_at};
+use crate::sdp_connection::address_type;
 use crate::sdp_doc::{extract_direction, media_line, parse_sdp_body, MediaLine, SdpDirection};
 
 /// What an author states of its anchored stream.

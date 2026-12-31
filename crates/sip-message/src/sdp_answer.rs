@@ -13,7 +13,7 @@
 //! are carried byte for byte except the ones an answer must change. Pure and
 //! deterministic: no clocks, no randomness, no I/O.
 
-use crate::sdp_address::rejected_connection;
+use crate::sdp_connection::rejected_connection;
 use crate::sdp_doc::{
     direction_of, extract_cryptos, extract_rtpmaps, parse_sdp_body, stated_direction, MediaLine,
     SdpDirection, Sections,
