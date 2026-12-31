@@ -8,7 +8,7 @@ use std::sync::Arc;
 use b2bua::anchor::{AnchorPort, MediaSecurity, SideSecurity, SrtpSuite};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{B2buaSut, FakeSecuringPort, ToldSecurity};
+use b2bua_harness::{B2buaSut, B2buaSutBuilder, FakeSecuringPort, ToldSecurity};
 use call::features::FeatureActivations;
 use scenario_harness::run::RunReport;
 use scenario_harness::WaiverScope;
@@ -61,6 +61,11 @@ impl Secured {
             });
             B2buaSut::builder(Arc::new(decision.build())).keep_terminated_calls()
         };
+        Self::deciding(name, build).await
+    }
+
+    /// The scene `name`, its B2BUA the one `build` makes from bob's port.
+    pub async fn deciding(name: &str, build: impl FnOnce(u16) -> B2buaSutBuilder) -> Self {
         let mut kept = None;
         let keyed = |anchor| {
             let port = FakeSecuringPort::over(Arc::new(anchor));
