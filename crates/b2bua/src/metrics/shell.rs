@@ -5,6 +5,7 @@
 use super::catalogue::shell::{
     POISONED_LOCK_RECOVERIES, STORE_POISONED_LOCK_RECOVERIES, TASK_RESTARTS,
 };
+use super::LimiterTask;
 
 /// Append the three families, one series per named lock or task.
 pub(super) fn render(s: &mut String) {
@@ -31,6 +32,19 @@ pub fn shell_faults() -> u64 {
 }
 
 impl super::B2buaMetrics {
+    /// What panicked of the worker and was contained: on a call's path, on an
+    /// entry of a replication stream, in a sweep, in a takeover, or in a task that
+    /// talks to the limiter.
+    pub fn contained_panics_total(&self) -> u64 {
+        let limiter = LimiterTask::ALL.map(|task| self.limiter().task_restarts_total(task));
+        self.handler_panics_total()
+            + self.repl_record_panics_total()
+            + self.replica_reap_panics_total()
+            + self.reaper_sweep_panics_total()
+            + self.departure_takeover_panics_total()
+            + limiter.iter().sum::<u64>()
+    }
+
     /// The store entries the reaper sweep corrected, every kind.
     pub fn store_reconciled_total(&self) -> u64 {
         self.store_reconciled_orphan_stamps_total()

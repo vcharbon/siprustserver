@@ -51,11 +51,10 @@ struct Watched {
 }
 
 impl Watched {
-    /// What panicked of it and was contained: turns of its calls and of its
-    /// transactions, entries of its replication streams.
+    /// What panicked of it and was contained.
     fn panics(&self) -> u64 {
         let (worker, txn) = &self.metrics;
-        worker.handler_panics_total() + worker.repl_record_panics_total() + txn.turn_panics()
+        worker.contained_panics_total() + txn.turn_panics()
     }
 }
 

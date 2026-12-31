@@ -401,6 +401,7 @@ async fn a_call_ending_during_a_limiter_outage_is_not_delayed_by_the_limiter() {
 async fn a_release_sender_that_panics_is_restarted_and_the_release_lands() {
     let s =
         Scene::with_client("release-queue-drainer-restart", |_| {}, panic_on_first_release).await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
     s.rig.expect_holds([1, 1, 1], "the call holds its three limiters").await;
     s.hang_up(&mut dialog).await;

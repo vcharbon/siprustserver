@@ -97,10 +97,20 @@ impl B2buaSut {
             && self.live.now().unborn_calls() == 0
     }
 
-    /// Declare that this test makes a turn of the SUT panic on purpose: the
-    /// calls-reaped oracle no longer asserts check 11.
+    /// Declare that this test makes a turn of the SUT, or a task its calls share,
+    /// panic on purpose: the calls-reaped oracle no longer asserts check 11.
     pub fn expect_handler_panics(&self) {
         self.shell.panics_declared.store(true, Ordering::Relaxed);
+    }
+
+    /// What panicked and was contained, on every incarnation of the worker and on
+    /// its backup.
+    fn contained_panics(&self) -> u64 {
+        let backup = self
+            .backup
+            .as_ref()
+            .map_or(0, |(worker, txn)| worker.contained_panics_total() + txn.turn_panics());
+        self.metrics.contained_panics_total() + self.live.txn_turn_panics() + backup
     }
 
     /// The metrics of the backup of a SUT that has one, under a replay.
@@ -178,7 +188,7 @@ impl B2buaSut {
         // 8. the store's sweep corrected nothing, and no lock was poisoned nor
         //    a supervised task restarted: each is a defect unless declared.
         self.shell.assert_none(&self.metrics);
-        let panics = self.metrics.handler_panics_total() + self.txn_metrics().turn_panics();
+        let panics = self.contained_panics();
         assert!(
             panics == 0 || self.shell.panics_declared.load(Ordering::Relaxed),
             "handler defect: {panics} turn(s) of the SUT panicked"

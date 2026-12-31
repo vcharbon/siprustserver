@@ -1,17 +1,23 @@
 //! The worker a SUT runs now: its one core, or under a replay that restarts
 //! the worker ([`crate::pair`]) the last one started.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use b2bua::limiter::LimiterWorker;
 use b2bua::B2buaCore;
+use sip_txn::TransactionMetrics;
 
 use crate::failure_view::LiveCalls;
 
 /// The live core, shared with what restarts it. A core replaced here is
-/// dropped, as a dead process's memory goes.
+/// dropped, as a dead process's memory goes, but for what its transaction layer
+/// counted.
 #[derive(Clone)]
-pub(crate) struct LiveCore(Arc<RwLock<Arc<B2buaCore>>>, LiveLimiter);
+pub(crate) struct LiveCore(
+    Arc<RwLock<Arc<B2buaCore>>>,
+    LiveLimiter,
+    Arc<Mutex<Vec<TransactionMetrics>>>,
+);
 
 /// The live core's handle on its call limiter, which keeps no worker alive.
 #[derive(Clone)]
@@ -26,7 +32,7 @@ impl LiveLimiter {
 impl LiveCore {
     pub(crate) fn new(core: B2buaCore) -> Self {
         let limiter = LiveLimiter(Arc::new(RwLock::new(core.limiter().clone())));
-        Self(Arc::new(RwLock::new(Arc::new(core))), limiter)
+        Self(Arc::new(RwLock::new(Arc::new(core))), limiter, Arc::default())
     }
 
     pub(crate) fn now(&self) -> Arc<B2buaCore> {
@@ -54,7 +60,16 @@ impl LiveCore {
         })
     }
 
+    /// The turns of the transaction layer that panicked, on every core so far.
+    pub(crate) fn txn_turn_panics(&self) -> u64 {
+        let replaced = self.2.lock().expect("the cores replaced");
+        let before: u64 = replaced.iter().map(TransactionMetrics::turn_panics).sum();
+        before + self.now().txn_metrics().turn_panics()
+    }
+
     pub(crate) fn replace(&self, next: B2buaCore) {
+        let gone = self.now().txn_metrics().clone();
+        self.2.lock().expect("the cores replaced").push(gone);
         *self.1 .0.write().expect("the live limiter") = next.limiter().clone();
         *self.0.write().expect("the live core") = Arc::new(next);
     }
