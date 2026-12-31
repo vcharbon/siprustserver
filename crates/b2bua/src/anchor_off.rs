@@ -25,6 +25,11 @@ pub(crate) fn releases_in(_effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForg
     Vec::new()
 }
 
+/// None is: no relay is told anything without the feature.
+pub(crate) fn is_statement(_effect: &FireAndForgetEffect) -> bool {
+    false
+}
+
 /// Flushes nothing: no relay command is queued without the feature.
 pub(crate) async fn flush(_ctx: &RouterCtx, _within: Duration) -> ReleaseFlush {
     ReleaseFlush::default()
