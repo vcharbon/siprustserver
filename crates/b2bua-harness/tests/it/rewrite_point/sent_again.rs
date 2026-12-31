@@ -1,7 +1,8 @@
 //! A request this stack sends again from its record passes the rewrite point
 //! once: the copy that leaves again is the request as it left, the point's
-//! edits included, changed only in its CSeq, its Via and, after a target
-//! refresh, its Request-URI (ADR-0073, ADR-0075). A request kept unsent and
+//! edits included, changed only in its CSeq, its Via, after a target refresh
+//! its Request-URI (ADR-0073, ADR-0075), and the lines of a session timer this
+//! stack runs, written as it lands (ADR-0094). A request kept unsent and
 //! sent first from its record passes the point on that send. A counting
 //! point, which writes on each request it is handed one [`PASSED`] line more
 //! than the request carries, shows each pass: a copy carrying two passed it
