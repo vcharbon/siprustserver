@@ -59,7 +59,7 @@ export interface FuzzReplay {
 }
 
 export interface FuzzCause {
-  /** The words of the draw without which the call does not fail; absent where it did not fail so again, or not often enough to tell: `steps` says which. */
+  /** The words of the draw without which the call does not fail, or how long a plain call lasts, or how many messages it has, when it fails so too; absent where it did not fail so again, or not often enough to tell: `steps` says which. */
   readonly needs?: string
   /** What writes a case that holds these words: `examples("fuzz")` has one of `defineBasicCase`, `examples("flow")` one of `CallFlow`. `none` where a case cannot: a network that loses messages, an odd layout of a message, audio. */
   readonly form?: "defineBasicCase" | "CallFlow" | "none"
@@ -102,7 +102,7 @@ export interface Jobs {
    * Calls a lane's system with legal calls drawn at random, as a job: it outlives the session.
    * 1. `yield* fuzz({ lane })` answers the job's number, and `(yield* job(12)).ended()` waits for its end. `stop` of `job:12` ends its calls, then the job; a stopped job lists no failure.
    * 2. `failures()` of the job groups its failed calls. Of one, `ladder()` draws the call and `replay()` places it again. Both `replay` and `minimise` take the lane as `run` does.
-   * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages. They are not yet the cause: what `minimise()` prints says what to try first.
+   * 3. `minimise()` names the words of the draw that the failure needs. Read in the ladder what they put in the messages. Where it finds that a plain call as long, or one of as many messages, fails too, it names that length or that count in place of the words: a word then only made the call longer, or added messages.
    * 4. To keep it, write that call as a case in a file of the workspace, in the `form` that `minimise()` names, with what the right system sends as its steps and checks. `load` and `run` it: it fails until the system is corrected. Commit the file.
    */
   fuzz(options: FuzzOptions): Effect.Effect<StartedJob, JobRefused>

@@ -27,8 +27,8 @@ const timesOf = (options: { readonly times?: number } | undefined): ReadonlyArra
 const JUDGED = /^read (.+)\/TRIAGE\.md$/m
 const NEEDS = /^needs: (.*)$/m
 
-/** What `callfuzz-out minimise` names where the plainest call that is answered fails, and the shape word a basic case holds beside it. */
-const BASIC = /^(?:nothing it drew: the plainest call fails so|end=callee-bye)$/
+/** What `callfuzz-out minimise` names where the plainest call that is answered fails, or a plain call once it lasts, and the shape word a basic case holds beside it. */
+const BASIC = /^(?:nothing it drew: (?:the plainest call fails so|a plain call (?:held|that rang) .*)|end=callee-bye)$/
 
 /**
  * The words of a draw that no case holds: a network that loses, repeats or
@@ -49,14 +49,8 @@ const BEYOND_CASES = new RegExp(
 /** The form of a case that holds a call of which `needs` is left. */
 const formOf = (needs: string): NonNullable<FuzzCause["form"]> => (BASIC.test(needs) ? "defineBasicCase" : BEYOND_CASES.test(needs) ? "none" : "CallFlow")
 
-/** What follows the line of the needs where a word is left: it may be no cause. */
-const NO_CAUSE = "These words are not yet a cause: they may only make the call longer, or add messages. Before you name one, try a plain call as long, and one with as many messages."
-
-/** `said` with {@link NO_CAUSE} under its needs, but where the plainest call fails too. */
-const warned = (said: string): string => said.replace(NEEDS, (line, needs: string) => (needs.startsWith("nothing it drew: the plainest") ? line : `${line}\n${NO_CAUSE}`))
-
 const KEEPS: Readonly<Record<NonNullable<FuzzCause["form"]>, string>> = {
-  defineBasicCase: "`defineBasicCase` holds it: `examples(\"fuzz\")` writes one.",
+  defineBasicCase: "`defineBasicCase` holds it: `examples(\"fuzz\")` writes one. Where the needs state how long the call rang or was held, give that in its `params`, `{ ringsMs, holdsMs }`.",
   CallFlow: "`CallFlow` holds it: `examples(\"flow\")` writes one.",
   none: "No case holds it: a case has a network that loses nothing, lays a message out one way and says no audio of its own. Keep its seed and the last command above."
 }
@@ -143,7 +137,7 @@ class Cause implements FuzzCause {
   readonly steps: string
 
   constructor(needs: string | undefined, said: string) {
-    this.steps = warned(said)
+    this.steps = said
     if (needs === undefined) return
     this.needs = needs
     this.form = formOf(needs)

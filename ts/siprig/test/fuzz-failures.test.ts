@@ -58,6 +58,11 @@ describe("a failed call placed again", () => {
 describe("a failed call reduced", () => {
   it.each([
     ["nothing it drew: the plainest call fails so", "defineBasicCase"],
+    ["nothing it drew: a plain call held 3.2 s fails so", "defineBasicCase"],
+    ["nothing it drew: a plain call that rang 5.1 s fails so", "defineBasicCase"],
+    ["nothing it drew: a plain call held 3.2 s fails so, and so does a plain call of 14 messages", "defineBasicCase"],
+    ["nothing it drew: a plain call of 14 messages fails so", "CallFlow"],
+    ["cancel+2796ms (no CANCEL was sent)", "CallFlow"],
     ["end=callee-bye", "defineBasicCase"],
     ["win=later-fork, 1xx=reliable", "CallFlow"],
     ["hdr:emoji, end=callee-bye", "CallFlow"],
@@ -70,7 +75,6 @@ describe("a failed call reduced", () => {
       const cause = yield* (yield* failureSaying(`needs ${needs.replaceAll("/", " ")}`, `  1. 3 of 3 as drawn\nneeds: ${needs}\n`)).minimise()
       expect([cause.needs, cause.form]).toEqual([needs, form])
       expect(inspect(cause)).toContain(form === "none" ? "No case holds it" : `\`${form}\` holds it`)
-      expect(cause.steps.includes(`needs: ${needs}\nThese words are not yet a cause`)).toBe(!needs.startsWith("nothing it drew"))
     })))
 
   it("says that it did not fail again, and needs nothing known", () =>
