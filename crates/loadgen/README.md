@@ -205,15 +205,29 @@ ratio stays above 99 % at the default loss rate, and a value well below is an
 
 ### Calls over TCP and TLS
 
-`--transport tcp` or `tls` puts every party on connections. Each party opens one to each
-`--outside <name>@<ip>:<port>` (repeatable, `--target` among them), opens it again at once when it
-ends, and answers on the connection a request came on. Over TLS, `--tls-dir` holds `ca.pem` and
-the certificate and key of `alice`, `bob` and `charlie`: each party proves its name and checks
-the one of the address. The run starts once every connection is open. Each party then sends an
-OPTIONS on each every 20 s, in no call's record. The flags that lose, copy
-or delay datagrams are refused.
+`--transport tcp` or `tls` puts every party on connections, `--party-transport alice=tls,bob=udp`
+the ones it names in place of it. A party on connections opens one to each
+`--outside <name>@<ip>:<port>` (repeatable), opens it again at once when it ends, and answers on
+the connection a request came on. An address that ends in `/tcp` or `/tls` is for the parties
+over that one alone. The caller's `--target` is among its own. Over TLS, `--tls-dir` holds
+`ca.pem` and the certificate and key of each party on it, by its name: `alice`, `bob`,
+`charlie`. Each proves its name and checks the one of the address. The run starts once every
+connection is open. Each party then sends an OPTIONS on each every 20 s, in no call's record.
 
-`<out-dir>/connections.jsonl` says when each connection opened and ended, and how.
+`--no-listen bob` is a party the system never connects to: its calls come on the connections it
+opened. One the system opens to it is closed with nothing read, and the calls go on.
+
+A connection loses, copies and delays nothing, and what `--auto-retransmit` sends again hop by
+hop goes again over UDP alone. The flags that change datagrams act on the parties on UDP, and
+are refused where there is none.
+
+`<out-dir>/connections.jsonl` says when each connection opened and ended, and how, and each one
+refused. The report's headline and the run's last line count the refused ones.
+
+```bash
+loadgen --target 192.0.2.5:5061 --party-transport alice=tls \
+  --outside sip.example@192.0.2.5:5061 --tls-dir certificates
+```
 
 ### Realistic timers and the long recorded call
 

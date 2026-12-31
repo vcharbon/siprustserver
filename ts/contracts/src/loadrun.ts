@@ -249,6 +249,8 @@ export const Canaries = Schema.Struct({
   inboxDrops: defaulted(Schema.Int, 0),
   /** Requests the mux answered for an ended call: a retransmission's held final, a CANCEL's 200 or 481. */
   lateAnswered: defaulted(Schema.Int, 0),
+  /** Connections the SUT opened to a party that takes none, each refused. */
+  connectionsRefused: defaulted(Schema.Int, 0),
   /** Calls that reached the ring→answer step (the 18x-delivery denominator). */
   ringingExpected: Schema.Int,
   /** Of those, how many saw the 18x ringing provisional. A RATE gated at >99%. */
@@ -443,6 +445,7 @@ export const loadRunIndexJson = (index: LoadRunIndex): Record<string, unknown> =
       dropsOut: index.canaries.dropsOut,
       inboxDrops: index.canaries.inboxDrops,
       lateAnswered: index.canaries.lateAnswered,
+      connectionsRefused: index.canaries.connectionsRefused,
       ringingExpected: index.canaries.ringingExpected,
       ringingReceived: index.canaries.ringingReceived
     },

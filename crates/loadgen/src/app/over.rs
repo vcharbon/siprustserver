@@ -206,7 +206,7 @@ pub(super) fn fabric(
         return Err(refused(format!("--target {target} is no --outside address of {CALLER}")));
     }
     if changes_datagrams && parties.iter().all(|party| party.over != Over::Udp) {
-        let why = "a loss, a copy and a delay are of datagrams: no party is on UDP";
+        let why = "a loss, a copy, a delay and an echo are of datagrams: no party is on UDP";
         return Err(refused(why.to_string()));
     }
     let connected = parties.iter().filter(on_connections);

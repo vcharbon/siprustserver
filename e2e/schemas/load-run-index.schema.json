@@ -128,6 +128,13 @@
       "description": "The run's cross-call health canaries — the first things a triager scans.",
       "type": "object",
       "properties": {
+        "connectionsRefused": {
+          "description": "Connections the SUT opened to a party that takes none, each refused.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "dropsIn": {
           "description": "Inbound datagrams discarded by the simulated packet-loss model (0 when\nloss is off).",
           "type": "integer",
