@@ -44,7 +44,9 @@
 //! crash of the node stops it with the call work it runs. Each call is taken under its
 //! per-call lock, so the sweep and the call's own turns never interleave, and
 //! in a subtask of its own: a call whose takeover panics costs that call only,
-//! counted, and the sweep goes on with the next.
+//! counted, and the sweep goes on with the next. A call whose lock another task
+//! holds costs that call only too: its subtask waits for the lock while the
+//! sweep goes on ([`held_lock`]).
 
 use std::future::Future;
 use std::sync::Arc;
@@ -61,7 +63,10 @@ use super::undecided::{is_undecided, settle_undecided};
 use super::RouterCtx;
 use crate::rules::actions::possibly_confirmed;
 use crate::store::PartitionRole;
+use held_lock::HeldLock;
 use shared_loop::AbortOnDrop;
+
+mod held_lock;
 
 /// Whether `call_ref`'s primary is another node that has departed.
 pub(super) fn primary_departed(ctx: &RouterCtx, call_ref: &str) -> bool {
@@ -142,8 +147,8 @@ fn start(ctx: &Arc<RouterCtx>, ordinal: &str, cause: Cause) -> bool {
     let task = observe::spawn_keeping_node(async move {
         super::buried_release::release_buried(&task_ctx, &ordinal, None);
         if sweeps {
-            sweep(&task_ctx, &ordinal, cause, refs, move |ctx, call_ref| async move {
-                take_over_one(&ctx, &call_ref, cause).await
+            sweep(&task_ctx, &ordinal, cause, refs, move |ctx, call_ref, lock| async move {
+                take_over_one(&ctx, &call_ref, cause, lock).await
             })
             .await;
         }
@@ -166,46 +171,38 @@ enum Swept {
     PeerReturned,
 }
 
-/// Run `step` over the calls of `refs`, one at a time, each in a subtask of
-/// its own: a step that panics is counted and logged, and the next call is
-/// taken. A step that finds the peer returned ends the run.
-async fn sweep<F, Fut>(
-    ctx: &Arc<RouterCtx>,
-    ordinal: &str,
-    cause: Cause,
-    refs: Vec<String>,
-    step: F,
-) where
-    F: Fn(Arc<RouterCtx>, String) -> Fut,
-    Fut: Future<Output = Swept> + Send + 'static,
-{
-    let scanned = refs.len();
-    let (mut taken, mut settled, mut discharged, mut panicked) = (0usize, 0usize, 0usize, 0usize);
-    let mut released = 0usize;
-    for (i, call_ref) in refs.into_iter().enumerate() {
-        if i % YIELD_EVERY == YIELD_EVERY - 1 {
-            shared_loop::yield_now().await;
-        }
-        ctx.turn_probe.sweep_step(&ctx.config.self_ordinal).await;
-        let mut run = AbortOnDrop(observe::spawn_keeping_node(step(ctx.clone(), call_ref.clone())));
-        // A crash of the node stops the call in flight with the sweep.
-        ctx.dispatcher.track(run.0.abort_handle());
-        match (&mut run.0).await {
+/// How many calls a sweep served, by what it did with them.
+#[derive(Default)]
+struct Tally {
+    taken: usize,
+    settled: usize,
+    discharged: usize,
+    released: usize,
+    panicked: usize,
+}
+
+impl Tally {
+    /// Count one call's step; whether it found the peer returned. A step that
+    /// panicked is counted and logged.
+    fn note(
+        &mut self,
+        ctx: &RouterCtx,
+        ordinal: &str,
+        call_ref: &str,
+        step: Result<Swept, tokio::task::JoinError>,
+    ) -> bool {
+        match step {
             Ok(Swept::Left) => {}
-            Ok(Swept::Taken) => taken += 1,
-            Ok(Swept::TakenAndSettled) => (taken, settled) = (taken + 1, settled + 1),
-            Ok(Swept::Discharged) => discharged += 1,
-            Ok(Swept::Released) => released += 1,
-            Ok(Swept::PeerReturned) => {
-                tracing::info!(
-                    node = observe::node(),
-                    peer = ordinal,
-                    "the read-dead peer restarted and writes: the sweep stops, its calls are its own"
-                );
-                break;
+            Ok(Swept::Taken) => self.taken += 1,
+            Ok(Swept::TakenAndSettled) => {
+                self.taken += 1;
+                self.settled += 1;
             }
+            Ok(Swept::Discharged) => self.discharged += 1,
+            Ok(Swept::Released) => self.released += 1,
+            Ok(Swept::PeerReturned) => return true,
             Err(e) if e.is_panic() => {
-                panicked += 1;
+                self.panicked += 1;
                 ctx.metrics.bump_departure_takeover_panic();
                 tracing::error!(
                     node = observe::node(),
@@ -216,7 +213,59 @@ async fn sweep<F, Fut>(
             }
             Err(_) => {}
         }
+        false
     }
+}
+
+/// Run `step` over the calls of `refs`, one at a time, each in a subtask of
+/// its own: a step that panics is counted and logged, and the next call is
+/// taken. The next call is taken too while a step waits for its call's lock;
+/// the sweep ends with the last of those. A step that finds the peer returned
+/// ends the run.
+async fn sweep<F, Fut>(
+    ctx: &Arc<RouterCtx>,
+    ordinal: &str,
+    cause: Cause,
+    refs: Vec<String>,
+    step: F,
+) where
+    F: Fn(Arc<RouterCtx>, String, HeldLock) -> Fut,
+    Fut: Future<Output = Swept> + Send + 'static,
+{
+    let scanned = refs.len();
+    let mut tally = Tally::default();
+    let mut behind_a_lock = Vec::new();
+    for (i, call_ref) in refs.into_iter().enumerate() {
+        if i % YIELD_EVERY == YIELD_EVERY - 1 {
+            shared_loop::yield_now().await;
+        }
+        ctx.turn_probe.sweep_step(&ctx.config.self_ordinal).await;
+        let (lock, waits) = HeldLock::new();
+        let task = step(ctx.clone(), call_ref.clone(), lock);
+        let mut run = AbortOnDrop(observe::spawn_keeping_node(task));
+        // A crash of the node stops the call in flight with the sweep.
+        ctx.dispatcher.track(run.0.abort_handle());
+        let done = tokio::select! {
+            biased;
+            done = &mut run.0 => done,
+            Ok(()) = waits => {
+                behind_a_lock.push((call_ref, run));
+                continue;
+            }
+        };
+        if tally.note(ctx, ordinal, &call_ref, done) {
+            tracing::info!(
+                node = observe::node(),
+                peer = ordinal,
+                "the read-dead peer restarted and writes: the sweep stops, its calls are its own"
+            );
+            break;
+        }
+    }
+    for (call_ref, mut run) in behind_a_lock {
+        tally.note(ctx, ordinal, &call_ref, (&mut run.0).await);
+    }
+    let Tally { taken, settled, discharged, released, panicked } = tally;
     match cause {
         Cause::Departed => tracing::info!(
             node = observe::node(),
@@ -258,7 +307,12 @@ async fn sweep<F, Fut>(
 /// copy, and one heard before it may have found no mark, so the copy is offered
 /// the Element as that write
 /// ([`offer_the_element`](super::stand_down::offer_the_element)).
-async fn take_over_one(ctx: &Arc<RouterCtx>, call_ref: &str, cause: Cause) -> Swept {
+async fn take_over_one(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    cause: Cause,
+    lock: HeldLock,
+) -> Swept {
     if peer_returned(ctx, call_ref, cause) {
         return Swept::PeerReturned;
     }
@@ -266,7 +320,7 @@ async fn take_over_one(ctx: &Arc<RouterCtx>, call_ref: &str, cause: Cause) -> Sw
     reanchor(&mut copy.call, skew);
     if finished(&copy.call) {
         return match cause {
-            Cause::Departed => discharge_finished(ctx, call_ref).await,
+            Cause::Departed => discharge_finished(ctx, call_ref, lock).await,
             Cause::ReadDead { .. } => {
                 let still = super::dead_verdict::primary_read_dead(ctx, call_ref);
                 let owed = ended_body::Cause::ReadDead { still };
@@ -286,7 +340,7 @@ async fn take_over_one(ctx: &Arc<RouterCtx>, call_ref: &str, cause: Cause) -> Sw
     if !at_once && !names_request_in_flight(&call) && !awaited {
         return Swept::Left;
     }
-    let _guard = ctx.state.lock(call_ref).await;
+    let _guard = lock.lock(ctx, call_ref).await;
     if peer_returned(ctx, call_ref, cause) {
         return Swept::PeerReturned;
     }
@@ -340,8 +394,8 @@ fn ending_work(call: &Call) -> bool {
 /// since no one else discharges it now. The body is read again under the
 /// lock, which the call's own turns take: one of them may have deleted it
 /// since the sweep's read. An ending body's legs are forced terminal.
-async fn discharge_finished(ctx: &Arc<RouterCtx>, call_ref: &str) -> Swept {
-    let _guard = ctx.state.lock(call_ref).await;
+async fn discharge_finished(ctx: &Arc<RouterCtx>, call_ref: &str, lock: HeldLock) -> Swept {
+    let _guard = lock.lock(ctx, call_ref).await;
     let ended = match ctx.state.peek_replica(call_ref).await {
         Ok((mut ended, skew)) if finished(&ended.call) => {
             reanchor(&mut ended.call, skew);

@@ -380,11 +380,11 @@ async fn a_takeover_that_panics_costs_its_call_only_and_is_counted() {
     let task = tokio::spawn({
         let ctx = ctx.clone();
         async move {
-            sweep(&ctx, "w0", Cause::Departed, refs, move |ctx, call_ref| {
+            sweep(&ctx, "w0", Cause::Departed, refs, move |ctx, call_ref, lock| {
                 let bad = call_ref == bad_ref;
                 async move {
                     assert!(!bad, "the takeover of this call panics");
-                    take_over_one(&ctx, &call_ref, Cause::Departed).await
+                    take_over_one(&ctx, &call_ref, Cause::Departed, lock).await
                 }
             })
             .await;
