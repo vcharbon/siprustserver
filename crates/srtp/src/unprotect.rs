@@ -92,8 +92,8 @@ impl Unprotector {
     /// Takes the key this context runs under as a new description states it, with
     /// another MKI or lifetime. Those two alone change: every counter, every
     /// number used and every packet counted stays, so a lifetime already spent
-    /// leaves the key used up. Another key is refused, and changes nothing.
-    /// A packet that states the MKI before is refused from then on.
+    /// leaves the key used up. Another key is refused, and changes nothing. A
+    /// packet that states the MKI before is refused from then on.
     pub fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
         self.session.restated(key)
     }

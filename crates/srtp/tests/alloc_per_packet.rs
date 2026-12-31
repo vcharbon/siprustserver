@@ -1,5 +1,5 @@
-//! A packet of a known source allocates nothing, taken or refused, and
-//! neither does a refused packet of a new one.
+//! A packet of a source heard under the key allocates nothing, taken or
+//! refused, and neither does a refused packet of a new one.
 
 use std::num::NonZeroU16;
 

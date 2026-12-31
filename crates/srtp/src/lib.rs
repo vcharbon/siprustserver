@@ -6,7 +6,7 @@
 //!   opens one context, since two senders under one key spend each index
 //!   twice (RFC 3711 §9.1).
 //! - Both work in the caller's buffer. A packet of a source already known
-//!   allocates nothing.
+//!   allocates nothing, but for the first it is heard by under a new key.
 //! - A [`Refusal`] changes no state and leaves no plaintext: the caller's
 //!   buffer is as it was given.
 //! - A sender starts each source at rollover counter 0: SDES signals none
