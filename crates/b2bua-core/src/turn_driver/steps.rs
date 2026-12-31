@@ -79,6 +79,8 @@ pub enum Step {
     /// The transaction layer's timeout of the last request of this method the
     /// stack sent the leg's peer, which drew no final.
     TimesOut(&'static str, Method),
+    /// The end of that request's transaction where it reached nobody.
+    ReachesNobody(&'static str, Method),
     /// SIP text the leg's peer sends as written.
     Raw(&'static str, String),
 }
@@ -187,8 +189,12 @@ pub(super) fn event_of(
         Step::Internal { leg, topic, outcome, payload } => {
             Some((internal(call, topic, outcome, payload.clone(), &[]), leg.to_string()))
         }
-        Step::TimesOut(leg, method) => {
+        Step::TimesOut(leg, method) | Step::ReachesNobody(leg, method) => {
             let req = peers.on(leg)?.last_of(method)?;
+            let timeout_kind = match step {
+                Step::ReachesNobody(..) => call::TxnTimeoutKind::Unreachable,
+                _ => call::TxnTimeoutKind::Response,
+            };
             let event = CallEvent::Timeout {
                 branch: req.top_via().branch()?.to_string(),
                 call_ref: Some(call.call_ref.clone()),
@@ -196,7 +202,7 @@ pub(super) fn event_of(
                 method: Some(method.as_str().to_string()),
                 cseq: req.cseq().seq(),
                 destination: address_of(leg),
-                timeout_kind: call::TxnTimeoutKind::Response,
+                timeout_kind,
                 incarnation: None,
             };
             Some((event, leg.to_string()))

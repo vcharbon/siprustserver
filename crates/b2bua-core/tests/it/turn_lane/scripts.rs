@@ -117,8 +117,9 @@ pub fn scripts() -> Vec<Script> {
 
 /// The scripts of a call the stack runs session timers on: each side
 /// refreshed by it, then bob's session at its end; and bob refusing the
-/// interval of the INVITE that dials him, then refreshing his own session.
-fn own_timer_scripts() -> [Script; 2] {
+/// interval of the INVITE that dials him, then refreshing his own session; and
+/// alice's re-INVITE and INFO finding bob away.
+fn own_timer_scripts() -> [Script; 3] {
     let script = |name, steps| Script { name, setup: Setup::OwnTimers, steps };
     [
         script(
@@ -141,6 +142,19 @@ fn own_timer_scripts() -> [Script; 2] {
                 Step::AnswersLast("b-1", Method::Invite, 200),
                 Step::AliceAcks,
                 Step::SendsBare("b-1", Method::Update),
+                Step::Sends("a", Method::Bye),
+                Step::AnswersSent("b-1", 200),
+            ],
+        ),
+        script(
+            "own-timers-relayed-to-nobody",
+            vec![
+                Step::Answers("b-1", 200),
+                Step::AliceAcks,
+                Step::Sends("a", Method::Invite),
+                Step::ReachesNobody("b-1", Method::Invite),
+                Step::Sends("a", Method::Info),
+                Step::ReachesNobody("b-1", Method::Info),
                 Step::Sends("a", Method::Bye),
                 Step::AnswersSent("b-1", 200),
             ],

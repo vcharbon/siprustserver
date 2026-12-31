@@ -72,6 +72,7 @@ fn sends(name: &str) -> &'static [&'static str] {
         "referred-then-transferred" => &["b-2 INVITE", "a INVITE", "b-1 BYE", "b-2 BYE"],
         "own-timers-refreshed" => &["b-1 UPDATE", "a INVITE", "a ACK", "a BYE", "b-1 BYE"],
         "own-timers-dialled-again" => &["b-1 INVITE", "b-1 BYE"],
+        "own-timers-relayed-to-nobody" => &["b-1 INVITE", "b-1 INFO", "b-1 BYE"],
         _ => &[],
     }
 }
@@ -87,6 +88,7 @@ fn answers(name: &str) -> Option<&'static [&'static str]> {
         "early-media-fake-prack" => Some(&["a 180", "a 200", "a 200"]),
         "early-media-promoted" => Some(&["a 200", "a 200"]),
         "own-timers-dialled-again" => Some(&["a 200", "b-1 200", "a 200"]),
+        "own-timers-relayed-to-nobody" => Some(&["a 200", "a 500", "a 500", "a 200"]),
         _ => None,
     }
 }
