@@ -23,8 +23,9 @@
 //!
 //! Key material lives on the heap and is wiped on drop: the master key, the
 //! session salts, the AES round keys, the GHASH key and the HMAC states. Out
-//! of reach, in the libraries' own stack frames: the padded HMAC key of the
-//! key set-up, and the keystream of the last packet.
+//! of reach, on the stack: what the set-up of a context moves to the heap,
+//! the libraries' own copy of an HMAC key, and the keystream of the last
+//! packet.
 
 #![cfg_attr(
     not(test),
