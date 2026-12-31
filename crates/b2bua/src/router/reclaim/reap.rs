@@ -260,6 +260,8 @@ async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
 }
 
 #[cfg(test)]
+mod held_locks_tests;
+#[cfg(test)]
 mod off_the_sweep_tests;
 mod panicked;
 #[cfg(test)]
