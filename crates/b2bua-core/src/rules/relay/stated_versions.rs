@@ -9,7 +9,7 @@
 //! author's own skip.
 
 use call::{Call, StatedVersions};
-use sip_message::{parse_origin, parse_origin_value, SdpOrigin, SipMessage};
+use sip_message::{parse_origin, parse_origin_value, DescriptionBound, SdpOrigin, SipMessage};
 
 use super::sdp_role::Carried;
 use super::sdp_session::leg_mut;
@@ -33,9 +33,13 @@ pub fn note_stated(call: &mut Call, leg_id: &str, message: &SipMessage) {
 }
 
 /// Note the version `sdp`, a description by `leg_id`'s peer, states. The
-/// version last stated again, or one below the two kept, changes nothing.
+/// version last stated again, or one below the two kept, changes nothing, and
+/// so does an origin line past the bound on a description's lines, which no
+/// party is ever shown.
 pub(super) fn note_version(call: &mut Call, leg_id: &str, sdp: &[u8]) {
-    let (Some(now), Some(leg)) = (parse_origin(sdp), leg_mut(call, leg_id)) else {
+    let origin = parse_origin(sdp)
+        .filter(|origin| origin.value().len() <= DescriptionBound::DEFAULT.line_bytes);
+    let (Some(now), Some(leg)) = (origin, leg_mut(call, leg_id)) else {
         return;
     };
     let sessions = &mut leg.sdp_facts.stated_versions;

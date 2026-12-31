@@ -41,7 +41,7 @@ mod straggler;
 mod update_answers;
 
 pub use compose::{default_rules, default_rules_with, ComposeOptions};
-pub(crate) use core_rules::{still_owed_bare_ack, unacked_2xx_give_up_actions};
+pub(crate) use core_rules::{rack_tokens, still_owed_bare_ack, unacked_2xx_give_up_actions};
 #[cfg(feature = "media")]
 pub(crate) use reaper_verdicts::teardown_on_the_wire;
 pub use route_fold::{

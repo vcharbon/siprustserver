@@ -126,7 +126,7 @@ pub use sdp_dialogs::{
     holds_anothers_other, in_dialog_session, next_origin_in_dialog, next_origin_on,
     sent_reinvite_origins,
 };
-pub(crate) use sdp_role::offers_in;
+pub(crate) use sdp_role::{offers_in, rides_an_exchange};
 pub use sdp_role::{Carried, Rides};
 pub use sdp_session::{
     continue_from_retired, continue_on_leg, note_request, offer_crossed, opened, Author, Leaving,

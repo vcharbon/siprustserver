@@ -199,6 +199,13 @@ pub(super) async fn process(
                     .await;
                 return false;
             }
+            super::dialog_gate::Gate::EndsCall(past) => {
+                let arrived = (event, res.source_leg_id.as_str());
+                let end =
+                    super::tripped::end_unread(ctx, &call_ref, arrived, past, now_ms, &mut turn);
+                Box::pin(end).await;
+                return false;
+            }
             super::dialog_gate::Gate::Dropped => {
                 super::unheld::answer_unheld_final(ctx, event, matched_client_txn, &mut turn.ids)
                     .await;

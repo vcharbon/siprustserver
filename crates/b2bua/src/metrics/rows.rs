@@ -36,6 +36,7 @@ pub(super) struct Rows {
     // reason and kind.
     pub(super) outbound_unsent: FixedCounts,
     pub(super) legs_not_dialled: FixedCounts,
+    pub(super) descriptions_past_bound: FixedCounts,
     // Messages and events that resolved to no call (`router::unroutable`),
     // in three classes that never overlap: wire messages that drew no
     // answer (by kind), wire requests answered on no call's behalf (by
@@ -87,6 +88,7 @@ impl Default for Rows {
             cap_peak_per_hour: FixedCounts::new(&super::catalogue::caps::CAP_PEAK_PER_HOUR),
             outbound_unsent: FixedCounts::new(&d::OUTBOUND_UNSENT),
             legs_not_dialled: FixedCounts::new(&d::LEGS_NOT_DIALLED),
+            descriptions_past_bound: FixedCounts::new(&d::DESCRIPTIONS_PAST_BOUND),
             unroutable_dropped: FixedCounts::new(&d::UNROUTABLE_DROPPED),
             unroutable_refused: OpenRows::new(&d::UNROUTABLE_REFUSED),
             unroutable_internal: OpenRows::new(&d::UNROUTABLE_INTERNAL),

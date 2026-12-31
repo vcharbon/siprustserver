@@ -87,7 +87,8 @@ pub enum Refusal {
     StartBound,
     /// The INVITE is refused on sight, before any decision
     /// ([`b2bua_core::initial_invite::OnSight`]): 400 without a From tag, 420
-    /// requiring an option tag the stack does not understand. Its call is born
+    /// requiring an option tag the stack does not understand, 422 below the
+    /// session interval's floor, 488 past the bound on a description. Its call is born
     /// only to write its record.
     OnSight,
     /// A peer discharged a call on the INVITE's Call-ID and From-tag inside

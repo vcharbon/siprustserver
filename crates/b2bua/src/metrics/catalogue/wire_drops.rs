@@ -40,6 +40,16 @@ pub const LEGS_NOT_DIALLED: Family = Family::counter(
     "legs not dialled because their INVITE would pass a bound its next hop reads a new request under at first ingress (ADR-0001), by reason: head_lines, the head past its line bound (100, the start line included); identity_line, a From or To line, as the worker writes it, past the line bound. The call's caller is answered its final (500 on a first route); a caller's own text can reach either, so no line is logged per call",
 );
 
+/// The part of the bound on a session description one passes: the labels of
+/// `sip_message`'s `PastDescription`.
+pub const DESCRIPTION_BOUND: Dim = Dim::new("bound", &["media", "lines", "line_bytes"]);
+
+pub const DESCRIPTIONS_PAST_BOUND: Family = Family::counter(
+    "b2bua_descriptions_past_bound_total",
+    Labels::Product(&[DESCRIPTION_BOUND]),
+    "messages whose session description passes the bound on one (ADR-0001), by the part passed: media, over 64 media sections; lines, over 1024 lines; line_bytes, a line over 2048 bytes. An INVITE or UPDATE is answered 488; an ACK, a PRACK, a provisional or a 2xx ends its call. No party of a real session comes near: a count is a faulty or hostile peer",
+);
+
 pub const UNROUTABLE_DROPPED: Family = Family::counter(
     "b2bua_unroutable_dropped_total",
     Labels::Product(&[UNROUTABLE_KIND]),

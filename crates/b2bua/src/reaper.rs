@@ -157,7 +157,8 @@ impl Reaper {
     /// none past it: the sweep, paced, has what is left (ADR-0020 X6). An abort
     /// the overflow ladder asked for strikes nothing; a trip strikes only a
     /// call not struck yet, or the verdict's own turn, its verdict naming the
-    /// cap (ADR-0057 §4).
+    /// cap (ADR-0057 §4); a description past its bound strikes only a call not
+    /// struck yet.
     pub fn report(&self, call_ref: &str, failure: HandlerFailure) {
         if failure == HandlerFailure::Aborted && ledger(&self.overflow_aborts).remove(call_ref) {
             return;
@@ -165,7 +166,12 @@ impl Reaper {
         let strike = {
             let mut strikes = ledger(&self.strikes);
             let struck = strikes.contains(call_ref);
-            if matches!(failure, HandlerFailure::Tripped(t) if !t.verdict) && struck {
+            let once = match failure {
+                HandlerFailure::Tripped(t) => !t.verdict,
+                HandlerFailure::PastDescription(_) => true,
+                HandlerFailure::Panicked | HandlerFailure::Aborted => false,
+            };
+            if once && struck {
                 return;
             }
             let (s, _) = strikes.write(call_ref);
@@ -181,6 +187,9 @@ impl Reaper {
         let payload = match failure {
             HandlerFailure::Tripped(t) => {
                 serde_json::json!({ "strike": strike, "cap": t.cap.label() })
+            }
+            HandlerFailure::PastDescription(past) => {
+                serde_json::json!({ "strike": strike, "description": past.label() })
             }
             HandlerFailure::Panicked => serde_json::json!({ "strike": strike, "panicked": true }),
             HandlerFailure::Aborted => serde_json::json!({ "strike": strike }),

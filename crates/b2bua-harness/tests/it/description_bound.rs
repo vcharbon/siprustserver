@@ -39,6 +39,9 @@ enum Past {
 
 impl Past {
     const ALL: [Past; 3] = [Past::Media, Past::Lines, Past::LineBytes];
+    /// The bounds an answer can pass, its media sections being its offer's in
+    /// number (RFC 3264 §6).
+    const OF_AN_ANSWER: [Past; 2] = [Past::Lines, Past::LineBytes];
 
     /// The metric label of the bound.
     fn label(self) -> &'static str {
@@ -210,7 +213,8 @@ async fn an_offer_past_a_bound_inside_the_dialog_is_refused_and_the_call_goes_on
         }
         let mut txn = c.alice.send_request(method).with_sdp(&wide("alice", 3, 1)).send().await;
         let mut at_bob = c.s.bob.receive(method.as_str()).await;
-        assert_eq!(at_bob.request().sdp(), Some(wide("alice", 3, 1).as_bytes()), "her next offer");
+        let shown = String::from_utf8_lossy(at_bob.request().sdp().expect("her offer")).to_string();
+        assert_eq!(shown, wide("alice", 2, 1), "one version past the one bob holds");
         at_bob.respond(200, "OK").with_sdp(&wide("bob", 3, 1)).await;
         txn.expect(200).await;
         if matches!(method, InDialogMethod::Invite) {
@@ -227,7 +231,7 @@ async fn an_offer_past_a_bound_inside_the_dialog_is_refused_and_the_call_goes_on
 /// answered the bare 503.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_answering_past_a_bound_ends_the_call() {
-    for past in Past::ALL {
+    for past in Past::OF_AN_ANSWER {
         let s = B2buaScene::new("description-bound-2xx").await;
         let mut call =
             s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
@@ -264,17 +268,22 @@ async fn a_2xx_offering_past_a_bound_is_answered_in_its_ack_and_the_call_ends() 
     let _ = s.finish().await;
 }
 
+/// alice's re-INVITE is answered and both parties are BYEd; bob's 2xx, which
+/// he repeats until it is ACKed (§13.3.1.4), is ACKed as it comes back.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_to_a_reinvite_past_a_bound_is_acked_and_the_call_ends() {
     let mut c = Confirmed::new("description-bound-reinvite-2xx").await;
     let mut txn = c.alice.request(InDialogMethod::Invite, Some(&wide("alice", 2, 1))).await;
     let mut at_bob = c.s.bob.receive("INVITE").await;
-    at_bob.respond(200, "OK").with_sdp(&Past::Media.description("bob", 2)).await;
+    let answer = Past::Lines.description("bob", 2);
+    at_bob.respond(200, "OK").with_sdp(&answer).await;
+    let mut bob_bye = c.s.bob.receive("BYE").await;
+    at_bob.respond(200, "OK").with_sdp(&answer).await;
     c.s.bob.receive("ACK").await;
-    byed(&c.s.bob).await;
-    txn.expect(500).await;
+    bob_bye.respond(200, "OK").await;
+    txn.expect(487).await;
     byed(&c.s.alice).await;
-    assert_ended(&c.s, Past::Media).await;
+    assert_ended(&c.s, Past::Lines).await;
     let _ = c.s.finish().await;
 }
 
@@ -285,16 +294,16 @@ async fn an_ack_answering_past_a_bound_ends_the_call() {
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(&wide("bob", 1, 1)).await;
     call.expect(200).await;
-    let _alice = call.ack_with(Some(&Past::Media.description("alice", 1))).await;
+    let _alice = call.ack_with(Some(&Past::Lines.description("alice", 1))).await;
     s.bob.receive("ACK").await;
     byed(&s.bob).await;
     byed(&s.alice).await;
-    assert_ended(&s, Past::Media).await;
+    assert_ended(&s, Past::Lines).await;
     let _ = s.finish().await;
 }
 
 /// bob's provisional describes a session past the bound, unreliable or
-/// reliable: his INVITE is CANCELled and alice is answered the bare 503.
+/// reliable, PRACKed then: his INVITE is CANCELled and alice is answered the bare 503.
 #[tokio::test(start_paused = true)]
 async fn a_provisional_past_a_bound_ends_the_setup() {
     for reliable in [false, true] {
@@ -303,23 +312,26 @@ async fn a_provisional_past_a_bound_ends_the_setup() {
         let mut call = invite.through(s.b2bua.addr).send().await;
         let mut uas = s.bob.receive("INVITE").await;
         let progress = uas.respond(183, "Session Progress");
-        let progress = progress.with_sdp(&Past::Media.description("bob", 1));
+        let progress = progress.with_sdp(&Past::Lines.description("bob", 1));
         match reliable {
             true => progress.with_header("Require", "100rel").with_header("RSeq", "7").await,
             false => progress.await,
+        }
+        if reliable {
+            s.bob.receive("PRACK").await.respond(200, "OK").await;
         }
         s.bob.receive("CANCEL").await.respond(200, "OK").await;
         uas.respond(487, "Request Terminated").await;
         s.bob.receive("ACK").await;
         call.expect(503).await;
-        assert_ended(&s, Past::Media).await;
+        assert_ended(&s, Past::Lines).await;
         let _ = s.finish().await;
     }
 }
 
 /// alice's PRACK answers the offer of bob's reliable provisional past the
-/// bound: it is answered as any request whose turn is discarded, 500 (ADR-0057
-/// §4), and the setup ends.
+/// bound: it acknowledges the provisional all the same, 200 (RFC 3262 §3), and
+/// the setup ends, bob's provisional PRACKed ahead of the CANCEL.
 #[tokio::test(start_paused = true)]
 async fn a_prack_answering_past_a_bound_ends_the_setup() {
     let s = B2buaScene::new("description-bound-prack").await;
@@ -329,16 +341,49 @@ async fn a_prack_answering_past_a_bound_ends_the_setup() {
     let progress = uas.respond(183, "Session Progress").with_sdp(&wide("bob", 1, 1));
     progress.with_header("Require", "100rel").with_header("RSeq", "7").await;
     let offered = call.expect(183).await;
-    let answer = Past::Media.description("alice", 1).into_bytes();
+    let answer = Past::Lines.description("alice", 1).into_bytes();
     let body = Some(("application/sdp".to_string(), answer));
     let (mut prack, _) = call.try_prack_carrying(&offered, body).await.expect("a reliable 183");
-    prack.expect(500).await;
+    prack.expect(200).await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
     s.bob.receive("CANCEL").await.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
     s.bob.receive("ACK").await;
     call.expect(503).await;
-    assert_ended(&s, Past::Media).await;
+    assert_ended(&s, Past::Lines).await;
     let _ = s.finish().await;
+}
+
+/// A second fork answers behind the one that won the call, past the bound,
+/// under a tag that rang or a new one: its dialog is ACKed and BYEd as any
+/// losing fork's (§13.2.2.4), and the call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_losing_forks_2xx_past_a_bound_leaves_the_call_up() {
+    for rang in [true, false] {
+        let s = B2buaScene::new("description-bound-fork").await;
+        let mut call =
+            s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+        let mut uas = s.bob.receive("INVITE").await;
+        uas.respond(180, "Ringing").with_to_tag("won").await;
+        call.expect(180).await;
+        if rang {
+            uas.respond(180, "Ringing").with_to_tag("lost").await;
+            call.expect(180).await;
+        }
+        uas.adopt_to_tag("won");
+        uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+        call.expect(200).await;
+        let mut alice = call.ack().await;
+        s.bob.receive("ACK").await;
+        let answer = Past::Lines.description("bob", 1);
+        uas.respond(200, "OK").with_to_tag("lost").with_sdp(&answer).await;
+        s.bob.receive("ACK").await;
+        let mut bye = s.bob.receive("BYE").await;
+        assert_eq!(bye.request().to().tag(), Some("lost"));
+        bye.respond(200, "OK").await;
+        s.hangup(&mut alice).await;
+        let _ = s.finish().await;
+    }
 }
 
 /// A body that is no offer and no answer is relayed as it came: the

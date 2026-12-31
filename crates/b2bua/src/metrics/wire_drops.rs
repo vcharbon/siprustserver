@@ -1,9 +1,13 @@
 //! The wire messages that went nowhere: outbound ones that could not leave
 //! (`b2bua_outbound_unsent_total`), legs whose INVITE was never sent for a
-//! first-ingress bound it would pass (`b2bua_legs_not_dialled_total`), and
+//! first-ingress bound it would pass (`b2bua_legs_not_dialled_total`),
+//! messages refused for their description
+//! (`b2bua_descriptions_past_bound_total`), and
 //! inbound ones or own events that named no call (`b2bua_unroutable_*`).
 
 use b2bua_core::rules::relay::PastBound;
+
+use sip_message::PastDescription;
 
 use super::B2buaMetrics;
 
@@ -29,6 +33,17 @@ impl B2buaMetrics {
     /// The legs not dialled because their INVITE would pass `past`.
     pub fn legs_not_dialled_of(&self, past: PastBound) -> u64 {
         self.inner.rows.legs_not_dialled.get(&[past.label()])
+    }
+
+    /// Count one message carrying a session description past `past`, for
+    /// `b2bua_descriptions_past_bound_total{bound}`, `bound` its label.
+    pub fn record_description_past_bound(&self, past: PastDescription) {
+        self.inner.rows.descriptions_past_bound.add(&[past.label()], 1);
+    }
+
+    /// The messages that carried a session description past `past`.
+    pub fn descriptions_past_bound_of(&self, past: PastDescription) -> u64 {
+        self.inner.rows.descriptions_past_bound.get(&[past.label()])
     }
 
     /// Count one wire message naming no call that drew no answer, for

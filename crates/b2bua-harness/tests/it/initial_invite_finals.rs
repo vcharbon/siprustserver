@@ -61,6 +61,7 @@ const FINALS: &[Row] = &[
     ("b2bua-core/src/initial_invite.rs", "400", Rfc3261),
     ("b2bua-core/src/initial_invite.rs", "420", Rfc3261),
     ("b2bua-core/src/initial_invite.rs", "422", Rfc4028),
+    ("b2bua-core/src/initial_invite.rs", "488", Rfc3261),
     ("b2bua-core/src/initial_invite.rs", "status", Builder),
     ("b2bua-core/src/initial_invite.rs", "status", Builder),
     // What the callee answered, relayed.
@@ -107,6 +108,7 @@ const FINALS: &[Row] = &[
     ("b2bua/src/router/responses.rs", "481", OtherRequest),
     ("b2bua/src/router/responses.rs", "405", OtherRequest),
     ("b2bua/src/router/responses.rs", "422", OtherRequest),
+    ("b2bua/src/router/responses.rs", "488", OtherRequest),
     ("b2bua/src/router/responses.rs", "501", OtherRequest),
     ("b2bua/src/router/responses.rs", "500", OtherRequest),
     ("b2bua/src/router/responses.rs", "status", OtherRequest),

@@ -16,7 +16,7 @@ use sip_message::types::SipHeader;
 use sip_message::worker_report::{
     incarnation_value, Readiness as WorkerReadiness, X_INCARNATION, X_OVERLOAD, X_READINESS,
 };
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{PastDescription, SipRequest, SipResponse};
 use sip_txn::StatelessTagger;
 
 use crate::overload::OverloadSignal;
@@ -83,6 +83,20 @@ pub(super) fn build_422(req: &SipRequest, floor: u32) -> Result<SipResponse, Gen
         ..Default::default()
     };
     generate_response(req, 422, "Session Interval Too Small", &opts)
+}
+
+/// `488 Not Acceptable Here` to `req`, a re-INVITE or UPDATE whose description
+/// passes `past` of its bound: its `Warning` names it (RFC 3261 §21.4.26).
+pub(super) fn build_488(
+    req: &SipRequest,
+    past: PastDescription,
+) -> Result<SipResponse, GenerateError> {
+    let warning = b2bua_core::initial_invite::description_warning(past);
+    let opts = GenerateResponseOpts {
+        extra_headers: vec![hdr(HeaderName::Warning.as_wire_str(), warning)],
+        ..Default::default()
+    };
+    generate_response(req, 488, "Not Acceptable Here", &opts)
 }
 
 /// `481 Call/Transaction Does Not Exist` to `req`: an in-dialog request naming

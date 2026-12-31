@@ -189,6 +189,25 @@ adds a line per value. A message past the room is refused unanswered, with no
 partial. A body already reaches the datagram, and the proxy's memo counts the
 bytes of what it keeps, so the room costs nothing a party could not spend today.
 
+**A session description** (`DescriptionBound`) is laid stream by stream on what the
+other party holds and compared line by line, so its shape costs more than its bytes.
+One pass counts it before any reader takes it, and none is trimmed: it is whole or it
+is refused. The values are far above a session of several streams each offered several
+ways. Where it is held:
+
+| The description is in | It draws |
+|---|---|
+| a new INVITE | 488 before the routing decision, nobody dialled, a CDR of cause `Admission` (`OnSight`) |
+| a re-INVITE or an UPDATE | 488, the dialog, its session and the call unchanged (the dialog gate, ADR-0041) |
+| a 2xx to an INVITE | the call ends as at a per-call cap (ADR-0057 §4): the 2xx is ACKed, ahead of the BYE or as its next copy comes back, its offer rejected in the ACK (RFC 3261 §13.2.2.4, RFC 3264 §6), and a caller with no answer gets 503 |
+| a provisional | the same: the leg is CANCELled, a reliable one PRACKed first (RFC 3262 §4) |
+| an ACK, a PRACK, a 2xx to an UPDATE or a PRACK | the same: a PRACK naming a provisional shown is answered 200 (RFC 3262 §3) |
+
+It reads no description on a leg going away, nor in the 2xx of a fork that lost: that
+message is acknowledged and its dialog ended whatever it carries. A body in no
+offer/answer exchange, an INFO's or a 488's own, is relayed as written.
+`b2bua_descriptions_past_bound_total{bound}` counts each.
+
 A process states these once, at startup, and every stage that reads its wire holds
 the one parser built from them: the proxy's intake hook and core, a worker's
 ingress brake and transaction layer. A stored image is read under none of them

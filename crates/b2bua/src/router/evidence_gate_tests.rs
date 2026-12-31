@@ -74,6 +74,7 @@ fn kind(gate: &Gate) -> &'static str {
         Gate::Answered { .. } => "answered here",
         Gate::Dropped => "dropped",
         Gate::Absorbed => "absorbed",
+        Gate::EndsCall(_) => "ends the call",
     }
 }
 

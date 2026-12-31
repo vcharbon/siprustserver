@@ -48,12 +48,15 @@ impl Runnable for DispatchBody {
 /// Why a handler body's turn failed (ADR-0020 X6). `Panicked` = the spawned
 /// body's `JoinError::is_panic()`; `Aborted` = the call reaper's escalation
 /// cancelled a hung body via [`InFlight::abort`]; `Tripped` = the turn crossed
-/// a per-call cap and was discarded, reported by the router (ADR-0057 §4).
+/// a per-call cap and was discarded, reported by the router (ADR-0057 §4);
+/// `PastDescription` = the turn's message states a description past this part
+/// of its bound and could not be refused, reported by the router.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandlerFailure {
     Panicked,
     Aborted,
     Tripped(b2bua_core::caps::Tripped),
+    PastDescription(sip_message::PastDescription),
 }
 
 /// Notified from the per-call worker when a handler body failed — after the

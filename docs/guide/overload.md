@@ -271,6 +271,7 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Dialogs of one leg | 100 | The same. |
 | Actions of one turn | 100 000 | The same. |
 | Size of the record of one call, encoded | 16 MiB | The same. The record is measured when the worker writes it, so the turn's record is not written and not sent to the backup. A BYE is never refused, so a BYE can leave a record above the bound. A worker with a lower bound can take over a record above its bound. In both cases the next write of the call ends it. |
+| A session description: media sections, lines, bytes in a line | 64, 1 024, 2 048 | An INVITE or an UPDATE gets 488 with a `Warning`, and a call in progress continues. In another message the description ends the call. `b2bua_descriptions_past_bound_total` counts both. You cannot change this bound. |
 | Events queued for one call | 64 | See [What is never refused](#what-is-never-refused). |
 
 `SiprustCallsNearAWindowLimit` fires when more than one interval in a thousand takes over half of

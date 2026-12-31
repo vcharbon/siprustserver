@@ -81,6 +81,7 @@ mod sdp_address;
 #[cfg(feature = "media")]
 pub mod sdp_anchor;
 pub mod sdp_answer;
+mod sdp_bound;
 mod sdp_connection;
 pub mod sdp_diff;
 pub mod sdp_doc;
@@ -146,6 +147,7 @@ pub use sdp_answer::{
     answer_direction, answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
     has_live_stream, reject_offer, BothWays, FormatPreference,
 };
+pub use sdp_bound::{DescriptionBound, PastDescription};
 pub use sdp_diff::sdp_media_equivalent;
 /// The session description read as a document — the only home for SDP grammar.
 pub use sdp_doc::{

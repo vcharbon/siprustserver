@@ -11,14 +11,16 @@
 use std::sync::Arc;
 
 use b2bua_core::caps::Tripped;
+use b2bua_core::unread_description::{acknowledges, pracked};
 use b2bua_sdk::event::CallEvent;
 use call::Call;
-use sip_message::{Method, SipMessage, SipResponse};
+use sip_message::{Method, PastDescription, SipMessage, SipResponse};
 
 use super::commit::commit_safepoint;
 use super::RouterCtx;
 use crate::dispatch::HandlerFailure;
 use crate::effects::HandlerResult;
+use crate::turn_scope::TurnScope;
 
 /// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before
 /// the turn: the resident record, or the record an initial INVITE's turn
@@ -60,27 +62,90 @@ pub(super) async fn fail_answering(
     ctx.metrics.record_cap_trip(cap);
     let trip = crate::lifecycle::CapTrip { call_ref: call_ref.to_string(), kind: cap.kind() };
     ctx.cap_trip_waves.record_with(cap.label(), "trips", 1, trip);
-    if let Some(mut call) = safepoint {
-        if crate::trace::sampled(&call) {
-            let fact = crate::turn_notes::TraceFact {
-                kind: "cap.tripped",
-                at_ms: now_ms,
-                detail: format!("{} ({}): the turn is discarded", cap.label(), cap.kind().label()),
-            };
+    let fact = crate::turn_notes::TraceFact {
+        kind: "cap.tripped",
+        at_ms: now_ms,
+        detail: format!("{} ({}): the turn is discarded", cap.label(), cap.kind().label()),
+    };
+    let failure = HandlerFailure::Tripped(tripped);
+    let safepoint = safepoint.map(HandlerResult::new);
+    Box::pin(discard(ctx, call_ref, in_hand, (failure, fact), safepoint, now_ms)).await;
+}
+
+/// End `call_ref` for `event`, received on `source_leg_id`, whose description
+/// passes `past` of its bound and which cannot be refused (an ACK, a PRACK, a
+/// response below 300): no rule read it, and the call ends as one whose turn
+/// crossed a cap ([`fail_turn`]), the reliability of its provisionals kept
+/// ([`b2bua_core::unread_description`]). The caller holds the per-call lock.
+pub(super) async fn end_unread(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    (event, source_leg_id): (&CallEvent, &str),
+    past: PastDescription,
+    now_ms: i64,
+    turn: &mut TurnScope,
+) {
+    if super::commit::fenced(ctx, call_ref) {
+        return;
+    }
+    let resident = ctx.state.peek(call_ref);
+    let answer = answer_unread(ctx, resident.as_ref(), event).map(Box::new);
+    let safepoint = resident.map(|call| {
+        let owners = ctx.owners(call_ref);
+        let config = ctx.ending_config_of(&call);
+        pracked(call, event, source_leg_id, &config, &owners, (&mut *turn, now_ms))
+    });
+    super::notes::drain_discarded(ctx, turn);
+    let fact = crate::turn_notes::TraceFact {
+        kind: "description.past_bound",
+        at_ms: now_ms,
+        detail: format!("{past}: the call ends"),
+    };
+    let why = (HandlerFailure::PastDescription(past), fact);
+    Box::pin(discard(ctx, call_ref, Some((event, answer)), why, safepoint, now_ms)).await;
+}
+
+/// The answer to the request `event` carries, its description unread: 200 to
+/// a PRACK acknowledging a provisional shown (RFC 3262 §3), else
+/// [`refusal_500`].
+fn answer_unread(ctx: &RouterCtx, call: Option<&Call>, event: &CallEvent) -> Option<SipResponse> {
+    let CallEvent::Sip { message, src, .. } = event else { return None };
+    match (message.as_ref(), call) {
+        (SipMessage::Request(req), Some(call)) if acknowledges(call, req) => {
+            let mut resp = super::responses::build_200(req).ok()?;
+            ctx.rewrite_answer(call, req, *src, &mut resp);
+            Some(resp)
+        }
+        _ => refusal_500(ctx, call, event),
+    }
+}
+
+/// Leave `call_ref` as `safepoint` holds it, owing its limiter's release and
+/// what the event in hand settled ([`super::tripped_event::settle`]), answer
+/// that event, and report the failure, traced as the fact beside it.
+async fn discard(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    in_hand: Option<(&CallEvent, Option<Box<SipResponse>>)>,
+    (failure, fact): (HandlerFailure, crate::turn_notes::TraceFact),
+    safepoint: Option<HandlerResult>,
+    now_ms: i64,
+) {
+    if let Some(mut result) = safepoint {
+        if crate::trace::sampled(&result.call) {
             crate::trace::emit::turn_fact(call_ref, &fact);
         }
-        call.limiter.owe_release();
-        let mut result = HandlerResult::new(call);
+        result.call.limiter.owe_release();
         if let Some((event, _)) = &in_hand {
             super::tripped_event::settle(&mut result, event, now_ms);
         }
-        let label = &"the safepoint of a turn past a per-call cap";
+        let label = &"the safepoint of a discarded turn";
         Box::pin(commit_safepoint(ctx, call_ref, result, now_ms, label)).await;
     }
     if let Some((event, answer)) = in_hand {
         super::process::answer_after_the_write(ctx, call_ref, event, answer).await;
     }
-    ctx.reaper.report(call_ref, HandlerFailure::Tripped(tripped));
+    ctx.reaper.report(call_ref, failure);
 }
 
 /// Answer the request `event` carries with the stack's bare `500`

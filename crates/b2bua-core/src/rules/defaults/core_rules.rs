@@ -1064,7 +1064,7 @@ fn unmodelled(method: &Method) -> bool {
 
 /// The three `RAck` tokens a PRACK carries (RFC 3262 §7.2), or `None` when it
 /// carries no readable `RAck`.
-fn rack_tokens(req: &SipRequest) -> Option<RAckTokens> {
+pub(crate) fn rack_tokens(req: &SipRequest) -> Option<RAckTokens> {
     let rack = req.header::<RAck>().and_then(Result::ok)?;
     Some(RAckTokens {
         rseq: RSeq(rack.rseq()),

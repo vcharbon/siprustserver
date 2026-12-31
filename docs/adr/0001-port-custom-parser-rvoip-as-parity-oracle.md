@@ -76,6 +76,12 @@ read by the datagram, 65,535 bytes, plus 32 block lines; past it a message is
 refused unanswered. A message this stack builds that cannot leave in one
 datagram is a result: its own request fails before the socket, a relayed
 in-dialog request is answered 513, a response stays a counter.
+
+A session description has its own bound wherever a B2BUA reads one
+(`DescriptionBound`): 64 media sections, 1,024 lines, 2,048 bytes a line. An
+INVITE or UPDATE offering one past it is answered 488 (RFC 3261 §21.4.26) with a
+`Warning`, a new INVITE before anyone is dialled; past it in a provisional, a
+2xx, an ACK or a PRACK it ends the call.
 Detail: [appendix](appendix/0001-port-custom-parser-rvoip-as-parity-oracle.md#the-bounds).
 
 ## Considered and rejected

@@ -14,9 +14,9 @@ use call::{
 use sip_ids::TurnIds;
 use sip_message::emergency::is_emergency_request;
 use sip_message::generators::{self, CapabilitySet};
-use sip_message::header::{HeaderName, HeaderValue, Minted, Unsupported};
+use sip_message::header::{warning_value, HeaderName, HeaderValue, Minted, Unsupported};
 use sip_message::write_check::WriteRefusal;
-use sip_message::{SipHeader, SipMessage, SipRequest, SipStr};
+use sip_message::{DescriptionBound, PastDescription, SipHeader, SipMessage, SipRequest, SipStr};
 
 use crate::config::B2buaConfig;
 use b2bua_sdk::consult_headers::consult_headers;
@@ -358,6 +358,9 @@ pub enum OnSight {
     /// it states, or below 90 seconds: 422 stating that floor in `Min-SE`
     /// (RFC 4028 §8.1, [`refuse_interval`]).
     IntervalTooSmall(u32),
+    /// Its session description passes this part of the bound on one: 488
+    /// naming it ([`refuse_description`]).
+    DescriptionTooLarge(PastDescription),
 }
 
 impl OnSight {
@@ -370,7 +373,11 @@ impl OnSight {
         if let Some(unsupported) = sip_message::option_tags::not_understood(a_invite) {
             return Some(Self::BadExtension(unsupported));
         }
-        generators::interval_too_small(a_invite.headers()).map(Self::IntervalTooSmall)
+        if let Some(floor) = generators::interval_too_small(a_invite.headers()) {
+            return Some(Self::IntervalTooSmall(floor));
+        }
+        let past = DescriptionBound::DEFAULT.past(a_invite.sdp()?)?;
+        Some(Self::DescriptionTooLarge(past))
     }
 
     /// `call` refused for this reason. Nobody is dialled; the call is born and
@@ -394,6 +401,9 @@ impl OnSight {
             }
             Self::IntervalTooSmall(floor) => {
                 refuse_interval(call, a_invite, floor, advertisement, now_ms)
+            }
+            Self::DescriptionTooLarge(past) => {
+                refuse_description(call, a_invite, past, advertisement, now_ms)
             }
         }
     }
@@ -443,6 +453,29 @@ pub fn refuse_interval(
         [(name, HeaderUpdate::line(floor.to_string()))].into_iter().collect();
     let cause = TerminationCause::Admission;
     reject_call(call, a_invite, 422, None, Some(&stated), &[], advertisement, now_ms, cause)
+}
+
+/// `call` refused 488 Not Acceptable Here, its `Warning` naming the part of
+/// the bound the description of the caller's INVITE `a_invite` passes
+/// (RFC 3261 §21.4.26); the call ends with cause `Admission`.
+pub fn refuse_description(
+    call: Call,
+    a_invite: &SipRequest,
+    past: PastDescription,
+    advertisement: &CapabilitySet,
+    now_ms: i64,
+) -> HandlerResult {
+    let name = HeaderName::Warning.as_wire_str().to_string();
+    let stated: SipHeaderUpdates =
+        [(name, HeaderUpdate::line(description_warning(past)))].into_iter().collect();
+    let cause = TerminationCause::Admission;
+    reject_call(call, a_invite, 488, None, Some(&stated), &[], advertisement, now_ms, cause)
+}
+
+/// The warning-value of a 488 to a description past its bound (RFC 3261
+/// §20.43): miscellaneous, under a pseudonym that names no host.
+pub fn description_warning(past: PastDescription) -> String {
+    warning_value(399, "b2bua", &past.to_string())
 }
 
 /// The headers a rejecting final carries: what the decision stated, the
