@@ -14,10 +14,10 @@ mod sealed;
 #[cfg(all(test, not(feature = "media")))]
 pub(super) use plain::sealing_none;
 #[cfg(not(feature = "media"))]
-pub(super) use plain::{seed_over, toward, Toward, Wire};
+pub(super) use plain::{may_leave, seed_over, toward, Toward, Wire};
 #[cfg(all(test, feature = "media"))]
 pub(super) use sealed::sealing_none;
 #[cfg(feature = "media")]
 pub use sealed::Wire;
 #[cfg(feature = "media")]
-pub(super) use sealed::{seed_over, toward, Toward};
+pub(super) use sealed::{may_leave, seed_over, toward, Toward};

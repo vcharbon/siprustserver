@@ -62,7 +62,8 @@ the `sip.call_id` attribute, which every span carries; `trace_id` correlates the
 nominal and its takeover backup, and `node` names the node that served each
 span. Every event carries `at_ms` (when the fact happened) — on the backfill
 path that is NOT the emission timestamp, so read `at_ms` for the call's
-timeline.
+timeline. `sip.stopped` is a message the worker composed and never sent: it
+states a media key that may not leave on its leg (ADR-0095).
 
 Why a call you expected is not there, in order of likelihood: no exporter
 configured (`trace_dropped_no_exporter_total`), the burst bucket

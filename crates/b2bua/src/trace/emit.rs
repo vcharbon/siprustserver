@@ -34,6 +34,15 @@ pub fn sip_out(call: &Call, at_ms: i64, dest: SocketAddr, wire: &[u8]) {
     record(call, "sip.out", at_ms, &format!("to {dest}"), wire);
 }
 
+/// A SIP message composed for `dest` and stopped before the transaction layer:
+/// it states a key that may not leave (ADR-0095).
+pub fn sip_stopped(call: &Call, at_ms: i64, dest: SocketAddr, image: &[u8]) {
+    if !sampled(call) {
+        return;
+    }
+    record(call, "sip.stopped", at_ms, &format!("to {dest}"), image);
+}
+
 /// A SIP message the stack sent on the call's behalf whose bytes this layer
 /// never held — the caller's 100 Trying the transaction layer renders. Recorded so the backfilled
 /// story of a call is not missing its first response.

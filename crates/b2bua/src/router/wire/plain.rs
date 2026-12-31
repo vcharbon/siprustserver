@@ -18,6 +18,11 @@ pub(in crate::router) fn toward<'a>(
     &ctx.txn
 }
 
+/// Every message leaves: no worker of this build seals a key.
+pub(in crate::router) fn may_leave(_: &Toward<'_>, _: &[u8]) -> bool {
+    true
+}
+
 /// Hand the layer `seeds`, transactions of `call`, in the place of the
 /// unanswered server transaction `over`; how many went in, `None` from a
 /// layer that is closed.

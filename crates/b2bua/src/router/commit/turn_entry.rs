@@ -350,19 +350,24 @@ pub(in crate::router) async fn emit(
     if let OutboundBody::Request(req) = &eff.body {
         ctx.metrics.record_request_out(req.method().as_str());
     }
+    let out = wire::toward(ctx, call, eff.leg_id.as_deref());
     // Traced call: the message as it leaves, raw (ADR-0026). A typed message
     // is recorded as its image — the datagram the transaction layer sends —
     // and a retained datagram as the bytes it is, so a recorded rung is
-    // what left the socket, never a re-render of it. ADR-0095
+    // what left the socket, never a re-render of it; one stopped is recorded
+    // as stopped. ADR-0095
     if crate::trace::sampled(call) {
         let wire: &[u8] = match &eff.body {
             OutboundBody::Request(req) => req.image(),
             OutboundBody::Response(resp) => resp.image(),
             OutboundBody::Datagram(emission) => emission.wire().0,
         };
-        crate::trace::emit::sip_out(call, now_ms, dest, wire);
+        if wire::may_leave(&out, wire) {
+            crate::trace::emit::sip_out(call, now_ms, dest, wire);
+        } else {
+            crate::trace::emit::sip_stopped(call, now_ms, dest, wire);
+        }
     }
-    let out = wire::toward(ctx, call, eff.leg_id.as_deref());
     match (&eff.body, &eff.mode) {
         // A retained emission's repeat (RFC 3261 §13.3.1.4 / §13.2.2.4,
         // RFC 3262 §3): the bytes as they are, past every transaction — the

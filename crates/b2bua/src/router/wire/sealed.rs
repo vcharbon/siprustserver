@@ -235,6 +235,11 @@ pub(in crate::router) fn toward<'a>(
     Toward { ctx, call, facing }
 }
 
+/// Whether `image` leaves `out`: it states no key that may not leave there.
+pub(in crate::router) fn may_leave(out: &Toward<'_>, image: &[u8]) -> bool {
+    out.ctx.txn.keys.as_ref().is_none_or(|keys| keys.opened(image, out.facing).is_ok())
+}
+
 impl Toward<'_> {
     /// `image` as it leaves, `Some(None)` as it is; `None`, the call ending,
     /// where it states a key that may not leave on this leg.
