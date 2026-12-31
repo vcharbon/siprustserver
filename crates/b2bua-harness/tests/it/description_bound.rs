@@ -347,7 +347,8 @@ async fn a_prack_answering_past_a_bound_ends_the_setup() {
     let answer = Past::Lines.description("alice", 1).into_bytes();
     let body = Some(("application/sdp".to_string(), answer));
     let (mut prack, _) = call.try_prack_carrying(&offered, body).await.expect("a reliable 183");
-    prack.expect(200).await;
+    let ok = prack.expect(200).await;
+    assert_eq!(ok.sdp(), None, "an answer is not answered");
     s.bob.receive("PRACK").await.respond(200, "OK").await;
     s.bob.receive("CANCEL").await.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;

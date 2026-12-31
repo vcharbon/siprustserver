@@ -31,9 +31,10 @@ const FORKS: usize = 48;
 const ROUNDS: usize = 90;
 
 /// The most a message twice the size may cost: twice, with an eighth of slack.
-/// A cost that grows as a product of two parts reads 4. A row whose 2·n is
-/// what a cap on the call lets it hold has no larger size: the slack is all a
-/// lookup in what the call holds, one for each thing it holds, may add.
+/// A cost that grows as a product of two parts reads 4. The rows of reliable
+/// rings hold such a product, a PRACK finding its dialog and its provisional
+/// among those the call holds: a sixth of the turn at 2·n, which is the most
+/// the caps on dialogs and on messages let a call hold (ADR-0057).
 const GROWTH: f64 = 2.25;
 /// The most bytes a turn sends for each byte the call's peers sent it, past
 /// what the flow's own message has it send.
