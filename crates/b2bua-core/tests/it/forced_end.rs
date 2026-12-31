@@ -14,11 +14,13 @@ use sip_message::Method;
 
 use crate::calls::{bridged, ringing};
 
-/// A call going away, and what it still holds to send, by leg.
+/// A call going away, the requests it still holds to send, by leg, and the
+/// final its caller is owed.
 struct GoingAway {
     name: &'static str,
     reach: fn(&Driver) -> Session<'_>,
     held: &'static [(&'static str, &'static str)],
+    owed: &'static [u16],
 }
 
 /// The `/call/refer` consult's `outcome` for bob's transfer to carol.
@@ -39,6 +41,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[("a", "BYE")],
+        owed: &[],
     },
     GoingAway {
         name: "his BYE waits behind the NOTIFY of his transfer",
@@ -48,6 +51,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[("b-1", "BYE")],
+        owed: &[],
     },
     GoingAway {
         name: "his BYE waits behind two NOTIFYs of a refused transfer",
@@ -57,6 +61,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[("b-1", "NOTIFY"), ("b-1", "BYE")],
+        owed: &[],
     },
     GoingAway {
         name: "he hung up ahead of the NOTIFY that ends his subscription",
@@ -66,6 +71,32 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[("b-1", "NOTIFY")],
+        owed: &[],
+    },
+    GoingAway {
+        name: "his BYE crossed the one that waits behind the NOTIFY",
+        reach: |driver| {
+            let mut call = bridged(driver);
+            call.run(consulted("reject"));
+            call.run([Step::Sends("a", Method::Bye), Step::Sends("b-1", Method::Bye)]);
+            call
+        },
+        held: &[("b-1", "NOTIFY")],
+        owed: &[],
+    },
+    GoingAway {
+        name: "his INVITE is CANCELled, hers unanswered",
+        reach: |driver| {
+            let unanswered = ringing(driver).call().a_leg.clone();
+            let mut call = ringing(driver);
+            call.run([Step::AliceCancels]);
+            let mut record = call.call().clone();
+            record.a_leg = unanswered;
+            call.revert_to(record);
+            call
+        },
+        held: &[],
+        owed: &[503],
     },
     GoingAway {
         name: "she may hold a 2xx another node relayed",
@@ -76,6 +107,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[("a", "BYE")],
+        owed: &[],
     },
     GoingAway {
         name: "both BYEs left, unanswered",
@@ -85,6 +117,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[],
+        owed: &[],
     },
     GoingAway {
         name: "his CANCEL left, unanswered",
@@ -94,6 +127,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[],
+        owed: &[],
     },
     GoingAway {
         name: "his CANCEL waits in the transaction for a first response",
@@ -103,6 +137,7 @@ const STATES: &[GoingAway] = &[
             call
         },
         held: &[],
+        owed: &[],
     },
 ];
 
@@ -114,6 +149,7 @@ fn departures(state: &GoingAway, call: &Session<'_>, before: usize) -> Vec<Strin
         .into_iter()
         .flat_map(|leg| turn.methods_to(leg).into_iter().map(move |(method, _)| (leg, method)))
         .collect();
+    let answered = turn.statuses_to("a");
     let held: Vec<(&str, String)> = state.held.iter().map(|(l, m)| (*l, m.to_string())).collect();
     let call = call.call();
     let closing = call.cdr_events[before..].iter();
@@ -121,6 +157,7 @@ fn departures(state: &GoingAway, call: &Session<'_>, before: usize) -> Vec<Strin
     let (armed, reads) = (call.timers.len(), call.state);
     let checks = [
         (sent != held, format!("sends {sent:?}, holding {held:?}")),
+        (answered != state.owed, format!("answers her {answered:?}, owing {:?}", state.owed)),
         (reads != CallModelState::Terminated, format!("reads {reads:?}")),
         (armed != 0, format!("keeps {armed} timers armed")),
         (closing != 1, format!("closes its CDR in {closing} lines")),
