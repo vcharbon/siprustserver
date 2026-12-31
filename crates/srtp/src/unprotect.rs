@@ -75,11 +75,11 @@ impl Unprotector {
     }
 
     /// The context that follows this one under a new `key`, the peer at the
-    /// address and port it had. Each source goes on from the rollover counter it has here
-    /// (RFC 3711 §3.3.1), or from 0 when its first packet verifies there alone;
-    /// the packets of the new key are counted from 0. This context still takes
-    /// what the peer sent under its own key: a refusal by one leaves the packet
-    /// for the other.
+    /// address and port it had. Each source goes on from the rollover counter it
+    /// has here (RFC 3711 §3.3.1), or from 0 when its first packet verifies there
+    /// alone; the packets of the new key are counted from 0. This context still
+    /// takes what the peer sent under its own key: a refusal by one leaves the
+    /// packet for the other.
     ///
     /// A key the session ran under, this one's or one before it, is
     /// [`RekeyError::SameKey`]; a key past the [`MAX_KEYS`](crate::MAX_KEYS)th is
