@@ -10,7 +10,9 @@
 //! watchdog read stuck, fenced off before its call's discharge, stops at the
 //! next of the commit's fence checks (ADR-0057 §6). The model invariants and
 //! the stated text a turn's messages left out are reported only for a turn
-//! whose record the commit keeps: a turn a cap discards reads nothing.
+//! whose record the commit keeps: a turn a cap discards reads nothing. They,
+//! and the turn's notes, precede the write, so one that gives way to the
+//! backup's has reported them.
 
 mod held;
 mod rider;
@@ -243,7 +245,9 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
 /// Commit `result`, the safepoint of `call_ref`'s failed turn, past a
 /// per-call cap ([`super::tripped::fail_turn`]) or panicked
 /// ([`super::panicked`]), as [`commit_turn`] does with the record-size cap
-/// off: the record is the call before that turn, its event settled.
+/// off: the record is the call before that turn, its event settled. It gives
+/// way to the backup's write as a turn does; the request the failed turn took
+/// is its caller's to answer or let go.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
