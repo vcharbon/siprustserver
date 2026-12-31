@@ -1,0 +1,71 @@
+# The B2BUA runs session timers of its own
+
+**Status:** accepted. Extends ADR-0055 (what the record compares) and ADR-0085 (SIP over
+connections).
+
+**Owner:** `FeatureActivations::session_timers` (`crates/call/src/features/session_timers.rs`),
+`Leg::session_timer` (`crates/call/src/model/session_timer.rs`),
+`crates/b2bua-core/src/session_timers/`.
+
+## Context
+
+A party that goes away without a BYE leaves a call nobody ends. The OPTIONS probe finds it, and
+ends the call at the first probe that reaches nobody: a party whose connection is being opened
+again is cut with it. RFC 4028 gives a call an end that needs no answer from anybody, and time to
+come back before it. Relayed between the parties, it runs only where both support it.
+
+## Decision
+
+1. **The decision states a timer per side**, an interval and the shortest one accepted. It is never
+   derived from a transport. A side left out runs none. Each route states its own, and a leg keeps
+   what it took when it was dialled, or when the route applied for the caller's. A media leg takes
+   none, nor does a side the decision withholds the option tag `timer` from. **With no side stated
+   nothing changes**: the parties' own timer is relayed, and the wire, the record and the ledger are
+   what they are without the option.
+2. **A stated timer is hop by hop.** With one side stated, no `Session-Expires`, `Min-SE` or `timer`
+   requirement crosses the call, in either direction. The other side negotiates none.
+3. **The record holds the interval and the role, the ledger the deadlines.** The role is kept as us
+   or the peer, since `uac` and `uas` change with each transaction. The two deadlines are of the leg,
+   and compared: a node that takes the call over goes on with both.
+4. **We offer without choosing the refresher.** We honour the peer's choice, and take the role when
+   it makes none. A bare 2xx leaves it to us, at our interval.
+5. **A refresh is an UPDATE without a body**, when the peer's last `Allow` lists it. Otherwise it is
+   a re-INVITE with the description the peer holds, byte for byte. Neither reaches the other party.
+6. **A peer's UPDATE without a body is answered here.** Any offer is relayed, and its 2xx refreshes
+   both legs.
+7. **A refresh that reached nobody, or drew no answer, is sent again until the expiry** (D1). One
+   answered with a refusal is sent again three times at most.
+8. **The call ends at the interval less the smaller of 32 s and a third of it**, whoever owed the
+   refresh. The cause is a timeout of its own, `session_expired`.
+9. **A leg with a running timer takes no OPTIONS**, unless its interval is longer than the time
+   after which a silent call is reaped. The other leg keeps its probe.
+10. **A 422 to a dialled INVITE is retried once, on the same leg**, before any rule or decision reads
+    it as a failure. A second one, or one the retry could not satisfy, is the failure.
+
+## Departures from the RFCs
+
+- **D1.** A refresh unanswered by Timer F or B does not end the call, where RFC 4028 §10 and RFC 3261
+  §12.2.1.2 send a BYE. A request written to a connection that then broke draws silence, not an error
+  (ADR-0085 §3), so ending there would cut the call on a short reconnection. The expiry bounds it.
+- **D2.** An interval under 30 minutes is run as stated, against the SHOULD NOT of RFC 4028 §4.
+- **D3.** A CANCEL, and a BYE the transaction layer builds, carry no `Supported: timer` (§7.1).
+
+## Limits
+
+- **L1.** A party without `timer` is ended on our side alone. It may keep its half of the call until
+  its user hangs up.
+- **L2.** A side with no timer beside one that has it takes no part: a caller there who requires
+  `timer` draws 420.
+- **L3.** A new description in the answer to our refresh re-INVITE reaches neither the other party
+  nor the media relay. A peer that changes its SRTP keys there loses its media.
+- **L4.** A silence shorter than the expiry is not seen: 568 s at an interval of 600 s.
+- **L5.** A header a peer puts on an UPDATE without a body no longer reaches the other party.
+
+## Considered
+
+- **Deriving the timer from the transport.** The same party may be reached over either, and a
+  deployment may want the timer on both.
+- **A new leg after a 422.** The call does not keep what the route stated for the leg, and the
+  failure would be told as an attempt.
+- **A refresh deadline kept on the leg.** The ledger already moves every deadline with the clock frame
+  of the node that serves the call (ADR-0055 §9).
