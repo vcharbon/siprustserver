@@ -190,3 +190,21 @@ fn padding_is_counted_after_the_extension() {
     d.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 4]);
     assert_eq!(RtpPacket::parse(&d), Err(RtpError::PaddingCountMissing));
 }
+
+/// RFC 3711 §3.1: the padding count of a protected packet is encrypted, so
+/// the opaque view keeps every byte after the header, whatever count the last
+/// one would state, and reads the header as `parse` does.
+#[test]
+fn the_opaque_view_leaves_the_padding_in_the_payload() {
+    for last in [0, 2, 200] {
+        let mut d = fixed(0xb1, 0);
+        d.extend_from_slice(&[0, 0, 0, 7, 0xbe, 0xde, 0, 1, 1, 2, 3, 4, 9, 9, last]);
+        let p = RtpPacket::parse_opaque(&d).expect("reads");
+        assert_eq!((p.header_len(), p.payload(), p.padding()), (24, &[9, 9, last][..], 0));
+        assert_eq!((p.seq().get(), p.ssrc().get()), (0x1234, 0x0102_0304));
+    }
+    let mut short = fixed(0x82, 0);
+    short.extend_from_slice(&[0; 7]);
+    let past = RtpError::CsrcPastEnd { count: 2, available: 7 };
+    assert_eq!(RtpPacket::parse_opaque(&short), Err(past));
+}

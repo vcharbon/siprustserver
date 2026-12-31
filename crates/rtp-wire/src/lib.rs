@@ -3,8 +3,10 @@
 //! - **Reading** borrows the datagram and allocates nothing.
 //!   [`RtpPacket::parse`] reads the fixed header, the CSRC list, the header
 //!   extension and the payload with its padding removed (RFC 3550 §5.1,
-//!   §5.3.1). [`rtcp::packets`] walks a compound RTCP packet (RFC 3550 §6.1)
-//!   and [`rtcp::RtcpPacket::view`] reads an SR, RR, SDES or BYE body; any
+//!   §5.3.1); [`RtpPacket::parse_opaque`] leaves the padding in it, as a
+//!   protected packet needs (RFC 3711 §3.1). [`rtcp::packets`] walks a
+//!   compound RTCP packet (RFC 3550 §6.1) and [`rtcp::RtcpPacket::view`]
+//!   reads an SR, RR, SDES or BYE body; any
 //!   other type is its type, count and body. [`TelephoneEvent::parse_all`]
 //!   reads the RFC 4733 payload. Every length is checked against the bytes left
 //!   before it is used, and an error names what was short or inconsistent.

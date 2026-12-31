@@ -81,6 +81,19 @@ impl<'a> RtpPacket<'a> {
     /// them, and this reader departs from it, since such packets are real
     /// traffic (a padding-only packet probes or keeps a path alive).
     pub fn parse(datagram: &'a [u8]) -> Result<Self, RtpError> {
+        let opaque = Self::parse_opaque(datagram)?;
+        if !opaque.states_padding() {
+            return Ok(opaque);
+        }
+        let (payload, padding) = unpad(opaque.payload)?;
+        Ok(Self { payload, padding, ..opaque })
+    }
+
+    /// The packet `datagram` holds with every byte after the header as its
+    /// payload, the P bit read by nothing and [`padding`](Self::padding) 0:
+    /// the view of a packet whose padding count is encrypted with its payload
+    /// (RFC 3711 §3.1), or is not the reader's to interpret.
+    pub fn parse_opaque(datagram: &'a [u8]) -> Result<Self, RtpError> {
         let start = Reader::new(datagram);
         let mut r = start;
         let fixed: [u8; FIXED_HEADER_LEN] =
@@ -94,8 +107,6 @@ impl<'a> RtpPacket<'a> {
             .records::<4>(usize::from(count))
             .ok_or(RtpError::CsrcPastEnd { count, available: r.len() })?;
         let extension = if b0 & EXTENSION_BIT == 0 { None } else { Some(extension(&mut r)?) };
-        let (payload, padding) =
-            if b0 & PADDING_BIT == 0 { (r.rest(), 0) } else { unpad(r.rest())? };
         Ok(Self {
             header: r.since(start),
             marker: b1 & MARKER_BIT != 0,
@@ -105,8 +116,8 @@ impl<'a> RtpPacket<'a> {
             ssrc: Ssrc::new(u32::from_be_bytes([x0, x1, x2, x3])),
             csrcs,
             extension,
-            payload,
-            padding,
+            payload: r.rest(),
+            padding: 0,
         })
     }
 
@@ -120,6 +131,11 @@ impl<'a> RtpPacket<'a> {
     /// extension's 4 and its body when the X bit is set.
     pub const fn header_len(&self) -> usize {
         self.header.len()
+    }
+
+    /// Whether the P bit is set.
+    fn states_padding(&self) -> bool {
+        self.header.first().is_some_and(|b0| b0 & PADDING_BIT != 0)
     }
 
     pub const fn marker(&self) -> bool {
