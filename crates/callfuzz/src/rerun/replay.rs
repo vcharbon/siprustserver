@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use super::command::{takes_a_fault_away, Again, Recorded};
-use super::place::{free, place, Original, Placed};
+use super::place::{free, place, Generator, Original, Placed};
 use super::{Refused, Say};
 use crate::out::seed_text;
+use crate::Stretch;
 
 /// What a replay is asked beside its call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -20,13 +21,15 @@ pub struct Options {
     pub only: Vec<String>,
     /// The cells drawn among, in place of the run's own filter.
     pub cells: Option<String>,
+    /// What the call is drawn out by, in place of the run's own.
+    pub stretch: Option<Stretch>,
     /// The signature of the failure to hold, a reduction's.
     pub sig: Option<String>,
 }
 
 impl Options {
-    /// Reads `--times <n>`, `--fuzz-cells <filter>`, `--sig <signature>` and,
-    /// repeatable, `--fuzz-rate <word>=<percent>` and `--fuzz-only <word>`.
+    /// Reads `--times <n>`, `--fuzz-cells <filter>`, `--fuzz-stretch <words>`,
+    /// `--sig <signature>` and, repeatable, `--fuzz-rate <word>=<percent>` and `--fuzz-only <word>`.
     pub fn parse(args: &[&str]) -> Result<Self, String> {
         let mut options = Options::default();
         for pair in args.chunks(2) {
@@ -43,6 +46,7 @@ impl Options {
                 }
                 ["--fuzz-only", word] => options.only.push(word.to_string()),
                 ["--fuzz-cells", cells] => options.cells = Some(cells.to_string()),
+                ["--fuzz-stretch", by] => options.stretch = Some(by.parse()?),
                 ["--sig", sig] => options.sig = Some(sig.to_string()),
                 _ => return Err(format!("unknown arguments {pair:?}")),
             }
@@ -56,7 +60,7 @@ impl Options {
 /// it again, once unless `options` says more, in one run under
 /// `<dir>/replay-<seed>`. A signature to hold is refused: every failure is told.
 pub fn replay(
-    generator: &Path,
+    generator: &dyn Generator,
     dir: &Path,
     seed: u64,
     options: &Options,
@@ -67,9 +71,10 @@ pub fn replay(
     }
     let run = Recorded::load(dir).map_err(Refused::Io)?;
     let original = Original::load(dir, seed)?;
-    let Options { rates, only, cells, .. } = options;
+    let Options { rates, only, cells, stretch, .. } = options;
     let times = options.times.unwrap_or(1);
-    let call = Again { seed, shape: &original.shape, times, rates, only, cells: cells.as_deref() };
+    let (shape, cells, stretch) = (&original.shape, cells.as_deref(), *stretch);
+    let call = Again { seed, shape, times, rates, only, cells, stretch };
     let into = free(dir.join(format!("replay-{}", seed_text(seed))));
     let placed = place(generator, &run, &original, &call, &into)?;
     say(format!(
@@ -86,7 +91,8 @@ pub fn replay(
             run.target
         ));
     }
-    if rates.is_empty() && only.is_empty() && cells.is_none() && placed.draw != original.draw {
+    let as_the_run = rates.is_empty() && only.is_empty() && cells.is_none() && stretch.is_none();
+    if as_the_run && placed.draw != original.draw {
         say("drawn otherwise than in the run (another fuzzer, or other flags):".into());
         say(format!("  then {}", original.draw));
         say(format!("  now  {}", placed.draw));

@@ -40,7 +40,9 @@ tikv-jemallocator = { version = "0.7", features = ["profiling"] }
 jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
+b2bua = { path = "../b2bua", features = ["testkit"] }
 b2bua-harness = { path = "../b2bua-harness" }
+call = { path = "../call" }
 layer-harness = { path = "../layer-harness" }
 media-signalling = { path = "../media-signalling" }
 sip-net-testkit = { path = "../sip-net-testkit" }

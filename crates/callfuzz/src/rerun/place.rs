@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,10 +11,53 @@ use serde_json::Value;
 use super::command::{Again, Recorded};
 use super::Refused;
 use crate::draws::{read_draws, DRAWS};
-use crate::out::{by_call_id, judge, Finding, Message, RunFiles, RECORDS};
+use crate::out::{
+    by_call_id, judge, read_log, Finding, Logged, Message, RunFiles, MESSAGE_LOG, RECORDS,
+};
 
 /// What the generator says as it runs, under the directory it writes.
 const GENERATOR_LOG: &str = "loadgen.log";
+
+/// A load generator that places the calls the fuzzer draws.
+pub trait Generator {
+    /// Its program, as a command line names it.
+    fn program(&self) -> &Path;
+
+    /// Run it with `args` to its end, its draws written under `dir`, which is
+    /// there.
+    fn run(&self, args: &[String], dir: &Path) -> Result<(), Refused>;
+}
+
+/// The program of this path.
+impl Generator for PathBuf {
+    fn program(&self) -> &Path {
+        self
+    }
+
+    fn run(&self, args: &[String], dir: &Path) -> Result<(), Refused> {
+        let log_path = dir.join(GENERATOR_LOG);
+        let log = File::create(&log_path).map_err(|e| unread(&log_path, e))?;
+        let status = Command::new(self)
+            .args(args)
+            .env("CALLFUZZ_DRAWS", dir.join(DRAWS))
+            .stdin(Stdio::null())
+            .stderr(log.try_clone().map_err(|e| unread(&log_path, e))?)
+            .stdout(log)
+            .status()
+            .map_err(|e| unread(self, e))?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(Refused::Io(format!(
+            "the load generator ended with {status}: read {}",
+            log_path.display()
+        )))
+    }
+}
+
+fn unread(path: &Path, e: std::io::Error) -> Refused {
+    Refused::Io(format!("{}: {e}", path.display()))
+}
 
 /// A call as the run placed it.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +113,14 @@ impl Placed {
         calls.collect::<BTreeSet<_>>().len()
     }
 
+    /// Every datagram of its calls.
+    pub(super) fn log(&self) -> Result<Logged, Refused> {
+        let path = self.dir.join(MESSAGE_LOG);
+        let file = File::open(&path).map_err(|e| unread(&path, e))?;
+        let at = |e: String| Refused::Io(format!("{}: {e}", path.display()));
+        read_log(BufReader::new(file)).map_err(at)
+    }
+
     /// The calls that show `sig` behind nothing but failures of `usual`, and
     /// those that show it behind another.
     pub(super) fn showing(&self, sig: &str, usual: &BTreeSet<String>) -> (usize, usize) {
@@ -98,31 +150,15 @@ impl Placed {
 /// in the new directory `dir`, and judge it. Nothing coming back is a failure
 /// of the call where `original` met the same silence, else nobody answering.
 pub(super) fn place(
-    generator: &Path,
+    generator: &dyn Generator,
     run: &Recorded,
     original: &Original,
     call: &Again<'_>,
     dir: &Path,
 ) -> Result<Placed, Refused> {
     let args = run.again(call, dir).map_err(Refused::Nothing)?;
-    let at = |path: &Path, e: std::io::Error| Refused::Io(format!("{}: {e}", path.display()));
-    std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
-    let log_path = dir.join(GENERATOR_LOG);
-    let log = File::create(&log_path).map_err(|e| at(&log_path, e))?;
-    let status = Command::new(generator)
-        .args(&args)
-        .env("CALLFUZZ_DRAWS", dir.join(DRAWS))
-        .stdin(Stdio::null())
-        .stderr(log.try_clone().map_err(|e| at(&log_path, e))?)
-        .stdout(log)
-        .status()
-        .map_err(|e| at(generator, e))?;
-    if !status.success() {
-        return Err(Refused::Io(format!(
-            "the load generator ended with {status}: read {}",
-            log_path.display()
-        )));
-    }
+    std::fs::create_dir_all(dir).map_err(|e| unread(dir, e))?;
+    generator.run(&args, dir)?;
     let verdict = judge(dir, None).map_err(Refused::Io)?;
     let RunFiles { findings, messages, .. } = RunFiles::load(dir).map_err(Refused::Io)?;
     let calls = verdict.run.asked;

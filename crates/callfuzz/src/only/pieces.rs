@@ -4,10 +4,12 @@ use super::{covers, vocabulary};
 use crate::dims::{drawn_in, Dim};
 use crate::out::tokens;
 
-/// The notes a draw makes of no dimension, a callee held, its train and the
-/// cell of a failover call ([`callshapes::failover::Cell`]), each by how it
-/// begins and how its last word does.
-const FIXED: [(&str, &str); 3] = [("held(", "late200="), ("train(", "final="), ("1st=", "by=")];
+/// The notes a draw makes of no dimension, a callee held, its train, the cell
+/// of a failover call ([`callshapes::failover::Cell`]) and what the run draws a
+/// call out by ([`crate::Stretch`]), each by how it begins and how its last
+/// word does.
+const FIXED: [(&str, &str); 4] =
+    [("held(", "late200="), ("train(", "final="), ("1st=", "by="), ("stretch:", "stretch:")];
 
 /// What `draw` holds, in its order, each the smallest part that can be kept
 /// alone. A part no word names (a header name drawn from every character, a
@@ -51,8 +53,7 @@ pub(crate) fn as_drawn(piece: &str, draw: &str) -> String {
     told.join(" ")
 }
 
-/// The callees held, the trains and the failover cell of `draw`, which no word
-/// takes away.
+/// The [`FIXED`] notes of `draw`, which no word takes away.
 pub(crate) fn not_reduced(draw: &str) -> Vec<String> {
     let mut words = draw.split(' ');
     let mut out = Vec::new();

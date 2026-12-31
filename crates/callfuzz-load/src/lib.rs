@@ -22,3 +22,6 @@ pub mod lateness;
 pub mod placed;
 pub mod product;
 pub mod talking;
+
+#[cfg(test)]
+mod minimise_tests;

@@ -23,6 +23,11 @@ impl Left {
         Self { faults: faults.to_vec(), drawn: pieces(draw), shape: Shape::of(draw) }
     }
 
+    /// The plainest call, on a network without faults.
+    pub(super) fn nothing() -> Self {
+        Self { faults: Vec::new(), drawn: Vec::new(), shape: Shape::plainest() }
+    }
+
     /// The words of its shape that are not plain.
     fn odd(&self) -> Vec<String> {
         self.shape.iter().flat_map(Shape::odd).collect()

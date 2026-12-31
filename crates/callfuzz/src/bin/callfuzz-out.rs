@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use callfuzz::out::{self, Message, RunFiles, Verdict};
-use callfuzz::rerun::{self, Options, Refused, Say};
+use callfuzz::rerun::{self, Generator, Options, Refused, Say};
 
 const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
@@ -50,6 +50,7 @@ USAGE
                                        their signatures, the first shown first, and their draw
   callfuzz-out replay <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
                                        [--fuzz-only <word>]… [--fuzz-cells <filter>]
+                                       [--fuzz-stretch <words>]
                                        the call of <seed> again, n times (1) in one run of the
                                        callfuzz-loadgen beside this command, under the run's own
                                        command (its load-result.json holds it) and what is stated
@@ -63,8 +64,13 @@ USAGE
                                        (3) a step, while the failure shows at least half as often as
                                        in the call as drawn. A rate goes out by --fuzz-rate, a piece
                                        by --fuzz-only, a word of the shape by --fuzz-cells; the words
-                                       of fz_failover stay. Then what is left once more, the line
-                                       needs: that names it, and the shortest commands that fail.
+                                       of fz_failover stay. Then what is left once more, and
+                                       where a word is, the plainest call as long as that lasted
+                                       and one with as many messages: a word may only make a call
+                                       longer, or add messages. One that fails so is the cause in
+                                       place of the words. The line needs: names it, and the
+                                       shortest commands that fail follow; --fuzz-stretch in
+                                       them is what a plain call is drawn out by.
                                        Where it shows only sometimes, state more --times
                                        Both place calls at the address the run called: have the
                                        system under test running there, and run them where the run
@@ -237,7 +243,7 @@ fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
 }
 
 /// A verb that places a call again.
-type Again = fn(&Path, &Path, u64, &Options, &mut Say<'_>) -> Result<(), Refused>;
+type Again = fn(&dyn Generator, &Path, u64, &Options, &mut Say<'_>) -> Result<(), Refused>;
 
 /// `verb` on the call `seed` of the run `dir`, placed by the generator beside
 /// this command.

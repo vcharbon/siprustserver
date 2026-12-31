@@ -164,7 +164,8 @@ impl ActorScenario for Cells {
     /// the call's audio came to pass. A REFER, then a move of it where the
     /// environment says where to, are its last acts before the BYE. The changes
     /// of the session of a call that carries audio come apart by the draw's gaps,
-    /// one each.
+    /// one each. Last of all the call is drawn out as the run states
+    /// ([`FuzzConfig::stretch`]).
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_at(self.placed.of(&env.token, true));
         let cell = self.cell_of(seed);
@@ -205,6 +206,7 @@ impl ActorScenario for Cells {
         if let Some(lasts_ms) = lasts_ms {
             lengthened(&mut call, &cell, Duration::from_millis(lasts_ms));
         }
+        self.config.stretch.apply(&mut call);
         for actor in &mut call.actors {
             if let Some(at) = env.media_at(actor.role) {
                 actor.media = actor.media.with_address(at);
@@ -216,6 +218,9 @@ impl ActorScenario for Cells {
             draw.refusals.extend(audio.iter().flat_map(Drawn::refusals));
             let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
             draw.desc = format!("{cell} | {audio}{}", draw.desc);
+            if !self.config.stretch.is_none() {
+                draw.desc += &format!(" stretch:{}", self.config.stretch);
+            }
         }
         Ok(call)
     }

@@ -170,13 +170,23 @@ Both verbs place calls: the element is still running, the generator's run has en
   3. 1xx=reliable kept: 0 of 3 without it, 3 of 3 with
   4. decor(bob):cseq-tab kept: 0 of 3 without it, 3 of 3 with
   5. 3 of 3 once more, what is left
+  6. 0 of 3 with a plain call held 1.6 s
+  7. 0 of 3 with a plain call of 18 messages
 needs: decor(bob):cseq-tab, 1xx=reliable
+tried in their place: a plain call held 1.6 s failed so in 0 of 3, a plain call of 18 messages failed so in 0 of 3
 ```
 
 - `needs:` is what the failure needs: here a tab in the CSeq of what bob sends, on a call whose ring
-  is reliable. With shape words alone, the element fails a call written plainly. A word may only
-  make the call longer or add messages. Before a report, write that call by hand, with the piece
-  and without, then a plain one as long and one with as many messages.
+  is reliable. With shape words alone, the element fails a call written plainly.
+- A word may only make the call longer or add messages, so `minimise` tries two plain calls in
+  place of the words. One lasts as long as what is left did on the wire and 0.5 s more. The other
+  has about as many messages: ringings repeated before the answer, INFOs after it. The count is of
+  every datagram the element took or sent, on both legs, its teardown of the call included.
+- A plain call that fails as often is the cause, and the words go: `needs: nothing it drew: a plain
+  call held 3.2 s fails so`, or `a plain call of 18 messages fails so`. An element that refuses an
+  INFO or a repeated ringing in the same way is then blamed on the count: read that call's ladder.
+- `(no CANCEL was sent)` beside a word: the call ended before its request was due.
+- No plain call is tried for a shape other than `fz_cell`, and the line under `needs:` says so.
 - `drop-rate=0.03` there, the flag's or the `drop=` of `--scenario`: the call fails only under
   that rate, and `[DROPPED]` in its ladder is what was lost.
 - A piece goes while the failure shows at least half as often as in step 1. `behind another
@@ -187,12 +197,14 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - What is left is placed once more, then printed as the shortest `replay` and as the generator's
   own command, which writes a new directory, for a report to whoever runs the element.
 - A step lasts as long as the failure's timer: seconds in all for a refusal, two to four minutes
-  where the timer is 15 to 32 s, up to ten where `TRIAGE.md` tells no word of that failure.
+  where the timer is 15 to 32 s, up to ten where `TRIAGE.md` tells no word of that failure. The two
+  plain calls add two steps, one of them as long as the call itself.
 
-What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
+What is left is stated by flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
 `hdr:emoji`, `decor(bob):cseq-tab`, `lost-message:bye`; `none` keeps no dimension), and
-`--fuzz-cells` pins the shape. `replay` takes a fault rate away by `--fuzz-rate drop-rate=0`.
+`--fuzz-cells` pins the shape. A plain call is drawn out by `--fuzz-stretch
+ring-ms=5000,talk-ms=3000,rings=4,infos=2`, any of the four words alone too. `replay` takes a fault rate away by `--fuzz-rate drop-rate=0`.
 Three draws depend on others: the jitter differs once a `cancel`, `refer` or `move` is taken out,
 the digits once a `source`, `leap`, `silence` or `marker` is, the instant of a `cancel` or a
 `stray-late` once the call loses nothing any more. No flag takes away a callee held

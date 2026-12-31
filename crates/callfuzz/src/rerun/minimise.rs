@@ -5,26 +5,34 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::command::{typed, without, Again, Recorded};
-use super::place::{free, place, Original};
+use super::control::{controls, fail_so, Tried, Wire};
+use super::place::{free, place, Generator, Original, Placed};
 use super::reduce::{reduce, Left, Reduced, Shown};
 use super::replay::Options;
 use super::{Refused, Say};
 use crate::only::{as_drawn, not_reduced};
 use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, Word, FINDINGS};
+use crate::Stretch;
 
 /// The calls one step places where the caller states none.
 const TIMES: u32 = 3;
+
+/// The requests a word of a draw names by its first letters (`cancel`,
+/// `info(alice)`, `prack-hold`).
+const REQUESTS: [&str; 5] = ["ACK", "CANCEL", "INFO", "PRACK", "REFER"];
 
 /// What the call of `seed` of the run under `dir` needs to fail as it first
 /// did, or as the signature `options` names: the network faults of the run, the
 /// pieces it drew and the words of its shape are taken away in halves while the
 /// failure shows at least half as often as in the call as drawn. What is left is
-/// then placed once more; the line `needs:` states it, and the commands that
+/// then placed once more, and where any word is, a plain call as long and one of
+/// as many messages in its place ([`controls`]): one that fails so takes the
+/// place of the words. The line `needs:` states the cause, and the commands that
 /// place it follow, the generator's said to make the directory it names. A
 /// failure the call does not show again, at the start or in what is left, is
 /// said instead.
 pub fn minimise(
-    generator: &Path,
+    generator: &dyn Generator,
     dir: &Path,
     seed: u64,
     options: &Options,
@@ -44,34 +52,22 @@ pub fn minimise(
     let times = options.times.unwrap_or(TIMES);
     let into = free(dir.join(format!("minimise-{}", seed_text(seed))));
     let faults = run.faults(&original.shape, &options.rates);
-    let stated = |left: &Left| {
-        let gone = faults.iter().filter(|fault| !left.faults.contains(fault));
-        let rates = options.rates.iter().cloned().chain(gone.map(|fault| without(fault)));
-        (rates.collect(), left.only(), left.shape.map(|shape| shape.filter()))
-    };
-    let mut usual: BTreeSet<String> = shown.iter().map(|f| f.sig.clone()).collect();
-    let mut step = |n: usize, left: Option<&Left>| {
-        let (rates, only, cells): (Vec<String>, _, _) = match left {
-            Some(left) => stated(left),
-            None => (options.rates.clone(), options.only.clone(), options.cells.clone()),
-        };
-        let (rates, only, cells) = (&rates, &only, cells.as_deref());
-        let call = Again { seed, shape: &original.shape, times, rates, only, cells };
-        let placed = place(generator, &run, &original, &call, &into.join(n.to_string()))?;
-        if left.is_none() {
-            usual.extend(placed.findings.iter().map(|f| f.sig.clone()));
-        }
-        let (failing, behind) = placed.showing(&held.sig, &usual);
-        Ok(Shown { failing, behind, calls: placed.calls, draw: placed.draw })
-    };
+    let usual = shown.iter().map(|f| f.sig.clone()).collect();
+    let sig = &held.sig;
+    let placing = Placing { generator, run, original, seed, times, options, faults, sig };
+    let mut steps = Steps { placing: &placing, into: &into, usual };
     say(format!("holding {}, {times} calls a step, each under {}", named(held), into.display()));
-    let Some(Reduced { left, first, steps }) = reduce(&mut step, &faults, told, say)? else {
+    let mut step = |n: usize, left: Option<&Left>| Ok(steps.place(n, left, None)?.0);
+    let Some(Reduced { left, first, steps: n }) = reduce(&mut step, &placing.faults, told, say)?
+    else {
         say("not reduced: the call did not fail so again".into());
         return Ok(());
     };
-    let last = step(steps + 1, Some(&left))?;
-    say(format!("  {}. {} once more, what is left", steps + 1, last.told()));
-    let needs = needs_of(&left, &last.draw, &original.shape);
+    let (last, placed) = steps.place(n + 1, Some(&left), None)?;
+    say(format!("  {}. {} once more, what is left", n + 1, last.told()));
+    let wire = Wire::of(&placed, Some(sig))?;
+    let words = words_of(&left, &last.draw, &wire.sent);
+    let needs = needs_of(&words, &left, &placing.original.shape);
     if !last.holds(&first) {
         say(format!(
             "not reduced: placed once more, what is left ({needs}) failed so in {}, the call as \
@@ -81,27 +77,149 @@ pub fn minimise(
         ));
         return Ok(());
     }
-    say(format!("needs: {needs}"));
-    let (rates, only, cells) = stated(&left);
-    let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
-    let (rates, only, cells) = (&rates, &only, cells.as_deref());
-    let call = Again { seed, shape: &original.shape, times, rates, only, cells };
-    let args = run.again(&call, &next).map_err(Refused::Nothing)?;
-    say("to place the shortest that still fails again:".into());
-    say(format!("  {}", replayed(dir, &call)));
-    say("or as a run of its own, in a directory that this command makes:".into());
-    say(format!("  {}", typed(generator, &args, &next)));
+    let tried = match left.shape {
+        Some(_) if !words.is_empty() => {
+            controls(&wire, &mut |k, by| steps.place(n + 1 + k, Some(&Left::nothing()), Some(by)))?
+        }
+        _ => Tried::default(),
+    };
+    tried.lines(n + 1).into_iter().for_each(&mut *say);
+    let same = tried.same(&first);
+    match &same[..] {
+        [] => say(format!("needs: {needs}")),
+        same => say(format!("needs: nothing it drew: {}", fail_so(same))),
+    }
+    if !words.is_empty() && same.is_empty() {
+        say(tried.none_of_it());
+    }
+    let next = |tail: &str| free(dir.join(format!("shortest-{}{tail}", seed_text(seed))));
+    if same.is_empty() {
+        let what = "the shortest that still fails";
+        return placing.commands(dir, &next(""), what, &left, None, say);
+    }
+    for (control, tail) in same.iter().zip(["", "-messages"]) {
+        let by = Some(control.by);
+        placing.commands(dir, &next(tail), &control.what, &Left::nothing(), by, say)?;
+    }
     Ok(())
 }
 
-/// The cause the line `needs:` states: what is `left` of a call of `shape` as
-/// `draw` spells it, then what the draw holds that no step takes away.
-pub(super) fn needs_of(left: &Left, draw: &str, shape: &str) -> String {
-    let needs = left.needs().into_iter().map(|piece| as_drawn(&piece, draw));
+/// A call of a run to place again, and by what.
+struct Placing<'a> {
+    generator: &'a dyn Generator,
+    run: Recorded,
+    original: Original,
+    seed: u64,
+    times: u32,
+    options: &'a Options,
+    /// The network faults of the run.
+    faults: Vec<String>,
+    /// The signature held.
+    sig: &'a str,
+}
+
+impl Placing<'_> {
+    /// `then` of the call as what is `left` of it, or as drawn, drawn out `by`
+    /// what is said, else as the caller states.
+    fn call<T>(
+        &self,
+        left: Option<&Left>,
+        by: Option<Stretch>,
+        then: impl FnOnce(&Again<'_>) -> T,
+    ) -> T {
+        let Options { rates, only, cells, stretch, .. } = self.options;
+        let (rates, only, cells) = match left {
+            Some(left) => {
+                let gone = self.faults.iter().filter(|fault| !left.faults.contains(fault));
+                let rates = rates.iter().cloned().chain(gone.map(|fault| without(fault)));
+                (rates.collect(), left.only(), left.shape.map(|shape| shape.filter()))
+            }
+            None => (rates.clone(), only.clone(), cells.clone()),
+        };
+        then(&Again {
+            seed: self.seed,
+            shape: &self.original.shape,
+            times: self.times,
+            rates: &rates,
+            only: &only,
+            cells: cells.as_deref(),
+            stretch: by.or(*stretch),
+        })
+    }
+
+    /// Tell the two commands that place `what` again, the call as what is
+    /// `left` of it drawn out `by`: the reader's on the run under `dir`, and the
+    /// generator's, which writes under `next`.
+    fn commands(
+        &self,
+        dir: &Path,
+        next: &Path,
+        what: &str,
+        left: &Left,
+        by: Option<Stretch>,
+        say: &mut Say<'_>,
+    ) -> Result<(), Refused> {
+        let again = |call: &Again<'_>| (replayed(dir, call), self.run.again(call, next));
+        let (replay, args) = self.call(Some(left), by, again);
+        let args = args.map_err(Refused::Nothing)?;
+        say(format!("to place {what} again:"));
+        say(format!("  {replay}"));
+        say("or as a run of its own, in a directory that this command makes:".into());
+        say(format!("  {}", typed(self.generator.program(), &args, next)));
+        Ok(())
+    }
+}
+
+/// The steps of one reduction, each judged for the signature held.
+struct Steps<'a> {
+    placing: &'a Placing<'a>,
+    /// The directory of their own directories.
+    into: &'a Path,
+    /// The signatures the call showed as drawn.
+    usual: BTreeSet<String>,
+}
+
+impl Steps<'_> {
+    /// The `n`th step ([`Placing::call`]).
+    fn place(
+        &mut self,
+        n: usize,
+        left: Option<&Left>,
+        by: Option<Stretch>,
+    ) -> Result<(Shown, Placed), Refused> {
+        let Placing { generator, run, original, sig, .. } = self.placing;
+        let into = self.into.join(n.to_string());
+        let placed =
+            self.placing.call(left, by, |call| place(*generator, run, original, call, &into))?;
+        if left.is_none() {
+            self.usual.extend(placed.findings.iter().map(|f| f.sig.clone()));
+        }
+        let (failing, behind) = placed.showing(sig, &self.usual);
+        let draw = placed.draw.clone();
+        Ok((Shown { failing, behind, calls: placed.calls, draw }, placed))
+    }
+}
+
+/// The words of the cause: what is `left` of a call as `draw` spells it, one
+/// that names a request its parties, who sent `sent`, did not send said to be
+/// so; then what the draw holds that no step takes away.
+pub(super) fn words_of(left: &Left, draw: &str, sent: &BTreeSet<String>) -> Vec<String> {
+    let word = |piece: String| {
+        let name = piece.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+        let method = name.to_ascii_uppercase();
+        let unsent = REQUESTS.contains(&method.as_str()) && !sent.contains(&method);
+        let unsent = if unsent { format!(" (no {method} was sent)") } else { String::new() };
+        as_drawn(&piece, draw) + &unsent
+    };
     let fixed = not_reduced(draw).into_iter().map(|note| format!("{note} (not reduced)"));
-    let needs: Vec<String> = needs.chain(fixed).collect();
-    match (needs.is_empty(), left.shape) {
-        (false, _) => needs.join(", "),
+    left.needs().into_iter().map(word).chain(fixed).collect()
+}
+
+/// The cause the line `needs:` states: the `words` of what is `left` of a call
+/// of `shape`, or that it needs none.
+pub(super) fn needs_of(words: &[String], left: &Left, shape: &str) -> String {
+    match (words.is_empty(), left.shape) {
+        (false, _) => words.join(", "),
         (true, Some(_)) => "nothing it drew: the plainest call fails so".into(),
         (true, None) => format!("nothing it drew: {shape} fails so undrawn"),
     }
@@ -117,6 +235,7 @@ fn replayed(dir: &Path, call: &Again<'_>) -> String {
     call.rates.iter().for_each(|rate| state("--fuzz-rate", rate));
     call.only.iter().for_each(|word| state("--fuzz-only", word));
     call.cells.iter().for_each(|cells| state("--fuzz-cells", cells));
+    call.stretch.iter().for_each(|by| state("--fuzz-stretch", &by.to_string()));
     words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ")
 }
 
