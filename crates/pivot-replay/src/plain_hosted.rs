@@ -27,7 +27,7 @@ use crate::lanes::{recorded, Ran};
 use crate::plain::{CLEANUP, GATES};
 use crate::plain_batch::PlainBatch;
 use crate::verifications::Standing;
-use crate::{audit, verdict, verifications, Case, Cleaned, Failure, RunSummary};
+use crate::{audit, verdict, verifications, Cleaned, Failure, RunSummary};
 
 /// The header a dial carries its b-leg's destination in.
 pub const DESTINATION_HEADER: &str = "X-Api-Call";
@@ -55,9 +55,8 @@ impl HostedSystem for PlainHosted<'_> {
         Ok(Box::new(PlainHostedRun {
             host: self.host,
             spec: self.spec,
-            case: cell.case,
             out_dir: self.out_dir,
-            egress: cell.egress,
+            pins: pins_of(cell),
             routes_itself: self.routes_itself,
         }))
     }
@@ -67,22 +66,37 @@ impl HostedSystem for PlainHosted<'_> {
 struct PlainHostedRun<'a> {
     host: &'a Host<PlainBatch>,
     spec: &'a str,
-    case: &'a Case,
     out_dir: &'a std::path::Path,
-    egress: SocketAddr,
+    pins: BTreeMap<String, SocketAddr>,
     routes_itself: bool,
 }
 
+/// Call id → where its b-leg goes: the cell's egress, and for a call the egress
+/// endpoint places itself, the endpoint it dials.
+fn pins_of(cell: &HostedCell<'_>) -> BTreeMap<String, SocketAddr> {
+    let document = &cell.case.document;
+    let endpoint_of = |leg_id: &str| {
+        let leg = document.legs.iter().find(|leg| leg.id == leg_id)?;
+        let actor = document.actors.iter().find(|actor| actor.id == leg.actor)?;
+        Some(actor.endpoint.as_str())
+    };
+    let pin = |call: &pivot_schema::call::Call| {
+        let is_from_egress = endpoint_of(&call.caller_leg) == Some(cell.lane.egress_endpoint);
+        let dialled = call.attempts.first().filter(|_| is_from_egress);
+        let dialled = dialled.and_then(|attempt| cell.addrs.get(endpoint_of(&attempt.leg)?));
+        (call.id.clone(), dialled.copied().unwrap_or(cell.egress))
+    };
+    document.calls.iter().map(pin).collect()
+}
+
 impl HostedRun for PlainHostedRun<'_> {
-    /// Every call of the document dials with its b-leg pinned to the cell's
-    /// egress, unless the system routes each call itself.
+    /// Every call of the document dials with its b-leg pinned ([`pins_of`]), unless the system routes each call itself.
     fn directed(&mut self, config: RunConfig) -> (RunConfig, Option<LaneEvents>) {
         if self.routes_itself {
             return (config, None);
         }
-        let destination = destination_of(self.egress);
-        let config = self.case.document.calls.iter().fold(config, |config, call| {
-            config.with_call_header(&call.id, DESTINATION_HEADER, destination.clone())
+        let config = self.pins.iter().fold(config, |config, (call, to)| {
+            config.with_call_header(call, DESTINATION_HEADER, destination_of(*to))
         });
         (config, None)
     }

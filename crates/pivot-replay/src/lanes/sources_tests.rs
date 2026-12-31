@@ -55,7 +55,7 @@ fn checked(entries: &[RecordedSipEntry]) -> RunVerdict {
 
 fn checked_recording(entries: &[RecordedSipEntry], recorded: &BTreeSet<&[u8]>) -> RunVerdict {
     let mut verdict = RunVerdict::ok("c", "hosted");
-    record(&sides(), &addrs(), entries, recorded, &mut verdict);
+    record(&sides(), &addrs(), entries, recorded, &BTreeSet::new(), &mut verdict);
     verdict
 }
 

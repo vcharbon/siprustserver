@@ -41,6 +41,7 @@ use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
+use crate::lanes::parties::Parties;
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::sides::Sides;
 use crate::lanes::sources;
@@ -350,6 +351,7 @@ fn body(
         hangup: lane.hangup.clone(),
     };
     let sut = HostedSut { metrics: lane.metrics };
+    let parties = lane.multiplexed.and_then(Multiplexed::parties);
     let http_epoch_ms = now_ms();
     let mut ran = catch_unwind(AssertUnwindSafe(|| {
         rt.block_on(pivot_interpreter::replay(
@@ -375,7 +377,15 @@ fn body(
     if let (Some(sides), Ok(Ok(outcome))) = (judged, &mut ran) {
         let ladders = outcome.recording.legs();
         let recorded = sources::arrivals(&ladders);
-        sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
+        let opened = parties.map(Parties::opened_by_the_system).unwrap_or_default();
+        let entries = binder.recorded_entries();
+        sources::record(sides, &addrs, &entries, &recorded, &opened, &mut outcome.verdict);
+    }
+    if let Some(parties) = parties {
+        let bound = addrs.values().copied().collect();
+        if let Err(unwritten) = parties.write_met(lane.out_dir, &bound, http_epoch_ms) {
+            crate::diag::line(unwritten);
+        }
     }
     let wire = Wire { binder: &binder, case, addrs: &addrs };
     let hung_up = match &mut ran {
@@ -413,8 +423,7 @@ fn stopped(open: &[String]) -> Failure {
 
 /// The cell of `parts` bound on `multiplexed`, in its turn on its keys, its
 /// ids seeded from `ids` and its endpoints on `clock`; with the header each
-/// of its calls' dials carries where its key rides one. A case placing a
-/// call from a fixed called address is refused.
+/// of its calls' dials carries where its key rides one.
 fn bind_multiplexed(
     multiplexed: &Multiplexed,
     rt: &tokio::runtime::Runtime,
@@ -424,9 +433,6 @@ fn bind_multiplexed(
     hangup: &HangUp,
 ) -> Result<(AgentBinder, Bound, Stamps), Failure> {
     let case = parts.case;
-    if let Some(refused) = multiplexed.refusal(case) {
-        return Err(refused);
-    }
     let keys = keys_of(multiplexed.strategy(), multiplexed.correlation(), parts)?;
     let timing = &case.document.timing;
     let span = case.document.declared_span_ms().saturating_add(timing.settle_budget_ms);

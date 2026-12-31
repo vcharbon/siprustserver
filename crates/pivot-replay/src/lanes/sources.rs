@@ -6,7 +6,9 @@
 //! off a recording of the wire, a hosted lane's binder or a simulated lane's
 //! fabric, where each datagram carries its source and the endpoint socket it
 //! reached; the system's are those from no endpoint's socket. A datagram the
-//! run never took (one arriving after its settle window) is not judged.
+//! run never took (one arriving after its settle window) is not judged. A
+//! connection the system opened comes from its side's IP on a port of its own
+//! choosing; one the party opened, from the address the party dialled.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -23,12 +25,14 @@ pub const SITE: &str = "per-side source";
 /// another address than that side's: each request of `entries` (the wire's
 /// recording) that reached one of `addrs` (endpoint id → its bound socket)
 /// from none of them and whose bytes are among `recorded`, the arrivals the
-/// run recorded ([`arrivals`]).
+/// run recorded ([`arrivals`]). Between each pair of `opened_by_the_system`, a
+/// bound socket and where a connection to it came from, the IP is judged alone.
 pub fn record(
     sides: &Sides,
     addrs: &BTreeMap<String, SocketAddr>,
     entries: &[RecordedSipEntry],
     recorded: &BTreeSet<&[u8]>,
+    opened_by_the_system: &BTreeSet<(SocketAddr, SocketAddr)>,
     verdict: &mut RunVerdict,
 ) {
     let endpoint_at: BTreeMap<SocketAddr, &str> =
@@ -41,7 +45,10 @@ pub fn record(
         let Some(method) = sip_message::sniff::req_method(&entry.raw) else { continue };
         let Some(endpoint) = endpoint_at.get(&entry.to) else { continue };
         let expected = sides.side_of(endpoint);
-        if entry.from != expected {
+        let is_its_side = entry.from == expected
+            || (entry.from.ip() == expected.ip()
+                && opened_by_the_system.contains(&(entry.to, entry.from)));
+        if !is_its_side {
             breaches
                 .entry(expected)
                 .or_default()

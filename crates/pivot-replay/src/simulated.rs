@@ -12,6 +12,7 @@
 //! it on the fabric through the system's media plane, under the paused clock,
 //! and judged as a hosted lane's (`crate::lanes::media`).
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -190,7 +191,8 @@ pub fn run(
             let ladders = outcome.recording.legs();
             let recorded = sources::arrivals(&ladders);
             let wire = run.wire();
-            sources::record(sides, &case.endpoint_addrs, &wire, &recorded, &mut outcome.verdict);
+            let (addrs, verdict) = (&case.endpoint_addrs, &mut outcome.verdict);
+            sources::record(sides, addrs, &wire, &recorded, &BTreeSet::new(), verdict);
         }
         run.finish(&rt, ran, http_epoch_ms)
     }));

@@ -56,6 +56,18 @@ impl Lane {
         Self { dir: scratch(name), places, ingress, called_side, parties }
     }
 
+    /// Alice reads her certificate and her authority's as before, but for `files`, read as
+    /// they are in `elsewhere`.
+    fn alice_is_given(&mut self, elsewhere: &Path, files: &[&str]) {
+        let given = self.dir.join("given");
+        std::fs::create_dir_all(&given).expect("a directory");
+        for file in ["ca.pem", "alice.pem", "alice.key"] {
+            let from = if files.contains(&file) { elsewhere } else { &self.places.dir };
+            std::fs::copy(from.join(file), given.join(file)).expect("copied");
+        }
+        self.parties[0]["certificates"] = json!(given);
+    }
+
     fn at(&self, party: usize) -> SocketAddr {
         self.places.parties[party]
     }
@@ -335,18 +347,16 @@ fn a_party_on_tls_places_a_call_then_is_dialled_on_the_connection_it_placed_it_o
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn a_batch_whose_party_or_system_proves_nothing_does_not_start_and_says_why() {
-    let foreign = Lane::from_tls("over-foreign-party", 97, false);
-    let strangers = foreign.dir.join("strangers");
+    let strangers = scratch("over-strangers");
     certificates::write(&strangers, &["alice".to_string()], &clock()).expect("certificates");
-    std::fs::copy(foreign.places.dir.join("ca.pem"), strangers.join("ca.pem")).expect("copied");
-    let mut foreign_party = foreign;
-    foreign_party.parties[0]["certificates"] = json!(strangers);
-    let mut other_name = Lane::from_tls("over-other-name", 98, false);
-    other_name.parties[0]["outsides"] = json!([format!("other.example@{}", other_name.ingress)]);
+    let mut foreign_party = Lane::from_tls("over-foreign-party", 97, false);
+    foreign_party.alice_is_given(&strangers, &["alice.pem", "alice.key"]);
+    let mut foreign_system = Lane::from_tls("over-foreign-system", 98, false);
+    foreign_system.alice_is_given(&strangers, &["ca.pem"]);
 
     let rt = runtime();
     std::thread::scope(|scope| {
-        for (lane, why) in [(&foreign_party, "refused_by_peer"), (&other_name, "unnamed")] {
+        for (lane, why) in [(&foreign_party, "refused_by_peer"), (&foreign_system, "untrusted")] {
             let rt = &rt;
             scope.spawn(move || {
                 let _node = rt.block_on(lane.places.node(Sends::to_bob(Transport::Udp), false));
@@ -362,7 +372,7 @@ fn a_batch_whose_party_or_system_proves_nothing_does_not_start_and_says_why() {
 }
 
 /// The second cell's call is up as its caller's connection is cut: the caller opens
-/// another, its BYE goes on it, and the loss is told in that cell's bundle and at the end.
+/// another, its BYE goes on it, and the loss is told in the bundle of each cell it met and at the end.
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result() {
@@ -396,5 +406,5 @@ fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result(
     let of_cell =
         |n: usize| std::fs::read_to_string(batch.ran.bundles[n].join("connections.jsonl"));
     assert_eq!(of_cell(1).expect("the loss").lines().count(), 2, "its end, and the next opened");
-    assert!(of_cell(0).is_err() && of_cell(2).is_err(), "no other cell met it");
+    assert!(of_cell(2).is_err(), "the third began after it");
 }
