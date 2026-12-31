@@ -77,7 +77,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 None,
                 Some(&note),
             );
-            self.draw_for_repeat(&message).await;
+            self.draw_for_repeat(&message, &step).await;
             return;
         }
         if let Some((leg, verdict)) = self.dialog_verdict(actor, &inbound, &message) {

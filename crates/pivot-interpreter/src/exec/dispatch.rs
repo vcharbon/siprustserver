@@ -66,7 +66,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 // A repeated 2xx draws its own ACK (§6.3): the seam has already
                 // ruled it visible to the transaction user, so the UAC core owes
                 // one more copy of the ACK it sent.
-                if !self.draw_for_repeat(&message).await {
+                if !self.draw_for_repeat(&message, &step).await {
                     self.end_script(Some(&leg), None);
                     return false;
                 }

@@ -252,10 +252,13 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.schedule_ladder(step, &agent, wire, dst, schedule, count);
         }
         if let Some(key) = draws {
-            let ack =
-                DrawnAck { step: step.id.clone(), leg: step.leg.clone(), wire: wire.clone(), dst };
-            // Every copy of the final that arrived while this ACK was HELD is
-            // still owed one (RFC 3261 §13.2.2.4), so the hold releases them all.
+            let ack = DrawnAck {
+                step: step.id.clone(),
+                leg: step.leg.clone(),
+                wire: wire.clone(),
+                dst,
+                declared: step.retransmits.is_some_and(|n| n > 0),
+            };
             let owed = self.drawn.sent(key, ack.clone());
             for _ in 0..owed {
                 if !self.draw_ack(&ack).await {

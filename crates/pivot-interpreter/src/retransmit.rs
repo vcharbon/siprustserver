@@ -579,10 +579,8 @@ impl Repeats {
         }
     }
 
-    /// Whether a step's declared ladder has room for another repeat — what the
-    /// note a recording carries says, not a tolerance rule: an over-count is
-    /// counted and reported, never silently dropped.
-    #[cfg(test)]
+    /// How many repeats of `step`'s message the document states, 0 where it
+    /// states none.
     pub fn declared_for(&self, step: &str) -> u32 {
         self.ladders.iter().find(|l| l.step == step).map_or(0, |l| l.declared)
     }
@@ -594,7 +592,7 @@ impl Repeats {
     /// | ladder | paced by | owes |
     /// |---|---|---|
     /// | a scripted send | the document | `declared` — it is an instruction |
-    /// | an auto ACK send | the wire (§13.2.2.4, §17.1.1.2) | one per repeat of its final |
+    /// | an auto ACK send, declared | the wire (§13.2.2.4, §17.1.1.2) | one per repeat of its final |
     /// | an expect of an ACK to our 2xx | the wire (§13.2.2.4) | one per copy we sent after its first ACK |
     /// | an expect of another ACK | the SUT | `declared`, or nothing where none is stated |
     /// | an expect of a paced class | the SUT, on the RFC's ladder | the rungs inside its window |

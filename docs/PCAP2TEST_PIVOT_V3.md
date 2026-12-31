@@ -273,9 +273,10 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
 - **An auto ACK's `retransmits` is DRAWN, not paced**: one ACK per repeat of the final its own
   transaction drew. On an `expect` the generator derives the count from the final's own ladder,
   never from the ACKs the capture held, and flags it `ack-count-drawn-from-final`; a `send` keeps
-  the captured count, which models the peer. The rules (relayed ACK to a 2xx, displaced by the
-  next INVITE, composed on arrival for a non-2xx): `ts/pipeline/src/drawn-ack.ts`,
-  `crates/pivot-interpreter/src/retransmit.rs`.
+  the captured count, which models the peer. Where neither the final nor its ACK states one, a
+  repeat past the ACK draws it again, and the final's own ladder judges the repeat. The rules
+  (relayed ACK to a 2xx, displaced by the next INVITE, composed on arrival for a non-2xx):
+  `ts/pipeline/src/drawn-ack.ts`, `crates/pivot-interpreter/src/retransmit.rs`.
 - An ACK whose only final to acknowledge names a CSeq no INVITE of the leg carries acknowledges the
   leg's newest INVITE, and is a `check-failed` on `cseq` naming both. The flow goes on; that INVITE
   still awaits a final of its own number (`settle-timed-out`), and the final an ACK of its own

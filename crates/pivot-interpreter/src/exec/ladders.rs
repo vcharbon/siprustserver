@@ -47,12 +47,16 @@ impl<'a, 'p> Runner<'a, 'p> {
         true
     }
 
-    /// A repeat of a 2xx draws the ACK an auto step already sent for it, where
-    /// the document declared that ladder. Every other repeat draws nothing.
-    pub(super) async fn draw_for_repeat(&mut self, message: &SipMessage) -> bool {
+    /// A repeat of the 2xx the step `repeated` took draws the ACK an auto step
+    /// already sent for it (RFC 3261 §13.2.2.4), unless the document states the
+    /// repeats and no ACK of them: the caller it models sends one.
+    pub(super) async fn draw_for_repeat(&mut self, message: &SipMessage, repeated: &str) -> bool {
         let SipMessage::Response(response) = message else { return true };
         let Some(key) = ack_key_of_final(response) else { return true };
         let Some(ack) = self.drawn.repeat_sighted(key) else { return true };
+        if !ack.declared && self.repeats.declared_for(repeated) > 0 {
+            return true;
+        }
         self.draw_ack(&ack).await
     }
 
@@ -150,14 +154,14 @@ impl<'a, 'p> Runner<'a, 'p> {
 }
 
 /// The dialog an auto ACK step's DRAWN ladder is keyed on (§6.3), or `None`
-/// wherever a count is not drawn.
+/// wherever no copy is drawn.
 ///
-/// Three conditions, and each is the ruling's: only an ACK's count is drawn
-/// (every other message has an RFC ladder to ride), only an `auto` step's is
-/// (the stack owns the ACK), and only one the document MARKS with `cseq` (§6.3
-/// — a count is measured against the repeats of one transaction's final).
+/// Three conditions: only an ACK is drawn (every other message has an RFC
+/// ladder to ride), only an `auto` step's is (the stack owns the ACK), and only
+/// one the document MARKS with `cseq` (§6.3 — a copy answers a repeat of one
+/// transaction's final).
 pub(super) fn drawn_key(step: &CompiledStep, message: &SipMessage) -> Option<AckKey> {
-    if !step.auto || step.msg.cseq.is_none() || step.retransmits.is_none_or(|n| n == 0) {
+    if !step.auto || step.msg.cseq.is_none() {
         return None;
     }
     match message {
