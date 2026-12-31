@@ -42,8 +42,7 @@ fn drivers() -> [(Drive, Vec<Vec<u8>>); 2] {
 fn every_seed_reaches_its_values() {
     on_lane_stack(|| {
         for seed in seeds::sessions() {
-            let seen = case::packets(&seed.input);
-            assert_eq!((seen.rtp, seen.rtcp), (seed.rtp, seed.rtcp), "{}", seed.name);
+            assert_eq!(case::packets(&seed.input), seed.seen, "{}", seed.name);
         }
         for (text, suites) in seeds::key_params() {
             let read = case::key_params(text.as_bytes());
