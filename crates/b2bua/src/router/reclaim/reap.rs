@@ -217,6 +217,8 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let _ = tracked.send(());
 }
 
+#[cfg(test)]
+mod off_the_sweep_tests;
 mod panicked;
 #[cfg(test)]
 mod panicked_entry_tests;
