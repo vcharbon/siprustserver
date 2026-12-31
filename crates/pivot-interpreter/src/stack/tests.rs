@@ -1,3 +1,5 @@
+use sip_message::{SipMessage, SipParser};
+
 use super::*;
 
 pub(super) fn stack(leg: &str, nonce: &str) -> LegStack {
@@ -60,6 +62,28 @@ pub(super) fn to_tag(response: &SipResponse) -> String {
 
 pub(super) fn header(request: &SipRequest, name: sip_message::HeaderName) -> String {
     request.raw_text(name).next().map(|s| s.to_string()).unwrap_or_default()
+}
+
+/// RFC 3261 §18.2.2: what came on a connection is answered on it, so a Via naming a host
+/// stands in no answer's way; over UDP it names no address to answer at.
+#[test]
+fn a_via_naming_a_host_leaves_a_target_to_what_came_on_a_connection_alone() {
+    let (_, invite) = ringing("B");
+    let wire = String::from_utf8(sip_message::serialize(&SipMessage::Request(invite)));
+    let wire = wire.expect("text").replace("127.0.0.1:5060;branch", "node.example:5060;branch");
+    let answered_at = |transport: Transport| {
+        let wire = wire.replace("SIP/2.0/UDP", &format!("SIP/2.0/{}", transport.in_via()));
+        let parsed = sip_message::CustomParser::built().parse(wire.as_bytes());
+        let Ok(SipMessage::Request(invite)) = parsed else { panic!("an INVITE") };
+        assert_eq!(invite.top_via().host_port().0, "node.example");
+        let mut uas = stack("B", "r1a2b3").over(transport);
+        uas.learn_request(&invite);
+        uas.response_target(Some("INVITE"))
+    };
+    let route_target = stack("B", "r1a2b3").next_hop();
+    assert_eq!(answered_at(Transport::Tls), Some(route_target));
+    assert_eq!(answered_at(Transport::Tcp), Some(route_target));
+    assert_eq!(answered_at(Transport::Udp), None);
 }
 
 /// RFC 3261 §12.1.2: a provisional carrying a new Contact refreshes the
