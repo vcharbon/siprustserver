@@ -45,11 +45,10 @@ fn at(port: u16) -> SocketAddr {
 }
 
 /// Four plain calls started within 400 ms, their media crossing `fault`,
-/// the ports `taken` another's.
+/// the ports `taken` another's, in a directory that is not there yet.
 async fn run(name: &str, fault: impl Fault, taken: &[u16]) -> Ran {
     const RECV: Duration = Duration::from_secs(20);
     let dir = std::env::temp_dir().join(format!("talking-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
     let clock = Clock::test_at(0);
     let (kind, net) = (TransportKind::Fake, fabric.clone());
