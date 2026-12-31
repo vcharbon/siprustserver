@@ -7,6 +7,10 @@ the rig. This page tells you how to start it, what to ask, and how to stop it.
 The page uses the image of the reference pack. Its wrapper, the command that starts the site, is
 `rigref`, and its system is the reference B2BUA. With your own pack, use the name of your wrapper.
 
+The image is all-in-one: the site, its database, the MCP server and the tools. All that you keep is
+in one directory of your machine, the workspace. You choose it. To put it in the repository of
+another project, read [Tests for another project](#tests-for-another-project).
+
 ## Before you start
 
 You need:
@@ -32,21 +36,22 @@ it is not there, the agent loses time on calls that your system answers with 404
 2. Make a workspace, and make it a git repository. The agent keeps its work as commits.
 
    ```
-   rigref init ~/rig
+   rigref init --mcp ~/rig
    cd ~/rig
    git init
    git add .gitignore rig.toml
    git commit -m "the workspace"
    ```
 
-3. In `rig.toml`, remove the `#` before `[mcp]`. An empty table is sufficient.
-4. Start the site. If it was already on, use `rigref restart`.
+   `--mcp` writes a `rig.toml` that turns on the MCP server. If you have a `rig.toml` already, `init`
+   does not change it: add the line `[mcp]` at its end.
+3. Start the site. If it was already on, use `rigref restart`.
 
    ```
    rigref up
    ```
 
-5. Put your lanes in the workspace. A new workspace has only the lane `simulated`, which calls no
+4. Put your lanes in the workspace. A new workspace has only the lane `simulated`, which calls no
    system. These lines copy the lanes of the pack and the files they name.
 
    ```
@@ -88,6 +93,79 @@ in its own configuration file.
 
 Then type `/mcp` in Claude Code. `siprig` must show as connected.
 
+## Tests for another project
+
+The tests of a project can be a directory of its repository, here `sip-tests`. The project needs no
+other file of the rig.
+
+Use the image of the reference pack, or the image of the project's own pack. The image of another
+product's pack can limit an agent's own cases to the lanes of that product.
+
+```
+cd ~/project
+rigref init --mcp sip-tests
+cd sip-tests
+rigref up --repository
+rigref exec cp -r /opt/siprig/pack/lanes /opt/siprig/pack/targets .
+git add .
+git commit -m "the SIP tests"
+claude mcp add --transport http siprig http://127.0.0.1:5175/mcp \
+  --header "Authorization: Bearer $(cat .siprig/mcp-token)"
+```
+
+Then write the lane of your system, and ask. `rigref` uses the current directory if it holds a
+`rig.toml`. From another directory, name the workspace with `-w <directory>` or `SIPRIG_WORKSPACE`.
+
+**What `--repository` does.** Without it, the container has only the workspace. If the workspace is a
+subdirectory, a worktree or a submodule, git does not work there, and the agent cannot commit. `up`
+tells you. With `--repository`, the container also has the repository that holds the workspace, and
+the git directory of a worktree or a submodule. The holder of the token can then change all of that
+repository, and the hooks that your own git runs. `restart` keeps the option. After `down`, give it
+to `up` again.
+
+**The author of the commits.** The container does not have your global git configuration. A commit is
+by `siprig <siprig@localhost>`, unless the repository states a name:
+
+```
+git config user.name "<name>"
+git config user.email "<address>"
+```
+
+The hooks of the repository run in the container, with the tools of the image. A hook that needs
+another tool stops the commit.
+
+**What the directory holds.**
+
+| Commit | Ignored by git |
+|---|---|
+| `rig.toml`, `.gitignore` | `pgdata/`, `backups/`: the database |
+| `lanes/`, `targets/` | `runs/`, `artifacts/`, `logs/`, `state/`, `locks/`: the results and the logs |
+| `cases/`, `campaigns/`: the test cases | `pcaps/`, `inbox/`, `.seeds/`, `census/`: the captures |
+| `collectors/`, `judges/`, `operations/`, `parts/`, if you write some | `.siprig/mcp-token`: the token |
+
+If the directory has a `.gitignore`, `init` and each start add the lines it does not have, at its
+end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`.
+
+**Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
+place. The database, the results and the token go with it. To delete all, delete the directory.
+
+**Two workspaces.** Each has its own container and its own database, and they can be on at the same
+time. Give each its own port in `rig.toml`:
+
+```
+[site]
+port = 5176
+```
+
+Then use that port in the URL of the MCP server.
+
+The database uses no port of the machine. The lanes do: two workspaces do not know about each
+other, thus give their lanes different addresses, or do not run them at the same time.
+
+**What is not in the directory.** Docker keeps the image, and the container until `down`. Its `/tmp`
+goes with the container. Claude Code keeps the token in its own configuration: `claude mcp remove
+siprig` removes it.
+
 ## Ask
 
 Ask for the result, in your own words. The agent finds the functions with its own help. Say which
@@ -124,7 +202,7 @@ your workspace: the parties send their audio directly to each other.
 | Write and run calls, a few or a hundred, on one lane or several | In the session, and in `runs/` |
 | Read each message, and measure what each party heard | In the session |
 | Start a fuzz job or a campaign | On the site, as a job |
-| Read and write files, and commit them | In the workspace |
+| Read and write files, and commit them | In the workspace, and in its repository with `up --repository` |
 | Run any command as the user of the site | Where the command writes |
 
 A session keeps the system of a lane on between two runs, for 4 hours. A session with no call for

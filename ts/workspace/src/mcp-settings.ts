@@ -45,6 +45,12 @@ const tableOf = decoderOf(Schema.Struct({ mcp: Schema.optionalKey(Section) }))
 /** The file of the token where the table names none, relative to the workspace. */
 export const TOKEN_FILE = ".siprig/mcp-token"
 
+/** The configuration file's `text` with an `[mcp]` table: its commented one where it holds one, else one at its end. */
+export const turnedOn = (text: string): string => {
+  const on = text.replace(/^# \[mcp\]$/m, "[mcp]")
+  return on === text ? `${text}\n[mcp]\n` : on
+}
+
 /** What the workspace at `layout` states of its MCP server; undefined where it has no `[mcp]` table. */
 export const of = Effect.fn("McpSettings.of")(function*(layout: Layout.Base) {
   const fs = yield* FileSystem.FileSystem

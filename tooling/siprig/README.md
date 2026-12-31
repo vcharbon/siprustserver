@@ -82,7 +82,7 @@ it. Each service runs a base command by name:
 
 | Command | Contract | The base's |
 |---|---|---|
-| `siprig-workspace init <dir>` | makes what the workspace lacks, keeps the rest | `@sip/workspace` over `rig.toml`'s generic sections |
+| `siprig-workspace init <dir> [--mcp]` | makes what the workspace lacks, the lines of its `.gitignore` included, keeps the rest; `--mcp`, which follows the directory, turns the `[mcp]` table on in a `rig.toml` it writes, and names the line to add to one it finds | `@sip/workspace` over `rig.toml`'s generic sections |
 | `siprig-workspace check [--config-only] [<dir>]` | `<file>: valid`, then `KEY=value` lines: `SIPRIG_SITE_PORT`, `SIPRIG_SITE_BIND`, `DATABASE_URL` among them, `SIPRIG_SITE_URL` where `rig.toml` states it; exit 2 on a refused file, naming it, so the container stops at start; `--config-only` reads `rig.toml` alone (run before `init`) | `rig.toml`, and the rig path over the pack and the workspace |
 | `siprig-store migrate` | the store `DATABASE_URL` names (exported, else the workspace's `[database] url`) created and migrated, dumped into the workspace's `backups/` first; with no workspace, the store `DATABASE_URL` names migrated where it is missing, empty or current, one holding data with a pending migration refused, nothing migrated, and none named refused, exit 2 | the store's own migrations |
 | `siprig-store migrate` (the current population) | a store stating no current population is given `(SIPRIG_ENV, every branch)`, `siprig` where `SIPRIG_ENV` names none, the environment the base's runs are recorded under; one it states is kept | `@sip/store` `Current` |
@@ -105,7 +105,8 @@ commands (`in`, `site`, `store`, `workspace`, `busy`) are no verb.
 The image's `git` answers the provenance questions of `@sip/toolchain` `git.ts` in a stamp's
 `DIR` from that stamp, read as data (a value is never run; a missing key fails, naming it),
 and is the real git outside `/opt/siprig`. A commit there is by `siprig <siprig@localhost>`
-(`image/gitconfig`) unless the repository states its own `user.name` and `user.email`.
+(`image/gitconfig`) unless the repository states its own `user.name` and `user.email`: the
+caller's global configuration is not in the container.
 
 ## An agent on the site
 
@@ -113,8 +114,8 @@ The site serves `/mcp`, an MCP server through which an AI agent runs TypeScript 
 commands in the workspace (ADR-0092). How to turn it on, connect to it, use it and stop it is
 [Test with an AI agent](../../docs/guide/agent-on-the-rig.md).
 
-It is off until `rig.toml` has an `[mcp]` table; the commented one that `init` writes lists its
-keys. The first start with it makes the token, states its file in the site's log and adds that
+It is off until `rig.toml` has an `[mcp]` table; `init --mcp` writes one, and the commented one that
+`init` writes lists its keys. The first start with it makes the token, states its file in the site's log and adds that
 file to the workspace's `.gitignore`. A session is a process of the container, which `down` and
 `restart` end without a question: they refuse over the wrapper's verbs and what the pack's
 `siprig-busy` adds, which `--force` cuts.
@@ -145,10 +146,17 @@ It then builds:
   `/opt/siprig/image/wrapper` in the image, and beside the tarball `kit tar` writes.
 
 The wrapper (`<wrapper> --help` lists its verbs) loads the image, makes a workspace
-(`init`), and starts one container per workspace (`up`), as the caller's uid, on the host's
+(`init`, the directory that holds all the image keeps), and starts one container per workspace (`up`), as the caller's uid, on the host's
 network or on the docker network `SIPRIG_NETWORK` names. An `--internal` network holds a
 run off every other machine; `--lab` and `--compose` are refused there. Every container it
 starts gets the variables of the docker env file `SIPRIG_ENV_FILE` names, such as a proxy's.
+
+The container holds the workspace alone. Where the repository of the workspace reaches outside it (a
+subdirectory, a worktree, a submodule), git does not work there, and `up` says so. `up --repository`
+mounts, at their own paths, the top of the work tree and the git directory where it lies outside that
+top. It is refused where the workspace is in no repository, and never the default: the holder of the
+MCP token then writes in the whole repository
+([Tests for another project](../../docs/guide/agent-on-the-rig.md#tests-for-another-project)).
 
 ## Proof
 

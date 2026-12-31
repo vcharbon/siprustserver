@@ -2,8 +2,8 @@
 # @WRAPPER@ — a siprig pack's image on this machine (the kit writes it, naming its pack's wrapper and image).
 #
 #   @WRAPPER@ load <image tarball .tar.zst>       load the image into docker
-#   @WRAPPER@ init <dir>                          make <dir> a workspace; what it holds is kept
-#   @WRAPPER@ [-w <dir>] up [--lab] [--compose <dir>] [--memory <size>]
+#   @WRAPPER@ init [--mcp] <dir>                  make <dir> a workspace; what it holds is kept
+#   @WRAPPER@ [-w <dir>] up [--repository] [--lab] [--compose <dir>] [--memory <size>]
 #                                               start the container over the workspace, wait for the site;
 #                                               refused while another container runs over it; a site that
 #                                               exits before it ever answers stops it (its log's tail printed)
@@ -30,6 +30,10 @@
 # another. SIPRIG_ENV_FILE names a docker env file (`--env-file`) whose
 # variables every container gets, such as a proxy's.
 #
+#   --mcp            writes a rig.toml that serves /mcp to an AI agent; one that exists stays as it is
+#   --repository     mounts the git repository that holds the workspace too, at its own path, so commits work
+#                    from a subdirectory, a worktree or a submodule: the holder of the MCP token, a shell,
+#                    then writes in all of that repository; `restart` keeps it
 #   --lab            gives the container the docker socket: a managed target runs its images
 #   --compose <dir>  mounts a compose lab checkout read-only and names it SIPRIG_COMPOSE: the workspace's
 #                    lab, refused while another running workspace names the same one
@@ -94,6 +98,38 @@ container_flags() {
   FLAGS+=(--env-file "$ENV_FILE")
 }
 
+# What git needs of the workspace's repository outside the workspace, in OUTSIDE: the top of the
+# work tree, and the git directory where it lies outside that top (a worktree, a submodule).
+# Fails where git finds no work tree there.
+repository_outside() {
+  local top common
+  OUTSIDE=()
+  top="$(git -C "$workspace_real" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  common="$(cd "$top" && realpath -e "$(git rev-parse --git-common-dir)")" || return 1
+  [ "$top" = "$workspace_real" ] || OUTSIDE+=("$top")
+  case "$common/" in "$top"/*) ;; *) OUTSIDE+=("$common") ;; esac
+}
+
+# `up --repository` refused where no mount would let git work in the workspace.
+need_repository() {
+  repository_outside \
+    || die "up --repository: git finds no repository that holds $workspace ($(git -C "$workspace_real" rev-parse --show-toplevel 2>&1 | head -n 1)): \`git init\` there makes one"
+  [ ${#OUTSIDE[@]} -eq 0 ] || [ "$workspace" = "$workspace_real" ] \
+    || die "up --repository: $workspace reaches the workspace through a link, and git needs its real path: \`$NAME -w $workspace_real up --repository\`"
+}
+
+# Whether the running container holds every directory of OUTSIDE.
+repository_mounted() {
+  local mounts dir
+  mounts="$(docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$(container)")"
+  for dir in "${OUTSIDE[@]}"; do grep -qxF -- "$dir" <<<"$mounts" || return 1; done
+}
+
+tell_not_mounted() {
+  echo "$NAME: git does not work in the container: the repository that holds $workspace is not mounted," \
+    "so an agent cannot commit. \`$NAME down\`, then \`$NAME up --repository\` mounts it"
+}
+
 # A one-off container over the workspace, as the caller's uid/gid.
 oneoff() {
   container_flags
@@ -148,10 +184,11 @@ refuse_shared_workspace() {
 }
 
 up() {
-  local lab=0 compose="" memory="${SIPRIG_MEMORY:-16g}" extra=()
+  local lab=0 repository=0 compose="" memory="${SIPRIG_MEMORY:-16g}" extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --lab) lab=1; shift ;;
+      --repository) repository=1; shift ;;
       --compose) compose="$(value_of "$@")"; compose="$(realpath -m "$compose")"; shift 2 ;;
       --memory) memory="$(value_of "$@")"; shift 2 ;;
       *) die "up: unknown flag $1" ;;
@@ -161,9 +198,14 @@ up() {
     die "up: --lab and --compose drive a lab on the host's network, and SIPRIG_NETWORK names $NETWORK: unset it"
   fi
   need_image
-  local name uid gid
+  [ "$repository" = 0 ] || need_repository
+  local name uid gid dir
   name="$(container)"; uid="$(id -u)"; gid="$(id -g)"
   if running; then
+    if repository_outside && ! repository_mounted; then
+      [ "$repository" = 0 ] || die "up --repository: $name already runs without the repository: \`$NAME down\` first"
+      tell_not_mounted
+    fi
     echo "$NAME: $name already runs (\`$NAME restart\` restarts it, \`$NAME down\` stops it)"
     wait_for_site
     return 0
@@ -182,6 +224,9 @@ up() {
     [ -z "$holder" ] || die "up --compose: the lab $compose is already driven by ${holder%% *} (workspace ${holder#* }): one workspace per lab"
     extra+=(-v "$compose:$compose:ro" -e "SIPRIG_COMPOSE=$compose" --label "org.siprig.compose=$compose")
   fi
+  if [ "$repository" = 1 ]; then
+    for dir in "${OUTSIDE[@]}"; do extra+=(-v "$dir:$dir"); done
+  fi
   container_flags
   docker run -d --name "$name" \
     --user "$uid:$gid" "${FLAGS[@]}" \
@@ -192,7 +237,31 @@ up() {
     -e SIPRIG_ENV=integration \
     "${extra[@]}" "$IMAGE" >/dev/null
   echo "$NAME: started $name from $IMAGE"
+  if [ "$repository" = 1 ]; then
+    for dir in "${OUTSIDE[@]}"; do echo "$NAME: mounted $dir too, for git: a shell in the container writes there"; done
+    [ ${#OUTSIDE[@]} -gt 0 ] || echo "$NAME: the workspace is the top of its repository: nothing more to mount"
+  elif repository_outside && [ ${#OUTSIDE[@]} -gt 0 ]; then
+    tell_not_mounted
+  fi
   wait_for_site
+}
+
+# <dir> made a workspace by the image; with --mcp, a rig.toml it writes serves /mcp.
+init() {
+  local dir="" options=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mcp) options=(--mcp); shift ;;
+      -*) die "init: unknown flag $1" ;;
+      *) [ -z "$dir" ] || die "init: one directory, not both $dir and $1"; dir="$1"; shift ;;
+    esac
+  done
+  [ -n "$dir" ] || die "init: name the directory: \`$NAME init <dir>\`"
+  workspace="$(realpath -s -m "$dir")"
+  need_image
+  mkdir -p "$workspace"
+  oneoff --entrypoint siprig-workspace "$IMAGE" init "$workspace" "${options[@]}"
+  echo "$NAME: \`$NAME -w $workspace up\` starts it"
 }
 
 # A down or restart while work runs in the container cuts it: refused unless forced.
@@ -293,14 +362,7 @@ case "$verb" in
     file="${1:?load <tarball>}"
     zstd -dc "$file" | docker load
     ;;
-  init)
-    dir="$(realpath -s -m "${1:?init <dir>}")"
-    need_image
-    mkdir -p "$dir"
-    workspace="$dir"
-    oneoff --entrypoint siprig-workspace "$IMAGE" init "$dir"
-    echo "$NAME: \`$NAME -w $dir up\` starts it"
-    ;;
+  init) init "$@" ;;
   up) resolve_workspace; up "$@" ;;
   down) resolve_workspace; down "$@" ;;
   restart)

@@ -292,5 +292,7 @@ token_file = ".siprig/mcp-token"   # made at the first start, mode 0600, named i
 ```
 
 All are optional, a time is a count and one of `s`, `m`, `h` and `d`, and the site reads them when it starts.
-Without the table `/mcp` answers 404. The site opens each session with the option `laneIdle`, which a module
+Without the table `/mcp` answers 404. `init --mcp` writes a file with the table on, and changes no file that exists.
+The container holds the workspace alone, unless `up --repository` mounts the repository that holds it, for the
+agent's commits from a subdirectory, a worktree or a submodule. The site opens each session with the option `laneIdle`, which a module
 reads in `SessionHost.options`: a string Effect's `Duration` reads, `"14400000 millis"` by default.

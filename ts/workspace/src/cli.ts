@@ -4,7 +4,7 @@
  * flag, what else the tooling reads of the workspace) and prints the
  * environment it states, a URL's password masked; a verb naming no directory
  * takes the one the workspace variable names; what `init` made is printed one
- * line per path.
+ * line per path, and `init --mcp` turns the MCP server on in the file it writes.
  */
 import type { Refused } from "@sip/cli/host-env"
 import * as Runner from "@sip/cli/runner"
@@ -16,6 +16,7 @@ import { Argument, Command, Flag } from "effect/unstable/cli"
 import type * as ConfigFile from "./config-file.js"
 import type * as Init from "./init.js"
 import * as Layout from "./layout.js"
+import * as McpSettings from "./mcp-settings.js"
 import type { WorkspacePack } from "./workspace-pack.js"
 
 /** A value as `check` prints it: a URL's password masked. */
@@ -105,6 +106,28 @@ export const madeLines = <D extends string>(made: Init.Made<D>): ReadonlyArray<s
   `workspace ${made.layout.root}`,
   ...made.directories.map((dir) => `  made   ${dir}`),
   ...(made.config === undefined ? [] : [`  wrote  ${made.config}`]),
-  ...(made.ignore === undefined ? [] : [`  wrote  ${made.ignore} (what git leaves out: the directories a run writes)`]),
+  ...(made.ignore === undefined ? [] : [`  wrote  ${made.ignore} (what git leaves out: the directories a run writes and the MCP token)`]),
   ...(made.census === undefined ? [] : [`  wrote  ${made.census} (an empty census run: nothing swept yet)`])
 ]
+
+/** `init`'s `--mcp`: the configuration file it writes serves the site's MCP server. */
+export const mcpFlag = Flag.boolean("mcp").pipe(
+  Flag.withDescription("Write a configuration file that serves /mcp to an AI agent; one that exists stays as it is"),
+  Flag.withDefault(false)
+)
+
+/** The configuration file's `template` as an `init` writes it, its MCP server on where `mcp` asks. */
+export const templateOf = (template: string, mcp: boolean): string => (mcp ? McpSettings.turnedOn(template) : template)
+
+/** What `init --mcp` says of a configuration file it found and left as it is: the line that turns the MCP server on, unless it is on already. */
+export const mcpKept = <D extends string>(made: Init.Made<D>) =>
+  Effect.gen(function*() {
+    if (made.config !== undefined) return
+    const { config } = made.layout
+    const settings = yield* McpSettings.of(made.layout)
+    yield* Console.log(
+      settings === undefined
+        ? `  kept   ${config}: it serves no /mcp. Add the line \`[mcp]\` at its end, then restart the site`
+        : `  kept   ${config}: its [mcp] table already serves /mcp`
+    )
+  })

@@ -72,7 +72,7 @@ milliseconds, and nothing on the site writes a case.
     session and in a campaign, before a retry is decided. It replaces no other line. A check that
     throws fails its line.
 14. **Files are the only way to keep something.** Cases, shapes and lanes are files of the
-    workspace, which is a git repository. The agent writes and commits them with `bash`, and
+    workspace, which is in a git repository. The agent writes and commits them with `bash`, and
     loads them in the session, which reads a changed file again. `run` says when the standing
     lane differs from its file. A campaign of the workspace (`[campaign.<name>]` in `rig.toml`) runs its case
     files, and `campaign.start` takes one by name or the files themselves.

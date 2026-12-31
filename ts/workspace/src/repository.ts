@@ -13,12 +13,12 @@
  * two runs that read the same files state the same hash, whatever commit,
  * and nothing else of the workspace (its runs, its store) moves it.
  *
- * The workspace is meant to be its repository's root. One that is a
- * subdirectory of its repository is read the same on the host, its paths
- * taken under that subdirectory; one whose `.git` names a git directory the
- * container cannot see (a worktree, a submodule, a subdirectory mounted
- * alone) is recorded with no commit and no dirty state, its content hash
- * still taken, and the run says why ({@link NOT_VISIBLE}).
+ * A workspace that is a subdirectory of its repository is read the same, its
+ * paths taken under that subdirectory. In a container that holds the workspace
+ * alone (the wrapper's `up` without `--repository`), such a one lies in no work
+ * tree and gives no component, and one whose `.git` names a git directory
+ * outside it (a worktree, a submodule) is recorded with no commit and no dirty
+ * state, its content hash still taken, and the run says why ({@link NOT_VISIBLE}).
  */
 import { RigPath } from "@sip/rig"
 import type { Model } from "@sip/store"
@@ -56,7 +56,7 @@ const skippedPart = (part: string): boolean => part === "node_modules" || part =
 const skipped = (relative: string): boolean => relative.split(path.sep).some(skippedPart)
 
 /** Why a workspace with a `.git` of its own records no commit. */
-export const NOT_VISIBLE = "the workspace's git directory is not visible here (a worktree, a submodule, or a subdirectory of its repository mounted alone): its commit and dirty state are not recorded; make the workspace its repository's root"
+export const NOT_VISIBLE = "the workspace's git directory is not visible here (a worktree or a submodule mounted alone): its commit and dirty state are not recorded; start its container with `up --repository`"
 
 /** The paths `git status --porcelain -z` names, a rename's origin left out. */
 export const changedPaths = (porcelain: string): ReadonlyArray<string> => {

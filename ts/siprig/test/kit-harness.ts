@@ -22,6 +22,8 @@ export interface Docker {
   readonly context: string
   /** The containers `docker ps` answers for the filter `label=org.siprig.workspace=<workspace>`, that exact path only. */
   readonly holders: (workspace: string, names: ReadonlyArray<string>) => void
+  /** The paths the running container has mounted; none where `run -d` started none. */
+  readonly mounted: () => ReadonlyArray<string>
   /** Makes every container one that stopped with `status`, its `docker logs` printing `log`. */
   readonly stopped: (status: number, log: string) => void
 }
@@ -31,8 +33,10 @@ export interface Docker {
  * copies a build's context (its last argument) to `context` with links kept,
  * answers `ps` filtered on a workspace label with the names `holders` set for
  * that very workspace path,
- * answers `inspect` of a container as docker does for none, or, once
- * `stopped`, as for a stopped one (its exit status, its logs), and succeeds.
+ * answers `inspect` of a container as docker does for none, or, from a `run
+ * -d` to an `rm`, as for a running one with its mounts, whose site answers and
+ * which is not busy, or, once `stopped`, as for a stopped one (its exit
+ * status, its logs), and succeeds.
  */
 export const fakeDocker = (): Docker => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "kit-docker-"))
@@ -41,6 +45,7 @@ export const fakeDocker = (): Docker => {
   const holders = path.join(bin, "holders")
   const status = path.join(bin, "stopped-status")
   const logs = path.join(bin, "stopped-logs")
+  const mounts = path.join(bin, "mounts")
   fs.writeFileSync(
     path.join(bin, "docker"),
     [
@@ -51,7 +56,13 @@ export const fakeDocker = (): Docker => {
       "  ps) for arg; do case \"$arg\" in label=org.siprig.workspace=*)",
       `    [ -f '${holders}' ] && awk -F '\\t' -v ws="\${arg#label=org.siprig.workspace=}" '$1 == ws { print $2 }' '${holders}' ;;`,
       "  esac; done ;;",
-      `  inspect) [ -f '${status}' ] || { echo "Error: No such object" >&2; exit 1; }`,
+      "  run) [ \"$2\" = -d ] || exit 0",
+      `    : > '${mounts}'; for arg; do [ "\${last:-}" = -v ] && echo "\${arg%%:*}" >> '${mounts}'; last=$arg; done ;;`,
+      `  rm) rm -f '${mounts}' ;;`,
+      "  exec) case \"$*\" in *site-url*) echo http://127.0.0.1:5175 ;; *busy*) exit 1 ;; esac ;;",
+      `  inspect) if [ -f '${mounts}' ]; then`,
+      `      case "$*" in *.State.Running*) echo true ;; *.Mounts*) cat '${mounts}' ;; esac; exit 0; fi`,
+      `    [ -f '${status}' ] || { echo "Error: No such object" >&2; exit 1; }`,
       `    case "$*" in *.State.Running*) echo false ;; *.State.ExitCode*) cat '${status}' ;; esac ;;`,
       `  logs) cat '${logs}' 2>/dev/null ;;`,
       "esac",
@@ -64,6 +75,7 @@ export const fakeDocker = (): Docker => {
     bin,
     context,
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []),
+    mounted: () => (fs.existsSync(mounts) ? fs.readFileSync(mounts, "utf8").trim().split("\n") : []),
     holders: (workspace, names) => fs.appendFileSync(holders, names.map((name) => `${workspace}\t${name}\n`).join("")),
     stopped: (code, text) => {
       fs.writeFileSync(status, `${code}\n`)

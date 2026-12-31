@@ -6,7 +6,8 @@
  * states; `ConfigFile` reads the file, the tooling's sections added;
  * `WorkspaceEnv` applies it to an environment; `DeploymentConfig` reads a
  * workspace's or the checkout's file; `Campaigns` and `CampaignTags` what it
- * defines and declares; `McpSettings` the site's MCP server; `PublicUrl` the
+ * defines and declares; `GitIgnore` adds to its `.gitignore`; `McpSettings`
+ * the site's MCP server; `PublicUrl` the
  * site's origin; `Repository` the workspace as a run's provenance; `Init`
  * makes one ready; `Cli` holds the workspace command's generic verbs.
  */
@@ -16,6 +17,7 @@ export * as Campaigns from "./campaigns.js"
 export * as Cli from "./cli.js"
 export * as ConfigFile from "./config-file.js"
 export * as DeploymentConfig from "./deployment-config.js"
+export * as GitIgnore from "./git-ignore.js"
 export * as Init from "./init.js"
 export * as Layout from "./layout.js"
 export * as McpSettings from "./mcp-settings.js"

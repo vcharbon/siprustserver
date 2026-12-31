@@ -2,7 +2,8 @@
  * `siprig-workspace`, the base image's workspace command for a pack that
  * ships none (`base-workspace.ts`):
  *
- *   siprig-workspace init <dir>     every fixed subdirectory, a commented rig.toml, an empty census run
+ *   siprig-workspace init <dir> [--mcp]   every fixed subdirectory, a commented rig.toml, an empty census run;
+ *                                         --mcp: the [mcp] table of the rig.toml it writes is on
  *   siprig-workspace check [<dir>]  rig.toml validated, the rig path loaded, the environment rig.toml states printed
  *   siprig-workspace check --config-only [<dir>]   rig.toml alone validated (before init), the environment printed
  *
@@ -22,11 +23,13 @@ import { configOf, PACK, TEMPLATE, verifyRigPath } from "./base-workspace.ts"
 const PROGRAM = "siprig-workspace"
 
 const init = Command.make("init", {
+  mcp: Cli.mcpFlag,
   dir: Argument.string("dir").pipe(Argument.withDescription("The workspace directory, made where missing"))
 }, (input) =>
   Effect.gen(function*() {
-    const made = yield* Init.prepare(PACK, { template: TEMPLATE, placed: {} }, input.dir, yield* Clock.currentTimeMillis)
+    const made = yield* Init.prepare(PACK, { template: Cli.templateOf(TEMPLATE, input.mcp), placed: {} }, input.dir, yield* Clock.currentTimeMillis)
     for (const line of Cli.madeLines(made)) yield* Console.log(line)
+    if (input.mcp) yield* Cli.mcpKept(made)
     yield* Console.log(`${PACK.variables.workspace}=${made.layout.root}`)
   })).pipe(Command.withDescription("Make a workspace ready; what it holds is kept"))
 

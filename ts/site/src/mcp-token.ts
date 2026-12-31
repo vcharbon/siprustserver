@@ -1,4 +1,5 @@
 /** The token of the site's MCP server: whoever holds it runs commands as the site's user (ADR-0092 item 17). */
+import { GitIgnore } from "@sip/workspace"
 import { Effect, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { randomBytes } from "node:crypto"
@@ -10,16 +11,11 @@ export class TokenUnread extends Schema.TaggedError<TokenUnread>()("Site.McpToke
   }
 }
 
-/** Adds `file`, one of the workspace at `root`, to its `.gitignore`, unless a line of it is that file already. */
+/** Keeps `file` out of the git of the workspace at `root`, where it lies in it. */
 const ignored = Effect.fn("McpToken.ignored")(function*(root: string, file: string) {
   const relative = path.relative(root, file)
   if (relative.startsWith("..") || path.isAbsolute(relative)) return
-  const fs = yield* FileSystem
-  const list = path.join(root, ".gitignore")
-  const held = yield* fs.readFileString(list).pipe(Effect.orElseSucceed(() => ""))
-  const line = `/${relative}`
-  if (held.split(/\r?\n/).includes(line)) return
-  yield* fs.writeFileString(list, `${held}${held === "" || held.endsWith("\n") ? "" : "\n"}${line}\n`)
+  yield* GitIgnore.add(root, [`/${relative}`])
 })
 
 /** The token `file` holds, made there where it does not exist, readable by its owner alone and ignored by the git of the workspace at `root`; a file that others may use is told in the log. */

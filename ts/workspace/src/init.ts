@@ -3,9 +3,11 @@
  * tooling's own, but the postgres cluster's, which its own `initdb` makes,
  * the seeds' private; a file the tooling places in a directory this init
  * makes ({@link Seed.placed}); the configuration file from the tooling's
- * template; the list of what git leaves out, the directories a run writes
- * ({@link IGNORED}) and the MCP token; and, where the census root holds no run, an EMPTY census run.
- * Nothing that exists is overwritten.
+ * template; the lines of `.gitignore` that keep the directories a run writes
+ * ({@link IGNORED}), a postgres cluster set aside by an upgrade and the MCP
+ * token out of a commit, added to the file's own where one exists; and, where
+ * the census root holds no run, an EMPTY census run.
+ * Nothing else that exists is changed.
  *
  * The cut refuses to run without a census run to state its source violations
  * from. A fresh workspace has swept nothing, and its empty run says exactly
@@ -17,6 +19,7 @@ import { Census, Violation } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
+import * as GitIgnore from "./git-ignore.js"
 import * as Layout from "./layout.js"
 import * as McpSettings from "./mcp-settings.js"
 import type { WorkspacePack } from "./workspace-pack.js"
@@ -55,6 +58,13 @@ const IGNORED = ["artifacts", "backups", "census", "inbox", "locks", "logs", "pc
   keyof typeof Layout.DIRECTORIES
 >
 
+/** The lines a workspace's `.gitignore` holds: each of {@link IGNORED}, the clusters a move to another postgres major sets aside or fills, and the MCP token. */
+const IGNORE_LINES: ReadonlyArray<string> = [
+  ...IGNORED.map((role) => `/${Layout.DIRECTORIES[role]}/`),
+  `/${Layout.DIRECTORIES.pgdata}.*/`,
+  `/${McpSettings.TOKEN_FILE}`
+]
+
 /** The dated name of a census run taken on the UTC day of `millis`. */
 export const censusName = (millis: number): string => `${new Date(millis).toISOString().slice(0, 10)}.census.json`
 
@@ -63,6 +73,7 @@ export interface Made<D extends string> {
   readonly layout: Layout.Layout<D>
   readonly directories: ReadonlyArray<string>
   readonly config: string | undefined
+  /** The `.gitignore`, where a line was added to it. */
   readonly ignore: string | undefined
   readonly census: string | undefined
 }
@@ -86,10 +97,7 @@ export const prepare = <D extends string>(pack: WorkspacePack<D>, seed: Seed<D>,
     const config = (yield* fs.exists(layout.config))
       ? undefined
       : yield* Effect.as(fs.writeFileString(layout.config, seed.template), layout.config)
-    const listed = path.join(layout.root, ".gitignore")
-    const ignore = (yield* fs.exists(listed))
-      ? undefined
-      : yield* Effect.as(fs.writeFileString(listed, [...IGNORED.map((role) => `/${Layout.DIRECTORIES[role]}/`), `/${McpSettings.TOKEN_FILE}`, ""].join("\n")), listed)
+    const ignore = yield* GitIgnore.add(layout.root, IGNORE_LINES)
     const runs = yield* fs.readDirectory(layout.census)
     const census = runs.some((name) => name.endsWith(".census.json"))
       ? undefined
