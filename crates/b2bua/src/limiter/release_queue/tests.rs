@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 
 use super::*;
+use crate::limiter::send_order::{BACKOFF_INITIAL, BACKOFF_MAX};
 use crate::limiter::{AdmitOutcome, LimiterEntry, LimiterHeld, RefreshAnswer, RefreshCall};
 
 /// A limiter whose releases answer or fail at the test's say, logging
@@ -129,7 +130,7 @@ async fn the_queue_says_while_its_request_is_in_flight() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_failed_send_backs_off_and_resends_every_key_in_one_batch() {
+async fn a_failed_send_backs_off_and_goes_again_before_the_keys_queued_since() {
     let limiter = Arc::new(Scripted::default());
     limiter.down.store(true, Ordering::SeqCst);
     let (q, metrics) = queue(limiter.clone(), 10);
@@ -144,16 +145,8 @@ async fn a_failed_send_backs_off_and_resends_every_key_in_one_batch() {
     limiter.down.store(false, Ordering::SeqCst);
     tokio::time::advance(BACKOFF_INITIAL).await;
     settle().await;
-    assert_eq!(sent(&limiter), [keys(&["a"]), keys(&["a", "b", "c"])]);
+    assert_eq!(sent(&limiter), [keys(&["a"]), keys(&["a"]), keys(&["b", "c"])]);
     assert_eq!(q.waiting(), 0);
-}
-
-#[test]
-fn the_backoff_doubles_up_to_its_cap() {
-    assert_eq!(backoff(1), BACKOFF_INITIAL);
-    assert_eq!(backoff(2), BACKOFF_INITIAL * 2);
-    assert_eq!(backoff(3), BACKOFF_INITIAL * 4);
-    assert_eq!(backoff(40), BACKOFF_MAX);
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,7 +472,7 @@ async fn a_flush_sends_at_once_whatever_the_backoff() {
     q.push("b");
     let out = q.flush(BACKOFF_MAX / 2).await;
     assert_eq!(out, ReleaseFlush { queued: 2, given_up: 0, elapsed: Duration::ZERO });
-    assert_eq!(sent(&limiter)[sends..], [keys(&["a", "b"])], "one send, at once");
+    assert_eq!(sent(&limiter)[sends..], [keys(&["b"]), keys(&["a"])], "at once");
     assert_eq!(q.waiting(), 0);
     assert_eq!(metrics.limiter().release_given_up_total(ReleaseGiveUp::Shutdown), 0);
 }

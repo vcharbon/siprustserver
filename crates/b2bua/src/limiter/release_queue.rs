@@ -4,13 +4,11 @@
 //! moves on, so a call writes its CDR and is removed in its last turn whatever
 //! the limiter does. One drainer ([`ReleaseQueue::run`]) sends: at once when
 //! nothing is in flight, every waiting key in one request (up to
-//! `MAX_BATCH` keys and a bound in bytes), under the client's release budget. A
-//! batch the limiter refuses is sent again in halves until the key it refuses
-//! is alone, which is given up after a few tries and counted
-//! (`limiter::batch_size`): the keys behind it wait for no more. A failed send keeps
-//! its keys, and the next send waits a backoff that doubles with each
-//! consecutive failure; the limiter is one endpoint, so the backoff is the
-//! queue's, not the entry's, and the keys stay in one batch. A drainer that
+//! `MAX_BATCH` keys and a bound in bytes), under the client's release budget.
+//! Keys sent that got no usable answer wait behind the others and leave in
+//! smaller requests, each failure a backoff (`limiter::send_order`): the
+//! limiter is one endpoint, so the backoff is the queue's, not the entry's. A
+//! key it refuses alone is given up after a few tries and counted. A drainer that
 //! panics is restarted with the queue intact, and counted.
 //!
 //! Bounds: an entry that has waited one lease is given up (the limiter
@@ -46,19 +44,14 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::config::B2buaConfig;
-use crate::limiter::batch_size::{release_bytes, BatchSize, Refused};
+use crate::limiter::body_bytes::release_bytes;
 use crate::limiter::lease::LimiterLease;
+use crate::limiter::send_order::{Next, SendOrder};
 use crate::limiter::{CallLimiter, ReleaseAnswer};
 use crate::metrics::{B2buaMetrics, LimiterTask, ReleaseGiveUp};
 
 /// Most keys one release request carries.
 const MAX_BATCH: usize = 1_000;
-
-/// The wait before the first resend after a failed send.
-const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
-
-/// The longest wait between two sends while the limiter keeps failing.
-const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 /// The queue's bounds.
 #[derive(Clone)]
@@ -142,12 +135,8 @@ struct Waiting {
     /// The push order of every waiting key.
     by_key: HashMap<Arc<str>, u64>,
     next_seq: u64,
-    /// How much the next send carries.
-    batch: BatchSize,
-    /// Consecutive failed sends.
-    failures: u32,
-    /// No send before this instant (set by a failed send).
-    retry_at: Option<Instant>,
+    /// What the next send carries, by push order.
+    order: SendOrder<u64>,
     /// A breaker holds the queue: nothing is sent.
     held: bool,
     /// The worker crashed: the queue is lost, nothing is flushed.
@@ -162,9 +151,7 @@ impl Default for Waiting {
             entries: BTreeMap::new(),
             by_key: HashMap::new(),
             next_seq: 0,
-            batch: BatchSize::new(MAX_BATCH),
-            failures: 0,
-            retry_at: None,
+            order: SendOrder::new(MAX_BATCH),
             held: false,
             stopped: false,
             sending: false,
@@ -255,7 +242,8 @@ impl ReleaseQueue {
             return;
         }
         while w.entries.len() >= self.config.cap {
-            let Some((_, oldest)) = w.entries.pop_first() else { break };
+            let Some((seq, oldest)) = w.entries.pop_first() else { break };
+            w.order.remove(&seq);
             w.by_key.remove(&oldest.key);
             self.metrics.limiter().count_release_given_up(ReleaseGiveUp::Cap, 1);
         }
@@ -264,6 +252,7 @@ impl ReleaseQueue {
         let key: Arc<str> = Arc::from(key);
         w.entries.insert(seq, Entry { key: key.clone(), queued_at: now });
         w.by_key.insert(key, seq);
+        w.order.add(seq);
         self.publish_depth(&w);
         drop(w);
         self.wake.notify_one();
@@ -307,8 +296,8 @@ impl ReleaseQueue {
         {
             let mut w = self.lock();
             w.held = false;
-            w.failures = 0;
-            w.retry_at = None;
+            let Waiting { entries, order, .. } = &mut *w;
+            order.limiter_is_back(|seq| entries.contains_key(seq));
         }
         self.wake.notify_one();
     }
@@ -331,8 +320,7 @@ impl ReleaseQueue {
             if w.stopped {
                 return ReleaseFlush::default();
             }
-            w.failures = 0;
-            w.retry_at = None;
+            w.order.hurry();
             w.entries.len()
         };
         self.wake.notify_one();
@@ -380,6 +368,7 @@ impl ReleaseQueue {
             let given_up = w.entries.len();
             w.entries.clear();
             w.by_key.clear();
+            w.order.clear();
             self.publish_depth(&w);
             (given_up, w.held)
         };
@@ -408,8 +397,7 @@ impl ReleaseQueue {
 
     /// The supervised drainer, until the task is aborted with the worker. A
     /// drainer that panics is logged, counted and started again; the panic
-    /// counts as a failed send, so what it was sending is still queued and
-    /// leaves with the next send, one backoff later.
+    /// counts as a failed send, so what it was sending is still queued.
     pub async fn run(self: Arc<Self>) {
         loop {
             let mut drainer = AbortOnDrop(observe::spawn_keeping_node(self.clone().drain()));
@@ -418,7 +406,7 @@ impl ReleaseQueue {
                     {
                         let mut w = self.lock();
                         w.sending = false;
-                        self.back_off(&mut w, Instant::now());
+                        w.order.unanswered(Duration::ZERO);
                     }
                     self.metrics.limiter().count_task_restart(LimiterTask::ReleaseSender);
                     tracing::error!(
@@ -440,7 +428,7 @@ impl ReleaseQueue {
             match self.step(Instant::now()) {
                 Step::Send(seqs, keys) => {
                     let outcome = self.limiter.release(&keys).await;
-                    self.settle(&seqs, outcome, Instant::now());
+                    self.settle(&seqs, outcome);
                 }
                 Step::Wait(Some(at)) => {
                     tokio::select! {
@@ -466,42 +454,38 @@ impl ReleaseQueue {
         if w.held {
             return Step::Wait(Some(oldest));
         }
-        if let Some(at) = w.retry_at.filter(|at| *at > now) {
-            return Step::Wait(Some(at.min(oldest)));
-        }
-        let fits = w.batch.fits(w.entries.values().map(|e| release_bytes(&e.key)));
-        let (seqs, keys) =
-            w.entries.iter().take(fits).map(|(seq, e)| (*seq, e.key.to_string())).unzip();
+        let Waiting { entries, order, .. } = &mut *w;
+        let bytes = |seq: &u64| entries.get(seq).map(|entry| release_bytes(&entry.key));
+        let Some(seqs) = order.take(bytes) else {
+            return Step::Wait(Some(match order.next() {
+                Next::At(at) => at.min(oldest),
+                Next::Now | Next::Never => oldest,
+            }));
+        };
+        let keys =
+            seqs.iter().filter_map(|seq| entries.get(seq)).map(|e| e.key.to_string()).collect();
         w.sending = true;
         Step::Send(seqs, keys)
     }
 
-    /// Apply a send's outcome: an answered send removes its keys and clears
-    /// the backoff; a failed one keeps them and backs off; a refused one keeps
-    /// them for smaller sends, a key refused alone backing off until it is
-    /// given up.
-    fn settle(&self, seqs: &[u64], outcome: ReleaseAnswer, now: Instant) {
+    /// Apply a send's outcome: an answered send removes its keys; any other
+    /// keeps them for smaller sends ([`SendOrder`]), but a key it gives up.
+    fn settle(&self, seqs: &[u64], outcome: ReleaseAnswer) {
         let mut w = self.lock();
         w.sending = false;
         match outcome {
             ReleaseAnswer::Released => {
                 w.remove(seqs);
-                w.batch.accepted();
-                w.failures = 0;
-                w.retry_at = None;
+                w.order.answered();
             }
             ReleaseAnswer::Unavailable => {
-                self.back_off(&mut w, now);
+                w.order.unanswered(Duration::ZERO);
                 self.count_retries(&w, seqs);
             }
-            ReleaseAnswer::Refused => match w.batch.refused(seqs.len()) {
-                Refused::Halve => self.count_retries(&w, seqs),
-                Refused::Again => {
-                    self.back_off(&mut w, now);
-                    self.count_retries(&w, seqs);
-                }
-                Refused::GiveUp => {
-                    let given_up = w.remove(seqs);
+            ReleaseAnswer::Refused => match w.order.refused(Duration::ZERO) {
+                None => self.count_retries(&w, seqs),
+                Some(refused) => {
+                    let given_up = w.remove(&[refused]);
                     self.metrics
                         .limiter()
                         .count_release_given_up(ReleaseGiveUp::Refused, given_up as u64);
@@ -521,12 +505,6 @@ impl ReleaseQueue {
         self.metrics.limiter().count_release_retries(kept as u64);
     }
 
-    /// One more failed send: no send before the next backoff step.
-    fn back_off(&self, w: &mut Waiting, now: Instant) {
-        w.failures = w.failures.saturating_add(1);
-        w.retry_at = Some(now + backoff(w.failures));
-    }
-
     /// Give up every entry that has waited one lease. Entries are in queue
     /// order, so the first is the first to expire.
     fn expire(&self, w: &mut Waiting, now: Instant) {
@@ -536,7 +514,8 @@ impl ReleaseQueue {
             if entry.get().queued_at + lease > now {
                 break;
             }
-            let entry = entry.remove();
+            let (seq, entry) = entry.remove_entry();
+            w.order.remove(&seq);
             w.by_key.remove(&entry.key);
             self.metrics.limiter().count_release_given_up(ReleaseGiveUp::LeaseExpired, 1);
             dropped = true;
@@ -560,12 +539,6 @@ pub(crate) async fn lease_changed(lease: &mut tokio::sync::watch::Receiver<Durat
     if lease.changed().await.is_err() {
         std::future::pending::<()>().await;
     }
-}
-
-/// The wait after `failures` consecutive failed sends.
-fn backoff(failures: u32) -> Duration {
-    let doublings = failures.saturating_sub(1).min(16);
-    BACKOFF_INITIAL.saturating_mul(1 << doublings).min(BACKOFF_MAX)
 }
 
 #[cfg(test)]

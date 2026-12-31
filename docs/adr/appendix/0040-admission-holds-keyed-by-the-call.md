@@ -243,15 +243,21 @@ call on what it holds until its next change.
 the worker's release queue and goes on, so the call's CDR is written and
 the call removed in its last turn whatever the limiter does. The queue
 sends at once, every waiting key in one request, under a release budget
-longer than the admit's (2 s). A failed send keeps its keys, and the next
-send waits a backoff that doubles with each consecutive failure: one
-limiter, one backoff, so the waiting keys stay one batch. A request carries
-at most 1000 keys and a twentieth of the body the limiter reads. One it
-answers with an error (any status but 200, 408, 429, 502, 503 and 504, or an
-answer the worker cannot read) may be one key's doing: it is sent again in
-halves at once, and the key refused alone three times is given up, counted
-(`reason=refused`), so it holds the others for seconds at most; an accepted
-request doubles the next one. An entry is the
+longer than the admit's (2 s). A request carries at most 1000 keys and a
+twentieth of the body the limiter reads. One with no usable answer may be one
+key's doing or the limiter's. Its keys wait behind every other that waits
+then, and go again an eighth of them a request, never mixed again with others:
+a key that draws no answer is alone within a few requests. The next requests
+carry an eighth too, eight times more at each answer, so an outage breaks up
+few keys. Behind no answer (silence, a closed connection, a panic of the
+sender, 408, 429, 502, 503, 504) the next send waits a backoff of 200 ms to
+5 s that doubles with each consecutive failure and ends with an answer; the
+keys left unanswered back off apart from the ones never sent, so a key that
+never draws an answer costs a later one a release budget at most, once a
+backoff. No count of unanswered sends gives a key up. Behind an error (any
+other status but 200, an answer the worker cannot read) several keys go again
+at once, and the key refused alone three times is given up, counted
+(`reason=refused`). An entry is the
 key and its lease expiry, nothing of the call: about 200 bytes with an
 80-byte key, so one lease of calls ending at 500/s holds about 12 MB. An
 entry that has waited one lease is given up, since the limiter has let

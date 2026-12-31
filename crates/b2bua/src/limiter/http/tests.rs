@@ -522,7 +522,7 @@ async fn a_refresh_the_open_breaker_keeps_counts_no_request_and_no_key() {
     net.apply_fault(Fault::Resume { dst: laddr() });
     tokio::time::sleep(Duration::from_secs(30)).await;
     assert_eq!(batch.due(), 0, "sent once the breaker closed");
-    assert_eq!(m.requests_total(LimiterOp::Refresh), 1);
+    assert_eq!(m.requests_total(LimiterOp::Refresh), 2, "each alone behind no answer");
     assert_eq!(m.refresh_keys_sent_total(), 2);
 }
 
