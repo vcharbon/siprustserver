@@ -53,6 +53,7 @@ mod secured_refusals;
 mod secured_repeats;
 mod secured_reroute;
 mod secured_side;
+mod secured_unrefusable;
 mod session_gone;
 mod session_names;
 mod session_notice;
