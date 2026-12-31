@@ -82,3 +82,22 @@ fn the_newest_provisional_is_found_past_none_of_the_ones_before() {
     let (few, many) = (cost(200), cost(800));
     assert!(many <= 2 * few, "{few} instructions past 199 provisionals, {many} past 799");
 }
+
+/// Provisionals whose responders, a leg each, are still owed a relayed PRACK
+/// are read past in linear time.
+#[test]
+fn the_responders_owed_a_prack_are_found_in_linear_time() {
+    let cost = |n: u32| {
+        let mut call = shown_on(n);
+        for (p, leg) in call.provisionals.iter_mut().zip(&mut call.b_legs) {
+            leg.invite = None;
+            p.id.leg = leg.leg_id.clone();
+            p.id.responder_tag = "peer".into();
+            p.responder = ResponderAck::Pending;
+        }
+        least_of_three(|| assert!(answerable_shown(&call).is_empty(), "each is relayed"))
+            .expect("a user-space instruction counter")
+    };
+    let (few, many) = (cost(200), cost(800));
+    assert!(many <= 5 * few, "{few} instructions over 200 responders, {many} over 800");
+}
