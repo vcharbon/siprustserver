@@ -4,7 +4,10 @@
 //! moves on, so a call writes its CDR and is removed in its last turn whatever
 //! the limiter does. One drainer ([`ReleaseQueue::run`]) sends: at once when
 //! nothing is in flight, every waiting key in one request (up to
-//! `MAX_BATCH` keys), under the client's release budget. A failed send keeps
+//! `MAX_BATCH` keys and a bound in bytes), under the client's release budget. A
+//! batch the limiter refuses is sent again in halves until the key it refuses
+//! is alone, which is given up after a few tries and counted
+//! (`limiter::batch_size`): the keys behind it wait for no more. A failed send keeps
 //! its keys, and the next send waits a backoff that doubles with each
 //! consecutive failure; the limiter is one endpoint, so the backoff is the
 //! queue's, not the entry's, and the keys stay in one batch. A drainer that
@@ -43,6 +46,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::config::B2buaConfig;
+use crate::limiter::batch_size::{release_bytes, BatchSize, Refused};
 use crate::limiter::lease::LimiterLease;
 use crate::limiter::{CallLimiter, ReleaseAnswer};
 use crate::metrics::{B2buaMetrics, LimiterTask, ReleaseGiveUp};
@@ -132,13 +136,14 @@ struct Entry {
     queued_at: Instant,
 }
 
-#[derive(Default)]
 struct Waiting {
     /// Entries by push order: the first is the oldest and expires first.
     entries: BTreeMap<u64, Entry>,
     /// The push order of every waiting key.
     by_key: HashMap<Arc<str>, u64>,
     next_seq: u64,
+    /// How much the next send carries.
+    batch: BatchSize,
     /// Consecutive failed sends.
     failures: u32,
     /// No send before this instant (set by a failed send).
@@ -149,6 +154,36 @@ struct Waiting {
     stopped: bool,
     /// A release request is in flight.
     sending: bool,
+}
+
+impl Default for Waiting {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            by_key: HashMap::new(),
+            next_seq: 0,
+            batch: BatchSize::new(MAX_BATCH),
+            failures: 0,
+            retry_at: None,
+            held: false,
+            stopped: false,
+            sending: false,
+        }
+    }
+}
+
+impl Waiting {
+    /// Remove the entries of `seqs` still waiting; how many.
+    fn remove(&mut self, seqs: &[u64]) -> usize {
+        let mut removed = 0usize;
+        for seq in seqs {
+            if let Some(entry) = self.entries.remove(seq) {
+                self.by_key.remove(&entry.key);
+                removed += 1;
+            }
+        }
+        removed
+    }
 }
 
 /// What the drainer does next.
@@ -434,34 +469,56 @@ impl ReleaseQueue {
         if let Some(at) = w.retry_at.filter(|at| *at > now) {
             return Step::Wait(Some(at.min(oldest)));
         }
+        let fits = w.batch.fits(w.entries.values().map(|e| release_bytes(&e.key)));
         let (seqs, keys) =
-            w.entries.iter().take(MAX_BATCH).map(|(seq, e)| (*seq, e.key.to_string())).unzip();
+            w.entries.iter().take(fits).map(|(seq, e)| (*seq, e.key.to_string())).unzip();
         w.sending = true;
         Step::Send(seqs, keys)
     }
 
     /// Apply a send's outcome: an answered send removes its keys and clears
-    /// the backoff; a failed one keeps them and backs off.
+    /// the backoff; a failed one keeps them and backs off; a refused one keeps
+    /// them for smaller sends, a key refused alone backing off until it is
+    /// given up.
     fn settle(&self, seqs: &[u64], outcome: ReleaseAnswer, now: Instant) {
         let mut w = self.lock();
         w.sending = false;
         match outcome {
             ReleaseAnswer::Released => {
-                for seq in seqs {
-                    if let Some(entry) = w.entries.remove(seq) {
-                        w.by_key.remove(&entry.key);
-                    }
-                }
+                w.remove(seqs);
+                w.batch.accepted();
                 w.failures = 0;
                 w.retry_at = None;
             }
             ReleaseAnswer::Unavailable => {
                 self.back_off(&mut w, now);
-                let kept = seqs.iter().filter(|seq| w.entries.contains_key(seq)).count();
-                self.metrics.limiter().count_release_retries(kept as u64);
+                self.count_retries(&w, seqs);
             }
+            ReleaseAnswer::Refused => match w.batch.refused(seqs.len()) {
+                Refused::Halve => self.count_retries(&w, seqs),
+                Refused::Again => {
+                    self.back_off(&mut w, now);
+                    self.count_retries(&w, seqs);
+                }
+                Refused::GiveUp => {
+                    let given_up = w.remove(seqs);
+                    self.metrics
+                        .limiter()
+                        .count_release_given_up(ReleaseGiveUp::Refused, given_up as u64);
+                    tracing::warn!(
+                        given_up,
+                        "the limiter refuses this call's release; its lease frees it"
+                    );
+                }
+            },
         }
         self.publish_depth(&w);
+    }
+
+    /// Count the keys of `seqs` a send left waiting.
+    fn count_retries(&self, w: &Waiting, seqs: &[u64]) {
+        let kept = seqs.iter().filter(|seq| w.entries.contains_key(seq)).count();
+        self.metrics.limiter().count_release_retries(kept as u64);
     }
 
     /// One more failed send: no send before the next backoff step.

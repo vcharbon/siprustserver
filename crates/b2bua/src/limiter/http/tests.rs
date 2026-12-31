@@ -247,12 +247,12 @@ async fn every_admit_answer_states_the_set_held() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_answer_naming_fewer_outcomes_than_calls_is_unavailable() {
+async fn an_answer_naming_fewer_outcomes_than_calls_is_a_refusal() {
     let net = SimulatedHttpNetwork::new();
     let _server = net.serve(laddr(), Arc::new(OneOutcome)).await.unwrap();
     let client = HttpCallLimiter::new(Arc::new(net), laddr(), BUDGET);
     let call = |key: &str| RefreshCall { key: key.into(), held: held_of(&["x".into()]) };
-    assert_eq!(client.refresh(&[call("a#k"), call("b#k")]).await, RefreshAnswer::Unavailable);
+    assert_eq!(client.refresh(&[call("a#k"), call("b#k")]).await, RefreshAnswer::Refused);
 }
 
 #[tokio::test(start_paused = true)]
@@ -340,7 +340,7 @@ async fn a_lease_below_one_second_is_a_bad_body() {
     let (client, _server) = answering(r#"{"outcomes":["extended"],"lease_ms":0}"#).await;
     client.report_to(LimiterReports::new(&lease, metrics.clone()));
     let calls = [RefreshCall { key: "c#k".into(), held: held_of(&["x".into()]) }];
-    assert_eq!(client.refresh(&calls).await, RefreshAnswer::Unavailable);
+    assert_eq!(client.refresh(&calls).await, RefreshAnswer::Refused);
     assert_eq!(bad(LimiterOp::Refresh), 1);
 
     for body in [r#"{"calls":0,"lease_ms":999}"#, r#"{"calls":0}"#] {

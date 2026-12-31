@@ -40,11 +40,11 @@ const REFRESH_DISCARD_VALUES: [&str; 2] = label_values!(RefreshDiscard::ALL, Ref
 /// [`RefreshDiscard::ALL`].
 pub const REFRESH_DISCARD: Dim = Dim::new("reason", &REFRESH_DISCARD_VALUES);
 
-const REFRESH_GIVE_UP_VALUES: [&str; 3] = label_values!(RefreshGiveUp::ALL, RefreshGiveUp::label);
+const REFRESH_GIVE_UP_VALUES: [&str; 4] = label_values!(RefreshGiveUp::ALL, RefreshGiveUp::label);
 /// Why a due refresh was given up, indexed like [`RefreshGiveUp::ALL`].
 pub const REFRESH_GIVE_UP: Dim = Dim::new("reason", &REFRESH_GIVE_UP_VALUES);
 
-const RELEASE_GIVE_UP_VALUES: [&str; 3] = label_values!(ReleaseGiveUp::ALL, ReleaseGiveUp::label);
+const RELEASE_GIVE_UP_VALUES: [&str; 4] = label_values!(ReleaseGiveUp::ALL, ReleaseGiveUp::label);
 /// Why a queued release was given up, indexed like [`ReleaseGiveUp::ALL`].
 pub const RELEASE_GIVE_UP: Dim = Dim::new("reason", &RELEASE_GIVE_UP_VALUES);
 
@@ -64,8 +64,8 @@ pub const BREAKER_TO: Dim = Dim::new("to", &["open", "closed"]);
 assert_exposition_order!(LimiterOp: Admit, Refresh, Release, Health);
 assert_exposition_order!(AdmitSite: Initial, Fold, Service);
 assert_exposition_order!(RefreshDiscard: CallGone, Stale);
-assert_exposition_order!(RefreshGiveUp: LeaseExpired, Cap, Released);
-assert_exposition_order!(ReleaseGiveUp: LeaseExpired, Cap, Shutdown);
+assert_exposition_order!(RefreshGiveUp: LeaseExpired, Cap, Released, Refused);
+assert_exposition_order!(ReleaseGiveUp: LeaseExpired, Cap, Shutdown, Refused);
 assert_exposition_order!(LimiterTask: ReleaseSender, RefreshSender);
 assert_exposition_order!(ReleaseFlushOutcome: Empty, Sent, GivenUp);
 
@@ -125,7 +125,7 @@ pub const REFRESH_RETRIES: Family = Family::counter(
 pub const REFRESH_GIVEN_UP: Family = Family::counter(
     "b2bua_limiter_refresh_given_up_total",
     Labels::Product(&[REFRESH_GIVE_UP]),
-    "due limiter refreshes given up before the limiter answered them (reason=lease_expired: due for one lease, the call's own refresh marks it again; reason=cap: the oldest entry of a full batch; reason=released: the call's release was queued)",
+    "due limiter refreshes given up before the limiter answered them (reason=lease_expired: due for one lease, the call's own refresh marks it again; reason=cap: the oldest entry of a full batch; reason=released: the call's release was queued; reason=refused: the limiter refused it each time it was sent alone)",
 );
 
 pub const REFRESH_DUE: Family = Family::gauge(
@@ -143,7 +143,7 @@ pub const RELEASE_RETRIES: Family = Family::counter(
 pub const RELEASE_GIVEN_UP: Family = Family::counter(
     "b2bua_limiter_release_given_up_total",
     Labels::Product(&[RELEASE_GIVE_UP]),
-    "queued limiter releases given up before the limiter answered them, each freed by the lease (reason=lease_expired: queued longer than the lease; reason=cap: the oldest entry of a full queue; reason=shutdown: still queued when a planned exit's flush reached its bound or was held by the open breaker)",
+    "queued limiter releases given up before the limiter answered them, each freed by the lease (reason=lease_expired: queued longer than the lease; reason=cap: the oldest entry of a full queue; reason=shutdown: still queued when a planned exit's flush reached its bound or was held by the open breaker; reason=refused: the limiter refused it each time it was sent alone)",
 );
 
 pub const RELEASE_QUEUE_DEPTH: Family = Family::gauge(

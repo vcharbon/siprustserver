@@ -5,6 +5,7 @@
 //! that apply its answers to a call (the core's `call` and `report`,
 //! re-exported here), and the refresh's turns (`refresh_turn`).
 
+mod batch_size;
 pub mod bounded;
 pub mod breaker;
 pub mod http;

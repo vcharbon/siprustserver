@@ -4,9 +4,9 @@
 //! the call's turn goes on: no call waits on a refresh. One sender
 //! ([`RefreshBatch::run`]) sends, one tick after a key fell due (the
 //! configured tick, shortened to fit the lease: [`LimiterLease`]), every key
-//! due, [`RefreshBatchConfig::max`] keys per request, one request at a time,
-//! under the client's refresh budget, each carrying the set its call last
-//! learnt it holds. Each call's answer that changes or concerns the call
+//! due, [`RefreshBatchConfig::max`] keys and a bounded body per request, one
+//! request at a time, under the client's refresh budget, each carrying the set
+//! its call last learnt it holds. Each call's answer that changes or concerns the call
 //! ([`RefreshAnswered`]: every outcome but `Extended`, and an `Extended` one
 //! stating another set than the one sent) is handed back to the call, which
 //! applies it on its own turn.
@@ -18,12 +18,14 @@
 //! back, and the next round waits the batch's backoff: a tick, or longer once
 //! the doubling from `BACKOFF_INITIAL` passes it, up to `BACKOFF_MAX`;
 //! an answered request ends it. The limiter is one endpoint, so the backoff
-//! is the batch's, not the entry's. Bounds: an entry due for one lease from
-//! its first mark is given up (the call's own refresh marks it again every
+//! is the batch's, not the entry's. A request the limiter refuses is sent again
+//! in halves until the call it refuses is alone, which is given up after a few
+//! tries (`limiter::batch_size`): the calls behind it wait for no more. Bounds:
+//! an entry due for one lease from its first mark is given up (the call's own refresh marks it again every
 //! period), the lease being the limiter's as the worker last learnt it
 //! ([`LimiterLease`]); a mark onto a full batch gives up the oldest entry
 //! waiting, and the release of a call forgets its entry, so an ended call's set is never
-//! refreshed after its release was queued; all three are counted. An entry is
+//! refreshed after its release was queued; each is counted. An entry is
 //! a key, its call and its held set. The batch is not replicated:
 //! a worker that dies loses it, a call a peer materialises marks itself, and
 //! the peer that reads the worker gone marks its other calls with no set
@@ -46,6 +48,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::config::B2buaConfig;
+use crate::limiter::batch_size::{refresh_bytes, BatchSize, Refused};
 use crate::limiter::lease::LimiterLease;
 use crate::limiter::release_queue::lease_changed;
 use crate::limiter::{
@@ -173,7 +176,6 @@ impl Entry {
     }
 }
 
-#[derive(Default)]
 struct Due {
     by_key: HashMap<String, Entry>,
     /// Keys by first mark, then by mark: the first expires first, and is the
@@ -187,6 +189,8 @@ struct Due {
     held: bool,
     /// The batch resumed: the next round leaves without waiting.
     send_now: bool,
+    /// How much the next request carries.
+    batch: BatchSize,
     /// Consecutive unanswered requests.
     failures: u32,
     /// The next round waits until this instant (set by an unanswered request).
@@ -194,6 +198,21 @@ struct Due {
 }
 
 impl Due {
+    /// Nothing due, requests of at most `max` keys.
+    fn new(max: usize) -> Self {
+        Self {
+            by_key: HashMap::new(),
+            order: BTreeMap::new(),
+            next_seq: 0,
+            in_flight: HashMap::new(),
+            held: false,
+            send_now: false,
+            batch: BatchSize::new(max),
+            failures: 0,
+            retry_at: None,
+        }
+    }
+
     fn len(&self) -> usize {
         self.by_key.len() + self.in_flight.len()
     }
@@ -235,12 +254,13 @@ impl RefreshBatch {
         metrics: B2buaMetrics,
         answers: impl Fn(RefreshAnswered) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        let due = Mutex::new(Due::new(config.max));
         Arc::new(Self {
             limiter,
             config,
             metrics,
             answers: Box::new(answers),
-            due: Mutex::new(Due::default()),
+            due,
             wake: Notify::new(),
             resumed: Notify::new(),
         })
@@ -350,7 +370,9 @@ impl RefreshBatch {
 
     /// Wait for a key due, collect for one tick or the backoff (cut short by
     /// a resume), then send every key due; a request with no usable answer
-    /// ends the round and backs off, and its keys wait for the next.
+    /// ends the round and backs off, and its keys wait for the next. A refused
+    /// request's keys go again in the same round, in smaller requests; a key
+    /// refused alone ends the round until it is given up.
     async fn send(self: Arc<Self>) {
         let mut lease = self.config.lease.changes();
         loop {
@@ -374,6 +396,15 @@ impl RefreshBatch {
                         self.back_off();
                         break;
                     }
+                    RefreshAnswer::Refused => match self.refused(calls.len()) {
+                        Refused::Halve => self.put_back(),
+                        Refused::Again => {
+                            self.put_back();
+                            self.back_off();
+                            break;
+                        }
+                        Refused::GiveUp => self.give_up_refused(),
+                    },
                 }
             }
         }
@@ -404,6 +435,21 @@ impl RefreshBatch {
         due.retry_at = Some(sip_clock::deadline::from_now(wait));
     }
 
+    /// What to do with the request in flight, of `sent` keys, refused.
+    fn refused(&self, sent: usize) -> Refused {
+        self.lock().batch.refused(sent)
+    }
+
+    /// Give up the request in flight, a key the limiter refuses alone.
+    fn give_up_refused(&self) {
+        let mut due = self.lock();
+        for _ in std::mem::take(&mut due.in_flight) {
+            self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Refused);
+            tracing::warn!("the limiter refuses this call's refresh; it is given up");
+        }
+        self.publish(&due);
+    }
+
     /// When the first entry waiting is given up under the current lease.
     fn first_deadline(&self) -> Option<Instant> {
         let due = self.lock();
@@ -423,7 +469,7 @@ impl RefreshBatch {
         !due.held && !due.by_key.is_empty()
     }
 
-    /// Up to [`RefreshBatchConfig::max`] keys due, oldest first, moved in
+    /// The keys due one request carries ([`BatchSize`]), oldest first, moved in
     /// flight; `None` when nothing is due or the batch is held.
     fn take(&self) -> Option<Vec<RefreshCall>> {
         let mut due = self.lock();
@@ -431,8 +477,10 @@ impl RefreshBatch {
         if due.held || due.by_key.is_empty() {
             return None;
         }
-        let mut calls = Vec::new();
-        while calls.len() < self.config.max {
+        let waiting = due.order.values().filter_map(|key| due.by_key.get_key_value(key));
+        let fits = due.batch.fits(waiting.map(|(key, entry)| refresh_bytes(key, &entry.held)));
+        let mut calls = Vec::with_capacity(fits);
+        while calls.len() < fits {
             let Some((_, key)) = due.order.pop_first() else { break };
             let Some(entry) = due.by_key.remove(&key) else { continue };
             calls.push(RefreshCall { key: key.clone(), held: entry.held.clone() });
@@ -451,6 +499,7 @@ impl RefreshBatch {
         let mut handed = Vec::new();
         {
             let mut due = self.lock();
+            due.batch.accepted();
             due.failures = 0;
             due.retry_at = None;
             for (call, RefreshReply { outcome, held }) in calls.iter().zip(replies) {
