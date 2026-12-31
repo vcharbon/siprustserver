@@ -9,6 +9,7 @@ mod capture;
 mod core_slot;
 mod discarded_turn;
 mod early_media;
+mod encoded_part;
 mod failover;
 mod flows_fixture;
 mod foreign_family;

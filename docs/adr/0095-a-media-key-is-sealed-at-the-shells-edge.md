@@ -19,7 +19,7 @@ give one party's media to the other.
    traced or routed: by its handle, `sealed:<handle>`, or by why it is refused, `refused:<reason>`.
    What states a key in any other form (`k=`, `a=key-mgmt`, a capability) is left out. The core, the
    record, the trace, the log and the decision service see the sealed message only.
-2. **A handle is a keyed hash** of the key, under a secret of the worker's life. It tells two keys
+2. **A handle is a keyed hash** of the key, under a secret of the worker's life, drawn from the operating system. It tells two keys
    apart and says nothing of either. A handle a peer writes itself is refused.
 3. **The keys are in one table, in memory.** A party's key is held while its call's
    record names it, 16 a message and 64 a session at most; a key of our own until its session is released.
@@ -28,7 +28,10 @@ give one party's media to the other.
    sealed form, so a repeated message is opened again, to the same bytes.
 5. **The last guard.** A message that states any other key, or one on no leg of a call, is not sent.
    It is counted (`keys_stopped`), and its call ends.
-6. **One node holds the keys.** A replicated worker is refused a relay that secures media
+6. **The relay draws our keys**, one a suite for each secured side (`AnchorGrant::keys`); a grant that
+   repeats one, or misses one, opens no call. A command names both keys of a side by handle, and the
+   shell puts the keys beside them as it hands the command over (`Keys::put_in`).
+7. **One node holds the keys.** A replicated worker is refused a relay that secures media
    (`HomesRefused::ReplicatedKeys`): its handles mean nothing on another node.
 
 A worker whose relay secures nothing seals nothing. The parties' keys are then their own, end to end,
@@ -41,9 +44,10 @@ and cross as they were written.
 
 ## Limits
 
-- The message stopped by the last guard has been numbered and recorded as sent. A stopped request
-  leaves a gap in its dialog's CSeq before the BYE, and a stopped answer leaves its request to the
-  sender's own timeout.
+- A message stopped by the last guard is traced as `sip.stopped`, and the CDR names the reason. A
+  stopped request leaves a gap in its dialog's CSeq before the BYE, which the peer must take (RFC 3261
+  §12.2.2), and a stopped answer leaves its request to the sender's own timeout.
 - The bound on a message's size is judged on the sealed form, which is shorter than the opened one by
   under 20 bytes a key.
-- A key inside an encoded body part is not seen, in or out.
+- No body part is decoded. A coded description is refused as it arrives, before any trace; a key in
+  another coded part is opaque content, and is relayed and traced as it is coded.
