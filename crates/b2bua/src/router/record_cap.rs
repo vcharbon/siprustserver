@@ -26,8 +26,8 @@ use crate::store::Measured;
 
 /// `call`, the record a turn on `trigger` lands, held to the record-size cap
 /// when the turn writes it as a live call (`writes_live`): `Err` past the
-/// cap, read no further than it; the measured record when held, for the write to carry; `None` when
-/// the cap is off for the turn.
+/// cap, the record read no further than it; the measured record when held, for
+/// the write to carry; `None` when the cap is off for the turn.
 pub(super) fn hold(
     ctx: &RouterCtx,
     call: &Call,
