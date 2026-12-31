@@ -15,7 +15,7 @@ use b2bua::anchor::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
 use lock_poison::Recoveries;
 use media_relay::RelayNotice;
 use media_relay_core::Notice;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 
 /// Forwards a relay's notices of sessions gone to the workers routed by
 /// their notice address. Clones share the routes and the count.
@@ -34,7 +34,7 @@ struct Routes {
 impl NoticeForwarder {
     /// Forward each notice `notices` hands out, on a task of its own, which
     /// ends once the relay is closed.
-    pub fn spawn(mut notices: UnboundedReceiver<RelayNotice>) -> Self {
+    pub fn spawn(mut notices: Receiver<RelayNotice>) -> Self {
         let forwarder = Self::default();
         let forwarding = forwarder.clone();
         tokio::spawn(stealable::run(async move {
@@ -129,12 +129,12 @@ mod tests {
     /// `#[tokio::test]`: one yield lets the forwarder's task handle every
     /// notice sent before it.
     async fn forwarded(notices: Vec<RelayNotice>) -> (NoticeSender, NoticeInbox, NoticeForwarder) {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(notices.len());
         let forwarder = NoticeForwarder::spawn(rx);
         let (sender, inbox) = notice_channel(NonZeroUsize::MIN);
         forwarder.route("node", sender.clone());
         for notice in notices {
-            tx.send(notice).expect("the forwarder reads");
+            tx.try_send(notice).expect("the forwarder reads");
         }
         drop(tx);
         tokio::task::yield_now().await;
@@ -173,13 +173,13 @@ mod tests {
     #[tokio::test]
     async fn a_notice_to_a_node_whose_inbox_is_gone_is_counted() {
         let notices = vec![gone(Some("w0|c@h|t#k1"), Some("node"))];
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(notices.len());
         let forwarder = NoticeForwarder::spawn(rx);
         let (sender, inbox) = notice_channel(NonZeroUsize::MIN);
         forwarder.route("node", sender);
         drop(inbox);
         for notice in notices {
-            tx.send(notice).expect("the forwarder reads");
+            tx.try_send(notice).expect("the forwarder reads");
         }
         tokio::task::yield_now().await;
         assert_eq!((forwarder.forwarded(), forwarder.unrouted()), (0, 1));

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::ids::{Component, PortPair};
+use crate::ids::PortPair;
 
 /// A validated relay configuration. The range holds `pairs` pairs from
 /// `first_port`: pair `i` is `(first_port + 2i, first_port + 2i + 1)`, every
@@ -118,16 +118,5 @@ impl RelayConfig {
         let rtp = index.checked_mul(2).and_then(|offset| self.first_port.checked_add(offset))?;
         let rtcp = rtp.checked_add(1)?;
         Some(PortPair { rtp, rtcp })
-    }
-
-    /// The pair index and component of `port`; `None` outside the range.
-    pub(crate) fn pair_of(&self, port: u16) -> Option<(u16, Component)> {
-        let offset = port.checked_sub(self.first_port)?;
-        let index = offset / 2;
-        if index >= self.pairs {
-            return None;
-        }
-        let component = if offset.is_multiple_of(2) { Component::Rtp } else { Component::Rtcp };
-        Some((index, component))
     }
 }

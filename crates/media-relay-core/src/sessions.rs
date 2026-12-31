@@ -1,0 +1,122 @@
+//! The media state of the sessions one media owner holds, and what a
+//! controller does to it: open a side, state its far address, close the
+//! session, read it.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::answers::{ExpectFarError, FarChange, Release};
+use crate::config::RelayConfig;
+use crate::ids::{PortPair, SessionId, Side};
+use crate::inactivity::Deadlines;
+use crate::session::{FarAddress, Session, SessionReport, SideState};
+
+/// The media state of a set of sessions, each decided by itself. Every
+/// instant it is given is a [`Duration`] since one origin its owner keeps.
+/// The instants of its commands and polls never go back; a datagram's is the
+/// instant it was read, which may be older than one given before. A datagram
+/// forwarded before a poll is activity at its instant for that poll, an
+/// instant equal to the poll's included; one given after the poll that
+/// raised its session's notice is forwarded, and the notice stands.
+///
+/// Every call but [`due`](Self::due) and [`next_deadline`](Self::next_deadline)
+/// touches one session's state: an owner that sees one of them unwind drops
+/// that session with [`forget`](Self::forget) and goes on with the others.
+#[derive(Debug, Clone)]
+pub struct MediaSessions {
+    pub(crate) config: RelayConfig,
+    pub(crate) sessions: BTreeMap<SessionId, Session>,
+    pub(crate) deadlines: Deadlines,
+    pub(crate) dropped_unknown_port: u64,
+}
+
+impl MediaSessions {
+    /// No session, under `config`'s own IPs and inactivity time.
+    pub fn new(config: RelayConfig) -> Self {
+        Self {
+            config,
+            sessions: BTreeMap::new(),
+            deadlines: Deadlines::default(),
+            dropped_unknown_port: 0,
+        }
+    }
+
+    /// `side` of `session` holds `ports` from `now`, the session created then
+    /// when this is its first side. A side already open keeps its ports.
+    pub fn open_side(&mut self, session: SessionId, side: Side, ports: PortPair, now: Duration) {
+        let deadlines = &mut self.deadlines;
+        let deadline = now.saturating_add(self.config.inactivity());
+        let held = self.sessions.entry(session).or_insert_with(|| {
+            deadlines.arm(session, deadline);
+            Session::new(now)
+        });
+        held.side_slot(side).get_or_insert_with(|| SideState::new(ports));
+    }
+
+    /// State the far address of `side` of `session` at `now`: the source
+    /// its ports hear, the stated address or, on a learned side, the
+    /// sources its window admits from `now` (`source`), and where the other
+    /// side's datagrams go, RTP only while its direction receives. It takes
+    /// effect at the next datagram.
+    ///
+    /// An address on one of the relay's own IPs, whatever its port, or on
+    /// port 0 is refused, the RTP address checked before the RTCP one; a
+    /// refused statement, and one of the far address already stated,
+    /// changes nothing.
+    pub fn expect_far(
+        &mut self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        now: Duration,
+    ) -> Result<FarChange, ExpectFarError> {
+        let state = self
+            .sessions
+            .get_mut(&session)
+            .and_then(|s| s.side_slot(side).as_mut())
+            .ok_or(ExpectFarError::NotHeld(session))?;
+        for address in [Some(far.rtp), far.rtcp].into_iter().flatten() {
+            if self.config.is_own_ip(address.ip()) {
+                return Err(ExpectFarError::OwnAddress(address));
+            }
+            if address.port() == 0 {
+                return Err(ExpectFarError::PortZero(address));
+            }
+        }
+        if state.stated == Some(far) {
+            return Ok(FarChange::Unchanged);
+        }
+        state.state_far(far, now);
+        Ok(FarChange::Changed)
+    }
+
+    /// Close `session` and answer its last report: a datagram to a port it
+    /// held is dropped as [`UnknownPort`](crate::DropReason::UnknownPort)
+    /// from now on.
+    pub fn close(&mut self, session: SessionId) -> Release {
+        let report = self.query(session);
+        self.forget(session);
+        report.map_or(Release::NotHeld, |report| Release::Released(Box::new(report)))
+    }
+
+    /// Drop `session` with nothing read of its state.
+    pub fn forget(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+        self.deadlines.disarm(session);
+    }
+
+    /// Whether `session` is held.
+    pub fn holds(&self, session: SessionId) -> bool {
+        self.sessions.contains_key(&session)
+    }
+
+    /// What `session` is now, when it is held.
+    pub fn query(&self, session: SessionId) -> Option<SessionReport> {
+        self.sessions.get(&session).map(Session::report)
+    }
+
+    /// The datagrams dropped as [`UnknownPort`](crate::DropReason::UnknownPort).
+    pub fn dropped_unknown_port(&self) -> u64 {
+        self.dropped_unknown_port
+    }
+}

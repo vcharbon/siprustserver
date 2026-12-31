@@ -1,5 +1,5 @@
 //! The relay's command side: a cloneable handle whose every call is one
-//! command to the relay task, answered on its own channel.
+//! command to the control task, answered on its own channel.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::ledger::Names;
 
-/// One command to the relay task, with the channel its answer goes back on.
+/// One command to the control task, with the channel its answer goes back on.
 pub(crate) enum Command {
     Allocate {
         session: SessionId,
@@ -50,9 +50,9 @@ pub(crate) enum Command {
     },
 }
 
-/// The relay task has ended: a handle closed it.
+/// The relay has ended: a handle closed it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the relay task is closed")]
+#[error("the relay is closed")]
 pub struct RelayClosed;
 
 /// Why a side was not allocated.
@@ -64,6 +64,14 @@ pub enum AllocateFailure {
     /// pair's; the relay holds nothing for the side.
     #[error("bind: {0}")]
     Bind(BindError),
+    /// As many notices wait unread as the range has pairs: the relay has no
+    /// room to tell that one more session is gone.
+    #[error("the relay's notices are not read")]
+    NoticesUnread,
+    /// The session ended on a panic while the side was allocated; the relay
+    /// holds nothing for it.
+    #[error("the session ended on a panic")]
+    Gone,
     #[error(transparent)]
     Closed(#[from] RelayClosed),
 }
@@ -78,20 +86,27 @@ pub enum ExpectFarFailure {
     Closed(#[from] RelayClosed),
 }
 
-/// The relay's counters and what its task counts of the network.
+/// The relay's counters and what its tasks count of the network, over the
+/// relay's life. Each datagram the network delivered to a port is counted
+/// once: on its session's side ([`SessionReport`]), or here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
     /// Sends the network refused.
     pub send_errors: u64,
-    /// Datagrams read by a bind that was not their port's current one when
-    /// the task took them: the port released, or bound again. The core never
-    /// sees one.
+    /// Datagrams of a bind that was no longer their port's when they came to
+    /// be taken: the port released, or bound again. The core never sees one.
     pub stale_arrivals: u64,
+    /// Datagrams that found their port's room full.
+    pub overflowed: u64,
+    /// Panics met, each for one session, which ended if it was held.
+    pub panics: u64,
+    /// Inactivity notices dropped, the controller reading none.
+    pub notices_dropped: u64,
 }
 
 /// A handle on a running relay. Clones command the same relay; the relay
-/// task ends at [`close`](Self::close), or when every handle is dropped, and
+/// ends at [`close`](Self::close), or when every handle is dropped, and
 /// unbinds every port it holds first.
 #[derive(Debug, Clone)]
 pub struct RelayHandle {
@@ -132,7 +147,7 @@ impl RelayHandle {
 
     /// State the far address of `side` of `session` at the relay's clock's
     /// instant: the source it hears, or on a learned side the sources its
-    /// window admits from then on ([`media_relay_core::Relay::expect_far`]),
+    /// window admits from then on ([`media_relay_core::MediaSessions::expect_far`]),
     /// and where it sends. One on the relay's own IPs or on port 0 is
     /// refused.
     pub async fn expect_far(
@@ -193,7 +208,7 @@ impl RelayHandle {
         self.ask(|reply| Command::Names { reply }).await
     }
 
-    /// End the relay task. Every port it held is unbound when this answers.
+    /// End the relay. Every port it held is unbound when this answers.
     pub async fn close(&self) -> Result<(), RelayClosed> {
         self.ask(|reply| Command::Close { reply }).await
     }

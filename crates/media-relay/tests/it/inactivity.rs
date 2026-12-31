@@ -18,7 +18,7 @@ const FRAMES: usize = 50;
 const FRAME: [u8; 172] = [0x80; 172];
 
 /// The verdict rests on the order of two tasks woken at the same instant: on
-/// the paused current-thread runtime the relay task's timer fires before the
+/// the paused current-thread runtime the media owner's timer fires before the
 /// port's reader hands the frame over, so the notice is raised first. The
 /// crate's inactivity contract allows either order; this test pins the one
 /// the runtime gives.

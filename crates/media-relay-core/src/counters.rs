@@ -39,15 +39,16 @@ pub struct SideCounters {
     pub dropped_withheld: u64,
 }
 
-/// The counters of the relay as a whole.
+/// The counters of the relay as a whole, its directory's
+/// ([`Directory`](crate::Directory)) and its media state's
+/// ([`MediaSessions`](crate::MediaSessions)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelayCounters {
-    /// Datagrams to a port no session holds: outside the range, never
-    /// allocated, or released.
+    /// Datagrams at a port no session holds: never allocated, or released.
     pub dropped_unknown_port: u64,
     /// The sessions held now.
     pub sessions: usize,
-    /// The pairs no session holds now. The core knows no binds, so a pair
+    /// The pairs no session holds now. The directory knows no binds, so a pair
     /// another binder holds on the network counts as free.
     pub free_pairs: usize,
 }

@@ -17,10 +17,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use media_relay_core::{
-    Component, Direction, DropReason, FarAddress, PortPair, Relay, Side, Source, Verdict,
-    LEARNING_WINDOW,
+    Component, Direction, DropReason, FarAddress, PortPair, Side, Source, Verdict, LEARNING_WINDOW,
 };
 
+use crate::relay::Relay;
 use crate::support::{addr, relay, RTCP_LEN, RTP_LEN, SESSION};
 
 const CASES: u64 = 500;

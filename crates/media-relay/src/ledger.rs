@@ -1,4 +1,4 @@
-//! The names the relay task holds its sessions under, for a controller's
+//! The names the control task holds its sessions under, for a controller's
 //! listing and a test's leak check: the name of each session held now, and
 //! how many named sessions it granted and released over its life. A name
 //! is kept only while its session is held, so the record grows with the
@@ -22,7 +22,7 @@ pub struct Names {
     pub released: u64,
 }
 
-/// The relay task's record of names.
+/// The control task's record of names.
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     held: BTreeMap<SessionId, Arc<str>>,
@@ -34,14 +34,14 @@ impl Ledger {
     /// `session`, allocated a side under `name`.
     pub(crate) fn opened(&mut self, session: SessionId, name: Arc<str>) {
         if self.held.insert(session, name).is_none() {
-            self.granted += 1;
+            self.granted = self.granted.saturating_add(1);
         }
     }
 
     /// `session`, released.
     pub(crate) fn released(&mut self, session: SessionId) {
         if self.held.remove(&session).is_some() {
-            self.released += 1;
+            self.released = self.released.saturating_add(1);
         }
     }
 

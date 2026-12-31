@@ -18,8 +18,8 @@ pub enum Verdict {
 /// Why a datagram is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
-    /// No session holds the port: outside the range, never allocated, or
-    /// released. Counted in [`RelayCounters`](crate::RelayCounters).
+    /// No session holds the port: never allocated, or released. Counted in
+    /// [`RelayCounters`](crate::RelayCounters).
     UnknownPort,
     /// A foreign source: not exactly the side's stated address of the port's
     /// component (another port of the stated IP included). Counted on the
@@ -93,8 +93,8 @@ pub enum Notice {
     /// session stays until it is released.
     Inactive { session: SessionId, idle_since: Duration },
     /// The relay let `session` go with no release from its controller: its
-    /// pairs are free as a release frees them. Raised by the relay's owner,
-    /// which removes the session.
+    /// pairs are free as a release frees them. Raised by the relay that
+    /// removes the session, never by this crate.
     Gone { session: SessionId },
 }
 

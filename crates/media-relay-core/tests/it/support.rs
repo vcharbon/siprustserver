@@ -4,8 +4,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use media_relay_core::{
-    ExpectFarError, FarAddress, FarChange, PortPair, Relay, RelayConfig, SessionId, Side,
+    ExpectFarError, FarAddress, FarChange, PortPair, RelayConfig, SessionId, Side,
 };
+
+use crate::relay::Relay;
 
 /// Alice's RTP address, the one her SDP states.
 pub const ALICE: &str = "192.0.2.10:49170";

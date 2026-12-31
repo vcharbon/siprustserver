@@ -108,7 +108,7 @@ impl RelayAnchor {
     }
 }
 
-/// The relay task closed: no command reaches it.
+/// The relay closed: no command reaches it.
 fn closed(closed: RelayClosed) -> Unreachable {
     Unreachable(closed.to_string())
 }

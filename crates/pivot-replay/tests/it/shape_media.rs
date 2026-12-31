@@ -36,7 +36,7 @@ use media_relay_core::RelayConfig;
 use scenario_harness::Harness;
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 
 use crate::plain_batch::{answers, fixture, metrics_of, scratch};
 
@@ -102,7 +102,7 @@ struct Anchored {
     h: Harness,
     b2bua: B2buaSut,
     released: Arc<Mutex<Vec<SessionReport>>>,
-    _notices: UnboundedReceiver<RelayNotice>,
+    _notices: Receiver<RelayNotice>,
 }
 
 fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16) -> Anchored {

@@ -4,11 +4,12 @@ Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "Medi
 
 **Media relay**:
 What forwards a call's media datagrams between the call's two far parties.
-It reads no byte of a datagram, so any codec, SRTP and RTCP (RFC 3550) pass
-alike. `media-relay-core` holds its arithmetic, sans-IO: commands, datagrams
-and time come in as arguments, decisions go out as values. `media-relay` is
-the task that binds its ports on a `SignalingNetwork`, feeds the core and
-sends what it decides.
+It interprets no byte of a datagram, so any codec, SRTP and RTCP (RFC 3550)
+pass alike. `media-relay-core` holds its state, sans-IO: commands, datagrams
+and time come in as arguments, decisions go out as values. `media-relay`
+binds its ports on a `SignalingNetwork`, in one control task, and carries the
+datagrams in its **media owners**, one or several: tasks that each hold the
+media state of their sessions, a session with one for its life (ADR-0091).
 _Avoid_: "media leg", which is a leg dialled toward a media server; "RTP
 proxy".
 
@@ -206,9 +207,10 @@ What a relay raises when it lets a session go with no release from its
 controller (`Notice::Gone`). Every notice `media-relay` hands out
 (`RelayNotice`) carries the session's name and the notice address last
 stated with one of its far addresses, that of the node that last commanded
-it; the relay keeps the address only while it holds the session. The
-simulated relay lets a session go only at a test's `expire`, which unbinds
-and frees it as a release does and counts it released.
+it; the relay keeps the address only while it holds the session. `media-relay`
+lets a session go when a step made for it panics (ADR-0091 §4), and at a
+test's `expire`; each unbinds and frees it as a release does and counts it
+released.
 
 **Relay session gone**:
 What the engine learns when the relay no longer holds a call's session: a

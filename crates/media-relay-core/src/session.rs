@@ -68,7 +68,6 @@ impl FarAddress {
 /// learned side's (`source`); `window` is set at the side's first statement.
 #[derive(Debug, Clone)]
 pub(crate) struct SideState {
-    pub(crate) pair_index: u16,
     pub(crate) ports: PortPair,
     pub(crate) stated: Option<FarAddress>,
     pub(crate) held_rtp: Option<Held>,
@@ -78,9 +77,8 @@ pub(crate) struct SideState {
 }
 
 impl SideState {
-    pub(crate) fn new(pair_index: u16, ports: PortPair) -> Self {
+    pub(crate) fn new(ports: PortPair) -> Self {
         Self {
-            pair_index,
             ports,
             stated: None,
             held_rtp: None,
@@ -120,8 +118,8 @@ pub struct Learned {
     pub rtcp: Option<SocketAddr>,
 }
 
-/// A session: its sides, the instant of its last activity and its place in
-/// the deadline index.
+/// A session: its sides, the instant of its last activity and whether its
+/// inactivity notice is raised.
 #[derive(Debug, Clone)]
 pub(crate) struct Session {
     pub(crate) a: Option<SideState>,
@@ -129,21 +127,12 @@ pub(crate) struct Session {
     /// The session's creation, then the latest instant of a datagram, RTP or
     /// RTCP, the relay forwarded between its sides; it never goes back.
     pub(crate) last_activity: Duration,
-    /// The deadline the index holds for this session; `None` once its notice
-    /// is raised.
-    pub(crate) armed: Option<Duration>,
+    pub(crate) notified: bool,
 }
 
 impl Session {
-    pub(crate) fn new(now: Duration, armed: Duration) -> Self {
-        Self { a: None, b: None, last_activity: now, armed: Some(armed) }
-    }
-
-    pub(crate) fn side(&self, side: Side) -> Option<&SideState> {
-        match side {
-            Side::A => self.a.as_ref(),
-            Side::B => self.b.as_ref(),
-        }
+    pub(crate) fn new(now: Duration) -> Self {
+        Self { a: None, b: None, last_activity: now, notified: false }
     }
 
     pub(crate) fn side_slot(&mut self, side: Side) -> &mut Option<SideState> {
@@ -158,7 +147,7 @@ impl Session {
             a: self.a.as_ref().map(SideState::report),
             b: self.b.as_ref().map(SideState::report),
             last_activity: self.last_activity,
-            notified: self.armed.is_none(),
+            notified: self.notified,
         }
     }
 }

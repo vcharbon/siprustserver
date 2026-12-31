@@ -2,48 +2,77 @@
 //!
 //! The index holds one instant per armed session, never later than the
 //! session's true deadline (its last activity plus the inactivity time): a
-//! forwarded datagram moves `last_activity` and leaves the index alone. A due entry is
-//! checked against the true deadline and re-armed there when activity moved
-//! it, so a busy session costs the index nothing per datagram and one entry
-//! per inactivity time.
+//! forwarded datagram moves the session's last activity and leaves the index
+//! alone. A due entry is checked against the true deadline and armed again
+//! there when activity moved it, so a busy session costs the index nothing
+//! per datagram and one entry per inactivity time.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::answers::Notice;
 use crate::ids::SessionId;
-use crate::relay::Relay;
+use crate::sessions::MediaSessions;
 
-impl Relay {
-    /// The earliest instant [`poll_inactivity`](Self::poll_inactivity) may
-    /// have a notice to raise; `None` while no session is armed. An owner
-    /// calls it there, and again after each allocation of a session's first
-    /// side.
-    pub fn next_deadline(&self) -> Option<Duration> {
-        self.deadlines.first().map(|&(at, _)| at)
+/// The deadline index. Invariant: `order` holds each session of `at` once,
+/// at its instant there, and no other.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Deadlines {
+    order: BTreeSet<(Duration, SessionId)>,
+    at: BTreeMap<SessionId, Duration>,
+}
+
+impl Deadlines {
+    /// `session` is due at `deadline`, in place of any instant it was due at.
+    pub(crate) fn arm(&mut self, session: SessionId, deadline: Duration) {
+        self.disarm(session);
+        self.at.insert(session, deadline);
+        self.order.insert((deadline, session));
     }
 
-    /// The notices due at `now`: each armed session whose last activity is
-    /// the inactivity time or more before `now`, once. Its session stays
-    /// held, and raises no other notice.
-    pub fn poll_inactivity(&mut self, now: Duration) -> Vec<Notice> {
-        let later =
-            self.deadlines.split_off(&(now.saturating_add(Duration::from_nanos(1)), SessionId(0)));
-        let due = std::mem::replace(&mut self.deadlines, later);
-        let inactivity = self.config.inactivity();
-        let mut notices = Vec::new();
-        for (_, id) in due {
-            let Some(session) = self.sessions.get_mut(&id) else {
-                continue;
-            };
-            let deadline = session.last_activity.saturating_add(inactivity);
-            if deadline <= now {
-                session.armed = None;
-                notices.push(Notice::Inactive { session: id, idle_since: session.last_activity });
-            } else {
-                session.armed = Some(deadline);
-                self.deadlines.insert((deadline, id));
-            }
+    /// `session` is due at no instant.
+    pub(crate) fn disarm(&mut self, session: SessionId) {
+        if let Some(armed) = self.at.remove(&session) {
+            self.order.remove(&(armed, session));
         }
-        notices
+    }
+}
+
+impl MediaSessions {
+    /// The earliest instant a session may have a notice to raise; `None`
+    /// while none is armed. An owner asks [`due`](Self::due) then.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.deadlines.order.first().map(|&(at, _)| at)
+    }
+
+    /// The sessions whose place in the index is reached at `now`, in its
+    /// order: each may have a notice to raise ([`inactive`](Self::inactive)).
+    pub fn due(&self, now: Duration) -> Vec<SessionId> {
+        self.deadlines
+            .order
+            .range(..=(now, SessionId(u64::MAX)))
+            .map(|&(_, session)| session)
+            .collect()
+    }
+
+    /// The notice `session`, [due](Self::due) at `now`, raises: when its last
+    /// activity is the inactivity time or more before `now`, once. The
+    /// session stays held, and raises no other notice.
+    pub fn inactive(&mut self, session: SessionId, now: Duration) -> Option<Notice> {
+        let Some(held) = self.sessions.get_mut(&session) else {
+            self.deadlines.disarm(session);
+            return None;
+        };
+        if held.notified {
+            return None;
+        }
+        let deadline = held.last_activity.saturating_add(self.config.inactivity());
+        if deadline > now {
+            self.deadlines.arm(session, deadline);
+            return None;
+        }
+        held.notified = true;
+        self.deadlines.disarm(session);
+        Some(Notice::Inactive { session, idle_since: held.last_activity })
     }
 }

@@ -6,9 +6,10 @@
 use std::net::SocketAddr;
 
 use media_relay_core::{
-    DropReason, ExpectFarError, FarAddress, FarChange, Relay, RelayConfig, Side, Verdict,
+    DropReason, ExpectFarError, FarAddress, FarChange, RelayConfig, Side, Verdict,
 };
 
+use crate::relay::Relay;
 use crate::support::{
     addr, at_ms, call, relay_at, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, CAROL, FIRST_PORT,
     INACTIVITY, RELAY_IP, RTCP_LEN, RTP_LEN, SESSION,

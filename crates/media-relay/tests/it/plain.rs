@@ -5,6 +5,7 @@
 //! none. Parties send numbered datagrams and keep the instant each arrives.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use sip_net::{
     UdpPacket, UndeliveredPacket,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
@@ -35,6 +36,10 @@ pub struct Costs {
     pub bind: Option<(u16, Duration)>,
     /// The address a send toward panics.
     pub panics_toward: Option<SocketAddr>,
+    /// A port whose bind panics.
+    pub panics_binding: Option<u16>,
+    /// A port whose first datagram panics as it is read.
+    pub panics_reading: Option<u16>,
 }
 
 struct Costly {
@@ -50,6 +55,7 @@ impl SignalingNetwork for Costly {
                 tokio::time::sleep(takes).await;
             }
         }
+        assert_ne!(self.costs.panics_binding, Some(opts.addr.port()), "the bind made to panic");
         let inner = self.inner.bind_udp(opts).await?;
         Ok(Box::new(CostlyEndpoint { inner, costs: self.costs }))
     }
@@ -94,7 +100,10 @@ impl UdpEndpoint for CostlyEndpoint {
         self.inner.send_to(buf, dst).await
     }
     async fn recv(&self) -> Option<UdpPacket> {
-        self.inner.recv().await
+        let packet = self.inner.recv().await;
+        let port = self.inner.local_addr().port();
+        assert_ne!(self.costs.panics_reading, Some(port), "the read made to panic");
+        packet
     }
     fn try_recv(&self) -> Option<UdpPacket> {
         self.inner.try_recv()
@@ -120,15 +129,20 @@ impl UdpEndpoint for CostlyEndpoint {
 pub struct Plain {
     pub net: Arc<dyn SignalingNetwork>,
     pub relay: RelayHandle,
-    pub notices: UnboundedReceiver<RelayNotice>,
+    pub notices: Receiver<RelayNotice>,
 }
 
 impl Plain {
     pub fn new(costs: Costs) -> Self {
+        Self::over(costs, PAIRS, NonZeroUsize::MIN)
+    }
+
+    /// A relay of `pairs` pairs, its sessions spread over `owners` owners.
+    pub fn over(costs: Costs, pairs: u16, owners: NonZeroUsize) -> Self {
         let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
-        let config = RelayConfig::new(RELAY_IP, FIRST_PORT, PAIRS, INACTIVITY).unwrap();
+        let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let costly = Arc::new(Costly { inner: net.clone(), costs });
-        let (relay, notices) = media_relay::spawn(costly, config);
+        let (relay, notices) = media_relay::spawn_with_owners(costly, config, owners);
         Self { net, relay, notices }
     }
 

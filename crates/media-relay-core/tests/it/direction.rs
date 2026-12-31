@@ -5,9 +5,10 @@
 //! party sends against its own direction is forwarded.
 
 use media_relay_core::{
-    Direction, DropReason, FarAddress, FarChange, Flow, Notice, PortPair, Relay, Side, Verdict,
+    Direction, DropReason, FarAddress, FarChange, Flow, Notice, PortPair, Side, Verdict,
 };
 
+use crate::relay::Relay;
 use crate::support::{
     addr, at_ms, call, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, INACTIVITY, RTCP_LEN,
     RTP_LEN, SESSION,

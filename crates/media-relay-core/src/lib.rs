@@ -34,12 +34,16 @@
 //! instant the notice is due may be forwarded after the notice was raised:
 //! the notice stands, and the session is notified once.
 //!
-//! [`Relay`] is the state; its commands (`allocate`, `expect_far`, `release`,
-//! `query`), its datagram entry (`on_datagram`) and its deadline
-//! (`next_deadline`, `poll_inactivity`) take time as a [`std::time::Duration`]
-//! since an origin the owner keeps, and answer with values. The owner does
-//! the IO.
+//! Two states, neither of which reads the other. The [`Directory`] holds the
+//! range: which session holds which pairs, and the pair the next side takes.
+//! [`MediaSessions`] holds the media state of some sessions, and each
+//! decides its datagrams by itself: whoever owns a port states its [`Place`]
+//! with the datagram, so no port is looked up. A relay has one directory and
+//! as many [`MediaSessions`] as it has media owners, a session in one of
+//! them. Both take time as a [`std::time::Duration`] since an origin their
+//! owner keeps, and answer with values; the owner does the IO.
 
+#![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(
@@ -64,18 +68,20 @@ mod config;
 mod counters;
 mod datagram;
 mod direction;
+mod directory;
 mod ids;
 mod inactivity;
 mod ports;
-mod relay;
 mod session;
+mod sessions;
 mod source;
 
 pub use answers::{AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Verdict};
 pub use config::{ConfigError, RelayConfig};
 pub use counters::{Flow, RelayCounters, SideCounters};
 pub use direction::Direction;
-pub use ids::{Component, PortPair, SessionId, Side};
-pub use relay::Relay;
+pub use directory::Directory;
+pub use ids::{Component, Place, PortPair, SessionId, Side};
 pub use session::{FarAddress, Learned, SessionReport, SideReport, Source};
+pub use sessions::MediaSessions;
 pub use source::LEARNING_WINDOW;

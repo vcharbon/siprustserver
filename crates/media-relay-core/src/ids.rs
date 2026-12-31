@@ -1,5 +1,6 @@
 //! The names of a relay session's parts: the session, its two sides, the two
-//! components of a side's port pair, and the pair itself.
+//! components of a side's port pair, the pair itself, and a port's place among
+//! them.
 
 /// A relay session, named by its controller. Every command on the session
 /// carries it, so a command repeated with the same id is answered from the
@@ -32,6 +33,15 @@ impl Side {
 pub enum Component {
     Rtp,
     Rtcp,
+}
+
+/// What a relay port is to its session: the relay that bound the port knows
+/// it, and states it with each datagram the port receives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Place {
+    pub session: SessionId,
+    pub side: Side,
+    pub component: Component,
 }
 
 /// A side's local ports: `rtp` even, `rtcp == rtp + 1`.

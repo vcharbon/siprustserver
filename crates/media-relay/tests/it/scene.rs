@@ -11,7 +11,7 @@ use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
 use scenario_harness::faulty_relay::{faulty, Fault};
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 
 use media_harness::player::{Player, PlayerConfig};
 
@@ -36,7 +36,7 @@ pub struct Scene {
     pub h: Harness,
     pub element: MediaElement,
     pub relay: RelayHandle,
-    pub notices: UnboundedReceiver<RelayNotice>,
+    pub notices: Receiver<RelayNotice>,
 }
 
 /// The fault that leaves every datagram of the relay's ports as it is.
