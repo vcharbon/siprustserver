@@ -110,15 +110,21 @@ impl Puller {
     }
 
     /// Drop the replica a primary's `record` wrote past or ended. A delete that
-    /// states no answer, over a call whose primary never published one, leaves
-    /// it: the answer may be a takeover copy's (ADR-0031 D3).
+    /// states no answer, over a copy a takeover copy wrote (`b > 0`) of a call
+    /// whose primary never published one, leaves it: the answer may have been
+    /// given here (ADR-0031 D3).
     fn drop_stale_replica(&self, record: &Record) {
         let call_ref = &record.call_ref;
         if record.op == Op::Delete {
             if record.stated.discharged {
                 self.store.discharged().refuse(call_ref);
             }
-            if !record.stated.answered && !self.store.authority_answered(call_ref) {
+            let role = PartitionRole::Backup;
+            let stored = self.store.current_cv(role, self.peer_ordinal(), call_ref);
+            if stored.is_some_and(|(_, bgen)| bgen > 0)
+                && !record.stated.answered
+                && !self.store.authority_answered(call_ref)
+            {
                 return;
             }
         }

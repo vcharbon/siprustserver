@@ -78,13 +78,13 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
 
 `panic = "unwind"`. The backstops:
 
-- a `catch_unwind` around the parse in each shared loop: a panic drops the datagram, counted;
+- a `catch_unwind` around the parse in each shared loop: a panic drops the datagram;
 - the per-call handler task: a panic is a `JoinError`; on an active call the reaper's first
-  strike tears the call down on the wire by the existing teardown (BYE to confirmed legs,
-  CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
+  strike tears the call down on the wire (BYE to confirmed legs, CANCEL to early legs, the
+  final owed to the caller), the second strike discharges silently;
 - a `catch_unwind` around each step for one call outside that task: an event's intake, a bulk
-  reclaim, a replicated record, a replica's reap, a message in the proxy. It alone pays; a loop that only
-  panics ends;
+  reclaim, a replicated record, a replica's reap, a message in the proxy. It alone pays; a
+  router's or a proxy's loop that only panics ends;
 - a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
   (ADR-0078 §7): the message leaves as built, noted.
 

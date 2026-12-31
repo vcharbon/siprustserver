@@ -110,13 +110,15 @@ What a panic outside a call's own task costs, each counted once:
 - one record off a peer's replication stream (`repl/puller/record.rs`): the stream goes on past
   it. On the Backup flow a `Put` leaves the call with no backup for life, as a replica refused at
   a ceiling does: the copy held is dropped and the primary told, so no copy the primary wrote past
-  is taken over. A `Delete` of an answered call drops the copy; one that states no answer over a
-  copy whose primary published none leaves it, as the guard of ADR-0031 D3 may owe, to a takeover
-  or its TTL. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
-  the boundaries above; over a copy it does not follow, that copy stays. The drop of a copy the
-  last pass of a bootstrap did not carry (`repl/puller/carried.rs`) has the same boundary: the
-  copy stays and the sweep goes on. No run of these ends the puller: each is told and counted,
-  and a puller made again would read a scan's from the first key.
+  is taken over. A `Delete` drops the copy, but one that states no answer over a copy a takeover
+  copy wrote, whose primary published none, leaves it to a takeover or its TTL, as the guard of
+  ADR-0031 D3 may owe. A live takeover copy hears nothing of the record and plays on until it is
+  quiesced. On the Reclaim flow a `Put` is stored unread, and the call's own turn reads it behind
+  the boundaries above; over a copy it does not follow, that copy stays. A `Delete` there leaves
+  the call, which its parties end. The drop of a copy the last pass of a bootstrap did not carry
+  (`repl/puller/carried.rs`) has the same boundary: the copy stays and the sweep goes on. No run
+  of these ends the puller: each is told and counted, and a puller made again would read a scan's
+  from the first key.
 
 The router's loop and a proxy's recv shard end once messages of 32 calls panicked in a row
 (`shared_loop::PanicRun`). A message served of a call outside the run ends the run, and so does
