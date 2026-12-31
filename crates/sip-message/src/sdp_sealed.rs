@@ -118,16 +118,15 @@ impl KeyHandle {
         self.key == other.key
     }
 
-    /// The handles of the keys sealed in `text`, a message or one of its
-    /// parts, in order.
-    pub fn named_in(text: &[u8]) -> Vec<Self> {
-        lines(text)
-            .filter_map(|line| match read_line(line.content) {
-                Line::Crypto(value) => CryptoLine::read(value)?.key.ok(),
-                Line::Secret | Line::Other => None,
-            })
-            .collect()
+    /// The handles written in `bytes`, a message, a body or a record that
+    /// holds them among bytes of its own, in order.
+    pub fn named_in(bytes: &[u8]) -> Vec<Self> {
+        let written = bytes.windows(Self::WRITTEN).filter(|at| at.get(32) == Some(&b'.'));
+        written.filter_map(|at| std::str::from_utf8(at).ok()?.parse().ok()).collect()
     }
+
+    /// The length of a handle as it is written.
+    const WRITTEN: usize = 41;
 }
 
 impl fmt::Display for KeyHandle {

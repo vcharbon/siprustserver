@@ -21,8 +21,8 @@ give one party's media to the other.
    record, the trace, the log and the decision service see the sealed message only.
 2. **A handle is a keyed hash** of the key, under a secret of the worker's life. It tells two keys
    apart and says nothing of either. A handle a peer writes itself is refused.
-3. **The keys are in one table, in memory.** A party's key is held while a message its call keeps
-   names it, 16 a message and 64 a session at most; a key of our own until its session is released.
+3. **The keys are in one table, in memory.** A party's key is held while its call's
+   record names it, 16 a message and 64 a session at most; a key of our own until its session is released.
 4. **Opened on the way out, for one side.** A message leaves the router through `Wire`, which puts
    back a key only if the relay granted it for the side the message leaves on. The record keeps the
    sealed form, so a repeated message is opened again, to the same bytes.

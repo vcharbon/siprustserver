@@ -5,11 +5,11 @@
 //! message is opened as it leaves ([`Keys::opened`]), and only for a key of
 //! this worker's own, granted for the side it leaves on.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use call::{Call, CallModelState};
+use call::{Call, CallBodyCodec, CallModelState, MsgpackCodec};
 use observe::WaveSet;
 use sip_ids::SigningKey;
 use sip_message::rebodied::{body_of, rebodied};
@@ -133,7 +133,7 @@ impl Keys {
     }
 
     /// Hold, of the parties' keys of `call`, which a turn just landed, those
-    /// its record names, the ones that turn's message states among them. A
+    /// its record names anywhere in it, the ones that turn's message states among them. A
     /// call that owes no session holds none, and one that ended no new one.
     pub(crate) fn settle(&self, call: &Call) {
         if !session_owed(call) || call.state == CallModelState::Terminated {
@@ -146,10 +146,8 @@ impl Keys {
         if stated.is_none() && !sessions.contains_key(session) {
             return;
         }
-        let named: std::collections::HashSet<KeyHandle> = call::helpers::stored_images(call)
-            .into_iter()
-            .flat_map(|image| KeyHandle::named_in(body_of(image).unwrap_or_default()))
-            .collect();
+        let Ok(record) = MsgpackCodec::new().encode(call) else { return };
+        let named: HashSet<KeyHandle> = KeyHandle::named_in(&record).into_iter().collect();
         let held = sessions.entry(session.to_string()).or_default();
         for (handle, key) in stated.iter().flat_map(|stated| &stated.0) {
             if held.iter().all(|held| held.handle != *handle) {
