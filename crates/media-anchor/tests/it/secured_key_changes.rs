@@ -172,9 +172,13 @@ async fn a_move_whose_renewal_fails_ends_the_call() {
         secured.port.answer_renewals(how);
         let moved = Says::plain(1).at(ALICE_MOVED).under(&hers).sdp(false);
         let mut reinvite = alices.reinvite(Some(&moved)).await;
-        scene.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+        let mut uas = scene.bob.receive("INVITE").await;
+        let answer = Says::plain(1).sdp(true);
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        let mut bye = scene.bob.receive("BYE").await;
+        uas.respond(200, "OK").with_sdp(&answer).await;
         scene.bob.receive("ACK").await;
-        scene.bob.receive("BYE").await.respond(200, "OK").await;
+        bye.respond(200, "OK").await;
         reinvite.expect(487).await;
         scene.alice.receive("BYE").await.respond(200, "OK").await;
         scene.h.advance(HOP * 20).await;
@@ -197,8 +201,10 @@ async fn a_party_that_moves_in_an_answer_ends_the_call() {
     let mut asked = scene.alice.receive("INVITE").await;
     let moved = Says::plain(1).at(ALICE_MOVED).under(&hers).sdp(false);
     asked.respond(200, "OK").with_sdp(&moved).await;
+    let mut bye = scene.alice.receive("BYE").await;
+    asked.respond(200, "OK").with_sdp(&moved).await;
     scene.alice.receive("ACK").await;
-    scene.alice.receive("BYE").await.respond(200, "OK").await;
+    bye.respond(200, "OK").await;
     reinvite.expect(487).await;
     scene.bob.receive("BYE").await.respond(200, "OK").await;
     assert_eq!(renewed(&secured), []);
@@ -272,7 +278,8 @@ async fn a_copy_of_a_message_taken_before_a_move_changes_nothing() {
     assert_eq!(secured.port.stated(), told);
     assert_eq!(renewed(&secured), [CALLER], "nothing more is renewed");
     scene.hangup(&mut alices).await;
-    secured.finish().await;
+    let alice = scene.alice.addr();
+    secured.finish_repeated_by(alice).await;
 }
 
 /// Bob, secured, states a new key in an early UPDATE the stack answers out of

@@ -5,11 +5,10 @@
 use b2bua::anchor::AnchorSideId;
 use b2bua_harness::ToldSecurity;
 
-use crate::reoffer::REOFFER;
 use crate::scene::{ANSWER, HOP, OFFER};
 use crate::secured::{
-    key, keyed, line, plain, secured_callee, secured_caller, securing, stated, under, Secured,
-    GCM_128, GCM_256, SHA1_80,
+    key, keyed, line, plain, reoffer, secured_callee, secured_caller, securing, stated, under,
+    Secured, GCM_128, GCM_256, SHA1_80,
 };
 
 /// The answer [`ANSWER`]'s author gives a second offer.
@@ -124,7 +123,7 @@ async fn no_crypto_line_reaches_the_plain_side() {
         let mut dialog = call.ack().await;
         scene.bob.receive("ACK").await;
 
-        let mut reinvite = dialog.reinvite(Some(&by_alice(REOFFER))).await;
+        let mut reinvite = dialog.reinvite(Some(&by_alice(&reoffer()))).await;
         let mut uas = scene.bob.receive("INVITE").await;
         assert_eq!(stated(uas.request().body()), to_bob, "{name}: alice's re-INVITE");
         uas.respond(200, "OK").with_sdp(&by_bob(&reanswer())).await;
@@ -137,7 +136,7 @@ async fn no_crypto_line_reaches_the_plain_side() {
         let mut reinvite = bobs.reinvite(Some(&by_bob(&offer))).await;
         let mut uas = scene.alice.receive("INVITE").await;
         assert_eq!(stated(uas.request().body()), to_alice, "{name}: bob's re-INVITE");
-        uas.respond(200, "OK").with_sdp(&by_alice(REOFFER)).await;
+        uas.respond(200, "OK").with_sdp(&by_alice(&reoffer())).await;
         assert_eq!(stated(reinvite.expect(200).await.body()), to_bob, "{name}: its answer");
         bobs.ack(None).await;
         scene.alice.receive("ACK").await;

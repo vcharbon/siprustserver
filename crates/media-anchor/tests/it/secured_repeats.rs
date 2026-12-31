@@ -3,9 +3,8 @@
 
 use b2bua::anchor::AnchorSideId;
 
-use crate::reoffer::REOFFER;
 use crate::scene::{ANSWER, HOP, OFFER};
-use crate::secured::{key, keyed, line, secured_caller, securing, Secured, SHA1_80};
+use crate::secured::{key, keyed, line, reoffer, secured_caller, securing, Secured, SHA1_80};
 
 /// A secured caller's ACK, which took a line of the first offer made to her,
 /// arrives again after a later offer that states her suite alone, under
@@ -29,7 +28,7 @@ async fn an_ack_repeated_past_a_later_offer_leaves_the_call_up() {
     let mut uas = scene.alice.receive("INVITE").await;
     dialog.ack_for(invited, Some(&answer)).await;
     scene.h.advance(HOP).await;
-    let again = securing(REOFFER, &[line(1, SHA1_80, &hers)]);
+    let again = securing(&reoffer(), &[line(1, SHA1_80, &hers)]);
     uas.respond(200, "OK").with_sdp(&again).await;
     reinvite.expect(200).await;
     bobs.ack(None).await;

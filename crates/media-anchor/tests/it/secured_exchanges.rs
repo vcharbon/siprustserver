@@ -8,10 +8,10 @@ use b2bua::anchor::{AnchorSideId, MediaSecurity};
 use b2bua_harness::stated_by_response;
 use sip_message::generators::InDialogMethod;
 
-use crate::reoffer::REOFFER;
 use crate::scene::{ANSWER, HOP, OFFER};
 use crate::secured::{
-    every_suite, key, keyed, line, secured_caller, securing, stated, under, Secured, GCM_128,
+    every_suite, key, keyed, line, reoffer, secured_caller, securing, stated, under, Secured,
+    GCM_128,
 };
 
 /// Bob's description, its version the `nth` after his first.
@@ -56,12 +56,12 @@ async fn parties_that_keep_to_the_negotiation_keep_the_call_up() {
     let mut bobs_dialog = uas.dialog();
     let mut update = bobs_dialog.request(InDialogMethod::Update, Some(&by_bob(1))).await;
     let mut asked = scene.alice.receive("UPDATE").await;
-    asked.respond(200, "OK").with_sdp(&by_alice(REOFFER, 1)).await;
+    asked.respond(200, "OK").with_sdp(&by_alice(&reoffer(), 1)).await;
     assert_eq!(stated(update.expect(200).await.body()), alone, "the UPDATE's answer");
 
     let mut reinvite = bobs_dialog.reinvite(None).await;
     let mut asked = scene.alice.receive("INVITE").await;
-    asked.respond(200, "OK").with_sdp(&by_alice(REOFFER, 1)).await;
+    asked.respond(200, "OK").with_sdp(&by_alice(&reoffer(), 1)).await;
     assert_eq!(stated(reinvite.expect(200).await.body()), alone, "the offer in the 200");
     bobs_dialog.ack(Some(&by_bob(1))).await;
     scene.alice.receive("ACK").await;

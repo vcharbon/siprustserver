@@ -85,13 +85,23 @@ impl Secured {
     /// [`finish`](Self::finish), `party` having answered an offer of SRTP in
     /// the clear.
     pub async fn finish_answered_in_the_clear_by(self, party: SocketAddr) -> RunReport {
-        const RULE: &str = "answer-stream-matches-offer";
+        let why = "a party that breaks the negotiation of its keys";
+        self.finish_with("answer-stream-matches-offer", why, party).await
+    }
+
+    /// [`finish`](Self::finish), a message of `party`'s having arrived again
+    /// past a later description of its own.
+    pub async fn finish_repeated_by(self, party: SocketAddr) -> RunReport {
+        let why = "a copy of an earlier description arrives past a later one";
+        self.finish_with("sdp-origin-continuity", why, party).await
+    }
+
+    async fn finish_with(self, rule: &'static str, why: &str, party: SocketAddr) -> RunReport {
         assert_eq!(self.port.refused(), Vec::<String>::new(), "the relay takes every command");
         let scene = &self.anchored.scene;
         let name = if party == scene.bob.addr() { "bob" } else { "alice" };
-        let why = "a party that breaks the negotiation of its keys";
-        scene.h.waive(WaiverScope::rule(RULE, why).on_party(name));
-        self.anchored.finish_with_peer_finding(&[(RULE, party)]).await
+        scene.h.waive(WaiverScope::rule(rule, why).on_party(name));
+        self.anchored.finish_with_peer_finding(&[(rule, party)]).await
     }
 }
 
@@ -102,6 +112,12 @@ pub fn key(suite: &str, first: u8) -> String {
     let octets: Vec<u8> = (first..).take(suite.key_len() + suite.salt_len()).collect();
     let (key, salt) = octets.split_at(suite.key_len());
     sdes::write(&MasterKey::new(suite, key, salt).unwrap()).as_str().to_string()
+}
+
+/// Alice's later description, her session's next version, received where she
+/// was.
+pub fn reoffer() -> String {
+    crate::scene::OFFER.replace("2890844526 IN", "2890844527 IN")
 }
 
 /// The `crypto` attribute stating `params` for `suite` under `tag`.

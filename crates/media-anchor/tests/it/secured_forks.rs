@@ -4,6 +4,8 @@
 //! a fork of another suite than the first one told is not told, and its
 //! answer ends the call.
 
+use std::time::Duration;
+
 use b2bua::anchor::AnchorSideId;
 use scenario_harness::{ClientInvite, ServerTxn};
 
@@ -86,6 +88,8 @@ async fn a_fork_of_another_suite_is_not_told_and_its_answer_ends_the_call() {
         let described = securing(&answer(tag, at), &[line]);
         uas.respond(200, "OK").with_to_tag(tag).with_sdp(&described).await;
         if other_answers {
+            scene.h.advance(Duration::from_millis(500)).await;
+            uas.respond(200, "OK").with_to_tag(tag).with_sdp(&described).await;
             scene.bob.receive("ACK").await;
             scene.bob.receive("BYE").await.respond(200, "OK").await;
             call.expect(503).await;
