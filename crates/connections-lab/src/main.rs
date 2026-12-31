@@ -46,6 +46,9 @@ struct Node {
     trunk: SocketAddr,
     #[arg(long)]
     plain: bool,
+    /// Its home over TCP for `bob`, who is on UDP where this is absent.
+    #[arg(long)]
+    peers: Option<SocketAddr>,
     #[arg(long)]
     alice: SocketAddr,
     #[arg(long)]
@@ -132,17 +135,19 @@ async fn serve_worker() -> Result<ExitCode, String> {
 
 async fn serve_node(stated: Node) -> Result<ExitCode, String> {
     let trunks = if stated.plain { Transport::Tcp } else { Transport::Tls };
+    let inside = if stated.peers.is_some() { Transport::Tcp } else { Transport::Udp };
     let places = ManuallyDrop::new(Places {
         dir: stated.dir,
         udp: stated.inside,
         tls: stated.trunk,
         trunks,
+        peers: stated.peers,
         parties: [stated.alice, stated.bob, stated.bob],
         probes: [stated.metrics, stated.metrics],
     });
     let sends = Sends {
         from_udp: Callee { party: "alice", over: trunks },
-        from_tls: Callee { party: "bob", over: Transport::Udp },
+        from_tls: Callee { party: "bob", over: inside },
     };
     let (base, core) = places.node(sends, false).await;
     println!("serving");

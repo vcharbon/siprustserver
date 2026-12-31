@@ -99,10 +99,14 @@ export const timingToleranceOf = (found: LaneView.View): number =>
 /** The socket address of a port the OS places on `host`. */
 const anyPortOf = (host: string): string => `${isIPv6(host) ? `[${host}]` : host}:0`
 
+/** The endpoints of `cell` at the chain's caller end, in the document's order. */
+const callersOf = ({ called, endpoints }: Pick<Cell, "endpoints" | "called">): ReadonlyArray<string> => endpoints.filter((id) => !called.includes(id))
+
 /**
  * The endpoint rebinding of a cell's run-spec on `found`: the document's own
  * on a simulated lane laying out no fabric; elsewhere each endpoint at the
- * chain's caller end at port 0 on its `caller_host`, and each called endpoint
+ * chain's caller end at port 0 on its `caller_host`, or the n-th at the n-th
+ * of its fixed addresses where it is over TCP or TLS, and each called endpoint
  * at port 0 on the called end's host, or the n-th at the n-th of its fixed
  * addresses (on a simulated fabric, port 0 is placed by the replay).
  */
@@ -112,27 +116,34 @@ export const endpointAddresses = (
 ): Readonly<Record<string, string>> => {
   const placement = placementOf(found)
   if (placement === undefined) return {}
-  const { caller_host, called } = placement
+  const { caller_addresses, caller_host, called } = placement
+  const callers = callersOf(cell)
   const calledAt = (n: number) => (called.kind === "host" ? anyPortOf(called.host) : called.addresses[n])
   return Object.fromEntries(cell.endpoints.map((id) => {
     const n = cell.called.indexOf(id)
-    return [id, (n < 0 ? undefined : calledAt(n)) ?? anyPortOf(caller_host)]
+    return [id, (n < 0 ? caller_addresses?.[callers.indexOf(id)] : calledAt(n)) ?? anyPortOf(caller_host)]
   }))
 }
 
 /**
  * Why `cell` is not runnable on `found`, or `undefined`: the case dials an
- * endpoint that also places a call, which binds at the caller end, where
+ * endpoint that placed a call before, which binds at the caller end, on a port
+ * the OS places, where
  * the lane fixes its called addresses (so at no fixed address) or where its
  * system takes the called side at an address of its own (so the system's leg
- * to it would leave from the called side toward the caller end); or, where
- * the lane fixes its called addresses, the case dials more endpoints than it
- * fixes addresses for.
+ * to it would leave from the called side toward the caller end); or it has
+ * more endpoints at an end than the lane fixes addresses there. A caller end
+ * over TCP or TLS fixes its own, and the system dials it on its connection.
  */
-export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called" | "dialledCallers">): string | undefined => {
+export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "endpoints" | "called" | "dialledCallers">): string | undefined => {
   const placement = placementOf(found)
   if (placement === undefined) return undefined
-  const both = cell.dialledCallers ?? []
+  const { caller_addresses } = placement
+  const calling = callersOf(cell).length
+  if (caller_addresses !== undefined && calling > caller_addresses.length) {
+    return `${Results.NOT_RUNNABLE}: ${found.id} binds ${caller_addresses.length} calling endpoint(s) at fixed addresses, and the case ${cell.ref} has ${calling}`
+  }
+  const both = caller_addresses === undefined ? cell.dialledCallers ?? [] : []
   const calledSide = LaneView.calledSideApart(found.chain)
   if (both.length > 0 && calledSide !== undefined) {
     return `${Results.NOT_RUNNABLE}: ${found.id} takes its called side at ${calledSide}, an address of its own, and the case ${cell.ref} dials ` +

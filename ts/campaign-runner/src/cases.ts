@@ -106,33 +106,47 @@ export const egressOf = (document: Pivot.PivotV3): string | undefined => {
   return document.actors.find((a) => a.id === leg?.actor)?.endpoint
 }
 
-/** The endpoints `document`'s calls dial, once each in the order dialled, and those its calls place from. */
+/**
+ * The endpoints `document`'s calls dial, once each in the order dialled, and
+ * those of them at the lane's called end: each that a call dials before it
+ * places any, in the order of the calls (`pivot-replay` `lanes/sides.rs`).
+ */
 const dialsOf = (document: Pivot.PivotV3) => {
   const endpointOf = (legId: string) => document.actors.find((a) => a.id === document.legs.find((l) => l.id === legId)?.actor)?.endpoint
-  const callers = new Set(document.calls.map((call) => endpointOf(call.caller_leg)))
-  const dialled = [...new Set(document.calls.flatMap((call) => call.attempts.map((attempt) => endpointOf(attempt.leg))))]
-  return { dialled: dialled.filter((endpoint): endpoint is string => endpoint !== undefined), callers }
+  const callers = new Set<string>()
+  const called = new Set<string>()
+  const dialled = new Set<string>()
+  for (const call of document.calls) {
+    const caller = endpointOf(call.caller_leg)
+    if (caller !== undefined && !called.has(caller)) callers.add(caller)
+    for (const attempt of call.attempts) {
+      const endpoint = endpointOf(attempt.leg)
+      if (endpoint === undefined) continue
+      dialled.add(endpoint)
+      if (!callers.has(endpoint)) called.add(endpoint)
+    }
+  }
+  return { dialled: [...dialled], called }
 }
 
 /**
- * The endpoints at a lane's called end: those an attempt of a call lands on
- * and no call places from, in the order the calls dial them, or, where the
- * document places no call, its called parties' that no caller speaks from;
- * every other endpoint is at its caller end.
+ * The endpoints at a lane's called end: those a call dials before they place
+ * any, in the order the calls dial them, or, where the document places no
+ * call, its called parties' that no caller speaks from; every other endpoint
+ * is at its caller end.
  */
 export const calledOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
   if (document.calls.length === 0) {
     const callers = endpointsOfKind(document, "uac")
     return [...new Set(endpointsOfKind(document, "uas"))].filter((endpoint) => !callers.includes(endpoint))
   }
-  const { dialled, callers } = dialsOf(document)
-  return dialled.filter((endpoint) => !callers.has(endpoint))
+  return [...dialsOf(document).called]
 }
 
-/** The endpoints an attempt of a call lands on that a call also places from, in the order dialled: bound at the caller end, at no called address. */
+/** The endpoints at the caller end that a call dials too, in the order dialled: each placed a call before. */
 export const dialledCallersOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
-  const { dialled, callers } = dialsOf(document)
-  return dialled.filter((endpoint) => callers.has(endpoint))
+  const { called, dialled } = dialsOf(document)
+  return dialled.filter((endpoint) => !called.has(endpoint))
 }
 
 /**

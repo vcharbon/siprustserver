@@ -27,6 +27,7 @@
  * TS-declared, the interpreter conforms; extra keys are ignored.
  */
 import * as Schema from "effect/Schema"
+import { Connections } from "./connections.js"
 
 /** The batch-spec's own fields; a lane's wiring rides beside them. */
 export const BatchSpec = Schema.Struct({
@@ -111,7 +112,9 @@ export const EndLine = Schema.Struct({
   dirty: Schema.NullOr(Schema.String),
   contexts: Schema.optional(Schema.NullOr(ContextsReport)),
   /** Each gate the lane wires, in the order the end read them; absent where the process states none apart. */
-  gates: Schema.optional(Schema.Array(Gate))
+  gates: Schema.optional(Schema.Array(Gate)),
+  /** The connections of the parties over TCP or TLS since the process stands; absent where the lane has none. */
+  connections: Schema.optional(Connections.Told)
 })
 export interface EndLine extends Schema.Schema.Type<typeof EndLine> {}
 

@@ -616,6 +616,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
     }
   }
   const ran = ranAsEnded(ranCells, ended, tallies)
+  for (const line of ended.connections) yield* Console.log(`[replay] batch ${request.number}: ${line}`)
   const box = LaneUse.said(ended.box)
   if (box !== undefined) {
     yield* Console.log(`[replay] batch ${request.number}: ${box}`)

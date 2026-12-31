@@ -115,7 +115,7 @@ twice.
   copy off its home there (ADR-0079).
 - A peer that opens several connections from one address is answered on the one its request came
   from, and sent requests at the address it listens on.
-- The load generator's callers bind sockets of their own and speak UDP in the replay.
+- A drawn call is transferred to a party on UDP, whatever the others speak.
 
 ## Alternatives considered
 

@@ -11,9 +11,8 @@
  * Either may name a `b2bua-runner` part ({@link RUNNER_PART}): where the
  * system publishes its metrics (the batch's end reads its active calls
  * there) and where its operator routes listen. Naming none, no cell has a
- * `cleanup` line. Where nothing is bound at an address of this host the
- * system takes SIP at, the base says so and places the calls
- * ({@link unboundWarning}).
+ * `cleanup` line. What the lane's file makes its calls likely to fail on, the
+ * base says, and places them (`lane-suspicions.ts`).
  *
  * An element whose `called_side` differs from its `caller_side` takes SIP
  * from each side at an address of its own (two-sided). The base hands its
@@ -51,10 +50,10 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { spawn } from "node:child_process"
-import { createSocket } from "node:dgram"
 import { mkdirSync, rmSync } from "node:fs"
 import { isIPv4, isIPv6 } from "node:net"
 import * as path from "node:path"
+import { suspicionsOf, warningOf } from "./lane-suspicions.ts"
 
 /** The part kind a hosted lane of the base names its runner's addresses in. */
 export const RUNNER_PART = "b2bua-runner"
@@ -171,13 +170,16 @@ const twoSidedRefusalOf = (lane: LaneView.Hosted, called: string): string | null
 }
 
 /**
- * Why the base cannot host `lane`, or null: it serves no backend, a part does
- * not read, or a runner taking each side at an address of its own cannot give
+ * Why the base cannot host `lane`, or null: it serves no backend, the runner
+ * it starts speaks UDP alone, a part does not read, or a runner taking each side at an address of its own cannot give
  * what it asks ({@link twoSidedRefusalOf}).
  */
 export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   if (lane.backendMode !== "none") {
     return `${lane.id}: the base serves no backend to its B2BUA runner, which routes each call itself: state [backend] mode = "none"`
+  }
+  if (lane.sip.lifecycle === "managed" && lane.sip.over !== undefined) {
+    return `${lane.id}: the runner the base starts takes SIP over UDP alone: start a system that takes TCP or TLS yourself, and state managed = false`
   }
   const called = LaneView.calledSideApart(lane.chain)
   const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)
@@ -192,29 +194,6 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   for (const part of parts) if (Result.isFailure(part)) return part.failure
   return null
 }
-
-/**
- * Whether `address` (`ip:port`, an IPv6 one bracketed) is this host's with no
- * UDP socket bound there: a bind succeeds. One refused as in use has a
- * socket; one refused for another reason is taken as another host's.
- */
-const unboundAt = (address: string): Effect.Effect<boolean> =>
-  Effect.callback<boolean>((resume) => {
-    const host = hostOf(address)
-    const socket = createSocket(isIPv6(host) ? "udp6" : "udp4")
-    socket.once("error", () => socket.close(() => resume(Effect.succeed(false))))
-    socket.bind(Number(address.slice(address.lastIndexOf(":") + 1)), host, () => socket.close(() => resume(Effect.succeed(true))))
-  })
-
-/** What to say where nothing is bound at an address of this host `lane`'s system takes SIP at; none where each has a socket or is another host's. */
-export const unboundWarning = (lane: LaneView.Hosted): Effect.Effect<string | undefined> =>
-  Effect.gen(function*() {
-    const called = LaneView.calledSideApart(lane.chain)
-    const unbound = yield* Effect.filter([lane.sip.ingress, ...(called === undefined ? [] : [called])], unboundAt)
-    if (unbound.length === 0) return undefined
-    const up = lane.loaded.lane.sip?.up
-    return `[sut] ${lane.id}: warning: nothing takes SIP at ${unbound.join(", ")}${up === undefined ? "" : `: ${up}`}`
-  })
 
 /**
  * The B2BUA runner `env` names: {@link RUNNER_VARIABLE}, else `b2bua-runner`
@@ -291,19 +270,26 @@ export const wiringOf = (part: RunnerPart | undefined) => (part === undefined ? 
 /**
  * The batch-spec's `correlation` on a lane stating one (`[correlation]`):
  * its strategy and parts as the lane file states them, and the fixed called
- * addresses the batch's one multiplexer binds for every cell; none on any
- * other lane, whose cells each bind their own endpoints.
+ * addresses the batch's one multiplexer binds for every cell, with the
+ * lane's `parties` over TCP or TLS; none on any other lane, whose cells each
+ * bind their own endpoints.
  */
 export const correlationOf = (lane: LaneView.Hosted) => {
   const correlation = lane.loaded.lane.correlation
+  const parties = LaneView.partiesOf(lane)
   return correlation === undefined || lane.sip.called.kind !== "fixed"
     ? {}
-    : { correlation: { ...correlation, addresses: lane.sip.called.addresses } }
+    : { correlation: { ...correlation, addresses: lane.sip.called.addresses }, ...(parties.length === 0 ? {} : { parties }) }
 }
+
+/** How long the batch process of a lane with parties on connections has to be ready: what it waits for them to open, 30 s, and its margin. */
+const CONNECTED_WITHIN_MS = 40_000
 
 /**
  * The plain replay binary at `replay` as `lane`'s batch process, its scratch
- * under `under`; resolves once it printed its ready line.
+ * under `under`; resolves once it printed its ready line, the connections of
+ * the lane's parties open. One that never does fails with what the lane is
+ * suspected of beside its own reason.
  */
 export const standBatch = (replay: string, lane: LaneView.Hosted, under: string) =>
   Effect.gen(function*() {
@@ -314,18 +300,26 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
     const specPath = path.join(workDir, "batch-spec.json")
     yield* fs.writeFileString(specPath, JSON.stringify(Batch.batchSpec(lane, { ...wiringOf(part), ...correlationOf(lane) }, workDir, undefined), null, 2) + "\n")
     const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], Batch.SPAWNED))
-    const attached = Batch.attach(child, lane.id, { endWithin: END_WITHIN_MS, servedLine: () => "no backend served" })
-    yield* attached.ready
+    const attached = Batch.attach(child, lane.id, {
+      endWithin: END_WITHIN_MS,
+      servedLine: () => "no backend served",
+      ...(LaneView.partiesOf(lane).length === 0 ? {} : { readyWithin: CONNECTED_WITHIN_MS })
+    })
+    yield* attached.ready.pipe(
+      Effect.catch((error) => Effect.flatMap(suspicionsOf(lane), (said) => Effect.fail(new Error([error.message, ...said].join("; ")))))
+    )
     return attached.host
   })
 
 /**
  * The runner of a managed `lane` stood for a batch, logging where its part
  * says or under `under`, or a standing lane's system attached to as found;
- * either way {@link unboundWarning} is said and the calls are placed.
+ * either way what the lane is suspected of is said and the calls are placed.
  */
 export const standSut = (runner: string, lane: LaneView.Hosted, under: string, variables?: Readonly<Record<string, string>>) =>
   Effect.tap(Sut.stand(sutPackOf(runner), lane, under, variables), () =>
-    Effect.flatMap(unboundWarning(lane), (said) => said === undefined ? Effect.void : Effect.sync(() => console.warn(said))))
+    Effect.flatMap(suspicionsOf(lane), (said) => Effect.sync(() => {
+      for (const one of said) console.warn(warningOf(lane.id, one))
+    })))
 
 export * as BaseHostedLane from "./base-hosted-lane.ts"

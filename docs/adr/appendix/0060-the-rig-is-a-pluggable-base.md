@@ -512,7 +512,32 @@ called = "192.0.2.21:5060"     # a list: the n-th called party at the n-th; a ho
 # managed = true               # the rig starts and stops the system; false where absent
 ```
 
-It stands for the `[sip]` and `[target]` below, with media through the system judged by audio,
+A party whose SIP goes over TCP or TLS is a table in place of the string, `at` its address and
+port. A customer over TLS that the system never connects to, calling a core on UDP:
+
+```toml
+system = { caller_side = "192.0.2.10:5061", called_side = "192.0.2.10:5060" }
+called = "192.0.2.21:5060"
+
+[caller]
+at = "192.0.2.20:5061"
+transport = "tls"                  # udp where absent, tcp or tls
+listens = false                    # the system never connects to it; true where absent
+certificates = "../certificates"   # ca.pem, customer.pem and customer.key, from the lane file's directory
+name = "customer"                  # the name its own certificate is for
+system_name = "sbc.example"        # the name the system's certificate is for
+
+[correlation]                      # its calls share one connection: what tells them apart
+strategy = "to-user"
+
+[fuzz]                             # its parties are the lane's
+match = "to-user"
+```
+
+The calls of the core to the customer are a second file, its ends swapped: `caller =
+"192.0.2.21"`, the table under `[called]`.
+
+The first form stands for the `[sip]` and `[target]` below, with media through the system judged by audio,
 and four calls at once, or one at a time where `called` fixes a port and no `[correlation]`
 tells the calls apart there. A key a lane on the real clock leaves unsaid takes the default `@sip/rig`
 `lane-defaults.ts` gives it, in either form; a stated one is never overridden. A file the base
@@ -520,8 +545,11 @@ cannot read holds its own lane out, and no other.
 
 The rig stops a lane only where no call could be placed or judged: a file that does not read, a
 bind that is refused. What merely looks wrong is a warning and the calls are placed: nothing
-bound at an address of this host the system is stated at (said with `[sip] up`), a loopback that
-tears a 4096-byte datagram. A check of a standing lane whose collector needs a part the lane does
+bound at an address of this host the system is stated at (said with `[sip] up`), or nothing that
+takes a connection there for a party over TCP or TLS; a party's certificate past its dates or not
+signed by its `ca.pem`; drawn calls that lose messages, which a connection does not; a loopback that
+tears a 4096-byte datagram. A lane whose connections do not open within 30 s runs nothing and says
+these with why. A check of a standing lane whose collector needs a part the lane does
 not name reads `not-checked`, with that reason.
 
 Every key:
@@ -542,6 +570,12 @@ media = false                  # whether a call's media crosses it
 call_id = "replaced"           # kept | replaced: how a call's legs either side are joined
 [target.caller]                # a real lane only: the caller endpoints, each at a port the OS places
 host = "192.0.2.1"
+# addresses = ["192.0.2.1:5061"] #   over tcp or tls, in place of host: the n-th caller endpoint at the n-th
+# transport = "tls"            # of either end: udp where absent, tcp or tls
+# listens = false              #   over tcp or tls: the system never connects to it; true where absent
+# certificates = "../certificates" #   over tls, this and the two below: the directory of ca.pem, <name>.pem and <name>.key
+# name = "customer"            #   the name its own certificate is for
+# system_name = "sbc.example"  #   the name the system's certificate is for
 [target.called]                # a real lane only: one of
 host = "192.0.2.1"             #   each called endpoint at a port the OS places
 # addresses = ["192.0.2.2:5062"] #   the n-th called endpoint of a case at the n-th, fixed
@@ -592,7 +626,8 @@ reason = "…"
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
 [fuzz]                         # real clock: where its system sends the calls the generator draws; absent, it runs none
-called = "127.0.0.1:5171"      # where the generator binds the called party, by IP address
+called = "127.0.0.1:5171"      # where the generator binds the called party, by IP address; absent, the called end's first address,
+                               # and the caller at the caller end
 # caller = "127.0.0.2:5171"    # where it binds the caller; absent, the port before `called`
 # transfer = "127.0.0.3:5171"  # where it binds the transfer target; absent, the port after `called`
 match = "to-user"              # what tells its calls apart there: to-user | header | call-id
@@ -627,15 +662,16 @@ lane whose target carries media plays a media cell in shape mode on its fabric, 
 clock: the endpoints bind on the media plane its system offers (`SimulatedRun::media`, the
 harness of its fabric), and the cell's media is judged, kept and its `[media]` table read as on a
 hosted lane; a system offering none refuses such a cell. The
-called endpoints of a case are those its calls dial and that place no call, in the order
+called endpoints of a case are those a call dials before they place any, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
 configuration names its peers be given them before it starts; a lane stating them runs one
 cell at a time (`[pacing.campaign] concurrency` over 1 refused) unless it states a
 `[correlation]` (below). A fixed address naming port 0, the unspecified host or
 a side of one of the chain's elements is refused at load, as is any socket address of the file
 whose port is over 65535. On such a lane a case dialling more endpoints than it fixes addresses
-is not runnable, and so is a case dialling an endpoint that also places a call, which binds at
-the caller end. A target carries media where one of its elements does. The runner runs a chain
+is not runnable, and so is a case dialling an endpoint that placed a call before, which binds at
+the caller end: over UDP it is at a port the OS places, which the system does not know. One over TCP or
+TLS is dialled on its connection. A target carries media where one of its elements does. The runner runs a chain
 of one element: a lane whose chain has several is read, and its run refused as not built, since
 joining a call's legs across several elements needs a correlation today's calls do not carry.
 An element whose `called_side` differs from its `caller_side` is two-sided: it takes SIP from
@@ -646,7 +682,7 @@ and the run records, whichever leg, policy or none takes it, must come from that
 address and port, or the cell fails at `per-side source`: a system sending from its side's IP on
 another source port fails it. A system that routes each call itself (below) is not held to it. A datagram the run never took (one arriving after its settle
 window) is not judged. On such a lane a case dialling
-an endpoint that also places a call is not runnable. The base's hosted lane hands its B2BUA
+an endpoint that placed a call over UDP before is not runnable. The base's hosted lane hands its B2BUA
 runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
 its own configuration. A two-sided element is refused on an unspecified side and with a
 `sip-capture` part (a capture of one socket).
@@ -667,13 +703,21 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   one-cell-at-a-time rule is lifted; a lane stating no table binds and runs as before, its
   batch-spec, lines and bundles unchanged.
 - **Callers apart.** A cell's callers bind ports of their own, each call's Call-ID its own,
-  so only the called parties need the multiplexer. Nothing is lost for a system that calls a
+  so only the called parties need the multiplexer, and those over TCP or TLS (below). Nothing is lost for a system that calls a
   caller back: it reaches the caller's own socket. Behind a system that keeps the Call-ID, the
   caller's leg and the called party's carry one Call-ID on two sockets, and each takes what
   reaches its own: the called party's INVITE opens a leg by its claim there, never the caller's
-  dialog (`pivot-replay` `correlated::call_id_kept`). A case whose endpoint places a call from a
-  fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
-  leg back to it would reach the caller's dialog on that socket.
+  dialog (`pivot-replay` `correlated::call_id_kept`). An endpoint at a fixed address both places
+  calls and is dialled there; behind a system that keeps the Call-ID, a call whose two ends are at
+  one address fails.
+- **Parties over TCP or TLS.** Each keeps one connection to the side of the system that faces it,
+  opened before the first cell, opened again when it is lost, and shared by its calls, so such a
+  lane states fixed called addresses and a `[correlation]`. An attempt of the system to connect
+  to one that does not listen is refused and counted, and the calls go on. Over plain TCP a system
+  has only the party's address to send it a request at, so it opens a connection of its own there:
+  `listens = false` is for a party its certificate names. The batch's end, the result of a session's
+  run and the log of a fuzz job state each connection lost and the attempts refused.
+  The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
   method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where

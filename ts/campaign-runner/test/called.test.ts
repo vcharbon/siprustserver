@@ -24,3 +24,17 @@ describe("a document placing no call", () => {
     expect(calledOf(shared)).toEqual(["b"])
   })
 })
+
+describe("an endpoint that places a call and is dialled", () => {
+  const legs = [{ id: "A", actor: "a", dir: "out" }, { id: "B", actor: "b", dir: "in" }]
+  const call = (caller: string, called: string) => ({ caller_leg: caller, attempts: [{ leg: called }] })
+  const both = (...calls: ReadonlyArray<object>) =>
+    document({ actors: [actor("a", "uac"), actor("b", "uas")], legs, calls } as unknown as Parameters<typeof document>[0])
+
+  it("is at the end it is first met at", () => {
+    const there = both(call("A", "B"), call("B", "A"))
+    expect([calledOf(there), dialledCallersOf(there)]).toEqual([["b"], ["a"]])
+    const back = both(call("B", "A"), call("A", "B"))
+    expect([calledOf(back), dialledCallersOf(back)]).toEqual([["a"], ["b"]])
+  })
+})

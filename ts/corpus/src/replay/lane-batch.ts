@@ -47,7 +47,7 @@
  * collectors. On a simulated lane none runs, and the batch says so of each
  * one wired there (an event `not-run`).
  */
-import { type Attachment, Verification } from "@sip/contracts"
+import { type Attachment, Connections, Verification } from "@sip/contracts"
 import { CellCollectors, type CollectorPlan, CollectorRun, PreCheck } from "@sip/rig"
 import { Attachments, Batches } from "@sip/store"
 import * as Cause from "effect/Cause"
@@ -197,6 +197,8 @@ export interface Ended<A> {
   readonly contexts: ContextsReport | undefined
   /** What the box was like while the lane was held, as informative lines ({@link Request.hold}); none where nothing was worth saying. */
   readonly box: ReadonlyArray<Verification.Verification>
+  /** What a reader is told of the connections of the lane's parties (`@sip/contracts` `Connections.linesOf`); none where nothing went wrong with one. */
+  readonly connections: ReadonlyArray<string>
   /** How many cells a stop interrupted mid-run. */
   readonly interrupted: number
   /** Whether a batch process ran the cells. */
@@ -272,6 +274,10 @@ export const linesOf = (
   return unstated === undefined ? gates : failed(unstated)
 }
 
+/** The informative line of each thing said of the connections of the lane's parties. */
+const connectionLinesOf = ({ connections }: Pick<Ended<unknown>, "connections">): ReadonlyArray<Verification.Verification> =>
+  connections.map((message) => ({ name: "connections", source: SOURCE, answer: "pass", message, informative: true }))
+
 /** Why a batch ended without an answer, as its row states it. */
 const failureOf = (cause: Cause.Cause<unknown>): string =>
   Cause.hasInterruptsOnly(cause) ? "interrupted" : Cause.pretty(cause).split("\n")[0] ?? "failed"
@@ -319,7 +325,7 @@ export const run = <A, E, R, EC = never, RO = never, RC = never>(
         }
         const ended = outcome.ended
         const answered = scopeAnswersOf(ended.collected)
-        yield* batches.close(id, detailOf(ended), stated([...linesOf(ended), ...answered.verifications, ...ended.box]))
+        yield* batches.close(id, detailOf(ended), stated([...linesOf(ended), ...connectionLinesOf(ended), ...answered.verifications, ...ended.box]))
         yield* attach(request.collectors, id, answered.attachments)
         return ended
       })
@@ -461,6 +467,7 @@ const stood = <A, E, R, EC, RO, RC>(request: Request<A, E, R, EC, RO, RC>) =>
       deadHost,
       judged,
       contexts,
+      connections: Connections.linesOf(deadHost === undefined ? host?.connections?.() : undefined),
       box: yield* boxOf,
       interrupted: driven.interrupted,
       hosted: host !== undefined,

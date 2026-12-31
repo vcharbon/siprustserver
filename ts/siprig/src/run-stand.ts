@@ -6,6 +6,7 @@
  * asks the gates.
  */
 import { CELL_MEMORY_MAX, type Borrowed } from "@sip/campaign-runner/replay"
+import { Connections } from "@sip/contracts"
 import { LaneHosting, StandingLanes } from "@sip/corpus"
 import type { BatchHost, CallState, GatesRead, SutHandle } from "@sip/corpus/replay/batch-protocol"
 import * as Effect from "effect/Effect"
@@ -84,6 +85,8 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
   /** Whether the run that borrows it was told to hang up: a call that settles from then on was cut short, and stays reported so. */
   let cutShort = false
   const managed = pid !== undefined
+  /** What its process last said of its connections, and what of that is of the run that asked. */
+  let connections: { readonly told: Connections.Told | undefined; readonly ofRun: Connections.Told | undefined } | undefined
   const renew = (reason: string) => void (why ??= reason)
   const renewal = () =>
     why ?? host.died() ?? sut?.died() ?? (sut?.pid?.() === pid ? undefined : "a step of an earlier case started its system again")
@@ -132,6 +135,8 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
       },
       onSuccess: (gates) => {
         read = gates
+        const told = gates.connections
+        connections = { told: told ?? connections?.told, ofRun: told === undefined ? undefined : Connections.since(told, connections?.told) }
         const dirty = gates.dirty ?? undefined
         if (dirty !== undefined && managed) renew(`an earlier run left it dirty: ${dirty}`)
         return dirty
@@ -144,6 +149,7 @@ const standOf = (host: BatchHost, sut: SutHandle | undefined, pid: number | unde
       kill: Effect.void,
       contexts: () => read?.contexts ?? undefined,
       endGates: () => read?.gates ?? [],
+      connections: () => (read === undefined ? undefined : connections?.ofRun),
       judged: () => read !== undefined
     }
     const lentSut = sut === undefined ? undefined : { ...sut, stop: Effect.void }

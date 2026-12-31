@@ -1,6 +1,8 @@
 /** What the directory of a fuzz run holds: how many calls are over, and once `callfuzz-out judge` read it, the ways they failed. */
+import type { Connections } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as path from "node:path"
 
@@ -79,6 +81,23 @@ export const judged = Effect.fn("FuzzRun.judged")(function*(dir: string, by: "se
     signatures: signatures.sort((one, other) => other.count - one.count)
   } satisfies Judged
 })
+
+const Event = Schema.Struct({ atMs: Schema.Number, party: Schema.String, isOwn: Schema.Boolean, to: Schema.String, happened: Schema.String })
+const eventOf = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
+
+/** What became of the connections of the parties of the run in `dir`, off its `connections.jsonl`; `undefined` where it has none. */
+export const connections = Effect.fn("FuzzRun.connections")(function*(dir: string) {
+  const text = yield* (yield* FileSystem.FileSystem).readFileString(path.join(dir, "connections.jsonl"))
+  const events = text.split("\n").flatMap((line) => Option.toArray(eventOf(line)))
+  const own = events.filter(({ isOwn }) => isOwn)
+  const lost = own.flatMap((end, at) => {
+    if (end.happened === "opened") return []
+    const again = own.slice(at + 1).find((one) => one.happened === "opened" && one.party === end.party && one.to === end.to)
+    return [{ party: end.party, to: end.to, atMs: end.atMs, againAfterMs: again === undefined ? null : again.atMs - end.atMs }]
+  })
+  const refused = events.filter(({ happened }) => happened === "refused").length
+  return { opened: own.length - lost.length, lost, refused } satisfies Connections.Report
+}, Effect.orElseSucceed(() => undefined))
 
 const NEWLINE = 10
 

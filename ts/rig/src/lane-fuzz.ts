@@ -6,10 +6,13 @@
  * calls of the generator (`callfuzz-loadgen`):
  *
  * - `called`: the address the system sends them to. The generator listens
- *   there as the called party.
+ *   there as the called party. Absent, the first address of the lane's called
+ *   end, and the caller at the lane's caller end.
  * - `caller`, `transfer`: where it binds the caller and the party a call is
  *   transferred to; absent, the port before `called` and the port after. For a
  *   system that tells its peers by the address a request comes from.
+ *   The caller and the called party speak what their ends of the lane do, the
+ *   transfer target UDP.
  *   The host of each of the three is an IP address, an IPv6 one bracketed: the
  *   generator resolves no name.
  * - `match`: what the generator tells the calls apart by in a request of the

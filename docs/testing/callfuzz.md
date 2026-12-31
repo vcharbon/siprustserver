@@ -39,7 +39,9 @@ no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The wo
 `--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
 all the same. The job binds the caller on the port before `called` and the transfer target on the port
 after, all on one IP address. A system that tells its peers by the source address of a request takes that
-caller for the called party: `caller` and `transfer` state an address of their own for each. The job's
+caller for the called party: `caller` and `transfer` state an address of their own for each.
+Without `called`, both parties are at the ends of the lane, and each speaks what its end does, TCP and
+TLS included. The job's
 directory is a run as below; its `endpoints.json` holds the addresses, which a call placed again reads.
 
 ```bash

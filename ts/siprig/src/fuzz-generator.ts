@@ -7,7 +7,7 @@
  * generator ends its calls by BYE or CANCEL, and nothing goes on before the
  * last process of the group has.
  */
-import { LaneFuzz } from "@sip/rig"
+import { LaneFuzz, LaneView } from "@sip/rig"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -133,15 +133,26 @@ const endpointsOf = ({ fuzz, lane }: Called) => {
   }
 }
 
+/** The file of a run's directory that states the parties on connections (`LaneView.fuzzPartiesOf`), absolute as {@link endpointsFile} is. */
+const partiesFile = (dir: string): string => path.resolve(dir, "parties.json")
+
 /** Writes in `dir` what {@link argsOf} reads there. */
 export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(fuzzed: Fuzzed, dir: string) {
   if (fuzzed.placedBy === "program") return
-  yield* (yield* FileSystem.FileSystem).writeFileString(endpointsFile(dir), `${JSON.stringify(endpointsOf(fuzzed), undefined, 2)}\n`)
+  const fs = yield* FileSystem.FileSystem
+  const written = (file: string, value: unknown) => fs.writeFileString(file, `${JSON.stringify(value, undefined, 2)}\n`)
+  yield* written(endpointsFile(dir), endpointsOf(fuzzed))
+  const parties = LaneView.fuzzPartiesOf(fuzzed.lane, fuzzed.fuzz)
+  if (parties.length > 0) yield* written(partiesFile(dir), parties)
 })
 
 /** The system that the calls cross: the endpoints beside it, or the lane whose system the program hosts. */
 const systemOf = (fuzzed: Fuzzed, dir: string): ReadonlyArray<string> =>
-  fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : ["--endpoint-config", endpointsFile(dir), ...matchOf(fuzzed.fuzz)]
+  fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : [
+    ...["--endpoint-config", endpointsFile(dir)],
+    ...(LaneView.fuzzPartiesOf(fuzzed.lane, fuzzed.fuzz).length === 0 ? [] : ["--parties", partiesFile(dir)]),
+    ...matchOf(fuzzed.fuzz)
+  ]
 
 /** The generator's arguments for `ask` on the lane of `fuzzed`, its run in `dir`, which is {@link prepared}. */
 export const argsOf = (fuzzed: Fuzzed, ask: Ask, dir: string): ReadonlyArray<string> => {

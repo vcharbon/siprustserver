@@ -45,8 +45,8 @@ interface Homes {
   readonly core: string
 }
 
-/** The keys of the customer's end, on a connection it alone opens unless it `listens`. */
-const customerEnd = (over: Over, at: string, listens = false): string =>
+/** The keys of the customer's end. Over TCP nothing but its address names it, so the system opens a connection of its own for what it sends it, and the customer `listens`; over TLS its certificate does, and it need not. */
+const customerEnd = (over: Over, at: string, listens = over === "tcp"): string =>
   [
     `at = "${at}"`,
     `transport = "${over}"`,
@@ -67,23 +67,23 @@ rates = ["refer=0", "nat=0", "origin-break=0"]
 `
 
 /** The lane of the calls from the customer to the core. */
-const fromCustomer = ({ core, customer, inside, trunk }: Homes, over: Over): string =>
-  `system = { caller_side = "${trunk}", called_side = "${inside}" }\ncalled = "${core}"\n[caller]\n${customerEnd(over, customer)}\n${TAIL}`
+const fromCustomer = ({ core, customer, inside, trunk }: Homes, over: Over, listens?: boolean): string =>
+  `system = { caller_side = "${trunk}", called_side = "${inside}" }\ncalled = "${core}"\n[caller]\n${customerEnd(over, customer, listens)}\n${TAIL}`
 
 /** The lane of the calls from the core to the customer: the same, its ends swapped. */
-const toCustomer = ({ core, customer, inside, trunk }: Homes, over: Over, listens = false): string =>
-  `system = { caller_side = "${inside}", called_side = "${trunk}" }\ncaller = "${core.split(":")[0]}"\n[called]\n${customerEnd(over, customer, listens)}\n${TAIL}`
+const toCustomer = ({ core, customer, inside, trunk }: Homes, over: Over): string =>
+  `system = { caller_side = "${inside}", called_side = "${trunk}" }\ncaller = "${core.split(":")[0]}"\n[called]\n${customerEnd(over, customer)}\n${TAIL}`
 
 /** The certificates of `names` made in `dir`, under an authority of their own. */
 const certify = (dir: string, ...names: ReadonlyArray<string>): void => void execFileSync(LAB, ["certificates", dir, ...names])
 
-/** The node at `homes`, its trunk over `over`; resolves once it takes calls. */
-const serving = ({ core, customer, inside, trunk }: Homes, over: Over, certificates: string, metrics: string) =>
+/** The node at `homes`, its trunk over `over`, the core on its home over TCP at `peers` where stated; resolves once it takes calls. */
+const serving = ({ core, customer, inside, trunk }: Homes, over: Over, certificates: string, metrics: string, peers?: string) =>
   Effect.acquireRelease(
     Effect.callback<ChildProcess, Error>((resume) => {
       const child = spawn(
         LAB,
-        ["node", "--dir", certificates, "--inside", inside, "--trunk", trunk, "--alice", customer, "--bob", core, "--metrics", metrics, ...(over === "tcp" ? ["--plain"] : [])],
+        ["node", "--dir", certificates, "--inside", inside, "--trunk", trunk, "--alice", customer, "--bob", core, "--metrics", metrics, ...(over === "tcp" ? ["--plain"] : []), ...(peers === undefined ? [] : ["--peers", peers])],
         { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, RUST_LOG: "warn" } }
       )
       child.stdout!.on("data", (chunk: Buffer) => chunk.toString().includes("serving") && resume(Effect.succeed(child)))
@@ -109,11 +109,12 @@ interface Event {
   readonly isOwn: boolean
 }
 
-/** What became of the connections of the run whose files are under `dir`: the events of each `connections.jsonl`. */
+/** What became of the connections that the parties opened in the run whose files are under `dir`: the events of each `connections.jsonl`. */
 const connectionsUnder = (dir: string): ReadonlyArray<Event> =>
   fs.readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((file) => path.basename(file) === "connections.jsonl" && !file.includes("bundles"))
     .flatMap((file) => fs.readFileSync(path.join(dir, file), "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Event))
+    .filter(({ happened, isOwn }) => isOwn || happened === "refused")
 
 /** What the batch processes of a session wrote. */
 const standsOf = (place: Place, session: string): string => path.join(place.root, "mcp", session, "lanes")
@@ -177,9 +178,22 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
       Effect.gen(function*() {
         const { certificates, homes, metrics } = yield* homesAt(place)
         yield* serving(homes, "tcp", certificates, metrics)
-        lane(place, "to-customer", toCustomer(homes, "tcp", true))
+        lane(place, "to-customer", toCustomer(homes, "tcp"))
         const { id } = yield* opened(place)
         expect(yield* run(place, id, "to-customer")).toEqual([3, 0, [], []])
+      })))
+
+  it("calls from a customer on TLS to a core on TCP", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { certificates, homes, metrics } = yield* homesAt(place)
+        const [peers] = yield* Effect.promise(() => freeAddresses(["tcp"]))
+        yield* serving(homes, "tls", certificates, metrics, peers)
+        const text = fromCustomer({ ...homes, inside: peers! }, "tls").replace(`called = "${homes.core}"\n`, "").replace("[correlation]", `[called]\nat = "${homes.core}"\ntransport = "tcp"\n[correlation]`)
+        lane(place, "from-customer", text)
+        const { id } = yield* opened(place)
+        expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
+        expect(connectionsUnder(standsOf(place, id)).map(({ party }) => party).toSorted()).toEqual([homes.core, homes.customer].toSorted())
       })))
 
   it("tells in the result of a run the connection lost and the attempts to connect to a party that does not listen, each once", () =>
@@ -188,7 +202,7 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         const { certificates, homes, metrics } = yield* homesAt(place)
         yield* serving(homes, "tcp", certificates, metrics)
         const cut = yield* cuttable(homes.trunk)
-        lane(place, "from-customer", fromCustomer({ ...homes, trunk: cut.at }, "tcp"))
+        lane(place, "from-customer", fromCustomer({ ...homes, trunk: cut.at }, "tcp", false))
         const { id } = yield* opened(place)
         expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
 

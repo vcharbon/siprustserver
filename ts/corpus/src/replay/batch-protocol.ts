@@ -15,7 +15,7 @@
  * these shapes and nothing else. What crosses the wire between a batch
  * process and its client is `@sip/contracts` `Batch`.
  */
-import type { Batch } from "@sip/contracts"
+import type { Batch, Connections } from "@sip/contracts"
 import type { ReplayCli } from "@sip/toolchain"
 import type * as Effect from "effect/Effect"
 
@@ -87,6 +87,8 @@ export interface BatchHost {
   readonly contexts: () => ContextsReport | undefined
   /** Each gate the end read, apart, once `end` resolved; none before, and where the process states none apart. */
   readonly endGates?: () => ReadonlyArray<Gate>
+  /** What became of the parties' connections, once `end` resolved; `undefined` before, and where the lane has none. */
+  readonly connections?: () => Connections.Told | undefined
   /**
    * Reads the end's gates now, asked when no cell runs: over the cells run
    * since the last ask, which neither a later ask nor the end judges again.

@@ -10,6 +10,9 @@
  * managed = true                        # the rig starts and stops it; false where absent
  * ```
  *
+ * An end whose SIP does not go over UDP is a table, `[caller]` or `[called]`,
+ * its `at` what the string or the list would be (`lane-end.ts`).
+ *
  * The plain form is read as the `[target]` and `[sip]` it stands for. Its
  * media is judged by audio, which follows a system that re-originates RTP, and
  * its calls run four at once, or one at a time where nothing tells them apart
@@ -17,6 +20,7 @@
  * A key the file states is never overridden.
  */
 import { isIPv6 } from "node:net"
+import { portOf } from "./host-port.js"
 
 type Table = Readonly<Record<string, unknown>>
 
@@ -49,16 +53,21 @@ const callerBeside = (side: unknown): string | undefined => {
   return host.startsWith("127.") ? host : host === "[::1]" ? "::1" : undefined
 }
 
+/** Where an end `stated` as an address, a list of them or a host binds. */
+const placeOf = (stated: unknown): Table => typeof stated === "string" ? hasPort(stated) ? { addresses: [stated] } : { host: stated } : { addresses: stated }
+
+/** The end `stated` as a table, its `at` read as {@link placeOf}. */
+const endOf = ({ at, ...rest }: Table): Table => ({ ...(at === undefined ? {} : placeOf(at)), ...rest })
+
 /** The `[target]` the plain form's `system`, `caller` and `called` stand for. */
 const targetOf = ({ system, caller, called }: Table): Table => {
   const sides = isTable(system) ? system : { caller_side: system }
   const host = caller ?? callerBeside(sides["caller_side"])
-  const end = called === undefined
-    ? { host }
-    : typeof called === "string"
-    ? hasPort(called) ? { addresses: [called] } : { host: called }
-    : { addresses: called }
-  return { chain: [sides], ...(host === undefined ? {} : { caller: { host }, called: end }) }
+  const end = isTable(called) ? endOf(called) : called === undefined ? isTable(host) ? undefined : { host } : placeOf(called)
+  return {
+    chain: [sides],
+    ...(host === undefined ? {} : { caller: isTable(host) ? endOf(host) : { host }, ...(end === undefined ? {} : { called: end }) })
+  }
 }
 
 /** `raw` with its plain form read as the tables it stands for; as it is where it states no `system`, or a `[target]` beside it. */
@@ -98,6 +107,34 @@ const pacingOf = (raw: Table, target: unknown): unknown => {
   return pacing["campaign"] === undefined && !oneAtATime ? raw["pacing"] : { ...pacing, campaign: over(PACE, pacing["campaign"]) }
 }
 
+/** Whether `address` is one a party binds: with its port, a string. */
+const isPlaced = (address: unknown): address is string => typeof address === "string" && hasPort(address)
+
+/** The first fixed address of the end `which` of `target`. */
+const firstOf = (target: unknown, which: "caller" | "called"): string | undefined => {
+  const end = isTable(target) ? target[which] : undefined
+  const [first] = isTable(end) && Array.isArray(end["addresses"]) ? end["addresses"] : []
+  return isPlaced(first) ? first : undefined
+}
+
+/**
+ * The `[fuzz]` table `stated` with the parties of the ends of `target` where
+ * it states none: the called party at the called end's first address, the
+ * caller at the caller end's, or, on a host alone, there at the port before
+ * the called party's.
+ */
+const fuzzOf = (stated: unknown, target: unknown): unknown => {
+  if (!isTable(stated)) return stated
+  const called = stated["called"] ?? firstOf(target, "called")
+  const end = isTable(target) ? target["caller"] : undefined
+  const host = isTable(end) && typeof end["host"] === "string" ? end["host"] : undefined
+  const beside = stated["called"] === undefined && host !== undefined && isPlaced(called)
+    ? `${isIPv6(host) ? `[${host}]` : host}:${portOf(called) - 1}`
+    : undefined
+  const caller = stated["caller"] ?? firstOf(target, "caller") ?? beside
+  return { ...stated, ...(called === undefined ? {} : { called }), ...(caller === undefined ? {} : { caller }) }
+}
+
 /** The lane file's TOML value `stated` with every default filled in. */
 export const filled = (stated: unknown): unknown => {
   if (!isTable(stated)) return stated
@@ -114,6 +151,7 @@ export const filled = (stated: unknown): unknown => {
     sip: over({ lifecycle: "standing" }, raw["sip"]),
     backend: isTable(backend) ? { ...backend, http_budget: over(HTTP_BUDGET, backend["http_budget"]) } : backend,
     ...(target === undefined ? {} : { target }),
+    ...(raw["fuzz"] === undefined ? {} : { fuzz: fuzzOf(raw["fuzz"], target) }),
     ...(pacing === undefined ? {} : { pacing })
   }
 }

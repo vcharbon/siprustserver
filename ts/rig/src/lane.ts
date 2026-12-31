@@ -31,6 +31,7 @@ import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
 import { HostPort, hostOf, portOf } from "./host-port.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneEnd from "./lane-end.js"
 import * as LaneFuzz from "./lane-fuzz.js"
 import * as LaneMedia from "./lane-media.js"
 import { filled } from "./lane-defaults.js"
@@ -101,24 +102,11 @@ export const Element = Schema.Struct({
 })
 export interface Element extends Schema.Schema.Type<typeof Element> {}
 
-/** Where the rig's endpoints at the chain's caller end bind: each on a port the OS places. */
-const CallerEnd = Schema.Struct({ host: Text })
-
-/**
- * Where the rig's endpoints at the chain's called end bind: each on a port
- * the OS places on `host`, or the n-th called endpoint of a case at the n-th
- * of `addresses`, fixed before the target starts.
- */
-const CalledEnd = Schema.Struct({
-  host: Schema.optionalKey(Text),
-  addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort))
-})
-
-/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane or a simulated one laying out its fabric, where the rig's endpoints bind at its two ends. */
+/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane or a simulated one laying out its fabric, where the rig's endpoints bind at its two ends and what their SIP goes over (`lane-end.ts`). */
 const Target = Schema.Struct({
   chain: Schema.NonEmptyArray(Element),
-  caller: Schema.optionalKey(CallerEnd),
-  called: Schema.optionalKey(CalledEnd)
+  caller: Schema.optionalKey(LaneEnd.End),
+  called: Schema.optionalKey(LaneEnd.End)
 })
 
 /** The system's budget for one backend request: one opening a call, one following it, and the one-way transit. */
@@ -276,37 +264,41 @@ const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | un
 
 /**
  * The address rules of `target` on a lane of clock `clock`: an address per
- * side of each element, both ends stated, one of the called end's host and
- * addresses, the fixed called addresses distinct and bindable.
+ * side of each element, both ends stated, each as `lane-end.ts` holds it, the
+ * fixed addresses of both distinct and bindable.
  */
 const addressesOf = (target: NonNullable<LaneFile["target"]>, clock: Clock): string | undefined => {
   const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
   if (at >= 0) return `target.chain[${at}]: a ${clock} lane's element states its caller_side and its called_side`
   if (target.caller === undefined) return `caller: a ${clock} lane states the host its callers bind at`
-  const called = target.called
-  if (called === undefined) return `called: a ${clock} lane states where its called parties bind`
-  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
-  const addresses: ReadonlyArray<string> = called.addresses ?? []
-  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
-  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
-  for (const address of addresses) {
-    const unbindable = unbindableOf(address, target.chain)
-    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
+  if (target.called === undefined) return `called: a ${clock} lane states where its called parties bind`
+  const before: Array<string> = []
+  for (const [which, system] of [["called", target.chain.at(-1)!.called_side!], ["caller", target.chain[0].caller_side!]] as const) {
+    const end = target[which]!
+    const why = LaneEnd.meaningOf(which, end, system)
+    if (why !== undefined) return why
+    if (clock === "simulated" && LaneEnd.isConnected(end)) return `target.${which}.transport: a simulated lane's endpoints are on UDP`
+    for (const address of end.addresses ?? []) {
+      if (before.includes(address)) return `target.${which}.addresses: ${address} stands twice: each ${which} endpoint binds an address of its own`
+      const unbindable = unbindableOf(which, address, target.chain)
+      if (unbindable !== undefined) return `target.${which}.addresses: ${unbindable}`
+      before.push(address)
+    }
   }
   return undefined
 }
 
 /**
- * Why `address`, a fixed called address of `chain`'s lane, is none the
+ * Why `address`, a fixed `which` address of `chain`'s lane, is none the
  * target can dial an endpoint bound at, or `undefined`: it names port 0, the
  * unspecified host, or a side of one of the chain's elements.
  */
-const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | undefined => {
-  if (portOf(address) === 0) return `${address} names port 0: a fixed called address names the port its endpoint binds`
-  if (unspecified(hostOf(address))) return `${address} is unspecified: a fixed called address names the one host its endpoint binds and the target dials`
+const unbindableOf = (which: "caller" | "called", address: string, chain: ReadonlyArray<Element>): string | undefined => {
+  if (portOf(address) === 0) return `${address} names port 0: a fixed ${which} address names the port its endpoint binds`
+  if (unspecified(hostOf(address))) return `${address} is unspecified: a fixed ${which} address names the one host its endpoint binds and the target dials`
   for (const [i, element] of chain.entries()) {
     const side = element.caller_side === address ? "caller_side" : element.called_side === address ? "called_side" : undefined
-    if (side !== undefined) return `${address} is target.chain[${i}].${side}: a called endpoint binds an address apart from the target's`
+    if (side !== undefined) return `${address} is target.chain[${i}].${side}: a ${which} endpoint binds an address apart from the target's`
   }
   return undefined
 }
@@ -315,13 +307,15 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
  * The rules of a real lane's `[target]`: an address per side of each
  * element, both ends stated, fixed called addresses distinct, bindable, and
  * held by one run at a time, and by one cell at a time unless the
- * lane states a `[correlation]`.
+ * lane states a `[correlation]`; one with an end over TCP or TLS states both.
  */
 const realTargetOf = (lane: LaneFile): string | undefined => {
   const target = lane.target
   if (target === undefined) return "system: a lane states the address its system takes SIP at"
   const stated = addressesOf(target, "real")
   if (stated !== undefined) return stated
+  const connected = (["caller", "called"] as const).find((which) => LaneEnd.isConnected(target[which]))
+  if (connected !== undefined) return onOneConnection(lane, `target.${connected} is over ${target[connected]!.transport!.toUpperCase()}`)
   const addresses: ReadonlyArray<string> = target.called?.addresses ?? []
   if (addresses.length === 0) return undefined
   if (lane.correlation !== undefined) return undefined
@@ -331,6 +325,14 @@ const realTargetOf = (lane: LaneFile): string | undefined => {
     return `pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time: state [pacing.campaign] concurrency = ${FIXED_CONCURRENCY}`
   }
   return undefined
+}
+
+/** What `lane`, whose calls are all on the connection of one party as `why` says, lacks to tell them apart, or `undefined`. */
+const onOneConnection = (lane: LaneFile, why: string): string | undefined => {
+  if (lane.target?.called?.addresses === undefined) return `called: ${why}, so every call is on one connection and the called parties bind fixed addresses: state each with its port`
+  return lane.correlation === undefined
+    ? `correlation: ${why}, so every call is on one connection: state what tells the calls apart, [correlation] strategy = "to-user" where the system keeps the number dialled`
+    : undefined
 }
 
 /**

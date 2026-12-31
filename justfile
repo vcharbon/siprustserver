@@ -366,12 +366,13 @@ hakit-check:
 # cases on its simulated lane and on its reference lane (the B2BUA runner on
 # loopback) through the base's campaign run, the recorded captures ingested,
 # cut and replayed, and the vendored ones ingested and cut; the plain replay
-# binary, the B2BUA runner, pivot-schema and the extractor sipflow built first,
+# binary, the B2BUA runner, pivot-schema, the extractor sipflow and the node of
+# the connections suite built first,
 # recorded in a scratch database of the postgres STORE_TEST_URL names
 # (`pnpm -r test` runs the same suite with the binaries it finds).
 reference-campaign:
-    cargo build -p pivot-replay -p pivot-schema -p b2bua-runner -p sip-pcap
-    REPLAY_BIN={{ justfile_directory() }}/target/debug/pivot-replay B2BUA_RUNNER_BIN={{ justfile_directory() }}/target/debug/b2bua-runner PIVOT_SCHEMA_BIN={{ justfile_directory() }}/target/debug/pivot-schema SIPFLOW_BIN={{ justfile_directory() }}/target/debug/sipflow pnpm -C ts/reference-pack exec vitest run
+    cargo build -p pivot-replay -p pivot-schema -p b2bua-runner -p sip-pcap -p connections-lab
+    REPLAY_BIN={{ justfile_directory() }}/target/debug/pivot-replay B2BUA_RUNNER_BIN={{ justfile_directory() }}/target/debug/b2bua-runner PIVOT_SCHEMA_BIN={{ justfile_directory() }}/target/debug/pivot-schema SIPFLOW_BIN={{ justfile_directory() }}/target/debug/sipflow CONNECTIONS_LAB_BIN={{ justfile_directory() }}/target/debug/connections-lab pnpm -C ts/reference-pack exec vitest run
 
 # The reference pack's image, reference-rig:<sha> (tooling/siprig/README.md): the
 # base image, the B2BUA runner its reference lane stands, then the pack.

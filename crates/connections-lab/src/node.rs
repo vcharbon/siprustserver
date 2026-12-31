@@ -66,6 +66,8 @@ pub struct Places {
     pub tls: SocketAddr,
     /// What `tls`, the home of the trunks, speaks in place of TLS where it is TCP.
     pub trunks: Transport,
+    /// A home over TCP beside them, where a party inside is on it.
+    pub peers: Option<SocketAddr>,
     pub parties: [SocketAddr; 3],
     pub probes: [SocketAddr; 2],
 }
@@ -81,7 +83,7 @@ impl Places {
         let [alice, bob, charlie] = [at(21), at(22), at(23)];
         let (parties, probes) = ([alice, bob, charlie], [at(3), at(4)]);
         let trunks = Transport::Tls;
-        Self { dir, udp: at(1), tls: at(2), trunks, parties, probes }
+        Self { dir, udp: at(1), tls: at(2), trunks, peers: None, parties, probes }
     }
 
     fn read(&self, name: &str) -> Vec<u8> {
@@ -135,7 +137,8 @@ impl Places {
             trunks.contact_host = Some(NAME.to_string());
             connections = connections.secured("trunks", self.securing(connects_to_bob));
         }
-        env.further_homes = vec![trunks];
+        let peers = self.peers.map(|at| FurtherHome::new("peers", at, Transport::Tcp));
+        env.further_homes = std::iter::once(trunks).chain(peers).collect();
         let base = env.bind_with("mixed-transports", &connections).await.expect("bound");
         let deps = base.deps(Arc::new(self.engine(sends)), None).await;
         let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
@@ -150,7 +153,10 @@ impl Places {
             Transport::Tls => {
                 route.destination.on_home("trunks").over(callee.over).to_peer(callee.party)
             }
-            Transport::Tcp => route.destination.on_home("trunks").over(callee.over),
+            Transport::Tcp => {
+                let home = if self.peers.is_some() { "peers" } else { "trunks" };
+                route.destination.on_home(home).over(callee.over)
+            }
             _ => route.destination.on_home("inside"),
         };
         route
@@ -158,11 +164,12 @@ impl Places {
 
     fn engine(&self, sends: Sends) -> ScriptedDecisionEngine {
         let (from_udp, from_tls) = (self.route(sends.from_udp), self.route(sends.from_tls));
-        let is_over_udp = |via: &String| via.starts_with("SIP/2.0/UDP");
+        let of_trunks = format!("SIP/2.0/{} ", self.trunks.in_via());
         ScriptedDecisionEngine::builder()
             .fallback(move |call| {
-                let came_over_udp = call.via.first().is_some_and(is_over_udp);
-                let route = if came_over_udp { &from_udp } else { &from_tls };
+                let is_of_trunks = |via: &String| via.starts_with(&of_trunks);
+                let from_trunks = call.via.first().is_some_and(is_of_trunks);
+                let route = if from_trunks { &from_tls } else { &from_udp };
                 NewCallResponse::Route(route.clone())
             })
             .build()

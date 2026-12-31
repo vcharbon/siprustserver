@@ -67,7 +67,7 @@ export const blockOf = (lanes: Lanes, cell: Campaign.PivotReplayCell, pivot: Piv
     const found = yield* laneOf(lanes, cell)
     const prepared = lanes.preparations?.of(cell.case)?.unrunnable
     if (prepared !== undefined) return yield* new LanePresets.LaneNotRunnable({ lane: cell.lane, reason: prepared })
-    const unplaced = unplacedOf(found, { ref: Campaign.cellCaseId(cell), called: calledOf(pivot), dialledCallers: dialledCallersOf(pivot) })
+    const unplaced = unplacedOf(found, { ref: Campaign.cellCaseId(cell), endpoints: pivot.endpoints.map(({ id }) => id), called: calledOf(pivot), dialledCallers: dialledCallersOf(pivot) })
     if (unplaced !== undefined) return yield* new LanePresets.LaneNotRunnable({ lane: cell.lane, reason: unplaced })
     const egress = cell.egressEndpoint ?? egressOf(pivot)
     if (egress === undefined) {

@@ -16,7 +16,9 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Lane from "./lane.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneEnd from "./lane-end.js"
 import * as LaneFuzz from "./lane-fuzz.js"
+import { hostOf } from "./host-port.js"
 import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
@@ -78,9 +80,13 @@ export interface Target {
   readonly lifecycle: Lane.Lifecycle
   /** Where the SUT takes SIP from the caller: its chain's first element's caller side. */
   readonly ingress: string
-  /** Where the endpoints at the chain's caller end bind, each at a port the OS places. */
+  /** Where the endpoints at the chain's caller end bind, each at a port the OS places unless `caller_addresses` fixes it. */
   readonly caller_host: string
+  /** Of a caller end over TCP or TLS: the n-th caller endpoint of a case at the n-th. */
+  readonly caller_addresses?: Arr.NonEmptyReadonlyArray<string>
   readonly called: CalledEnd
+  /** How the parties of each end over TCP or TLS are connected; an end it does not name is on UDP. */
+  readonly over?: { readonly caller?: LaneEnd.Connection; readonly called?: LaneEnd.Connection }
   readonly exclusive?: boolean
   readonly known_bugs?: ReadonlyArray<Check.KnownBug>
   readonly http_budget: HttpBudget
@@ -109,7 +115,7 @@ interface Common {
  * states it: where its system takes SIP from the caller (its chain's first
  * element's caller side), and where the endpoints at either end bind.
  */
-export type Fabric = Pick<Target, "ingress" | "caller_host" | "called">
+export type Fabric = Pick<Target, "ingress" | "caller_host" | "caller_addresses" | "called">
 
 /** A simulated lane: the built-in one, or one a pack declares beside it. */
 export interface Simulated extends Common {
@@ -220,7 +226,7 @@ const fabricOf = (target: Lane.LaneFile["target"]): { readonly fabric?: Fabric }
   const called = target?.called
   if (caller_side === undefined || target?.caller === undefined || called === undefined) return {}
   const end: CalledEnd = called.addresses === undefined ? { kind: "host", host: called.host! } : { kind: "fixed", addresses: called.addresses }
-  return { fabric: { ingress: caller_side, caller_host: target.caller.host, called: end } }
+  return { fabric: { ingress: caller_side, caller_host: target.caller.host!, called: end } }
 }
 
 /** The keys of a lane file a declared simulated lane may not state: its system's failures are its own to fix, and its pace is a campaign's. */
@@ -258,6 +264,30 @@ export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refus
   })
 }
 
+/** The `over` key of the target of a lane file at `file`, none where both its ends are on UDP. */
+const overOf = (target: NonNullable<Lane.LaneFile["target"]>, file: string): Pick<Target, "over"> => {
+  const caller = LaneEnd.connectionOf(target.caller!, target.chain[0].caller_side!, file)
+  const called = LaneEnd.connectionOf(target.called!, target.chain.at(-1)!.called_side!, file)
+  if (caller === undefined && called === undefined) return {}
+  return { over: { ...(caller === undefined ? {} : { caller }), ...(called === undefined ? {} : { called }) } }
+}
+
+/** The parties of `lane` on connections, each at its fixed address; none over UDP alone. */
+export const partiesOf = ({ sip: { called, caller_addresses, over } }: Pick<Hosted, "sip">): ReadonlyArray<LaneEnd.Party> => {
+  const at = (addresses: ReadonlyArray<string>, connection: LaneEnd.Connection | undefined) =>
+    connection === undefined ? [] : addresses.map((address) => LaneEnd.partyAt(address, connection))
+  return [...at(caller_addresses ?? [], over?.caller), ...at(called.kind === "fixed" ? called.addresses : [], over?.called)]
+}
+
+/** The parties of a call drawn on `lane`, which states `fuzz`, that are on connections: each end's, where the generator binds it. A call is transferred to a party on UDP. */
+export const fuzzPartiesOf = ({ sip: { over } }: Pick<Hosted, "sip">, fuzz: LaneFuzz.ByAddress): ReadonlyArray<LaneEnd.Party> => {
+  const parties = LaneFuzz.partiesOf(fuzz)
+  return (["caller", "called"] as const).flatMap((which) => {
+    const connection = over?.[which]
+    return connection === undefined ? [] : [LaneEnd.partyAt(parties[which], connection)]
+  })
+}
+
 const decodeKnownBugs = decoderOf(Schema.Array(Check.KnownBug))
 
 /** The hosted lane `loaded` states, refused where it runs on the simulated clock: a simulated lane is the built-in `simulatedId` or a declared one ({@link declaredOf}). */
@@ -282,8 +312,10 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
       description: lane.description ?? loaded.id,
       lifecycle: sip.lifecycle,
       ingress: target.chain[0].caller_side!,
-      caller_host: target.caller!.host,
+      caller_host: target.caller!.host ?? hostOf(target.caller!.addresses![0]),
+      ...(target.caller!.addresses === undefined ? {} : { caller_addresses: target.caller!.addresses }),
       called: addresses === undefined ? { kind: "host", host: target.called!.host! } : { kind: "fixed", addresses },
+      ...overOf(target, file),
       exclusive: sip.exclusive,
       known_bugs: knownBugs?.success,
       http_budget: backend.http_budget,
