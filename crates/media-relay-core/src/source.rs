@@ -1,4 +1,5 @@
-//! Which source a side's port hears; RTP and RTCP each apart.
+//! Which source a side's port hears; RTP and RTCP each apart. A source the
+//! relay could not send to (`usable`) is never heard.
 //!
 //! A side whose source is stated hears its stated address of the component
 //! and no other (strict source).
@@ -24,8 +25,7 @@
 //! datagram at or past its end, so a datagram of an older instant given
 //! after it finds it ended. A datagram of an instant older than the
 //! statement that opened the window is refused: it holds nothing and ends
-//! nothing. So is one whose source the relay could not send to (`usable`),
-//! whatever its instant.
+//! nothing.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -111,11 +111,14 @@ impl SideState {
         config: &RelayConfig,
     ) -> Result<(), DropReason> {
         let stated = self.stated.ok_or(DropReason::NotStated)?;
+        if config.usable(src).is_err() {
+            return Err(DropReason::StrictSource);
+        }
         let expected = stated.of(component);
         if stated.source == Source::Stated {
             return if expected == Some(src) { Ok(()) } else { Err(DropReason::StrictSource) };
         }
-        if self.window.predates(now) || config.usable(src).is_err() {
+        if self.window.predates(now) {
             return Err(DropReason::StrictSource);
         }
         let learning = self.window.open_at(now);
