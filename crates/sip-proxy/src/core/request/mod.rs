@@ -41,8 +41,6 @@ mod memo_bound_tests;
 #[cfg(test)]
 mod named_ack_tests;
 #[cfg(test)]
-mod own_cookies_tests;
-#[cfg(test)]
 mod own_final_ack_tests;
 #[cfg(test)]
 mod own_final_seam_tests;

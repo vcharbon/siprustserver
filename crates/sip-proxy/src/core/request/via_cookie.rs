@@ -19,19 +19,14 @@ use crate::strategy::RouteParams;
 use super::super::ProxyCore;
 use super::classify::Classified;
 
-/// The proxy's own Route entries a request's cookie is read off, from the
-/// top: four passes of its double Record-Route (RFC 5658). A worker's route
-/// set is its peer's to state, and each cookie read is a signature checked.
-const OWN_ROUTES_READ: usize = 8;
-
 impl ProxyCore {
     /// The cookie for the Via pushed on `req` (the request `msg` holds),
     /// classified as `c`, received from `src` and sent by the worker at
     /// `originator`; `minted` is the cookie its Record-Route carries, if any.
     /// For a CANCEL or an ACK, the cookie its INVITE's entry remembers. Else,
     /// for a worker-outbound request of any method a registry worker sent this
-    /// proxy itself, the first verified cookie of the proxy's first
-    /// [`OWN_ROUTES_READ`] own route entries, else `minted`, else the cookie minted for `originator` and the
+    /// proxy itself, the first verified cookie of the proxy's own route
+    /// entries, else `minted`, else the cookie minted for `originator` and the
     /// owners it states, with the strategy's signed dialling mark beside it
     /// when the top Via states the call's primary (a leg's dialling INVITE, its
     /// CANCEL and its non-2xx ACK, ADR-0055 §8). `None` for any other request.
@@ -58,7 +53,6 @@ impl ProxyCore {
         let mut cookie = c
             .own_routes
             .iter()
-            .take(OWN_ROUTES_READ)
             .find_map(|route| self.strategy.verified_cookie(&cookie_params(route.uri()), msg))
             .or_else(|| {
                 let own = minted.cloned().or_else(|| {
