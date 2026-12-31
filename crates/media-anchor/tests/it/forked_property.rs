@@ -76,9 +76,13 @@ const CROWD: usize = 6;
 const EARLY_STEPS: u64 = 9;
 
 /// A splitmix64 stream: the same seed draws the same case.
-struct Draw(u64);
+pub struct Draw(u64);
 
 impl Draw {
+    pub fn seeded(seed: u64) -> Self {
+        Self(seed)
+    }
+
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -87,11 +91,11 @@ impl Draw {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, n: u64) -> u64 {
+    pub fn below(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
 
-    fn chance(&mut self, in_: u64, of: u64) -> bool {
+    pub fn chance(&mut self, in_: u64, of: u64) -> bool {
         self.below(of) < in_
     }
 
