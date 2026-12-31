@@ -46,20 +46,20 @@ impl AnchorPort for Securing {
     }
 }
 
-async fn secured(name: &str) -> Anchored {
+pub(crate) async fn secured(name: &str) -> Anchored {
     let route = |port| B2buaSut::route_all_to("127.0.0.1", port).keep_terminated_calls();
     Anchored::through(name, 8, |anchor| Arc::new(Securing(anchor)), route).await
 }
 
 /// A test key and every form a leak of it could take.
-struct Canary {
-    params: String,
+pub(crate) struct Canary {
+    pub(crate) params: String,
     forms: Vec<Vec<u8>>,
 }
 
 impl Canary {
     /// The key of `suite` whose octets count up from `first`.
-    fn new(suite: Suite, first: u8) -> Self {
+    pub(crate) fn new(suite: Suite, first: u8) -> Self {
         let octets: Vec<u8> = (first..).take(suite.key_len() + suite.salt_len()).collect();
         let (key, salt) = octets.split_at(suite.key_len());
         let params = sdes::write(&MasterKey::new(suite, key, salt).unwrap()).as_str().to_string();
@@ -78,7 +78,7 @@ impl Canary {
     }
 
     /// Asserts that `text`, named `place`, holds no form of the key.
-    fn is_absent(&self, place: &str, text: &[u8]) {
+    pub(crate) fn is_absent(&self, place: &str, text: &[u8]) {
         for form in &self.forms {
             let found = text.windows(form.len()).any(|seen| seen == form);
             assert!(!found, "{place} holds {:?}", String::from_utf8_lossy(form));
@@ -87,7 +87,7 @@ impl Canary {
 }
 
 /// `call`'s record as it is stored, each body in it byte for byte.
-fn encoded(call: &Call) -> Vec<u8> {
+pub(crate) fn encoded(call: &Call) -> Vec<u8> {
     MsgpackCodec::new().encode(call).expect("the record encodes")
 }
 
