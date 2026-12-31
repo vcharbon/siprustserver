@@ -3697,6 +3697,7 @@ dependencies = [
  "b2bua",
  "b2bua-harness",
  "call",
+ "connections-lab",
  "http-net",
  "http-net-testkit",
  "layer-harness",

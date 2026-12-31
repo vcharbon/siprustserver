@@ -4,8 +4,8 @@
 //! a home at the called side, where it dials Bob from. The cell passes, and
 //! Bob's own BYE reaches the called side; the same cell against a B2BUA that
 //! dials Bob from its ingress home fails at the per-side source check, though
-//! every message of the call arrives. A case dialling an endpoint that also
-//! places a call is refused before anything is bound.
+//! every message of the call arrives. Where each
+//! party calls the other, each keeps its side for both calls.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -23,19 +23,19 @@ use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
 use sip_net_testkit::RecordedSipEntry;
 
-use crate::plain_batch::{answers, fixture, scratch};
+use crate::plain_batch::{answers, each_calls_the_other, fixture, scratch};
 
-/// The B2BUA's two homes and Bob's fixed address, each free on loopback.
+/// The B2BUA's two homes and the parties' fixed addresses, each free on loopback.
 struct Addresses {
     front: SocketAddr,
     back: SocketAddr,
     bob: SocketAddr,
+    alice: SocketAddr,
 }
 
 fn free() -> Addresses {
-    let free = loopback_ports::free_addresses(&[Kind::Udp, Kind::Udp, Kind::Udp])
-        .expect("free loopback addresses");
-    Addresses { front: free[0], back: free[1], bob: free[2] }
+    let free = loopback_ports::free_addresses(&[Kind::Udp; 4]).expect("free loopback addresses");
+    Addresses { front: free[0], back: free[1], bob: free[2], alice: free[3] }
 }
 
 /// What a batch of one cell left: its protocol lines, its bundle, the
@@ -64,35 +64,22 @@ fn run(run: &str, case: &Path, dials_from_back: bool) -> Ran {
     let at = free();
     let home = if dials_from_back { "back" } else { "front" };
     let routes = HomeRoutes::new("front").route("front", at.bob, home);
+    let routes = routes.route("back", at.alice, "front");
     let builder = B2buaSut::route_by_home(routes);
     let builder =
         if dials_from_back { builder.with_home("back", &at.back.to_string()) } else { builder };
     let b2bua = rt.block_on(builder.start(&h, "b2bua", &at.front.to_string()));
     let dir = scratch(run);
     let out = dir.join("cell");
-    let lines = rt.block_on(async {
-        tokio::task::spawn_blocking({
-            let (dir, out, case) = (dir.clone(), out.clone(), case.to_path_buf());
-            let (front, back, bob) = (at.front, at.back, at.bob);
-            move || batch(&dir, &case, &out, (front, back), bob)
-        })
-        .await
-        .expect("the batch ran")
-    });
+    let lines = batch(&dir, case, &out, &at);
     drop(b2bua);
     let wire = rt.block_on(h.finish()).entries();
     Ran { lines, out, at, wire }
 }
 
-/// The batch's protocol lines once it ran `case` into `out` on the lane at
-/// `front` whose called side is `back`, Bob bound at `bob`.
-fn batch(
-    dir: &Path,
-    case: &Path,
-    out: &Path,
-    (front, back): (SocketAddr, SocketAddr),
-    bob: SocketAddr,
-) -> Vec<serde_json::Value> {
+/// The batch's protocol lines once it ran `case` into `out` on the lane `at`, whose called
+/// side is `back`.
+fn batch(dir: &Path, case: &Path, out: &Path, at: &Addresses) -> Vec<serde_json::Value> {
     let spec = dir.join("batch-spec.json");
     std::fs::write(&spec, serde_json::json!({ "lane": "two-sided" }).to_string())
         .expect("the batch-spec");
@@ -100,11 +87,11 @@ fn batch(
     let run_spec = serde_json::json!({
         "case": case,
         "out_dir": out,
-        "lane": { "kind": "hosted", "name": "two-sided", "ingress": front.to_string(),
-                  "called_side": back.to_string(), "egress_endpoint": "callee" },
+        "lane": { "kind": "hosted", "name": "two-sided", "ingress": at.front.to_string(),
+                  "called_side": at.back.to_string(), "egress_endpoint": "callee" },
         "run": {
             "timing_tolerance_ms": 200,
-            "endpoint_addresses": { "caller": "127.0.0.1:0", "callee": bob.to_string() }
+            "endpoint_addresses": { "caller": at.alice.to_string(), "callee": at.bob.to_string() }
         }
     });
     std::fs::write(&cell, run_spec.to_string()).expect("the run-spec");
@@ -233,24 +220,16 @@ fn a_call_through_a_system_dialling_from_its_ingress_fails_at_the_called_side() 
     assert!(answers(&ran.out).contains(&("call".into(), "fail".into())), "{:?}", answers(&ran.out));
 }
 
+/// Bob, dialled first, places the second call to the called side, and Alice is dialled from
+/// the ingress her own call went to.
 #[test]
-fn a_case_dialling_an_endpoint_that_also_places_a_call_is_refused_before_any_bind() {
-    let dir = scratch("two-sided-dialled-caller");
-    let case = variant(&dir, |document| {
-        document["calls"].as_array_mut().expect("calls").push(serde_json::json!({
-            "attempts": [{ "branch": 0, "callee": { "identity": "caller" }, "leg": "A", "position": 0 }],
-            "caller_leg": "B", "id": "c2"
-        }));
-    });
-    let at = free();
-    let out = dir.join("cell");
-    let lines = batch(&dir, &case, &out, (at.front, at.back), at.bob);
+fn a_case_dialling_an_endpoint_that_placed_a_call_passes_each_keeping_its_side() {
+    let case = each_calls_the_other(&scratch("two-sided-each-calls-case"));
+    let ran = run("two-sided-each-calls", &case, true);
 
-    let cell = lines.iter().find_map(|l| l.get("cell")).expect("a cell line");
-    assert_eq!(cell["exit"], 2, "{lines:?}");
-    assert!(
-        cell.to_string().contains("the case dials callee, caller, which also place(s) a call"),
-        "{lines:?}"
-    );
-    assert!(!out.exists(), "a refused cell leaves no bundle");
+    let cell = ran.lines.iter().find_map(|l| l.get("cell")).expect("a cell line");
+    assert_eq!(cell["exit"], 0, "{:?}", ran.lines);
+    assert_eq!(failures(&ran.out), Vec::<serde_json::Value>::new());
+    let invites = |from| requests_from(&ran.wire, from).iter().filter(|r| r.0 == "INVITE").count();
+    assert_eq!((invites(ran.at.alice), invites(ran.at.bob)), (1, 1));
 }

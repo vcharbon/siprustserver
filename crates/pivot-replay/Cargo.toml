@@ -54,6 +54,8 @@ schemars = { workspace = true }
 rustix = { version = "1", features = ["event", "process"] }
 
 [dev-dependencies]
+# The node of two homes, UDP and TLS, of the tests over connections, and its certificates.
+connections-lab = { path = "../connections-lab" }
 # The two-sided and shape-mode batch tests' free loopback addresses.
 loopback-ports = { path = "../loopback-ports" }
 # The shape-mode batch test's system: the B2BUA anchored on the simulated
