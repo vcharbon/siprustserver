@@ -1,8 +1,8 @@
 //! The batch's one multiplexer on a lane stating a correlation
 //! (`crate::lanes::correlated`): stood on the batch's runtime over the
-//! lane's fixed called addresses, and those of its parties on connections, it binds each cell's endpoints at them
-//! with the cell's keys, every other endpoint on a socket of its own. A
-//! request of any method bearing a running cell's key reaches that cell,
+//! lane's fixed called addresses, and those of its parties on connections,
+//! it binds each cell's endpoints at them with the cell's keys, every other
+//! endpoint on a socket of its own. A request of any method bearing a running cell's key reaches that cell,
 //! which judges it by its own rules; a request that reaches no cell is
 //! refused as a UA knowing no such call refuses it (`sip_mux`'s
 //! `route_by_key` and `refuse_uncorrelated`), and each datagram that

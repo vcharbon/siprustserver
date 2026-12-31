@@ -95,7 +95,6 @@ impl PartySpec {
 /// The parties of a batch on connections, each connection's story kept.
 #[derive(Clone)]
 pub struct Parties {
-    at: BTreeSet<SocketAddr>,
     log: Arc<ConnectionLog>,
 }
 
@@ -113,8 +112,7 @@ impl Parties {
         let connected = parties.iter().map(connected).collect::<Result<_, _>>()?;
         let over = OverConnections::new(fabric, connected, clock.clone());
         let over = over.map_err(|why| Failure::Refused(format!("parties: {why}")))?;
-        let at = parties.iter().map(|party| party.address).collect();
-        Ok((Self { at, log: over.log() }, over))
+        Ok((Self { log: over.log() }, over))
     }
 
     /// The party and the address the system came from, of each connection the system
@@ -134,11 +132,8 @@ impl Parties {
         since: i64,
     ) -> Result<(), Failure> {
         let (events, _) = self.log.events();
-        let met = |event: &&ConnectionEvent| {
-            event.at_ms >= since
-                && self.at.contains(&event.party)
-                && addresses.contains(&event.party)
-        };
+        let met =
+            |event: &&ConnectionEvent| event.at_ms >= since && addresses.contains(&event.party);
         let lines: String = events
             .iter()
             .filter(met)
