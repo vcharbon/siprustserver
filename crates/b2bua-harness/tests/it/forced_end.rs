@@ -134,6 +134,7 @@ async fn a_referrer_who_leaves_a_notify_unanswered_takes_his_bye_as_the_call_is_
 /// by no call: its next copy is ACKed and BYEd (§13.3.1.4).
 #[tokio::test(start_paused = true)]
 async fn a_call_torn_down_for_its_record_sends_the_bye_it_held_past_twice_the_cap() {
+    b2bua_harness::one_worker("an ended call's INVITE transaction is held by the process");
     let s = B2buaScene::on_harness(harness("forced-end-record-cap"), |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.cdr.message_ring = 32;

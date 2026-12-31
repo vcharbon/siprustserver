@@ -200,6 +200,7 @@ async fn requests_answered_481_on_a_removed_call_are_muted_at_the_budget() {
 /// `TerminatingTimeout`, with a CDR naming the budget.
 #[tokio::test(start_paused = true)]
 async fn a_relay_loop_on_a_terminating_call_ends_the_call_at_the_budget() {
+    b2bua_harness::one_worker("a Call-ID's messages are counted by the process");
     let s = B2buaScene::with_b2bua("b2bua-call-id-budget-terminating-relay-loop", |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.max_messages_per_call = 20;
