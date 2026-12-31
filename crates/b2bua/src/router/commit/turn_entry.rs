@@ -485,6 +485,10 @@ mod tests;
 mod panic_tests;
 
 #[cfg(test)]
+#[path = "entry_statement_tests.rs"]
+mod statement_tests;
+
+#[cfg(test)]
 #[path = "entry_final_tests.rs"]
 mod final_tests;
 
