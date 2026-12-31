@@ -164,6 +164,8 @@ async fn an_unanswered_request_goes_again_over_udp_and_never_over_a_connection()
         let taken = Mixed::taken(takes.as_ref()).await.len();
         assert!(copies.contains(&taken), "{taken} copies, over a connection: {over_connections}");
         assert!(net.awaits_peer(), "it is still held to its timeout");
+        let settled = tokio::time::timeout(Duration::from_secs(60), net.peer_settled()).await;
+        assert!(settled.is_ok() && !net.awaits_peer(), "64*T1 ends it, answered or not");
     }
 }
 

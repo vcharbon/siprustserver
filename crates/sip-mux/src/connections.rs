@@ -90,19 +90,24 @@ impl OverConnections {
         self.log.clone()
     }
 
-    /// Resolves once every connection the parties, endpoints of `core`, keep is open and
-    /// taken up; each is supervised from then on.
-    pub async fn connected(&self, core: &MuxCore) -> std::io::Result<()> {
-        let kept: Vec<_> = self.parties.iter().map(|party| (party.at, party.kept())).collect();
-        let count = kept.iter().map(|(_, to)| to.len()).sum();
+    /// Resolves once every connection the bound parties keep is open and taken up.
+    pub async fn opened(&self) -> std::io::Result<()> {
+        let count = self.parties.iter().map(|party| party.kept().len()).sum();
         let opened = tokio::time::timeout(CONNECTED_WITHIN, self.log.opened(count)).await;
         opened.map_err(|_| {
             let why = format!("{} of {count} connections opened", self.log.open_now());
             Error::new(ErrorKind::TimedOut, why)
         })?;
         tokio::time::sleep(TAKEN_UP_WITHIN).await;
-        for (party, to) in kept {
-            core.supervise(party, to, SUPERVISED_EVERY);
+        Ok(())
+    }
+
+    /// [`opened`](Self::opened), the parties being endpoints of `core`: each connection is
+    /// supervised from then on.
+    pub async fn connected(&self, core: &MuxCore) -> std::io::Result<()> {
+        self.opened().await?;
+        for party in &self.parties {
+            core.supervise(party.at, party.kept(), SUPERVISED_EVERY);
         }
         Ok(())
     }
