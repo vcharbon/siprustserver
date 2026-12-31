@@ -5,7 +5,9 @@
 //!
 //! - A server transaction the turn opened and handed nobody up for is forsaken, and
 //!   its request refused: a new INVITE by the node's refusal, its copies with it;
-//!   what came on a connection by the refusal owed there. Over UDP any other request comes again.
+//!   what came on a connection by the refusal owed there. Over UDP any other
+//!   request comes again.
+//! - An INVITE whose CANCEL the consumer was told of takes its 487.
 //! - A server transaction there before stays. Its final set and no hold armed, it takes the hold.
 //! - A client transaction that nothing would end, or whose final nobody was told, is
 //!   deleted and told as a `Timeout`. One still waiting stays: it lost a message.
@@ -137,11 +139,15 @@ impl Owner {
         if let (Some(refusals), Some(held)) = (&self.refusals, self.done.held.take()) {
             refusals.release(held);
         }
-        if self.done.handed_up || req.method() == Method::Ack {
+        let is_cancel = req.method() == Method::Cancel;
+        if self.done.handed_up && !is_cancel || req.method() == Method::Ack {
             return;
         }
         let to = self.answered_at(&req, src, home);
         let req = self.received(req, src, home).request;
+        if self.done.handed_up {
+            return self.finish_cut_cancel((homes, home), &req, to).await;
+        }
         if let Some(id) = ServerTxnId::of_request(&req) {
             if self.done.opened {
                 self.forsake_server(id);
@@ -182,7 +188,7 @@ impl Owner {
     }
 
     /// The server transaction `id` sent its final and has no hold: it takes it.
-    fn settle_answered(&mut self, id: ServerTxnId<'_>) {
+    pub(super) fn settle_answered(&mut self, id: ServerTxnId<'_>) {
         let unheld = |lifetime| matches!(lifetime, Lifetime::Active { .. });
         let answered = self.server(id).filter(|txn| {
             !txn.state.is_active() && unheld(txn.lifetime) && txn.unsent_cancel.is_none()

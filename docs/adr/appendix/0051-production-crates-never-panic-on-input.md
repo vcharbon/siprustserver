@@ -136,7 +136,8 @@ What a panic outside a call's own task costs, each counted once:
   draws the bare 503, its copies the same one; a request on a connection the refusal owed there;
   over UDP any other is sent again. A final set with no hold takes its hold. A client transaction
   that nothing would end, one whose final nobody was told, and a request whose send panicked are told
-  as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends again. The
+  as a `Timeout`. One still waiting lost a message, which its peer or its own timer sends again. An
+  INVITE whose CANCEL was reported takes the 200 and the 487 still owed. The
   backlog's retry is armed again, and the sends a turn owes at its end are taken one by one.
 
 The router's loop, the timer driver, the transaction layer's and a proxy's recv shard end once
@@ -163,8 +164,8 @@ packets waiting on it, and the send of one of them that packet: the name is look
 
 Residuals:
 
-- a CANCEL whose turn panics behind its report leaves its INVITE without the 487: the caller ends it
-  64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set, one a
+- a CANCEL the consumer hands back whose turn panics behind its report leaves its INVITE without the
+  487: the caller ends it 64·T1 later (RFC 3261 §9.1). A server transaction whose final panicked before it was set, one a
   re-offer opened and one whose held answers panicked as they left, leave at their backstop;
 - a `CallQuiesced` that panics on its way out is lost: its takeover copy ends by its own timers;
 - a command of the transaction layer that panics reads as a closed layer to its caller, but for a
