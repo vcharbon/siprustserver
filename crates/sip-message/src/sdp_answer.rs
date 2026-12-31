@@ -13,9 +13,10 @@
 //! are carried byte for byte except the ones an answer must change. Pure and
 //! deterministic: no clocks, no randomness, no I/O.
 
+use crate::sdp_address::rejected_connection;
 use crate::sdp_doc::{
-    direction_of, extract_cryptos, extract_direction, extract_rtpmaps, parse_sdp_body,
-    stated_direction, MediaLine, SdpDirection, Sections,
+    direction_of, extract_cryptos, extract_rtpmaps, parse_sdp_body, stated_direction, MediaLine,
+    SdpDirection, Sections,
 };
 use crate::sdp_layout::rejected_m_value;
 
@@ -62,8 +63,8 @@ pub enum FormatPreference {
 /// - otherwise `own`'s media section answers it with `own`'s port and
 ///   transport and the formats [`FormatPreference`] keeps, under the offer's
 ///   numbers (RFC 3264 §6.1); `own`'s per-format attributes (`rtpmap`, `fmtp`,
-///   `rtcp-fb`) for those formats only, renumbered, an `rtpmap` spelled as the
-///   offer spells it, and the offer's `rtpmap` for a dynamic number `own`
+///   `rtcp-fb`) for those formats only, renumbered, the first `rtpmap` of each
+///   alone, spelled as the offer spells it, and the offer's `rtpmap` for a dynamic number `own`
 ///   binds none for; ONE `crypto` line, `own`'s key for the first suite both
 ///   hold in the [`FormatPreference`] order, under the offer's tag, where the
 ///   offer carries SDES; the offer's `mid` in place of `own`'s (RFC 5888
@@ -75,9 +76,10 @@ pub enum FormatPreference {
 /// `own`'s session-level `group` lines are left out: they group `own`'s
 /// streams, not the offer's (RFC 5888 §9.2).
 ///
-/// A static format (below 96) is common by number; a dynamic one by encoding
-/// (name, clock rate, channels, RFC 4566 §6), whatever number each side gives
-/// it; any other format token by equality. Formats matched by encoding are not
+/// A format is a payload type where it is a number of at most three digits.
+/// A static one (below 96) is common by number; a dynamic one by encoding
+/// (name, clock rate, channels, RFC 8866 §6.6), whatever number each side gives
+/// it; any other format token by equality alone. Formats matched by encoding are not
 /// common where their `fmtp` parameters exclude each other: AMR and AMR-WB in
 /// another `octet-align` mode (0 where left out) or, both stated, under
 /// disjoint `mode-set`s (RFC 4867 §8.3.1); H.264, both stated, under another
@@ -87,8 +89,9 @@ pub enum FormatPreference {
 /// Departure from RFC 4867 §8.3.1 and RFC 6184 §8.2.2: the answer states `own`'s
 /// `mode-set`, H.264 profile and `packetization-mode`, not the offer's.
 ///
-/// A rejected m-line carries no attribute, and `own`'s first media-level `c=`
-/// line where `own` states no session-level one (RFC 4566 §5.7).
+/// A rejected m-line carries no attribute, and the address of `own`'s first
+/// media-level `c=` line ([`rejected_connection`]) where `own` states no
+/// session-level one (RFC 8866 §5.7).
 pub fn answer_from_own(
     offer: &[u8],
     own: &[u8],
@@ -138,8 +141,12 @@ pub fn answer_from_own_agreeing(
     let stub_c = own_doc
         .c_line
         .is_none()
-        .then(|| own_doc.media.iter().find_map(|m| m.c_line.clone()))
-        .flatten();
+        .then(|| own_doc.media.iter().find_map(|m| m.c_line.as_deref()))
+        .flatten()
+        .map(rejected_connection);
+    let offer_session_dir = stated_direction(&offer_doc.attributes);
+    let own_connections =
+        states_own_connection(offered.session) || states_own_connection(owned.session);
     for (i, stream) in offer_doc.media.iter().enumerate() {
         let offered_value = offered.media.get(i)?.value();
         let mid = stream.attributes.iter().find_map(|a| a.strip_prefix("mid:"));
@@ -159,9 +166,10 @@ pub fn answer_from_own_agreeing(
             reject(&mut out, owned.media.get(i)?.value());
             continue;
         }
-        let answerable = mine.transport == stream.transport
-            && !sets_up_own_connection(stream, offered.session)
-            && !sets_up_own_connection(mine, owned.session);
+        let answerable = !own_connections
+            && mine.transport == stream.transport
+            && !sets_up_own_connection(stream)
+            && !sets_up_own_connection(mine);
         let kept = answerable.then(|| kept_formats(stream, mine, preference)).flatten();
         let required =
             agreed.and_then(|m| extract_cryptos(m).into_iter().next()).map(|(_, s, _)| s);
@@ -172,7 +180,9 @@ pub fn answer_from_own_agreeing(
         };
         let inherited = own_session_dir.unwrap_or(SdpDirection::SendRecv);
         let own_dir = stated_direction(&mine.attributes).unwrap_or(inherited);
-        let offered_dir = extract_direction(&offer_doc, stream);
+        let offered_dir = stated_direction(&stream.attributes)
+            .or(offer_session_dir)
+            .unwrap_or(SdpDirection::SendRecv);
         let dir = answer_direction(own_dir, offered_dir);
         let answer = Answered { stream, own: mine, kept: &kept, crypto, dir, inherited };
         answered_section(&mut out, owned.media.get(i)?.text, &answer, eol);
@@ -335,19 +345,23 @@ fn first_by_suite(of: &[(String, String, String)]) -> LookupMap<String, &(String
     first
 }
 
-/// Whether `media` (under the `session` lines of its description) sets up a
-/// connection of its own: over DTLS (RFC 5763/5764: a TLS or DTLS transport
+/// Whether the `session` lines of a description set up a connection of its own
+/// for every stream ([`sets_up_own_connection`]).
+fn states_own_connection(session: &str) -> bool {
+    lines(session).any(|l| l.starts_with("a=setup:") || l.starts_with("a=fingerprint:"))
+}
+
+/// Whether `media`'s own lines set up a connection of its own: over DTLS (RFC 5763/5764: a TLS or DTLS transport
 /// component, or a `fingerprint`), or connection-oriented media (RFC 4145 comedia, RFC 4975
 /// MSRP: TCP as any component of the transport — TCP/RTP/AVP, RTP/AVP/TCP,
 /// TCP/BFCP, TCP/MSRP, TCP/TLS/… — or a `setup` attribute, whatever the
 /// transport). The connection role and
 /// certificate are the party's own, so no answer on its behalf can state
 /// them: such a stream is rejected.
-fn sets_up_own_connection(media: &MediaLine, session: &str) -> bool {
+fn sets_up_own_connection(media: &MediaLine) -> bool {
     let transport = &media.transport;
     transport.split('/').any(|p| ["TCP", "TLS", "DTLS"].iter().any(|t| p.eq_ignore_ascii_case(t)))
         || media.attributes.iter().any(|a| a.starts_with("setup:") || a.starts_with("fingerprint:"))
-        || lines(session).any(|l| l.starts_with("a=setup:") || l.starts_with("a=fingerprint:"))
 }
 
 /// Whether session-level `lines` group streams under BUNDLE (RFC 8843).
@@ -375,7 +389,8 @@ const PER_FORMAT: [&str; 3] = ["rtpmap:", "fmtp:", "rtcp-fb:"];
 
 /// `own`'s media section `text` answering as `answer` states: the m-line's
 /// format list replaced, each per-format attribute kept for a kept format only
-/// and renumbered (an `rtpmap` spelled as the offer spells it), the first
+/// and renumbered, an `rtpmap` once per kept format, the first, spelled as the
+/// offer spells it (RFC 8866 §6.6), the first
 /// `crypto` line written as the answer's one and any other dropped, the first
 /// direction attribute written as the answer's and any other dropped, the
 /// direction added at the end where the section states none and the inherited
@@ -414,6 +429,9 @@ fn answered_section(out: &mut String, text: &str, answer: &Answered<'_>, eol: &s
             }
             let Some(kept) = answer.kept.iter().find(|k| k.own == format) else { continue };
             if name == "rtpmap:" {
+                if mapped.contains(&kept.offered.as_str()) {
+                    continue;
+                }
                 mapped.push(&kept.offered);
             }
             let tail = match offered_maps.get(&kept.offered) {

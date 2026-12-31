@@ -82,11 +82,11 @@ impl FirstAllowing {
 pub(super) struct FormatTable<'a> {
     media: &'a MediaLine,
     described: LookupMap<&'a str, Described>,
-    /// The first formats naming each payload format.
+    /// The first payload types naming each payload format.
     first: LookupMap<usize, FirstAllowing>,
-    /// The first dynamic formats naming each payload format.
+    /// The first dynamic payload types naming each payload format.
     first_dynamic: LookupMap<usize, FirstAllowing>,
-    /// The first position of each static format.
+    /// The first position of each format that is no dynamic payload type.
     first_static: LookupMap<&'a str, usize>,
 }
 
@@ -128,9 +128,8 @@ impl<'a> FormatTable<'a> {
                 };
                 table.described.insert(format, described);
             }
-            let Some(Described { payload, allowed, .. }) = table.described.get(format) else {
-                continue;
-            };
+            let described = table.described.get(format).filter(|_| payload_type(format).is_some());
+            let Some(Described { payload, allowed, .. }) = described else { continue };
             let first = table.first.entry(*payload);
             first.or_insert_with(FirstAllowing::new).add(*allowed, i);
             if is_dynamic(format) {
@@ -153,8 +152,16 @@ impl<'a> FormatTable<'a> {
     /// The format of this line that is the same payload format as `format` of
     /// `from`: a dynamic format on either side matches the first naming its
     /// payload format that it does not exclude ([`Allowed`]), two static
-    /// formats match by number ([`FormatTable::common_by_number`]).
+    /// formats match by number ([`FormatTable::common_by_number`]), and a token
+    /// that is no payload type matches itself alone.
     pub(super) fn counterpart(&self, format: &str, from: &FormatTable) -> Option<&'a str> {
+        if payload_type(format).is_none() {
+            return self
+                .first_static
+                .get(format)
+                .and_then(|i| self.media.formats.get(*i))
+                .map(String::as_str);
+        }
         let described = from.described.get(format);
         let among = |first: &LookupMap<usize, FirstAllowing>| {
             described.and_then(|d| first.get(&d.payload)?.meeting(d.allowed))
@@ -222,9 +229,16 @@ fn payload_format(
     Some(PayloadFormat { encoding, alignment })
 }
 
+/// The RTP payload type `format` is: a number of at most three digits. A
+/// longer spelling of one is a token like any other.
+fn payload_type(format: &str) -> Option<u8> {
+    let digits = format.len() <= 3 && format.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| format.parse().ok()).flatten()
+}
+
 /// Whether `format` is a dynamic RTP payload type (RFC 3551 §3: 96–127).
 pub(super) fn is_dynamic(format: &str) -> bool {
-    format.parse::<u8>().is_ok_and(|pt| pt >= 96)
+    payload_type(format).is_some_and(|pt| pt >= 96)
 }
 
 /// The `octet-align` mode the `fmtp` parameters of an AMR or AMR-WB format
@@ -245,7 +259,7 @@ fn amr_alignment(params: Option<&str>, enc: &str) -> Option<String> {
 
 /// The encoding RFC 3551 §6 (tables 4 and 5) assigns a static payload type.
 fn static_encoding(format: &str) -> Option<&'static str> {
-    Some(match format.parse::<u8>().ok()? {
+    Some(match payload_type(format)? {
         0 => "PCMU/8000",
         3 => "GSM/8000",
         4 => "G723/8000",
