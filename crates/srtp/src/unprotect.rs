@@ -119,15 +119,13 @@ impl Unprotector {
             None => first_indices(seq, None),
         };
         let clear = Clear::Rtp(header);
-        let mut open = |index| transform.open(&Located { ssrc, index, clear }, body, tag);
-        let index = match (open(first), other) {
-            (Ok(()), _) => first,
-            (Err(Refusal::AuthenticationFailed), Some(other)) => {
-                open(other)?;
-                other
-            }
-            (Err(refusal), _) => return Err(refusal),
-        };
+        let mut index = first;
+        let mut opened = transform.open(&Located { ssrc, index, clear }, body, tag);
+        if let (Err(Refusal::AuthenticationFailed), Some(other)) = (opened, other) {
+            index = other;
+            opened = transform.open(&Located { ssrc, index, clear }, body, tag);
+        }
+        opened?;
 
         session.budget.spend_rtp();
         sources.take(ssrc).rtp.take(index);

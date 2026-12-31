@@ -45,8 +45,11 @@ impl Session {
         self.mki.as_ref().map_or(&[], Mki::octets)
     }
 
+    /// Whether a packet carries the key's MKI. Compared octet by octet: a call
+    /// to `memcmp`, for the none most keys state too, costs a quarter of a
+    /// packet's time.
     pub(crate) fn check_mki(&self, carried: &[u8]) -> Result<(), Refusal> {
-        if carried == self.mki() {
+        if carried.iter().eq(self.mki()) {
             Ok(())
         } else {
             Err(Refusal::OtherMki)
