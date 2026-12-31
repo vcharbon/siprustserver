@@ -19,7 +19,7 @@ const SLOW: Duration = Duration::from_secs(5);
 
 /// Run `scene` as a task of a runtime of two threads with no LIFO slot, as the
 /// worker binaries run on, the other thread held until a
-/// [`slow_poll`](Busy::slow_poll).
+/// [slow poll](Busy::hold_this_one).
 pub fn on_one_of_two_threads<F, Fut>(scene: F) -> Fut::Output
 where
     F: FnOnce(Busy) -> Fut + Send + 'static,
@@ -56,21 +56,25 @@ impl Busy {
         Self(held)
     }
 
-    /// Queue on the calling thread a poll that lets the other thread go, then
-    /// holds its own until `goes_on` reads true, which it answers, or for as
-    /// long as `SLOW`. Called during the loop's poll or just before it.
-    pub fn slow_poll(&self, goes_on: impl Fn() -> bool + Send + 'static) -> JoinHandle<bool> {
-        let other = self.0.clone();
-        tokio::spawn(async move {
-            other.store(false, Ordering::SeqCst);
-            let since = Instant::now();
-            while !goes_on() {
-                if since.elapsed() > SLOW {
-                    return false;
-                }
-                std::hint::spin_loop();
+    /// Let the other thread go, then hold the calling one until `goes_on`
+    /// reads true, which it answers, or for as long as `SLOW`.
+    pub fn hold_this_one(&self, goes_on: impl Fn() -> bool) -> bool {
+        self.0.store(false, Ordering::SeqCst);
+        let since = Instant::now();
+        while !goes_on() {
+            if since.elapsed() > SLOW {
+                return false;
             }
-            true
-        })
+            std::hint::spin_loop();
+        }
+        true
+    }
+
+    /// Queue on the calling thread a poll that does as
+    /// [`hold_this_one`](Self::hold_this_one). Called during the loop's poll,
+    /// or once the loop is queued there.
+    pub fn slow_poll(&self, goes_on: impl Fn() -> bool + Send + 'static) -> JoinHandle<bool> {
+        let busy = self.clone();
+        tokio::spawn(async move { busy.hold_this_one(goes_on) })
     }
 }

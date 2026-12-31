@@ -55,3 +55,5 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 # The capture tests read what the endpoint wrote with the capture decoder.
 sip-pcap = { path = "../sip-pcap" }
+# A loop beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }

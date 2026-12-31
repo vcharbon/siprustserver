@@ -390,3 +390,24 @@ async fn a_restored_deadline_before_the_epoch_fires_as_past_due() {
         other => panic!("the past-due deadline fires, got {other:?}"),
     }
 }
+
+/// A slow poll of the runtime begins as the driver is out of its budget,
+/// commands waiting: the driver goes on taking them on the free thread.
+#[test]
+fn the_driver_goes_on_while_its_thread_is_held() {
+    const ARMED: u64 = 1_000;
+    let went_on = stealable::testkit::on_one_of_two_threads(|busy| async move {
+        let metrics = B2buaMetrics::new();
+        let (timers, _fires) = TimerService::spawn_with_metrics(Clock::test_at(0), metrics.clone());
+        let arming = async {
+            for nth in 0..ARMED {
+                let key = TimerKey::leg(TimerType::NoAnswer, "b-1");
+                let entry = TimerEntry { key, generation: 1, fire_at: 3_600_000 };
+                timers.schedule(entry, format!("w0|{nth}|tag"), None).await;
+            }
+        };
+        tokio::task::unconstrained(arming).await;
+        busy.slow_poll(move || metrics.timer_live() == ARMED).await.expect("it ends")
+    });
+    assert!(went_on, "the driver waited out the slow poll");
+}

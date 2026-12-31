@@ -132,6 +132,8 @@ mod sender;
 mod session_gone_gate;
 #[cfg(all(test, feature = "media"))]
 mod session_gone_gate_tests;
+#[cfg(test)]
+mod slow_turn_tests;
 mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;

@@ -95,6 +95,8 @@ sip-net-testkit = { path = "../sip-net-testkit" }
 repl-net-testkit = { path = "../repl-net-testkit" }
 # The fixed-key turns the rule-engine `ActionExecutor` draws from in tests.
 sip-ids = { path = "../sip-ids", features = ["testkit"] }
+# A loop beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }
 # The test caller the shell's tests build their calls from.
 b2bua-core = { path = "../b2bua-core", features = ["testkit"] }
 # ADR-0020 X7 refactor gate: the obligation extraction must be effect-multiset

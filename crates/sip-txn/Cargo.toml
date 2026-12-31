@@ -52,6 +52,8 @@ scenario-harness = { path = "../scenario-harness" }
 # The no-panic property lane: its runner and the shared structured mutations.
 proptest.workspace = true
 wire-mutations = { path = "../wire-mutations" }
+# A loop beside a slow poll of its runtime, on real threads.
+stealable = { path = "../stealable", features = ["testkit"] }
 
 [features]
 # Harness seams on the layer's counters, for a post-call gate proven to fire.
