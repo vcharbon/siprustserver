@@ -523,7 +523,7 @@ fn union_one_for_one<'a, T: Clone, K: Hash + Eq>(
     union
 }
 
-fn in_instant_order<'a, T>(items: &'a [T], at: impl Fn(&T) -> i64) -> Vec<&'a T> {
+fn in_instant_order<T>(items: &[T], at: impl Fn(&T) -> i64) -> Vec<&T> {
     let mut in_order: Vec<&T> = items.iter().collect();
     in_order.sort_by_key(|t| at(t));
     in_order
