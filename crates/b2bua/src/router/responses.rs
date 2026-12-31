@@ -32,6 +32,20 @@ pub(super) fn build_200(req: &SipRequest) -> Result<SipResponse, GenerateError> 
     generate_response(req, 200, "OK", &GenerateResponseOpts::default())
 }
 
+/// `200 OK` to `req`, a PRACK, carrying `answer`, the answer to the offer it
+/// makes, where it makes one (RFC 3262 §5).
+pub(super) fn build_prack_200(
+    req: &SipRequest,
+    answer: Option<Vec<u8>>,
+) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts {
+        content_type: answer.is_some().then(b2bua_core::rules::relay::sdp),
+        body: answer.unwrap_or_default(),
+        ..Default::default()
+    };
+    generate_response(req, 200, "OK", &opts)
+}
+
 /// `200 OK` to `req`, a request in a dialog, stating `advertisement` (RFC
 /// 3261 §11.2: an OPTIONS answer names what this stack supports).
 pub(super) fn build_200_advertising(

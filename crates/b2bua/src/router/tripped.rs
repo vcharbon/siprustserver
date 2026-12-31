@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use b2bua_core::caps::Tripped;
-use b2bua_core::unread_description::{acknowledges, pracked};
+use b2bua_core::unread_description::{acknowledges, answer_in_prack, pracked};
 use b2bua_sdk::event::CallEvent;
 use call::Call;
 use sip_message::{Method, PastDescription, SipMessage, SipResponse};
@@ -89,7 +89,7 @@ pub(super) async fn end_unread(
         return;
     }
     let resident = ctx.state.peek(call_ref);
-    let answer = answer_unread(ctx, resident.as_ref(), event).map(Box::new);
+    let answer = answer_unread(ctx, resident.as_ref(), event, now_ms).map(Box::new);
     let safepoint = resident.map(|call| {
         let owners = ctx.owners(call_ref);
         let config = ctx.ending_config_of(&call);
@@ -106,13 +106,19 @@ pub(super) async fn end_unread(
 }
 
 /// The answer to the request `event` carries, its description unread: 200 to
-/// a PRACK acknowledging a provisional shown (RFC 3262 §3), else
-/// [`refusal_500`].
-fn answer_unread(ctx: &RouterCtx, call: Option<&Call>, event: &CallEvent) -> Option<SipResponse> {
+/// a PRACK acknowledging a provisional shown (RFC 3262 §3), answering its
+/// offer ([`answer_in_prack`]), else [`refusal_500`].
+fn answer_unread(
+    ctx: &RouterCtx,
+    call: Option<&Call>,
+    event: &CallEvent,
+    now_ms: i64,
+) -> Option<SipResponse> {
     let CallEvent::Sip { message, src, .. } = event else { return None };
     match (message.as_ref(), call) {
         (SipMessage::Request(req), Some(call)) if acknowledges(call, req) => {
-            let mut resp = super::responses::build_200(req).ok()?;
+            let answer = answer_in_prack(call, req, &ctx.ending_config_of(call), now_ms);
+            let mut resp = super::responses::build_prack_200(req, answer).ok()?;
             ctx.rewrite_answer(call, req, *src, &mut resp);
             Some(resp)
         }
