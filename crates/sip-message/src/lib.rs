@@ -72,6 +72,8 @@ pub mod payload;
 pub mod preparse;
 pub mod probe_signature;
 pub mod projection;
+#[cfg(feature = "media")]
+pub mod rebodied;
 pub mod received;
 pub mod refer_to;
 pub mod remote_target;
@@ -88,6 +90,10 @@ pub mod sdp_doc;
 pub mod sdp_form;
 pub mod sdp_layout;
 mod sdp_octets;
+#[cfg(feature = "media")]
+pub mod sdp_sealed;
+#[cfg(feature = "media")]
+pub mod sdp_secure;
 pub mod sdp_session;
 #[cfg(feature = "sniff")]
 pub mod sdp_stream;

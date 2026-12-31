@@ -49,7 +49,7 @@ pub enum StreamAddress {
 /// Whether `media` is the kind of stream a description anchors: an audio
 /// stream on a port other than 0 (RFC 3264 §5.1). The first such stream of a
 /// description is its anchored one.
-fn is_anchored_stream(media: &MediaLine) -> bool {
+pub(crate) fn is_anchored_stream(media: &MediaLine) -> bool {
     media.r#type.eq_ignore_ascii_case("audio") && is_active(media)
 }
 
@@ -128,9 +128,9 @@ pub fn anchor_description(sdp: &[u8], at: SocketAddr) -> Vec<u8> {
     out
 }
 
-/// Where [`anchor_description`]'s line walk stands.
+/// Where the line walk of a description stands, by its anchored stream.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Walk {
+pub(crate) enum Walk {
     /// Before the first `m=` line.
     Session,
     /// Inside a media block before the anchored stream's.
@@ -149,16 +149,21 @@ enum Written {
 }
 
 impl Walk {
+    /// Where the walk stands past the `m=` line `media`.
+    pub(crate) fn past(self, media: &MediaLine) -> Self {
+        let met = matches!(self, Walk::Anchored | Walk::After);
+        match (met, is_anchored_stream(media)) {
+            (false, true) => Walk::Anchored,
+            (false, false) => Walk::Before,
+            (true, _) => Walk::After,
+        }
+    }
+
     /// The `m=` line of `value` as it is written, and where the walk stands
     /// inside its block.
     fn media(self, value: &[u8], port: u16) -> (Written, Walk) {
         let media = media_line(&String::from_utf8_lossy(value));
-        let met = matches!(self, Walk::Anchored | Walk::After);
-        let next = match (met, is_anchored_stream(&media)) {
-            (false, true) => Walk::Anchored,
-            (false, false) => Walk::Before,
-            (true, _) => Walk::After,
-        };
+        let next = self.past(&media);
         let written = match (next, is_active(&media)) {
             (Walk::Anchored, _) => Written::As(with_port(value, port)),
             (_, true) => Written::As(with_port(value, 0)),
