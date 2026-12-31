@@ -6,28 +6,28 @@
 //! configured tick, shortened to fit the lease: [`LimiterLease`]), every key
 //! due, [`RefreshBatchConfig::max`] keys and a bounded body per request, one
 //! request at a time, under the client's refresh budget, each carrying the set
-//! its call last learnt it holds. Each call's answer that changes or concerns the call
-//! ([`RefreshAnswered`]: every outcome but `Extended`, and an `Extended` one
-//! stating another set than the one sent) is handed back to the call, which
-//! applies it on its own turn.
+//! its call last learnt it holds. Each call's answer that changes or concerns
+//! the call ([`RefreshAnswered`]: every outcome but `Extended`, and an
+//! `Extended` one stating another set than the one sent) is handed back to the
+//! call, which applies it on its own turn.
 //!
 //! A key marked again while due keeps its place and its expiry, and takes the
 //! latest held set, unless that mark carries none: a set the batch holds for
 //! the key, waiting or in flight, is never replaced by an empty one. A
 //! request with no usable answer puts its keys back: they wait behind the
 //! others and leave in smaller requests, behind a backoff of a tick or more
-//! (`limiter::send_order`). The limiter is one endpoint, so the backoff
-//! is the batch's, not the entry's. A call it refuses alone is given up after a
-//! few tries. Bounds: an entry due for one lease from its first mark is given up (the call's own refresh marks it again every
-//! period), the lease being the limiter's as the worker last learnt it
-//! ([`LimiterLease`]); a mark onto a full batch gives up the oldest entry
-//! waiting, and the release of a call forgets its entry, so an ended call's set is never
-//! refreshed after its release was queued; each is counted. An entry is
-//! a key, its call and its held set. The batch is not replicated:
-//! a worker that dies loses it, a call a peer materialises marks itself, and
-//! the peer that reads the worker gone marks its other calls with no set
-//! (`router::survivor_refresh`): such a refresh only extends, and its answer
-//! is handed to no call.
+//! (`limiter::send_order`). The limiter is one endpoint, so the backoff is the
+//! batch's, not the entry's. A call it refuses alone is given up after a few
+//! tries. Bounds: an entry due for one lease from its first mark is given up
+//! (the call's own refresh marks it again every period), the lease being the
+//! limiter's as the worker last learnt it ([`LimiterLease`]); a mark onto a
+//! full batch gives up the oldest entry waiting, and the release of a call
+//! forgets its entry, so an ended call's set is never refreshed after its
+//! release was queued; each is counted. An entry is a key, its call and its
+//! held set. The batch is not replicated: a worker that dies loses it, a call a
+//! peer materialises marks itself, and the peer that reads the worker gone
+//! marks its other calls with no set (`router::survivor_refresh`): such a
+//! refresh only extends, and its answer is handed to no call.
 //!
 //! `RefreshBatch::hold` and `RefreshBatch::resume` are the seam the
 //! worker's circuit breaker drives: while held nothing is sent, entries are
@@ -366,12 +366,12 @@ impl RefreshBatch {
         }
     }
 
-    /// Wait for a key that may leave (a mark, a resume, the end of a backoff;
-    /// a change of the lease moves the first entry's deadline), collect for one tick (cut short by a
-    /// resume, and none behind a backoff), then send every key that may leave;
-    /// a request with no usable answer backs off, and its keys wait for a later
-    /// round ([`SendOrder`]). A refused request's keys go again in the same
-    /// round, but a key refused alone.
+    /// Wait for a key that may leave (a mark, a resume, the end of a backoff; a
+    /// change of the lease moves the first entry's deadline), collect for one
+    /// tick (cut short by a resume, and none behind a backoff), then send every
+    /// key that may leave; a request with no usable answer backs off, and its
+    /// keys wait for a later round ([`SendOrder`]). A refused request's keys go
+    /// again in the same round, but a key refused alone.
     async fn send(self: Arc<Self>) {
         let mut lease = self.config.lease.changes();
         loop {
@@ -417,29 +417,30 @@ impl RefreshBatch {
     /// tick at least.
     fn unanswered(&self) {
         let tick = self.tick();
-        self.lock().sends.unanswered(tick);
-        self.put_back();
+        let mut due = self.lock();
+        due.sends.unanswered(tick);
+        self.put_back(&mut due);
     }
 
     /// The limiter refused the request in flight: its keys wait again, but one
     /// it refuses alone for the last time, given up.
     fn refused(&self) {
         let tick = self.tick();
-        if self.lock().sends.refused(tick).is_some() {
-            self.give_up_refused();
+        let mut due = self.lock();
+        if due.sends.refused(tick).is_some() {
+            self.give_up_refused(&mut due);
         } else {
-            self.put_back();
+            self.put_back(&mut due);
         }
     }
 
     /// Give up the request in flight, a key the limiter refuses alone.
-    fn give_up_refused(&self) {
-        let mut due = self.lock();
+    fn give_up_refused(&self, due: &mut Due) {
         for _ in std::mem::take(&mut due.in_flight) {
             self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Refused);
             tracing::warn!("the limiter refuses this call's refresh; it is given up");
         }
-        self.publish(&due);
+        self.publish(due);
     }
 
     /// The tick under the current lease.
@@ -528,9 +529,10 @@ impl RefreshBatch {
     }
 
     /// Put the request in flight back: each key not forgotten waits at its
-    /// own place, unless the call marked it again meanwhile.
-    fn put_back(&self) {
-        let mut due = self.lock();
+    /// own place, unless the call marked it again meanwhile. Under the lock the
+    /// failure was told to [`SendOrder`] in: a resume between the two would find
+    /// the keys nowhere.
+    fn put_back(&self, due: &mut Due) {
         let in_flight = std::mem::take(&mut due.in_flight);
         let mut kept = 0;
         for (key, entry) in in_flight {
@@ -541,7 +543,7 @@ impl RefreshBatch {
             kept += 1;
         }
         self.metrics.limiter().count_refresh_retries(kept);
-        self.publish(&due);
+        self.publish(due);
     }
 
     /// Give up every entry due for one lease.

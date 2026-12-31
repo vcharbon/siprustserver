@@ -159,8 +159,8 @@ impl Puller {
     /// takeover copy hears each drop as its primary's applied `Delete`
     /// (ADR-0047 D7); on the Reclaim flow the router is told of each drop as
     /// of a backup's applied delete (ADR-0047 D8), ahead of the bulk reclaim.
-    /// A copy whose drop panics is spared, and the sweep goes on. Counted on `b2bua_repl_bootstrap_swept_total` and lined once when any
-    /// copy went.
+    /// A copy whose drop panics is spared, and the sweep goes on. Counted on
+    /// `b2bua_repl_bootstrap_swept_total` and lined once when any copy went.
     pub(super) async fn sweep_uncarried(&self, pass: PassId, at: Watermark) {
         let mut swept = 0u64;
         for (call_ref, copy) in self.carried.caught_up(pass, at.gen) {

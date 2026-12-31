@@ -15,8 +15,8 @@
 //! budget at most, once a backoff. A backoff doubles with each consecutive
 //! failure and an answer ends it. No number of unanswered requests gives a
 //! call up, its lease does, and the end of an outage the breaker saw
-//! ([`SendOrder::limiter_is_back`]) clears them all. A call the limiter answers with an error, alone,
-//! [`REFUSALS_ALONE`] times is given up.
+//! ([`SendOrder::limiter_is_back`]) clears them all. A call the limiter answers
+//! with an error, alone, [`REFUSALS_ALONE`] times is given up.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
