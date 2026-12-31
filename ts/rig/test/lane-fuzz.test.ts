@@ -16,23 +16,18 @@ const partiesIn = (addresses: Readonly<Record<string, string>>): LaneFuzz.Partie
 
 describe("the addresses of the parties of a drawn call", () => {
   it.each([
-    ["a neighbour port for each one absent", { called: "192.0.2.1:5071" }, ["192.0.2.1:5070", "192.0.2.1:5071", "192.0.2.1:5072"]],
-    ["an IPv6 host kept bracketed", { called: "[2001:db8::1]:5071" }, ["[2001:db8::1]:5070", "[2001:db8::1]:5071", "[2001:db8::1]:5072"]],
-    ["the caller stated alone", { called: "192.0.2.1:5071", caller: "192.0.2.2:5071" }, ["192.0.2.2:5071", "192.0.2.1:5071", "192.0.2.1:5072"]],
-    ["the transfer target stated alone", { called: "192.0.2.1:5071", transfer: "192.0.2.3:5071" }, ["192.0.2.1:5070", "192.0.2.1:5071", "192.0.2.3:5071"]],
-    ["no port before needed", { called: "192.0.2.1:1", caller: "192.0.2.2:1" }, ["192.0.2.2:1", "192.0.2.1:1", "192.0.2.1:2"]],
-    ["no port after needed", { called: "192.0.2.1:65535", transfer: "192.0.2.3:65535" }, ["192.0.2.1:65534", "192.0.2.1:65535", "192.0.2.3:65535"]]
+    ["a neighbour port for each one absent", { called: "[2001:db8::1]:5071" }, ["[2001:db8::1]:5070", "[2001:db8::1]:5071", "[2001:db8::1]:5072"]],
+    ["the stated one for each other, in one spelling", { called: "192.0.2.1:1", caller: "192.0.2.2:05071", transfer: "[2001:DB8:0::3]:5071" }, ["192.0.2.2:5071", "192.0.2.1:1", "[2001:db8::3]:5071"]]
   ])("%s", (_, table, [caller, called, transfer]) => {
     expect(partiesIn(table)).toEqual({ caller, called, transfer })
   })
 
   it.each([
-    ["no port before", { called: "192.0.2.1:1" }, "fuzz.called: 192.0.2.1:1"],
-    ["no port after", { called: "192.0.2.1:65535" }, "fuzz.called: 192.0.2.1:65535"],
-    ["the caller on the called party's address", { called: "192.0.2.1:5071", caller: "192.0.2.1:5071" }, "fuzz: 192.0.2.1:5071"],
-    ["the caller on the transfer target's neighbour port", { called: "192.0.2.1:5071", caller: "192.0.2.1:5072" }, "fuzz: 192.0.2.1:5072"],
-    ["a called party on no port", { called: "192.0.2.1:0", caller: "192.0.2.2:5071", transfer: "192.0.2.3:5071" }, "fuzz: 192.0.2.1:0"]
-  ])("%s refuses the file, by its name", (_, table, why) => {
-    expect(partiesIn(table)).toMatch(new RegExp(`lanes/lab\\.toml.*${why.replaceAll(".", "\\.")}`, "s"))
+    ["as it is spelled", { called: "192.0.2.1:5071", caller: "192.0.2.1:5071" }],
+    ["with a port spelled otherwise", { called: "192.0.2.1:5071", caller: "192.0.2.1:05071" }],
+    ["with a host spelled otherwise", { called: "[2001:db8::1]:5071", transfer: "[2001:db8:0:0:0:0:0:1]:5071" }],
+    ["by a neighbour port", { called: "192.0.2.1:5071", caller: "192.0.2.1:5072" }]
+  ])("two parties never share one address, %s", (_, table) => {
+    expect(partiesIn(table)).toMatch(/stands for two of/)
   })
 })

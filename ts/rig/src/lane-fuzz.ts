@@ -25,7 +25,8 @@
  * A lane without the table runs no drawn call.
  */
 import * as Schema from "effect/Schema"
-import { HostPort, MAX_PORT, portOf } from "./host-port.js"
+import { isIP, isIPv6 } from "node:net"
+import { HostPort, hostOf, MAX_PORT, portOf } from "./host-port.js"
 import { Text } from "./manifest-file.js"
 
 /** What the generator tells its calls apart by. */
@@ -45,7 +46,11 @@ export const Table = Schema.Struct({
 })
 export interface Table extends Schema.Schema.Type<typeof Table> {}
 
-const at = (address: string, port: number): string => `${address.slice(0, address.lastIndexOf(":"))}:${port}`
+/** `address` in its one spelling, on the port `port` where given: its port without leading zeros, an IPv6 host compressed. */
+const spelled = (address: string, port = portOf(address)): string => {
+  const host = hostOf(address)
+  return `${isIPv6(host) ? new URL(`http://[${host}]`).hostname : host}:${port}`
+}
 
 /** Where the generator binds each party of its calls. */
 export interface Parties {
@@ -54,10 +59,14 @@ export interface Parties {
   readonly transfer: string
 }
 
-/** The addresses the generator binds on the lane: those the table states, a neighbour port of `called` for each other one. */
+/** The addresses the generator binds on the lane: those the table states, a neighbour port of `called` for each other one; an address has one spelling, whatever the file's. */
 export const partiesOf = ({ called, caller, transfer }: Pick<Table, "called" | "caller" | "transfer">): Parties => {
   const port = portOf(called)
-  return { caller: caller ?? at(called, port - 1), called, transfer: transfer ?? at(called, port + 1) }
+  return {
+    caller: caller === undefined ? spelled(called, port - 1) : spelled(caller),
+    called: spelled(called),
+    transfer: transfer === undefined ? spelled(called, port + 1) : spelled(transfer)
+  }
 }
 
 /** {@link partiesOf} as a list. */
@@ -69,6 +78,8 @@ export const addressesOf = (table: Pick<Table, "called" | "caller" | "transfer">
 /** Why `table` does not hold, or `undefined`. */
 export const meaningOf = (table: Table): string | undefined => {
   const { called, caller, extract, header, match, transfer } = table
+  const named = [called, caller, transfer].find((one) => one !== undefined && isIP(hostOf(one)) === 0)
+  if (named !== undefined) return `fuzz: ${named}: the generator resolves no name: state an IP address`
   const port = portOf(called)
   if (caller === undefined && port < 2) return `fuzz.called: ${called}: the generator binds the port before too, as the caller, where fuzz.caller states none`
   if (transfer === undefined && port >= MAX_PORT) return `fuzz.called: ${called}: the generator binds the port after too, as the transfer target, where fuzz.transfer states none`
