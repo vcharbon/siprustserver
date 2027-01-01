@@ -41,7 +41,7 @@ export type PathInput = Command.Command.Config.Infer<typeof pathFlags>
 /** The lane to drive, the deployment's default where the line names none. */
 export const laneFlag = (facts: CliFacts) =>
   Flag.string("lane").pipe(
-    Flag.withDescription("The lane to drive"),
+    Flag.withDescription(`The lane to drive (default: ${facts.defaultLane})`),
     Flag.withDefault(facts.defaultLane)
   )
 

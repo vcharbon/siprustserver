@@ -49,6 +49,19 @@ export const lines = (resolution: Resolver.Resolution, why: (token: string) => s
     : [])
 ]
 
+/** What an id may come to, and the exit codes. */
+const READING = [
+  "One block per id: `resolved` names the call, its capture and the cut naming it. Else why not:",
+  "  refused      the cut refused the call: each reason's token, and what it means",
+  "  ambiguous    several calls bear the name, listed: name the capture",
+  "  a-run        a run, not a call: give runN/caseN",
+  "  a-capture    a capture, not a call: give <capture>-caseN",
+  "  pre-rebuild  an id from before the store was rebuilt, when every id restarted",
+  "  not-found    no cut, run or Call-ID holds it",
+  "",
+  "EXIT  0 every id resolved to one call; 1 one did not"
+].join("\n")
+
 export const command = (facts: CliFacts) =>
   Command.make("case", flags, (input) =>
     Effect.gen(function*() {
@@ -63,4 +76,6 @@ export const command = (facts: CliFacts) =>
         }
       }
       yield* exit(resolutions.every((one) => one.status === "resolved") ? 0 : 1)
-    })).pipe(Command.withDescription(`Every cited form of a case id, read back to its call\n\n${facts.frontDoors}`))
+    })).pipe(Command.withDescription(
+      `Every cited form of a case id, read back to its call\n\n${READING}\n\n${facts.frontDoors}`
+    ))

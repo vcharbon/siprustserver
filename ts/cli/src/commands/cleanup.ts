@@ -19,6 +19,7 @@ import * as Retention from "@sip/corpus/housekeeping/retention"
 import * as Effect from "effect/Effect"
 import { Command, Flag } from "effect/unstable/cli"
 import { pathFlags } from "../flags.js"
+import { wrapped } from "../help.js"
 import { overridesOf, pathsOf } from "../options.js"
 
 export const flags = {
@@ -67,4 +68,12 @@ export const command = () =>
         keepHours: input.keep,
         forgetUnrecorded: input.forgetUnrecorded
       })
-    })).pipe(Command.withDescription("The retention pass, by hand; --rebuild-cache drops the content cache alone"))
+    })).pipe(Command.withDescription(
+      `The retention pass, by hand; --rebuild-cache drops the content cache alone\n\n${
+        wrapped(
+          "Every sweep ends with this pass (--no-cleanup on its line skips it). It drops the files of a simulated " +
+            "lane's run past --keep hours, which a replay remakes in seconds, and never its row. It keeps those of a " +
+            "real-clock lane, of a call's current run, of a pinned or still open run, and of one a ticket names."
+        )
+      }`
+    ))

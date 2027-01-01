@@ -77,6 +77,7 @@
  * `ingest/adopt.ts`); a named capture no cut has taken is then cut, and the
  * replay pins the prep that cut opened (`replay/first-cut.ts`).
  */
+import { Confrontation } from "@sip/contracts"
 import { neverCut } from "@sip/corpus/cut/cut-staleness"
 import { afterSweep } from "@sip/corpus/housekeeping/cleanup"
 import * as Adopt from "@sip/corpus/ingest/adopt"
@@ -106,6 +107,7 @@ import * as Option from "effect/Option"
 import { Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { collectionFlag, triageFlags, withCollection } from "../flags.js"
+import { meaning, RUN_FILES, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { paramsRefusal, replayOptionsOf, requestOptionsOf, USAGE_TAIL } from "../options.js"
 import * as Refusals from "../refusals.js"
@@ -540,9 +542,28 @@ const main = Effect.fn("Replay.main")(function*(facts: CliFacts, input: Input) {
     : yield* requestMain(facts, input, input.request.value)
 })
 
+/** How the closing lines read, where the run's files are, and the exit codes. */
+const READING = [
+  wrapped(
+    "One line closes each capture. `cells`, `failed` and `skipped` (the document blocks the lane) count calls; the " +
+      "others count differences from the capture, summed over those calls, by class. On a lane that only records " +
+      "them, `unlisted` and `unknown` stand beside `failed=0`: read them all the same. The class:"
+  ),
+  wrapped(meaning(Confrontation.RecordClass)),
+  "",
+  RUN_FILES,
+  "",
+  "EXIT",
+  "  0    every capture ran to its end, whatever its calls came to: read `failed`, not the exit",
+  "  1    a capture ended in an error (under --known, with --strict alone), the system still held a",
+  "       call when its batch ended, or a batch process died",
+  "  2    refused before any call, saying why",
+  `  ${INTERRUPTED_EXIT}  stopped before its last call`
+].join("\n")
+
 export const command = (facts: CliFacts) =>
   Command.make("replay", flags(facts), (input) => withCollection(input.collection, main(facts, input)).pipe(Effect.flatMap(exit))).pipe(
     Command.withDescription(
-      `The replay alone: a standing cut or a request driven against one lane\n\n${facts.frontDoors}`
+      `The replay alone: a standing cut or a request driven against one lane\n\n${READING}\n\n${facts.frontDoors}`
     )
   )
