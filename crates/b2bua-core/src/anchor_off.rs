@@ -49,6 +49,11 @@ pub(crate) fn exchange_opened(_call: &mut Call) {}
 /// Leaves the call as it is.
 pub(crate) fn offer_refused(_call: &mut Call, _leg_id: &str) {}
 
+/// True: no call carries an anchor, so an offer shows all it moves.
+pub(crate) fn offer_moves_nothing(_call: &Call, _leg_id: &str) -> bool {
+    true
+}
+
 /// Leaves the call and its effects as they are.
 pub(crate) fn state_far_addresses(_call: &mut Call, _effects: &mut HandlerEffects) {}
 
