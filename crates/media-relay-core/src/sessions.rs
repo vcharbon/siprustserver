@@ -93,6 +93,7 @@ impl MediaSessions {
         if state.stated == Some(far) {
             return Ok(FarChange::Unchanged);
         }
+        state.facing.state(&far, false);
         state.state_far(far, now);
         Ok(FarChange::Changed)
     }

@@ -55,8 +55,10 @@ pub enum Unsealed {
     /// Its number is far from its source's others, which no restart explains
     /// yet (`numbering`).
     Unconfirmed,
-    /// From one more source than a key takes
-    /// ([`MAX_SOURCES`](crate::MAX_SOURCES)), or past what the key serves.
+    /// A new source, past those its party has sealed under the key
+    /// ([`PARTY_SOURCES`](crate::PARTY_SOURCES)), past the key's
+    /// ([`SENT_SOURCES`](crate::SENT_SOURCES)) or of a party another has
+    /// followed since; or past what the key serves.
     KeySpent,
 }
 

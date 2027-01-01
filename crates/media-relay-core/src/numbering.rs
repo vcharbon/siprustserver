@@ -6,6 +6,10 @@
 //! after the highest sent, its index with it. Until then the far numbers are
 //! not sent, and none is kept. Of two sources that speak in turns under one
 //! SSRC, neither silent, the first heard alone is sent.
+//!
+//! Limits: one that starts again fewer than 100 numbers behind where it was is
+//! refused until it passes the highest sent, and a receiver report crosses as it
+//! is, so one on a renumbered source names the numbers it left under.
 
 use std::time::Duration;
 

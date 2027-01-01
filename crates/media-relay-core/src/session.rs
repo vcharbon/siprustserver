@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::answers::DropReason;
 use crate::counters::SideCounters;
 use crate::direction::Direction;
+use crate::facing::Facing;
 use crate::ids::{Component, PortPair, Side};
 use crate::security::Security;
 use crate::source::{Held, Window};
@@ -80,6 +81,7 @@ impl FarAddress {
 pub(crate) struct SideState {
     pub(crate) ports: PortPair,
     pub(crate) stated: Option<FarAddress>,
+    pub(crate) facing: Facing,
     pub(crate) held_rtp: Option<Held>,
     pub(crate) held_rtcp: Option<Held>,
     pub(crate) window: Window,
@@ -91,6 +93,7 @@ impl SideState {
         Self {
             ports,
             stated: None,
+            facing: Facing::default(),
             held_rtp: None,
             held_rtcp: None,
             window: Window::default(),

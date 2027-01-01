@@ -4,6 +4,7 @@
 mod crossing;
 mod learned;
 mod numbers;
+mod places;
 mod refused;
 mod renewed;
 mod scene;

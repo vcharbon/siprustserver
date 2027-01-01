@@ -1,6 +1,6 @@
 //! What a secured side refuses, and that a refused datagram moves nothing.
 
-use media_relay_core::{Component, DropReason, Side, SideCounters};
+use media_relay_core::{DropReason, Side, SideCounters};
 use srtp::{Protector, Suite};
 
 use super::scene::{key, rtcp, rtp, sealed_by, Scene};
@@ -101,27 +101,19 @@ fn forgeries_hold_off_no_inactivity_notice() {
     assert_eq!(notice.session(), SESSION);
 }
 
-/// What a side takes of sources is bounded, and the bound is the key's.
+/// What a side hears of sources is bounded, and the bound is the key's.
 #[test]
-fn a_source_past_the_places_of_a_key_is_refused_each_way() {
+fn a_source_past_the_places_of_a_party_key_is_refused() {
     let suite = Suite::AeadAes128Gcm;
     let (mut scene, mut alice) = Scene::alice_secured(suite);
     let places = u32::from(media_relay_core::MAX_SOURCES.get());
     for ssrc in 0..places {
         let sealed = alice.sealed(&rtp(ssrc, 1, u64::from(ssrc)));
         scene.crosses(Side::A, ALICE, &sealed, 20);
-        let plain = rtp(ssrc, 1, u64::from(ssrc));
-        scene.crosses(Side::B, crate::support::BOB_STATED, &plain, 20);
     }
     let mut wider = Protector::new(key(suite, 2), 999.try_into().unwrap());
     let sealed = sealed_by(&mut wider, &rtp(places, 1, 1));
     assert_eq!(scene.refusal(Side::A, ALICE, &sealed, 40), DropReason::KeySpent);
-
-    let plain = rtp(places, 1, 1);
-    let bob = crate::support::BOB_STATED;
-    let queued = scene.decided((Side::B, Component::Rtp), bob, &plain, at_ms(40)).unwrap();
-    assert_eq!(scene.left(queued), Err(media_relay_core::Unsealed::KeySpent));
-    assert_eq!(scene.report().a.unwrap().counters.unsealed.key_spent, 1);
 }
 
 /// The suites print no key, nor does a session that holds them.

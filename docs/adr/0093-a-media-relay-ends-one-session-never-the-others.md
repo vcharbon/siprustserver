@@ -82,7 +82,10 @@ keys of another epoch. Each key of the relay's own opens one context, whatever i
 it a source keeps its index until the key goes. One that starts its numbers again under its SSRC goes
 on from the highest sent, in a header rewritten for that alone, once the next number confirms it and
 what it was has been silent 100 ms (provisional). Until then its datagrams are dropped, and none is
-held. Of two sources in turns under one SSRC, the first alone is sent.
+held. Of two sources in turns under one SSRC, the first alone is sent. A source is never forgotten
+under a key, and one in the clear can be forged: each party stated for a side has places for 256
+sources under the other side's key, 4,096 a key in all (both provisional), so none spends the next
+one's. Past either a new source is dropped and counted, and those known go on.
 
 A party's key keeps its context for the session's life, 32 of them a side (provisional), so a
 recording is refused after any renewal or move. Stated limits:
@@ -90,12 +93,8 @@ recording is refused after any renewal or move. Stated limits:
 - A party that moves, keeps its key and starts its rollover counters again is not heard once it was
   past its first rollover: RFC 4568 §7.1.4 has it change its key.
 - A loss of 2^15 packets of a source leaves it unheard until its counters start again under a new key.
-- A source that starts again fewer than 100 numbers behind where it was is refused until it passes
-  the highest sent.
 - A learned secured side has no window: it follows each newest authentic datagram. One who delivers
   the party's datagrams before the party does receives what is sent to it, sealed, until the next.
-- Receiver reports cross as they are, so toward a renumbered source they name the numbers it left
-  under.
 
 ### 6. The relay knows neither SIP nor the B2BUA
 
@@ -118,7 +117,6 @@ dropped and counted: once a renewal is answered, nothing is handed to the networ
 - A relay on the unspecified IP cannot know its own addresses: its host states them, or it is refused.
   An address a translator gives the relay is stated too, or a loop through it is not seen.
 - A subnet's broadcast address is taken for a host's, the relay knowing no prefix.
-- No datagram is too long for the cipher: a port's receive buffer, 64 KiB, is the bound.
 - A session that is flooded loses its own media. The relay does not end it.
 - An owner that does not start, or that a panic outside a session's step ends, ends the relay at
   once: every session is told gone, the ports are unbound and the handles answer that it is closed.

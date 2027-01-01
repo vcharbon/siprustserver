@@ -12,6 +12,7 @@ use crate::datagram::dropped;
 use crate::ids::{Component, Place, Side};
 use crate::inbound::{Inbound, Opened};
 use crate::leaving::Leaving;
+use crate::outbound::Said;
 use crate::security::Security;
 use crate::session::{Session, SideState};
 use crate::sessions::MediaSessions;
@@ -185,6 +186,7 @@ impl Session {
             Side::B => (&mut self.b, &mut self.a, b, a),
         };
         let arrival = arrival.as_mut()?;
+        let party = arrival.facing.party;
         let inbound = keys.outbound.is_some().then_some(&mut keys.inbound);
         let refused = |arrival: &mut SideState, reason| {
             Some(Arrival::Drop(dropped(&mut arrival.counters, reason)))
@@ -211,7 +213,7 @@ impl Session {
             departure.counters.sends(len, is_rtcp);
         }
         self.last_activity = self.last_activity.max(now);
-        let leaving = Leaving::toward(place, toward.epoch, now);
+        let leaving = Leaving::toward(place, toward.epoch, Said { arrived: now, party });
         let from = departure.ports.port(place.component);
         Some(Arrival::Forward(Forward { from, to, carried, leaving }))
     }

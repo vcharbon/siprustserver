@@ -8,30 +8,31 @@ use rtp_wire::Demux;
 use crate::answers::Unsealed;
 use crate::arrival::{copied, Carried};
 use crate::ids::{Place, SessionId, Side};
+use crate::outbound::Said;
 use crate::session::Session;
 use crate::sessions::MediaSessions;
 
 /// A datagram decided toward a side and not sent yet: the side, the epoch of its
-/// keys (`security`) and the instant the datagram arrived. It holds no key, and
-/// seals one datagram.
+/// keys (`security`), the party it is from (`facing`) and the instant it
+/// arrived. It holds no key, and seals one datagram.
 #[derive(Debug)]
 pub struct Leaving {
     session: SessionId,
     side: Side,
     epoch: u64,
-    arrived: Duration,
+    said: Said,
 }
 
 impl Leaving {
-    /// Of the datagram that arrived at `place` at `arrived`, toward the other
+    /// Of the datagram that arrived at `place`, `said` there, toward the other
     /// side, in `epoch` of its keys.
-    pub(crate) fn toward(place: Place, epoch: u64, arrived: Duration) -> Self {
-        Self { session: place.session, side: place.side.other(), epoch, arrived }
+    pub(crate) fn toward(place: Place, epoch: u64, said: Said) -> Self {
+        Self { session: place.session, side: place.side.other(), epoch, said }
     }
 
     /// In a session neither of whose sides was ever secured.
     pub(crate) fn in_the_clear(place: Place, arrived: Duration) -> Self {
-        Self::toward(place, 0, arrived)
+        Self::toward(place, 0, Said { arrived, party: 0 })
     }
 }
 
@@ -59,7 +60,7 @@ impl Session {
     /// [`MediaSessions::seal`] of the datagram whose bytes are `carried`.
     pub(crate) fn seal(
         &mut self,
-        &Leaving { side, epoch, arrived, .. }: &Leaving,
+        &Leaving { side, epoch, said, .. }: &Leaving,
         carried: Carried,
         datagram: &[u8],
         room: &mut Vec<u8>,
@@ -73,7 +74,7 @@ impl Session {
                     if carried == Carried::AsGiven {
                         copied(datagram, room);
                     }
-                    outbound.seal(room, arrived)
+                    outbound.seal(room, said)
                 }
             },
             _ => Err(Unsealed::Withdrawn),

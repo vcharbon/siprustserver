@@ -1,13 +1,14 @@
 //! A packet of a source heard before allocates nothing on its way through, in
-//! the clear or under keys, taken or refused.
+//! the clear or under keys, taken or refused; and the room every source a key
+//! has a place for takes is bounded.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use alloc_counter::{events_on_this_thread, CountingAlloc};
+use alloc_counter::{events_on_this_thread, measure, CountingAlloc};
 use media_relay_core::{
     Component, Crossing, DropReason, FarAddress, FarKeys, MediaSessions, OurKey, Place, PortPair,
-    RelayConfig, SessionId, Side, SideSecurity, MAX_SOURCES,
+    RelayConfig, SessionId, Side, SideSecurity, Unsealed, MAX_SOURCES, PARTY_SOURCES, SENT_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
 
@@ -92,4 +93,41 @@ fn a_packet_of_a_known_source_allocates_nothing() {
         });
         assert_eq!(events, 0, "{secured:?}");
     }
+}
+
+/// As many sources as a key of ours seals for, of parties one after the other:
+/// what they take, and that one more takes nothing.
+#[test]
+fn the_sources_of_a_key_of_ours_take_640_kib_at_most() {
+    let mut media = sessions(None);
+    let suite = Suite::AeadAes256Gcm;
+    let granted = vec![OurKey { tag: 1, key: key(suite, 2) }];
+    media.secure(ID, Side::B, SideSecurity::Secured(granted)).unwrap();
+    let keys = FarKeys { ours: 1, party: &key(suite, 12) };
+    let [_, bob] = addresses();
+    media.expect_secured_far(ID, Side::B, FarAddress::new(bob), keys, Duration::ZERO).unwrap();
+
+    let place = Place { session: ID, side: Side::A, component: Component::Rtp };
+    let mut room = Vec::with_capacity(1_024);
+    let mut port = 6_000;
+    let mut crosses = |ssrc: u32| {
+        if ssrc % PARTY_SOURCES as u32 == 0 {
+            port += 2;
+            let far = FarAddress::new(SocketAddr::new([192, 0, 2, 11].into(), port));
+            media.expect_far(ID, Side::A, far, Duration::ZERO).unwrap();
+        }
+        let src = SocketAddr::new([192, 0, 2, 11].into(), port);
+        let mut packet = rtp(1);
+        packet[8..12].copy_from_slice(&ssrc.to_be_bytes());
+        media.cross(place, src, &packet[..LEN], &mut room, Duration::ZERO)
+    };
+    let places = u32::from(SENT_SOURCES.get());
+    let ((), cost) = measure(|| {
+        for ssrc in 0..places {
+            assert!(matches!(crosses(ssrc), Crossing::Send { .. }), "{ssrc}");
+        }
+    });
+    assert!(cost.bytes < 640 * 1_024, "{} bytes", cost.bytes);
+    let (sent, events) = events_on_this_thread(|| crosses(places));
+    assert_eq!((sent, events), (Crossing::Unsealed(Unsealed::KeySpent), 0));
 }

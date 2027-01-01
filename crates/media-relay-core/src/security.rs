@@ -18,8 +18,8 @@ use crate::session::{FarAddress, SideState};
 use crate::sessions::MediaSessions;
 use crate::source::Window;
 
-/// The sources one key takes, each way: provisional. A source keeps its place as
-/// long as the key.
+/// The sources one key of a party's is heard of: provisional. A source keeps its
+/// place as long as the key.
 pub const MAX_SOURCES: NonZeroU16 = match NonZeroU16::new(64) {
     Some(sources) => sources,
     None => NonZeroU16::MIN,
@@ -155,6 +155,7 @@ impl MediaSessions {
         if same_key && state.stated == Some(far) {
             return Ok(FarChange::Unchanged);
         }
+        state.facing.state(&far, !same_key);
         state.state_far(far, now);
         Ok(FarChange::Changed)
     }

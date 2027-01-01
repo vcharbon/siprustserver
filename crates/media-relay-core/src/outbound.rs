@@ -3,16 +3,36 @@
 //! Each key given for an epoch of the side is used in one context: the side's
 //! first statement takes the one it names and drops the others, and no later
 //! one opens another. So an index is sent once under it, whatever is stated.
+//!
+//! A source takes a place under the key when its first datagram is sealed, for
+//! as long as the key lives: forgotten, its indices would be used again. What
+//! arrives in the clear can name any source, so the places are shared out:
+//! [`PARTY_SOURCES`] to each party that faces the side
+//! ([`Facing`](crate::facing::Facing)), [`SENT_SOURCES`] in all. Past either a
+//! new source is not sent, and those that have a place go on. So no party
+//! takes the places of the one after it, but for the last of a key's.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 use std::time::Duration;
 
-use rtp_wire::{demux, Demux, RtpPacket, Ssrc};
-use srtp::{Protector, Refusal, Suite};
+use rtp_wire::{demux, Demux, RtpPacket, Seq, Ssrc};
+use srtp::{Refusal, ShortProtector, Suite};
 
 use crate::answers::{ExpectFarError, Unsealed};
 use crate::numbering::Numbering;
-use crate::security::{OurKey, MAX_SOURCES};
+use crate::security::OurKey;
+
+/// The sources one key of ours seals for: provisional. All of them take 640 KiB
+/// at most, each its part when it is first sealed.
+pub const SENT_SOURCES: NonZeroU16 = match NonZeroU16::new(4_096) {
+    Some(sources) => sources,
+    None => NonZeroU16::MIN,
+};
+
+/// The sources one party has sealed under one key of ours for the other:
+/// provisional.
+pub const PARTY_SOURCES: usize = 256;
 
 /// The keys given for one epoch of a side, until one of them is spoken under.
 #[derive(Debug)]
@@ -21,12 +41,28 @@ pub(crate) enum Outbound {
     Speaking(u32, Box<Speaker>),
 }
 
-/// The one context of a key of ours, and the numbering of each source it
-/// sealed.
+/// The one context of a key of ours, the numbering of each source whose RTP it
+/// sealed, and the places of the party that faces the side.
 #[derive(Debug)]
 pub(crate) struct Speaker {
-    protector: Protector,
-    sources: BTreeMap<Ssrc, Numbering>,
+    protector: ShortProtector,
+    numberings: BTreeMap<Ssrc, Numbering>,
+    share: Share,
+}
+
+/// The places taken by the sources of `party`, the latest that had a new one.
+#[derive(Debug, Default)]
+struct Share {
+    party: u64,
+    taken: usize,
+}
+
+/// What of a datagram its sealing reads: when it arrived, and which party's it
+/// is ([`Facing`](crate::facing::Facing)).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Said {
+    pub(crate) arrived: Duration,
+    pub(crate) party: u64,
 }
 
 impl Outbound {
@@ -56,59 +92,84 @@ impl Outbound {
         let Self::Unused(ours) = self else { return };
         let named = std::mem::take(ours).into_iter().find(|ours| ours.tag == tag);
         let Some(OurKey { key, .. }) = named else { return };
-        let protector = Protector::new(key, MAX_SOURCES);
-        *self = Self::Speaking(tag, Box::new(Speaker { protector, sources: BTreeMap::new() }));
+        let protector = ShortProtector::new(key, SENT_SOURCES);
+        let (numberings, share) = (BTreeMap::new(), Share::default());
+        *self = Self::Speaking(tag, Box::new(Speaker { protector, numberings, share }));
     }
 
-    /// Seals the datagram `room` holds, arrived at `arrived`, and answers what it
+    /// Seals the datagram `room` holds, `said` as it arrived, and answers what it
     /// is.
-    pub(crate) fn seal(
-        &mut self,
-        room: &mut Vec<u8>,
-        arrived: Duration,
-    ) -> Result<Demux, Unsealed> {
-        let Self::Speaking(_, speaker) = self else { return Err(Unsealed::Withdrawn) };
-        let Speaker { protector, .. } = speaker.as_mut();
-        let len = room.len();
-        let overhead = protector.rtp_overhead().max(protector.rtcp_overhead());
-        let kind = demux(room);
-        room.resize(len.saturating_add(overhead), 0);
-        let sealed = match kind {
-            Demux::Rtp => {
-                speaker.number(room, len, arrived)?;
-                speaker.protector.protect_rtp(room, len)
-            }
-            Demux::Rtcp => speaker.protector.protect_rtcp(room, len),
-            Demux::Neither => return Err(Unsealed::Malformed),
-        };
-        let sealed = sealed.map(<[u8]>::len).map_err(unsealed)?;
-        room.truncate(sealed);
-        Ok(kind)
+    pub(crate) fn seal(&mut self, room: &mut Vec<u8>, said: Said) -> Result<Demux, Unsealed> {
+        match self {
+            Self::Speaking(_, speaker) => speaker.seal(room, said),
+            Self::Unused(_) => Err(Unsealed::Withdrawn),
+        }
     }
 }
 
 impl Speaker {
-    /// Writes the number the RTP packet of `buffer` leaves under over its own,
-    /// where the two differ.
-    fn number(&mut self, buffer: &mut [u8], len: usize, arrived: Duration) -> Result<(), Unsealed> {
-        let plain = buffer.get(..len).ok_or(Unsealed::Malformed)?;
-        let packet = RtpPacket::parse_opaque(plain).map_err(|_| Unsealed::Malformed)?;
-        let (ssrc, seq) = (packet.ssrc(), packet.seq());
-        let Some(numbering) = self.sources.get_mut(&ssrc) else {
-            if self.sources.len() >= usize::from(MAX_SOURCES.get()) {
-                return Err(Unsealed::KeySpent);
+    fn seal(&mut self, room: &mut Vec<u8>, said: Said) -> Result<Demux, Unsealed> {
+        let len = room.len();
+        let kind = demux(room);
+        let (ssrc, first) = match kind {
+            Demux::Rtp => {
+                let packet = RtpPacket::parse_opaque(room).map_err(|_| Unsealed::Malformed)?;
+                let (ssrc, seq) = (packet.ssrc(), packet.seq());
+                (ssrc, (!self.numberings.contains_key(&ssrc)).then_some(seq))
             }
-            self.sources.insert(ssrc, Numbering::starting(seq, arrived));
-            return Ok(());
+            Demux::Rtcp => (reporter(room).ok_or(Unsealed::Malformed)?, None),
+            Demux::Neither => return Err(Unsealed::Malformed),
         };
-        let sent = numbering.number(seq, arrived).ok_or(Unsealed::Unconfirmed)?;
-        if sent != seq {
-            let start = buffer.first_chunk_mut().ok_or(Unsealed::Malformed)?;
-            let [_, _, high, low] = start;
-            [*high, *low] = sent.get().to_be_bytes();
+        let is_new = !self.protector.knows(ssrc);
+        if is_new && !self.share.has_place(said.party) {
+            return Err(Unsealed::KeySpent);
         }
+        let overhead = self.protector.rtp_overhead().max(self.protector.rtcp_overhead());
+        room.resize(len.saturating_add(overhead), 0);
+        let sealed = if kind == Demux::Rtp {
+            self.number(room, ssrc, said.arrived)?;
+            self.protector.protect_rtp(room, len)
+        } else {
+            self.protector.protect_rtcp(room, len)
+        };
+        let sealed = sealed.map(<[u8]>::len).map_err(unsealed)?;
+        room.truncate(sealed);
+        if is_new {
+            self.share.taken = self.share.taken.saturating_add(1);
+        }
+        if let Some(seq) = first {
+            self.numberings.insert(ssrc, Numbering::starting(seq, said.arrived));
+        }
+        Ok(kind)
+    }
+
+    /// Writes the number the whole RTP packet of `ssrc` in `buffer` leaves under
+    /// over its own, where the two differ. The first of its source keeps its own.
+    fn number(&mut self, buffer: &mut [u8], ssrc: Ssrc, at: Duration) -> Result<(), Unsealed> {
+        let Some(numbering) = self.numberings.get_mut(&ssrc) else { return Ok(()) };
+        let [_, _, high, low] = buffer.first_chunk_mut().ok_or(Unsealed::Malformed)?;
+        let seq = Seq::new(u16::from_be_bytes([*high, *low]));
+        let sent = numbering.number(seq, at).ok_or(Unsealed::Unconfirmed)?;
+        [*high, *low] = sent.get().to_be_bytes();
         Ok(())
     }
+}
+
+impl Share {
+    /// Whether a new source of `party` may take a place. The sources of a party
+    /// before the latest take none.
+    fn has_place(&mut self, party: u64) -> bool {
+        if party > self.party {
+            *self = Self { party, taken: 0 };
+        }
+        party == self.party && self.taken < PARTY_SOURCES
+    }
+}
+
+/// The sender of the first packet of an RTCP compound.
+fn reporter(compound: &[u8]) -> Option<Ssrc> {
+    let [_, _, _, _, ssrc @ ..] = *compound.first_chunk::<8>()?;
+    Some(Ssrc::new(u32::from_be_bytes(ssrc)))
 }
 
 const fn unsealed(refusal: Refusal) -> Unsealed {
