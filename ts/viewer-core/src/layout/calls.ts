@@ -2,7 +2,7 @@
  * Call bands: which legs belong to which `calls[]` entry, and the stable
  * colour slot that call is drawn in.
  *
- * A concurrency case interleaves several calls through one flow (§4). Without
+ * A concurrency case interleaves several calls through one flow. Without
  * a per-call signal the interleaving reads as one confused sequence, so every
  * call takes a slot: its legs, its arrows and its attempt annotations carry it.
  * The slot is the call's index in `calls[]`, so it never moves between renders.

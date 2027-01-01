@@ -412,8 +412,8 @@ impl Absorption {
         std::mem::take(&mut *self.repeats.lock().unwrap())
     }
 
-    /// Every datagram sighted, in arrival order — what §14 of the pivot spec
-    /// records and what retransmission ladders are counted from.
+    /// Every datagram sighted, in arrival order: what a run's recording
+    /// holds and what retransmission ladders are counted from.
     pub fn wire_view(&self) -> Vec<WireEntry> {
         self.log.entries()
     }

@@ -5,7 +5,8 @@ capture and a test. It lists every message of a call in order, each leg's party 
 what the run must check. One interpreter replays it against any lane.
 
 - **Captured**: generated from a capture. It holds what the packets show and nothing else, so lint
-  refuses in it what a person decides: a tolerated absence, an alternative, a field check, a fault.
+  refuses in it what a person decides: an alternative, a field check, a fault, or an
+  absence tolerated without the cut naming why.
 - **Authored**: written by hand. It may use the whole format.
 
 The generator decides, the interpreter obeys: a corner case is a field of the document, and a run

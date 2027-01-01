@@ -2,12 +2,12 @@
  * Dialog tags: the simplified tag PAIR a step's message carries.
  *
  * A pivot never stores a real tag — Call-ID, tags and CSeq base are runner
- * state (§5). What a reader needs is not the value but the IDENTITY of the
+ * state. What a reader needs is not the value but the IDENTITY of the
  * dialog, and a dialog is identified by TWO tags. So every step carries a pair
  * in the shape a reader knows from the wire: `fromA1`, the tag of the party
  * that originated the leg's dialog, constant for the whole leg, and `toA1`, the
  * tag of the party that answers it, absent until that party has stated one. An
- * `early` id (§6.1) names one answering tag, so a fork reads as SAME from-token
+ * `early` id names one answering tag, so a fork reads as SAME from-token
  * with DIFFERENT to-tokens: `fromB1 · toB1` beside `fromB1 · toB2`.
  *
  * The numbering covers the WHOLE leg, not only its early window: an in-dialog

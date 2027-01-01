@@ -44,8 +44,8 @@ fn retransmits_on_a_timer(m: &MsgJson) -> bool {
 ///
 /// **A repeat is [`identical`] to what it repeats, byte for byte.** That is a
 /// necessary condition and never a sufficient one: it can only ever WITHDRAW a
-/// relation the criteria below would otherwise state. §6.9 collapses a repeat
-/// onto a `retransmits` count, and a count replays N copies of the ONE stored
+/// relation the criteria below would otherwise state. The cut collapses a
+/// repeat onto a `retransmits` count, and a count replays N copies of the ONE stored
 /// message — so anything a peer could read differently makes two messages, not
 /// one. A provisional that grew an SDP offer, a second fork's answer under one
 /// Via branch, one that gained `P-Early-Media` are each two. The status never
