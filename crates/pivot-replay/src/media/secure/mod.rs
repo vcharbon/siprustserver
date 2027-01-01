@@ -142,3 +142,7 @@ mod sequences_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod capability_tests;
+
+#[cfg(test)]
+#[path = "settled_address_tests.rs"]
+mod settled_address_tests;
