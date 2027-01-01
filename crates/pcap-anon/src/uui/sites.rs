@@ -8,6 +8,7 @@
 //! are written as such: the rewrite finds no number in one that spells them
 //! as percent escapes.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{decode, elements, is_text, Uui, UuiEncoding};
@@ -66,9 +67,13 @@ pub(crate) fn payload_spans(raw: &[u8]) -> Vec<Range<usize>> {
     values(raw).into_iter().flat_map(payloads).collect()
 }
 
-/// A model string that is a whole User-to-User value, redacted as
-/// [`redact`] does where it stands in a datagram.
-pub(crate) fn redact_value(value: &str) -> String {
+/// A correlation token, redacted as [`redact`] does in a datagram where it is
+/// a User-to-User value: where it holds one of the document's `unread`
+/// payloads whole.
+pub(crate) fn redact_token(value: &str, unread: &HashSet<Vec<u8>>) -> String {
+    if !Uui::all_of(value).iter().any(|u| unread.contains(u.payload.as_bytes())) {
+        return value.to_string();
+    }
     let mut out = value.as_bytes().to_vec();
     for site in unread_in(&plain(value.as_bytes(), 0..value.len())) {
         write_redacted(&site, &mut out);

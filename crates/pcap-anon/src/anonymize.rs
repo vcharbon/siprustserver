@@ -418,14 +418,7 @@ pub fn anonymize_in(
         String::from_utf8(rw_bytes(s.as_bytes(), None))
             .expect("same-charset substitutions keep UTF-8")
     };
-    let rw_token = |s: &str| -> String {
-        let unread = |u: &crate::uui::Uui| unread_uuis.contains(u.payload.as_bytes());
-        if crate::uui::Uui::all_of(s).iter().any(unread) {
-            rw(&crate::uui::sites::redact_value(s))
-        } else {
-            rw(s)
-        }
-    };
+    let rw_token = |s: &str| rw(&crate::uui::sites::redact_token(s, &unread_uuis));
     // A Call-ID or a tag in the model: rewritten exactly as the value of a
     // `Call-ID` line is on the wire.
     let rw_id = |s: &str| -> String {
