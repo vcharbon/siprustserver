@@ -184,27 +184,26 @@ pub fn sdp_attributes(size: usize) -> Vec<u8> {
     sdp.into_bytes()
 }
 
+/// The format 96 listed as often as `size` bytes hold, once at least: a media
+/// line names one format or more (RFC 8866 §9).
+fn listed_96(size: usize) -> String {
+    " 96".repeat((size / 3).max(1))
+}
+
 /// An SDP offer and an own description of about `size` bytes each, every format
 /// AMR: the offer repeats one format, whose mode set excludes that of every
-/// format of the own description but the last.
+/// format of the own description but the last. The own description repeats the
+/// other 31 dynamic payload types (RFC 3551 §3) before it, each of one mode.
 pub fn sdp_same_name_formats(size: usize) -> (Vec<u8>, Vec<u8>) {
     const SESSION: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
                            c=IN IP4 192.0.2.10\r\nt=0 0\r\n";
+    const EXCLUDED: std::ops::RangeInclusive<usize> = 97..=127;
     let last = "a=rtpmap:96 AMR/8000\r\na=fmtp:96 mode-set=7\r\n";
-    let repeated = " 96".repeat(size / 3);
-    let offer = format!("{SESSION}m=audio 40000 RTP/AVP{repeated}\r\n{last}");
-    let (mut numbers, mut attributes) = (String::new(), String::new());
-    let mut k = 1usize;
-    while numbers.len() + attributes.len() < size {
-        let set: Vec<String> =
-            (0..7).filter(|m| (k % 127 + 1) >> m & 1 == 1).map(|m| m.to_string()).collect();
-        numbers.push_str(&format!(" f{k}"));
-        attributes.push_str(&format!(
-            "a=rtpmap:f{k} AMR/8000\r\na=fmtp:f{k} mode-set={}\r\n",
-            set.join(",")
-        ));
-        k += 1;
-    }
+    let offer = format!("{SESSION}m=audio 40000 RTP/AVP{}\r\n{last}", listed_96(size));
+    let numbers: String = EXCLUDED.cycle().take(size / 4).map(|pt| format!(" {pt}")).collect();
+    let attributes: String = EXCLUDED
+        .map(|pt| format!("a=rtpmap:{pt} AMR/8000\r\na=fmtp:{pt} mode-set={}\r\n", pt % 7))
+        .collect();
     let own = format!("{SESSION}m=audio 40000 RTP/AVP{numbers} 96\r\n{attributes}{last}");
     (offer.into_bytes(), own.into_bytes())
 }
@@ -212,12 +211,12 @@ pub fn sdp_same_name_formats(size: usize) -> (Vec<u8>, Vec<u8>) {
 /// An SDP description of about `size` bytes: one format repeated over half of
 /// it, its encoding name the other half.
 pub fn sdp_long_encoding_name(size: usize) -> Vec<u8> {
-    let repeated = " 96".repeat(size / 6);
-    let name = "A".repeat(size / 2);
+    let name = "A".repeat((size / 2).max(1));
     format!(
         "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
-         c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 40000 RTP/AVP{repeated}\r\n\
-         a=rtpmap:96 {name}/8000\r\n"
+         c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 40000 RTP/AVP{}\r\n\
+         a=rtpmap:96 {name}/8000\r\n",
+        listed_96(size / 2)
     )
     .into_bytes()
 }
