@@ -2,13 +2,18 @@
 //! belongs to the text it is stated in: the same text again states it
 //! again, and another is another draw.
 
+use std::num::NonZeroU16;
+
 use sip_message::sdp_doc::{parse_sdp_body, MediaLine};
-use srtp::Suite;
+use srtp::{sdes, MasterKey, Protector, Suite};
 
 use super::description::{covered, secured, Cover};
 use super::draw::drawn;
 use super::taken::{first_taken, Line};
 use super::LegSrtp;
+
+/// The sources of a context made to compare its key: it protects nothing.
+const NO_SOURCE: NonZeroU16 = NonZeroU16::MIN;
 
 /// A description written, and the draw its keys are of.
 #[derive(Clone)]
@@ -23,6 +28,8 @@ pub(super) struct Writer {
     srtp: LegSrtp,
     /// The draws made so far; none is made twice.
     draws: u64,
+    /// The media lines of the longest description written.
+    streams: usize,
     last: Option<Written>,
     /// What the exchange going on replaced, restored where its offer is
     /// refused.
@@ -31,7 +38,7 @@ pub(super) struct Writer {
 
 impl Writer {
     pub(super) fn new(leg: &str, srtp: LegSrtp) -> Self {
-        Self { leg: leg.to_string(), srtp, draws: 0, last: None, before: None }
+        Self { leg: leg.to_string(), srtp, draws: 0, streams: 0, last: None, before: None }
     }
 
     pub(super) fn suites(&self) -> &[Suite] {
@@ -74,7 +81,7 @@ impl Writer {
             return None;
         }
         let lines = Line::of(offered);
-        let (line, suite) = first_taken(&lines, &self.srtp.suites)?;
+        let (line, suite) = first_taken(&lines, &self.srtp.suites, |key| self.drew(key))?;
         let key = self.key(suite, draw, index);
         let crypto = format!("a=crypto:{} {} {key}", line.tag, suite.name());
         Some(Cover { transport: transport.to_string(), cryptos: vec![crypto], refused: false })
@@ -100,13 +107,30 @@ impl Writer {
             return last.draw;
         }
         self.draws += 1;
+        let streams = parse_sdp_body(own.as_bytes()).map_or(0, |doc| doc.media.len());
+        self.streams = self.streams.max(streams);
         self.before = self.last.replace(Written { text: own.to_string(), draw: self.draws });
         self.draws
     }
 
+    /// Whether `key` is one the party drew, whatever the lifetime and the MKI
+    /// stated with it: a key belongs to one direction (RFC 4568 §7.1.1).
+    pub(super) fn drew(&self, key: &MasterKey) -> bool {
+        let is_it = |draw, stream| {
+            let own = drawn(key.suite(), &self.from(draw, stream));
+            Protector::new(own, NO_SOURCE).holds(key)
+        };
+        (1..=self.draws).any(|draw| (0..self.streams).any(|stream| is_it(draw, stream)))
+    }
+
     fn key(&self, suite: Suite, draw: u64, stream: usize) -> String {
-        let from = format!("{}/{}/{draw}/{stream}", self.srtp.nonce, self.leg);
-        drawn(suite, &from).as_str().to_string()
+        sdes::write(&drawn(suite, &self.from(draw, stream))).as_str().to_string()
+    }
+
+    /// What the key of the media line `stream` of the draw `draw` is drawn
+    /// from.
+    fn from(&self, draw: u64, stream: usize) -> String {
+        format!("{}/{}/{draw}/{stream}", self.srtp.nonce, self.leg)
     }
 }
 

@@ -9,13 +9,14 @@ use scenario_harness::{Describes, Turn};
 use sip_clock::Clock;
 use sip_message::sniff;
 use sip_net_testkit::Beneath;
+use srtp::MasterKey;
 
 use super::contexts::{Contexts, Moved};
 use super::description::covered;
 use super::description::{secured, Cover};
 use super::endpoint::SecureEndpoint;
 use super::exchange::{Exchange, Told};
-use super::taken::{of_answer, of_offer, refusal_of, Settled, Stated};
+use super::taken::{fault_of, of_answer, of_offer, Settled, Stated};
 use super::writer::Writer;
 use super::{KeyFault, LegSrtp, SrtpFigures};
 
@@ -155,14 +156,15 @@ impl State {
         }
         match (told, dir) {
             (Some(Told::Offered(offer)), Dir::In) => {
-                let refusal = Stated::of(&offer);
-                self.fault(refusal.and_then(|offer| refusal_of(&offer, self.writer.suites())));
+                let (writer, offer) = (&self.writer, Stated::of(&offer));
+                let drew = |key: &MasterKey| writer.drew(key);
+                self.fault(offer.and_then(|offer| fault_of(&offer, writer.suites(), drew)));
             }
             (Some(Told::Answered { offer, answer }), Dir::In) => {
                 let (Some(own), Some(far)) = (Stated::of(&offer), Stated::of(&answer)) else {
                     return;
                 };
-                match of_answer(&own, &far) {
+                match of_answer(&own, &far, |key| self.writer.drew(key)) {
                     Some(Ok(settled)) => self.follow(&settled, &own, &far, now_ms),
                     Some(Err(fault)) => self.fault(Some(fault)),
                     None => {}

@@ -39,10 +39,15 @@ impl Line {
 }
 
 /// The first line of `lines` whose suite is one of `suites` and whose key
-/// reads: the one an answer takes.
-pub(super) fn first_taken<'l>(lines: &'l [Line], suites: &[Suite]) -> Option<(&'l Line, Suite)> {
+/// reads and is none the party `drew`: the one an answer takes.
+pub(super) fn first_taken<'l>(
+    lines: &'l [Line],
+    suites: &[Suite],
+    drew: impl Fn(&MasterKey) -> bool,
+) -> Option<(&'l Line, Suite)> {
     let taken = |line: &'l Line| Some((line, line.suite_of(suites)?));
-    lines.iter().filter_map(taken).find(|(line, suite)| line.key(*suite).is_ok())
+    let may_be = |(line, suite): &(&Line, Suite)| line.key(*suite).is_ok_and(|key| !drew(&key));
+    lines.iter().filter_map(taken).find(may_be)
 }
 
 /// What a description states of its first audio stream.
@@ -85,18 +90,26 @@ pub(super) struct Settled {
 }
 
 /// What the system's `answer` settles of the party's `offer`; nothing where
-/// it refuses the stream.
-pub(super) fn of_answer(offer: &Stated, answer: &Stated) -> Option<Result<Settled, KeyFault>> {
+/// it refuses the stream. No key the party `drew` is the system's.
+pub(super) fn of_answer(
+    offer: &Stated,
+    answer: &Stated,
+    drew: impl Fn(&MasterKey) -> bool,
+) -> Option<Result<Settled, KeyFault>> {
     if answer.refused || offer.refused {
         return None;
     }
     if let Some(fault) = answer.unsecured() {
         return Some(Err(fault));
     }
-    Some(of_answer_lines(&offer.lines, &answer.lines))
+    Some(of_answer_lines(&offer.lines, &answer.lines, drew))
 }
 
-fn of_answer_lines(offered: &[Line], answered: &[Line]) -> Result<Settled, KeyFault> {
+fn of_answer_lines(
+    offered: &[Line],
+    answered: &[Line],
+    drew: impl Fn(&MasterKey) -> bool,
+) -> Result<Settled, KeyFault> {
     let listed = |of: fn(&Line) -> &str| offered.iter().map(of).collect::<Vec<_>>().join(", ");
     let [far] = answered else {
         let detail = format!("{} crypto lines in an answer", answered.len());
@@ -115,9 +128,8 @@ fn of_answer_lines(offered: &[Line], answered: &[Line]) -> Result<Settled, KeyFa
         return Err(KeyFault::of("changed-tag", detail));
     };
     let suite = Suite::from_name(&own.suite).ok_or_else(|| unknown(&own.suite))?;
-    far.key(suite).map_err(unreadable)?;
-    if far.params == own.params {
-        return Err(KeyFault::of("own-key", "the key the party offered"));
+    if drew(&far.key(suite).map_err(unreadable)?) {
+        return Err(own_key());
     }
     Ok(Settled { suite, own: own.clone(), far: far.clone() })
 }
@@ -129,15 +141,25 @@ pub(super) fn of_offer(offer: &Stated, answer: &Stated, suites: &[Suite]) -> Opt
     Some(Settled { suite: far.suite_of(suites)?, own: own.clone(), far: far.clone() })
 }
 
-/// Why the party takes no key of the system's `offer`, its suites `suites`.
-pub(super) fn refusal_of(offer: &Stated, suites: &[Suite]) -> Option<KeyFault> {
+/// What is wrong with the system's `offer` to a party of `suites`: why it
+/// takes no key of it, or a key in it that the party `drew`, beside one it may
+/// take too.
+pub(super) fn fault_of(
+    offer: &Stated,
+    suites: &[Suite],
+    drew: impl Fn(&MasterKey) -> bool,
+) -> Option<KeyFault> {
     if offer.refused {
         return None;
     }
     if let Some(fault) = offer.unsecured() {
         return Some(fault);
     }
-    if first_taken(&offer.lines, suites).is_some() {
+    let keys = offer.lines.iter().filter_map(|line| line.key(line.suite_of(suites)?).ok());
+    if keys.into_iter().any(|key| drew(&key)) {
+        return Some(own_key());
+    }
+    if first_taken(&offer.lines, suites, drew).is_some() {
         return None;
     }
     let unread = offer.lines.iter().filter_map(|line| line.key(line.suite_of(suites)?).err());
@@ -148,6 +170,10 @@ pub(super) fn refusal_of(offer: &Stated, suites: &[Suite]) -> Option<KeyFault> {
             format!("{} offered where the lane has {}", offered.join(", "), own.join(", "));
         KeyFault::of("no-suite", detail)
     }))
+}
+
+fn own_key() -> KeyFault {
+    KeyFault::of("own-key", "a key the party states for what it sends itself")
 }
 
 fn unknown(suite: &str) -> KeyFault {
