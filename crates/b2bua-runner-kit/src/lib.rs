@@ -60,6 +60,10 @@
 //!   drains; its supersession or a loop task ending exits non-zero);
 //!   [`RunnerBase::run_until_shutdown_with_vital`] watches a runner's own
 //!   vital task beside the worker's, its end the exit of a loop task ending;
+//! - [`RunnerEnv::probe_listeners`], called before the bind, and
+//!   [`RunnerBase::spawn_probe_server_on`] — the same servers for a runner
+//!   that refuses to start without them, where `spawn_probe_server` logs a
+//!   warning and the worker serves calls;
 //! - with the `media` feature, `RunnerBase::spawn_anchored` — the core
 //!   spawned as [`RunnerBase::spawn`] does, given the media relay the runner
 //!   has (`b2bua::anchor::MediaRelay`), or none;
