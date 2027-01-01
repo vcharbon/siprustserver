@@ -629,7 +629,8 @@ impl State {
         for (name, pending) in &self.pending {
             pending.give_up(name, &mut given_up);
         }
-        given_up.releases.extend(self.late_opens.drain(..).map(|late| late.name));
+        let late_opens = std::mem::take(&mut self.late_opens);
+        given_up.releases.extend(late_opens.into_iter().map(|late| late.name));
         self.pending.retain(|_, pending| pending.abandon());
         self.ages.clear();
         self.ready.clear();
