@@ -21,7 +21,7 @@
 //!   sending, the system's not receiving or at no address, §8.4), every
 //!   packet due is withheld, from its own offer on until an answer opens it.
 //!   A stream the endpoint refuses against its case is owed all the same
-//!   ([`Declined`]).
+//!   (`declined`).
 //! - The leg's media ends at its dialog's end ([`Dialog`]): a BYE either
 //!   way, or a failure final to its initial INVITE that no new initial
 //!   INVITE follows. While such a refusal stands, the leg plays nothing and
