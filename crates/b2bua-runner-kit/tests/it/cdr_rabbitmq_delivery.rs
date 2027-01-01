@@ -416,9 +416,10 @@ async fn a_refused_connect_drops_the_record_and_backs_off() {
     assert_eq!(m.cdr_broker_connected(), 0);
 }
 
-/// Attempts at 0, then after 1 s and 2 s waits: three connects by about
-/// 3.1 s and the fourth not before about 7.2 s, where a constant 1 s backoff
-/// makes five by 5 s.
+/// Connects that each time out after 50 ms under waits of 1, 2 and 4 s, each
+/// drawn between its half and its whole: the third by about 3.1 s, the fourth not
+/// before 0.5 + 1 + 2 s and three timeouts, 3.65 s. Waits kept at 1 s make the
+/// fourth by about 3.2 s. Counted at 3.4 s, whatever is drawn.
 #[tokio::test]
 #[ignore = "slow lane: real clock >= 1 s"]
 async fn consecutive_failed_connects_double_the_backoff() {
@@ -433,7 +434,7 @@ async fn consecutive_failed_connects_double_the_backoff() {
     let (w, _m) = writer_to(broker.url(), b, 64);
     let call = a_call();
     let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_secs(5) {
+    while t0.elapsed() < 3_400 * MS {
         w.write(&call, 2_000).await;
         tokio::time::sleep(10 * MS).await;
     }
