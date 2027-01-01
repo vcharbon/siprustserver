@@ -125,6 +125,19 @@ fn a_hangup_ends_a_talking_call_with_a_bye_from_each_leg() {
     assert_eq!(gating(out), 0, "the call ended by the RFC");
 }
 
+/// The batch's input ends while the call holds for its inject: nobody is left
+/// to answer it, which ends the call as a hang-up does.
+#[test]
+fn the_input_ending_on_a_held_call_ends_it_with_a_bye_from_each_leg() {
+    let bundles = in_batch("input-ended-talking", ("s9", "s10"), &["talking"], |_, _| {});
+    let out = &bundles[0];
+    for leg in ["A", "B"] {
+        assert!(holds(out, leg, Dir::Out, "BYE "), "leg {leg} sent its own BYE");
+        assert!(holds(out, leg, Dir::In, "SIP/2.0 200 "), "and leg {leg}'s BYE was answered");
+    }
+    assert_eq!(gating(out), 0, "the call ended by the RFC");
+}
+
 #[test]
 fn a_hangup_cancels_a_ringing_call() {
     let bundles = in_batch("hangup-ringing", ("s5", "s6"), &["ringing"], |batch, cells| {
