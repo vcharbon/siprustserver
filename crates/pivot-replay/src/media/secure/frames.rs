@@ -37,7 +37,7 @@ impl Frames {
         let own = |of_10_ms: usize| self.ptime_ms.saturating_mul(of_10_ms) / 10;
         let is_g729 = Codec::playing_payload_number(pt) == Some(Codec::G729Opaque);
         let own = own(if is_g729 { G729_10_MS } else { G711_10_MS });
-        let is_whole = !is_g729 && own.is_multiple_of(G711_10_MS);
+        let is_whole = own.is_multiple_of(G711_10_MS);
         len > 0 && (len == own || (is_whole && len.is_multiple_of(G711_10_MS)))
     }
 
