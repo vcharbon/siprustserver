@@ -9,6 +9,7 @@
 mod common;
 mod independent;
 mod mki;
+mod newest;
 mod no_panic_lane;
 mod refusals;
 mod rekey;
