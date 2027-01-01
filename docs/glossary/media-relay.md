@@ -438,13 +438,16 @@ bound):
   earlier one may have opened. An `Open` not answered by then, or refused
   by the relay, gives the caller a 503 with the session's release still
   owed. An opening not answered is still awaited, off the call, for one
-  retry bound: a grant landing then is released by name.
+  retry bound: a grant landing then is released by name, after the call's
+  own release. A refusal landing then, and an opening still unanswered at the
+  retry bound (logged, counted `openings_given_up`), may hide a session: it
+  is released again where the call's release was handed over.
 - **A renewal** has the opening's bound and breaker, and no admission. The
   session's queued statements are dropped, the one in flight is awaited
   within the bound, and nothing of the session leaves until the renewal
   settles. One not answered is awaited on as an opening is, and the session
-  released again if it lands. Counted `renewals_granted`,
-  `renewals_refused`.
+  released if it is granted, released again if it is not and its call ended.
+  Counted `renewals_granted`, `renewals_refused`.
 - **The breaker**: after a run of openings missed at their own bound (3 by
   default) every opening is refused at once for a stated time (5 s), then
   one opening is tried; its answer closes the breaker, its miss opens it
@@ -579,7 +582,8 @@ rtpengine 26.3.1.5.
   the last 60 s from its cache, whoever sends it, and does not apply the
   request. So a cookie is sent again only for a retry of an equal command
   not settled, for 40 s from its first send; a session's cookies go when an
-  opening of it starts and ends and when its release is answered.
+  opening or a renewal of it starts and ends, however it ends, and when its
+  release is answered.
 - **Relay timeout**: the daemon's RTP timeouts (`--timeout`, 60 s by default,
   `--silent-timeout` for a muted stream) are longer than the longest ring and
   the longest silent hold a deployment allows; past them the daemon lets the
@@ -661,8 +665,9 @@ An anchored call's relay session is left held, with no release, when:
   bound, or the relay answered no send for a retry bound once it was
   handed over a retry bound ago, or a drain's flush bound ended with it
   queued, or the worker crashed with it queued;
-- an opening missed at its bound is granted after the retry bound, after a
-  drain's flush bound gave it up, or after its worker stopped.
+- an opening missed at its bound is applied after the release sent at the
+  retry bound, after a drain's flush bound gave it up, or after its worker
+  stopped.
 
 A far address or an unaddressed side given up
 (`RelayCounts::statements_given_up`) leaves a side the relay was never
@@ -672,8 +677,8 @@ states that side again.
 A worker's opening is awaited by the call's turn and its other commands
 leave through its command queue, after the opening: on the in-process
 relay its allocation reaches the relay before its own release of that
-session, but for an opening missed at its bound, whose late grant is
-released once it lands. Two nodes' commands are not so ordered: a node
+session, but for an opening missed at its bound, released again once it
+lands. Two nodes' commands are not so ordered: a node
 whose endpoint leaves the slice just after it sent an allocation may have
 it reach the relay after the release the node that took the call over sent
 at the call's end; a takeover copy's re-ask allocates inside its consult

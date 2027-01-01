@@ -5,7 +5,8 @@
 //! latest statement of each side, a far address or an unaddressed side, the
 //! newer replacing the older, so a burst is sent once; a `Release` drops
 //! every statement queued for its name, and nothing handed over for the name
-//! after it is queued. A name's commands leave in the order a call states
+//! after it is queued, but the release an opening awaited past its bound owes
+//! ([`CommandQueue::release_again`]). A name's commands leave in the order a call states
 //! them: the caller side's, then the callee side's, then the release; but a
 //! secured side stated while the other had nothing to send leaves first. A
 //! name held ([`CommandQueue::hold`]) sends nothing until it is let go.
@@ -115,6 +116,10 @@ pub struct RelayCounts {
     /// told that side, and its party's media is not heard until the call's
     /// next description.
     pub statements_given_up: u64,
+    /// Openings, and renewals of a side's keys, still unanswered one retry
+    /// bound after their own: the relay may apply them later, its timeouts
+    /// alone ending a session they make past the one release sent then.
+    pub openings_given_up: u64,
     /// Sends that failed: unanswered within the send bound, answered
     /// unreachable, or panicked.
     pub failed_sends: u64,
@@ -332,6 +337,19 @@ impl CommandQueue {
         self.wake.notify_one();
     }
 
+    /// Queue `release` even where its session's release is in flight, which
+    /// the relay may have applied already: it leaves once that one settles.
+    /// One queued and not sent is that release.
+    pub(crate) fn release_again(&self, release: AnchorCommand) {
+        let mut state = self.lock();
+        if state.stopped {
+            return;
+        }
+        state.release_again(release, Instant::now());
+        drop(state);
+        self.wake.notify_one();
+    }
+
     /// Hold the commands of the session `name`, dropping what is queued for it,
     /// until the guard goes.
     pub(crate) fn hold(self: &Arc<Self>, name: &str) -> Hold {
@@ -385,7 +403,7 @@ impl CommandQueue {
     pub(crate) fn late_open(self: &Arc<Self>, name: &str) -> LateOpen {
         let name: Arc<str> = Arc::from(name);
         let mut state = self.lock();
-        state.late_opens.push(name.clone());
+        state.await_late(name.clone());
         let abandoned = self.abandoned.subscribe();
         let generation = *abandoned.borrow();
         drop(state);
@@ -608,6 +626,22 @@ impl LateOpen {
         &self.queue
     }
 
+    /// Whether a release of its session was handed over since it is awaited.
+    pub(crate) fn is_released(&self) -> bool {
+        self.queue.lock().is_released(&self.name)
+    }
+
+    /// The relay answered nothing for as long as it is awaited: counted, and
+    /// logged by its session's name.
+    pub(crate) fn given_up(&self) {
+        self.queue.lock().counts.openings_given_up += 1;
+        tracing::warn!(
+            session = %self.name,
+            "an opening given up, the relay not answering it; the relay's timeouts take a session \
+             it makes later"
+        );
+    }
+
     /// Resolves once the queue gives this opening up: at a planned exit's
     /// bound, or at a crash.
     pub(crate) async fn abandoned(&mut self) {
@@ -621,8 +655,8 @@ impl Drop for LateOpen {
         let mut state = self.queue.lock();
         if *self.queue.abandoned.borrow() == self.generation {
             let mut removed = false;
-            state.late_opens.retain(|name| {
-                let kept = removed || *name != self.name;
+            state.late_opens.retain(|late| {
+                let kept = removed || late.name != self.name;
                 removed |= !kept;
                 kept
             });

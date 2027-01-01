@@ -4,9 +4,10 @@
 //! settles: what was stated under the old keys is dropped, and one in flight
 //! is waited for within the same bound. A renewal shares the breaker of the
 //! openings and is refused at once while that is open. One not answered in
-//! time is awaited on, off the call, as a missed opening is: landing, it may
-//! have brought back a session its call released, so the session is released
-//! by name.
+//! time is awaited on, off the call, as a missed opening is: granted, its
+//! session is released by name, since its keys reach nobody; refused or given
+//! up, it is released only where its call released it, as the renewal may have
+//! brought it back.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -3,8 +3,12 @@
 //! open, else awaited at most the opening's own bound within what the setup
 //! budget has left. An opening not answered by then is refused all the same,
 //! the relay asked, and is awaited on, off the call, for one retry bound or
-//! until the queue abandons it: a grant landing then is released by name
-//! through the queue, since the call it was for has been answered 503.
+//! until the queue abandons it. A grant landing then is released by name
+//! through the queue, since the call it was for has been answered 503, and
+//! after the call's own release, which the relay may have applied first. A
+//! refusal landing then, and an opening given up at the retry bound, counted
+//! and logged, may have made the session all the same: it is released again
+//! where its release was handed over, else its call's own is still to come.
 //! Each refusal is counted and logged once, by its reason
 //! (`CommandQueue::refused`).
 
@@ -111,8 +115,8 @@ pub(crate) async fn open(
 }
 
 /// Await `opening`, missed, off the call for one retry bound, or until the
-/// queue abandons it; a grant landing then is released by `name`, queued
-/// before the opening stops counting as awaited.
+/// queue abandons it; the release of `name` its end owes is queued before the
+/// opening stops counting as awaited.
 pub(super) fn await_late<G: Send>(
     mut late: LateOpen,
     name: String,
@@ -121,11 +125,15 @@ pub(super) fn await_late<G: Send>(
     observe::spawn_keeping_node(async move {
         let retry = late.queue().retry();
         let landed = tokio::select! {
-            landed = tokio::time::timeout(retry, opening) => landed.ok(),
-            () = late.abandoned() => None,
+            landed = tokio::time::timeout(retry, opening) => landed,
+            () = late.abandoned() => return,
         };
-        if let Some(Ok(_)) = landed {
-            late.queue().push(AnchorCommand::Release(Release::new(name)));
+        let is_granted = matches!(landed, Ok(Ok(_)));
+        if landed.is_err() {
+            late.given_up();
+        }
+        if is_granted || late.is_released() {
+            late.queue().release_again(AnchorCommand::Release(Release::new(name)));
         }
     });
 }

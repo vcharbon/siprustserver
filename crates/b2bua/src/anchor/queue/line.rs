@@ -70,6 +70,13 @@ struct Pending {
     ready_key: Option<Key>,
 }
 
+/// An opening missed and still awaited for its late answer.
+pub(super) struct Late {
+    pub(super) name: Arc<str>,
+    /// Whether a release of its session was handed over since.
+    released: bool,
+}
+
 /// What a sweep or an exit gave up, by kind: the names whose release it gave
 /// up, an exit's openings awaited for their late answer among them, and the
 /// statements.
@@ -167,6 +174,15 @@ impl Pending {
                 *self.side(unaddressed.side) = Some((Statement::Unaddressed, at));
             }
         }
+    }
+
+    /// `release`, handed over at `at`, taken even where one is in flight, to
+    /// leave after it; one queued stands.
+    fn take_again(&mut self, release: AnchorCommand, at: Instant) {
+        if self.release.is_none() {
+            self.released = false;
+        }
+        self.take(release, at);
     }
 
     /// Whether a statement of `side` is queued or in flight.
@@ -323,9 +339,8 @@ pub(super) struct State {
     retry_at: Option<Instant>,
     /// When a send was last answered.
     last_answer: Option<Instant>,
-    /// The sessions of the openings missed and still awaited for their late
-    /// answer, one entry each.
-    pub(super) late_opens: Vec<Arc<str>>,
+    /// The openings missed and still awaited for their late answer.
+    pub(super) late_opens: Vec<Late>,
     /// The worker crashed: nothing is sent, flushed or waited for.
     pub(super) stopped: bool,
     pub(super) counts: RelayCounts,
@@ -371,7 +386,30 @@ impl State {
     /// Queue `command`, handed over at `now`.
     pub(super) fn push(&mut self, command: AnchorCommand, now: Instant) {
         let name = self.entry(command.session());
+        if matches!(command, AnchorCommand::Release(_)) {
+            self.late_opens.iter_mut().filter(|late| late.name == name).for_each(|late| {
+                late.released = true;
+            });
+        }
         self.edit(&name, |pending| pending.take(command, now));
+    }
+
+    /// Queue `release` ([`take_again`](Pending::take_again)), handed over at
+    /// `now`.
+    pub(super) fn release_again(&mut self, release: AnchorCommand, now: Instant) {
+        let name = self.entry(release.session());
+        self.edit(&name, |pending| pending.take_again(release, now));
+    }
+
+    /// The opening of `name`, missed, is awaited from now on.
+    pub(super) fn await_late(&mut self, name: Arc<str>) {
+        let released = self.pending.get(&name).is_some_and(|pending| pending.released);
+        self.late_opens.push(Late { name, released });
+    }
+
+    /// Whether a release of `name`, its opening awaited, was handed over.
+    pub(super) fn is_released(&self, name: &str) -> bool {
+        self.late_opens.iter().any(|late| &*late.name == name && late.released)
     }
 
     /// The name of `session`, its entry made where it has none.
@@ -590,7 +628,7 @@ impl State {
         for (name, pending) in &self.pending {
             pending.give_up(name, &mut given_up);
         }
-        given_up.releases.append(&mut self.late_opens);
+        given_up.releases.extend(self.late_opens.drain(..).map(|late| late.name));
         self.pending.retain(|_, pending| pending.abandon());
         self.ages.clear();
         self.ready.clear();
