@@ -133,6 +133,6 @@ pub use window::Window;
 /// The run bundle's wire contracts, owned by [`pivot_schema::bundle`].
 pub use pivot_schema::bundle::{
     Abandoned, BindingError, CheckDisposition, ClockMode, CloseAct, CloseOwed, Dir, Failure,
-    IdentityBindings, Informative, RecordedMessage, RetransmitNote, RunConfig, RunTiming,
-    RunVerdict, TimingNote, VerdictStatus, ViolationNote,
+    IdentityBindings, Informative, RecordedMessage, RequestCopies, RetransmitNote, RunConfig,
+    RunTiming, RunVerdict, TimingNote, VerdictStatus, ViolationNote,
 };

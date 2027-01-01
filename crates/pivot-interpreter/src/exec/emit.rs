@@ -248,6 +248,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         if let Some((schedule, count)) = ladder {
             self.schedule_ladder(step, &agent, wire, dst, schedule, count);
         }
+        if let (Some(SipMessage::Request(request)), false) = (message, as_sent) {
+            self.copy_until_answered(step, request, &agent, wire, dst);
+        }
         if let Some(key) = draws {
             let ack = DrawnAck {
                 step: step.id.clone(),

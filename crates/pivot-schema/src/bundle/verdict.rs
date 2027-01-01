@@ -149,6 +149,20 @@ pub struct RetransmitNote {
     pub rfc_rungs: Option<u32>,
 }
 
+/// One request a party of an authored document sent again by its own timers:
+/// the system left it unanswered past the first of them, whatever it
+/// answered since. It gates nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct RequestCopies {
+    /// The step that sent the request.
+    pub step: String,
+    /// The leg it was sent on.
+    pub leg: String,
+    /// The copies sent before its final, or in all where none came.
+    pub copies: u32,
+}
+
 /// One timer-anchored dwell, declared against observed.
 ///
 /// Every `timer_linked` expect the run completed is listed, whether the run
@@ -228,8 +242,12 @@ pub struct RunVerdict {
     /// observed. A step that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retransmits: Vec<RetransmitNote>,
-    /// The timer-anchored dwells the run measured, declared against observed.
-    /// A document that declares none is absent from this list.
+    /// The requests the run sent again while the system left them without a
+    /// final, in the order sent. A run answered in time carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub request_copies: Vec<RequestCopies>,
+    /// The timer-anchored dwells the run measured, declared against observed
+    ///. A document that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timings: Vec<TimingNote>,
     /// Every leg claimed by arrival order in place of its position claim, in
@@ -261,6 +279,7 @@ impl RunVerdict {
             informative: Vec::new(),
             waived: Vec::new(),
             retransmits: Vec::new(),
+            request_copies: Vec::new(),
             timings: Vec::new(),
             arrival_claims: Vec::new(),
             lane_facts: std::collections::BTreeMap::new(),

@@ -50,6 +50,7 @@ mod opened_at;
 mod orphan_bye;
 mod owner_pulse;
 mod parse_refusal;
+mod parse_refusal_log;
 mod parser_panic;
 mod provisional_after_non_2xx_final;
 mod refusal_ack;

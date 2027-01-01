@@ -5217,6 +5217,8 @@ dependencies = [
  "lock-poison",
  "metric-catalogue",
  "metric-values",
+ "observe",
+ "observe-testkit",
  "proptest",
  "scenario-harness",
  "shared-loop",

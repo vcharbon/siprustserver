@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pivot_schema::bundle::{
-    Abandoned, ArrivalClaim, CheckDisposition, Failure, Informative, RetransmitNote, RunConfig,
-    RunVerdict, TimingNote, Waived,
+    Abandoned, ArrivalClaim, CheckDisposition, Failure, Informative, RequestCopies, RetransmitNote,
+    RunConfig, RunVerdict, TimingNote, Waived,
 };
 use pivot_schema::known_bug::KnownBug;
 use pivot_schema::placement::{Actor, ClaimBy, Direction, Leg};
@@ -160,6 +160,11 @@ impl<'p> Instance<'p> {
     /// State every step's retransmit-ladder reading, once, at seal time.
     pub fn note_retransmits(&mut self, notes: Vec<RetransmitNote>) {
         self.verdict.retransmits = notes;
+    }
+
+    /// State every request the run sent again by its own timers, once, at seal time.
+    pub fn note_request_copies(&mut self, notes: Vec<RequestCopies>) {
+        self.verdict.request_copies = notes;
     }
 
     /// Mark a step done. Returns the `optional` steps its completion released.

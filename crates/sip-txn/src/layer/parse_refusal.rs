@@ -1,7 +1,8 @@
 //! The owner's answer to a datagram the parser refused: the stateless 400,
 //! 415 or 505 of [`crate::parse_refusal`] sent to the datagram's source, opening no
 //! transaction, so every copy of the request is answered again; or nothing.
-//! Each outcome is counted. The ACK to such an answer ends here.
+//! Each outcome is counted, a message dropped because nothing could answer it
+//! logged too ([`UnreadWaves`]). The ACK to such an answer ends here.
 
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -14,12 +15,15 @@ use crate::StatelessTagger;
 
 use super::home::{Arrival, Homes};
 use super::owner::Owner;
+use super::unread::UnreadWaves;
 
 /// The owner's cap on its answers to refused requests that came by datagram, on a timeline starting
 /// at `origin`; and the tagger deriving each answer's To-tag from the refused
-/// request, so every copy draws the same tag (RFC 3261 §8.2.6.2).
+/// request, so every copy draws the same tag (RFC 3261 §8.2.6.2); and the log of the
+/// messages no answer could be built for.
 pub(super) struct ParseRefusals {
     cap: ParseRefusalCap,
+    unread: UnreadWaves,
     origin: Instant,
     tagger: StatelessTagger,
 }
@@ -28,6 +32,7 @@ impl ParseRefusals {
     pub(super) fn new(id_gen: &IdGen) -> Self {
         Self {
             cap: ParseRefusalCap::new(std::time::Duration::ZERO),
+            unread: UnreadWaves::new(),
             origin: Instant::now(),
             tagger: StatelessTagger::from_id_gen(id_gen),
         }
@@ -41,7 +46,7 @@ impl ParseRefusals {
 
 impl Owner {
     /// Answer the datagram from `src` the parser refused with `error`, or drop
-    /// it, and count which. The 400 leaves from `home`, the one the datagram
+    /// it, and count which, a drop logged. The 400 leaves from `home`, the one the datagram
     /// arrived on, and its Warning names that home.
     pub(super) async fn refuse_unparsed(
         &mut self,
@@ -67,6 +72,7 @@ impl Owner {
             }
             ParseRefusal::Dropped => {
                 self.metrics.parse_errors.fetch_add(1, Relaxed);
+                self.parse_refusals.unread.dropped(src, served.transport(), error);
             }
         }
     }

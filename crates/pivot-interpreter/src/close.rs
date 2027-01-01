@@ -48,7 +48,7 @@ pub enum Teardown {
     /// side's.
     Opener,
     /// Every leg, each waiting for the final its BYE draws: a run told to hang
-    /// up.
+    /// up, or one whose injector nobody attends any more.
     EachLeg,
 }
 
