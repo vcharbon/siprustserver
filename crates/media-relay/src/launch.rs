@@ -19,6 +19,9 @@ use crate::notice::{NoticeOutlet, RelayNotice};
 use crate::owner::Owner;
 use crate::owner_task::{Gone, OwnerTask};
 
+#[cfg(test)]
+mod tests;
+
 /// The commands the handles may queue before the control task takes them.
 const COMMANDS_MAX: usize = 64;
 /// The commands an owner may be sent before it takes them: the control task
