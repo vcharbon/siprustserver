@@ -1,0 +1,22 @@
+/** What the base says of a lane whose called end is over TCP or TLS and whose dials are pinned. */
+import { Lane, LaneView } from "@sip/rig"
+import * as Result from "effect/Result"
+import { expect, it } from "vitest"
+import { hostedRefusalOf } from "../src/base-hosted-lane.ts"
+
+const RUNNER = { kind: "b2bua-runner", name: "lab", file: "runner.toml", value: { metrics: "127.0.0.1:9100", admin: "127.0.0.1:9101" } }
+
+/** A standing lane whose system takes the caller's side at `callerSide`, the end `end` over TCP; with a `b2bua-runner` part where `isPinned`. */
+const laneOf = (end: "caller" | "called", isPinned: boolean, callerSide = "127.0.0.2:5060"): LaneView.Hosted => {
+  const [on, apart] = [`[${end}]\nat = "127.0.0.1:5071"\ntransport = "tcp"\n`, end === "caller" ? `called = "127.0.0.1:5070"\n` : `caller = "127.0.0.1"\n`]
+  const text = `system = { caller_side = "${callerSide}", called_side = "127.0.0.3:5060" }\n${apart}${on}[correlation]\nstrategy = "to-user"\n`
+  const parts = new Map(isPinned ? [["b2bua-runner", RUNNER]] : [])
+  return Result.getOrThrow(Result.flatMap(Lane.parse("lab.toml", text), (lane) =>
+    LaneView.hostedOf({ id: "lab", file: "lab.toml", lane, parts, operations: new Map(), capabilities: new Set() }, "simulated")))
+}
+
+it("a called end on connections is refused where each dial pins its call: the pin names no transport", () => {
+  expect(hostedRefusalOf(laneOf("called", true))).toMatch(/^lab: .*the pin names no transport.*name no b2bua-runner part/)
+  expect(hostedRefusalOf(laneOf("called", false))).toBeNull()
+  expect(hostedRefusalOf(laneOf("caller", true))).toBeNull()
+})
