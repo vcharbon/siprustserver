@@ -146,9 +146,10 @@ use taps::Taps;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use scenario_harness::SystemSides;
 use sip_clock::Clock;
 use sip_net::queue::PacketQueue;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
@@ -337,6 +338,8 @@ pub struct MuxCore {
     bind_seq: AtomicU64,
     /// What every socket does with a request that reaches no known dialog.
     strays: Arc<Strays>,
+    /// Where the system takes SIP from each party on connections; unset over UDP alone.
+    sides: OnceLock<SystemSides>,
     _reaper: JoinHandle<()>,
 }
 
@@ -447,6 +450,7 @@ impl MuxCore {
             call_seq: AtomicU64::new(0),
             bind_seq: AtomicU64::new(0),
             strays,
+            sides: OnceLock::new(),
             _reaper: reaper,
         }))
     }

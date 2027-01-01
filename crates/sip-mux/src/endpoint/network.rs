@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use scenario_harness::SystemSides;
+
 use super::super::retransmit::CallTxns;
 use super::super::rtt::RttSink;
 use super::super::tally::CallTally;
@@ -139,6 +141,16 @@ impl MuxNetwork {
 }
 
 impl MuxCore {
+    /// The RFC audit of its calls reads the system at the addresses `sides` gives.
+    pub(crate) fn at_sides(&self, sides: SystemSides) {
+        let _ = self.sides.set(sides);
+    }
+
+    /// Where the system takes SIP from each party on connections; `None` over UDP alone.
+    pub fn sides(&self) -> Option<SystemSides> {
+        self.sides.get().cloned()
+    }
+
     /// Build a per-call [`SignalingNetwork`](sip_net::SignalingNetwork) view
     /// from a [`CallRouting`] (the single call token + each callee leg's
     /// label + any same-socket picker).

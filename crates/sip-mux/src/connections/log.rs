@@ -295,6 +295,17 @@ impl ConnectionLog {
         self.events.lock().expect("the events").by_others.clone()
     }
 
+    /// The address at which the system takes SIP from `party`, for the address `from` of a
+    /// connection it opened to that party; `None` for any other.
+    pub fn side_of(&self, party: SocketAddr, from: SocketAddr) -> Option<SocketAddr> {
+        let events = self.events.lock().expect("the events");
+        if !events.by_others.contains(&(party, from)) {
+            return None;
+        }
+        let its = events.own.keys().filter(|(own, to)| *own == party && to.ip() == from.ip());
+        its.map(|(_, to)| *to).min()
+    }
+
     /// How many connections the parties opened.
     pub fn opened_so_far(&self) -> u64 {
         self.events.lock().expect("the events").opened
@@ -448,5 +459,22 @@ mod tests {
         assert_eq!(again, [Some(0), None]);
         assert!(parties.ended(|role| role == "alice", 1_001, 2_000).is_empty());
         assert_eq!(parties.ended(|role| role == "bob", 1_001, 2_000).len(), 1, "still down");
+    }
+
+    /// A connection the system opened stands for the address the party connects to it at,
+    /// of the same IP; a party's own, and one the system never opened, for none.
+    #[tokio::test(start_paused = true)]
+    async fn the_system_s_own_connection_stands_for_the_side_the_party_connects_to() {
+        let at = |host: u8, port| SocketAddr::from(([192, 0, 2, host], port));
+        let (party, side, from) = (at(1, 6000), at(9, 5060), at(9, 40_000));
+        let log = ConnectionLog::new(Clock::test_at(0));
+        log.note(Whose { party, to: side, is_own: true }, Happened::Opened);
+        for to in [from, at(8, 40_000)] {
+            log.note(Whose { party, to, is_own: false }, Happened::Opened);
+        }
+        assert_eq!(log.side_of(party, from), Some(side));
+        for other in [side, at(9, 40_001), at(8, 40_000)] {
+            assert_eq!(log.side_of(party, other), None, "{other}");
+        }
     }
 }

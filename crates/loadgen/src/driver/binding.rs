@@ -26,7 +26,11 @@ pub(super) fn call_binder(
     record: bool,
     losses: &Arc<LossStore>,
 ) -> AgentBinder {
+    let sides = net.sides();
     let binder = AgentBinder::mux(net, clock, recv_timeout, record);
+    if let Some(sides) = sides {
+        binder.audit_at_sides(sides);
+    }
     binder.judge_losses(losses.clone(), losses.ahead_of_final());
     binder
 }

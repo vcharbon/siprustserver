@@ -172,6 +172,8 @@ impl OverConnections {
     /// supervised from then on.
     pub async fn connected(&self, core: &MuxCore) -> std::io::Result<()> {
         self.opened().await?;
+        let log = self.log.clone();
+        core.at_sides(Arc::new(move |party, from| log.side_of(party, from)));
         for party in &self.parties {
             core.supervise(party.at, party.kept(), SUPERVISED_EVERY);
         }

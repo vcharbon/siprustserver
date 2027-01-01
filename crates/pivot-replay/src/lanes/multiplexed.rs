@@ -244,6 +244,9 @@ impl Multiplexed {
     async fn attempt(&self, cell: &CellBind<'_>) -> Result<(AgentBinder, Bound), Attempt> {
         let net = Arc::new(self.network(cell));
         let binder = AgentBinder::mux(net.clone(), cell.clock.clone(), cell.timeout, true);
+        if let Some(sides) = self.core.sides() {
+            binder.audit_at_sides(sides);
+        }
         binder.seed_ids(cell.seed);
         let mut bound = Bound::default();
         for endpoint in &cell.case.document.endpoints {

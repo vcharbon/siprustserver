@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use rfc_rules::loss::Fate;
 use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
+use scenario_harness::SystemSides;
 use sip_message::preparse::is_invite_request_buffer;
 use sip_net::queue::PacketQueue;
 use sip_net::stream::PeerName;
@@ -329,6 +330,11 @@ impl SignalingNetwork for MuxNetwork {
 }
 
 impl MuxNetwork {
+    /// [`MuxCore::sides`], of the multiplexer the call is on.
+    pub fn sides(&self) -> Option<SystemSides> {
+        self.core.sides()
+    }
+
     /// Why the call's first receiver on a socket may not hold its keys, the
     /// token and every further key, decided under the registry lock in the
     /// step that holds them: one cooling after a failed call is held back;
