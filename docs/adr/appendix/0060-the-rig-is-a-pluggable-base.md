@@ -721,13 +721,16 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   has only the party's address to send it a request at, so it opens a connection of its own there:
   `listens = false` is for a party its certificate names. The batch's end, the result of a session's
   run and the log of a fuzz job state each connection lost and which side ended it, each not open as they
-  end, the attempts refused, those not secured with why, and, as siprig's own limits, the
-  connections of the system it closed and its attempts to take one with no descriptor left.
-  A cell's bundle holds every outage it had an instant in. A cell that failed fails as the
-  environment's where a party had no connection when a step sent a message, which never left or left
-  more than 500 ms (T1) late, whoever ended the connection, and the system had done nothing wrong
-  before it. Any other fails as the system's: an earlier fault, a shorter wait, a message of the
-  close, or one lost with the connection it went on.
+  end, the attempts refused, those not secured with why, those not secured in time, which are laid to
+  neither side, and, as siprig's own limits, the connections of the system it closed and its attempts to
+  take one with no descriptor left.
+  A cell fails as the environment's where the system saw nothing of it: its first message had no
+  connection to go on and nothing came from the system. Any other is judged as if there had been no
+  outage. Whatever its verdict, its line and its bundle tell each outage it had an instant of, from when
+  to when, who ended the connection, and that a failure may come from it; its bundle says first which
+  of its parties did not listen or was not connected as it began.
+  The RFC audit reads a system over TCP at the address the party connects to, whatever port the system's
+  own connection comes from. One that takes SIP from a party at two ports of one IP is read as two user agents.
   A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
   The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
   A call pinned for a `b2bua-runner` part to a party over TCP or TLS states its transport, and over TLS the name
