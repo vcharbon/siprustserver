@@ -180,7 +180,7 @@ async fn given_up_late(answers: bool) {
     let mut cancel = scene.bob.receive("CANCEL").await;
     let mut carols = carol.receive("INVITE").await;
     scene.h.advance(HOP * 2).await;
-    assert_eq!(secured.port.told(CALLEE), [first.clone()], "the late {status}");
+    assert_eq!(secured.port.told(CALLEE), std::slice::from_ref(&first), "the late {status}");
     cancel.respond(200, "OK").await;
     if answers {
         scene.bob.receive("ACK").await;
