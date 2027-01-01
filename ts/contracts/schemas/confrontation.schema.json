@@ -34,7 +34,7 @@
     },
     "signature": {
       "type": "string",
-      "description": "What differs without its values: the key to group on, the same in every capture and run. `header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or `shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, `status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` (an unscripted request the leg answered), `trying-omitted`, `repeated-request:<M>:<copies>` or `retransmission:<M>:2xx`."
+      "description": "What differs without its values: the key to group on, the same in every capture and run. `header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or `shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, `status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` (an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or `retransmission:<M>:2xx`."
     },
     "name": {
       "type": "string",

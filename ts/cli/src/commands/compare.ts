@@ -142,9 +142,10 @@ export const READING = [
   ),
   "",
   "EXIT",
-  "  0  every move is explained by a document, code or lane that changed",
+  "  0  no unexplained move",
   "  1  `unexplained` is above 0: a pass changed on the same code, document and lane, or the repeats",
-  "     of a call disagree. Settle it before claiming a move: --request --repeat 3, then replay it",
+  "     of a call disagree. Settle it before claiming a move: --request --repeat 3, then replay it.",
+  "     A move whose code, document or lane reads `unknown` is not counted",
   "  2  a selector is refused or names nothing"
 ].join("\n")
 

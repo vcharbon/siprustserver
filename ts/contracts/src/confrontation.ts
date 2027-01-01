@@ -48,7 +48,8 @@ export const ConfrontationRecord = Schema.Struct({
       "`header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or " +
       "`shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, " +
       "`status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` " +
-      "(an unscripted request the leg answered), `trying-omitted`, `repeated-request:<M>:<copies>` or " +
+      "(an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its " +
+      "CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or " +
       "`retransmission:<M>:2xx`."
   }),
   name: Schema.String.annotate({ description: "The header's name, a body's media type; empty for a shape." }),

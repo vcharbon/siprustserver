@@ -152,16 +152,11 @@ struct RecordedLine {
     /// this one repeats byte for byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repeat_of: Option<u64>,
-    /// What the run did with the message, where that is not simply its step's.
-    /// `background …`: a background policy's traffic. `absorbed …` and
-    /// `retransmission …`: a repeat, or an answer owed that no step scripts.
-    /// `the generic close …`: the run ending a call its script gave up on.
-    /// `arrived …`: after the flow, or after that end.
-    ///
-    /// Others: `held …` is an arrival kept back for a better candidate;
-    /// `moot …` and `withheld …` a message the script states and the run did
-    /// not send; `tolerated …` another final to a late CANCEL; the rest state
-    /// their reason whole.
+    /// What the run did with the message, where its step does not say it:
+    /// `background …`, a background policy's traffic; `absorbed …`, a repeat or
+    /// an answer no step scripts; `the generic close …`, the run ending a call
+    /// its script gave up on; `held …`, kept back for a better candidate;
+    /// `moot …` or `withheld …`, scripted and not sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<String>,
 }

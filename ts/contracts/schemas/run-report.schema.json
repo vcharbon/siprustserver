@@ -49,7 +49,7 @@
           },
           "status": {
             "type": "string",
-            "description": "How it ended: `done`; `no-cases`, the cut holds none to run; `error`, it did not finish; `interrupted`, it was stopped."
+            "description": "How it ended: `done`; `no-cases`, the cut holds none to run; `error`, its capture had no usable cut or its calls did not all run; `interrupted`, it was stopped."
           },
           "env": {
             "anyOf": [

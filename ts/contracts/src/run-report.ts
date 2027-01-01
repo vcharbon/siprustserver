@@ -26,8 +26,8 @@ export const Run = Schema.Struct({
     description: "Which of the capture's cases it ran: `full`, all those its cut holds; `cases`, the ones named."
   }),
   status: Schema.String.annotate({
-    description: "How it ended: `done`; `no-cases`, the cut holds none to run; `error`, it did not finish; " +
-      "`interrupted`, it was stopped."
+    description: "How it ended: `done`; `no-cases`, the cut holds none to run; `error`, its capture had no usable " +
+      "cut or its calls did not all run; `interrupted`, it was stopped."
   }),
   env: Schema.NullOr(Schema.String).annotate({ description: "The environment it ran from; null where not recorded." }),
   branch: Schema.NullOr(Schema.String).annotate({ description: "The branch it ran on; null where not recorded." }),

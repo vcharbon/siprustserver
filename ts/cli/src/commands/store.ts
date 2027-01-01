@@ -334,7 +334,8 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
   const compareCommand = Command.make("compare", Compare.flags(facts), Compare.handler(facts, true)).pipe(
     Command.withDescription(
       `What moved between two run sets (\`${facts.invocation("compare")}\`); a bare integer is a sweep here\n\n${Compare.READING}`
-    )
+    ),
+    Command.withShortDescription("What moved between two run sets, call by call; a bare integer is a sweep here")
   )
 
   const whereCommand = Command.make(
@@ -361,7 +362,7 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
       })
   ).pipe(Command.withDescription(
     `Every artifact of one capture, and its current run on each lane\n\n${RUN_FILES}`
-  ))
+  ), Command.withShortDescription("Every artifact of one capture, and its current run on each lane"))
 
   const caseDocCommand = Command.make(
     "case-doc",
@@ -477,7 +478,7 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
           "store knows, still open, or the current run of a call: its ladders, messages and stderr.txt go with them."
       )
     }`
-  ))
+  ), Command.withShortDescription("Keep runs and their files through retention and the wipe"))
 
   const unpinCommand = Command.make("unpin", { selector: selectorArgument }, (input) =>
     Effect.gen(function*() {
