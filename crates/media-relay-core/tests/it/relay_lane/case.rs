@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use media_relay_core::{
     Component, Direction, DropReason, FarAddress, Notice, RelayConfig, Release, SessionId,
-    SessionReport, Side, SideReport, Source, Verdict,
+    SessionReport, Side, SideReport, Source,
 };
 
-use super::relay::Relay;
+use super::relay::{Relay, Verdict};
 
 const OWN: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;

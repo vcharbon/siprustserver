@@ -2,8 +2,9 @@
 //! other side's stated address of that component; with nowhere to go it is
 //! dropped and counted; packets and bytes are counted per side and direction.
 
-use media_relay_core::{DropReason, FarAddress, Flow, SessionId, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, Flow, SessionId, Side};
 
+use crate::relay::Verdict;
 use crate::support::{
     addr, at_ms, call, relay, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, RTCP_LEN, RTP_LEN,
     SESSION,

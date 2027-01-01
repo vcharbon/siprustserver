@@ -8,14 +8,21 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use media_relay_core::{
-    AllocateError, Component, Directory, ExpectFarError, FarAddress, FarChange, MediaSessions,
-    Notice, Place, PortPair, RelayConfig, RelayCounters, Release, SessionId, SessionReport, Side,
-    Verdict,
+    AllocateError, Carried, Component, Crossing, Directory, DropReason, ExpectFarError, FarAddress,
+    FarChange, MediaSessions, Notice, Place, PortPair, RelayConfig, RelayCounters, Release,
+    SessionId, SessionReport, Side,
 };
 
 /// The place of a port no side was bound at: of a session never held.
 const NOWHERE: Place =
     Place { session: SessionId(u64::MAX), side: Side::A, component: Component::Rtp };
+
+/// What becomes of a datagram at a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Forward { from: u16, to: SocketAddr },
+    Drop(DropReason),
+}
 
 pub struct Relay {
     pub directory: Directory,
@@ -87,7 +94,11 @@ impl Relay {
         now: Duration,
     ) -> Verdict {
         let place = self.places.get(&port).copied().unwrap_or(NOWHERE);
-        self.media.on_datagram(place, src, &vec![0x80; len], now)
+        match self.media.cross(place, src, &vec![0x80; len], &mut Vec::new(), now) {
+            Crossing::Send { from, to, carried: Carried::AsGiven } => Verdict::Forward { from, to },
+            Crossing::Drop(reason) => Verdict::Drop(reason),
+            other => panic!("nothing is secured here: {other:?}"),
+        }
     }
 
     pub fn next_deadline(&self) -> Option<Duration> {

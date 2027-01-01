@@ -4,9 +4,9 @@
 //! at an instant counts for a poll at that instant, and one given an instant
 //! older than the last activity moves no deadline back.
 
-use media_relay_core::{DropReason, FarAddress, Notice, SessionId, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, Notice, SessionId, Side};
 
-use crate::relay::Relay;
+use crate::relay::{Relay, Verdict};
 use crate::support::{
     addr, at_ms, call, relay, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, RTCP_LEN, RTP_LEN,
     SESSION,

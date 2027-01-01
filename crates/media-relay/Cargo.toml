@@ -26,6 +26,7 @@ poll-watchdog = { path = "../poll-watchdog" }
 sip-net = { path = "../sip-net" }
 # The control task is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
+srtp = { path = "../srtp" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 

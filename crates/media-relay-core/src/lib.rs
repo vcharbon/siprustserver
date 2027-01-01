@@ -12,7 +12,7 @@
 //! (RFC 3711), and the other side is in the clear or secured under keys of its
 //! own. A datagram that arrives is opened before anything of it is believed,
 //! and one that leaves is sealed at the instant it is sent, each in the
-//! caller's buffer.
+//! room its caller gives.
 //!
 //! A side hears its far party only from the **far address** its controller
 //! states (the party's SDP): its RTP port only from the stated RTP address,
@@ -92,9 +92,9 @@ mod source;
 mod usable;
 
 pub use answers::{
-    AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Unsealed, Verdict,
+    AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Unsealed,
 };
-pub use arrival::{Arrival, Forward};
+pub use arrival::{Arrival, Carried, Crossing, Forward};
 pub use config::{ConfigError, RelayConfig};
 pub use counters::{Flow, RelayCounters, SideCounters, Unseals};
 pub use direction::Direction;

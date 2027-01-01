@@ -3038,6 +3038,7 @@ dependencies = [
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
+ "srtp",
  "thiserror 2.0.21",
  "tokio",
 ]

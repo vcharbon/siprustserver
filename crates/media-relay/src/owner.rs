@@ -6,15 +6,18 @@
 //! told.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::task::Waker;
 use std::time::Duration;
 
 use media_relay_core::{
-    Component, ExpectFarError, FarAddress, FarChange, MediaSessions, Notice, Place, PortPair,
-    RelayConfig, Release, SessionId, SessionReport, Side, Verdict,
+    Arrival, Carried, Component, Crossing, ExpectFarError, FarAddress, FarChange, FarKeys, Forward,
+    Leaving, MediaSessions, Notice, Place, PortPair, RelayConfig, Release, SessionId,
+    SessionReport, Side, SideSecurity,
 };
-use sip_net::UdpEndpoint;
+use sip_net::{UdpEndpoint, UdpPacket};
+use srtp::MasterKey;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -40,7 +43,15 @@ pub(crate) struct Opening {
     pub(crate) first: bool,
     pub(crate) side: Side,
     pub(crate) ports: PortPair,
+    pub(crate) security: SideSecurity,
     pub(crate) owned: [OwnedPort; 2],
+}
+
+/// A side's far address, and on a secured side the tag of our key and the key
+/// of the party.
+pub(crate) struct Statement {
+    pub(crate) far: FarAddress,
+    pub(crate) keys: Option<(u32, Arc<MasterKey>)>,
 }
 
 /// What the control task asks of an owner.
@@ -53,7 +64,7 @@ pub(crate) enum OwnerCommand {
     ExpectFar {
         session: SessionId,
         side: Side,
-        far: FarAddress,
+        statement: Statement,
         reply: oneshot::Sender<Result<FarChange, ExpectFarError>>,
     },
     /// Nothing of the session leaves once this is answered.
@@ -114,9 +125,17 @@ struct HostedPort {
     in_hand: Option<Read>,
     /// What its task is to send before it receives the next, oldest first:
     /// [`SOCKET_HOLDS_MAX`] at most.
-    leaving: VecDeque<Departure>,
+    leaving: VecDeque<Waiting>,
     /// Its task, when it waits.
     idle: Option<Waker>,
+}
+
+/// A datagram decided and not sent yet, in the clear, whatever its side's keys.
+struct Waiting {
+    packet: UdpPacket,
+    from: Arc<dyn UdpEndpoint>,
+    to: SocketAddr,
+    leaving: Leaving,
 }
 
 impl HostedPort {
@@ -142,6 +161,8 @@ pub(crate) struct Owner {
     origin: Instant,
     events: mpsc::Sender<OwnerEvent>,
     counts: OwnerCounts,
+    /// Where a datagram that will wait is opened.
+    room: Vec<u8>,
 }
 
 impl Owner {
@@ -158,6 +179,7 @@ impl Owner {
             origin,
             events,
             counts: OwnerCounts::default(),
+            room: Vec::new(),
         }
     }
 
@@ -173,27 +195,48 @@ impl Owner {
     /// Host the side; `false` for the second side of a session that ended
     /// since its first, and for one whose opening panicked.
     pub(crate) fn open(&mut self, opening: Opening) -> bool {
-        let Opening { session, incarnation, first, side, ports, owned } = opening;
+        let Opening { session, incarnation, first, side, ports, security, owned } = opening;
         if !first && !self.hosted.contains_key(&session) {
             return false;
         }
         let hosted = Hosted { incarnation, ports: Vec::new() };
         self.hosted.entry(session).or_insert(hosted).ports.extend(owned.map(HostedPort::new));
         let now = self.since_origin(Instant::now());
-        self.step(session, |media| media.open_side(session, side, ports, now)).is_ok()
+        let opened = self.step(session, |media| {
+            media.open_side(session, side, ports, now);
+            media.secure(session, side, security)
+        });
+        matches!(opened, Ok(Ok(())))
     }
 
-    /// State the far address of `side` of `session`. What waited at the
-    /// side's ports before is decided first, under the address it had, and
-    /// what an endpoint says arrived no earlier than the statement after it.
-    /// The ports' tasks send it. Once this answers, nothing leaves for an
-    /// address the statement takes the side from.
+    /// State the far address of `side` of `session`, its party's keys with it on
+    /// a secured side ([`changed`](Self::changed)).
     pub(crate) fn expect_far(
         &mut self,
         session: SessionId,
         side: Side,
-        far: FarAddress,
+        Statement { far, keys }: Statement,
     ) -> Result<FarChange, ExpectFarError> {
+        self.changed(session, side, |media, now| match &keys {
+            None => media.expect_far(session, side, far, now),
+            Some((ours, party)) => {
+                let keys = FarKeys { ours: *ours, party };
+                media.expect_secured_far(session, side, far, keys, now)
+            }
+        })
+    }
+
+    /// `change` made to `side` of `session`. What waited at the side's ports
+    /// before is decided first, under the address and the keys it had, and what
+    /// an endpoint says arrived no earlier than the change after it. The ports'
+    /// tasks send it. Once this answers, nothing leaves for an address the change
+    /// takes the side from, nor under a key it takes from it.
+    fn changed<T>(
+        &mut self,
+        session: SessionId,
+        side: Side,
+        change: impl FnOnce(&mut MediaSessions, Duration) -> Result<T, ExpectFarError>,
+    ) -> Result<T, ExpectFarError> {
         let now = Instant::now();
         let mut later = Vec::new();
         for (place, read) in self.waiting(session, |place| place.side == side) {
@@ -204,21 +247,21 @@ impl Owner {
             }
         }
         let at = self.since_origin(now);
-        let stated = self.step(session, |media| {
+        let changed = self.step(session, |media| {
             let to = |media: &MediaSessions, on| media.destination(session, side, on);
             let before = COMPONENTS.map(|on| (on, to(media, on)));
-            let stated = media.expect_far(session, side, far, at);
+            let changed = change(media, at);
             let moved = before.into_iter().filter(|&(on, before)| to(media, on) != before);
-            (stated, moved.map(|(on, _)| on).collect::<Vec<_>>())
+            (changed, moved.map(|(on, _)| on).collect::<Vec<_>>())
         });
-        let stated = stated.map(|(stated, moved)| {
+        let changed = changed.map(|(changed, moved)| {
             self.withdraw(session, side, &moved);
-            stated
+            changed
         });
         for (place, read) in later {
             self.decide_waiting(place, read);
         }
-        stated.unwrap_or(Err(ExpectFarError::NotHeld(session)))
+        changed.unwrap_or(Err(ExpectFarError::NotHeld(session)))
     }
 
     /// Drop, and count not sent, what the ports of `session` have yet to send
@@ -266,35 +309,38 @@ impl Owner {
     }
 
     /// Decide `read`, had at the port at `place`, as of the instant it
-    /// arrived: what is to be sent of it, if it is not dropped. One of a session
-    /// no longer held is counted stale. None reaches a later holding of the
-    /// session: the control task opens that once the tasks of the ports
-    /// before are over.
+    /// arrived: what is to be sent of it at once, sealed where its side is
+    /// secured, if it is not dropped. One of a session no longer held is counted
+    /// stale. None reaches a later holding of the session: the control task opens
+    /// that once the tasks of the ports before are over.
     pub(crate) fn datagram(
         &mut self,
         place: Place,
         read: Read,
+        room: &mut Vec<u8>,
     ) -> Result<Option<Departure>, Stale> {
-        let Some(hosted) = self.hosted.get(&place.session) else {
+        if !self.hosted.contains_key(&place.session) {
             return self.stale();
-        };
+        }
         let Read { packet, arrived_at, .. } = read;
         let at = self.since_origin(arrived_at);
-        let media = &mut self.media;
-        let verdict = contained(|| media.on_datagram(place, packet.src, &packet.raw, at));
-        let (from, to) = match verdict {
-            Ok(Verdict::Forward { from, to }) => (from, to),
-            Ok(Verdict::Drop(_)) => return Ok(None),
-            Err(Panicked) => {
-                self.end(place.session);
-                return Ok(None);
-            }
-        };
-        let Some(out) = hosted.ports.iter().find(|port| port.owned.port == from) else {
+        let crossed =
+            self.step(place.session, |media| media.cross(place, packet.src, &packet.raw, room, at));
+        let Ok(Crossing::Send { from, to, carried }) = crossed else { return Ok(None) };
+        let from = self.endpoint(place.session, from);
+        Ok(from.map(|from| Departure { place, packet, carried, from, to }))
+    }
+
+    /// The endpoint of `session`'s port `port`; without one, a datagram decided
+    /// from there is counted unsent.
+    fn endpoint(&mut self, session: SessionId, port: u16) -> Option<Arc<dyn UdpEndpoint>> {
+        let ports = self.hosted.get(&session).map(|hosted| hosted.ports.as_slice());
+        let port = ports.unwrap_or_default().iter().find(|held| held.owned.port == port);
+        let endpoint = port.map(|port| port.owned.endpoint.clone());
+        if endpoint.is_none() {
             self.unsent();
-            return Ok(None);
-        };
-        Ok(Some(Departure { place, packet, from: out.owned.endpoint.clone(), to }))
+        }
+        endpoint
     }
 
     /// Keep `read`, had at the port at `place`, undecided, until its task asks
@@ -307,23 +353,40 @@ impl Owner {
 
     /// [`datagram`](Self::datagram) for the one kept at `place`; none to send
     /// when it was decided meanwhile.
-    pub(crate) fn held(&mut self, place: Place) -> Result<Option<Departure>, Stale> {
+    pub(crate) fn held(
+        &mut self,
+        place: Place,
+        room: &mut Vec<u8>,
+    ) -> Result<Option<Departure>, Stale> {
         if !self.hosted.contains_key(&place.session) {
             return self.stale();
         }
         let read = self.port_mut(place).and_then(|port| port.in_hand.take());
-        read.map_or(Ok(None), |read| self.datagram(place, read))
+        read.map_or(Ok(None), |read| self.datagram(place, read, room))
     }
 
-    /// What the task of the port at `place` is to send next; with nothing to
+    /// What the task of the port at `place` is to send next, now, sealed where
+    /// its side is secured: one that may not be is passed over. With nothing to
     /// send, `task` is woken when there is.
-    pub(crate) fn leaving(&mut self, place: Place, task: &Waker) -> Option<Departure> {
-        let port = self.port_mut(place)?;
-        let departure = port.leaving.pop_front();
-        if departure.is_none() && !port.idle.as_ref().is_some_and(|idle| idle.will_wake(task)) {
-            port.idle = Some(task.clone());
+    pub(crate) fn leaving(
+        &mut self,
+        place: Place,
+        task: &Waker,
+        room: &mut Vec<u8>,
+    ) -> Option<Departure> {
+        loop {
+            let port = self.port_mut(place)?;
+            let Some(Waiting { packet, from, to, leaving }) = port.leaving.pop_front() else {
+                if !port.idle.as_ref().is_some_and(|idle| idle.will_wake(task)) {
+                    port.idle = Some(task.clone());
+                }
+                return None;
+            };
+            let sealed = self.step(place.session, |media| media.seal(leaving, &packet.raw, room));
+            if let Ok(Ok(carried)) = sealed {
+                return Some(Departure { place, packet, carried, from, to });
+            }
         }
-        departure
     }
 
     fn port_mut(&mut self, place: Place) -> Option<&mut HostedPort> {
@@ -371,15 +434,35 @@ impl Owner {
     /// port's task to send; one past what the port may have to send is
     /// dropped and counted.
     fn decide_waiting(&mut self, place: Place, read: Read) {
-        let Ok(Some(departure)) = self.datagram(place, read) else { return };
-        if let Some(port) = self.port_mut(place) {
-            if port.leaving.len() >= SOCKET_HOLDS_MAX {
-                return self.unsent();
+        if !self.hosted.contains_key(&place.session) {
+            let _ = self.stale();
+            return;
+        }
+        let Read { mut packet, arrived_at, .. } = read;
+        let at = self.since_origin(arrived_at);
+        let mut room = std::mem::take(&mut self.room);
+        let arrived = self.step(place.session, |media| {
+            media.arrive(place, packet.src, &packet.raw, &mut room, at)
+        });
+        if let Ok(Arrival::Forward(Forward { from, to, carried, leaving })) = arrived {
+            if carried == Carried::InRoom {
+                packet.raw = room.clone().into();
             }
-            port.leaving.push_back(departure);
-            if let Some(idle) = port.idle.take() {
-                idle.wake();
+            if let Some(from) = self.endpoint(place.session, from) {
+                self.leave(place, Waiting { packet, from, to, leaving });
             }
+        }
+        self.room = room;
+    }
+
+    fn leave(&mut self, place: Place, waiting: Waiting) {
+        let Some(port) = self.port_mut(place) else { return };
+        if port.leaving.len() >= SOCKET_HOLDS_MAX {
+            return self.unsent();
+        }
+        port.leaving.push_back(waiting);
+        if let Some(idle) = port.idle.take() {
+            idle.wake();
         }
     }
 

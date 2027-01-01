@@ -1,10 +1,12 @@
-//! A datagram's leaving: sealed in place toward a secured side, at the instant
+//! A datagram's leaving: sealed toward a secured side, at the instant
 //! it is sent and not when it was decided, since it may wait between the two.
 
 use std::time::Duration;
 
 use crate::answers::Unsealed;
-use crate::ids::{SessionId, Side};
+use crate::arrival::{copied, Carried};
+use crate::ids::{Place, SessionId, Side};
+use crate::session::Session;
 use crate::sessions::MediaSessions;
 
 /// A datagram decided toward a side and not sent yet: the side, the epoch of its
@@ -19,21 +21,23 @@ pub struct Leaving {
 }
 
 impl Leaving {
-    pub(crate) fn new(session: SessionId, side: Side, epoch: u64, arrived: Duration) -> Self {
-        Self { session, side, epoch, arrived }
+    /// Of the datagram that arrived at `place` at `arrived`, toward the other
+    /// side, in `epoch` of its keys.
+    pub(crate) fn toward(place: Place, epoch: u64, arrived: Duration) -> Self {
+        Self { session: place.session, side: place.side.other(), epoch, arrived }
     }
 
-    /// Toward a side of a session neither of whose sides was ever secured.
-    pub(crate) fn in_the_clear(session: SessionId, side: Side, arrived: Duration) -> Self {
-        Self::new(session, side, 0, arrived)
+    /// In a session neither of whose sides was ever secured.
+    pub(crate) fn in_the_clear(place: Place, arrived: Duration) -> Self {
+        Self::toward(place, 0, arrived)
     }
 }
 
 impl MediaSessions {
-    /// Seals the datagram `leaving`, in the clear in the first `len` bytes of
-    /// `buffer`, as its side's keys have it, and answers the bytes to send, at
-    /// the front of `buffer` too: as they were toward a side in the clear. It is
-    /// sent at once, or never: its index is spent.
+    /// Seals `datagram`, which is `leaving`, in the clear, as its side's keys
+    /// have it, and answers where the bytes to send are: in `room`, or as they
+    /// were given toward a side in the clear. It is sent at once, or never: its
+    /// index is spent.
     ///
     /// One decided before the side was secured anew, put in the clear or
     /// released is not sealed, nor is one the key may not carry; each is
@@ -41,26 +45,43 @@ impl MediaSessions {
     pub fn seal(
         &mut self,
         leaving: Leaving,
-        buffer: &mut [u8],
-        len: usize,
-    ) -> Result<usize, Unsealed> {
-        let Leaving { session, side, epoch, arrived } = leaving;
-        let held = self.sessions.get_mut(&session).ok_or(Unsealed::Withdrawn)?;
-        let keys = held.security.as_deref_mut().map(|security| security.side(side));
+        datagram: &[u8],
+        room: &mut Vec<u8>,
+    ) -> Result<Carried, Unsealed> {
+        let held = self.sessions.get_mut(&leaving.session).ok_or(Unsealed::Withdrawn)?;
+        held.seal(&leaving, Carried::AsGiven, datagram, room)
+    }
+}
+
+impl Session {
+    /// [`MediaSessions::seal`] of the datagram whose bytes are `carried`.
+    pub(crate) fn seal(
+        &mut self,
+        &Leaving { side, epoch, arrived, .. }: &Leaving,
+        carried: Carried,
+        datagram: &[u8],
+        room: &mut Vec<u8>,
+    ) -> Result<Carried, Unsealed> {
+        let keys = self.security.as_deref_mut().map(|security| security.side(side));
         let sealed = match keys {
-            None if epoch == 0 => return Ok(len),
+            None if epoch == 0 => return Ok(carried),
             Some(keys) if keys.epoch == epoch => match &mut keys.outbound {
-                None => return Ok(len),
-                Some(outbound) => outbound.seal(buffer, len, arrived),
+                None => return Ok(carried),
+                Some(outbound) => {
+                    if carried == Carried::AsGiven {
+                        copied(datagram, room);
+                    }
+                    outbound.seal(room, arrived)
+                }
             },
             _ => Err(Unsealed::Withdrawn),
         };
-        if let Some(state) = held.side_slot(side) {
+        if let Some(state) = self.side_slot(side) {
             match sealed {
-                Ok(len) => state.counters.sent.add(len),
+                Ok(()) => state.counters.sent.add(room.len()),
                 Err(why) => state.counters.unsealed.count(why),
             }
         }
-        sealed
+        sealed.map(|()| Carried::InRoom)
     }
 }

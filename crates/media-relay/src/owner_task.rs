@@ -69,8 +69,8 @@ fn apply(owner: &mut Owner, command: OwnerCommand) {
         OwnerCommand::Open { opening, reply } => {
             let _ = reply.send(owner.open(opening));
         }
-        OwnerCommand::ExpectFar { session, side, far, reply } => {
-            let _ = reply.send(owner.expect_far(session, side, far));
+        OwnerCommand::ExpectFar { session, side, statement, reply } => {
+            let _ = reply.send(owner.expect_far(session, side, statement));
         }
         OwnerCommand::Close { session, reply } => {
             let _ = reply.send(owner.close(session));

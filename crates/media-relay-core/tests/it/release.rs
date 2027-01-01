@@ -2,8 +2,9 @@
 //! is harmless and says so; a datagram to a released port is dropped and
 //! counted.
 
-use media_relay_core::{DropReason, Flow, Release, Side, Verdict};
+use media_relay_core::{DropReason, Flow, Release, Side};
 
+use crate::relay::Verdict;
 use crate::support::{
     addr, at_ms, call, call_with, ALICE, BOB_STATED, BOB_STATED_RTCP, RTP_LEN, SESSION,
 };

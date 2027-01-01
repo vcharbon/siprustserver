@@ -2,8 +2,9 @@
 //! foreign source from the next datagram on, the new one is heard from its
 //! first datagram, and the other side's media and RTCP go to the new one.
 
-use media_relay_core::{DropReason, FarAddress, FarChange, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, FarChange, Side};
 
+use crate::relay::Verdict;
 use crate::support::{
     addr, at_ms, call, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, CAROL, RTCP_LEN, RTP_LEN,
     SESSION,

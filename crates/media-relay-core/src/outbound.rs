@@ -60,25 +60,25 @@ impl Outbound {
         *self = Self::Speaking(tag, Box::new(Speaker { protector, sources: BTreeMap::new() }));
     }
 
-    /// Seals the datagram of `len` bytes at the front of `buffer`, arrived at
-    /// `arrived`, and answers the length it then has.
-    pub(crate) fn seal(
-        &mut self,
-        buffer: &mut [u8],
-        len: usize,
-        arrived: Duration,
-    ) -> Result<usize, Unsealed> {
+    /// Seals the datagram `room` holds, arrived at `arrived`.
+    pub(crate) fn seal(&mut self, room: &mut Vec<u8>, arrived: Duration) -> Result<(), Unsealed> {
         let Self::Speaking(_, speaker) = self else { return Err(Unsealed::Withdrawn) };
-        let plain = buffer.get(..len).ok_or(Unsealed::Malformed)?;
-        let sealed = match demux(plain) {
+        let Speaker { protector, .. } = speaker.as_mut();
+        let len = room.len();
+        let overhead = protector.rtp_overhead().max(protector.rtcp_overhead());
+        let kind = demux(room);
+        room.resize(len.saturating_add(overhead), 0);
+        let sealed = match kind {
             Demux::Rtp => {
-                speaker.number(buffer, len, arrived)?;
-                speaker.protector.protect_rtp(buffer, len)
+                speaker.number(room, len, arrived)?;
+                speaker.protector.protect_rtp(room, len)
             }
-            Demux::Rtcp => speaker.protector.protect_rtcp(buffer, len),
+            Demux::Rtcp => speaker.protector.protect_rtcp(room, len),
             Demux::Neither => return Err(Unsealed::Malformed),
         };
-        sealed.map(<[u8]>::len).map_err(unsealed)
+        let sealed = sealed.map(<[u8]>::len).map_err(unsealed)?;
+        room.truncate(sealed);
+        Ok(())
     }
 }
 

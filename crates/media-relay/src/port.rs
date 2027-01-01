@@ -9,7 +9,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use media_relay_core::Place;
+use media_relay_core::{Carried, Place};
 use sip_net::{UdpEndpoint, UdpPacket};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -21,6 +21,11 @@ use crate::hosting::OwnerKey;
 /// The datagrams a port takes in a row before its owner's other ports, each
 /// of them ready, have theirs.
 const TURN_MAX: usize = 16;
+
+/// The bytes of room a port's task keeps from one datagram to the next: more
+/// than an Ethernet carries in one. The room itself is as long as the longest
+/// datagram a port receives.
+const ROOM_KEPT: usize = 2048;
 
 /// A port to serve.
 pub(crate) struct Served {
@@ -50,10 +55,12 @@ impl Read {
     }
 }
 
-/// A datagram to send, which the port at `place` received.
+/// A datagram to send now, which the port at `place` received: its bytes as
+/// received, or what the task's room holds.
 pub(crate) struct Departure {
     pub(crate) place: Place,
     pub(crate) packet: UdpPacket,
+    pub(crate) carried: Carried,
     pub(crate) from: Arc<dyn UdpEndpoint>,
     pub(crate) to: SocketAddr,
 }
@@ -62,10 +69,12 @@ pub(crate) struct Departure {
 pub(crate) struct Stale;
 
 /// Send `departure` at once or not at all ([`send_to`](UdpEndpoint::send_to)),
-/// for `owner`, who is told of a refusal and of a panic.
-async fn send(owner: OwnerKey, departure: Departure) {
-    let Departure { place, packet, from, to } = departure;
-    match contained_task(async { from.send_to(&packet.raw, to).await }).await {
+/// for `owner`, who is told of a refusal and of a panic. `room` is the one it was
+/// decided with.
+async fn send(owner: OwnerKey, departure: Departure, room: &[u8]) {
+    let Departure { place, packet, carried, from, to } = departure;
+    let bytes = carried.bytes(&packet.raw, room);
+    match contained_task(async { from.send_to(bytes, to).await }).await {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
             owner.with(|owner| owner.unsent());
@@ -100,19 +109,25 @@ enum Next {
     Over(Over),
 }
 
+/// A datagram is sent as it is decided, its task giving way to none in between:
+/// no command of its session comes there.
 async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
     let mut in_a_row = 0;
+    let mut room = Vec::new();
     loop {
-        let departure = match next(port, &mut stop, &mut in_a_row).await {
+        let departure = match next(port, &mut stop, &mut in_a_row, &mut room).await {
             Next::Leaving(departure) => Some(departure),
-            Next::Datagram(packet) => match decided(port, packet).await {
+            Next::Datagram(packet) => match decided(port, packet, &mut room).await {
                 Ok(departure) => departure,
                 Err(Stale) => return Over::Asked,
             },
             Next::Over(over) => return over,
         };
         if let Some(departure) = departure {
-            send(port.owner, departure).await;
+            send(port.owner, departure, &room).await;
+        }
+        if room.capacity() > ROOM_KEPT {
+            room = Vec::new();
         }
         if in_a_row >= TURN_MAX {
             in_a_row = 0;
@@ -124,15 +139,19 @@ async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
 /// What the owner decides of `packet`, just received. While a command is
 /// unanswered the owner holds it undecided and the command goes first: a
 /// statement or a notice due takes it with what waits behind it.
-async fn decided(port: &Served, packet: UdpPacket) -> Result<Option<Departure>, Stale> {
+async fn decided(
+    port: &Served,
+    packet: UdpPacket,
+    room: &mut Vec<u8>,
+) -> Result<Option<Departure>, Stale> {
     let Served { owner, place, .. } = *port;
     let read = Read::now(port.endpoint.as_ref(), packet);
     let decided = if port.unanswered.any() {
         owner.with(|owner| owner.hold(place, read));
         tokio::task::yield_now().await;
-        owner.with(|owner| owner.held(place))
+        owner.with(|owner| owner.held(place, room))
     } else {
-        owner.with(|owner| owner.datagram(place, read))
+        owner.with(|owner| owner.datagram(place, read, room))
     };
     decided.unwrap_or(Err(Stale))
 }
@@ -140,14 +159,19 @@ async fn decided(port: &Served, packet: UdpPacket) -> Result<Option<Departure>, 
 /// `stop`, which a port that never runs dry does not put off, then what the
 /// owner has for the port to send, then the next datagram of its endpoint.
 /// `in_a_row` counts those had without a wait.
-async fn next(port: &Served, stop: &mut oneshot::Receiver<()>, in_a_row: &mut usize) -> Next {
+async fn next(
+    port: &Served,
+    stop: &mut oneshot::Receiver<()>,
+    in_a_row: &mut usize,
+    room: &mut Vec<u8>,
+) -> Next {
     let mut received = pin!(port.endpoint.recv());
     let mut stop = pin!(stop);
     poll_fn(|cx| {
         if stop.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Next::Over(Over::Asked));
         }
-        let leaving = port.owner.with(|owner| owner.leaving(port.place, cx.waker()));
+        let leaving = port.owner.with(|owner| owner.leaving(port.place, cx.waker(), room));
         if let Some(departure) = leaving.flatten() {
             *in_a_row = in_a_row.saturating_add(1);
             return Poll::Ready(Next::Leaving(departure));

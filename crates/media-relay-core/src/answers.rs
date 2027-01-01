@@ -6,15 +6,6 @@ use std::time::Duration;
 use crate::ids::{SessionId, Side};
 use crate::session::SessionReport;
 
-/// What becomes of one datagram.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// Send the datagram, unchanged, from local port `from` to `to`.
-    Forward { from: u16, to: SocketAddr },
-    /// Drop it; the reason is counted.
-    Drop(DropReason),
-}
-
 /// Why a datagram is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {

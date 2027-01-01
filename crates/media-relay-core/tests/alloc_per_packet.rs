@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use alloc_counter::{events_on_this_thread, CountingAlloc};
 use media_relay_core::{
-    Arrival, Component, DropReason, FarAddress, FarKeys, MediaSessions, OurKey, Place, PortPair,
+    Component, Crossing, DropReason, FarAddress, FarKeys, MediaSessions, OurKey, Place, PortPair,
     RelayConfig, SessionId, Side, SideSecurity, MAX_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
@@ -53,8 +53,14 @@ fn sessions(secured: Option<Suite>) -> MediaSessions {
     media
 }
 
-/// Each number of `seqs` from A to B, and a copy of it.
-fn carried(media: &mut MediaSessions, mut party: Option<&mut Protector>, seqs: &[u16], ms: u64) {
+/// Each number of `seqs` from A to B, and a copy of it; what the relay opens
+/// and seals goes in `room`.
+fn carried(
+    media: &mut MediaSessions,
+    mut party: Option<&mut Protector>,
+    room: &mut Vec<u8>,
+    (seqs, ms): (&[u16], u64),
+) {
     let place = Place { session: ID, side: Side::A, component: Component::Rtp };
     let [src, _] = addresses();
     for (seq, ms) in seqs.iter().zip((ms..).step_by(20)) {
@@ -64,15 +70,12 @@ fn carried(media: &mut MediaSessions, mut party: Option<&mut Protector>, seqs: &
             Some(party) => party.protect_rtp(&mut buffer, LEN).unwrap().len(),
             None => LEN,
         };
-        let mut copy = buffer;
-        let Arrival::Forward(sent) = media.arrive(place, src, &mut buffer[..len], now) else {
-            panic!("{seq} is dropped");
-        };
-        let left = media.seal(sent.leaving, &mut buffer, sent.len).unwrap();
-        assert_eq!(left, len);
+        let sent = media.cross(place, src, &buffer[..len], room, now);
+        let Crossing::Send { carried, .. } = sent else { panic!("{seq}: {sent:?}") };
+        assert_eq!(carried.bytes(&buffer[..len], room).len(), len);
         if party.is_some() {
-            let copy = media.arrive(place, src, &mut copy[..len], now);
-            assert!(matches!(copy, Arrival::Drop(DropReason::Replayed)));
+            let copy = media.cross(place, src, &buffer[..len], room, now);
+            assert_eq!(copy, Crossing::Drop(DropReason::Replayed));
         }
     }
 }
@@ -81,11 +84,12 @@ fn carried(media: &mut MediaSessions, mut party: Option<&mut Protector>, seqs: &
 fn a_packet_of_a_known_source_allocates_nothing() {
     let seqs: Vec<u16> = (65_500..=65_535).chain(0..60).collect();
     for secured in [None].into_iter().chain(Suite::ALL.map(Some)) {
-        let mut media = sessions(secured);
+        let (mut media, mut room) = (sessions(secured), Vec::new());
         let mut party = secured.map(|suite| Protector::new(key(suite, 11), MAX_SOURCES));
-        carried(&mut media, party.as_mut(), &seqs[..1], 0);
-        let ((), events) =
-            events_on_this_thread(|| carried(&mut media, party.as_mut(), &seqs[1..], 20));
+        carried(&mut media, party.as_mut(), &mut room, (&seqs[..1], 0));
+        let ((), events) = events_on_this_thread(|| {
+            carried(&mut media, party.as_mut(), &mut room, (&seqs[1..], 20));
+        });
         assert_eq!(events, 0, "{secured:?}");
     }
 }

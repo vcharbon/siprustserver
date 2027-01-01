@@ -3,9 +3,9 @@
 //! dropped and reach no one, and the next party is heard from its first
 //! datagram.
 
-use media_relay_core::{DropReason, FarAddress, PortPair, Release, SessionId, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, PortPair, Release, SessionId, Side};
 
-use crate::relay::Relay;
+use crate::relay::{Relay, Verdict};
 use crate::support::{
     addr, at_ms, call_with, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, CAROL, CAROL_RTCP,
     RTCP_LEN, RTP_LEN, SESSION,

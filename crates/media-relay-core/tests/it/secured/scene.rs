@@ -5,9 +5,9 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use media_relay_core::{
-    Arrival, Component, DropReason, ExpectFarError, FarAddress, FarChange, FarKeys, Forward,
-    MediaSessions, OurKey, Place, PortPair, RelayConfig, SessionReport, Side, SideSecurity, Source,
-    Unsealed,
+    Arrival, Component, Crossing, DropReason, ExpectFarError, FarAddress, FarChange, FarKeys,
+    Forward, MediaSessions, OurKey, Place, PortPair, RelayConfig, SessionReport, Side,
+    SideSecurity, Source, Unsealed,
 };
 use srtp::{MasterKey, Protector, Suite, Unprotector};
 
@@ -111,7 +111,8 @@ pub struct Heard {
 /// A datagram decided and not sent yet.
 pub struct Queued {
     forward: Forward,
-    buffer: Vec<u8>,
+    /// What it is in the clear.
+    bytes: Vec<u8>,
 }
 
 /// Alice's side A and Bob's side B of [`SESSION`].
@@ -172,30 +173,35 @@ impl Scene {
         now: Duration,
     ) -> Result<Queued, DropReason> {
         let place = Place { session: SESSION, side, component };
-        let mut buffer = datagram.to_vec();
-        match self.media.arrive(place, addr(src), &mut buffer, now) {
+        let mut room = vec![0xee; 9];
+        match self.media.arrive(place, addr(src), datagram, &mut room, now) {
             Arrival::Drop(reason) => Err(reason),
             Arrival::Forward(forward) => {
-                buffer.truncate(forward.len);
-                buffer.resize(forward.len + ROOM, 0);
-                Ok(Queued { forward, buffer })
+                let bytes = forward.carried.bytes(datagram, &room).to_vec();
+                Ok(Queued { forward, bytes })
             }
         }
     }
 
     /// `queued` sealed as it leaves.
     pub fn left(&mut self, queued: Queued) -> Result<Heard, Unsealed> {
-        let Queued { forward: Forward { from, to, len, leaving }, mut buffer } = queued;
-        let sealed = self.media.seal(leaving, &mut buffer, len)?;
-        buffer.truncate(sealed);
-        Ok(Heard { from, to, bytes: buffer })
+        let Queued { forward: Forward { from, to, leaving, .. }, bytes } = queued;
+        let mut room = vec![0xee; 9];
+        let sealed = self.media.seal(leaving, &bytes, &mut room)?;
+        Ok(Heard { from, to, bytes: sealed.bytes(&bytes, &room).to_vec() })
     }
 
     /// The RTP `datagram` of `src` at `side`, decided and sent at once.
     pub fn crosses(&mut self, side: Side, src: &str, datagram: &[u8], ms: u64) -> Heard {
-        let queued = self.decided((side, Component::Rtp), src, datagram, at_ms(ms));
-        let queued = queued.unwrap_or_else(|reason| panic!("dropped at {ms} ms: {reason:?}"));
-        self.left(queued).unwrap_or_else(|why| panic!("not sealed at {ms} ms: {why:?}"))
+        let place = Place { session: SESSION, side, component: Component::Rtp };
+        let mut room = vec![0xee; 9];
+        match self.media.cross(place, addr(src), datagram, &mut room, at_ms(ms)) {
+            Crossing::Send { from, to, carried } => {
+                Heard { from, to, bytes: carried.bytes(datagram, &room).to_vec() }
+            }
+            Crossing::Drop(reason) => panic!("dropped at {ms} ms: {reason:?}"),
+            Crossing::Unsealed(why) => panic!("not sealed at {ms} ms: {why:?}"),
+        }
     }
 
     /// Why the RTP `datagram` of `src` is dropped at `side`.

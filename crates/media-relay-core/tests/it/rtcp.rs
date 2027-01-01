@@ -2,8 +2,9 @@
 //! one, on any IP, else the stated RTP port plus one), with or without RTP,
 //! and the other side's RTCP goes there.
 
-use media_relay_core::{DropReason, FarAddress, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, Side};
 
+use crate::relay::Verdict;
 use crate::support::{
     addr, at_ms, call, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, MALLORY, RTCP_LEN, RTP_LEN,
     SESSION,

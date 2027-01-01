@@ -3,8 +3,9 @@
 //! dropped and counted, and moves nothing; before a far address is stated,
 //! the side hears no one.
 
-use media_relay_core::{DropReason, FarAddress, FarChange, Flow, Side, Verdict};
+use media_relay_core::{DropReason, FarAddress, FarChange, Flow, Side};
 
+use crate::relay::Verdict;
 use crate::support::{
     addr, at_ms, call, relay, ALICE, ALICE_RTCP, BOB_OTHER_PORT, BOB_STATED, MALLORY, RTCP_LEN,
     RTP_LEN, SESSION,

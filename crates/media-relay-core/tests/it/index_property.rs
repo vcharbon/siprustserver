@@ -22,8 +22,8 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use media_relay_core::{
-    Arrival, Component, Direction, FarAddress, FarKeys, Forward, MediaSessions, OurKey, Place,
-    PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed,
+    Arrival, Component, Crossing, Direction, FarAddress, FarKeys, Forward, Leaving, MediaSessions,
+    OurKey, Place, PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed,
 };
 use srtp::{Protector, Suite, Unprotector};
 
@@ -34,7 +34,6 @@ const CASES: u64 = 60;
 const STEPS: u32 = 120;
 const ID: SessionId = SessionId(1);
 const PLACES: NonZeroU16 = NonZeroU16::new(64).unwrap();
-const ROOM: usize = 20;
 const PTIME: Duration = Duration::from_millis(20);
 const ADDRESSES: [[&str; 2]; 2] =
     [["192.0.2.10:49170", "192.0.2.11:49180"], ["198.51.100.20:5004", "198.51.100.21:5006"]];
@@ -119,8 +118,7 @@ struct Waiting {
     /// The secured epoch it was decided in, as the case counts them.
     epoch: u64,
     plain: Vec<u8>,
-    buffer: Vec<u8>,
-    forward: Forward,
+    leaving: Leaving,
 }
 
 struct Case<'r> {
@@ -351,42 +349,57 @@ impl<'r> Case<'r> {
 
     /// `plain` sent by `side`'s party: decided, and sent on at once or later.
     fn sent(&mut self, side: usize, plain: Vec<u8>) {
-        let mut buffer = match &mut self.ends[side].keys {
+        let wire = match &mut self.ends[side].keys {
             Some(keys) => sealed_by(&mut keys.sends, &plain),
             None => plain.clone(),
         };
         let src = addr(ADDRESSES[side][self.ends[side].address]);
         let place = Place { session: ID, side: SIDES[side], component: Component::Rtp };
-        let Arrival::Forward(forward) = self.media.arrive(place, src, &mut buffer, self.now) else {
-            let held = self.ends[side ^ 1].held;
-            assert!(held, "only a hold withholds what an honest party sends");
-            return;
+        let (toward, mut room) = (side ^ 1, Vec::new());
+        let epoch = self.epochs[toward];
+        if !self.waits {
+            self.leave();
+            return match self.media.cross(place, src, &wire, &mut room, self.now) {
+                Crossing::Send { carried, .. } => {
+                    let sent = carried.bytes(&wire, &room).to_vec();
+                    self.left(toward, epoch, &plain, Ok(sent));
+                }
+                Crossing::Unsealed(why) => self.left(toward, epoch, &plain, Err(why)),
+                Crossing::Drop(_) => self.withheld(toward),
+            };
+        }
+        let arrival = self.media.arrive(place, src, &wire, &mut room, self.now);
+        let Arrival::Forward(Forward { carried, leaving, .. }) = arrival else {
+            return self.withheld(toward);
         };
-        assert_eq!(buffer[..forward.len], plain, "opened as it was sent");
-        buffer.truncate(forward.len);
-        buffer.resize(forward.len + ROOM, 0);
-        let toward = side ^ 1;
-        let waiting = Waiting { toward, epoch: self.epochs[toward], plain, buffer, forward };
-        self.waiting.push(waiting);
-        if self.waiting.len() >= 128 || !self.waits {
+        assert_eq!(carried.bytes(&wire, &room), plain, "opened as it was sent");
+        self.waiting.push(Waiting { toward, epoch, plain, leaving });
+        if self.waiting.len() >= 128 {
             self.leave();
         }
     }
 
+    fn withheld(&self, toward: usize) {
+        assert!(self.ends[toward].held, "only a hold withholds what an honest party sends");
+    }
+
     /// What waits leaves, in its order.
     fn leave(&mut self) {
-        for waiting in std::mem::take(&mut self.waiting) {
-            self.left(waiting);
+        for Waiting { toward, epoch, plain, leaving } in std::mem::take(&mut self.waiting) {
+            let mut room = Vec::new();
+            let sealed = self.media.seal(leaving, &plain, &mut room);
+            let sent = sealed.map(|carried| carried.bytes(&plain, &room).to_vec());
+            self.left(toward, epoch, &plain, sent);
         }
     }
 
-    fn left(&mut self, waiting: Waiting) {
-        let Waiting { toward, epoch, plain, mut buffer, forward } = waiting;
+    /// `plain`, decided toward `toward` in its `epoch`, left as `sent`.
+    fn left(&mut self, toward: usize, epoch: u64, plain: &[u8], sent: Result<Vec<u8>, Unsealed>) {
         let Some(keys) = self.ends[toward].keys.as_mut() else { return };
-        match self.media.seal(forward.leaving, &mut buffer, forward.len) {
-            Ok(len) => {
+        let mut buffer = match sent {
+            Ok(sent) => {
                 assert_eq!(epoch, self.epochs[toward], "sealed past a renewal");
-                buffer.truncate(len);
+                sent
             }
             Err(Unsealed::Withdrawn) => {
                 assert_ne!(epoch, self.epochs[toward], "withdrawn with no renewal");
@@ -399,11 +412,11 @@ impl<'r> Case<'r> {
             }
             Err(Unsealed::Unconfirmed) => return,
             Err(why) => panic!("not sealed: {why:?}"),
-        }
+        };
         self.session.sealed += 1;
         let is_rtp = plain[1] == 0;
         let clear = if is_rtp { 12 } else { 8 };
-        let stream = keystream(&plain, &buffer, clear);
+        let stream = keystream(plain, &buffer, clear);
         assert!(self.streams.insert(stream), "an index was sealed twice under one key");
 
         let opened = if is_rtp {

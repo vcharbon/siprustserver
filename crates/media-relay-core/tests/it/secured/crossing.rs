@@ -121,15 +121,3 @@ fn what_is_no_rtp_reaches_no_secured_party() {
     assert_eq!(report.a.unwrap().counters.unsealed.malformed, 1);
     assert_eq!(report.a.unwrap().counters.sent.packets, 0);
 }
-
-/// The entry that reads no byte authenticates none.
-#[test]
-fn a_session_with_a_secured_side_takes_nothing_unread() {
-    let (mut scene, mut alice) = Scene::alice_secured(Suite::AeadAes256Gcm);
-    let sealed = alice.sealed(&rtp(SSRC, 1, 1));
-    for (side, src, datagram) in [(Side::A, ALICE, sealed), (Side::B, BOB_STATED, rtp(1, 1, 1))] {
-        let place = media_relay_core::Place { session: SESSION, side, component: Component::Rtp };
-        let verdict = scene.media.on_datagram(place, addr(src), &datagram, at_ms(20));
-        assert_eq!(verdict, media_relay_core::Verdict::Drop(DropReason::NotAuthentic), "{side:?}");
-    }
-}

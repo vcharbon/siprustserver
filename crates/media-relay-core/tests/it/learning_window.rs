@@ -10,10 +10,10 @@
 use std::net::SocketAddr;
 
 use media_relay_core::{
-    Direction, DropReason, FarAddress, PortPair, Side, Source, Verdict, LEARNING_WINDOW,
+    Direction, DropReason, FarAddress, PortPair, Side, Source, LEARNING_WINDOW,
 };
 
-use crate::relay::Relay;
+use crate::relay::{Relay, Verdict};
 use crate::support::{
     addr, at_ms, relay, state, ALICE, ALICE_RTCP, BOB_OTHER_PORT, BOB_STATED, RTCP_LEN, RTP_LEN,
     SESSION,

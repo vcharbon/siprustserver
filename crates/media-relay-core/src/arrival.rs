@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rtp_wire::{demux, Demux};
 
-use crate::answers::{DropReason, Verdict};
+use crate::answers::{DropReason, Unsealed};
 use crate::config::RelayConfig;
 use crate::datagram::dropped;
 use crate::ids::{Component, Place, Side};
@@ -16,24 +16,44 @@ use crate::security::Security;
 use crate::session::{Session, SideState};
 use crate::sessions::MediaSessions;
 
-/// What becomes of one datagram that arrived.
+/// Where the bytes of a datagram are, once the core had it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carried {
+    /// As they were given: none was read or changed.
+    AsGiven,
+    /// The whole of the room given beside them.
+    InRoom,
+}
+
+/// What becomes of one datagram that arrived ([`MediaSessions::arrive`]).
 #[derive(Debug)]
 pub enum Arrival {
-    /// Send it on.
+    /// Send it on, later.
     Forward(Forward),
     /// Drop it; the reason is counted.
     Drop(DropReason),
 }
 
-/// A datagram to send on, in the clear in the first `len` bytes of the buffer
-/// it arrived in: to be sealed ([`MediaSessions::seal`]) as it leaves, then sent
-/// from local port `from` to `to`.
+/// A datagram to send on from local port `from` to `to`, its bytes in the
+/// clear: to be sealed ([`MediaSessions::seal`]) as it leaves.
 #[derive(Debug)]
 pub struct Forward {
     pub from: u16,
     pub to: SocketAddr,
-    pub len: usize,
+    pub carried: Carried,
     pub leaving: Leaving,
+}
+
+/// What becomes of one datagram that leaves as it is decided
+/// ([`MediaSessions::cross`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crossing {
+    /// Send the bytes of `carried` from local port `from` to `to`.
+    Send { from: u16, to: SocketAddr, carried: Carried },
+    /// Drop it; the reason is counted.
+    Drop(DropReason),
+    /// Decided, and not to be sent; the reason is counted.
+    Unsealed(Unsealed),
 }
 
 /// What of an arrival its decision reads.
@@ -44,55 +64,109 @@ struct Arrived {
 }
 
 impl MediaSessions {
-    /// `datagram`, from `src`, arrived at `now` on the port at `place`, decided
-    /// as [`on_datagram`](Self::on_datagram) says; a session whose sides are both
-    /// in the clear is read no byte of.
+    /// `datagram`, from `src`, arrived at `now` on the port at `place`, decided.
+    /// What it is once opened is left in `room`, whose bytes before are not
+    /// read.
     ///
-    /// At a secured side's port the steps are, in this order: the port, the
-    /// source of a side whose source is stated, the authentication and the
-    /// replay window, then all the others (ADR-0093 §5). One of them that
-    /// refuses the datagram counts it, and nothing else of it is kept. An
-    /// authentic datagram is taken whatever becomes of it after: one withheld
-    /// keeps its source's rollover counter going.
+    /// The steps are, in this order, each reached only by a datagram the one
+    /// before lets through: the port (a side the session holds), the source
+    /// (`source`), where a learned side learns, the destination, the session's
+    /// activity. At a secured side's port a side whose source is stated hears
+    /// its source alone, then come the authentication and the replay window,
+    /// then all the others (ADR-0093 §5). One of them that refuses the datagram
+    /// counts it, and nothing else of it is kept. An authentic datagram is taken
+    /// whatever becomes of it after: one withheld keeps its source's rollover
+    /// counter going.
     ///
-    /// RTP is told from RTCP by its bytes where either side is secured (RFC 5761
-    /// §4), so RTCP on a shared port is not withheld.
+    /// A datagram taken leaves from the other side's port of the same component
+    /// toward that side's far party of it, but RTP toward a side whose stated
+    /// direction receives nothing (`SendOnly`, `Inactive`), which is withheld.
+    /// One forwarded, RTP or RTCP, is activity: the session's last activity
+    /// moves up to `now`, never back. One dropped, for any reason, is none.
+    ///
+    /// A session whose sides are both in the clear is read no byte of, its RTP
+    /// told from RTCP by the port. Where either side is secured they are told by
+    /// their bytes (RFC 5761 §4), so RTCP on a shared port is not withheld.
     pub fn arrive(
         &mut self,
         place: Place,
         src: SocketAddr,
-        datagram: &mut [u8],
+        datagram: &[u8],
+        room: &mut Vec<u8>,
         now: Duration,
     ) -> Arrival {
         let arrived = Arrived { place, src, now };
         let held = self.sessions.get_mut(&place.session);
-        let decided = held.and_then(|held| held.arrive(&arrived, datagram, &self.config));
-        decided.unwrap_or_else(|| {
-            self.dropped_unknown_port = self.dropped_unknown_port.saturating_add(1);
-            Arrival::Drop(DropReason::UnknownPort)
-        })
+        let decided = held.and_then(|held| held.arrive(&arrived, datagram, room, &self.config));
+        decided.unwrap_or_else(|| Arrival::Drop(self.unknown_port()))
+    }
+
+    /// [`arrive`](Self::arrive), then [`seal`](Self::seal), as one step: the
+    /// datagram is sent at once, or never.
+    pub fn cross(
+        &mut self,
+        place: Place,
+        src: SocketAddr,
+        datagram: &[u8],
+        room: &mut Vec<u8>,
+        now: Duration,
+    ) -> Crossing {
+        let arrived = Arrived { place, src, now };
+        let held = self.sessions.get_mut(&place.session);
+        let crossed = held.and_then(|held| held.cross(&arrived, datagram, room, &self.config));
+        crossed.unwrap_or_else(|| Crossing::Drop(self.unknown_port()))
+    }
+
+    fn unknown_port(&mut self) -> DropReason {
+        self.dropped_unknown_port = self.dropped_unknown_port.saturating_add(1);
+        DropReason::UnknownPort
     }
 }
 
 impl Session {
+    /// [`MediaSessions::cross`]; `None` when the datagram's side holds no port.
+    fn cross(
+        &mut self,
+        arrived: &Arrived,
+        datagram: &[u8],
+        room: &mut Vec<u8>,
+        config: &RelayConfig,
+    ) -> Option<Crossing> {
+        if self.security.is_none() {
+            let Arrived { place, src, now } = *arrived;
+            return Some(match self.decide(place, src, datagram.len(), now, config)? {
+                Ok((from, to)) => Crossing::Send { from, to, carried: Carried::AsGiven },
+                Err(reason) => Crossing::Drop(reason),
+            });
+        }
+        let forward = match self.arrive_secured(arrived, datagram, room, config)? {
+            Arrival::Drop(reason) => return Some(Crossing::Drop(reason)),
+            Arrival::Forward(forward) => forward,
+        };
+        let Forward { from, to, carried, leaving } = forward;
+        Some(match self.seal(&leaving, carried, datagram, room) {
+            Ok(carried) => Crossing::Send { from, to, carried },
+            Err(why) => Crossing::Unsealed(why),
+        })
+    }
+
     /// The decision on `datagram`, counted; `None` when its side holds no port.
     fn arrive(
         &mut self,
         arrived: &Arrived,
-        datagram: &mut [u8],
+        datagram: &[u8],
+        room: &mut Vec<u8>,
         config: &RelayConfig,
     ) -> Option<Arrival> {
         if self.security.is_some() {
-            return self.arrive_secured(arrived, datagram, config);
+            return self.arrive_secured(arrived, datagram, room, config);
         }
         let Arrived { place, src, now } = *arrived;
-        let at = (place.side, place.component);
-        let verdict = self.decide(at, src, datagram.len(), now, config)?;
-        Some(match verdict {
-            Verdict::Drop(reason) => Arrival::Drop(reason),
-            Verdict::Forward { from, to } => {
-                let leaving = Leaving::in_the_clear(place.session, place.side.other(), now);
-                Arrival::Forward(Forward { from, to, len: datagram.len(), leaving })
+        Some(match self.decide(place, src, datagram.len(), now, config)? {
+            Err(reason) => Arrival::Drop(reason),
+            Ok((from, to)) => {
+                let leaving = Leaving::in_the_clear(place, now);
+                Arrival::Forward(Forward { from, to, carried: Carried::AsGiven, leaving })
             }
         })
     }
@@ -100,7 +174,8 @@ impl Session {
     fn arrive_secured(
         &mut self,
         arrived: &Arrived,
-        datagram: &mut [u8],
+        datagram: &[u8],
+        room: &mut Vec<u8>,
         config: &RelayConfig,
     ) -> Option<Arrival> {
         let Arrived { place, now, .. } = *arrived;
@@ -112,16 +187,14 @@ impl Session {
         let arrival = arrival.as_mut()?;
         let inbound = keys.outbound.is_some().then_some(&mut keys.inbound);
         let refused = |arrival: &mut SideState, reason| {
-            dropped(&mut arrival.counters, reason);
-            Some(Arrival::Drop(reason))
+            Some(Arrival::Drop(dropped(&mut arrival.counters, reason)))
         };
-        let received = datagram.len();
-        let taken = arrival.take(arrived, datagram, inbound, config);
-        let (kind, len) = match taken {
+        let taken = arrival.take(arrived, datagram, room, inbound, config);
+        let (kind, carried) = match taken {
             Ok(taken) => taken,
             Err(reason) => return refused(arrival, reason),
         };
-        arrival.counters.received.add(received);
+        arrival.counters.received.add(datagram.len());
         let Some(departure) = departure.as_mut() else {
             return refused(arrival, DropReason::NoDestination);
         };
@@ -133,36 +206,49 @@ impl Session {
             Err(reason) => return refused(arrival, reason),
         };
         if toward.outbound.is_none() {
+            let len = carried.bytes(datagram, room).len();
             departure.counters.sent.add(len);
         }
         self.last_activity = self.last_activity.max(now);
-        let leaving = Leaving::new(place.session, place.side.other(), toward.epoch, now);
+        let leaving = Leaving::toward(place, toward.epoch, now);
         let from = departure.ports.port(place.component);
-        Some(Arrival::Forward(Forward { from, to, len, leaving }))
+        Some(Arrival::Forward(Forward { from, to, carried, leaving }))
+    }
+}
+
+impl Carried {
+    /// The bytes themselves, of `given` and the `room` beside it.
+    pub fn bytes<'b>(self, given: &'b [u8], room: &'b [u8]) -> &'b [u8] {
+        match self {
+            Self::AsGiven => given,
+            Self::InRoom => room,
+        }
     }
 }
 
 impl SideState {
-    /// What `datagram` is once the side takes it, and the bytes it holds in the
+    /// What `datagram` is once the side takes it, and where its bytes are in the
     /// clear. Nothing of one refused moves the side; `inbound` is `None` on a
     /// side in the clear.
     fn take(
         &mut self,
         &Arrived { place, src, now }: &Arrived,
-        datagram: &mut [u8],
+        datagram: &[u8],
+        room: &mut Vec<u8>,
         inbound: Option<&mut Inbound>,
         config: &RelayConfig,
-    ) -> Result<(Demux, usize), DropReason> {
+    ) -> Result<(Demux, Carried), DropReason> {
         let Some(inbound) = inbound else {
             self.admit(place.component, src, now, config)?;
-            return Ok((demux(datagram), datagram.len()));
+            return Ok((demux(datagram), Carried::AsGiven));
         };
         self.looks_at(place.component, src, config)?;
-        let Opened { kind, len, newest } = inbound.open(datagram, now)?;
+        let Opened { kind, len, newest } = inbound.open(copied(datagram, room), now)?;
+        room.truncate(len);
         if newest {
             self.follow(place.component, src);
         }
-        Ok((kind, len))
+        Ok((kind, Carried::InRoom))
     }
 
     /// [`destination`](Self::destination) of a datagram known to be `kind`: RTCP
@@ -176,4 +262,11 @@ impl SideState {
             destination => destination,
         }
     }
+}
+
+/// `datagram`, in `room`: in no memory of its own once the room was as long.
+pub(crate) fn copied<'r>(datagram: &[u8], room: &'r mut Vec<u8>) -> &'r mut [u8] {
+    room.clear();
+    room.extend_from_slice(datagram);
+    room
 }

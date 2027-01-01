@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use media_relay_core::{
     Component, Directory, ExpectFarError, Notice, Place, PortPair, RelayCounters, Release,
-    SessionId, Side,
+    SessionId, Side, SideSecurity,
 };
 use sip_net::{BindError, SignalingNetwork};
 use tokio::runtime::Handle;
@@ -21,7 +21,7 @@ use crate::handle::{AllocateFailure, Asked, Command, RelayStatus, Unanswered};
 use crate::hosting::OwnerKey;
 use crate::ledger::Ledger;
 use crate::notice::{GoneRoom, NoticeOutlet, NoticeRoutes, NoticesUnread, RelayNotice};
-use crate::owner::{Opening, OwnedPort, OwnerCommand, OwnerCounts, OwnerEvent, Told};
+use crate::owner::{Opening, OwnedPort, OwnerCommand, OwnerCounts, OwnerEvent, Statement, Told};
 use crate::port::Served;
 
 /// The way to one media owner, and the runtime its tasks run on.
@@ -140,8 +140,9 @@ impl Control {
                 let _ = reply.send(allocated);
             }
             Command::ExpectFar { session, side, far, notices, reply } => {
+                let statement = Statement { far, keys: None };
                 let stated = if self.held.contains_key(&session) {
-                    let ask = |reply| OwnerCommand::ExpectFar { session, side, far, reply };
+                    let ask = |reply| OwnerCommand::ExpectFar { session, side, statement, reply };
                     self.ask(session, ask).await?
                 } else {
                     Err(ExpectFarError::NotHeld(session))
@@ -386,7 +387,15 @@ impl Control {
         let Some(held) = self.held.get_mut(&session) else {
             return Ok(Err(AllocateFailure::Gone));
         };
-        let opening = Opening { session, incarnation: held.incarnation, first, side, ports, owned };
+        let opening = Opening {
+            session,
+            incarnation: held.incarnation,
+            first,
+            side,
+            ports,
+            security: SideSecurity::Plain,
+            owned,
+        };
         let opened = asked(&link, |reply| OwnerCommand::Open { opening, reply }).await?;
         for (mut port, place) in [rtp, rtcp].into_iter().zip(places) {
             if opened {

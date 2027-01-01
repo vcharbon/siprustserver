@@ -1,8 +1,9 @@
 //! A closed side hears no one, a forged source that spells the address it is
 //! closed at included.
 
-use media_relay_core::{Direction, DropReason, FarAddress, Side, Verdict};
+use media_relay_core::{Direction, DropReason, FarAddress, Side};
 
+use crate::relay::Verdict;
 use crate::support::{addr, at_ms, call, state, RTP_LEN, SESSION};
 
 #[test]
