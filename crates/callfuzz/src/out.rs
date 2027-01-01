@@ -63,7 +63,6 @@ mod order;
 mod pcap;
 mod read;
 mod record;
-mod system;
 mod triage;
 mod verdict;
 mod words;
@@ -94,7 +93,5 @@ pub(crate) use writer::shell_word;
 
 #[cfg(test)]
 mod ends_tests;
-#[cfg(test)]
-mod system_tests;
 #[cfg(test)]
 mod tests;

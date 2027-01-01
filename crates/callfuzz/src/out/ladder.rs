@@ -8,37 +8,33 @@ use std::collections::HashMap;
 use sip_message::{extract_direction, parse_origin, parse_sdp_body, sniff};
 
 use super::message::{Fault, Message};
-use super::system::addresses;
 
 /// The headers a ladder line shows, by name, when the message carries them.
 const KEY_HEADERS: [&str; 8] =
     ["RSeq", "RAck", "Require", "Reason", "Refer-To", "Event", "Subscription-State", "Retry-After"];
 
-/// The ladder of `messages`, one call's, in time order. The system reads
-/// `sut` at the address `sut` and at each one it calls a party from
-/// ([`addresses`]), the other end of a datagram it sends or takes its leg.
-/// A datagram between two other ends names one the system exchanges with by
-/// the leg it does so on (a hop in front of it), any other by the
-/// datagram's leg. With no `sut`, each end reads its address.
+/// The ladder of `messages`, one call's, in time order; the party at `sut`
+/// reads `sut`, the other end of a datagram the SUT sends or takes its leg.
+/// A datagram between two other parties names an end the SUT exchanges with
+/// by the leg it does so on (a hop in front of the SUT), any other end by
+/// the datagram's leg.
 pub fn ladder(messages: &[&Message], sut: Option<&str>) -> Vec<String> {
     let mut sorted: Vec<&Message> = messages.to_vec();
     sorted.sort_by_key(|m| m.t_ms);
     let start = sorted.first().map_or(0, |m| m.t_ms);
-    let system = sut.map(|stated| addresses(&sorted, stated)).unwrap_or_default();
-    let of_system = |addr: &str| system.contains(addr);
     let mut hops: HashMap<&str, &str> = HashMap::new();
     for m in &sorted {
-        match (of_system(&m.src), of_system(&m.dst)) {
-            (true, _) => hops.entry(m.dst.as_str()).or_insert(m.leg.as_str()),
-            (_, true) => hops.entry(m.src.as_str()).or_insert(m.leg.as_str()),
+        match sut {
+            Some(s) if m.src == s => hops.entry(m.dst.as_str()).or_insert(m.leg.as_str()),
+            Some(s) if m.dst == s => hops.entry(m.src.as_str()).or_insert(m.leg.as_str()),
             _ => continue,
         };
     }
     let party = |addr: &str, m: &Message| match sut {
-        None => addr.to_string(),
-        Some(_) if of_system(addr) => "sut".to_string(),
-        Some(_) if of_system(&m.src) || of_system(&m.dst) => m.leg.clone(),
+        Some(s) if s == addr => "sut".to_string(),
+        Some(s) if m.src == s || m.dst == s => m.leg.clone(),
         Some(_) => hops.get(addr).map_or_else(|| m.leg.clone(), |leg| leg.to_string()),
+        None => addr.to_string(),
     };
     sorted
         .iter()
