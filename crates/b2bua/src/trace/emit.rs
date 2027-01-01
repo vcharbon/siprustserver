@@ -36,7 +36,7 @@ pub fn sip_out(call: &Call, at_ms: i64, dest: SocketAddr, wire: &[u8]) {
 
 /// A SIP message composed for `dest` and stopped before the transaction layer:
 /// it states a key that may not leave (ADR-0095).
-pub fn sip_stopped(call: &Call, at_ms: i64, dest: SocketAddr, image: &[u8]) {
+pub(crate) fn sip_stopped(call: &Call, at_ms: i64, dest: SocketAddr, image: &[u8]) {
     if !sampled(call) {
         return;
     }
