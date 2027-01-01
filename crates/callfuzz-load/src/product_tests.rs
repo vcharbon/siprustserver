@@ -328,3 +328,16 @@ fn the_ends_whose_media_is_srtp_are_named_one_by_one() {
     assert!(read(&["caller=NULL"]).unwrap_err().contains("NULL is none of AEAD_AES_256_GCM"));
     assert!(read(&["caller", "caller"]).unwrap_err().contains("caller is named twice"));
 }
+
+/// SRTP numbers no packet of a source half a turn of its sequence or more
+/// ahead (RFC 3711 §3.3.1): no numbering leaps unless its rate is stated.
+#[test]
+fn no_numbering_leaps_under_srtp_unless_its_rate_is_stated() {
+    let leaps = |words: &[&str]| {
+        let words = [&["--fuzz-audio", "heard"], words].concat();
+        flags(&words).config().unwrap().pct(Dim::Leap)
+    };
+    assert_ne!(leaps(&[]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called"]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called", "--fuzz-rate", "leap=7"]), 7);
+}
