@@ -9,12 +9,13 @@ use srtp::Suite;
 
 mod contexts;
 mod description;
-mod dialogs;
+pub(super) mod dialogs;
 mod draw;
 mod endpoint;
 mod ends;
-mod exchange;
+pub(super) mod exchange;
 mod frames;
+mod in_force;
 mod judged;
 mod leg;
 mod plain;
@@ -23,7 +24,6 @@ mod writer;
 
 pub(super) use description::is_secured;
 pub(super) use ends::Ends;
-pub(super) use exchange::negotiates;
 pub(super) use judged::{failures, key_refused};
 pub(super) use leg::Secured;
 use plain::Plain;

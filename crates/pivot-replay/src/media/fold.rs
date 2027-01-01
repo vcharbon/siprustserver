@@ -4,8 +4,8 @@
 //! clock. The fold decides and the director acts: it answers what to play,
 //! where to, and what to silence. Pure.
 //!
-//! - The system's description on the leg (the first audio stream of one
-//!   it sent there, in any framing) is where the leg's media goes from then on.
+//! - The system's description in force on the leg ([`super::negotiated`]: the
+//!   first audio stream of it) is where the leg's media goes.
 //! - A stream is due `start.after_us` after its `start.step` met its
 //!   datagram, the first time it did; a stream due while the system has
 //!   stated no address on the leg yet waits for one, and the wait is noted.
@@ -15,7 +15,7 @@
 //! - A stranger's stream is no party's: it goes to the address the system
 //!   stated whatever the leg negotiated.
 //! - The endpoint obeys what the leg negotiated (RFC 3264 §5.1, §6.1): a
-//!   stream whose payload type the leg's latest descriptions, its own and
+//!   stream whose payload type the descriptions in force, its own and
 //!   the system's, do not both list is not played; while either
 //!   description closes the endpoint's sending direction (its own not
 //!   sending, the system's not receiving or at no address, §8.4), every
@@ -31,14 +31,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use pivot_interpreter::Dir;
-use sip_message::sdp_stream::{first_audio_stream, StatedStream};
-use sip_message::{sniff, SdpDirection};
+use sip_message::sdp_stream::StatedStream;
+use sip_message::SdpDirection;
 
 use super::declined::{Declined, Own};
 use super::dialog::{Change, Dialog};
+use super::negotiated::{Described, Negotiated};
 pub use super::outcome::{Act, Start, Stated};
 use super::plan::{LegPlan, Played};
-use super::secure::{negotiates, KeyFault};
+use super::secure::KeyFault;
 
 /// The words of a stream's reason for not playing where its leg did not
 /// negotiate its payload type.
@@ -48,8 +49,8 @@ pub(crate) const NOT_NEGOTIATED: &str = "was not negotiated";
 /// again.
 pub type Shut = (u64, Option<u64>);
 
-/// One leg's endpoint as its recording drives it.
-#[derive(Debug, Clone)]
+/// One leg's endpoint as its recording drives it. It has no `Debug`: what it
+/// negotiated may hold keys.
 pub struct LegFold {
     plan: LegPlan,
     stated: Vec<Stated>,
@@ -73,10 +74,9 @@ pub struct LegFold {
     /// The stream each socket plays (`None` the leg's own), and the instant
     /// its last packet is due.
     playing: BTreeMap<Option<String>, (usize, u64)>,
-    /// The latest description the endpoint sent on the leg, and the latest
-    /// the system did.
-    local: Option<Own>,
-    remote: Option<StatedStream>,
+    negotiated: Negotiated,
+    /// The descriptions in force.
+    described: Described,
     /// Whether the leg's descriptions let the endpoint send.
     sending: bool,
     /// Each time the system's description alone kept the endpoint from
@@ -86,48 +86,6 @@ pub struct LegFold {
     /// send.
     declines: Vec<Shut>,
     declined: Declined,
-    /// The offer a request on the leg made, not answered with a final yet.
-    offer: Option<Offer>,
-    /// The offer an INVITE without one leaves to its answer.
-    late: Late,
-}
-
-/// The offer of an INVITE that makes none (RFC 3261 §13.2.1): made by a
-/// response, and answered by the ACK or by a PRACK (RFC 3262 §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Late {
-    /// The leg's latest INVITE leaves none, or the one left was answered.
-    No,
-    /// No response made it yet.
-    Due,
-    /// A response made it, and nothing answered it yet.
-    Made,
-}
-
-/// An offer a request made (RFC 3264 §4): the way it crossed, the
-/// request's CSeq and the leg's descriptions from before it, which its
-/// refusal restores (RFC 3261 §14.1); a retransmission of the request
-/// keeps them.
-#[derive(Debug, Clone)]
-struct Offer {
-    dir: Dir,
-    cseq: Option<u32>,
-    method: Option<String>,
-    local: Option<Own>,
-    remote: Option<StatedStream>,
-    /// Whether a description answered it, early in its call (RFC 6337 §2.1)
-    /// or in its final.
-    answered: bool,
-}
-
-impl Offer {
-    /// Whether `wire`, crossing the leg in `dir`, is this offer's request
-    /// again: a retransmission.
-    fn repeated_by(&self, dir: Dir, wire: &[u8]) -> bool {
-        self.dir == dir
-            && self.cseq == sniff::cseq_number(wire)
-            && self.method == sniff::cseq_method_token(wire)
-    }
 }
 
 impl LegFold {
@@ -147,14 +105,12 @@ impl LegFold {
             waiting: BTreeMap::new(),
             starts: Vec::new(),
             playing: BTreeMap::new(),
-            local: None,
-            remote: None,
+            negotiated: Negotiated::default(),
+            described: Described::default(),
             sending: true,
             shut: Vec::new(),
             declines: Vec::new(),
             declined,
-            offer: None,
-            late: Late::No,
         }
     }
 
@@ -223,65 +179,20 @@ impl LegFold {
             }
             Change::None => Vec::new(),
         };
-        if !negotiates(wire) {
-            return acts;
+        match dir {
+            Dir::In => self.declined.heard(wire),
+            Dir::Out => self.declined.said(wire),
         }
-        self.answered(wire, now_ms, &mut acts);
-        if dir == Dir::In {
-            self.declined.heard(wire);
-        }
-        let stated = sniff::session_description(wire).and_then(first_audio_stream);
-        let answers = self.answers_late(wire, stated.is_some());
-        if let Some(stream) = stated {
-            let repeated = self.offer.as_ref().is_some_and(|offer| offer.repeated_by(dir, wire));
-            if sniff::req_method(wire).is_some() && !repeated && !answers {
-                self.offer = Some(Offer {
-                    dir,
-                    cseq: sniff::cseq_number(wire),
-                    method: sniff::cseq_method_token(wire),
-                    local: self.local.clone(),
-                    remote: self.remote.clone(),
-                    answered: false,
-                });
-            } else if let Some(offer) = self.offer.as_mut().filter(|offer| offer.dir != dir) {
-                offer.answered = true;
-            }
-            match dir {
-                Dir::In => {
-                    acts.extend(self.on_stated(&stream, now_ms));
-                    self.remote = Some(stream);
-                }
-                Dir::Out => self.local = Some(self.declined.said(wire, stream)),
-            }
+        self.negotiated.crosses(dir, wire, &self.declined);
+        self.described = self.negotiated.in_force();
+        if let Some(far) = self.described.far.clone() {
+            acts.extend(self.on_stated(&far, now_ms));
         }
         self.redirect(now_ms, &mut acts);
         if self.refused_ms.is_none() {
             acts.extend(self.start_waiting(now_ms));
         }
         acts
-    }
-
-    /// Whether `wire`, with a description or not (`states`), is the request
-    /// that answers a late offer, which it then settles.
-    fn answers_late(&mut self, wire: &[u8], states: bool) -> bool {
-        let method = sniff::cseq_method_token(wire);
-        let answers = match (sniff::req_method(wire).is_some(), method.as_deref()) {
-            (true, Some("INVITE")) => {
-                self.late = if states { Late::No } else { Late::Due };
-                false
-            }
-            (true, Some("ACK")) => true,
-            (true, Some("PRACK")) => states && self.late == Late::Made,
-            (false, Some("INVITE")) if states && self.late == Late::Due => {
-                self.late = Late::Made;
-                false
-            }
-            _ => false,
-        };
-        if answers {
-            self.late = Late::No;
-        }
-        answers
     }
 
     /// The step `step` met its datagram at `now_ms`: the streams it starts,
@@ -328,7 +239,7 @@ impl LegFold {
     /// Where the leg's media goes: the RTP address of the system's
     /// description in force, where it states one.
     fn target(&self) -> Option<SocketAddr> {
-        self.remote.as_ref().and_then(|remote| remote.rtp)
+        self.described.far.as_ref().and_then(|far| far.rtp)
     }
 
     /// Each waiting stream started at `now_ms`, where the system's
@@ -365,32 +276,12 @@ impl LegFold {
         vec![Act::Release]
     }
 
-    /// A final response in `wire` to the pending offer's request settles
-    /// it: a refusal puts the leg's descriptions back as they were before
-    /// it, the system's address with them.
-    fn answered(&mut self, wire: &[u8], now_ms: u64, acts: &mut Vec<Act>) {
-        let Some(status) = sniff::resp_status(wire).filter(|status| *status >= 200) else { return };
-        let Some(offer) = self.offer.take_if(|offer| {
-            offer.cseq == sniff::cseq_number(wire) && offer.method == sniff::cseq_method_token(wire)
-        }) else {
-            return;
-        };
-        if status < 300 {
-            return;
-        }
-        self.local = offer.local;
-        self.remote = offer.remote;
-        if let Some(remote) = self.remote.clone() {
-            acts.extend(self.on_stated(&remote, now_ms));
-        }
-    }
-
     /// The direction the leg's descriptions now state, the player told
     /// where it changed.
     fn redirect(&mut self, now_ms: u64, acts: &mut Vec<Act>) {
         let shut = self.shut_by_system();
         follow(&mut self.shut, shut, now_ms);
-        let declines = self.local.as_ref().is_some_and(|own| own.declined);
+        let declines = self.described.own.as_ref().is_some_and(|own| own.declined);
         follow(&mut self.declines, declines, now_ms);
         let sending = self.direction_open();
         if sending != self.sending {
@@ -399,7 +290,7 @@ impl LegFold {
         }
     }
 
-    /// Whether the leg's latest descriptions let the endpoint send: its own
+    /// Whether the descriptions in force let the endpoint send: its own
     /// sends, and the system's receives at an address. An endpoint that
     /// received an offer and sent no answer yet does not send (RFC 3264
     /// §6).
@@ -411,8 +302,7 @@ impl LegFold {
     /// while an offer is unanswered: the two in force then answer different
     /// ones.
     fn shut_by_system(&self) -> bool {
-        let settled = self.offer.as_ref().is_none_or(|offer| offer.answered);
-        settled && self.late != Late::Made && self.party_sends() && !self.system_receives()
+        !self.negotiated.is_open() && self.party_sends() && !self.system_receives()
     }
 
     /// Whether the endpoint's own description lets it send: it did not refuse
@@ -421,22 +311,22 @@ impl LegFold {
         let sends = |Own { stream: s, .. }: &Own| {
             !s.refused && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
-        self.local.as_ref().map_or(self.remote.is_none(), sends)
+        self.described.own.as_ref().map_or(self.described.far.is_none(), sends)
     }
 
     fn system_receives(&self) -> bool {
-        self.remote.as_ref().is_none_or(|s| {
+        self.described.far.as_ref().is_none_or(|s| {
             s.rtp.is_some()
                 && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::RecvOnly)
         })
     }
 
-    /// Whether the leg's latest descriptions, the system's and, where it
-    /// sent one, the endpoint's, both list payload type `pt`.
+    /// Whether the descriptions in force, the system's and, where it sent
+    /// one, the endpoint's, both list payload type `pt`.
     fn negotiates(&self, pt: u8) -> bool {
         let lists = |s: &StatedStream| s.payload_types.contains(&pt);
-        self.remote.as_ref().is_some_and(lists)
-            && self.local.as_ref().is_none_or(|own| lists(&own.stream))
+        self.described.far.as_ref().is_some_and(lists)
+            && self.described.own.as_ref().is_none_or(|own| lists(&own.stream))
     }
 
     /// The system's description `stream`, where it states an RTP address:

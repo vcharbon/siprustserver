@@ -10,8 +10,8 @@ use scenario_harness::ListenerQuality;
 use srtp::sdes::SdesError;
 use srtp::{MasterKey, Protector, Refusal, Suite, Unprotector};
 
-use super::dialogs::InForce;
 use super::frames::Frames;
+use super::in_force::InForce;
 use super::taken::Line;
 
 /// The sources a context holds at most: those of a call's streams, its

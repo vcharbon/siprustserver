@@ -670,3 +670,66 @@ fn a_party_sends_nothing_on_a_stream_it_refused() {
     let last = acts.iter().rev().find(|act| matches!(act, Act::Withhold(_)));
     assert_eq!(last, Some(&Act::Withhold(true)), "{acts:?}");
 }
+
+/// Each side's hold crosses the other's and both are refused 491 (RFC 3261
+/// §14.1), under one CSeq number: the session is as it was.
+#[test]
+fn two_offers_that_cross_and_are_refused_leave_the_session_as_it_was() {
+    let held = |at| invite(2, true, &sdp(at, "0", "a=inactive\r\n"));
+    let acts = playing_then(vec![
+        Event::Out(300, held(OFFER)),
+        Event::In(305, held(RELAY_A_LATER)),
+        Event::In(310, answer(491, "2 INVITE", "")),
+        Event::Out(311, ack(2)),
+        Event::Out(315, answer(491, "2 INVITE", "")),
+    ]);
+    let moved = vec![Act::Retarget(addr(RELAY_A_LATER))];
+    let back = vec![Act::Retarget(addr(RELAY_A)), Act::Withhold(false)];
+    assert_eq!(acts, [vec![Act::Withhold(true)], moved, vec![], vec![], back]);
+}
+
+/// The ACK to an INVITE that offered answers nothing (RFC 3261 §13.2.1).
+#[test]
+fn a_description_in_an_ack_that_answers_no_offer_changes_nothing() {
+    let first = "ACK sip:alice@example.com SIP/2.0";
+    let acts = playing_then(vec![
+        Event::In(300, invite(2, true, &sdp(RELAY_A_LATER, "0", ""))),
+        Event::Out(310, answer(200, "2 INVITE", &sdp(OFFER, "0", ""))),
+        Event::In(320, message(first, "2 ACK", true, &sdp(RELAY_A, "0", "a=inactive\r\n"))),
+    ]);
+    assert_eq!(acts, [vec![Act::Retarget(addr(RELAY_A_LATER))], vec![], vec![]]);
+}
+
+/// A system that answers the party's resume with no description keeps its
+/// hold: it is its word from its 2xx on, or from its ACK where the party's 2xx
+/// made the offer.
+#[test]
+fn a_resume_the_system_leaves_unanswered_is_held_by_its_word() {
+    let inactive = |at| sdp(at, "0", "a=inactive\r\n");
+    for is_late in [false, true] {
+        let mut fold = fold(0);
+        let mut events = vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Out(101, ack(1)),
+            Event::Out(200, invite(2, true, &inactive(OFFER))),
+            Event::In(210, answer(200, "2 INVITE", &inactive(RELAY_A))),
+            Event::Out(211, ack(2)),
+        ];
+        if is_late {
+            events.extend([
+                Event::In(290, invite(7, true, "")),
+                Event::Out(295, answer(200, "7 INVITE", &sdp(OFFER, "0", ""))),
+                Event::In(300, ack(7)),
+            ]);
+        } else {
+            events.extend([
+                Event::Out(290, invite(3, true, &sdp(OFFER, "0", ""))),
+                Event::In(300, answer(200, "3 INVITE", "")),
+                Event::Out(301, ack(3)),
+            ]);
+        }
+        told(&mut fold, events);
+        assert_eq!(fold.shut(), [(300, None)], "by the party's 2xx: {is_late}");
+    }
+}

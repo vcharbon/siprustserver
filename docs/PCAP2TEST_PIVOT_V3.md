@@ -780,21 +780,24 @@ for it plays one PCMU stream each way.
   (`c=`, `m=`). Its datagrams go to the cell's recording as media, on the SIP recorder's clock.
 - **A `peer` stream is played** in its shape: from its `start` step's instant plus its
   offset, each talkspurt said in a synthetic reference voice, each gap silent, each RFC 4733
-  event sent at its instant, G.711 at the stream's packet time, to the last address the
-  system stated on the leg. A G.729 stream (payload type 18) is sent as opaque frames of its
-  size and timing (RFC 3551 §4.5.6: 10 octets per 10 ms, nothing in a silence, no
+  event sent at its instant, G.711 at the stream's packet time, to the address of the
+  system's description in force on the leg. A G.729 stream (payload type 18) is sent as
+  opaque frames of its size and timing (RFC 3551 §4.5.6: 10 octets per 10 ms, nothing in a silence, no
   comfort-noise frame): its figures hold, its audio is not judged, and its lines say so. A
   stream of another payload type, of more than one, or of another payload type or packet time
   than its leg's first played stream (one player per leg) is not played and its cell says
   why. A `sut` stream is the leg's reference: what the capture shows the system sending.
 - **The endpoint obeys what its leg negotiated** (RFC 3264 §5.1, §6.1, §8.4): a stream whose
-  payload type the leg's latest descriptions, its own and the system's, do not both list is
+  payload type the descriptions in force, its own and the system's, do not both list is
   not played ("not negotiated"); while its own description does not send, or the system's
   does not receive or states no address, every packet due is withheld (it takes no sequence
   number and the timestamp follows the time), from its own offer on until an answer opens the
   direction again; an endpoint that received an offer withholds until it sent its answer
-  (§6). An offer its answerer refuses leaves the leg's descriptions as they were before it
-  (RFC 3261 §14.1). RTCP follows the first played stream that had it: its captured report
+  (§6). In force are those of the last exchange the dialog in use settled, and an offer from
+  when it is made; the INVITE answered again after a later exchange, or after its first 2xx,
+  changes nothing (RFC 3261 §13.2.1, RFC 3311 §5.1). An offer its answerer refuses leaves
+  the leg's descriptions as they were before it (RFC 3261 §14.1). RTCP
+  follows the first played stream that had it: its captured report
   count at most, none where it shows none, its span over that count apart, never closer than
   5 s (RFC 3550 §6.2); a report counts once sent, none falls due unsent before the endpoint
   has an address. Once a BYE crosses its leg the endpoint sends nothing more, RTP or RTCP

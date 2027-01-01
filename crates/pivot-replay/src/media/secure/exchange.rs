@@ -9,7 +9,7 @@ use sip_message::sniff;
 /// requests of either side. The one an initial INVITE names has none of its
 /// callee.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct DialogId([String; 2]);
+pub(in crate::media) struct DialogId([String; 2]);
 
 impl DialogId {
     fn of(wire: &[u8]) -> Self {
@@ -77,21 +77,18 @@ pub(super) struct Answering<'e> {
 }
 
 /// What a message that crossed the leg did in its exchanges.
-pub(super) enum Told {
-    Offered(Vec<u8>),
+pub(in crate::media) enum Told {
+    /// Its description is the offer at the place `of`, which a refusal of the
+    /// request at the place `by` takes back.
+    Offered { of: u64, by: u64, offer: Vec<u8> },
     /// Its description answers this offer, at the place `of`, which a refusal
     /// of the request at the place `by` undoes.
-    Answered {
-        of: u64,
-        by: u64,
-        offer: Vec<u8>,
-        answer: Vec<u8>,
-    },
+    Answered { of: u64, by: u64, offer: Vec<u8>, answer: Vec<u8> },
 }
 
 /// What it did to the request at a place, one that may change the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Asks {
+pub(in crate::media) enum Asks {
     /// It accepts it.
     Accepted(u64),
     /// It refuses it, the first final response to it.
@@ -99,13 +96,13 @@ pub(super) enum Asks {
 }
 
 /// A message that crossed the leg.
-pub(super) struct Crossed {
-    pub(super) dialog: DialogId,
-    pub(super) told: Option<Told>,
-    pub(super) asks: Option<Asks>,
+pub(in crate::media) struct Crossed {
+    pub(in crate::media) dialog: DialogId,
+    pub(in crate::media) told: Option<Told>,
+    pub(in crate::media) asks: Option<Asks>,
     /// The place of the INVITE that makes the dialog, where the message
     /// answers it or the offer of a response to it.
-    pub(super) made_by: Option<u64>,
+    pub(in crate::media) made_by: Option<u64>,
 }
 
 /// Whether the description of `wire` may be an offer or an answer: in any
@@ -118,7 +115,7 @@ pub(in crate::media) fn negotiates(wire: &[u8]) -> bool {
 
 /// The exchanges of a leg so far. It has no `Debug`: descriptions hold keys.
 #[derive(Default)]
-pub(super) struct Exchange {
+pub(in crate::media) struct Exchange {
     /// The places taken so far, by a request or a late offer.
     places: u64,
     /// The latest last.
@@ -169,8 +166,8 @@ impl Exchange {
 
     /// What `wire`, crossing the leg in `dir`, does. Nothing is told of a
     /// request sent again, of a response to no request of the leg's latest,
-    /// nor of the description in a refusal.
-    pub(super) fn crosses(&mut self, dir: Dir, wire: &[u8]) -> Option<Crossed> {
+    /// nor of the description in a refusal or in an ACK that answers nothing.
+    pub(in crate::media) fn crosses(&mut self, dir: Dir, wire: &[u8]) -> Option<Crossed> {
         let stated = sniff::session_description(wire).map(<[u8]>::to_vec);
         let (method, cseq) = (sniff::cseq_method_token(wire)?, sniff::cseq_number(wire));
         let dialog = DialogId::of(wire);
@@ -219,8 +216,9 @@ impl Exchange {
         if latest.is_some_and(again) {
             return None;
         }
+        let place = self.next_place();
         let (told, made_by) = match stated.clone() {
-            Some(stated) => self.states(dir, &dialog, &method, stated),
+            Some(stated) => self.states(dir, &dialog, (&method, place), stated),
             None => (None, None),
         };
         if method == "INVITE" {
@@ -229,7 +227,7 @@ impl Exchange {
         if let Some(at) = latest {
             self.asked.remove(at);
         }
-        let (place, offers) = (self.next_place(), matches!(told, Some(Told::Offered(_))));
+        let offers = matches!(told, Some(Told::Offered { .. }));
         let asked = Asked {
             place,
             dir,
@@ -249,13 +247,14 @@ impl Exchange {
         self.places
     }
 
-    /// The request of `method` states `stated`: the answer to the dialog's late
-    /// offer, with the INVITE that makes the dialog, or an offer.
+    /// The request of `method` at `place` states `stated`: the answer to the
+    /// dialog's late offer, with the INVITE that makes the dialog, or an offer,
+    /// which an ACK makes none of.
     fn states(
         &mut self,
         dir: Dir,
         dialog: &DialogId,
-        method: &str,
+        (method, place): (&str, u64),
         stated: Vec<u8>,
     ) -> (Option<Told>, Option<u64>) {
         let may_answer = |late: &&mut Late| match method {
@@ -272,7 +271,8 @@ impl Exchange {
                     Told::Answered { of: late.place, by: late.invite, offer, answer: stated };
                 (Some(told), late.made_by)
             }
-            None => (Some(Told::Offered(stated)), None),
+            None if method == "ACK" => (None, None),
+            None => (Some(Told::Offered { of: place, by: place, offer: stated }), None),
         }
     }
 
@@ -302,6 +302,6 @@ impl Exchange {
         }
         let (dialog, offer) = (dialog.clone(), stated.clone());
         self.late.push(Late { place, invite, made_by, dir, dialog, offer, answered: false });
-        Some(Told::Offered(stated))
+        Some(Told::Offered { of: place, by: invite, offer: stated })
     }
 }
