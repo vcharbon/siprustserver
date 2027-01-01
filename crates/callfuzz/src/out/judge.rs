@@ -145,6 +145,12 @@ fn run_of(dir: &Path, joined: &Joined) -> Result<Run, String> {
         lane: records().find_map(|r| r["source"].as_str()).unwrap_or_default().to_string(),
         faults: ["lost", "held"].into_iter().filter_map(copies).collect(),
         sut: meta["target"].as_str().map(str::to_string),
+        system_addresses: meta["systemAddresses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|address| address.as_str().map(str::to_string))
+            .collect(),
         asked: placed + joined.undrawn.len() as u64,
         placed,
         wall_s: ran_ms.map_or(0.0, |(end, start)| (end - start) / 1000.0),

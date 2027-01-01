@@ -20,6 +20,8 @@
 //!   description closes the endpoint's sending direction (its own not
 //!   sending, the system's not receiving or at no address, §8.4), every
 //!   packet due is withheld, from its own offer on until an answer opens it.
+//!   A stream the endpoint refuses against its case is owed all the same
+//!   (`declined`).
 //! - The leg's media ends at its dialog's end ([`Dialog`]): a BYE either
 //!   way, or a failure final to its initial INVITE that no new initial
 //!   INVITE follows. While such a refusal stands, the leg plays nothing and
@@ -32,13 +34,19 @@ use pivot_interpreter::Dir;
 use sip_message::sdp_stream::{first_audio_stream, StatedStream};
 use sip_message::{sniff, SdpDirection};
 
+use super::declined::{Declined, Own};
 use super::dialog::{Change, Dialog};
 pub use super::outcome::{Act, Start, Stated};
 use super::plan::{LegPlan, Played};
+use super::secure::KeyFault;
 
 /// The words of a stream's reason for not playing where its leg did not
 /// negotiate its payload type.
 pub(crate) const NOT_NEGOTIATED: &str = "was not negotiated";
+
+/// From when the endpoint's sending was closed, and until when where it opened
+/// again.
+pub type Shut = (u64, Option<u64>);
 
 /// One leg's endpoint as its recording drives it.
 #[derive(Debug, Clone)]
@@ -67,13 +75,17 @@ pub struct LegFold {
     playing: BTreeMap<Option<String>, (usize, u64)>,
     /// The latest description the endpoint sent on the leg, and the latest
     /// the system did.
-    local: Option<StatedStream>,
+    local: Option<Own>,
     remote: Option<StatedStream>,
     /// Whether the leg's descriptions let the endpoint send.
     sending: bool,
     /// Each time the system's description alone kept the endpoint from
     /// sending, the last going on where it has no end.
-    shut: Vec<(u64, Option<u64>)>,
+    shut: Vec<Shut>,
+    /// Each time the endpoint refused, against its case, the stream it was to
+    /// send.
+    declines: Vec<Shut>,
+    declined: Declined,
     /// The offer a request on the leg made, not answered with a final yet.
     offer: Option<Offer>,
     /// The offer an INVITE without one leaves to its answer.
@@ -101,7 +113,7 @@ struct Offer {
     dir: Dir,
     cseq: Option<u32>,
     method: Option<String>,
-    local: Option<StatedStream>,
+    local: Option<Own>,
     remote: Option<StatedStream>,
     /// Whether a description answered it, early in its call (RFC 6337 §2.1)
     /// or in its final.
@@ -121,6 +133,7 @@ impl Offer {
 impl LegFold {
     /// The fold of `plan`'s leg before its first datagram.
     pub fn new(plan: LegPlan) -> Self {
+        let declined = Declined::new(plan.srtp.is_some());
         Self {
             plan,
             stated: Vec::new(),
@@ -138,6 +151,8 @@ impl LegFold {
             remote: None,
             sending: true,
             shut: Vec::new(),
+            declines: Vec::new(),
+            declined,
             offer: None,
             late: Late::No,
         }
@@ -158,9 +173,26 @@ impl LegFold {
     }
 
     /// Each time the system's description alone kept the endpoint from
-    /// sending: from when, and until when where it ended.
-    pub fn shut(&self) -> &[(u64, Option<u64>)] {
+    /// sending.
+    pub fn shut(&self) -> &[Shut] {
         &self.shut
+    }
+
+    /// Each time the endpoint refused, against its case, the stream it was to
+    /// send.
+    pub fn declines(&self) -> &[Shut] {
+        &self.declines
+    }
+
+    /// Why it did.
+    pub fn declined(&self) -> &[KeyFault] {
+        self.declined.faults()
+    }
+
+    /// The case itself refuses the stream in `description`, which the endpoint
+    /// is to send.
+    pub fn refused_by_case(&mut self, description: &[u8]) {
+        self.declined.is_of_case(description);
     }
 
     /// The instant of the first datagram that crossed the leg, `None` before.
@@ -192,6 +224,9 @@ impl LegFold {
             Change::None => Vec::new(),
         };
         self.answered(wire, now_ms, &mut acts);
+        if dir == Dir::In {
+            self.declined.heard(wire);
+        }
         let stated = sniff::session_description(wire).and_then(first_audio_stream);
         let answers = self.answers_late(wire, stated.is_some());
         if let Some(stream) = stated {
@@ -213,7 +248,7 @@ impl LegFold {
                     acts.extend(self.on_stated(&stream, now_ms));
                     self.remote = Some(stream);
                 }
-                Dir::Out => self.local = Some(stream),
+                Dir::Out => self.local = Some(self.declined.said(wire, stream)),
             }
         }
         self.redirect(now_ms, &mut acts);
@@ -351,12 +386,9 @@ impl LegFold {
     /// where it changed.
     fn redirect(&mut self, now_ms: u64, acts: &mut Vec<Act>) {
         let shut = self.shut_by_system();
-        match self.shut.last_mut() {
-            Some((_, until @ None)) if !shut => *until = Some(now_ms),
-            Some((_, None)) => {}
-            _ if shut => self.shut.push((now_ms, None)),
-            _ => {}
-        }
+        follow(&mut self.shut, shut, now_ms);
+        let declines = self.local.as_ref().is_some_and(|own| own.declined);
+        follow(&mut self.declines, declines, now_ms);
         let sending = self.direction_open();
         if sending != self.sending {
             self.sending = sending;
@@ -380,9 +412,11 @@ impl LegFold {
         settled && self.late != Late::Made && self.party_sends() && !self.system_receives()
     }
 
+    /// Whether the endpoint's own description lets it send: it did not refuse
+    /// the stream (RFC 3264 §6), and states that it sends.
     fn party_sends(&self) -> bool {
-        let sends = |s: &StatedStream| {
-            matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
+        let sends = |Own { stream: s, .. }: &Own| {
+            !s.refused && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
         self.local.as_ref().map_or(self.remote.is_none(), sends)
     }
@@ -398,7 +432,8 @@ impl LegFold {
     /// sent one, the endpoint's, both list payload type `pt`.
     fn negotiates(&self, pt: u8) -> bool {
         let lists = |s: &StatedStream| s.payload_types.contains(&pt);
-        self.remote.as_ref().is_some_and(lists) && self.local.as_ref().is_none_or(lists)
+        self.remote.as_ref().is_some_and(lists)
+            && self.local.as_ref().is_none_or(|own| lists(&own.stream))
     }
 
     /// The system's description `stream`, where it states an RTP address:
@@ -527,6 +562,16 @@ impl LegFold {
             }
         }
         ended_ms
+    }
+}
+
+/// `closed` from `now_ms` on, or not, as the last of `spans` ends with.
+fn follow(spans: &mut Vec<Shut>, closed: bool, now_ms: u64) {
+    match spans.last_mut() {
+        Some((_, until @ None)) if !closed => *until = Some(now_ms),
+        Some((_, None)) => {}
+        _ if closed => spans.push((now_ms, None)),
+        _ => {}
     }
 }
 

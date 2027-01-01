@@ -7,7 +7,7 @@
  * generator ends its calls by BYE or CANCEL, and nothing goes on before the
  * last process of the group has.
  */
-import { LaneFuzz, LaneView } from "@sip/rig"
+import { type LaneEnd, LaneFuzz, LaneView } from "@sip/rig"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -110,11 +110,16 @@ const drawOf = (fuzz: LaneFuzz.Table, asked: string): ReadonlyArray<string> => {
 /** The file of a run's directory of what the parties of its calls heard, there where they were asked to talk. */
 export const AUDIO = "audio.jsonl"
 
+/** How the generator is told that the media of the party at `end` is SRTP. */
+const securedAt = (end: string, srtp: LaneEnd.Secured | undefined): ReadonlyArray<string> =>
+  srtp === undefined ? [] : ["--fuzz-srtp", srtp.suites === undefined ? end : `${end}=${srtp.suites.join(",")}`]
+
 const audioOf = ({ lane }: Fuzzed, dir: string): ReadonlyArray<string> => [
   "--fuzz-audio",
   dir,
   "--fuzz-audio-by",
-  lane.byAudio === undefined ? "packets" : "audio"
+  lane.byAudio === undefined ? "packets" : "audio",
+  ...(["caller", "called"] as const).flatMap((end) => securedAt(end, lane.srtp?.[end]))
 ]
 
 /** The file of a run's directory that says where the generator binds each party ({@link endpointsOf}), absolute: a call placed again reads it from another working directory. */
@@ -147,10 +152,17 @@ export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(fuzzed: Fu
   if (parties.length > 0) yield* written(partiesFile(dir), parties)
 })
 
-/** The system that the calls cross: the endpoints beside it, or the lane whose system the program hosts. */
+/** The address the called parties see the system at, where that is another than it is called at: the ladder of a call reads `sut` there too. */
+const calledFromOf = ({ lane }: Called): ReadonlyArray<string> => {
+  const address = LaneView.calledFromApart(lane.chain)
+  return address === undefined ? [] : ["--system-address", address]
+}
+
+/** The system that the calls cross: the endpoints beside it and its addresses, or the lane whose system the program hosts. */
 const systemOf = (fuzzed: Fuzzed, dir: string): ReadonlyArray<string> =>
   fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : [
     ...["--endpoint-config", endpointsFile(dir)],
+    ...calledFromOf(fuzzed),
     ...(LaneView.fuzzPartiesOf(fuzzed.lane, fuzzed.fuzz).length === 0 ? [] : ["--parties", partiesFile(dir)]),
     ...matchOf(fuzzed.fuzz)
   ]

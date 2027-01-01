@@ -455,7 +455,7 @@ impl Harness {
             advertised: Arc::default(),
             arrivals: Some(arrivals),
             voice: self.agent_voice(),
-            decoration: Default::default(),
+            writes: Default::default(),
             contact_form: Default::default(),
             sessions: Some(Arc::default()),
         };

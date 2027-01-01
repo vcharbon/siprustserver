@@ -76,8 +76,14 @@ fn emitted_answering(
         socket: None,
     });
     let mut echo = Echo::new(requests, &counterparts);
-    let (bytes, ct) =
-        load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut echo).unwrap();
+    let (bytes, ct) = load_body(
+        &body,
+        &dir,
+        &Booking::new("127.0.0.1", 40000),
+        ("B", Carrier::Request("INVITE")),
+        &mut echo,
+    )
+    .unwrap();
     let answered = echo.answered();
     requests.answer(&answered);
     assert_eq!(ct.as_deref(), Some(MSCML), "the stored type labels the body");
@@ -257,7 +263,7 @@ fn an_mscml_response_part_echoes_and_its_siblings_ride_as_stored() {
         &body,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "B",
+        ("B", Carrier::Request("INVITE")),
         &mut Echo::new(&requests, &[]),
     )
     .unwrap();
@@ -302,7 +308,7 @@ fn two_response_parts_of_one_type_answer_two_requests() {
         &body,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "B",
+        ("B", Carrier::Request("INVITE")),
         &mut Echo::new(&requests, &[]),
     )
     .unwrap();
@@ -350,7 +356,7 @@ fn response_parts_of_both_clip_types_answer_two_requests_of_one() {
         &body,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "B",
+        ("B", Carrier::Request("INVITE")),
         &mut Echo::new(&requests, &[]),
     )
     .unwrap();
@@ -571,7 +577,7 @@ fn two_paired_reports_in_one_body_answer_their_plays_in_order() {
         &body,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "B",
+        ("B", Carrier::Request("INVITE")),
         &mut Echo::new(&requests, &paired["s3"]),
     )
     .unwrap();

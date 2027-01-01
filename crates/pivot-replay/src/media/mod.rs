@@ -9,6 +9,7 @@
 //! - `script`: a stream's shape as the player's script; pure.
 //! - `fold`: what a leg's endpoint does, folded over what its recording
 //!   tells: what to play, where to, and when it ends; pure.
+//! - `declined`: what the party refuses against its case; pure.
 //! - `director`: the endpoints bound before the run (`bind`), one per socket
 //!   of a leg (`sockets`), and the tap that feeds
 //!   each leg's fold and does what it answers (`outcome`); `book`: the
@@ -21,6 +22,8 @@
 //! - `expected`: what an authored case expects of them; `digits` the digits
 //!   it states, `leaps` the numbering a leg hears; pure.
 //! - `path`: the network between a party and the system, around its sockets.
+//! - `secure`: SRTP on a party's sockets, beneath the record of what they
+//!   sent and took, its keys in the descriptions of its leg.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
@@ -43,6 +46,7 @@
 mod audio;
 mod bind;
 mod book;
+mod declined;
 pub mod dialog;
 mod digits;
 pub mod director;
@@ -62,11 +66,13 @@ pub mod received;
 pub mod report;
 mod said;
 pub mod script;
+pub mod secure;
 mod sent_audio;
 mod sent_records;
 pub mod sockets;
 pub mod summary;
 pub mod system;
 pub mod tape;
+pub mod unplayed;
 pub mod voice;
 pub mod wave;

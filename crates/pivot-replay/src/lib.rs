@@ -103,6 +103,7 @@ pub fn execute_on(
         media_replay: lane.media,
         audio: lane.audio(),
         judging: lane.judging(),
+        srtp: lane.srtp.clone(),
     };
     simulated::run(&lane, &case, sut)
 }

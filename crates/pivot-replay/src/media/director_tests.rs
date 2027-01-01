@@ -25,6 +25,7 @@ fn reporting(span_ms: u64, reports: u64, p50_ms: u64) -> LegPlan {
         path: Default::default(),
         opening: None,
         seed: None,
+        srtp: None,
     }
 }
 
@@ -73,6 +74,7 @@ async fn director_of(
     let own = Socket { name: None, stranger: false, local, then: Vec::new(), player: Some(player) };
     let leg = Leg {
         at: 0,
+        ends: Ends::of("A", None, &Clock::test_at(0)),
         stated_ip: local.ip(),
         crossing: Arc::new(Crossing::new(&LegPath::default())),
         sockets: Mutex::new(vec![own]),

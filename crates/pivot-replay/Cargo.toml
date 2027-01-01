@@ -44,8 +44,11 @@ media-harness = { path = "../media-harness" }
 rtp-player-core = { path = "../rtp-player-core" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-rules = { path = "../rtp-rules" }
+rtp-wire = { path = "../rtp-wire" }
+srtp = { path = "../srtp" }
 observe = { path = "../observe" }
 call = { path = "../call" }
+async-trait = { workspace = true }
 sha1 = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 serde = { workspace = true, features = ["derive"] }
@@ -55,7 +58,7 @@ rustix = { version = "1", features = ["event", "process"] }
 
 [dev-dependencies]
 # The node of two homes, UDP and TLS, of the tests over connections, and its certificates.
-connections-lab = { path = "../connections-lab" }
+connections-lab = { path = "../connections-lab", features = ["media"] }
 # The two-sided and shape-mode batch tests' free loopback addresses.
 loopback-ports = { path = "../loopback-ports" }
 # The shape-mode batch test's system: the B2BUA anchored on the simulated
@@ -64,6 +67,3 @@ b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
 media-anchor = { path = "../media-anchor" }
 media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
-async-trait = { workspace = true }
-# The RTP packets the media figures' tests make their traces of.
-rtp-wire = { path = "../rtp-wire" }

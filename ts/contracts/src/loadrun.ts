@@ -161,6 +161,8 @@ export const LoadRunMeta = Schema.Struct({
   finished: Schema.Boolean,
   /** The SUT ingress the INVITEs were routed through (the `lb`/VIP address). */
   target: Schema.String,
+  /** The SUT's other addresses, those it calls a party from. */
+  systemAddresses: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Offered call rate the run was configured for (calls/s). */
   cps: Schema.Number,
   durationSecs: Schema.Int,
@@ -337,6 +339,7 @@ export const loadRunIndexJson = (index: LoadRunIndex): Record<string, unknown> =
       finishedMs: index.meta.finishedMs,
       finished: index.meta.finished,
       target: index.meta.target,
+      systemAddresses: index.meta.systemAddresses,
       cps: index.meta.cps,
       durationSecs: index.meta.durationSecs,
       maxInFlight: index.meta.maxInFlight,

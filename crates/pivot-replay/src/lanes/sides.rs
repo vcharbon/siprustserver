@@ -71,7 +71,7 @@ impl Sides {
 }
 
 /// The endpoints a call of `document` dials before they place any.
-fn called_end_of(document: &PivotV3) -> BTreeSet<String> {
+pub(super) fn called_end_of(document: &PivotV3) -> BTreeSet<String> {
     let endpoint_of_leg = |leg_id: &str| {
         let leg = document.legs.iter().find(|l| l.id == leg_id)?;
         document.actors.iter().find(|a| a.id == leg.actor).map(|a| a.endpoint.clone())

@@ -279,3 +279,65 @@ fn the_shapes_offered_are_the_drawn_ones_and_the_wrapped_calls_between_two_parti
         assert_eq!(roles, bound, "{} asks for another callee", shape.id);
     }
 }
+
+/// The `meta` of the report of a run that places no call, under `args`.
+async fn reported(name: &str, args: &[&str]) -> serde_json::Value {
+    let dir = std::env::temp_dir().join(format!("product-{}-{name}", std::process::id()));
+    let out_dir = dir.display().to_string();
+    let line = ["callfuzz-loadgen", "--duration", "0", "--scenario", "fz_cell=1"]
+        .into_iter()
+        .chain(["--shared-socket", "--base-port", "0", "--metrics-addr", "127.0.0.1:0"])
+        .chain(["--target", "127.0.0.1:5060", "--out-dir", &out_dir])
+        .chain(args.iter().copied());
+    let product = Fuzzed::default();
+    let (flags, args) = parse_from(&product, line).expect("the command line parses");
+    loadgen::app::run(&product, &flags, args).await.expect("the run");
+    let report = std::fs::read(dir.join("load-result.json")).expect("its report");
+    std::fs::remove_dir_all(&dir).expect("its directory");
+    let mut report: serde_json::Value = serde_json::from_slice(&report).expect("JSON");
+    report["meta"].take()
+}
+
+/// A run's report states each address of the system its command does, and no
+/// list where it states none.
+#[tokio::test(start_paused = true)]
+async fn the_addresses_of_the_system_are_in_the_report() {
+    let none = reported("unstated", &[]).await;
+    assert_eq!(
+        (none["target"].as_str(), none.get("systemAddresses")),
+        (Some("127.0.0.1:5060"), None)
+    );
+    let stated = ["--system-address", "127.0.0.1:5061", "--system-address", "[2001:db8:0::6]:5060"];
+    let meta = reported("stated", &stated).await;
+    let addresses = serde_json::json!(["127.0.0.1:5061", "[2001:db8::6]:5060"]);
+    assert_eq!((&meta["target"], &meta["systemAddresses"]), (&none["target"], &addresses));
+}
+
+/// Each end of a run's calls whose media is SRTP is named, its suites in the
+/// order its offers state them.
+#[test]
+fn the_ends_whose_media_is_srtp_are_named_one_by_one() {
+    let read = |words: &[&str]| {
+        let flags = words.iter().flat_map(|word| ["--fuzz-srtp", word]);
+        let parsed = parse_from(&Fuzzed::default(), ["callfuzz-loadgen"].into_iter().chain(flags));
+        parsed.map(|_| ()).map_err(|e| e.to_string())
+    };
+    assert_eq!(read(&["caller"]), Ok(()));
+    assert_eq!(read(&["called=AES_CM_128_HMAC_SHA1_80,AEAD_AES_128_GCM", "caller"]), Ok(()));
+    assert!(read(&["bob"]).unwrap_err().contains("neither caller nor called"));
+    assert!(read(&["caller=NULL"]).unwrap_err().contains("NULL is none of AEAD_AES_256_GCM"));
+    assert!(read(&["caller", "caller"]).unwrap_err().contains("caller is named twice"));
+}
+
+/// SRTP numbers no packet of a source half a turn of its sequence or more
+/// ahead (RFC 3711 §3.3.1): no numbering leaps unless its rate is stated.
+#[test]
+fn no_numbering_leaps_under_srtp_unless_its_rate_is_stated() {
+    let leaps = |words: &[&str]| {
+        let words = [&["--fuzz-audio", "heard"], words].concat();
+        flags(&words).config().unwrap().pct(Dim::Leap)
+    };
+    assert_ne!(leaps(&[]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called"]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called", "--fuzz-rate", "leap=7"]), 7);
+}

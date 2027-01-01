@@ -27,8 +27,9 @@ use crate::lanes::sides::Sides;
 use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed};
 use crate::media::director::Director;
+use crate::media::unplayed::Unplayed;
 use crate::register::{SimulatedCell, SimulatedSut, Stood};
-use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane, SrtpEnds};
 use crate::{run_config, Case, Failure, RunSummary};
 
 /// What the run-spec states of a simulated-lane cell.
@@ -53,11 +54,14 @@ pub struct SimulatedLane<'a> {
     pub audio: AudioKeeping,
     /// Which model judges a shape-mode cell's media.
     pub judging: MediaJudging,
+    /// The ends whose media is SRTP.
+    pub srtp: SrtpEnds,
 }
 
 impl SimulatedLane<'_> {
-    /// What the lane states of a cell's media, the lane named `name`.
-    fn media_lane<'n>(&'n self, name: &'n str) -> MediaLane<'n> {
+    /// What the lane, named `name`, states of the media of the cell of
+    /// `nonce`.
+    fn media_lane<'n>(&'n self, name: &'n str, nonce: &'n str) -> MediaLane<'n> {
         MediaLane {
             name,
             out_dir: self.out_dir,
@@ -66,6 +70,8 @@ impl SimulatedLane<'_> {
             replay: self.media_replay,
             audio: self.audio,
             judging: self.judging,
+            srtp: &self.srtp,
+            nonce,
         }
     }
 }
@@ -135,7 +141,7 @@ pub fn run(
         )
         .with_identity_nonce(nonce.clone());
         let (config, events) = run.directed(config);
-        let media_lane = lane.media_lane(sut.lane_name());
+        let media_lane = lane.media_lane(sut.lane_name(), &nonce);
         media_lane.clear()?;
         let director = match media_lane.replay.is_none() {
             true => None,
@@ -150,9 +156,12 @@ pub fn run(
                 rt.block_on(media_lane.endpoints(case, plane, addrs, clock.clone()))?
             }
         };
-        let media = match &director {
-            Some(director) => director.booking(&egress.ip().to_string()),
-            None => booking(lane.sdp, &egress.ip().to_string(), lane.rtp_base),
+        let unplayed = media_lane.unplayed(case, &clock);
+        let by_lane = booking(lane.sdp, &egress.ip().to_string(), lane.rtp_base);
+        let media = match (&director, &unplayed) {
+            (Some(director), _) => director.booking(&egress.ip().to_string()),
+            (None, Some(unplayed)) => unplayed.booking(by_lane),
+            (None, None) => by_lane,
         };
         let lane_cfg = Lane {
             reader: run.reader(&agents)?,
@@ -167,7 +176,7 @@ pub fn run(
             composer: &*composer,
             events,
             injector: None,
-            tap: director.as_ref().map(Director::tap),
+            tap: director.as_ref().map(Director::tap).or(unplayed.as_ref().map(Unplayed::tap)),
             window: pivot_interpreter::Window::NONE,
             hangup: Default::default(),
         };
@@ -186,6 +195,9 @@ pub fn run(
             if let (Some(plane), Ok(Ok(outcome))) = (run.media(), &mut ran) {
                 media_lane.judge(plane, &runs, case, outcome);
             }
+        }
+        if let (Some(unplayed), Ok(Ok(outcome))) = (&unplayed, &mut ran) {
+            unplayed.failures().into_iter().for_each(|failure| outcome.verdict.fail(failure));
         }
         if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
             let ladders = outcome.recording.legs();

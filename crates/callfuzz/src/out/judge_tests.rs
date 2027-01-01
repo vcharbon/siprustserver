@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::carried::Carried;
 use crate::heard::{Change, Outcome};
-use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
+use crate::out::{capture, ladder, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
 
@@ -102,6 +102,58 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
     for first in [INVITE, BUSY, ACK] {
         assert!(pcapng.windows(first.len()).any(|w| w == first.as_bytes()), "{first}");
     }
+}
+
+/// The ends of each line of the ladder, one on the page and read back from its
+/// files (`callfuzz-out ladder`), of a run whose report holds
+/// `meta`, its one call refused by `target` and its called leg `bob` between
+/// `called_side` and `bob`: an INVITE each way, a party that is called and one
+/// that calls in.
+fn ends(name: &str, meta: Value, [target, called_side, bob]: [&str; 3]) -> Vec<String> {
+    let dir = scratch(name);
+    let between = |mut line: Value, leg: &str, src: &str, dst: &str| {
+        for (key, value) in [("leg", leg), ("src", src), ("dst", dst)] {
+            line[key] = value.into();
+        }
+        line
+    };
+    let [invite, busy, ack] = <[Value; 3]>::try_from(refused("c1")).unwrap();
+    let log = [
+        between(invite.clone(), "caller", ALICE, target),
+        between(invite.clone(), "bob", called_side, bob),
+        between(invite, "bob", bob, called_side),
+        between(busy, "caller", target, ALICE),
+        between(ack, "caller", ALICE, target),
+    ];
+    put(&dir, RECORDS, &[record("c1", "status_486")]);
+    put(&dir, MESSAGE_LOG, &log);
+    put(&dir, LOAD_RESULT, &[json!({ "meta": meta })]);
+    judge(&dir, None).unwrap();
+    let triage = std::fs::read_to_string(dir.join(TRIAGE)).unwrap();
+    let of = |lines: &[&str]| -> Vec<String> {
+        let ends = |l: &&str| l.split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ");
+        lines.iter().filter(|line| line.trim_start().starts_with('+')).map(ends).collect()
+    };
+    let on_the_page = of(&triage.lines().collect::<Vec<_>>());
+    let files = RunFiles::load(&dir).unwrap();
+    let read_back = ladder(&files.messages.iter().collect::<Vec<_>>(), files.verdict.run.system());
+    assert_eq!(of(&read_back.iter().map(String::as_str).collect::<Vec<_>>()), on_the_page);
+    on_the_page
+}
+
+/// The system reads `sut` at its target and at each other address its run
+/// states, whoever calls first there.
+#[test]
+fn each_address_a_run_states_reads_as_the_system() {
+    let (called_side, bob) = ("192.0.2.6:5060", "192.0.2.9:5060");
+    let both = ["caller -> sut", "sut -> bob", "bob -> sut", "sut -> caller", "caller -> sut"];
+    let stated = json!({"target": SUT, "systemAddresses": ["192.0.2.7:5060", called_side]});
+    assert_eq!(ends("stated", stated, [SUT, called_side, bob]), both);
+    let (target, called_side) = ("[2001:db8::5]:5060", "[2001:db8::6]:5060");
+    let stated =
+        json!({"target": "[2001:DB8::5]:5060", "systemAddresses": ["[2001:db8:0:0::6]:5060"]});
+    let read = ends("spelled", stated, [target, called_side, "[2001:db8::9]:5060"]);
+    assert_eq!(read, both, "an address is one however it is spelled");
 }
 
 /// A drawn run names each call's seed: a failing one's, and one's drawn,

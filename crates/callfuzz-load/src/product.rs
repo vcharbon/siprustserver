@@ -17,6 +17,7 @@ use sip_net::RealSignalingNetwork;
 
 use crate::cells::{self, Cells, Filter, CELL_ID};
 use crate::failover::{self, Failovers};
+use crate::srtp_ends;
 use crate::talking::Talking;
 
 /// The command's product.
@@ -131,6 +132,13 @@ pub struct FuzzFlags {
     /// RTP as it is, `audio` where it writes its own.
     #[arg(long, default_value = "packets", value_parser = judged_by)]
     pub fuzz_audio_by: JudgedBy,
+    /// The end of each call whose media is SRTP, its keys in its descriptions
+    /// (RFC 4568), `<caller|called>` or with its suites in order,
+    /// `caller=AEAD_AES_128_GCM,AES_CM_128_HMAC_SHA1_80`; repeatable. Read where
+    /// the parties talk (`--fuzz-audio`). No numbering leaps unless
+    /// `--fuzz-rate leap=` says so.
+    #[arg(long)]
+    pub fuzz_srtp: Vec<String>,
 }
 
 fn judged_by(text: &str) -> Result<JudgedBy, String> {
@@ -159,7 +167,9 @@ impl FuzzFlags {
     }
 
     /// The configuration the flags state, over the fuzzer's defaults or its
-    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said.
+    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said, and no
+    /// numbering leaps under SRTP, which numbers no packet half a turn ahead
+    /// (RFC 3711 §3.3.1), unless a rate states it.
     pub fn config(&self) -> Result<FuzzConfig, String> {
         let base = match self.fuzz_black_box {
             true => FuzzConfig::black_box(),
@@ -176,6 +186,9 @@ impl FuzzFlags {
             stretch: self.fuzz_stretch.unwrap_or_default(),
             ..base
         };
+        if !self.fuzz_srtp.is_empty() {
+            config.rates.state("leap=0")?;
+        }
         for rate in &self.fuzz_rate {
             config.rates.state(rate)?;
         }
@@ -223,6 +236,7 @@ impl Product for Fuzzed {
         args.explicit.insert("auto_retransmit".into());
         let config = flags.config()?;
         Failovers::new(&flags.fuzz_failover_on, config)?;
+        srtp_ends::read(&flags.fuzz_srtp)?;
         flags.cells(config).map(|_| ())
     }
 
@@ -249,6 +263,7 @@ impl Product for Fuzzed {
         let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
         let network = Arc::new(RealSignalingNetwork::new());
         let talking = Talking::new(self.run()?.1.clone(), flags.fuzz_audio_by, network, dir)?;
+        let talking = talking.secured(srtp_ends::read(&flags.fuzz_srtp)?);
         Ok(Some(Arc::new(talking.holding_within(flags.hold_within_ms))))
     }
 

@@ -92,6 +92,10 @@ pub struct LoadRunMeta {
     pub finished: bool,
     /// The SUT ingress the INVITEs were routed through (the `lb`/VIP address).
     pub target: String,
+    /// The SUT's other addresses, as the run's command states them: those it
+    /// calls a party from. It need not repeat `target`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_addresses: Vec<String>,
     /// Offered call rate the run was configured for (calls/s).
     pub cps: f64,
     /// Configured run duration, seconds.
@@ -293,6 +297,7 @@ mod tests {
                 finished_ms: 61_000,
                 finished: true,
                 target: "192.0.2.250:5060".to_string(),
+                system_addresses: vec!["192.0.2.251:5060".to_string()],
                 cps: 20.0,
                 duration_secs: 60,
                 max_in_flight: 2000,

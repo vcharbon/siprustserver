@@ -6,7 +6,7 @@ export const MAX_PORT = 65535
 
 /** A `host:port` socket address, an IPv6 host bracketed, its port at most {@link MAX_PORT}. */
 export const HostPort = Schema.String.check(
-  Schema.isPattern(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, { title: "host:port" }),
+  Schema.isPattern(/^(\[[0-9a-fA-F.]*:[0-9a-fA-F:.]*\]|[^\s:[\]]+):\d{1,5}$/, { title: "host:port" }),
   Schema.makeFilter((address) => Number(/\d+$/.exec(address)?.[0] ?? 0) <= MAX_PORT || `a port of at most ${MAX_PORT}`)
 )
 

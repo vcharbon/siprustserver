@@ -547,11 +547,37 @@ The rig stops a lane only where no call could be placed or judged: a file that d
 bind that is refused. What merely looks wrong is a warning and the calls are placed: nothing
 bound at an address of this host the system is stated at (said with `[sip] up`), or nothing that
 takes a connection there for a party over TCP or TLS; both sides of its system at one IP address where a
-party over TCP or TLS listens and the source of its requests is checked; a party over TCP that does not listen; a party's certificate past its dates or not
-signed by its `ca.pem`; drawn calls that lose messages, which a connection does not; a loopback that
+party over TCP or TLS listens and the source of its requests is checked; a party over TCP that does not listen; SRTP on an end
+whose SIP is not over TLS, its keys readable on the way; a party's certificate past its dates or not
+signed by its `ca.pem`; SRTP on a lane whose system carries no media; drawn calls that lose messages, which a connection does not; a loopback that
 tears a 4096-byte datagram. The first run of a session on a stand states them in its result. A lane whose connections do not open within 30 s runs nothing and says
 these with why. A check of a standing lane whose collector needs a part the lane does
 not name reads `not-checked`, with that reason.
+
+SRTP is stated beside the transport, each end on its own (RFC 4568):
+
+- The end offers or answers `RTP/SAVP` (`RTP/SAVPF` for an AVPF stream) with keys of its own. A description that repeats the one in force states its key again, and another draws a new one; no key that served comes back once another took its place, unless the request that changed it is refused. The keys are test
+  keys: the message record shows them, and no other output does. Every judge and recording reads the media unprotected.
+- Each early dialog of an INVITE has keys and addresses of its own. In one, an exchange after the INVITE's answer stands: the 2xx changes nothing of it, and the party's own states the key in force (RFC 3261 §13.2.1, RFC 3311 §5.1).
+- A party refuses, at port 0, an offer its end does not state: SRTP to an end of RTP, RTP to an end of SRTP. It then sends nothing.
+- It holds the system to keys of its own, to a new one when it moves, and to no packet in clear: RTP or RTCP, one fails the cell.
+- What a party withholds on a stream it refused is not owed only where its case's own stored description states port 0; any other refusal fails the cell.
+
+Its limits:
+
+- Only the first audio stream of a description is keyed.
+- Packets in clear are told from ones under a wrong key by their length alone (whole 10 ms of G.711, one event, or of G.729 the packet time of the leg's own player: at another, one in clear counts as unauthenticated). Neither is heard.
+- The system's former key is taken for 500 ms after a change in its dialog, an early answer to a re-INVITE included, a provisional figure. That of another early dialog serves until the INVITE's final answer, and 500 ms more.
+- Audio goes to the last description received, whichever dialog or exchange it belongs to.
+- Callees that answer under one To tag are one dialog, and its keys those of the last one.
+- A second callee's 183 that comes after the first one's 2xx takes over the keys.
+- An offer the party makes before the 2xx is keyed for the early dialog that last settled an exchange.
+- A hold at the unspecified address is no move of the system's: its key may stay.
+- A party that answers early and again from another port states another key in the 200: a system that holds to the first answer (RFC 3261 §13.2.1) does not hear it.
+- A replay is not charged to the system while another leg's path duplicates packets, up to as many as it did.
+- A drawn call that does not talk states `RTP/AVP`; where the system carries no media, descriptions ride as stored.
+- What a stranger sends in clear to a party under SRTP is not heard and fails nothing, a system that forwards it included.
+- No drawn numbering leaps under SRTP unless `rates` states `leap`: a receiver reads no leap of half the sequence space or more (RFC 3711 §3.3.1).
 
 Every key:
 
@@ -577,6 +603,8 @@ host = "192.0.2.1"
 # certificates = "../certificates" #   over tls, this and the two below: the directory of ca.pem, <name>.pem and <name>.key
 # name = "customer"            #   the name its own certificate is for
 # system_name = "sbc.example"  #   the name the system's certificate is for
+# srtp = true                  # of either end: its media is SRTP, its keys in its descriptions; RTP where absent or false
+# srtp = ["AEAD_AES_128_GCM"]  #   its suites in order, of AEAD_AES_256_GCM, AEAD_AES_128_GCM, AES_CM_128_HMAC_SHA1_80; true: all, in that order
 [target.called]                # a real lane only: one of
 host = "192.0.2.1"             #   each called endpoint at a port the OS places
 # addresses = ["192.0.2.2:5062"] #   the n-th called endpoint of a case at the n-th, fixed

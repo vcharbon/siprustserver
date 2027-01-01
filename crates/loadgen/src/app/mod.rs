@@ -296,6 +296,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
             finished_ms: started_ms,
             finished: false,
             target: via.to_string(),
+            system_addresses: args.system_addresses.iter().map(SocketAddr::to_string).collect(),
             cps,
             duration_secs: duration,
             max_in_flight: max_in_flight as u64,

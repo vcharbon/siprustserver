@@ -227,6 +227,7 @@ impl Registered for PlainBatch {
             media_replay: block.media,
             audio: block.audio(),
             judging: block.judging(),
+            srtp: block.srtp.clone(),
             domain: DOMAIN,
             trunk: "",
             multiplexed: host.multiplexed.as_ref(),

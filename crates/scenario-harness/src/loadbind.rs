@@ -355,7 +355,7 @@ impl AgentBinder {
             advertised: Arc::default(),
             arrivals: None,
             voice: crate::agent::AgentVoice::NONE,
-            decoration: Default::default(),
+            writes: Default::default(),
             contact_form: Default::default(),
             sessions: None,
         })

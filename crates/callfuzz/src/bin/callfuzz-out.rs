@@ -27,8 +27,9 @@ USAGE
                                          media-records.jsonl  what the system under test
                                                               recorded of the media of each
                                                               call (callfuzz::carried), if any
-                                         load-result.json     the target's address and the
-                                                              run's command, if there
+                                         load-result.json     the target's address, the
+                                                              system's others and the run's
+                                                              command, if there
                                        and prints, for each kind of change in the calls' audio,
                                        its waits, then what was not measured, how late the
                                        generator itself ran, and whether every change was
@@ -216,7 +217,7 @@ fn ladder(dir: &Path, call: &str) -> Result<(), Failure> {
             messages.iter().copied().filter(|m| m.call_id == call).collect();
         let seed = of_call.first().and_then(|m| m.seed.as_deref()).unwrap_or("none");
         lines.push(format!("== seed {seed} call {call}"));
-        lines.extend(out::ladder(&of_call, files.verdict.run.sut.as_deref()));
+        lines.extend(out::ladder(&of_call, files.verdict.run.system()));
     }
     print_lines(lines);
     Ok(())

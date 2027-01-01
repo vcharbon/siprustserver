@@ -31,6 +31,7 @@ fn index(finished: bool) -> LoadRunIndex {
             finished_ms: 1_700_000_035_000,
             finished,
             target: "192.0.2.10:5060".into(),
+            system_addresses: Vec::new(),
             cps: 20.0,
             duration_secs: 60,
             max_in_flight: 500,

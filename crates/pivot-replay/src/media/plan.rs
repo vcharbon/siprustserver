@@ -14,6 +14,7 @@ use pivot_schema::PivotV3;
 use rtp_player_core::Opening;
 
 use super::path::LegPath;
+use super::secure::LegSrtp;
 
 /// The packet time a stream plays at where its shape states none that
 /// reads, in milliseconds (RFC 3551 §4.5.14).
@@ -82,6 +83,8 @@ pub struct LegPlan {
     /// seed's own by. Where absent, the draws and the voice are those of every
     /// run, the numberings its address's.
     pub seed: Option<u64>,
+    /// Its party's SRTP; RTP where absent.
+    pub srtp: Option<LegSrtp>,
 }
 
 impl LegPlan {
@@ -143,7 +146,8 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
     document.legs.iter().filter_map(|leg| by_leg.remove(leg.id.as_str())).map(one_format).collect()
 }
 
-fn empty(leg: &str) -> LegPlan {
+/// The plan of a leg whose endpoint plays nothing.
+pub(super) fn empty(leg: &str) -> LegPlan {
     LegPlan {
         leg: leg.to_string(),
         plays: Vec::new(),
@@ -154,6 +158,7 @@ fn empty(leg: &str) -> LegPlan {
         path: LegPath::default(),
         opening: None,
         seed: None,
+        srtp: None,
     }
 }
 

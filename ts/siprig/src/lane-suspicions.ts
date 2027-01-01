@@ -2,7 +2,7 @@
  * What the lane file of a hosted lane, set against this host and the time,
  * makes its calls likely to fail on: a side of the system where nothing takes
  * SIP; both sides of the system at one IP address; a party over TCP that does not listen; a certificate out of its dates,
- * or that the lane's authority does not vouch for; drawn calls that lose messages, asked of a party on connections.
+ * or that the lane's authority does not vouch for; SRTP whose keys are sent in clear; drawn calls that lose messages, asked of a party on connections.
  * Each is said and the calls are placed: none refuses the lane.
  */
 import { type LaneEnd, type LaneFuzz, LaneView } from "@sip/rig"
@@ -133,13 +133,29 @@ export const sharedOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
     : []
 }
 
+/** The ends of `lane` whose SRTP keys are readable on the way: they are in the descriptions, and its SIP is not over TLS (RFC 4568 §8). */
+export const readable = (lane: LaneView.Hosted): ReadonlyArray<string> => {
+  if (!lane.chain.media) return []
+  const { caller_addresses, caller_host, called, over } = lane.sip
+  const places = { caller: caller_addresses ?? [caller_host], called: called.kind === "fixed" ? called.addresses : [called.host] }
+  return (["caller", "called"] as const).filter((end) => lane.srtp?.[end] !== undefined && over?.[end]?.transport !== "tls").map((end) =>
+    `${places[end].join(" and ")} states the keys of its SRTP in its descriptions, and its SIP is not over TLS: whoever is on the way reads them`)
+}
+
+/** The ends of `lane` that state SRTP where its system carries no media: descriptions ride as stored, and nobody takes up what is stated. */
+export const unused = (lane: LaneView.Hosted): ReadonlyArray<string> =>
+  lane.chain.media
+    ? []
+    : (["caller", "called"] as const).filter((end) => lane.srtp?.[end] !== undefined).map((end) =>
+      `the SRTP of the ${end} is stated on a lane whose system carries no media: its descriptions ride as stored, and no media is played`)
+
 /** What `lane` is suspected of, one line each. */
 export const suspicionsOf = (lane: LaneView.Hosted) =>
   Effect.gen(function*() {
     const { over } = lane.sip
     const secured = [over?.caller?.tls, over?.called?.tls].filter((tls) => tls !== undefined)
     const certified = yield* Effect.forEach(secured, uncertified)
-    return [...(yield* unheard(lane)), ...new Set(certified.flat()), ...unreached(lane), ...sharedOf(lane)]
+    return [...(yield* unheard(lane)), ...new Set(certified.flat()), ...unreached(lane), ...sharedOf(lane), ...readable(lane), ...unused(lane)]
   })
 
 /** `suspicion` of the lane `id` as it is said. */

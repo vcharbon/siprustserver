@@ -24,6 +24,7 @@ pub use codecs::{CodecChange, Codecs};
 pub use origin::OriginBreak;
 use origin::{continued_version, restamped, split_origin};
 
+use crate::describes::{Describer, Turn};
 use crate::ServerTxn;
 
 /// A dialog, by the tags of its two ends in either order.
@@ -147,6 +148,8 @@ pub(super) struct Sessions {
     origin_break: Option<OriginBreak>,
     /// Where it takes its media, `None` where its own description says.
     address: Option<SocketAddr>,
+    /// What writes its media's profile and keys.
+    describer: Describer,
 }
 
 impl Sessions {
@@ -167,6 +170,12 @@ impl Sessions {
         Self { address, ..self }
     }
 
+    /// The same party, its descriptions carrying the profile and the keys
+    /// `describer` writes.
+    pub(super) fn described_by(self, describer: Describer) -> Self {
+        Self { describer, ..self }
+    }
+
     /// The party's own description `own` at its address, under its codecs.
     fn own(&self, own: &str) -> String {
         match self.address {
@@ -178,6 +187,7 @@ impl Sessions {
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
         let own = self.with_video(&self.own(own), self.video.offers);
+        let own = self.describer.keyed(own, Turn::Offer);
         let (version, rest) = split_origin(&own);
         let version = version.unwrap_or(0);
         self.invite = Some(Sent { version, rest, answers: None, moved: None });
@@ -257,11 +267,11 @@ impl Sessions {
     }
 
     /// `own` with the party's video section below its own where `wants` and
-    /// it has none.
+    /// it has none, under the profile of its media.
     fn with_video(&self, own: &str, wants: bool) -> String {
         match wants && !streams::slots(own).iter().any(|s| s.media == "video") {
-            true => format!("{own}{}", video_section(own)),
-            false => own.to_string(),
+            true => self.describer.profiled(format!("{own}{}", video_section(own))),
+            false => self.describer.profiled(own.to_string()),
         }
     }
 
@@ -300,6 +310,8 @@ impl Sessions {
         answers: Option<Vec<u8>>,
         fresh: bool,
     ) -> String {
+        let turn = answers.as_deref().map_or(Turn::Offer, Turn::Answer);
+        let text = self.describer.keyed(text, turn);
         let (stated, rest) = split_origin(&text);
         let Some(stated) = stated else { return text };
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());

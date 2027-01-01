@@ -22,13 +22,23 @@ pub struct Run {
     /// name ending in `_ms` a bound in milliseconds, one ending in `_copies`
     /// a count of datagrams; empty on a clean run.
     pub faults: BTreeMap<String, u64>,
-    /// The system under test's address, the ladder's `sut`.
+    /// The address the system under test takes the calls at, `sut` in a ladder.
     pub sut: Option<String>,
+    /// Its other addresses, `sut` too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub system_addresses: Vec<String>,
     pub asked: u64,
     pub placed: u64,
     pub wall_s: f64,
     /// Why the run did not complete, when it did not: its verdict is `ERROR`.
     pub error: Option<String>,
+}
+
+impl Run {
+    /// Every address of the system the run states, for [`super::ladder`].
+    pub fn system(&self) -> impl Iterator<Item = &str> {
+        self.sut.iter().chain(&self.system_addresses).map(String::as_str)
+    }
 }
 
 /// One check's counts: what it judged, in its own unit (calls, requests,

@@ -16,13 +16,31 @@
 //! [`MediaMode`], stated into the bundle's run configuration.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub use pivot_schema::bundle::MediaMode;
+
+/// The message a description rides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carrier<'a> {
+    /// A request of this method.
+    Request(&'a str),
+    /// A response to a request of this method.
+    Response(&'a str),
+}
+
+/// What writes the profile and the keys of each leg's media (RFC 4568) into
+/// the descriptions the lane sends, where the lane holds the endpoints.
+pub trait DescribesLegs: Send + Sync {
+    /// `sdp`, which `leg` sends in a `carrier`, its address and ports the
+    /// lane's already, as its media travels.
+    fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String;
+}
 
 /// The lane's media booking.
 pub struct Booking {
     plane: Plane,
+    describer: Option<Arc<dyn DescribesLegs>>,
 }
 
 enum Plane {
@@ -48,6 +66,7 @@ impl Booking {
     /// even RTP ports from `base` upward.
     pub fn new(addr: impl Into<String>, base: u16) -> Self {
         Booking {
+            describer: None,
             plane: Plane::Rebooked {
                 addr: addr.into(),
                 by_leg: BTreeMap::new(),
@@ -117,11 +136,28 @@ impl Booking {
         self
     }
 
+    /// This booking, `by` writing the profile and the keys of each leg's
+    /// media into the descriptions it rewrites. A verbatim booking stays
+    /// verbatim.
+    #[must_use]
+    pub fn described_by(self, by: Arc<dyn DescribesLegs>) -> Self {
+        Self { describer: Some(by), ..self }
+    }
+
+    /// `sdp`, its address and ports written, as `leg` sends it in a
+    /// `carrier`.
+    pub fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
+        match &self.describer {
+            Some(by) if self.mode() == MediaMode::Rebooked => by.described(leg, carrier, sdp),
+            _ => sdp,
+        }
+    }
+
     /// The booking of a lane without media: it answers no token, so every
     /// session description the lane sends is the stored one byte for byte, and
     /// its port book stays empty for the whole run.
     pub fn verbatim() -> Self {
-        Booking { plane: Plane::Verbatim }
+        Booking { plane: Plane::Verbatim, describer: None }
     }
 
     /// Which plane this booking is, as the bundle states it.

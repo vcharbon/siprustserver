@@ -61,7 +61,7 @@ pub use flood::Flood;
 pub use hold::holdable;
 pub use loss::RandomLoss;
 pub use media::{media_records, media_trace, MediaEvent, Settled, MEDIA_TAG};
-pub use media_view::MediaView;
+pub use media_view::{Beneath, MediaView};
 pub use named_loss::{Named, NamedLoss, NamedLossWatch};
 pub use peers_by_address::PeersByAddress;
 pub use report::{

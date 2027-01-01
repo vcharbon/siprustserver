@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use media_harness::player::{HeardEvent, Tape};
 use pivot_schema::media::OWN_SOCKET;
-use rtp_trace::{MediaRecord, MediaTrace};
+use rtp_trace::{MediaRecord, MediaTrace, Seen};
 
 use super::director::LegRun;
 use super::fold::Start;
@@ -138,6 +138,18 @@ impl LegRun {
             place.addresses().zip(left.chain(std::iter::once(None))).collect::<Vec<_>>()
         };
         self.places().filter(|place| !place.stranger).flat_map(of).collect()
+    }
+
+    /// What its strangers sent.
+    pub(crate) fn said_by_strangers<'t>(
+        &'t self,
+        trace: &'t MediaTrace,
+    ) -> impl Iterator<Item = Seen> + 't {
+        let strangers = self.further.iter().filter(|socket| socket.stranger);
+        let from = |socket: &'t SocketRun| {
+            trace.records().iter().filter(move |r| r.from == socket.local).map(|r| r.seen)
+        };
+        strangers.flat_map(from)
     }
 
     /// The RTP packets the system sent each stranger's socket it sent any.

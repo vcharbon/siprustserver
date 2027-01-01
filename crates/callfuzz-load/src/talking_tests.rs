@@ -22,17 +22,17 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 use super::*;
 use crate::cells::Filter;
 
-const PLAIN: &str = "win=sole,xfer=none,early=none,then=bye,end=caller-bye,talk=short";
+pub(super) const PLAIN: &str = "win=sole,xfer=none,early=none,then=bye,end=caller-bye,talk=short";
 
 /// What a run left.
-struct Ran {
-    dir: PathBuf,
-    lines: Vec<Line>,
+pub(super) struct Ran {
+    pub(super) dir: PathBuf,
+    pub(super) lines: Vec<Line>,
     sink: Arc<OutcomeSink>,
 }
 
 impl Ran {
-    fn clauses(&self) -> Vec<Vec<&str>> {
+    pub(super) fn clauses(&self) -> Vec<Vec<&str>> {
         self.lines
             .iter()
             .map(|line| line.findings.iter().map(|f| f.clause.as_str()).collect())
@@ -47,6 +47,17 @@ fn at(port: u16) -> SocketAddr {
 /// Four plain calls started within 400 ms, their media crossing `fault`,
 /// the ports `taken` another's, in a directory that is not there yet.
 async fn run(name: &str, fault: impl Fault, taken: &[u16]) -> Ran {
+    run_of(name, (PLAIN, SrtpEnds::default()), Arc::new(fault), taken).await
+}
+
+/// [`run`] over the cells `filter` keeps, the media of the parties `srtp`
+/// names SRTP.
+pub(super) async fn run_of(
+    name: &str,
+    (filter, srtp): (&str, SrtpEnds),
+    fault: Arc<dyn Fault>,
+    taken: &[u16],
+) -> Ran {
     const RECV: Duration = Duration::from_secs(20);
     let dir = std::env::temp_dir().join(format!("talking-{}-{name}", std::process::id()));
     let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
@@ -79,9 +90,10 @@ async fn run(name: &str, fault: impl Fault, taken: &[u16]) -> Ran {
     };
     let mut config = callfuzz::FuzzConfig { run_seed: 1, ..Default::default() };
     callfuzz::dims::TABLE.iter().for_each(|row| config.rates.set(row.dim, 0));
-    let cells = Arc::new(Cells::new(&Filter::parse(PLAIN).unwrap(), config).unwrap());
-    let media = faulty(fabric.clone(), Arc::new(fault));
+    let cells = Arc::new(Cells::new(&Filter::parse(filter).unwrap(), config).unwrap());
+    let media = faulty(fabric.clone(), fault);
     let talking = Talking::new(cells.clone(), JudgedBy::Packets, media, &dir).unwrap();
+    let talking = talking.secured(srtp);
     let sink = Arc::new(OutcomeSink::in_memory(name, "loadgen", "main"));
     let reporter = Reporter::new(ReporterCfg { sample_cap: 1, background_record_every: 1 });
     let mix: Vec<MixEntry> = vec![(cells as _, 1.0).into()];
@@ -127,7 +139,7 @@ fn placed(via: SocketAddr) -> DriverCfg {
 /// The callee's first port in the block of a call no party of which moves.
 const CALLEE_AT: u16 = 4;
 
-struct Sound;
+pub(super) struct Sound;
 impl Fault for Sound {}
 
 /// Keeps what is sent the callee of the first call, past its tenth datagram.
