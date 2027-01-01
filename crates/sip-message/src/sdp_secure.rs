@@ -9,7 +9,7 @@
 
 use crate::sdp_anchor::{is_anchored_stream, Walk};
 use crate::sdp_doc::{media_line, parse_sdp_body};
-use crate::sdp_sealed::{CryptoLine, KeyHandle, RefusedKey};
+use crate::sdp_sealed::{CryptoLine, KeyName, RefusedKey};
 use crate::whitespace::{is_wsp, trim_bytes};
 use lookup_map::LookupMap;
 
@@ -192,7 +192,7 @@ fn with_transport(line: &[u8], profile: &str) -> Vec<u8> {
 pub fn accept_offer<'o>(
     offer: &'o StreamSecurity,
     allowed: &[&str],
-    ours: &[KeyHandle],
+    ours: &[KeyName],
 ) -> Result<&'o CryptoLine, OfferRefused> {
     if offer.profile != StreamProfile::Secured {
         return Err(OfferRefused::NoSrtp);
@@ -216,7 +216,7 @@ pub fn accept_plain_offer(offer: &StreamSecurity) -> Result<(), OfferRefused> {
 pub fn accept_later_offer<'o>(
     offer: &'o StreamSecurity,
     suite: &str,
-    ours: &[KeyHandle],
+    ours: &[KeyName],
 ) -> Result<&'o CryptoLine, OfferRefused> {
     if offer.profile != StreamProfile::Secured {
         return Err(OfferRefused::Downgrade);
@@ -231,7 +231,7 @@ pub fn accept_later_offer<'o>(
 fn taken_of<'o>(
     offer: &'o StreamSecurity,
     served: impl Fn(&str) -> bool,
-    ours: &[KeyHandle],
+    ours: &[KeyName],
 ) -> Result<&'o CryptoLine, Option<OfferRefused>> {
     let valid = |line: &&CryptoLine| line.key.is_ok() && served(&line.suite);
     let line = offer.lines.iter().find(valid).ok_or(None)?;
@@ -248,7 +248,7 @@ fn taken_of<'o>(
 pub fn accept_answer<'a>(
     answer: &'a StreamSecurity,
     offered: &[CryptoLine],
-    ours: &[KeyHandle],
+    ours: &[KeyName],
 ) -> Result<&'a CryptoLine, AnswerRefused> {
     let [line] = answer.lines.as_slice() else { return Err(AnswerRefused::BadAnswer) };
     if states_one_of(line, ours) {
@@ -263,8 +263,8 @@ pub fn accept_answer<'a>(
 }
 
 /// Whether `line` states a key of `ours`.
-fn states_one_of(line: &CryptoLine, ours: &[KeyHandle]) -> bool {
-    line.key.is_ok_and(|stated| ours.iter().any(|own| own.is_same_key(&stated)))
+fn states_one_of(line: &CryptoLine, ours: &[KeyName]) -> bool {
+    line.key.is_ok_and(|stated| ours.contains(&stated.name()))
 }
 
 #[cfg(test)]

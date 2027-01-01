@@ -139,6 +139,18 @@ fn the_handles_a_message_names_are_read_from_its_bytes() {
     assert_eq!(KeyHandle::named_in(text.as_bytes()), [handle(1), handle(2)]);
 }
 
+/// The name of a key is the same whatever is stated beside it, reads back as
+/// it is written, and is no handle.
+#[test]
+fn a_keys_name_is_no_handle() {
+    let (one, other) = (KeyHandle::new([7; 16], [1; 4]), KeyHandle::new([7; 16], [2; 4]));
+    assert_eq!(one.name(), other.name());
+    let written = String::from(one.name());
+    assert_eq!(KeyName::try_from(written.clone()), Ok(one.name()));
+    assert!(one.to_string().starts_with(&written));
+    assert_eq!(KeyHandle::named_in(format!("[\"{written}\",\"{written}\"]").as_bytes()), []);
+}
+
 #[test]
 fn the_lines_that_state_a_key_are_left_out() {
     let body = format!("s=x\r\na=crypto:1 S {NAMED}\r\nk=clear:A\r\na=ptime:20\r\n");

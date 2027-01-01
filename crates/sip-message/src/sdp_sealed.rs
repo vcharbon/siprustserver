@@ -105,6 +105,39 @@ const REGISTERED_SUITES: [&str; 12] = [
     "AEAD_AES_256_GCM",
 ];
 
+/// The name of a key no message is to state any more: it compares with the key
+/// of a handle, and is none itself, so nothing that looks for handles
+/// ([`KeyHandle::named_in`]) finds it. Written as 32 hexadecimal digits.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct KeyName([u8; 16]);
+
+impl fmt::Display for KeyName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl fmt::Debug for KeyName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "KeyName({self})")
+    }
+}
+
+impl TryFrom<String> for KeyName {
+    type Error = NoHandle;
+
+    fn try_from(text: String) -> Result<Self, NoHandle> {
+        octets(&text).map(Self)
+    }
+}
+
+impl From<KeyName> for String {
+    fn from(name: KeyName) -> Self {
+        name.to_string()
+    }
+}
+
 impl KeyHandle {
     /// The handle of the key whose keyed hash is `key`, stated with what
     /// `stated` is one of.
@@ -116,6 +149,11 @@ impl KeyHandle {
     /// are stated beside them.
     pub fn is_same_key(&self, other: &Self) -> bool {
         self.key == other.key
+    }
+
+    /// The name of its key and salt, without what is stated beside them.
+    pub fn name(&self) -> KeyName {
+        KeyName(self.key)
     }
 
     /// The handles written in `bytes`, a message, a body or a record that
@@ -131,8 +169,7 @@ impl KeyHandle {
 
 impl fmt::Display for KeyHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.key.iter().try_for_each(|byte| write!(f, "{byte:02x}"))?;
-        f.write_str(".")?;
+        write!(f, "{}.", self.name())?;
         self.stated.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
     }
 }

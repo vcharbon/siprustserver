@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use call::features::SrtpSuite;
 use serde::{Deserialize, Serialize};
-use sip_message::sdp_sealed::{CryptoLine, KeyHandle};
+use sip_message::sdp_sealed::{CryptoLine, KeyHandle, KeyName};
 use sip_message::sdp_secure::{
     accept_answer, accept_later_offer, accept_offer, accept_plain_offer, secure_description,
     stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamSecurity,
@@ -20,6 +20,10 @@ use super::{
     SideMedia,
 };
 use crate::rules::relay::Part;
+
+/// The names of former keys a side remembers, the newest: those of eight
+/// renewals under every suite.
+const FORMER_MAX: usize = 24;
 
 /// The keys of a secured side.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +46,10 @@ pub struct SecuredSide {
     /// other, may know them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offered_on: Vec<String>,
+    /// The keys the side's party was given before `ours`, which are none of
+    /// its own either; [`FORMER_MAX`] at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<KeyName>,
 }
 
 /// Where the relay speaks to a secured party, and under which of its keys. A
@@ -167,7 +175,23 @@ impl PartyKey {
 impl SecuredSide {
     /// A side granted `ours`, its party not heard yet.
     pub fn granted(ours: Vec<OurKey>) -> Self {
-        Self { ours, in_use: None, offered: None, spoken: None, offered_on: Vec::new() }
+        Self {
+            ours,
+            in_use: None,
+            offered: None,
+            spoken: None,
+            offered_on: Vec::new(),
+            former: Vec::new(),
+        }
+    }
+
+    /// The side under `ours`, its party given keys anew: not spoken to yet,
+    /// those before remembered.
+    pub(super) fn rekeyed(mut self, ours: Vec<OurKey>) -> Self {
+        self.former.extend(self.ours.iter().map(|ours| ours.handle.name()));
+        let over = self.former.len().saturating_sub(FORMER_MAX);
+        self.former.drain(..over);
+        Self { ours, spoken: None, ..self }
     }
 
     /// What the shell is told of a party that speaks under `party`.
@@ -212,7 +236,7 @@ impl SecuredSide {
         offer: &StreamSecurity,
         in_use: Option<SrtpSuite>,
     ) -> Result<Option<PartyKey>, KeysRefused> {
-        let ours = self.handles();
+        let ours = self.given();
         let taken = match in_use {
             Some(suite) => accept_later_offer(offer, suite.name(), &ours),
             None => {
@@ -229,11 +253,13 @@ impl SecuredSide {
         answer: &StreamSecurity,
         offered: &[CryptoLine],
     ) -> Result<Option<PartyKey>, KeysRefused> {
-        Ok(PartyKey::of(accept_answer(answer, offered, &self.handles())?))
+        Ok(PartyKey::of(accept_answer(answer, offered, &self.given())?))
     }
 
-    fn handles(&self) -> Vec<KeyHandle> {
-        self.ours.iter().map(|ours| ours.handle).collect()
+    /// The names of the keys the party was given, those before `ours` too.
+    fn given(&self) -> Vec<KeyName> {
+        let ours = self.ours.iter().map(|ours| ours.handle.name());
+        ours.chain(self.former.iter().copied()).collect()
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sdp_sealed::KeyHandle;
 
 const GCM_256: &str = "AEAD_AES_256_GCM";
 const GCM_128: &str = "AEAD_AES_128_GCM";
@@ -108,7 +109,7 @@ fn an_offer_is_taken_by_its_first_line_that_is_valid_and_allowed() {
     assert_eq!(accept_offer(&offer, &[GCM_256, GCM_128], &[]), Ok(&lines[2]));
     assert_eq!(accept_offer(&offer, &[GCM_128], &[]), Err(OfferRefused::NoSuite));
     let own = KeyHandle::new([1; 16], [9; 4]);
-    assert_eq!(accept_offer(&offer, &ALL, &[own]), Err(OfferRefused::OwnKeyReturned));
+    assert_eq!(accept_offer(&offer, &ALL, &[own.name()]), Err(OfferRefused::OwnKeyReturned));
 }
 
 #[test]
@@ -139,14 +140,14 @@ fn a_later_offer_is_taken_in_the_suite_in_use_alone() {
     let offer = stream(StreamProfile::Secured, &lines);
     assert_eq!(accept_later_offer(&offer, SHA1_80, &[]), Ok(&lines[1]));
     assert_eq!(accept_later_offer(&offer, GCM_128, &[]), Err(OfferRefused::SuiteChanged));
-    let own = accept_later_offer(&offer, SHA1_80, &[handle(2)]);
+    let own = accept_later_offer(&offer, SHA1_80, &[handle(2).name()]);
     assert_eq!(own, Err(OfferRefused::OwnKeyReturned));
 }
 
 #[test]
 fn an_answer_is_one_line_of_those_offered_under_a_key_of_its_authors() {
     let offered = [line("1", GCM_256, 1), line("2", SHA1_80, 2)];
-    let ours = [handle(1), handle(2)];
+    let ours = [handle(1), handle(2)].map(|ours| ours.name());
     let judged = |profile, lines: &[CryptoLine]| {
         accept_answer(&stream(profile, lines), &offered, &ours).cloned()
     };

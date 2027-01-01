@@ -25,7 +25,7 @@ give one party's media to the other.
 2. **A handle is a keyed hash** of the key, under a secret of the worker's life, drawn from the operating system. It tells two keys
    apart and says nothing of either. A handle a peer writes itself is refused.
 3. **The keys are in one table, in memory.** A party's key is held while its call's
-   record names it, 16 a message and 64 a session at most; a key of our own until a record that named
+   record names it, 16 a message and 64 a session at most, the oldest not in effect going first; a key of our own until a record that named
    it names it no more, or its session is released.
 4. **Opened on the way out, for one side.** A message leaves the router through `Wire`, which puts
    back a key only if the relay granted it for the side the message leaves on. The record keeps the
@@ -85,6 +85,8 @@ and cross as they were written.
 - A leg dialled while a secured callee stays in the call, as in a transfer, takes his side: he hears
   nothing from then until he is described again.
 - A move of the RTCP address alone renews nothing.
+- A party that returns a key of ours as its own is refused for the keys in use and those of its last
+  eight renewals; an earlier one is taken as its own.
 - An unreliable provisional that previews the answer to an offer that moved states the key in use, not
   the one its 2xx states.
 - A statement the relay leaves unanswered makes a renewal wait, and past the bound fail.

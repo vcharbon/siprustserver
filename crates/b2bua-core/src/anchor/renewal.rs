@@ -115,11 +115,7 @@ pub fn renewed(call: &mut Call, renewal: &Renewal, ours: Vec<OurKey>) {
         RenewalCause::Moved => {
             let side = anchor.side_mut(renewal.side);
             let before = side.secured.take();
-            side.secured = secured.zip(before).map(|(new, before)| SecuredSide {
-                ours: new.ours,
-                spoken: None,
-                ..before
-            });
+            side.secured = secured.zip(before).map(|(new, before)| before.rekeyed(new.ours));
         }
     }
     set_anchor(call, &anchor);
