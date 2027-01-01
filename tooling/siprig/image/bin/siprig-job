@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The base's `job` command on the corpus route (`ts/siprig/src/job-cli.ts`): start, stop,
 # list, wait, restart and reap the corpus route's jobs.
+#
+#   job start|list|wait|stop|…        the jobs: start one detached, follow it, stop it
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/job-cli.ts" "$@"

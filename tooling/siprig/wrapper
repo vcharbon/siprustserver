@@ -15,8 +15,8 @@
 #   @WRAPPER@ [-w <dir>] exec <command>…          any command in the running container (`psql` reaches the store)
 #   @WRAPPER@ [-w <dir>] upgrade-pg [--from <image>]
 #                                               move pgdata/ to this image's postgres major (dump, then restore)
-#   @WRAPPER@ [-w <dir>] <verb> <args>…           the pack's command siprig-<verb> in the running container
-#                                               (`campaign`, `replay`, … as the pack ships them)
+#   @WRAPPER@ [-w <dir>] <verb> <args>…           a verb of the image, in the running container: `@WRAPPER@ --help`
+#                                               ends with their list, `@WRAPPER@ <verb> --help` has one's flags
 #
 # The workspace is `-w <dir>`, else SIPRIG_WORKSPACE, else the current
 # directory where it holds rig.toml. It is mounted at its own path, so every
@@ -42,6 +42,9 @@
 #
 # The container runs as environment `integration` (SIPRIG_ENV) of its own store.
 # The image is SIPRIG_IMAGE, else @IMAGE@, the one the kit wrote this wrapper for.
+#
+# Exit 0 done; 1 refused or failed, saying why; 2 a line this help does not know. A verb of the image
+# exits with its own code.
 set -euo pipefail
 
 NAME=@WRAPPER@
@@ -52,7 +55,20 @@ STOP_TIMEOUT=60
 UP_TIMEOUT=600
 SITE_NEVER_ANSWERED=3
 
-usage() { sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
+header() { sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+usage() { header >&2; exit 2; }
+
+# The header, then the verbs the image answers for itself (`siprig-in verbs`), where it is loaded.
+help() {
+  header
+  echo
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    docker run --rm --network none --entrypoint siprig-in "$IMAGE" verbs 2>/dev/null \
+      || echo "$IMAGE does not list its verbs."
+  else
+    echo "The verbs of $IMAGE are listed here once it is loaded."
+  fi
+}
 die() { echo "$NAME: $*" >&2; exit 1; }
 
 # The value of the option $1 among the arguments after it, or the usage where none follows.
@@ -362,7 +378,7 @@ upgrade_pg() {
 while [ $# -gt 0 ]; do
   case "$1" in
     -w | --workspace) workspace="$(value_of "$@")"; shift 2 ;;
-    -h | --help) usage ;;
+    -h | --help) help; exit 0 ;;
     *) break ;;
   esac
 done

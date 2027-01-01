@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
-# The siprig image kit (README.md beside this file):
+# kit: the rig's images, built from a checkout.
 #
-#   kit base [--tag T] [--stamp F]                  siprig:<T> from this checkout; default the short sha, `-dirty` for a dirty tree
+#   kit base [--tag T] [--stamp F]
+#       siprig:<T>, the base image, from this checkout
 #   kit pack <dir> [--tag T] [--base IMAGE] [--stamp F]
-#                                                   <name>-rig:<T> from the pack at <dir> (its pack.toml), FROM IMAGE;
-#                                                   default T the pack's checkout's short sha (`-dirty`), IMAGE siprig:<this checkout's>
+#       <name>-rig:<T> from the pack at <dir> (its pack.toml), FROM IMAGE
 #   kit tar <dir> [--tag T] [--base IMAGE] [--stamp F] [--out DIR]
-#                                                   pack, then DIR/<name>-rig-<T>.tar.zst and DIR/<wrapper>, the wrapper
-#                                                   naming that image (default DIR target/siprig-kit/out)
-#   kit stamp <dir> [--full]                        the provenance of the checkout holding <dir>, as the labels state it;
-#                                                   --full adds its branch, the form --stamp F takes
+#       pack, then DIR/<name>-rig-<T>.tar.zst and DIR/<wrapper>, the wrapper naming that image
+#   kit stamp <dir> [--full]
+#       the SHA=, DIRTY= and DIFF= of the checkout holding <dir>, as an image's labels state them
 #
-# A pack manifest the kit cannot honour is refused before any build, exit 2,
-# naming the key, the pack's tree checked as staged for the image (what its
-# checkout holds, ignored files left out); the binaries are copied with every
-# link followed. Each image's provenance is read off git here, since no image
-# ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the whole
-# checkout's diff and untracked files) in <component>.env, which the image's `git` answers from,
-# and SHA, DIRTY and DIFF as the labels org.siprig.base.{commit,dirty,diff} of
-# the base image (which a pack's image inherits) and org.siprig.pack.{…} of a
-# pack's image; `kit stamp` prints them for a checkout, `KEY=value` lines.
-# `--stamp F` states that provenance in place of the checkout as it stands at
-# the build: F is what `kit stamp --full` printed, taken before the caller's
-# first build step, refused (exit 2, before any build) where a key lacks or a
-# value is not of its form.
-# The base's Rust stage runs with 4 jobs under a memory cap
-# (SIPRIG_IMAGE_BUILD_MEMORY, default 12g), its target dir a BuildKit cache.
+#   --tag    default the short sha of the checkout that is built, `-dirty` for a dirty tree
+#   --base   default siprig:<this checkout's short sha>
+#   --out    default target/siprig-kit/out
+#   --full   the branch too: the form --stamp takes
+#   --stamp  the provenance to state, in place of the checkout as it stands when the kit runs.
+#            A build in several steps takes `kit stamp <dir> --full > F` before its first step,
+#            hands F to each, and takes it again after the last: an image whose two stamps differ
+#            was built from a tree that moved
+#
+# An image's provenance is read off git: the labels org.siprig.base.{commit,dirty,diff} of the
+# base, which a pack's image inherits, and org.siprig.pack.{commit,dirty,diff} of a pack's. `diff`
+# digests the whole checkout's diff and its untracked files, ignored ones left out.
+# `pack` and `tar` read the manifest with this repository's TypeScript: `pnpm -C ts install` first.
+# The Rust stage runs 4 jobs under a memory cap, SIPRIG_IMAGE_BUILD_MEMORY (default 12g).
+#
+# Exit 0 built; 2 refused before any build, naming the option or the manifest's key: a path of the
+# manifest the pack's checkout does not hold or ignores, a stamp that is not whole; else the exit
+# of the docker step that failed.
 set -euo pipefail
 KIT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$KIT/../.." && pwd)"
@@ -34,7 +36,8 @@ TSX="$ROOT/ts/siprig/node_modules/.bin/tsx"
 BUILD_MEMORY="${SIPRIG_IMAGE_BUILD_MEMORY:-12g}"
 TAG_FORM='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+help() { sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+usage() { help >&2; exit 2; }
 die() { echo "kit: $*" >&2; exit 2; }
 
 # The untracked path <path> of the checkout at <top> on a line: a link by the digest of its
@@ -186,7 +189,7 @@ dir=""
 case "$verb" in
   pack | tar | stamp) dir="${1:-}"; [ -n "$dir" ] || usage; shift ;;
   base) ;;
-  -h | --help) usage ;;
+  -h | --help) help; exit 0 ;;
   *) echo "kit: unknown verb $verb" >&2; usage ;;
 esac
 tag=""; base=""; out="$WORK/out"; stamp=""; full=0
@@ -197,7 +200,7 @@ while [ $# -gt 0 ]; do
     --out) out="$(value_of "$@")"; shift 2 ;;
     --stamp) stamp="$(value_of "$@")"; shift 2 ;;
     --full) full=1; shift ;;
-    -h | --help) usage ;;
+    -h | --help) help; exit 0 ;;
     *) echo "kit: unknown argument $1" >&2; usage ;;
   esac
 done

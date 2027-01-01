@@ -13,6 +13,7 @@
  * file, so the container's first step stops it before the site starts.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import { Help } from "@sip/cli"
 import { Cli, Init } from "@sip/workspace"
 import * as Clock from "effect/Clock"
 import * as Console from "effect/Console"
@@ -31,7 +32,7 @@ const init = Command.make("init", {
     for (const line of Cli.madeLines(made)) yield* Console.log(line)
     if (input.mcp) yield* Cli.mcpKept(made)
     yield* Console.log(`${PACK.variables.workspace}=${made.layout.root}`)
-  })).pipe(Command.withDescription("Make a workspace ready; what it holds is kept"))
+  })).pipe(Help.described("Make a workspace ready; what it holds is kept", Cli.INIT_READING))
 
 const command = Command.make(PROGRAM).pipe(Command.withSubcommands([init, Cli.check(PACK, configOf, PROGRAM, verifyRigPath(process.env))]))
 

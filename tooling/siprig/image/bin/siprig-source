@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # The base's `source` command on the corpus route (`ts/siprig/src/source-cli.ts`): `add` a
 # capture of the workspace's pcap root, `--cut` it, `--wait` for the ingest job; `list`.
+#
+#   source add <pcap>… [--cut]        captures of pcaps/ taken into the store
+#   source list                       the captures, their ingest, their cut, each lane's standing
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/source-cli.ts" "$@"

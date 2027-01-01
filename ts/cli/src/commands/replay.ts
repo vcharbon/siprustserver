@@ -107,7 +107,7 @@ import * as Option from "effect/Option"
 import { Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { collectionFlag, triageFlags, withCollection } from "../flags.js"
-import { meaning, RUN_FILES, wrapped } from "../help.js"
+import { exits, meaning, RUN_FILES, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { paramsRefusal, replayOptionsOf, requestOptionsOf, USAGE_TAIL } from "../options.js"
 import * as Refusals from "../refusals.js"
@@ -555,13 +555,13 @@ const READING = [
   "",
   RUN_FILES,
   "",
-  "EXIT",
-  "  0    every capture ran to its end, whatever its calls came to: read `failed`, not the exit",
-  "  1    a capture ended in an error (under --known, with --strict alone), the system still held a",
-  "       call when its batch ended, a batch process died, or a collector of the job left the lab",
-  "       changed",
-  "  2    refused before any call, saying why",
-  `  ${INTERRUPTED_EXIT}  stopped before its last call`
+  exits({
+    0: "every capture ran to its end, whatever its calls came to: read `failed`, not the exit",
+    1: "a capture ended in an error (under --known, with --strict alone), the system still held a call when its " +
+      "batch ended, a batch process died, or a collector of the job left the lab changed",
+    2: "refused before any call, saying why",
+    [INTERRUPTED_EXIT]: "stopped before its last call"
+  })
 ].join("\n")
 
 export const command = (facts: CliFacts) =>

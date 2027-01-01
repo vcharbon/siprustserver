@@ -4,6 +4,9 @@
 # replay binary; `validate`, the same cases compiled and checked with no lane,
 # store or call. The wrapper's verb `campaign`. A pack with a run verb of its
 # own replaces it with a `siprig-campaign` of its own binaries.
+#
+#   campaign run <flags>…             every case the pack's case sources yield, on its lanes, recorded
+#   campaign validate <flags>…        the same cases compiled and checked: no lane, store or call
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/campaign-cli.ts" "$@"

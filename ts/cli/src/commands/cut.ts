@@ -44,6 +44,7 @@ import * as Option from "effect/Option"
 import { Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { triageFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { optionsOf, USAGE_TAIL } from "../options.js"
 import * as Refusals from "../refusals.js"
@@ -204,5 +205,19 @@ const main = Effect.fn("Cut.main")(function*(facts: CliFacts, input: Input) {
 
 export const command = (facts: CliFacts) =>
   Command.make("cut", flags(facts), (input) => main(facts, input).pipe(Effect.flatMap(exit))).pipe(
-    Command.withDescription("The cut alone: raw corpus artifacts to the cut store")
+    described(
+      "The cut alone: raw corpus artifacts to the cut store",
+      wrapped(
+        "A cut makes the test cases of a capture, under a number of its own (a prep), and replays nothing: the prep it " +
+          "prints is then replayed on as many lanes as wanted. Every named capture is cut again, or under --stale-only " +
+          "those alone whose cut is missing, broken, older than the cut's code or than their extraction. A capture the " +
+          "corpus lacks, found under a pcap root, is ingested first. A cut runs beside any replay and any other cut."
+      ),
+      exits({
+        0: "every capture is cut, or none needed it",
+        1: "a capture's cut broke, or the store refused one",
+        2: "refused before any cut, saying why"
+      }),
+      facts.frontDoors
+    )
   )

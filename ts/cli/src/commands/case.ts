@@ -16,6 +16,7 @@ import * as Option from "effect/Option"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
+import { exits } from "../help.js"
 import { exit } from "../runner.js"
 
 export const flags = {
@@ -59,7 +60,7 @@ const READING = [
   "  pre-rebuild  an id from before the store was rebuilt, when every id restarted",
   "  not-found    no cut, run or Call-ID holds it",
   "",
-  "EXIT  0 every id resolved to one call; 1 one did not"
+  exits({ 0: "every id resolved to one call", 1: "one did not" })
 ].join("\n")
 
 export const command = (facts: CliFacts) =>

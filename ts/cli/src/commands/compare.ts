@@ -27,7 +27,7 @@ import * as Effect from "effect/Effect"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
-import { meaning, wrapped } from "../help.js"
+import { exits, meaning, wrapped } from "../help.js"
 import { exit } from "../runner.js"
 
 export const flags = (facts: CliFacts) => ({
@@ -143,12 +143,13 @@ export const READING = [
       "says what every field of --json means."
   ),
   "",
-  "EXIT",
-  "  0  no unexplained move",
-  "  1  `unexplained` is above 0: a pass changed on the same code, document and lane, or the repeats",
-  "     of a call disagree. Settle it before claiming a move: --request --repeat 3, then replay it.",
-  "     A move whose code, document or lane reads `unknown` is not counted",
-  "  2  a selector is refused or names nothing"
+  exits({
+    0: "no unexplained move",
+    1: "`unexplained` is above 0: a pass changed on the same code, document and lane, or the repeats of a call " +
+      "disagree. Settle it before claiming a move: --request --repeat 3, then replay it. A move whose code, document " +
+      "or lane reads `unknown` is not counted",
+    2: "a selector is refused or names nothing"
+  })
 ].join("\n")
 
 /** `compare A B`, its roots on its line. */

@@ -49,6 +49,7 @@ import * as Option from "effect/Option"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { laneFlag, pathFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, paramsRefusal, pathsOf, statedKnobs } from "../options.js"
 import { paramFlag, paramsOf, statedParams } from "../params.js"
@@ -225,7 +226,13 @@ const rootOf = (facts: CliFacts) =>
       )
       yield* exit(2)
     })).pipe(
-      Command.withDescription("Replay requests in the store"),
+      described(
+        "Replay requests in the store",
+        wrapped(
+          "A request is a selection of calls kept with the lane and the knobs that replay it: create one, then " +
+            `\`${facts.invocation("replay")} --request <id>\` or \`${facts.invocation("job")} start replay --request <id>\`.`
+        )
+      ),
       Command.withSharedFlags(pathFlags)
     )
 
@@ -289,7 +296,15 @@ const createOf = (facts: CliFacts, root: ReturnType<typeof rootOf>) =>
         yield* Console.error(`[request] ${row.capture} ${row.caseId}: no cut names a key for it — not on the request`)
       }
     })
-  ).pipe(Command.withDescription("Freeze a selection as a request"))
+  ).pipe(described(
+    "Freeze a selection as a request",
+    wrapped(
+      "One selection a line: --capture; --all or --standing, narrowed by --max-span, --green-on, --sample, --limit; " +
+        "--cells; or the filter bar's --scope, --q, --rule, --expected, --refusal. It prints the request's id, its count " +
+        "of cells and its captures, and replays nothing."
+    ),
+    exits({ 0: "created, or, under --dry-run, said", 2: "refused, nothing created: two selections, one naming no call, or a lane that replays no capture" })
+  ))
 
 const resolve = Command.make(
   "resolve",
@@ -313,7 +328,11 @@ const resolve = Command.make(
       }
       for (const line of resolutionLines(resolution)) yield* Console.log(line)
     })
-).pipe(Command.withDescription("What a request's cells come to against a prep"))
+).pipe(described(
+  "What a request's cells come to against a prep",
+  wrapped("It replays nothing. A request of whole captures grows by the calls that prep holds of them."),
+  exits({ 0: "said", 2: "no such request or prep" })
+))
 
 const list = Command.make(
   "list",
@@ -338,7 +357,7 @@ const show = Command.make(
       }
       for (const line of detailLines(detail)) yield* Console.log(line)
     })
-).pipe(Command.withDescription("A request, its cells and its jobs"))
+).pipe(described("A request, its cells and its jobs", exits({ 0: "said", 2: "no such request" })))
 
 export const command = (facts: CliFacts) => {
   const root = rootOf(facts)

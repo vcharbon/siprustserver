@@ -57,6 +57,7 @@ import * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import { onlyOf } from "@sip/campaign-runner/scope"
 import { allowOf } from "@sip/campaign-runner/selection"
 import { siteOf } from "@sip/campaign-runner/site"
+import { Help } from "@sip/cli"
 import { collectionFlag } from "@sip/cli/flags"
 import { importsOf } from "@sip/rig/pack"
 import { SchemaState, StoreBinding } from "@sip/store"
@@ -180,7 +181,23 @@ const run = Command.make("run", {
       Effect.catchCause((cause) => Effect.as(Console.error(`${VERB}: the store: ${String(cause)}`), 2 as const))
     )
     process.exitCode = code
-  })).pipe(Command.withDescription("Run every case the pack's case sources yield on its lanes, recorded in the store"))
+  })).pipe(Help.described(
+  "Run every case the pack's case sources yield on its lanes, recorded in the store",
+  Help.wrapped(
+    "The lanes are the workspace's, or the pack's with no workspace. The run is kept in the store under --campaign's name, " +
+      "else the pack's, and its `summary:` line names its page of the site. Its directory is under the workspace's " +
+      "runs/_campaign/. The operations of --setup are healed at the end, a run stopped by a signal included."
+  ),
+  Help.wrapped(
+    "A cell that --case or --allow does not take, and whose tag its lane excludes, is skipped; so is one whose lane lacks " +
+      "what its case needs."
+  ),
+  Help.exits({
+    0: "every cell passed or was skipped",
+    1: "a cell failed",
+    2: "a cell ended in an error, a phase did not run, the line or the configuration was refused, or the store did not answer"
+  })
+))
 
 const validate = Command.make("validate", {
   out: Flag.string("out").pipe(
@@ -216,7 +233,15 @@ const validate = Command.make("validate", {
       sources: Option.getOrUndefined(Option.map(input.sources, namesOf))
     })
     process.exitCode = code
-  })).pipe(Command.withDescription("Compile and check the pack's cases with no lane, no store and no call: one line per problem"))
+  })).pipe(Help.described(
+  "Compile and check the pack's cases with no lane, no store and no call: one line per problem",
+  Help.wrapped(
+    "Run it before a run. A problem is a line on stderr, `<level> <file> [<sub-case>]: <message>`: `compile`, a case that " +
+      "does not load or is refused; `schema`, a compiled document its schema or its lint refuses; `consistency`, two " +
+      "cells under one id. A `note:` line says what only a run settles."
+  ),
+  Help.exits({ 0: "no problem", 1: "a problem", 2: "the line or the configuration is refused" })
+))
 
 const command = Command.make("siprig-campaign").pipe(Command.withSubcommands([run, validate]))
 

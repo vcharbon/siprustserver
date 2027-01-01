@@ -125,7 +125,9 @@ const where = Effect.fn("Store.where")(function*(
         "as the corpus directory is named"
     )
   }
-  for (const entry of read.entries) yield* Console.log(`  ${entry.label.padEnd(10)} ${entry.text}`)
+  for (const entry of read.entries) {
+    yield* Console.log(`  ${entry.label.padEnd(10)} ${entry.text}${entry.means === undefined ? "" : `  (${entry.means})`}`)
+  }
   if (!options.cases && read.cases > 0) {
     yield* Console.log(`  ${"cases".padEnd(10)} ${read.cases} case(s) — --cases lists each case directory`)
   }

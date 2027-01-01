@@ -18,6 +18,7 @@
 export * as Commands from "./commands/index.js"
 export type { CliFacts, HostEnv as HostEnvFacts } from "./facts.js"
 export * as Flags from "./flags.js"
+export * as Help from "./help.js"
 export * as HostEnv from "./host-env.js"
 export * as IdFlags from "./id-flags.js"
 export * as Options from "./options.js"

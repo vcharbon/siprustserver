@@ -27,7 +27,7 @@ import { runnerBinaryOf } from "./base-hosted-lane.ts"
 /** The variable naming the extractor ahead of any other place. */
 export const SIPFLOW_VARIABLE = "SIPFLOW"
 
-/** The workspace file stating the system under test's addresses per capture. */
+/** The workspace file stating the system under test's addresses, each capture keyed by its name (`@sip/corpus` `Discover.captureOf`). */
 export const STATEMENT = "sut-statement.json"
 
 /** How the system under test derives the Call-ID of a leg it dials (`base-generator.ts` `--call-id-derivation`). */

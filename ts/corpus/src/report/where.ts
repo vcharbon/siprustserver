@@ -24,6 +24,8 @@ import { type Paths, prepDir } from "../paths.js"
 export interface Entry {
   readonly label: string
   readonly text: string
+  /** What the artifact is, for a reader who meets its path; absent where the text says it. */
+  readonly means?: string
 }
 
 /** What one capture holds, entry by entry. */
@@ -59,11 +61,11 @@ export const read = Effect.fn("Where.read")(function*(paths: Paths, capture: str
   const path = yield* Path.Path
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
   const entries: Array<Entry> = []
-  const said = (label: string, text: string) => void entries.push({ label, text })
+  const said = (label: string, text: string, means?: string) => void entries.push({ label, text, ...(means === undefined ? {} : { means }) })
 
   const corpus = path.join(paths.corpus, capture)
   const inCorpus = yield* exists(corpus)
-  said("corpus", inCorpus ? corpus : `${corpus} (not there)`)
+  said("corpus", inCorpus ? corpus : `${corpus} (not there)`, "the extraction, what a cut reads")
 
   const standing = yield* cuts.standing(capture, options.prep)
   if (standing === null) {
@@ -78,17 +80,19 @@ export const read = Effect.fn("Where.read")(function*(paths: Paths, capture: str
       `prep${standing.prepId}  ${standing.cutAt}  ` +
         (standing.broke !== null ? `BROKE: ${standing.broke}` : `${standing.cases.length} case(s)`)
     )
-    said("cut log", prepDir(paths.sessions, standing.prepId))
+    said("cut log", prepDir(paths.sessions, standing.prepId), "the whole cut's work lists and log")
     if (standing.flowsHash !== null) {
-      said("flows", yield* orSaid(Content.materialiseFlows(paths.sessions, standing.flowsHash)))
+      said("flows", yield* orSaid(Content.materialiseFlows(paths.sessions, standing.flowsHash)), "every leg's messages; a cache the store rebuilds")
     }
     if (options.cases) {
-      for (const entry of standing.cases) said("case", yield* orSaid(Content.materialise(paths.sessions, entry.caseHash)))
+      for (const entry of standing.cases) {
+        said("case", yield* orSaid(Content.materialise(paths.sessions, entry.caseHash)), "a cache the store rebuilds")
+      }
     }
   }
 
   const excluded = excludedFile(paths.sessions, capture)
-  if (yield* exists(excluded)) said("excluded", excluded)
+  if (yield* exists(excluded)) said("excluded", excluded, "the calls the cut refused, and why")
 
   let ran = 0
   for (const lane of yield* runs.lanes) {

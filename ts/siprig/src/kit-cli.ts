@@ -7,6 +7,7 @@
  * refusal on stderr and exit status 2.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import { Help } from "@sip/cli"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -34,7 +35,10 @@ const check = Command.make("check", {
   PackImage.read(input.dir, Option.getOrUndefined(input.staged)).pipe(
     Effect.flatMap((facts) => Effect.forEach(linesOf(facts), (line) => Console.log(line), { discard: true })),
     Effect.catch((refusal) => Effect.andThen(Console.error(`kit: ${refusal.message}`), Effect.sync(() => (process.exitCode = 2))))
-  )).pipe(Command.withDescription("Read a pack's manifest as the kit builds from it, or refuse it naming the key"))
+  )).pipe(Help.described(
+    "Read a pack's manifest as the kit builds from it, or refuse it naming the key",
+    Help.exits({ 0: "the pack's facts are printed, KEY=value lines", 2: "the manifest is refused" })
+  ))
 
 const command = Command.make("kit-cli").pipe(Command.withSubcommands([check]))
 

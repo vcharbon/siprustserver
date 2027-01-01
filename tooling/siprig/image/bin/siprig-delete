@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The base's `delete` command on the corpus route (`ts/siprig/src/delete-cli.ts`): the runs a
 # selector names deleted from the store.
+#
+#   delete <run>… [--yes]             runs removed, rows and files; without --yes, what would go
 set -euo pipefail
 pkg=/opt/siprig/ts/siprig
 exec "$pkg/node_modules/.bin/tsx" "$pkg/src/delete-cli.ts" "$@"

@@ -19,12 +19,14 @@
  */
 import * as Campaign from "@sip/corpus/campaign"
 import * as Population from "@sip/corpus/population"
+import { INTERRUPTED_EXIT } from "@sip/corpus/replay/replay"
 import { Boxing } from "@sip/corpus"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { Command } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
+import { described, exits, wrapped } from "../help.js"
 import * as HostEnv from "../host-env.js"
 import * as Refusals from "../refusals.js"
 import { withCollection } from "../flags.js"
@@ -80,5 +82,18 @@ const main = Effect.fn("Campaign.main")(function*(facts: CliFacts, input: Input)
 
 export const command = (facts: CliFacts) =>
   Command.make("campaign", flags(facts), (input) => withCollection(input.collection, main(facts, input)).pipe(Effect.flatMap(exit))).pipe(
-    Command.withDescription("Pcaps to runs: ingest, add to the population, cut, replay")
+    described(
+      "Pcaps to runs: ingest, add to the population, cut, replay",
+      wrapped(
+        "Each step does only what is out of date, so a second run of the same line ingests and cuts nothing. With no " +
+          "--lane the captures are added and cut, and nothing is replayed. --dry-run prints what each step would do."
+      ),
+      exits({
+        0: "every capture is in, and was replayed where a lane is named, whatever its calls came to",
+        1: "a capture's ingest or cut broke, or the replay ended 1",
+        2: "refused, saying why: a path, a lane, a census or a checkout the campaign cannot use",
+        [INTERRUPTED_EXIT]: "the replay was stopped before its last call"
+      }),
+      `What a replay's closing lines mean: ${facts.invocation("replay")} --help.`
+    )
   )

@@ -1,4 +1,8 @@
-/** The kit's wrapper over a workspace that is a part of a git repository: what `up` mounts for git, and what it says where it mounts nothing. */
+/**
+ * The kit's wrapper over a workspace that is a part of a git repository: what `up` mounts for git,
+ * and what it says where it mounts nothing; and the verbs its `--help` ends with, which the image
+ * lists for itself (`siprig-in verbs`).
+ */
 import { execFileSync, spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -100,4 +104,26 @@ it("asks for the real path of a workspace named through a link, which git needs"
   const refused = sample(link, "up", "--repository")
   expect(refused.status).toBe(1)
   expect(refused.text).toContain(`\`sample -w ${workspace} up --repository\``)
+})
+
+it("asks its image for the verbs --help ends with, and exits 0", () => {
+  const help = spawnSync(wrapper, ["--help"], { encoding: "utf8", env: { ...process.env, PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` } })
+  expect(help.status, help.stderr).toBe(0)
+  expect(help.stdout).toContain("sample init [--mcp] <dir>")
+  expect(docker.calls()).toContain("run --rm --network none --entrypoint siprig-in sample-rig:t1 verbs")
+})
+
+it("lists the pack's verbs by the forms their commands state, and the base's that none of them replaces", () => {
+  const base = path.join(KIT_DIR, "image/bin")
+  const pack = kept(tree({
+    "siprig-campaign": { script: "#!/bin/sh\n# A campaign.\n#\n#   campaign <flags>…  a run\n#   campaign check     no call\nset -eu\n#   campaign late\n" },
+    "siprig-busy": { script: "#!/bin/sh\n" },
+    "siprig-silent": { script: "#!/bin/sh\nexit 0\n" }
+  }))
+  const listed = spawnSync(path.join(base, "siprig-in"), ["verbs"], { encoding: "utf8", env: { ...process.env, PATH: `${pack}:${base}:${process.env["PATH"] ?? ""}` } })
+  expect(listed.status, listed.stderr).toBe(0)
+  const [ours, theirs] = listed.stdout.split("The base image's verbs:\n")
+  expect(ours).toBe("The pack's verbs:\n  campaign <flags>…  a run\n  campaign check     no call\n  silent\n")
+  expect(theirs).toMatch(/^ {2}replay --lane <lane> /m)
+  expect(theirs).not.toMatch(/^ {2}(campaign|in|site|store|workspace|busy)\b/m)
 })

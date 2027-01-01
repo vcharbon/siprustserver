@@ -22,6 +22,7 @@ import * as Option from "effect/Option"
 import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { pathFlags } from "../flags.js"
+import { described, exits, wrapped } from "../help.js"
 import * as IdFlags from "../id-flags.js"
 import { overridesOf, pathsOf } from "../options.js"
 import { exit } from "../runner.js"
@@ -101,4 +102,14 @@ export const command = (facts: CliFacts) =>
           `${applied.plans.reduce((sum, one) => sum + one.uploads.length, 0)} upload(s)`
       )
       yield* rows.close(job, { status: "done", exit: 0 })
-    })).pipe(Command.withDescription("Retire sources: every row and file a capture produced, then the cache pass"))
+    })).pipe(described(
+      "Retire sources: every row and file a capture produced, then the cache pass",
+      wrapped(
+        "It prints what goes, and removes nothing without --yes, under which it runs as a job of its own: the rows, the " +
+          "runs and their files, the extraction, and a pcap that was uploaded. A pcap named by its path stays where it is."
+      ),
+      exits({
+        0: "removed, or, without --yes, said",
+        2: "refused with nothing removed: no capture named, or one a running job holds"
+      })
+    ))
