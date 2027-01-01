@@ -162,10 +162,19 @@ async fn a_key_of_the_relays_stated_with_a_lifetime_is_still_its_own() {
 
 #[tokio::test(start_paused = true)]
 async fn what_is_granted_and_stated_prints_no_key() {
-    let scene = Plain::new(Costs::default());
+    let mut scene = Plain::new(Costs::default());
     let a = opened(&scene, Side::A, &Suite::ALL).await;
     let keys = stated(&a, 1);
-    let printed = format!("{a:?} {:?} {keys:?} {:#?}", a.keys, scene.relay);
+    let relay = &scene.relay;
+    let taken = relay.expect_secured_far(SESSION, Side::A, alice(), Some(keys.clone()), None).await;
+    let report = relay.query(SESSION).await;
+    relay.renew(SESSION, Side::A, &[SUITE]).await.unwrap();
+    let late = relay.expect_secured_far(SESSION, Side::A, alice(), Some(keys.clone()), None).await;
+    let error = late.unwrap_err().to_string();
+    assert!(relay.expire(SESSION).await.unwrap());
+    let (notice, status) = (scene.notices.try_recv().unwrap(), relay.status().await);
+    let granted = format!("{a:?} {:?} {keys:?} {relay:#?}", a.keys);
+    let printed = format!("{granted} {taken:?} {report:?} {late:?} {error} {notice:?} {status:?}");
     for key in a.keys.iter().map(|own| &own.key).chain([&keys.party]) {
         let value = written(key);
         let value = value.strip_prefix("inline:").unwrap_or(&value);

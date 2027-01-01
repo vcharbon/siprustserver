@@ -9,15 +9,19 @@ use std::time::Duration;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Release, SessionId, Side};
 
+use crate::keyring::{on_both, Media};
 use crate::scene::{Scene, ALICE, BOB, CAROL, HOP, SESSION};
 use media_harness::player::FRAME_SAMPLES;
+
+on_both!(stale_frames_on_a_reused_pair_reach_no_one_and_the_next_parties_hear_each_other);
 
 const NEXT: SessionId = SessionId(2);
 const FRAMES: usize = 25;
 
-#[tokio::test(start_paused = true)]
-async fn stale_frames_on_a_reused_pair_reach_no_one_and_the_next_parties_hear_each_other() {
-    let scene = Scene::with_pairs("relay-reuse-in-flight", 2);
+async fn stale_frames_on_a_reused_pair_reach_no_one_and_the_next_parties_hear_each_other(
+    media: Media,
+) {
+    let scene = Scene::sized(media, "relay-reuse-in-flight", 2);
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let carol = scene.player("carol", CAROL).await;

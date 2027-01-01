@@ -6,14 +6,17 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_relay::{RelayHandle, RelayNotice};
-use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
+use media_relay::{ExpectFarFailure, RelayHandle, RelayNotice};
+use media_relay_core::{FarAddress, FarChange, PortPair, RelayConfig, SessionId, Side};
 use scenario_harness::faulty_relay::{faulty, Fault};
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::Receiver;
 
 use media_harness::player::{Player, PlayerConfig};
+
+use crate::door::{DoorNetwork, Parties};
+use crate::keyring::{Keyring, Media};
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const ALICE: &str = "192.0.2.10:49170";
@@ -37,6 +40,8 @@ pub struct Scene {
     pub element: MediaElement,
     pub relay: RelayHandle,
     pub notices: Receiver<RelayNotice>,
+    pub keys: Keyring,
+    parties: Parties,
 }
 
 /// The fault that leaves every datagram of the relay's ports as it is.
@@ -67,6 +72,20 @@ impl Scene {
         Self::on(Harness::new(name), pairs)
     }
 
+    /// A relay of [`PAIRS`] pairs, its sides crossing as `media` says.
+    pub fn of(media: Media, name: &str) -> Self {
+        Self::sized(media, name, PAIRS)
+    }
+
+    /// [`of`](Self::of), the relay having `pairs` pairs.
+    pub fn sized(media: Media, name: &str, pairs: u16) -> Self {
+        let name = match media {
+            Media::Clear => name.to_owned(),
+            Media::Secured => format!("{name}-secured"),
+        };
+        Self { keys: Keyring::new(media), ..Self::with_pairs(&name, pairs) }
+    }
+
     /// A relay of `pairs` pairs from [`FIRST_PORT`] on the recorded fabric of
     /// `h`, its run holding the strict quality of a simulated relay
     /// ([`Harness::simulated_relay`]).
@@ -79,8 +98,10 @@ impl Scene {
         h.simulated_relay();
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let element = relay_element(&h);
-        let (relay, notices) = media_relay::spawn(faulty(element.network(), fault), config);
-        Self { h, element, relay, notices }
+        let (inner, parties) = (faulty(element.network(), fault), Parties::default());
+        let network = Arc::new(DoorNetwork { inner, parties: parties.clone() });
+        let (relay, notices) = media_relay::spawn(network, config);
+        Self { h, element, relay, notices, keys: Keyring::new(Media::Clear), parties }
     }
 
     /// A player named `name` bound at `addr`.
@@ -109,19 +130,42 @@ impl Scene {
         a_party: &str,
         b_party: &str,
     ) -> (PortPair, PortPair) {
-        let a = self.relay.allocate(session, Side::A).await.unwrap();
-        let b = self.relay.allocate(session, Side::B).await.unwrap();
+        let a = self.open(session, "scene", Side::A).await;
+        let b = self.open(session, "scene", Side::B).await;
         self.element.pair(self.at(a.rtp), self.at(b.rtp));
         self.element.pair(self.at(a.rtcp), self.at(b.rtcp));
-        self.relay
-            .expect_far(session, Side::A, FarAddress::new(a_party.parse().unwrap()))
-            .await
-            .unwrap();
-        self.relay
-            .expect_far(session, Side::B, FarAddress::new(b_party.parse().unwrap()))
-            .await
-            .unwrap();
+        for (side, party) in [(Side::A, a_party), (Side::B, b_party)] {
+            self.state(session, side, FarAddress::new(party.parse().unwrap())).await.unwrap();
+        }
         (a, b)
+    }
+
+    /// `side` of `session` opened under `name`, its party told its keys.
+    pub async fn open(&self, session: SessionId, name: &str, side: Side) -> PortPair {
+        let ports = self.keys.open(&self.relay, session, name, side).await;
+        self.parties.key(ports, self.keys.keys(session, side));
+        ports
+    }
+
+    /// State `side` of `session` at `far`, with its keys where it is secured.
+    pub async fn state(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        self.state_notifying(session, side, far, None).await
+    }
+
+    /// [`state`](Self::state), the session's notices addressed to `notices`.
+    pub async fn state_notifying(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        self.keys.state_notifying(&self.relay, session, side, far, notices).await
     }
 
     /// The relay's address of local port `port`.

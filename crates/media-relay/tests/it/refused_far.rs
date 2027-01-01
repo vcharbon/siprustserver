@@ -8,23 +8,27 @@ use std::time::Duration;
 use media_relay::ExpectFarFailure;
 use media_relay_core::{ExpectFarError, FarAddress, Notice, Side};
 
+use crate::keyring::{on_both, Media};
 use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
+
+on_both!(sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarded_once);
 
 const FRAME: [u8; 172] = [0x80; 172];
 
-#[tokio::test(start_paused = true)]
-async fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarded_once() {
-    let mut scene = Scene::new("relay-refused-own-address");
+async fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarded_once(
+    media: Media,
+) {
+    let mut scene = Scene::of(media, "relay-refused-own-address");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let (a, b) = scene.call(SESSION).await;
 
-    let toward_b = scene.relay.expect_far(SESSION, Side::A, FarAddress::new(scene.at(b.rtp))).await;
+    let toward_b = scene.state(SESSION, Side::A, FarAddress::new(scene.at(b.rtp))).await;
     let refused = ExpectFarFailure::Refused(ExpectFarError::OwnAddress(scene.at(b.rtp)));
     assert_eq!(toward_b, Err(refused));
     bob.send(&FRAME, scene.at(b.rtp)).await;
     scene.h.advance(HOP + HOP / 2).await;
-    let toward_a = scene.relay.expect_far(SESSION, Side::B, FarAddress::new(scene.at(a.rtp))).await;
+    let toward_a = scene.state(SESSION, Side::B, FarAddress::new(scene.at(a.rtp))).await;
     let refused = ExpectFarFailure::Refused(ExpectFarError::OwnAddress(scene.at(a.rtp)));
     assert_eq!(toward_a, Err(refused));
 

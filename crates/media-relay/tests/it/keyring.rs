@@ -74,6 +74,15 @@ impl Keyring {
         Self { media, ..Self::default() }
     }
 
+    /// What a side is asked to be keyed under.
+    pub fn suites(&self) -> &'static [Suite] {
+        if self.media == Media::Secured {
+            &[SUITE]
+        } else {
+            &[]
+        }
+    }
+
     /// The SRTP of the party at `addr`, which speaks under no key yet; `None`
     /// in the clear.
     pub fn party(&self, addr: &str) -> Option<SecuredMedia> {
@@ -96,8 +105,7 @@ impl Keyring {
         name: &str,
         side: Side,
     ) -> PortPair {
-        let suites: &[Suite] = if self.media == Media::Secured { &[SUITE] } else { &[] };
-        let grant = relay.open_secured(session, name, side, suites).await.unwrap();
+        let grant = relay.open_secured(session, name, side, self.suites()).await.unwrap();
         if let Some(granted) = grant.keys.into_iter().next() {
             self.granted(session, side, granted);
         }
@@ -115,7 +123,7 @@ impl Keyring {
         let mut sides = self.sides.lock().unwrap();
         let held = sides.get(&id(session, side)).cloned();
         let keyed = match held {
-            Some(held) if held.granted.tag == granted.tag => return,
+            Some(held) if held.granted.key.is_same_key(&granted.key) => return,
             Some(held) => Keyed { granted, ..held },
             None => Keyed { granted, party: Arc::new(self.party_key()), at: None },
         };
@@ -136,12 +144,26 @@ impl Keyring {
         side: Side,
         far: FarAddress,
     ) -> Result<FarChange, ExpectFarFailure> {
+        self.state_notifying(relay, session, side, far, None).await
+    }
+
+    /// [`state`](Self::state), the session's notices addressed to `notices`.
+    pub async fn state_notifying(
+        &self,
+        relay: &RelayHandle,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
         let held = self.sides.lock().unwrap().get(&id(session, side)).cloned();
-        let Some(keyed) = held else { return relay.expect_far(session, side, far).await };
+        let Some(keyed) = held else {
+            return relay.expect_far_notifying(session, side, far, notices).await;
+        };
         let (granted, party) = (&keyed.granted, keyed.party.clone());
         let keys = StatedKeys { tag: granted.tag, ours: granted.key.clone(), party };
         let keys = (!far.rtp.ip().is_unspecified()).then_some(keys);
-        let stated = relay.expect_secured_far(session, side, far, keys, None).await?;
+        let stated = relay.expect_secured_far(session, side, far, keys, notices).await?;
         self.told(far.rtp, &keyed);
         let moved = Keyed { at: Some(far.rtp), ..keyed };
         self.sides.lock().unwrap().insert(id(session, side), moved);

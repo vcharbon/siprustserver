@@ -17,6 +17,8 @@ use sip_net::{
 };
 use tokio::sync::mpsc::Receiver;
 
+use crate::keyring::{on_both, Keyring, Media};
+
 const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -102,63 +104,80 @@ impl UdpEndpoint for Port {
     }
 }
 
-/// A call on a relay on `net`.
-async fn call(net: &Endless) -> (RelayHandle, Receiver<RelayNotice>) {
+/// A call on a relay on `net`, whose every datagram is a forgery where its sides
+/// are secured.
+async fn call(media: Media, net: &Endless) -> (RelayHandle, Receiver<RelayNotice>, Keyring) {
     let config = RelayConfig::new(RELAY_IP, 30000, 2, Duration::from_secs(30)).unwrap();
     let (relay, notices) = media_relay::spawn(Arc::new(net.clone()), config);
+    let keys = Keyring::new(media);
     for (side, party) in [(Side::A, ALICE), (Side::B, BOB)] {
-        relay.allocate(SESSION, side).await.unwrap();
+        keys.open(&relay, SESSION, "endless", side).await;
         let far = FarAddress::new(party.parse().unwrap());
-        relay.expect_far(SESSION, side, far).await.unwrap();
+        keys.state(&relay, SESSION, side, far).await.unwrap();
     }
-    (relay, notices)
+    (relay, notices, keys)
 }
 
-async fn closes() {
+async fn closes(media: Media) {
     let net = Endless { awaited: true, ..Endless::default() };
-    let (relay, _notices) = call(&net).await;
+    let (relay, _notices, _) = call(media, &net).await;
     assert_eq!(net.bound.lock().unwrap().len(), 4);
     let closed = tokio::time::timeout(Duration::from_secs(3), relay.close()).await;
     closed.expect("close answers").unwrap();
     assert!(net.bound.lock().unwrap().is_empty(), "the ports are free");
 }
 
-async fn ends_with_its_last_handle() {
+async fn ends_with_its_last_handle(media: Media) {
     let net = Endless { awaited: true, ..Endless::default() };
-    let (relay, mut notices) = call(&net).await;
+    let (relay, mut notices, _) = call(media, &net).await;
     drop(relay);
     let over = tokio::time::timeout(Duration::from_secs(3), notices.recv()).await;
     assert!(over.expect("the relay ends").is_none(), "a close tells no session gone");
     assert!(net.bound.lock().unwrap().is_empty(), "the ports are free");
 }
 
-#[tokio::test]
-async fn a_relay_closes_while_a_port_stays_busy() {
-    closes().await;
+async fn a_relay_closes_while_a_port_stays_busy(media: Media) {
+    closes(media).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_relay_closes_while_a_port_of_an_owners_own_thread_stays_busy() {
-    closes().await;
+async fn a_relay_closes_while_a_port_of_an_owners_own_thread_stays_busy(media: Media) {
+    closes(media).await;
 }
 
-#[tokio::test]
-async fn a_relay_without_a_handle_ends_while_a_port_stays_busy() {
-    ends_with_its_last_handle().await;
+async fn a_relay_without_a_handle_ends_while_a_port_stays_busy(media: Media) {
+    ends_with_its_last_handle(media).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_relay_without_a_handle_ends_while_a_port_of_an_owners_own_thread_stays_busy() {
-    ends_with_its_last_handle().await;
+async fn a_relay_without_a_handle_ends_while_a_port_of_an_owners_own_thread_stays_busy(
+    media: Media,
+) {
+    ends_with_its_last_handle(media).await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_statement_takes_no_more_of_a_port_than_its_socket_held() {
+on_both!(
+    #[tokio::test]
+    a_relay_closes_while_a_port_stays_busy
+);
+on_both!(
+    #[tokio::test]
+    a_relay_without_a_handle_ends_while_a_port_stays_busy
+);
+on_both!(
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_relay_closes_while_a_port_of_an_owners_own_thread_stays_busy
+);
+on_both!(
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_relay_without_a_handle_ends_while_a_port_of_an_owners_own_thread_stays_busy
+);
+on_both!(a_statement_takes_no_more_of_a_port_than_its_socket_held);
+
+async fn a_statement_takes_no_more_of_a_port_than_its_socket_held(media: Media) {
     let net = Endless::default();
-    let (relay, _notices) = call(&net).await;
+    let (relay, _notices, keys) = call(media, &net).await;
     let before = net.looked_at.load(Ordering::Relaxed);
     let far = FarAddress::new(ALICE.parse().unwrap());
-    relay.expect_far(SESSION, Side::A, far).await.unwrap();
+    keys.state(&relay, SESSION, Side::A, far).await.unwrap();
     let looked_at = net.looked_at.load(Ordering::Relaxed) - before;
     assert!(looked_at <= 2 * HELD_AT_MOST, "{looked_at} of two ports");
     relay.close().await.unwrap();

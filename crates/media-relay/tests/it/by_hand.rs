@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,11 +16,11 @@ use sip_net::{
     BindError, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint, UdpEndpointCounters,
     UdpPacket, UndeliveredPacket,
 };
-use srtp::{Protector, Unprotector};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 
-use crate::keyring::{copy, number_of, numbered, Keyring, Media};
+use crate::door::Parties;
+use crate::keyring::{number_of, numbered, Keyring, Media};
 use crate::plain::{FIRST_PORT, INACTIVITY, PAIRS, RELAY_IP};
 
 /// How the network's ports behave.
@@ -39,9 +38,6 @@ pub struct Ways {
     /// A port that panics as its first datagram is dated.
     pub panics_dating: Option<u16>,
 }
-
-/// The sources a party holds.
-const MAX_SOURCES: NonZeroU16 = NonZeroU16::new(8).unwrap();
 
 /// The number of a datagram its party cannot open.
 pub const UNREADABLE: u32 = u32::MAX;
@@ -61,12 +57,6 @@ pub struct Handed {
     pub bytes: Vec<u8>,
 }
 
-/// The SRTP of a side's party.
-struct PartyContexts {
-    speaks: Protector,
-    hears: Unprotector,
-}
-
 /// What the ports of one network keep.
 #[derive(Default)]
 struct Kept {
@@ -75,31 +65,13 @@ struct Kept {
     /// The port of each datagram the relay read, in order.
     read_from: Mutex<Vec<u16>>,
     /// The party of each port whose side is secured.
-    parties: Mutex<BTreeMap<u16, Arc<Mutex<PartyContexts>>>>,
+    parties: Parties,
 }
 
 impl Kept {
-    fn party(&self, port: u16) -> Option<Arc<Mutex<PartyContexts>>> {
-        self.parties.lock().unwrap().get(&port).cloned()
-    }
-
-    /// `datagram` as the party of `port` sends it.
-    fn sealed(&self, port: u16, datagram: Vec<u8>) -> Vec<u8> {
-        let Some(party) = self.party(port) else { return datagram };
-        let len = datagram.len();
-        let mut buffer = datagram;
-        buffer.resize(len + 32, 0);
-        let sealed = party.lock().unwrap().speaks.protect_rtp(&mut buffer, len).unwrap().len();
-        buffer.truncate(sealed);
-        buffer
-    }
-
     /// The number the party of `port` reads in `datagram`.
     fn read(&self, port: u16, datagram: &[u8]) -> u32 {
-        let Some(party) = self.party(port) else { return number_of(datagram) };
-        let mut buffer = datagram.to_vec();
-        let mut party = party.lock().unwrap();
-        party.hears.unprotect_rtp(&mut buffer).map_or(UNREADABLE, number_of)
+        self.parties.opened(port, datagram).map_or(UNREADABLE, |opened| number_of(&opened))
     }
 }
 
@@ -237,13 +209,7 @@ impl Hands {
     /// The party of `side`, whose ports are `ports`, speaks and hears under the
     /// keys the side has now, each context from its start.
     pub fn key(&self, session: SessionId, side: Side, ports: PortPair) {
-        let Some([ours, party]) = self.keys.keys(session, side) else { return };
-        let hears = Unprotector::new(ours, MAX_SOURCES);
-        let speaks = Protector::new(copy(&party), MAX_SOURCES);
-        let party = Arc::new(Mutex::new(PartyContexts { speaks, hears }));
-        let mut parties = self.net.kept.parties.lock().unwrap();
-        parties.insert(ports.rtp, party.clone());
-        parties.insert(ports.rtcp, party);
+        self.net.kept.parties.key(ports, self.keys.keys(session, side));
     }
 
     /// State `side` of `session` at `far`, with its keys where it is secured.
@@ -258,7 +224,8 @@ impl Hands {
 
     /// A datagram of `number` from `src`, at the relay's port `port` now.
     pub fn put(&self, port: u16, src: &str, number: u32) {
-        self.put_bytes(port, src, self.net.kept.sealed(port, numbered(number, 172)));
+        let sealed = self.net.kept.parties.sealed(port, &numbered(number, 172));
+        self.put_bytes(port, src, sealed.expect("a number its party sends once"));
     }
 
     /// `datagram` from `src`, at the relay's port `port` now.

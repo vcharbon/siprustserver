@@ -16,6 +16,7 @@ mod audio;
 mod audit;
 mod backlog;
 mod by_hand;
+mod door;
 mod endless;
 mod expire;
 mod granted;

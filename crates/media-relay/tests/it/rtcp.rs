@@ -8,7 +8,10 @@ use media_relay_core::Side;
 use rtp_wire::rtcp::{write_cname, write_receiver_report};
 use rtp_wire::Ssrc;
 
+use crate::keyring::{on_both, Media};
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
+
+on_both!(rtcp_crosses_both_ways_on_the_odd_ports_from_the_stated_rtcp_addresses);
 
 const ALICE_RTCP: &str = "192.0.2.10:49171";
 const ALICE_OTHER_PORT: &str = "192.0.2.10:40001";
@@ -22,9 +25,8 @@ fn report(write: impl FnOnce(&mut [u8]) -> Result<usize, rtp_wire::WriteError>) 
     buf
 }
 
-#[tokio::test(start_paused = true)]
-async fn rtcp_crosses_both_ways_on_the_odd_ports_from_the_stated_rtcp_addresses() {
-    let scene = Scene::new("relay-rtcp-both-ways");
+async fn rtcp_crosses_both_ways_on_the_odd_ports_from_the_stated_rtcp_addresses(media: Media) {
+    let scene = Scene::of(media, "relay-rtcp-both-ways");
     let alice = scene.player("alice", ALICE).await;
     let alice_rtcp = scene.player("alice-rtcp", ALICE_RTCP).await;
     let alice_other = scene.player("alice-other-port", ALICE_OTHER_PORT).await;

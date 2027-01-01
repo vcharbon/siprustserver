@@ -11,8 +11,15 @@ use media_harness::{reference_clip, ClipName};
 use media_relay::RelayNotice;
 use media_relay_core::{FarAddress, Notice, Side};
 
+use crate::keyring::{on_both, Media};
 use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
 use media_harness::player::{FRAME_SAMPLES, PTIME};
+
+on_both!(
+    a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice,
+    the_notice_is_raised_at_the_deadline_exactly_and_once,
+    the_notice_carries_the_sessions_name_and_notice_address
+);
 
 const FRAMES: usize = 50;
 const FRAME: [u8; 172] = [0x80; 172];
@@ -22,9 +29,8 @@ const FRAME: [u8; 172] = [0x80; 172];
 /// port's reader hands the frame over, so the notice is raised first. The
 /// crate's inactivity contract allows either order; this test pins the one
 /// the runtime gives.
-#[tokio::test(start_paused = true)]
-async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice() {
-    let mut scene = Scene::new("relay-inactivity-tie");
+async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice(media: Media) {
+    let mut scene = Scene::of(media, "relay-inactivity-tie");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
@@ -51,9 +57,8 @@ async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
-    let mut scene = Scene::new("relay-inactivity");
+async fn the_notice_is_raised_at_the_deadline_exactly_and_once(media: Media) {
+    let mut scene = Scene::of(media, "relay-inactivity");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
@@ -87,15 +92,14 @@ async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
 
 /// The notice of a session opened by name and stated with a notice address
 /// carries both, for the node that last commanded it.
-#[tokio::test(start_paused = true)]
-async fn the_notice_carries_the_sessions_name_and_notice_address() {
-    let mut scene = Scene::new("relay-inactivity-routed");
+async fn the_notice_carries_the_sessions_name_and_notice_address(media: Media) {
+    let mut scene = Scene::of(media, "relay-inactivity-routed");
     let name = "w0|call-2@192.0.2.10|alice-tag#k3x9a2bq";
     let node = "192.0.2.1:5060";
     for (side, party) in [(Side::A, ALICE), (Side::B, BOB)] {
-        scene.relay.open(SESSION, name, side).await.unwrap();
+        scene.open(SESSION, name, side).await;
         let far = FarAddress::new(party.parse().unwrap());
-        scene.relay.expect_far_notifying(SESSION, side, far, Some(node)).await.unwrap();
+        scene.state_notifying(SESSION, side, far, Some(node)).await.unwrap();
     }
 
     scene.h.advance(INACTIVITY).await;

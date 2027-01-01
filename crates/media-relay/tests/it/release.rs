@@ -8,11 +8,13 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Release, SessionId, Side};
 use sip_net::BindUdpOpts;
 
+use crate::keyring::{on_both, Media};
 use crate::scene::{recorded, Scene, ALICE, BOB, FIRST_PORT, HOP, PAIRS, SESSION};
 
-#[tokio::test(start_paused = true)]
-async fn a_release_frees_the_ports_for_the_next_session() {
-    let scene = Scene::new("relay-release");
+on_both!(a_release_frees_the_ports_for_the_next_session);
+
+async fn a_release_frees_the_ports_for_the_next_session(media: Media) {
+    let scene = Scene::of(media, "relay-release");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let (a, b) = scene.call(SESSION).await;
