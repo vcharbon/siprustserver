@@ -1,10 +1,11 @@
 //! A property of a secured call's keys: re-INVITEs drawn from either party,
 //! each at its address or another, under its key or a new one, flowing or
-//! held, refused or answered, the relay slow or prompt at renewing. After
+//! held, refused, cancelled, crossed by the other's or answered, the relay
+//! slow or prompt at renewing. After
 //! every step each side was last told what the test's own table holds of its
 //! party, no key of the relay's was used again once left, and a renewal was
 //! asked for each move taken and for nothing else. The last move of a case
-//! may meet a relay that refuses, does not answer, grants past the bound or
+//! may be crossed by a BYE as its key is renewed, or meet a relay that refuses, does not answer, grants past the bound or
 //! repeats its keys: the call ends, the relay told nothing more. Each case is a full call, its session released, the RFC audit on.
 //!
 //! `RENEWAL_PROPERTY_SEED=n` runs case `n` alone; else the cases
@@ -117,6 +118,50 @@ async fn fails(
     secured.anchored.scene.h.advance(HOP * 10).await;
 }
 
+/// `by`'s re-INVITE `offer`, cancelled as it reaches `to`.
+async fn cancels(by: &mut Dialog, to: &Agent, offer: &str) {
+    let mut reinvite = by.reinvite(Some(offer)).await;
+    let mut asked = to.receive("INVITE").await;
+    asked.respond(100, "Trying").await;
+    reinvite.expect(100).await;
+    let mut cancel = reinvite.cancel().await;
+    cancel.expect(200).await;
+    to.receive("CANCEL").await.respond(200, "OK").await;
+    asked.respond(487, "Request Terminated").await;
+    to.receive("ACK").await;
+    reinvite.expect(487).await;
+}
+
+/// The re-INVITEs `offers` of both parties meet: each is refused 491 (RFC 3261
+/// §14.1).
+async fn cross(dialogs: &mut [Dialog; 2], agents: [&Agent; 2], offers: [&str; 2]) {
+    let [hers, his] = dialogs;
+    let mut hers = hers.reinvite(Some(offers[0])).await;
+    let mut his = his.reinvite(Some(offers[1])).await;
+    agents[1].receive("INVITE").await.respond(491, "Request Pending").await;
+    his.expect(491).await;
+    agents[1].receive("ACK").await;
+    hers.expect(491).await;
+}
+
+/// `by`'s re-INVITE `offer` of a move, answered by `to`, its BYE sent while the
+/// relay renews its key.
+async fn ends(secured: &Secured, by: &mut Dialog, to: &Agent, (offer, answer): (&str, &str)) {
+    let h = &secured.anchored.scene.h;
+    secured.port.answer_renewals(Renewals::GrantedAfter(HOP));
+    let mut reinvite = by.reinvite(Some(offer)).await;
+    to.receive("INVITE").await.respond(200, "OK").with_sdp(answer).await;
+    h.advance(HOP / 2).await;
+    let invited = by.local_cseq();
+    let mut bye = by.bye().await;
+    reinvite.expect(200).await;
+    by.ack_for(invited, None).await;
+    bye.expect(200).await;
+    to.receive("ACK").await;
+    to.receive("BYE").await.respond(200, "OK").await;
+    h.advance(HOP * 2).await;
+}
+
 async fn run(seed: u64) {
     let mut draw = Draw::seeded(seed);
     let case = format!("secured-renewal-{seed}");
@@ -152,6 +197,24 @@ async fn run(seed: u64) {
             _ => ("sendrecv", "sendrecv"),
         };
         let offer = parties[by].says(direction);
+        if draw.chance(1, 5) {
+            let how = if draw.chance(1, 2) {
+                cancels(&mut dialogs[by], agents[to], &offer).await;
+                "cancelled"
+            } else {
+                parties[to].port += 2;
+                let met = parties[to].says("sendrecv");
+                let offers = if by == 0 { [&offer, &met] } else { [&met, &offer] };
+                cross(&mut dialogs, agents, offers.map(String::as_str)).await;
+                "crossed"
+            };
+            scene.h.advance(HOP).await;
+            for (party, before) in parties.iter_mut().zip(before) {
+                *party = Party { version: party.version, ..before };
+            }
+            holds(&secured, &parties, &moves, &format!("{case}/{step}: {how}"));
+            continue;
+        }
         if draw.chance(1, 4) {
             let mut reinvite = dialogs[by].reinvite(Some(&offer)).await;
             agents[to].receive("INVITE").await.respond(488, "Not Acceptable Here").await;
@@ -181,6 +244,14 @@ async fn run(seed: u64) {
             fails(&secured, by_party, agents[to], (&offer, &answer)).await;
             assert_eq!(secured.port.stated(), told, "{case}/{step}: told once it failed");
             assert_eq!(secured.anchored.sessions().await, 0, "{case}/{step}");
+            secured.finish().await;
+            return;
+        }
+        if moved && draw.chance(1, 6) {
+            ends(&secured, &mut dialogs[by], agents[to], (&offer, &answer)).await;
+            moves.push(SIDES[by]);
+            assert_eq!(renewed(&secured), moves, "{case}/{step}: ended");
+            assert_eq!(secured.anchored.sessions().await, 0, "{case}/{step}: ended");
             secured.finish().await;
             return;
         }
