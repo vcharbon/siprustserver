@@ -83,7 +83,9 @@ struct Cookies {
 /// address, the relay sends the side's RTCP to the port above its RTP's.
 /// The relay refuses it for a session it does not hold (`Unknown call-id`,
 /// answered [`Answer::NotHeld`]) and never creates one. A release is a
-/// `delete` by the caller tag at once; a `delete` warned that the call is
+/// `delete` at once, of the call whatever its tags: an `offer` applied past
+/// the release makes one without the caller's, so a session's name is given
+/// to one opening alone. A `delete` warned that the call is
 /// not found is answered [`Answer::NotHeld`]. A `delete` reply's SSRC table
 /// is passed over, and its statistics too when they hold more values than
 /// the reader reads: such a release is answered with no report, counted,

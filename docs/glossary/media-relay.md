@@ -548,7 +548,9 @@ rtpengine 26.3.1.5.
   known to the call once an offer lists it and takes none from an answer;
   it forwards every packet as sent and counts a packet of a type no offer
   listed among the sender's errors, beside the datagrams strict source drops.
-- **Release**: a `delete` by the caller tag, at once. Its statistics are the
+- **Release**: a `delete` that names no tag, at once: an opening's second
+  `offer` applied past the release makes a session without the caller's tag,
+  which a `delete` by that tag leaves held. Its statistics are the
   session's report: a side received what the relay received from its party
   (its tag's `stats`), and sent what the relay sent to it (`stats_out`).
   The relay's table of the SSRCs it saw, one entry for every source a party

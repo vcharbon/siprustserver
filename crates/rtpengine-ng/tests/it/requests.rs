@@ -71,10 +71,10 @@ fn an_ipv4_mapped_callback_address_is_stated_as_its_ipv4_address() {
 }
 
 #[test]
-fn a_delete_is_by_the_caller_tag_at_once() {
+fn a_delete_names_no_tag_and_is_at_once() {
     assert_eq!(
         text(&Request::delete("example-1")),
-        "d7:call-id9:example-17:command6:delete12:delete delayi0e8:from-tag6:callere"
+        "d7:call-id9:example-17:command6:delete12:delete delayi0ee"
     );
 }
 

@@ -18,8 +18,8 @@
 //! of a placeholder, the offer's listing every dynamic payload number too;
 //! each side's party is stated by an `answer`, the caller
 //! side's with the tags swapped, which the relay refuses for a call it does
-//! not hold and so never creates a session; a release is a `delete` by the
-//! caller tag, at once.
+//! not hold and so never creates a session; a release is a `delete`
+//! that names no tag, at once.
 //!
 //! A key (RFC 4568) shows in no `Debug` and no error of this crate, and what
 //! it holds of one is wiped on drop; the datagram a caller hands in or is

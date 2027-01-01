@@ -271,7 +271,7 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report_from_its_
     let release = AnchorCommand::Release(Release::new(SESSION));
     let (answer, delete) = answered(&bench, release, &reply(&tags, &[])).await;
     assert_eq!(delete.command(), "delete");
-    assert_eq!(delete.text("from-tag").as_deref(), Some("caller"));
+    assert_eq!(delete.text("from-tag"), None);
     assert_eq!(delete.int("delete delay"), Some(0));
     let side = |received: (u64, u64), sent: (u64, u64)| SideReport {
         received: Tally { packets: received.0, bytes: received.1 },

@@ -218,9 +218,11 @@ impl Request {
         self.text("xmlrpc-callback", &callback_text(ip))
     }
 
-    /// The `delete` of session `call_id` by its caller tag, at once.
+    /// The `delete` of session `call_id`, whole and at once. It names no tag:
+    /// the relay ends no call that lacks the tag named, and one that an
+    /// [`offer_within`](Self::offer_within) made has the callee's alone.
     pub fn delete(call_id: &str) -> Self {
-        Self::command("delete", Some(call_id)).text("from-tag", CALLER_TAG).int("delete delay", 0)
+        Self::command("delete", Some(call_id)).int("delete delay", 0)
     }
 
     /// The `list` of at most `limit` names of the sessions held.
