@@ -453,10 +453,9 @@ impl Harness {
             answers_as: Party::Callee,
             serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
-            describer: Default::default(),
             arrivals: Some(arrivals),
             voice: self.agent_voice(),
-            decoration: Default::default(),
+            writes: Default::default(),
             contact_form: Default::default(),
             sessions: Some(Arc::default()),
         };

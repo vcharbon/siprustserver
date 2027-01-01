@@ -292,7 +292,7 @@ impl<'c> ActorState<'c> {
         }) || matches!(spec.disposition, Disposition::Caller);
         let side =
             Box::new(super::side_acts::Acts::new(spec.side_acts, spec.role, &obs, &spec.agent));
-        let describer = spec.agent.describer.clone();
+        let describer = spec.agent.describer();
         Self {
             role: spec.role,
             agent: spec.agent,

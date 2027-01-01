@@ -419,10 +419,9 @@ impl<'h> CalleeGroupBuilder<'h> {
                 answers_as: crate::Party::Callee,
                 serves: sip_message::generators::B2BUA_ALLOW,
                 advertised: std::sync::Arc::default(),
-                describer: Default::default(),
                 arrivals: Some(arrivals.clone()),
                 voice: self.harness.agent_voice(),
-                decoration: Default::default(),
+                writes: Default::default(),
                 contact_form: Default::default(),
                 sessions: Some(std::sync::Arc::default()),
             };

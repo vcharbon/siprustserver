@@ -146,7 +146,7 @@ impl Booking {
 
     /// `sdp`, its address and ports written, as `leg` sends it in a
     /// `carrier`.
-    pub(crate) fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
+    pub fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
         match &self.describer {
             Some(by) if self.mode() == MediaMode::Rebooked => by.described(leg, carrier, sdp),
             _ => sdp,

@@ -353,10 +353,9 @@ impl AgentBinder {
             answers_as: crate::Party::Callee,
             serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
-            describer: Default::default(),
             arrivals: None,
             voice: crate::agent::AgentVoice::NONE,
-            decoration: Default::default(),
+            writes: Default::default(),
             contact_form: Default::default(),
             sessions: None,
         })

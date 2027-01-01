@@ -246,7 +246,7 @@ fn a_body_reference_that_labels_itself_neither_sdp_nor_typed_is_refused() {
             &unlabelled,
             &dir,
             &Booking::new("127.0.0.1", 40000),
-            "A",
+            ("A", Carrier::Request("INVITE")),
             &mut Echo::new(&MscmlRequests::default(), &[])
         ),
         Err(RenderError::BodyUnlabelled { .. })
@@ -263,7 +263,7 @@ fn a_body_reference_that_labels_itself_neither_sdp_nor_typed_is_refused() {
         &typed,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "A",
+        ("A", Carrier::Request("INVITE")),
         &mut Echo::new(&MscmlRequests::default(), &[]),
     )
     .unwrap();
@@ -324,9 +324,14 @@ fn a_multipart_body_frames_each_part_under_its_own_type() {
         },
     });
     let media = Booking::new("127.0.0.9", 41000);
-    let (bytes, ct) =
-        load_body(&body, &dir, &media, "A", &mut Echo::new(&MscmlRequests::default(), &[]))
-            .unwrap();
+    let (bytes, ct) = load_body(
+        &body,
+        &dir,
+        &media,
+        ("A", Carrier::Request("INVITE")),
+        &mut Echo::new(&MscmlRequests::default(), &[]),
+    )
+    .unwrap();
     let ct = ct.expect("a multipart body states the type it framed under");
     let boundary = ct.split("boundary=").nth(1).expect("the type names its boundary");
     assert!(ct.starts_with("multipart/mixed;boundary="), "{ct}");
@@ -378,7 +383,7 @@ fn a_cid_linked_part_without_a_content_id_refuses_rather_than_stranding_its_head
         &body,
         Path::new("."),
         &Booking::new("127.0.0.1", 40000),
-        "A",
+        ("A", Carrier::Request("INVITE")),
         &mut Echo::new(&MscmlRequests::default(), &[]),
     )
     .unwrap_err();
@@ -417,7 +422,7 @@ fn a_cid_linked_part_stating_its_content_id_emits_under_it() {
         &body,
         &dir,
         &Booking::new("127.0.0.1", 40000),
-        "A",
+        ("A", Carrier::Request("INVITE")),
         &mut Echo::new(&MscmlRequests::default(), &[]),
     )
     .unwrap();
@@ -528,9 +533,14 @@ fn a_verbatim_booking_leaves_a_tokened_body_byte_for_byte() {
         socket: None,
     });
     let verbatim = Booking::verbatim();
-    let (bytes, ct) =
-        load_body(&body, &dir, &verbatim, "A", &mut Echo::new(&MscmlRequests::default(), &[]))
-            .unwrap();
+    let (bytes, ct) = load_body(
+        &body,
+        &dir,
+        &verbatim,
+        ("A", Carrier::Request("INVITE")),
+        &mut Echo::new(&MscmlRequests::default(), &[]),
+    )
+    .unwrap();
     assert_eq!(String::from_utf8_lossy(&bytes), stored, "no line is rewritten");
     assert_eq!(ct.as_deref(), Some("application/sdp"), "the tokens still label the body");
     assert_eq!(verbatim.held("A", 0), None, "and the port book stays empty");
@@ -544,15 +554,25 @@ fn a_verbatim_booking_leaves_a_tokened_body_byte_for_byte() {
         reference: "odd.sdp".into(),
         ..resource.clone()
     });
-    let (bytes, _) =
-        load_body(&odd_body, &dir, &verbatim, "A", &mut Echo::new(&MscmlRequests::default(), &[]))
-            .unwrap();
+    let (bytes, _) = load_body(
+        &odd_body,
+        &dir,
+        &verbatim,
+        ("A", Carrier::Request("INVITE")),
+        &mut Echo::new(&MscmlRequests::default(), &[]),
+    )
+    .unwrap();
     assert_eq!(bytes, odd, "the stored bytes ride unchanged");
 
     let rebooked = Booking::new("127.0.0.1", 40000);
-    let (bytes, _) =
-        load_body(&body, &dir, &rebooked, "A", &mut Echo::new(&MscmlRequests::default(), &[]))
-            .unwrap();
+    let (bytes, _) = load_body(
+        &body,
+        &dir,
+        &rebooked,
+        ("A", Carrier::Request("INVITE")),
+        &mut Echo::new(&MscmlRequests::default(), &[]),
+    )
+    .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&bytes),
         "v=0\r\no=- 1 1 IN IP4 1.2.3.4\r\nc=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n\
@@ -580,9 +600,14 @@ fn a_body_stating_no_rewrite_token_keeps_its_stored_port() {
         socket: None,
     });
     let media = Booking::new("127.0.0.1", 40000);
-    let (bytes, ct) =
-        load_body(&body, &dir, &media, "A", &mut Echo::new(&MscmlRequests::default(), &[]))
-            .unwrap();
+    let (bytes, ct) = load_body(
+        &body,
+        &dir,
+        &media,
+        ("A", Carrier::Request("INVITE")),
+        &mut Echo::new(&MscmlRequests::default(), &[]),
+    )
+    .unwrap();
     assert_eq!(String::from_utf8_lossy(&bytes), stored, "a frozen body is not rewritten");
     assert_eq!(ct.as_deref(), Some("application/sdp"));
     assert_eq!(media.held("A", 0), None, "and books nothing");
