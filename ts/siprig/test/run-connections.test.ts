@@ -33,3 +33,12 @@ it("a fuzz run tells each connection lost, when it opened again, and the attempt
   fs.rmSync(dir, { recursive: true, force: true })
   expect(told).toEqual({ opened: 2, lost: [{ ...loss(5, 4), ended: "broken" }], refused: 1, leftOut: 4 })
 })
+
+it("a fuzz run whose log has no last line counts the connections not secured off its events", async () => {
+  const dir = fs.mkdtempSync(DIR)
+  const event = { atMs: 1, party: "192.0.2.20:5061", isOwn: false, to: "192.0.2.10:40000", happened: "unsecured" }
+  fs.writeFileSync(path.join(dir, "connections.jsonl"), ["untrusted", "dates", "untrusted"].map((why) => `${JSON.stringify({ ...event, why })}\n`).join(""))
+  const told = await Effect.runPromise(Effect.provide(FuzzRun.connections(dir), NodeServices.layer))
+  fs.rmSync(dir, { recursive: true, force: true })
+  expect(told).toEqual({ opened: 0, lost: [], refused: 0, unsecured: { untrusted: 2, dates: 1 } })
+})

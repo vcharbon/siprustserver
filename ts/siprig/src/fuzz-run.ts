@@ -84,10 +84,10 @@ export const judged = Effect.fn("FuzzRun.judged")(function*(dir: string, by: "se
 
 const ENDS = Schema.Literals(["closed", "broken", "dropped"])
 const isEnd = Schema.is(ENDS)
-const Event = Schema.Struct({ atMs: Schema.Number, party: Schema.String, isOwn: Schema.Boolean, to: Schema.String, happened: Schema.String })
+const Event = Schema.Struct({ atMs: Schema.Number, party: Schema.String, isOwn: Schema.Boolean, to: Schema.String, happened: Schema.String, why: Schema.optionalKey(Schema.String) })
 const eventOf = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
-/** The last line of a log that leaves events out, or whose run has connections not secured or not taken: the counts of the whole run. */
+/** The last line of a log that leaves events out, or whose generator closed or could not take a connection: the counts of the whole run. Without one, the events tell all. */
 const Counted = Schema.Struct({
   leftOut: Schema.Number,
   refused: Schema.optionalKey(Schema.Number),
@@ -109,13 +109,16 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
   })
   const [counted] = text.split("\n").flatMap((line) => Option.toArray(countedOf(line)))
   const refused = counted?.refused ?? events.filter(({ happened }) => happened === "refused").length
+  const notSecured: Record<string, number> = {}
+  for (const { why } of events) if (why !== undefined) notSecured[why] = (notSecured[why] ?? 0) + 1
+  const unsecured = counted === undefined ? notSecured : counted.unsecured ?? {}
   return {
     opened: own.length - lost.length,
     lost,
     refused,
     ...(counted === undefined || counted.leftOut === 0 ? {} : { leftOut: counted.leftOut }),
     ...(counted?.turnedAway ? { turnedAway: counted.turnedAway } : {}),
-    ...(counted?.unsecured === undefined ? {} : { unsecured: counted.unsecured }),
+    ...(Object.keys(unsecured).length === 0 ? {} : { unsecured }),
     ...(counted?.acceptFailures ? { acceptFailures: counted.acceptFailures } : {})
   } satisfies Connections.Report
 }, Effect.orElseSucceed(() => undefined))
