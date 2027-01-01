@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The state of a media relay, sans-IO, in two parts: the directory of its port pairs, and the media state of its sessions, which decides each datagram: relay sessions of two sides, each a local port pair of a configured range (never-used pairs lowest first, then released ones in the order freed); strict source, each side heard only from the far address its controller states (RTP from the stated RTP address, RTCP from the stated RTCP address); forwarding of opaque datagrams (RTP and RTCP, RFC 3550) to the other side's stated address, RTP withheld from a party whose stated direction receives nothing (sendonly, inactive: RFC 3264 §6.1) and RTCP sent whatever the direction (RFC 3264 §5.1); an address on one of the relay's own IPs, unspecified, multicast, broadcast or on port 0 neither stated nor learned; per-side counters; one inactivity notice per session that forwards no datagram, RTP or RTCP, for the inactivity time. Time and datagrams come in as arguments, decisions go out as values."
+description = "The state of a media relay, sans-IO, in two parts: the directory of its port pairs, and the media state of its sessions, which decides each datagram: relay sessions of two sides, each a local port pair of a configured range (never-used pairs lowest first, then released ones in the order freed); strict source, each side heard only from the far address its controller states (RTP from the stated RTP address, RTCP from the stated RTCP address); forwarding of datagrams (RTP and RTCP, RFC 3550) to the other side's stated address, opaque between two sides in the clear; a secured side, whose datagrams are opened under its party's key before anything of them is believed and sealed under one of the relay's as they leave (SRTP, RFC 3711), no index twice under one key; RTP withheld from a party whose stated direction receives nothing (sendonly, inactive: RFC 3264 §6.1) and RTCP sent whatever the direction (RFC 3264 §5.1); an address on one of the relay's own IPs, unspecified, multicast, broadcast or on port 0 neither stated nor learned; per-side counters; one inactivity notice per session that forwards no datagram, RTP or RTCP, for the inactivity time. Time and datagrams come in as arguments, decisions go out as values."
 
 [package.metadata.purity]
 tier = "pure"
@@ -16,4 +16,9 @@ side = "blind"
 workspace = true
 
 [dependencies]
+rtp-wire = { path = "../rtp-wire" }
+srtp = { path = "../srtp" }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+alloc-counter = { path = "../alloc-counter" }

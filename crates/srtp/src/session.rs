@@ -19,21 +19,21 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn open(key: MasterKey) -> Self {
+    pub(crate) fn open(key: &MasterKey) -> Self {
         Self {
             suite: key.suite(),
-            transforms: Transforms::derive(&key),
+            transforms: Transforms::derive(key),
             budget: Budget::new(key.lifetime()),
-            identity: Identity::of(&key),
+            identity: Identity::of(key),
             retired: Vec::new(),
-            mki: key.into_mki(),
+            mki: key.mki().cloned(),
         }
     }
 
     /// The session that follows this one under a new `key`. One it ran under is
     /// refused, told from all of them in constant time: its indices would be free
     /// to use again.
-    pub(crate) fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
+    pub(crate) fn rekeyed(&self, key: &MasterKey) -> Result<Self, RekeyError> {
         let new = Self::open(key);
         let mut retired = self.retired.clone();
         retired.push(self.identity.clone());
@@ -47,12 +47,12 @@ impl Session {
     }
 
     /// Takes the MKI and the lifetime `key` states, once it is the key held.
-    pub(crate) fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
-        if !self.holds(&key) {
+    pub(crate) fn restated(&mut self, key: &MasterKey) -> Result<(), OtherKey> {
+        if !self.holds(key) {
             return Err(OtherKey);
         }
         self.budget.limit(key.lifetime());
-        self.mki = key.into_mki();
+        self.mki = key.mki().cloned();
         Ok(())
     }
 

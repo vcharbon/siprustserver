@@ -15,8 +15,9 @@ impl MediaSessions {
     /// steps, in this order, each reached only by a datagram the one before
     /// lets through: the port (a side the session holds), the source
     /// (`source`), where a learned side learns, the destination, the
-    /// session's activity. A step that authenticates the datagram goes
-    /// between the port and the source (ADR-0093 §5). No byte of it is read.
+    /// session's activity. No byte of it is read: a session with a secured
+    /// side is served by [`arrive`](Self::arrive), and here it takes none,
+    /// each dropped as [`NotAuthentic`](DropReason::NotAuthentic).
     ///
     /// A port takes a datagram only from its side's stated address of the
     /// port's component, or, on a learned side, from the sources its window
@@ -37,7 +38,7 @@ impl MediaSessions {
         let verdict = self
             .sessions
             .get_mut(&session)
-            .and_then(|held| held.on_datagram((side, component), src, datagram, now, &self.config));
+            .and_then(|held| held.on_unread((side, component), src, datagram, now, &self.config));
         verdict.unwrap_or_else(|| {
             self.dropped_unknown_port = self.dropped_unknown_port.saturating_add(1);
             Verdict::Drop(DropReason::UnknownPort)
@@ -46,12 +47,29 @@ impl MediaSessions {
 }
 
 impl Session {
-    /// The verdict on `datagram`, counted; `None` when `side` holds no port.
-    fn on_datagram(
+    /// [`decide`](Self::decide), or the refusal of a session with a secured side.
+    fn on_unread(
         &mut self,
         (side, component): (Side, Component),
         src: SocketAddr,
         datagram: &[u8],
+        now: Duration,
+        config: &RelayConfig,
+    ) -> Option<Verdict> {
+        if self.security.is_none() {
+            return self.decide((side, component), src, datagram.len(), now, config);
+        }
+        let arrival = self.side_slot(side).as_mut()?;
+        Some(dropped(&mut arrival.counters, DropReason::NotAuthentic))
+    }
+
+    /// The verdict on a datagram of `len` bytes, counted, in a session whose
+    /// sides are both in the clear; `None` when `side` holds no port.
+    pub(crate) fn decide(
+        &mut self,
+        (side, component): (Side, Component),
+        src: SocketAddr,
+        len: usize,
         now: Duration,
         config: &RelayConfig,
     ) -> Option<Verdict> {
@@ -63,7 +81,7 @@ impl Session {
         if let Err(reason) = arrival.admit(component, src, now, config) {
             return Some(dropped(&mut arrival.counters, reason));
         }
-        arrival.counters.received.add(datagram.len());
+        arrival.counters.received.add(len);
         let Some(departure) = departure.as_mut() else {
             return Some(dropped(&mut arrival.counters, DropReason::NoDestination));
         };
@@ -71,7 +89,7 @@ impl Session {
             Ok(to) => to,
             Err(reason) => return Some(dropped(&mut arrival.counters, reason)),
         };
-        departure.counters.sent.add(datagram.len());
+        departure.counters.sent.add(len);
         self.last_activity = self.last_activity.max(now);
         Some(Verdict::Forward { from: departure.ports.port(component), to })
     }
@@ -79,12 +97,16 @@ impl Session {
 
 /// The verdict of a datagram dropped for `reason`, counted on the side it
 /// arrived on.
-fn dropped(counters: &mut SideCounters, reason: DropReason) -> Verdict {
+pub(crate) fn dropped(counters: &mut SideCounters, reason: DropReason) -> Verdict {
     let counter = match reason {
         DropReason::StrictSource => &mut counters.dropped_strict_source,
         DropReason::NotStated => &mut counters.dropped_not_stated,
         DropReason::NoDestination => &mut counters.dropped_no_destination,
         DropReason::Withheld => &mut counters.dropped_withheld,
+        DropReason::Malformed => &mut counters.dropped_malformed,
+        DropReason::NotAuthentic => &mut counters.dropped_not_authentic,
+        DropReason::Replayed => &mut counters.dropped_replayed,
+        DropReason::KeySpent => &mut counters.dropped_key_spent,
         DropReason::UnknownPort => return Verdict::Drop(reason),
     };
     *counter = counter.saturating_add(1);

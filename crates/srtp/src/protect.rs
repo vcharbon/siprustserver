@@ -55,7 +55,7 @@ impl Protector {
     /// has moved, it may have lost our rollover counters with its context: it is
     /// given a new key of ours too, in a context made here.
     pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
-        Self { session: Session::open(key), sources: Sources::new(max_sources) }
+        Self { session: Session::open(&key), sources: Sources::new(max_sources) }
     }
 
     /// The context that follows this one under a new `key`, both ends at the
@@ -69,7 +69,10 @@ impl Protector {
     /// [`RekeyError::TooManyKeys`]: the session goes on with `new` alone, from
     /// another address or port.
     pub fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
-        Ok(Self { session: self.session.rekeyed(key)?, sources: self.sources.carried(Sent::clone) })
+        Ok(Self {
+            session: self.session.rekeyed(&key)?,
+            sources: self.sources.carried(Sent::clone),
+        })
     }
 
     /// Takes the key this context runs under as a new description states it, with
@@ -77,7 +80,7 @@ impl Protector {
     /// number used and every packet counted stays, so a lifetime already spent
     /// leaves the key used up. Another key is refused, and changes nothing.
     pub fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
-        self.session.restated(key)
+        self.session.restated(&key)
     }
 
     /// Whether `key` is the one this context runs under, whatever its lifetime

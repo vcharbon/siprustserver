@@ -3046,6 +3046,9 @@ dependencies = [
 name = "media-relay-core"
 version = "0.1.0"
 dependencies = [
+ "alloc-counter",
+ "rtp-wire",
+ "srtp",
  "thiserror 2.0.21",
 ]
 

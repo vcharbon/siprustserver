@@ -23,12 +23,16 @@ use crate::session::{FarAddress, Session, SessionReport, SideState};
 /// Every call but [`due`](Self::due) and [`next_deadline`](Self::next_deadline)
 /// touches one session's state: an owner that sees one of them unwind drops
 /// that session with [`forget`](Self::forget) and goes on with the others.
-#[derive(Debug, Clone)]
+///
+/// It is not `Clone`: a copy would seal a second time under the keys it holds.
+#[derive(Debug)]
 pub struct MediaSessions {
     pub(crate) config: RelayConfig,
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     pub(crate) deadlines: Deadlines,
     pub(crate) dropped_unknown_port: u64,
+    /// The epochs given to secured sides so far (`security`).
+    pub(crate) epochs: u64,
 }
 
 impl MediaSessions {
@@ -39,6 +43,7 @@ impl MediaSessions {
             sessions: BTreeMap::new(),
             deadlines: Deadlines::default(),
             dropped_unknown_port: 0,
+            epochs: 0,
         }
     }
 
@@ -63,8 +68,10 @@ impl MediaSessions {
     /// An address the relay does not send to (`usable`) is refused, the RTP
     /// address checked before the RTCP one, unless the statement closes the
     /// side: the unspecified address, `Inactive`, with no RTCP address and its
-    /// source stated. A refused statement, and one of the far address already
-    /// stated, changes nothing.
+    /// source stated. A secured side takes here only the statement that closes
+    /// it, and any other by [`expect_secured_far`](Self::expect_secured_far). A
+    /// refused statement, and one of the far address already stated, changes
+    /// nothing.
     pub fn expect_far(
         &mut self,
         session: SessionId,
@@ -72,12 +79,13 @@ impl MediaSessions {
         far: FarAddress,
         now: Duration,
     ) -> Result<FarChange, ExpectFarError> {
-        let state = self
-            .sessions
-            .get_mut(&session)
-            .and_then(|s| s.side_slot(side).as_mut())
-            .ok_or(ExpectFarError::NotHeld(session))?;
+        let held = self.sessions.get_mut(&session).ok_or(ExpectFarError::NotHeld(session))?;
+        let secured = held.security.as_ref().is_some_and(|security| security.is_secured(side));
+        let state = held.side_slot(side).as_mut().ok_or(ExpectFarError::NotHeld(session))?;
         if !far.closes() {
+            if secured {
+                return Err(ExpectFarError::SecuredSide(side));
+            }
             for address in [Some(far.rtp), far.rtcp].into_iter().flatten() {
                 self.config.usable(address)?;
             }

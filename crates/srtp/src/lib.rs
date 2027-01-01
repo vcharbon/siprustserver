@@ -80,7 +80,7 @@ pub use mki::Mki;
 pub use protect::Protector;
 pub use refusal::Refusal;
 pub use suite::Suite;
-pub use unprotect::Unprotector;
+pub use unprotect::{Taken, Unprotector};
 
 /// The longest packet either context takes, protected: what a UDP datagram's
 /// length field holds, within the 2^16 AES blocks one packet index may key

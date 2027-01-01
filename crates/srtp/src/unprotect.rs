@@ -1,5 +1,6 @@
 //! The receiving context.
 
+use core::borrow::Borrow;
 use core::fmt;
 use std::num::NonZeroU16;
 
@@ -45,6 +46,16 @@ impl Received {
     }
 }
 
+/// A packet an [`Unprotector`] took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    /// The bytes of the plain packet, at the front of the caller's buffer.
+    pub len: usize,
+    /// Whether its index is above every one of its kind taken of its source
+    /// under the key, a source's first included. A late packet is not.
+    pub newest: bool,
+}
+
 /// Unprotects the packets of one direction under one master key.
 ///
 /// Only a packet whose tag verified changes a state: the rollover counter,
@@ -70,8 +81,8 @@ impl Unprotector {
     /// It is the first of a session, or the one that starts it again once the
     /// peer, whose key it is, sends from another address or port (RFC 4568
     /// §7.1.4).
-    pub fn new(key: MasterKey, max_sources: NonZeroU16) -> Self {
-        Self { session: Session::open(key), sources: Sources::new(max_sources) }
+    pub fn new(key: impl Borrow<MasterKey>, max_sources: NonZeroU16) -> Self {
+        Self { session: Session::open(key.borrow()), sources: Sources::new(max_sources) }
     }
 
     /// The context that follows this one under a new `key`, the peer at the
@@ -84,8 +95,8 @@ impl Unprotector {
     /// A key the session ran under, this one's or one before it, is
     /// [`RekeyError::SameKey`]; a key past the [`MAX_KEYS`](crate::MAX_KEYS)th is
     /// [`RekeyError::TooManyKeys`].
-    pub fn rekeyed(&self, key: MasterKey) -> Result<Self, RekeyError> {
-        let session = self.session.rekeyed(key)?;
+    pub fn rekeyed(&self, key: impl Borrow<MasterKey>) -> Result<Self, RekeyError> {
+        let session = self.session.rekeyed(key.borrow())?;
         Ok(Self { session, sources: self.sources.silenced(Received::under_a_new_key) })
     }
 
@@ -94,8 +105,8 @@ impl Unprotector {
     /// number used and every packet counted stays, so a lifetime already spent
     /// leaves the key used up. Another key is refused, and changes nothing. A
     /// packet that states the MKI before is refused from then on.
-    pub fn restated(&mut self, key: MasterKey) -> Result<(), OtherKey> {
-        self.session.restated(key)
+    pub fn restated(&mut self, key: impl Borrow<MasterKey>) -> Result<(), OtherKey> {
+        self.session.restated(key.borrow())
     }
 
     /// Whether `key` is the one this context runs under, whatever its lifetime
@@ -123,6 +134,13 @@ impl Unprotector {
     /// Unprotects the SRTP packet `packet` in place, and answers the RTP
     /// packet at its front. Its padding, if any, is not read.
     pub fn unprotect_rtp<'b>(&mut self, packet: &'b mut [u8]) -> Result<&'b [u8], Refusal> {
+        let Taken { len, .. } = self.take_rtp(packet)?;
+        packet.get(..len).ok_or(Refusal::TooShort { len })
+    }
+
+    /// [`unprotect_rtp`](Self::unprotect_rtp), answering what was taken: the
+    /// RTP packet is left at the front of `packet`.
+    pub fn take_rtp(&mut self, packet: &mut [u8]) -> Result<Taken, Refusal> {
         let Self { session, sources } = self;
         let transform = &session.transforms.rtp;
         let (plain_len, too_short) = plain_len(packet, session.rtp_overhead())?;
@@ -135,7 +153,8 @@ impl Unprotector {
 
         session.check_mki(mki)?;
         session.budget.check()?;
-        let (first, other) = match sources.find(ssrc)? {
+        let source = sources.find(ssrc)?;
+        let (first, other) = match source {
             Some(received) => received.indices(seq)?,
             None => first_indices(seq, None),
         };
@@ -150,12 +169,19 @@ impl Unprotector {
 
         session.budget.spend_rtp();
         sources.take(ssrc).rtp.take(index);
-        Ok(front)
+        Ok(Taken { len: plain_len, newest: true })
     }
 
     /// Unprotects the SRTCP packet `packet` in place, and answers the RTCP
     /// packet at its front. One sent unencrypted is refused, authentic or not.
     pub fn unprotect_rtcp<'b>(&mut self, packet: &'b mut [u8]) -> Result<&'b [u8], Refusal> {
+        let Taken { len, .. } = self.take_rtcp(packet)?;
+        packet.get(..len).ok_or(Refusal::TooShort { len })
+    }
+
+    /// [`unprotect_rtcp`](Self::unprotect_rtcp), answering what was taken: the
+    /// RTCP packet is left at the front of `packet`.
+    pub fn take_rtcp(&mut self, packet: &mut [u8]) -> Result<Taken, Refusal> {
         let Self { session, sources } = self;
         let transform = &session.transforms.rtcp;
         let (plain_len, too_short) = plain_len(packet, session.rtcp_overhead())?;
@@ -180,7 +206,7 @@ impl Unprotector {
 
         session.budget.spend_rtcp();
         sources.take(ssrc).rtcp.take(index);
-        Ok(front)
+        Ok(Taken { len: plain_len, newest: true })
     }
 }
 

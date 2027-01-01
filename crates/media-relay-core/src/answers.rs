@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use crate::ids::SessionId;
+use crate::ids::{SessionId, Side};
 use crate::session::SessionReport;
 
 /// What becomes of one datagram.
@@ -34,6 +34,39 @@ pub enum DropReason {
     /// RTP toward a side whose stated direction receives nothing
     /// (`SendOnly`, `Inactive`, RFC 3264 §6.1). Counted on the arrival side.
     Withheld,
+    /// Neither RTP nor RTCP, or not whole, at a secured side's port or toward
+    /// a secured side. Counted on the arrival side.
+    Malformed,
+    /// At a secured side's port, under no key its party states: forged,
+    /// unencrypted, or protected under another key. Counted on the arrival
+    /// side.
+    NotAuthentic,
+    /// At a secured side's port, its index taken before or too far behind the
+    /// highest to tell. Counted on the arrival side.
+    Replayed,
+    /// At a secured side's port, from one more source than a key takes
+    /// ([`MAX_SOURCES`](crate::MAX_SOURCES)), or past what the key serves.
+    /// Counted on the arrival side.
+    KeySpent,
+}
+
+/// Why a datagram decided toward a side is not sent. Counted on the side it
+/// was to leave from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsealed {
+    /// The side it was decided for is gone, or runs under other keys since.
+    Withdrawn,
+    /// No whole RTP or RTCP packet, or too long for the buffer once sealed.
+    Malformed,
+    /// Its number was sent under the side's key, or is too far behind to
+    /// tell.
+    Repeated,
+    /// Its number is far from its source's others, which no restart explains
+    /// yet (`numbering`).
+    Unconfirmed,
+    /// From one more source than a key takes
+    /// ([`MAX_SOURCES`](crate::MAX_SOURCES)), or past what the key serves.
+    KeySpent,
 }
 
 /// An allocation the relay cannot make.
@@ -63,6 +96,23 @@ pub enum ExpectFarError {
     /// no datagram can be sent to it.
     #[error("{0} is on port 0, a disabled stream (RFC 3264 §5.1)")]
     PortZero(SocketAddr),
+    /// The side is secured, and the statement names no keys.
+    #[error("side {0:?} is secured, and the statement names no keys")]
+    SecuredSide(Side),
+    /// The side is in the clear, and the statement names keys.
+    #[error("side {0:?} is in the clear, and the statement names keys")]
+    PlainSide(Side),
+    /// The side was given no key of this tag since it was last secured, or
+    /// speaks under another one of them already.
+    #[error("the side speaks under no key tagged {0}")]
+    UnknownKey(u32),
+    /// The party's key is of another suite than the side's.
+    #[error("the party's key is of another suite than the side's")]
+    OtherSuite,
+    /// The side's parties stated as many keys as a side takes
+    /// ([`MAX_PARTY_KEYS`](crate::MAX_PARTY_KEYS)).
+    #[error("the side's parties stated as many keys as a side takes")]
+    TooManyPartyKeys,
 }
 
 /// What a statement of a side's far address did.

@@ -125,10 +125,6 @@ impl MasterKey {
         self.mki.as_ref()
     }
 
-    pub(crate) fn into_mki(self) -> Option<Mki> {
-        self.mki
-    }
-
     pub(crate) const fn keying(&self) -> &Keying {
         &self.keying
     }

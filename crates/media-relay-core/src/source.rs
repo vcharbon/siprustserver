@@ -26,6 +26,10 @@
 //! after it finds it ended. A datagram of an instant older than the
 //! statement that opened the window is refused: it holds nothing and ends
 //! nothing.
+//!
+//! A secured side whose source is learned has no window: it follows, at any
+//! time, the source of each datagram that authenticates under its party's
+//! current key with an index above every other of its SSRC.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -134,6 +138,32 @@ impl SideState {
         }
         *held = Some(Held { source: src, rank });
         Ok(())
+    }
+
+    /// Whether a secured side's `component` port looks at a datagram from
+    /// `src`: on a stated side only from the stated address, on a learned one
+    /// from any the relay may send to.
+    pub(crate) fn looks_at(
+        &self,
+        component: Component,
+        src: SocketAddr,
+        config: &RelayConfig,
+    ) -> Result<(), DropReason> {
+        let stated = self.stated.ok_or(DropReason::NotStated)?;
+        let heard = stated.source == Source::Learned || stated.of(component) == Some(src);
+        if heard && config.usable(src).is_ok() {
+            Ok(())
+        } else {
+            Err(DropReason::StrictSource)
+        }
+    }
+
+    /// `src` sent the newest authentic packet of its source on `component`: a
+    /// learned side holds it, whenever it comes.
+    pub(crate) fn follow(&mut self, component: Component, src: SocketAddr) {
+        if self.stated.is_some_and(|stated| stated.source == Source::Learned) {
+            *self.held_mut(component) = Some(Held { source: src, rank: Rank::SameAddress });
+        }
     }
 
     /// Where the side's far party receives `component`: the source it holds

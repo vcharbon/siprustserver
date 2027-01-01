@@ -4,8 +4,15 @@
 //! pair** of the configured range (RTP on the even port, RTCP on the odd one,
 //! RFC 3550 §11): the lowest pair never handed out, else the pair released
 //! longest ago. A datagram that arrives on one side's port leaves from the
-//! other side's port of the same component, unchanged: the relay reads no
-//! byte of it, so any codec, SRTP and RTCP pass alike.
+//! other side's port of the same component, unchanged between two sides in the
+//! clear: the relay reads no byte of it, so any codec, SRTP and RTCP pass
+//! alike.
+//!
+//! A side may be **secured** (`security`): the relay ends SRTP and SRTCP there
+//! (RFC 3711), and the other side is in the clear or secured under keys of its
+//! own. A datagram that arrives is opened before anything of it is believed,
+//! and one that leaves is sealed at the instant it is sent, each in the
+//! caller's buffer.
 //!
 //! A side hears its far party only from the **far address** its controller
 //! states (the party's SDP): its RTP port only from the stated RTP address,
@@ -65,6 +72,7 @@
 )]
 
 mod answers;
+mod arrival;
 mod config;
 mod counters;
 mod datagram;
@@ -72,18 +80,30 @@ mod direction;
 mod directory;
 mod ids;
 mod inactivity;
+mod inbound;
+mod leaving;
+mod numbering;
+mod outbound;
 mod ports;
+mod security;
 mod session;
 mod sessions;
 mod source;
 mod usable;
 
-pub use answers::{AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Verdict};
+pub use answers::{
+    AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Unsealed, Verdict,
+};
+pub use arrival::{Arrival, Forward};
 pub use config::{ConfigError, RelayConfig};
-pub use counters::{Flow, RelayCounters, SideCounters};
+pub use counters::{Flow, RelayCounters, SideCounters, Unseals};
 pub use direction::Direction;
 pub use directory::Directory;
 pub use ids::{Component, Place, PortPair, SessionId, Side};
+pub use inbound::{MAX_PARTY_KEYS, OVERLAP};
+pub use leaving::Leaving;
+pub use numbering::RESTART_SILENCE;
+pub use security::{FarKeys, OurKey, SideSecurity, MAX_SOURCES};
 pub use session::{FarAddress, Learned, SessionReport, SideReport, Source};
 pub use sessions::MediaSessions;
 pub use source::LEARNING_WINDOW;

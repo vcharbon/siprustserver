@@ -9,6 +9,7 @@ use crate::answers::DropReason;
 use crate::counters::SideCounters;
 use crate::direction::Direction;
 use crate::ids::{Component, PortPair, Side};
+use crate::security::Security;
 use crate::source::{Held, Window};
 
 /// The far address a side's controller states: where the far party said it
@@ -75,7 +76,7 @@ impl FarAddress {
 
 /// One side of a session. `held_rtp`, `held_rtcp` and `window` are a
 /// learned side's (`source`); `window` is set at the side's first statement.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct SideState {
     pub(crate) ports: PortPair,
     pub(crate) stated: Option<FarAddress>,
@@ -127,9 +128,10 @@ pub struct Learned {
     pub rtcp: Option<SocketAddr>,
 }
 
-/// A session: its sides, the instant of its last activity and whether its
-/// inactivity notice is raised.
-#[derive(Debug, Clone)]
+/// A session: its sides, the instant of its last activity, whether its
+/// inactivity notice is raised, and the keys of its sides once one was
+/// secured.
+#[derive(Debug)]
 pub(crate) struct Session {
     pub(crate) a: Option<SideState>,
     pub(crate) b: Option<SideState>,
@@ -137,11 +139,12 @@ pub(crate) struct Session {
     /// RTCP, the relay forwarded between its sides; it never goes back.
     pub(crate) last_activity: Duration,
     pub(crate) notified: bool,
+    pub(crate) security: Option<Box<Security>>,
 }
 
 impl Session {
     pub(crate) fn new(now: Duration) -> Self {
-        Self { a: None, b: None, last_activity: now, notified: false }
+        Self { a: None, b: None, last_activity: now, notified: false, security: None }
     }
 
     pub(crate) fn side_slot(&mut self, side: Side) -> &mut Option<SideState> {
