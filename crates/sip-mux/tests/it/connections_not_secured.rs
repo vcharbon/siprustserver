@@ -1,5 +1,6 @@
 //! A connection the system opened to a party and that no SIP came of: why it was not
-//! secured is told, and a limit of this side is counted apart from a fault of the other's.
+//! secured is told, and a limit of this side is counted apart from a fault of the other's, and
+//! a handshake too slow, which nothing lays to either, apart from both.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -63,7 +64,7 @@ async fn a_connection_not_secured_is_logged_with_its_reason() {
         (Some(Insecure::Untrusted), "untrusted", false),
         (Some(Insecure::NoCertificate), "no_certificate", false),
         (Some(Insecure::Fault), "fault", true),
-        (None, "slow", true),
+        (None, "slow", false),
     ] {
         let (events, turned_away) = tried(Unsecured(why), true).await;
         assert!(!events.is_empty(), "{said}: nothing is told");

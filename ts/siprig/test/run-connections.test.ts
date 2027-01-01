@@ -40,5 +40,5 @@ it("a fuzz run whose log has no last line counts the connections not secured off
   fs.writeFileSync(path.join(dir, "connections.jsonl"), ["untrusted", "dates", "slow", "untrusted"].map((why) => `${JSON.stringify({ ...event, why })}\n`).join(""))
   const told = await Effect.runPromise(Effect.provide(FuzzRun.connections(dir), NodeServices.layer))
   fs.rmSync(dir, { recursive: true, force: true })
-  expect(told).toEqual({ opened: 0, lost: [], refused: 0, unsecured: { untrusted: 2, dates: 1 } })
+  expect(told).toEqual({ opened: 0, lost: [], refused: 0, unsecured: { untrusted: 2, dates: 1 }, slow: 1 })
 })

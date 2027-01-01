@@ -42,3 +42,24 @@ fn calls_pinned_to_a_party_on_connections_reach_it_over_its_transport() {
         assert!(of_leg.contains(&format!("SIP/2.0/{} ", transport.to_uppercase())), "{case}");
     }
 }
+
+/// Nothing names the connection of a party over TCP the node may not connect to, so each
+/// call fails, and its bundle says that the party does not listen.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn each_bundle_says_that_a_party_does_not_listen() {
+    let lane = lane(121, "tcp", false);
+    let rt = runtime();
+    let _node = rt.block_on(lane.places.node_by_api_call(false));
+
+    let (batch, _) = lane.ran(&lane.calls(), Pace::OneSettledAtATime, &mut |_| {});
+
+    assert_eq!(batch.ran.exits(), [1; CELLS], "{}", batch.ran.stderr);
+    for bundle in &batch.ran.bundles {
+        let told = std::fs::read_to_string(bundle.join("connections.jsonl")).unwrap_or_default();
+        let lines = told.lines().map(|line| serde_json::from_str::<Value>(line).expect("JSON"));
+        let stood: Vec<_> = lines.filter(|line| line.get("listens").is_some()).collect();
+        let bob = json!({ "party": lane.at(BOB), "listens": false, "notConnectedTo": [] });
+        assert_eq!(stood, [bob], "{told:?}");
+    }
+}

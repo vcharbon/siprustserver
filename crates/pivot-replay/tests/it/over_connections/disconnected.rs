@@ -129,6 +129,12 @@ fn a_cell_whose_party_cannot_send_is_no_failure_of_the_system() {
     let who = format!("{} had no connection to {}", lane.at(ALICE), way.at);
     assert!(said.contains(&who) && said.contains("INVITE"), "{said}");
     assert!(said.contains("closed by the other end"), "{said}");
+    assert!(said.contains("a failure may come from it"), "{said}");
     let met = std::fs::read_to_string(batch.ran.bundles[1].join("connections.jsonl"));
-    assert!(met.expect("its connections").contains("\"closed\""));
+    let met = met.expect("its connections");
+    assert!(met.contains("\"closed\""));
+    let mut lines = met.lines().map(|line| serde_json::from_str::<Value>(line).expect("JSON"));
+    let stood = lines.find(|line| line.get("listens").is_some()).expect("how alice stood");
+    assert_eq!(stood["party"], lane.at(ALICE).to_string());
+    assert_eq!(stood["notConnectedTo"], json!([way.at]), "{met}");
 }

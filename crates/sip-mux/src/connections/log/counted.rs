@@ -29,7 +29,8 @@ fn what_is_left_out_is_counted_and_who_connected_is_known() {
 }
 
 /// A handshake that failed is counted by its reason, one for a limit of this side apart
-/// with those it turned away, and so are the failures to take a connection.
+/// with those it turned away, one too slow apart from both, and so are the failures to take
+/// a connection.
 #[test]
 fn a_connection_not_secured_or_not_taken_is_counted() {
     let log = ConnectionLog::new(Clock::test_at(1_000));
@@ -38,12 +39,15 @@ fn a_connection_not_secured_or_not_taken_is_counted() {
         to: SocketAddr::from(([192, 0, 2, 9], 10_000)),
         is_own: false,
     };
-    for why in [Insecure::Untrusted, Insecure::Slow, Insecure::Untrusted, Insecure::Dates] {
+    for why in
+        [Insecure::Untrusted, Insecure::Slow, Insecure::Untrusted, Insecure::Dates, Insecure::Fault]
+    {
         log.not_secured(whose, why);
     }
     let lines = log.lines(1, 5);
     let last: serde_json::Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
     let unsecured = serde_json::json!({ "untrusted": 2, Insecure::Dates.label(): 1 });
     assert_eq!(last["unsecured"], unsecured);
+    assert_eq!(last["slow"], 1);
     assert_eq!((last["turnedAway"].as_u64(), last["acceptFailures"].as_u64()), (Some(1), Some(5)));
 }

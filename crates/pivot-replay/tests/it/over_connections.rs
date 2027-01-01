@@ -20,6 +20,7 @@ mod answered_wrong;
 mod cut;
 mod disconnected;
 mod lost_ack;
+mod met_by_an_outage;
 mod mixed;
 mod pinned;
 mod stray;
@@ -395,7 +396,8 @@ fn cut_at_the_second_ack(lane: &mut Lane, ack: Ack) -> (Batch, Option<i32>, Sock
 }
 
 /// The second cell's call is up as its caller's connection is cut: the caller opens
-/// another, its BYE goes on it, and the loss is told in the bundle of each cell it met and at the end.
+/// another, its BYE goes on it, and the loss is told at the end and by the cell it met, in its
+/// bundle and its line. The third cell began after it.
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result() {
@@ -411,8 +413,15 @@ fn a_connection_lost_in_mid_batch_is_opened_again_and_the_loss_is_in_the_result(
     assert_eq!(lost[0]["party"], lane.at(ALICE).to_string());
     assert_eq!(lost[0]["to"], cut_at.to_string());
     assert!(lost[0]["againAfterMs"].as_i64().is_some_and(|ms| ms < 1_000), "{lost:?}");
-    let of_cell =
-        |n: usize| std::fs::read_to_string(batch.ran.bundles[n].join("connections.jsonl"));
-    assert_eq!(of_cell(1).expect("the loss").lines().count(), 2, "its end, and the next opened");
-    assert!(of_cell(2).is_err(), "the third began after it");
+    let cells = batch.ran.lines.iter().filter_map(|line| line.get("cell"));
+    for (n, cell) in cells.enumerate().skip(1) {
+        let bundled = std::fs::read_to_string(batch.ran.bundles[n].join("connections.jsonl"));
+        let bundled = bundled.expect("how its party stood");
+        let (is_met, summary) = (n == 1, cell["summary"].as_str().expect("its summary"));
+        assert_eq!(summary.contains("had no connection to"), is_met, "{n}: {summary}");
+        for event in ["closed", "opened"] {
+            let event = format!("\"happened\":\"{event}\"");
+            assert_eq!(bundled.contains(&event), is_met, "{n}: {bundled}");
+        }
+    }
 }

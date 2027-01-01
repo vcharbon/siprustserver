@@ -32,11 +32,20 @@ it("a run is told how many events are left out and how many connections siprig t
   expect(Connections.linesOf(Connections.since(now, now))).toEqual([])
 })
 
+it("a handshake too slow is told apart, laid to neither side", () => {
+  const now = told({ slow: 3, unsecured: { untrusted: 1 } })
+  expect(Connections.linesOf(Connections.since(now, told({ slow: 1 })))).toEqual([
+    "1 connection the system opened was not secured: untrusted 1",
+    "2 connections the system opened were not secured in time: which side was slow is not known"
+  ])
+  expect(Connections.linesOf(Connections.since(now, now))).toEqual([])
+})
+
 it("a fuzz run whose log leaves events out tells how many, and every refusal all the same", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "connections-told-"))
   const refused = { atMs: 6, party: PARTY, isOwn: false, to: "192.0.2.10:40000", happened: "refused" }
-  fs.writeFileSync(path.join(dir, "connections.jsonl"), [refused, { leftOut: 4, refused: 5, turnedAway: 2 }].map((line) => `${JSON.stringify(line)}\n`).join(""))
+  fs.writeFileSync(path.join(dir, "connections.jsonl"), [refused, { leftOut: 4, refused: 5, turnedAway: 2, slow: 7 }].map((line) => `${JSON.stringify(line)}\n`).join(""))
   const read = await Effect.runPromise(Effect.provide(FuzzRun.connections(dir), NodeServices.layer))
   fs.rmSync(dir, { recursive: true, force: true })
-  expect(read).toEqual({ opened: 0, lost: [], refused: 5, leftOut: 4, turnedAway: 2 })
+  expect(read).toEqual({ opened: 0, lost: [], refused: 5, leftOut: 4, turnedAway: 2, slow: 7 })
 })
