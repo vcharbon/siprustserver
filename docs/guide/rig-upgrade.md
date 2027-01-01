@@ -172,6 +172,19 @@ Read them with `definedOf` of `ts/siprig/src/base-campaigns.ts`.
 **A script that took the lock of a lane by its name** (`Locks.exclusive("lane-<id>", …)`) keeps no run
 away now. Use `Session.forLane({ lane, patience }, what)`. Nothing tells you.
 
+**A run from a session goes through no command of the pack.** It starts the runner and the replay
+binary itself. If your `siprig-replay` or `siprig-campaign` prepares a lane, prepare it in the runner and
+in the replay binary too. Else the runs from a session fail on that lane.
+
+**A fuzz job puts the caller, the called party and the transfer target on one IP address**, on three
+ports. A system that tells its trunks by the source address refuses these calls. Give the caller and the
+transfer target their own address in the `[fuzz]` table of the lane file, beside `called`:
+
+```toml
+caller = "127.0.0.2:5171"
+transfer = "127.0.0.3:5171"
+```
+
 **TypeScript.** Run the typecheck of the pack. It names each of these:
 
 | Message | Edit |
