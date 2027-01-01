@@ -83,6 +83,8 @@ pub enum CheckDisposition {
 pub struct RunConfig {
     /// The lane's own name. Echoed into the bundle and never interpreted.
     pub lane: String,
+    /// The clock the run kept: virtual on a simulated lane, where no dwell
+    /// costs wall time, real everywhere else.
     pub clock: ClockMode,
     /// Headers the lane stamps on every message the interpreter SENDS — a lane
     /// artifact (a test-correlation header, a forced egress hint), never part of
@@ -218,6 +220,7 @@ impl RunConfig {
         self.known_bugs.contains(&bug)
     }
 
+    /// Stamp `name: value` on every message the run sends.
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.injected_headers.insert(name.into(), value.into());
         self
@@ -273,6 +276,7 @@ impl RunConfig {
         }
     }
 
+    /// Resolve `${num:…}` against `identities`.
     pub fn with_identities(mut self, identities: IdentityBindings) -> Self {
         self.identities = identities;
         self

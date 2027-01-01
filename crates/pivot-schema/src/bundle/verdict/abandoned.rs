@@ -23,6 +23,7 @@ pub enum CloseOwed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct CloseAct {
+    /// The leg that sent it.
     pub leg: String,
     /// The obligation it discharged.
     pub owed: CloseOwed,

@@ -20,7 +20,10 @@ mod failure;
 pub use abandoned::{Abandoned, CloseAct, CloseOwed};
 pub use failure::{Arrived, Failure, GatedOn};
 
-/// The run's outcome.
+/// What the interpreter decided, from `failures` alone. The cell's own pass is
+/// its run's `campaign.json`: lane rules that name every failure pass a cell
+/// whose verdict failed, and an RFC finding or a confrontation row no rule
+/// accepts fails one whose verdict held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VerdictStatus {
@@ -86,6 +89,7 @@ pub struct Waived {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ArrivalClaim {
+    /// The leg the INVITE was given to.
     pub leg: String,
     /// The callee identity the leg's attempt dials.
     pub identity: String,
@@ -102,11 +106,7 @@ impl ArrivalClaim {
     }
 }
 
-/// One step's retransmission ladder, as the run counted it.
-///
-/// One step's retransmission ladder, declared against observed: a
-/// `send`'s ladder is what the peer emitted, an `expect`'s what came back
-/// byte-identical to the datagram the step matched.
+/// Which side paced a retransmission ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LadderSide {
@@ -118,22 +118,22 @@ pub enum LadderSide {
     Expect,
 }
 
-/// The count is per STEP, which is where the document states it. Beside the two
-/// counts it states the ladder's FACTS, so a reader can see WHICH ladder the run
-/// asserted: `intervals_ms` is the pacing the document's count was read under,
-/// `dwell_us` the window the closer gave the ladder, `rfc_rungs` what an
-/// RFC-paced ladder of this message's class puts inside the window it had —
-/// which is what an expect of a paced class is held to.
+/// One step's retransmission ladder, declared against observed: a `send`'s is
+/// what the peer emitted, an `expect`'s what came back byte-identical to the
+/// datagram the step matched. Listed whether it held or not; an `expect` of a
+/// paced class is held to `rfc_rungs`, not to `declared`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RetransmitNote {
+    /// The step whose message is repeated.
     pub step: String,
+    /// The leg it rides.
     pub leg: String,
     /// Which side paced the ladder this note counts.
     pub side: LadderSide,
     /// What the document states, beyond the first message.
     pub declared: u32,
-    /// What the run saw. Equal to `declared` on a run that held.
+    /// What the run saw, beyond the first message.
     pub observed: u32,
     /// The document's own gaps for this step; empty where it stated none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -157,7 +157,9 @@ pub struct RetransmitNote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct TimingNote {
+    /// The `expect` of what the timer makes the system send.
     pub step: String,
+    /// The leg it arrived on.
     pub leg: String,
     /// What the document states the system's timer measures.
     pub declared_ms: u64,
@@ -173,20 +175,25 @@ pub struct TimingNote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RunVerdict {
+    /// The document's case id.
     pub case: String,
+    /// The lane it ran on.
     pub lane: String,
+    /// `failed` once `failures` holds one, `ok` otherwise.
     pub status: VerdictStatus,
-    /// Every failure, in the order the run found them.
+    /// Every failure, in the order the run found them. A run goes on past the
+    /// failures it can, so the first is the one to read and a later one may
+    /// only follow from it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<Failure>,
-    /// The step the run failed at, where one failure names a step. The viewer's
-    /// compare view keys on it.
+    /// The step of the first failure that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_step: Option<String>,
     /// `alt` node id → the branch that ran, for every alt the run committed.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub branches: std::collections::BTreeMap<String, String>,
-    /// Flow steps that completed, in completion order.
+    /// Flow steps that completed, in completion order: what ran, whatever the
+    /// verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completed_steps: Vec<String>,
     /// Expect steps released without arriving because they were `optional`.
@@ -205,8 +212,9 @@ pub struct RunVerdict {
     /// its flow to the end, whatever its verdict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abandoned: Option<Abandoned>,
-    /// Classified checks that did not hold on a lane they do not gate on. The
-    /// status above is computed from `failures` alone.
+    /// Checks on the origin platform's own vocabulary that did not hold on a
+    /// lane where they do not gate. Never a failure: each says what the origin
+    /// lane would have found.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub informative: Vec<Informative>,
     /// Gates the LANE stood down for, each naming the known bug it declared

@@ -41,7 +41,6 @@
 pub mod accessor;
 pub mod as_sent;
 pub mod body;
-#[allow(missing_docs)]
 pub mod bundle;
 pub mod call;
 pub mod canonical;

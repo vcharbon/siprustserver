@@ -40,6 +40,7 @@ pub enum Dir {
 pub struct RecordedMessage {
     /// Order within the leg, 1-based.
     pub seq: u64,
+    /// Which way it crossed.
     pub dir: Dir,
     /// Microseconds from the start of the run.
     pub at_us: u64,
@@ -118,10 +119,15 @@ impl RecordedMessage {
 struct RecordedLine {
     /// Order within the leg, 1-based.
     seq: u64,
+    /// Which way it crossed: `out` sent by the leg's scripted party, `in`
+    /// received from the system under test.
     dir: Dir,
-    /// Microseconds from the start of the run.
+    /// Microseconds from the start of the run, on the run's own clock. On a
+    /// simulated lane that clock is virtual: compare instants with each other,
+    /// never with wall time.
     at_us: u64,
-    /// The flow step the interpreter attributed it to, where one claimed it.
+    /// The flow step the interpreter attributed it to, where one claimed it;
+    /// `note` says why a datagram of no step is here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     step: Option<String>,
     /// The whole datagram, when it is valid UTF-8.
@@ -146,7 +152,16 @@ struct RecordedLine {
     /// this one repeats byte for byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repeat_of: Option<u64>,
-    /// Why the message is here when no step claimed it.
+    /// What the run did with the message, where that is not simply its step's.
+    /// `background …`: a background policy's traffic. `absorbed …` and
+    /// `retransmission …`: a repeat, or an answer owed that no step scripts.
+    /// `the generic close …`: the run ending a call its script gave up on.
+    /// `arrived …`: after the flow, or after that end.
+    ///
+    /// Others: `held …` is an arrival kept back for a better candidate;
+    /// `moot …` and `withheld …` a message the script states and the run did
+    /// not send; `tolerated …` another final to a late CANCEL; the rest state
+    /// their reason whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<String>,
 }

@@ -182,7 +182,7 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<CheckMode>,
     /// `expect` only: tolerated absence. The step is released when a later step
-    /// on the same leg matches first.
+    /// on the same leg matches first, or when its own budget ends.
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional: bool,
     /// Ids of steps that must have completed before this one runs. The one
@@ -348,17 +348,25 @@ pub enum CheckMode {
 }
 
 /// Dwell from an explicit anchor. There are no absolute times in a pivot.
+///
+/// An `expect` at `ms: 0` from a step of another leg, not `timer_linked`, is a
+/// relay: the document holds no latency for it, so it is awaited beside the
+/// `send` listed before it on its leg, and the two may happen in either order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Delay {
-    /// Milliseconds from the anchor.
+    /// Milliseconds from the anchor. A `send` goes out then. An `expect` may be
+    /// met before, and only its budget (`within_ms`) starts then, or when its
+    /// leg reaches it where that is later: a long dwell never times it out.
     pub ms: u64,
     /// What the dwell is measured from: the case's start, or a named step.
     pub from: Anchor,
     /// Whether a virtual-clock lane may compress this dwell. STATED, never
     /// re-derived: a lane that compresses reads this and nothing else.
     pub compressible: bool,
-    /// Whether the dwell interacts with a system or session timer.
+    /// Whether a system or session timer measures the dwell. On an `expect` the
+    /// run then holds the time it measured to `ms`, within the run
+    /// configuration's `timing_tolerance_ms`.
     pub timer_linked: bool,
 }
 

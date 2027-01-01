@@ -959,7 +959,7 @@
     },
     "Delay": {
       "additionalProperties": false,
-      "description": "Dwell from an explicit anchor. There are no absolute times in a pivot.",
+      "description": "Dwell from an explicit anchor. There are no absolute times in a pivot.\n\nAn `expect` at `ms: 0` from a step of another leg, not `timer_linked`, is a\nrelay: the document holds no latency for it, so it is awaited beside the\n`send` listed before it on its leg, and the two may happen in either order.",
       "properties": {
         "compressible": {
           "description": "Whether a virtual-clock lane may compress this dwell. STATED, never\nre-derived: a lane that compresses reads this and nothing else.",
@@ -970,13 +970,13 @@
           "description": "What the dwell is measured from: the case's start, or a named step."
         },
         "ms": {
-          "description": "Milliseconds from the anchor.",
+          "description": "Milliseconds from the anchor. A `send` goes out then. An `expect` may be\nmet before, and only its budget (`within_ms`) starts then, or when its\nleg reaches it where that is later: a long dwell never times it out.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "timer_linked": {
-          "description": "Whether the dwell interacts with a system or session timer.",
+          "description": "Whether a system or session timer measures the dwell. On an `expect` the\nrun then holds the time it measured to `ms`, within the run\nconfiguration's `timing_tolerance_ms`.",
           "type": "boolean"
         }
       },
@@ -2666,7 +2666,7 @@
           "description": "Whether the actor emits the message or waits for it."
         },
         "optional": {
-          "description": "`expect` only: tolerated absence. The step is released when a later step\non the same leg matches first.",
+          "description": "`expect` only: tolerated absence. The step is released when a later step\non the same leg matches first, or when its own budget ends.",
           "type": "boolean"
         },
         "overlap": {

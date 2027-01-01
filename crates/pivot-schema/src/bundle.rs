@@ -11,6 +11,11 @@
 //!   rfc.json                `RunRfcAudit` — the post-run RFC audit, or that none ran
 //! ```
 //!
+//! The driver adds its own beside them, whose types are `ts/contracts`'s:
+//! `confrontation.ndjson`, `classification.json`, `skipped.json` in place of
+//! all of them where the document blocks the lane, `stderr.txt` where the cell
+//! did not pass. `pivot-schema schema <format>` prints every format.
+//!
 //! They sit beside the document contract because ONE crate owns every wire
 //! type: the interpreter imports its own output shapes, and one binary emits
 //! every schema a mirror in another language is checked against. What PRODUCES

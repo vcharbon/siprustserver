@@ -89,7 +89,9 @@ pub struct RfcFinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MessageRef {
+    /// The leg: the recording's file name.
     pub leg: String,
+    /// The message's `seq` in that file.
     pub seq: u64,
 }
 
@@ -102,9 +104,12 @@ pub enum RunRfcAudit {
         /// Why: the lane's own words.
         reason: String,
     },
-    /// The full suite ran over the recorded wire; every finding, advisory
-    /// included.
-    Audited { findings: Vec<RfcFinding> },
+    /// The full suite ran over the recorded wire.
+    Audited {
+        /// Every finding, the advisory ones included. One with `gating` true
+        /// fails the cell.
+        findings: Vec<RfcFinding>,
+    },
 }
 
 impl RunRfcAudit {

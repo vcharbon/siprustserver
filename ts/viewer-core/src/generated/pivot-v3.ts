@@ -1156,7 +1156,7 @@ export interface Step {
   op: "send" | "expect"
   /**
    * `expect` only: tolerated absence. The step is released when a later step
-   * on the same leg matches first.
+   * on the same leg matches first, or when its own budget ends.
    */
   optional?: boolean
   /**
@@ -1226,11 +1226,15 @@ export interface Delay {
    */
   from: string
   /**
-   * Milliseconds from the anchor.
+   * Milliseconds from the anchor. A `send` goes out then. An `expect` may be
+   * met before, and only its budget (`within_ms`) starts then, or when its
+   * leg reaches it where that is later: a long dwell never times it out.
    */
   ms: number
   /**
-   * Whether the dwell interacts with a system or session timer.
+   * Whether a system or session timer measures the dwell. On an `expect` the
+   * run then holds the time it measured to `ms`, within the run
+   * configuration's `timing_tolerance_ms`.
    */
   timer_linked: boolean
 }
@@ -1601,6 +1605,10 @@ export interface Inject {
 /**
  * Dwell from an explicit anchor. There are no absolute times in a pivot.
  *
+ * An `expect` at `ms: 0` from a step of another leg, not `timer_linked`, is a
+ * relay: the document holds no latency for it, so it is awaited beside the
+ * `send` listed before it on its leg, and the two may happen in either order.
+ *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "Delay".
  */
@@ -1615,11 +1623,15 @@ export interface Delay1 {
    */
   from: string
   /**
-   * Milliseconds from the anchor.
+   * Milliseconds from the anchor. A `send` goes out then. An `expect` may be
+   * met before, and only its budget (`within_ms`) starts then, or when its
+   * leg reaches it where that is later: a long dwell never times it out.
    */
   ms: number
   /**
-   * Whether the dwell interacts with a system or session timer.
+   * Whether a system or session timer measures the dwell. On an `expect` the
+   * run then holds the time it measured to `ms`, within the run
+   * configuration's `timing_tolerance_ms`.
    */
   timer_linked: boolean
 }
