@@ -171,6 +171,13 @@ def test_a_proxy_that_held_no_connection_proves_nothing(tmp_path: Path) -> None:
     assert judged(quiet(tmp_path, [untouched], strike=0, connection_end=100)) == (0, 0, True)
 
 
+def test_a_call_begun_while_its_party_had_no_connection_lost_none(tmp_path: Path) -> None:
+    down: Json = {"at_ms": CLOSED, "ended": "closed", "again_after_ms": 2_000}
+    begun = {**call("begun", [], started=CLOSED + 500), "connections_ended": [down]}
+    row = quiet(tmp_path, [begun], strike=0, connection_end=100)
+    assert (row["calls"], row["reconnected_late"]) == (0, 0)
+
+
 def test_a_connection_that_ends_at_the_edge_of_the_strikes_silence_asks_its_own(tmp_path: Path) -> None:
     edge = CLOSED - STRUCK + 50
     bye = CLOSED + 80
