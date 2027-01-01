@@ -8,6 +8,7 @@ mod hostile;
 mod keyed;
 mod late_openings;
 mod learning;
+mod misordered;
 mod notice_call;
 mod notices;
 mod notices_served;

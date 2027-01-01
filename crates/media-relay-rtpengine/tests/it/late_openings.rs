@@ -11,7 +11,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::anchor::{AnchorCommand, AnchorPort, AnchorSideId, MediaSecurity, Release, SrtpSuite};
+use b2bua::anchor::{
+    AnchorCommand, AnchorPort, AnchorSideId, MediaSecurity, RelayBounds, Release, SrtpSuite,
+};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
@@ -26,10 +28,37 @@ use crate::keyed::{line, opening, renewal, security, SESSION};
 use crate::relay::{at, Received, BIND, CONTROL, MEDIA};
 
 const ALL: [SrtpSuite; 3] = SrtpSuite::ALL;
-const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
-                     c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/SAVP 0\r\n";
+const OFFERED: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
+                     c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 ";
 /// Longer than every wait of a command and of a retry after one failure.
 const LONG: Duration = Duration::from_secs(3);
+
+/// A caller's offer, secured by SDES or plain.
+pub fn offer(is_secured: bool) -> String {
+    let key = if is_secured { line(1, ALL[0], 7) } else { String::new() };
+    format!("{OFFERED}{} 0\r\n{key}", if is_secured { "RTP/SAVP" } else { "RTP/AVP" })
+}
+
+/// The scene `name`: alice's calls routed to bob, anchored on `port` under
+/// `bounds`, each side secured where `secured`, the caller's first, says so.
+pub async fn anchored(
+    name: &str,
+    port: Arc<RtpenginePort>,
+    bounds: RelayBounds,
+    secured: [bool; 2],
+) -> B2buaScene {
+    let anchor: Arc<dyn AnchorPort> = port;
+    let route = |bob_port| {
+        let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
+            let mut route = route_to("127.0.0.1", bob_port);
+            let [caller, callee] = secured.map(|is| security(if is { &ALL } else { &[] }));
+            route.features.media_security = Some(MediaSecurity { caller, callee });
+            NewCallResponse::Route(route)
+        });
+        B2buaSut::builder(Arc::new(decision.build())).anchor(anchor).relay_bounds(bounds)
+    };
+    B2buaScene::on_harness(Harness::new(name), route).await
+}
 
 /// The relay by hand.
 struct ByHand {
@@ -112,19 +141,8 @@ impl Refused {
     /// time: the next of them and the call's release met, neither applied.
     async fn at(name: &str, answered: usize) -> Refused {
         let (mut relay, port) = ByHand::new().await;
-        let anchor: Arc<dyn AnchorPort> = port;
-        let route = |bob_port| {
-            let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
-                let mut route = route_to("127.0.0.1", bob_port);
-                let (caller, callee) = (security(&ALL), security(&[]));
-                route.features.media_security = Some(MediaSecurity { caller, callee });
-                NewCallResponse::Route(route)
-            });
-            B2buaSut::builder(Arc::new(decision.build())).anchor(anchor)
-        };
-        let scene = B2buaScene::on_harness(Harness::new(name), route).await;
-        let offer = format!("{OFFER}{}", line(1, ALL[0], 7));
-        let invite = scene.alice.invite(&scene.bob).with_sdp(&offer);
+        let scene = anchored(name, port, RelayBounds::default(), [true, false]).await;
+        let invite = scene.alice.invite(&scene.bob).with_sdp(&offer(true));
         let mut call = invite.through(scene.b2bua.addr).send().await;
         let mut offer = relay.next("offer").await;
         for _ in 0..answered {
