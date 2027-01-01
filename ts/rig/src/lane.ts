@@ -1,5 +1,5 @@
 /**
- * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060 appendix §11): what
+ * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060): what
  * the base reads of one place a system under test runs. Its clock; its target
  * (`[target]`), an ordered chain of elements, each with an address per side on
  * a real lane, whether media crosses it and how a call's legs are joined

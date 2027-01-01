@@ -1,5 +1,5 @@
 /**
- * The setup phase of a run (upstream ADR-0060 appendix §3, §7): its named
+ * The setup phase of a run (upstream ADR-0060): its named
  * campaign's setup operations injected after provisioning, around the rest of
  * the run, and healed in reverse once its report is written, however the run
  * ends (`@sip/rig` `Setup`). Each phase of an operation is a line of the run's

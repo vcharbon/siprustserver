@@ -1,5 +1,5 @@
 /**
- * The order a scope's collectors run in (ADR-0060 appendix §5): a collector
+ * The order a scope's collectors run in (ADR-0060): a collector
  * runs after every collector of its `after` among those that run with it, so
  * it reads their keys and records; one its `after` names that does not run
  * with it orders nothing. Among the collectors free to run, the first by name

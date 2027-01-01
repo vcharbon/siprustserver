@@ -1,5 +1,5 @@
 /**
- * The **verification line** (ADR-0060 appendix §8): one named question asked
+ * The **verification line** (ADR-0060): one named question asked
  * of a cell, a batch or a job, who answered it and how. A cell that ran holds
  * N lines, and its final status is read off them ({@link finalStatusOf}),
  * never kept apart from them.
@@ -144,7 +144,7 @@ export const CELL_STATUSES: ReadonlyArray<CellStatus> = [
 export type Junit = "passed" | "failure" | "error" | "skipped" | "open"
 
 /**
- * The JUnit outcome of a cell status (appendix §8): both passes passed,
+ * The JUnit outcome of a cell status: both passes passed,
  * `fail` a failure, `unverified` and `error` errors, a cell that did not run
  * skipped, and a status a pending line leaves (`fail, still verifying`,
  * `ok so far`) open.
@@ -184,7 +184,7 @@ export const failing = <L extends Pick<Verification, "answer" | "informative" | 
 
 /**
  * The verification lines a lane declares it does not make, each with the
- * lane's reason (its `[not_checked]`, ADR-0060 appendix §11). Empty on a lane
+ * lane's reason (its `[not_checked]`, ADR-0060). Empty on a lane
  * that makes every check.
  */
 export type NotChecked = ReadonlyMap<string, string>

@@ -44,7 +44,7 @@
  * status fails, `all` every cell's (`@sip/campaign-runner` `kept-audio`);
  * another word refuses the line.
  * `--setup` names the operations of the rig path the run injects before its
- * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
+ * cells and heals at its end (ADR-0060): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
  * A case file of the workspace imports by name what a session offers it, with
  * no package beside it (`case-imports.ts`).

@@ -1,5 +1,5 @@
 /**
- * A case source (ADR-0060 appendix §16): a module `pack.toml`'s
+ * A case source (ADR-0060): a module `pack.toml`'s
  * `[cases] sources` names, whose default export is the compiled cells it
  * yields, an array of {@link CompiledCell.CompiledCell}. How a source builds
  * them is its own: the base imports the module and reads the array. Its

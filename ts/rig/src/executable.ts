@@ -1,5 +1,5 @@
 /**
- * One executable of the rig path run as ADR-0060 appendix §2 states it: its
+ * One executable of the rig path (ADR-0060): run with its
  * own directory as working directory, `SIPRIG_CONTEXT`, `SIPRIG_OUT`,
  * `SIPRIG_STATE` and `SIPRIG_STEP` set, its stderr appended to a log file and
  * its stdout too, unless the caller reads its stdout's lines apart. It runs

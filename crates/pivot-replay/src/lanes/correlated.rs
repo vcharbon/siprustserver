@@ -1,7 +1,13 @@
 //! A lane whose cells share its fixed called addresses, told apart there by
-//! the key each leg carries (ADR-0060 appendix §11): what the batch-spec
+//! the key each leg carries (ADR-0060): what the batch-spec
 //! states of it, the multiplexer's correlation it reads, and the keys one
 //! cell holds, with the header its dials carry where the key rides one.
+//!
+//! A caller needs no key: each binds a socket of its own, or is a party on a
+//! connection. Cells sharing a key run in turn, each after the window of the
+//! one before it; cells bearing keys of their own pay the window once, at the
+//! end of the batch. So a pack gives each case a number of its own, or states
+//! a short window.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

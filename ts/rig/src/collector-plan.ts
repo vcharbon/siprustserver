@@ -1,5 +1,5 @@
 /**
- * Which collectors run for a job and for a batch (ADR-0060 appendix §5, §10),
+ * Which collectors run for a job and for a batch (ADR-0060),
  * and as which instances. A collector is wired on a lane that has every part
  * it needs and does not exclude it (`[collectors]`); it is planned on a lane
  * that wires it and makes one of the checks it answers ({@link isNotCheckedOn},

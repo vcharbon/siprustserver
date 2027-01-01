@@ -1,5 +1,5 @@
 /**
- * An operation as a step of a case's call (ADR-0060 appendix §7): an `inject`
+ * An operation as a step of a case's call (ADR-0060): an `inject`
  * node of the cell's pivot document whose
  * action is `operation:<name>`, the capability a lane binding `<name>` in its
  * `[operations]` gives. Its `after` names the point of the call it injects

@@ -1,6 +1,6 @@
 /**
  * The attachments of a cell, a batch and a job as the pages read them
- * (`@sip/store` `Attachments`, ADR-0060 appendix §9): a holder's list, and one
+ * (`@sip/store` `Attachments`, ADR-0060): a holder's list, and one
  * attachment read for its kind's component. Every attachment reads by its
  * kind; none is named here.
  *

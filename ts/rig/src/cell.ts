@@ -1,5 +1,5 @@
 /**
- * The cell description `cell.v1` (ADR-0060 appendix §6): what every collector
+ * The cell description `cell.v1` (ADR-0060): what every collector
  * and judge reads of one cell of its scope. Its identity, its clock, the keys
  * records join it on, its legs, its timeline on the lane's clock and on the
  * wall clock, the claims its case states, the records joined to it so far,
@@ -45,7 +45,7 @@ export const Leg = Schema.Struct({
 })
 export interface Leg extends Schema.Schema.Type<typeof Leg> {}
 
-/** A verification line answered so far (ADR-0060 appendix §8, `@sip/contracts` `Verification`). */
+/** A verification line answered so far (ADR-0060, `@sip/contracts` `Verification`). */
 export const Verification = Verifications.Verification
 export type Verification = Verifications.Verification
 

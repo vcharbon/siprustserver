@@ -1,9 +1,9 @@
 //! Exports and keys: what a cell's or a batch's own process leaves under a
 //! collector's name when it ends, through the registration seam
-//! (ADR-0060 appendix §4, §13). An export is `exports/<collector>.jsonl` in the
+//! (ADR-0060). An export is `exports/<collector>.jsonl` in the
 //! cell's or the batch's directory, one line per record or key, in the line
-//! forms a collector's `collect` answers (appendix §5), a cell named by its
-//! directory's name (appendix §6). This module knows no collector: a
+//! forms a collector's `collect` answers (`ts/rig/src/collector-lines.ts`), a
+//! cell named by its directory's name. This module knows no collector: a
 //! registration names it and builds its lines.
 
 use std::path::{Path, PathBuf};
@@ -56,7 +56,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Each line takes its appendix form, and the file holds one per line
+    /// Each line is one a collector answers, and the file holds one per line
     /// under `exports/<collector>.jsonl`, a second write replacing the first.
     #[test]
     fn an_export_is_one_line_per_record_or_key_under_its_collector_name() {

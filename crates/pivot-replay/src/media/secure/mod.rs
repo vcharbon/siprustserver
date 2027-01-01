@@ -1,5 +1,14 @@
 //! SRTP on a leg's endpoint, its keys in the descriptions of the leg (SDES,
 //! RFC 4568).
+//!
+//! What it does not tell apart:
+//! - callees that answer under one To tag are one dialog, its keys the last one's;
+//! - a second callee's 183 after the first one's 2xx takes the keys over;
+//! - an offer the party makes before the 2xx is keyed for the early dialog that
+//!   last settled an exchange, and audio goes to the last description received;
+//! - a hold at the unspecified address is no move: the system's key may stay;
+//! - a party that answers early, then from another port, states another key in
+//!   the 200: a system that holds to the first answer does not hear it.
 
 use std::collections::BTreeMap;
 

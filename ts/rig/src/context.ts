@@ -1,5 +1,5 @@
 /**
- * The file `SIPRIG_CONTEXT` names (ADR-0060 appendix §2): what a collector,
+ * The file `SIPRIG_CONTEXT` names (ADR-0060): what a collector,
  * judge or operation executable reads of the scope it runs for. The scope and
  * its window, the cells in `cell.v1`, the cells it is to run where its runner
  * states them, its parameters after the lane's
@@ -44,7 +44,7 @@ export const LaneContext = Schema.Struct({
 export interface LaneContext extends Schema.Schema.Type<typeof LaneContext> {}
 
 /**
- * What a judge judges (ADR-0060 appendix §6): the name of the records, and
+ * What a judge judges (ADR-0060): the name of the records, and
  * the files of those joined to no cell, each a JSON line as its writer stated
  * it, an ambiguous one with the `cells` it matched.
  */
@@ -56,7 +56,7 @@ export const Judging = Schema.Struct({
 export interface Judging extends Schema.Schema.Type<typeof Judging> {}
 
 /**
- * A cell as its scope knows it before it runs (ADR-0060 appendix §5): its
+ * A cell as its scope knows it before it runs (ADR-0060): its
  * identity and the claims its case states. An `open` reads the cells it
  * prepares the lab for here, `cells` being empty until the scope ended.
  */

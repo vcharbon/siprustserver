@@ -1,5 +1,5 @@
 /**
- * The main of a process that runs a job's operations (ADR-0060 appendix §3):
+ * The main of a process that runs a job's operations (ADR-0060):
  * `NodeRuntime.runMain`'s contract, with SIGHUP among the signals that
  * interrupt the main fiber, so a closed terminal or a dropped session heals
  * the job's setup as SIGINT and SIGTERM do. A later signal is ignored: the

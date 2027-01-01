@@ -1,6 +1,6 @@
 /**
- * The `records` attachments of one name compared between cells (ADR-0060
- * appendix §9): records align by position, each a group `#<n>`; a row is a
+ * The `records` attachments of one name compared between cells (ADR-0060):
+ * records align by position, each a group `#<n>`; a row is a
  * field whose values are not all the same among the columns holding the
  * record, every column's value shown (null where it holds no such record). A
  * record a column lacks while holding the attachment is one `record` row,

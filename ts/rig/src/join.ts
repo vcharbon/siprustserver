@@ -1,5 +1,5 @@
 /**
- * The join (ADR-0060 appendix §6): the records of one name matched to the
+ * The join (ADR-0060): the records of one name matched to the
  * cells of a scope by equality on one key, in one pass over the records. The
  * cells' values of the key are indexed first; each record is then looked up
  * once. A record keyed by a value matches every cell whose key holds it; a

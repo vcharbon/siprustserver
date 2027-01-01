@@ -1,5 +1,5 @@
 /**
- * An ON-DEMAND run of one collector (ADR-0060 appendix §5) over landed cells
+ * An ON-DEMAND run of one collector (ADR-0060) over landed cells
  * the site or the CLI names, long after their job ended: one scope per lane,
  * the instance the deployment plans for it there (`Collectors.onDemand`),
  * opened, collected over the lane's cells described off their bundles, and

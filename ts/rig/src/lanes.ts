@@ -1,5 +1,5 @@
 /**
- * The lanes of one root (ADR-0060 appendix §11): every `lanes/<id>.toml` of
+ * The lanes of one root (ADR-0060): every `lanes/<id>.toml` of
  * it, each with the parts it names read from `targets/<kind>/<name>.toml` of
  * the same root, their strings' `${VAR}` references read from the environment
  * the load states (`expand.ts`), and validated against the rig path's `parts/<kind>.schema.json`,

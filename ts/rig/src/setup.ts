@@ -1,5 +1,5 @@
 /**
- * A job's setup operations (ADR-0060 appendix §3, §7): the operations a named
+ * A job's setup operations (ADR-0060): the operations a named
  * campaign lists as its `setup`, injected in order after provisioning and
  * healed in reverse at the end of the job, whatever ended it: a failed job, an
  * interrupted one, a signal to the runner. An operation whose `inject` failed

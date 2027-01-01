@@ -1,5 +1,5 @@
 /**
- * One judge's run over one scope (ADR-0060 appendix §6): called once with
+ * One judge's run over one scope (ADR-0060): called once with
  * every cell of the scope in `cell.v1`, its claims and the records of the
  * judged name joined to it, and the files of the unclaimed and the ambiguous
  * ones (`context.v1`'s `judging`). It answers `verification` and `attachment`

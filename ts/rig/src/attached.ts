@@ -1,5 +1,5 @@
 /**
- * An attachment line of a collector or a judge (ADR-0060 appendix §5, §9)
+ * An attachment line of a collector or a judge (ADR-0060)
  * made an attachment of its holder: its file copied from the writer's
  * `SIPRIG_OUT` under the holder's `collected/<writer>/`, and listed in the
  * holder's `attachments.jsonl`. A `link` is listed as its URL.

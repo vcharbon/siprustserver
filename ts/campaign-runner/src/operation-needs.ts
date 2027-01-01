@@ -1,6 +1,6 @@
 /**
- * The operations a case asks for as steps of its call (upstream ADR-0060
- * appendix §7, `@sip/rig` `OperationStep`): a case asking for one carries a
+ * The operations a case asks for as steps of its call (upstream ADR-0060,
+ * `@sip/rig` `OperationStep`): a case asking for one carries a
  * tag stating alone, or it is refused at compile, since other cells on its
  * lane would run through the operation; a cell asking for an operation its
  * lane binds none of (the lane file's `[operations]`) is not runnable there,

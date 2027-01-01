@@ -1,4 +1,11 @@
 /**
+ * The order of a job: its pre-checks, its provisioning, its setup operations
+ * injected, its collectors opened; then per batch its collectors opened, each
+ * call, whose own collectors answer without holding the lane, and the batch's
+ * collected, joined and judged, a failed cell that retries in a batch of its
+ * own; then the job's collected and judged, the report, the setup healed in
+ * reverse.
+ *
  * The phases of `run.ts` around what a pack fills ({@link Filled}: its
  * provisioning, its compile, what it draws over a lane's kept attempts, the
  * refs its case files port, why its target or a lane does not run a cell):

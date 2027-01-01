@@ -1,4 +1,4 @@
-# The B2BUA runner's call records over its batch (ADR-0060 appendix §17):
+# The B2BUA runner's call records over its batch (ADR-0060):
 # `open` empties the file the lane's `cdr-file` part names, which the runner
 # appends a JSON line to as each call ends; `collect` reads the batch's
 # records off it, each keyed by its a-leg's Call-ID, which the base joins to

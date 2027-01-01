@@ -6,8 +6,8 @@
 (the replay library `pivot-replay`, `pivot-interpreter`, `pivot-schema`), `tooling/siprig/` (the image kit),
 `ts/reference-pack/` (the reference pack).
 
-Manifests, protocol lines, the cell description and every table are in the
-[appendix](appendix/0060-the-rig-is-a-pluggable-base.md), under the same item numbers.
+Each file's keys are described in its schema (`ts/rig/src/`), which a session's `help` prints and
+a refusal quotes.
 
 ## Context
 

@@ -19,8 +19,8 @@ export const FILE = "pack.toml"
 
 const Image = Schema.Struct({
   packages: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Debian packages the pack's image adds to the base image." }),
-  binaries: Schema.optionalKey(RelativePath).annotateKey({ description: "The directory of the product's binaries the image carries, each link followed: build output, which the checkout may ignore." }),
-  setup: Schema.optionalKey(RelativePath).annotateKey({ description: "An executable of the pack the image's build runs once as root, the packages and the pack's files in place." })
+  binaries: Schema.optionalKey(RelativePath).annotateKey({ description: "The directory of the product's binaries the image carries in /opt/siprig/bin, each link followed: build output, which the checkout may ignore." }),
+  setup: Schema.optionalKey(RelativePath).annotateKey({ description: "An executable of the pack the image's build runs once as root in /opt/siprig/pack, the packages and the pack's files in place. SIPRIG_BUILD_CACHE names a directory kept between builds." })
 })
 
 const Provision = Schema.Struct({

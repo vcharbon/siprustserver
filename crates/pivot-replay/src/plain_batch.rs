@@ -11,8 +11,8 @@
 //! the calls one ask read are never charged to the cells after it. A set that
 //! cannot be read leaves the line not checkable. A batch-spec stating no
 //! `metrics` asks the system for nothing: its end waits for no gauge and
-//! states no gate, and its cells have no `cleanup` line (ADR-0060 appendix
-//! §8, a verification the lane does not ask for).
+//! states no gate, and its cells have no `cleanup` line (ADR-0060,
+//! a verification the lane does not ask for).
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;

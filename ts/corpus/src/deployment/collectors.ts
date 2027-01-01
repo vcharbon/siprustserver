@@ -1,7 +1,7 @@
 /**
  * `Collectors` — the collectors a deployment's rig path runs around a job and
- * around each batch (`@sip/rig` `CollectorPlan`, ADR-0060 appendix §3, §5,
- * §10): the instances a batch on a lane runs, its cell-scope ones per cell,
+ * around each batch (`@sip/rig` `CollectorPlan`, ADR-0060):
+ * the instances a batch on a lane runs, its cell-scope ones per cell,
  * and those a job over its lanes
  * runs, pre-checks among them (`PreCheck.isPreCheck`; an `on-demand` one only
  * where the job asks for it), each instance's directory under the one its

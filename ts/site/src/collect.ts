@@ -1,6 +1,6 @@
 /**
  * The ON-DEMAND collectors a cell's call details offer and run (upstream
- * ADR-0060 appendix §5, `@sip/lab-host` `on-demand.ts`): those the
+ * ADR-0060, `@sip/lab-host` `on-demand.ts`): those the
  * deployment's level sets `on-demand` and wires on the cell's lane, run on
  * the one cell the page names, addressed as the study addresses it (capture,
  * run name, cell name) beside the case result it lands under, its lane, and

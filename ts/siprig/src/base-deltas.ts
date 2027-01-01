@@ -1,6 +1,6 @@
 /**
- * The base's classification of a campaign's lanes (ADR-0062, ADR-0060
- * appendix §8): where the pack names the lists of the ready classifier over
+ * The base's classification of a campaign's lanes (ADR-0062, ADR-0060):
+ * where the pack names the lists of the ready classifier over
  * the generic delta rows (`[deltas] lists`) and a lane its list
  * (`[differences] delta_list`), the list is loaded against the generic rows'
  * ids, a list `<name>.deltas.json` beside the lane's own file standing in for

@@ -1,6 +1,6 @@
 /**
- * The claims of a cell that nothing on its lane answers (upstream ADR-0060
- * appendix §4), every cell's, whether its document states them or its case
+ * The claims of a cell that nothing on its lane answers (upstream ADR-0060),
+ * every cell's, whether its document states them or its case
  * source or its compiled case adds them beside it ({@link unansweredOf}):
  * `call-records` is left out of them: it is answered where the pack defines
  * its judge or its collector, on a simulated lane by the judge over the

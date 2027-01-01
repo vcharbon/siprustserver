@@ -1,4 +1,4 @@
-//! A cell's attachments (ADR-0060 appendix §9): every file the replay
+//! A cell's attachments (ADR-0060): every file the replay
 //! leaves in the cell's bundle for the site to show, listed in
 //! `attachments.jsonl` with its kind, one `@sip/contracts` `Attachment` line
 //! appended each time the file is written. The last line naming an attachment

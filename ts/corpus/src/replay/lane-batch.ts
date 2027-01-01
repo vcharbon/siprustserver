@@ -21,8 +21,8 @@
  * reason, and each such check whose lines stand on a batch that it holds no
  * line of is added so (`Verification.withNotChecked`).
  *
- * The rig's batch-scope collectors (`@sip/rig` `CollectorRun`, ADR-0060
- * appendix §3) open once the lane stood, collect over the batch's cells once
+ * The rig's batch-scope collectors (`@sip/rig` `CollectorRun`, ADR-0060)
+ * open once the lane stood, collect over the batch's cells once
  * the end gate read and the caller's own collectors closed, and close before
  * the SUT and the batch process are given back, whatever ended the batch; an
  * unjudged batch hands them every cell stated failed ({@link failedAtEnd}).

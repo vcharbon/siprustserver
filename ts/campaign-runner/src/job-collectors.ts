@@ -1,6 +1,6 @@
 /**
  * The run's job-scope collectors (`@sip/corpus` `JobCollectors`, upstream
- * ADR-0060 appendix §3): those the deployment wires over the run's lanes open
+ * ADR-0060): those the deployment wires over the run's lanes open
  * once the setup operations are in, before the lanes' replays, and collect and
  * close once every lane's last attempt ended, before the report, whatever
  * ended the replays. Every step's context states the run's cells on each lane

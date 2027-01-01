@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use super::{emit, inject_line, Out};
 
 /// How long a cell waits for the harness to answer an inject line: above an
-/// operation's default `inject_s` (ADR-0060 appendix §7), so the harness's own
+/// operation's default `inject_s` (ADR-0060), so the harness's own
 /// timeout answers first, and under the run's wall margin.
 pub const INJECT_WITHIN: Duration = Duration::from_secs(90);
 

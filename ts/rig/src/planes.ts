@@ -1,5 +1,5 @@
 /**
- * The planes a case injects around a lane's target (ADR-0060 appendix §11):
+ * The planes a case injects around a lane's target (ADR-0060):
  * its signalling, its media, or both. A case stating none injects its
  * signalling alone; one asking for media asks for its signalling too, which
  * sets up the call its media rides. A lane whose target carries no media

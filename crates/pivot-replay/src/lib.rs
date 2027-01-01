@@ -5,7 +5,7 @@
 //! gate, the numbers, the agents, the post-run RFC audit, the bundle's side
 //! files, the verdict's verification lines), the simulated lane, the hosted
 //! lane and the batch process that runs it, and the registration seam a
-//! product fills ([`register`], ADR-0060 appendix §13). The
+//! product fills ([`register`], ADR-0060). The
 //! `pivot-replay` binary runs it with nothing registered.
 
 use std::collections::BTreeMap;

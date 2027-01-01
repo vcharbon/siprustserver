@@ -103,8 +103,8 @@ pub trait BackendDouble: Send + Sync + 'static {
     }
 }
 
-/// What a product registers for a batch on its hosted lanes (ADR-0060
-/// appendix §13): stood once per batch from the batch-spec, it runs each
+/// What a product registers for a batch on its hosted lanes (ADR-0060):
+/// stood once per batch from the batch-spec, it runs each
 /// cell and answers the batch's end gates. The host derefs to it.
 pub trait Registered: Sized + Send + Sync + 'static {
     /// The batch-spec the harness writes.

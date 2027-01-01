@@ -9,11 +9,45 @@ it.
 
 | What | Where | What it shows |
 |---|---|---|
-| the lane | `lanes/freeswitch.toml` | a lane in the short form (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
+| the lane | `lanes/freeswitch.toml` | [a lane in the short form](#a-lane): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
 | the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
 | the media matrix | `media-matrix.ts` | the reference pack's 36 media cases for a system that answers a re-INVITE itself, on `5550201` to `5550299`, the campaign `foreign-system-media`; [four of them fail](#the-media-matrix) |
 | the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call's time window, attached to the cell as a `log`; informative, it adds no verdict line |
 | the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
+
+## A lane
+
+A lane says where the system is, where the callers are and where the called parties are. The
+shortest one:
+
+```toml
+system = "192.0.2.10:5060"     # or { caller_side = "…", called_side = "…" }
+caller = "192.0.2.20"          # the callers' host; the system's own where it is on loopback
+called = "192.0.2.21:5060"     # a list: the n-th called party at the n-th; a host alone: any port
+```
+
+A party whose SIP goes over TCP or TLS is a table in place of the string. A customer over TLS that
+the system never connects to, calling a core on UDP:
+
+```toml
+system = { caller_side = "192.0.2.10:5061", called_side = "192.0.2.10:5060" }
+called = "192.0.2.21:5060"
+
+[caller]
+at = "192.0.2.20:5061"
+transport = "tls"
+listens = false                    # the system never connects to it
+certificates = "../certificates"   # ca.pem, customer.pem and customer.key
+name = "customer"                  # the name its own certificate is for
+system_name = "sbc.example"        # the name the system's certificate is for
+
+[correlation]                      # its calls share one connection: what tells them apart
+strategy = "to-user"
+```
+
+The calls of the core to the customer are a second file, its ends swapped. `help("lane")` in a
+session ([Test with an AI agent](../../docs/guide/agent-on-the-rig.md)) gives every other key with
+its default.
 
 ## The system
 
@@ -51,9 +85,6 @@ media. The RFC audit of the endpoints' wire found nothing on either call. Its de
 the host other than loopback, which `ext-sip-ip` and `ext-rtp-ip` set to `127.0.0.1` do not
 change. An `o=`
 line identifies the session (RFC 4566 §5.2): no endpoint sends media to it.
-
-A lane's `description` is what an agent and a reader know of its system: this one's says which numbers
-the dialplan takes. State the same of a system that answers 404 to any other.
 
 ## Running it
 
@@ -104,7 +135,7 @@ the base's site (`siprig-site`, `ts/siprig/src/site-main.ts`) over this pack lis
 Campaign page, even never run, with its start: the job it starts is the same campaign run.
 
 A run naming a workspace (`SIPRIG_WORKSPACE`) reads the workspace's lanes in place of the
-pack's: the pack's `lanes/` holds its default lane and part files (ADR-0060 appendix §16), and
+pack's: the pack's `lanes/` holds its default lane and part files, and
 a workspace states its own or none. To run this pack's lane from a workspace, copy
 `lanes/freeswitch.toml` and `targets/container/freeswitch.toml` into it.
 
@@ -122,7 +153,7 @@ a workspace states its own or none. To run this pack's lane from a workspace, co
 
 Both calls reach the one called address, `127.0.0.1:5382`, and run at once. The dialplan keeps
 the dialled number in the Request-URI of the INVITE it sends the called endpoint, so the lane
-states `[correlation] strategy = "ruri-user"` (ADR-0060 appendix §11): each arrival there goes
+states `[correlation] strategy = "ruri-user"`: each arrival there goes
 to the cell that dials its number, and a request tied to no running cell is answered as an
 endpoint knowing no such call answers it, logged, and fails nothing. Each case dials a number of
 its own; two cases dialling one number would run in turn.
@@ -159,8 +190,8 @@ something new. `cells` holds these:
 FreeSWITCH relays each party's audio under an RTP source of its own, another SSRC than the
 endpoint sent, with numbering of its own. Judged by packets (a packet heard where its SSRC,
 sequence number and timestamp are the ones its endpoint sent), each stream would be heard by no
-endpoint. So the lane takes the other model, `audio`, the default of a lane in the short form (ADR-0060
-appendix §11): each listener's packets go through a playout receiver, and the audio sent is compared with
+endpoint. So the lane takes the other model, `audio`, the default of a lane in the short form:
+each listener's packets go through a playout receiver, and the audio sent is compared with
 the audio played out. On this lane each direction is heard from its first frame, with 28 of its
 30 frames played out: 40 ms lost, inside the 200 ms the judgement takes as normal, and each cell
 passes its `media` line.

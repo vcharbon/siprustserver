@@ -1,5 +1,5 @@
 /**
- * The on-demand collectors a cell's lane offers (ADR-0060 appendix §5), one
+ * The on-demand collectors a cell's lane offers (ADR-0060), one
  * button each: a run asks the collector of this one cell now, its
  * attachments land on the cell (`onLanded`, so the list reads them), and its
  * lines are shown here, never merged into the cell's verdict. Nothing renders

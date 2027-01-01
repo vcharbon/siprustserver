@@ -1,5 +1,5 @@
 /**
- * An operation as a step of a case (ADR-0060 appendix §7) on the reference
+ * An operation as a step of a case (ADR-0060) on the reference
  * lane, run by the base's campaign run over the pack's step source
  * (`step-cases.ts`, named by `sources`), through a workspace declaring its tag
  * `alone`. Once Bob received the ACK, the lane's `restart-worker` SIGKILLs the

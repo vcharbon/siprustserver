@@ -1,5 +1,5 @@
 /**
- * A job's pre-checks (`@sip/rig` `PreCheck`, ADR-0060 appendix §3), whoever
+ * A job's pre-checks (`@sip/rig` `PreCheck`, ADR-0060), whoever
  * runs the job (a capture replay, a campaign): the job-scope collectors `at =
  * "before"` the deployment wires over the job's lanes, run before the job's
  * provisioning and its first call, and the `on-demand` ones the job asks for

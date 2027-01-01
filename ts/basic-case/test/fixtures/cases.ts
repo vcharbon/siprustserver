@@ -1,5 +1,5 @@
 /**
- * The two cases of the minimal form (ADR-0060 appendix §17): a case source
+ * The two cases of the minimal form (ADR-0060): a case source
  * yielding `alice calls bob` (answered, the caller hangs up) and `bob is busy`
  * (rejected 486), between the RFC 3261 example parties.
  */

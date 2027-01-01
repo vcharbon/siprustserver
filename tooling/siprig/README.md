@@ -128,7 +128,7 @@ file to the workspace's `.gitignore`. A session is a process of the container, w
 ## A pack's image
 
 The kit stages the pack's tree as the image receives it, reads its `pack.toml` (`@sip/rig`
-`Pack`, ADR-0060 appendix §16) there and refuses, before any build, exit 2, naming the key:
+`Pack`) there and refuses, before any build, exit 2, naming the key:
 a key the schema does not name; a path the manifest names that the staged tree does not
 hold as that key needs it (an ignored file, or one of a nested repository, is not staged),
 or that leads out of it once its links are followed; an `[image] binaries` directory the
@@ -138,10 +138,7 @@ It then builds:
 
 - the pack's tree at `/opt/siprig/pack` (`SIPRIG_PACK`): the files its checkout tracks or
   holds untracked, ignored files left out (the whole directory where it is in no checkout);
-- `[image] packages` installed with `apt-get`;
-- `[image] binaries`, the directory's files with every link followed, into `/opt/siprig/bin`;
-- `[image] setup`, run once in `/opt/siprig/pack` as root, the packages and the tree in
-  place, `SIPRIG_BUILD_CACHE` a directory kept between builds;
+- what its `[image]` table adds;
 - the pack's stamp `<component>.env` (`DIR=/opt/siprig/pack`), `SIPRIG_COMPONENT`, and the
   labels `org.siprig.pack`, `org.siprig.wrapper`, and, for a pack in a checkout,
   `org.siprig.pack.commit`, `org.siprig.pack.dirty` and `org.siprig.pack.diff`, the stamp's
