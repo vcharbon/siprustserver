@@ -39,7 +39,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
             // A rung due goes out BEFORE the turn's steps: its instant was
             // booked first, and the peer paces its own answer off it.
-            if !self.drain_repeats().await {
+            if !self.drain_repeats().await || !self.send_due_copies().await {
                 return false;
             }
             if !self.emit_ready().await {
@@ -255,7 +255,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         if let Some(at) = self.held.as_ref().map(|h| h.release_at) {
             soonest = Some(soonest.map_or(at, |s: Instant| s.min(at)));
         }
-        soonest
+        soonest.map(|at| self.or_copy_due(at))
     }
 
     /// Wait for the first of: the order to hang up, a datagram on any bound

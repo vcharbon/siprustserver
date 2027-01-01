@@ -437,6 +437,13 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   are neither sent nor owed, and a copy the system sends is a `retransmit-count-mismatch` that
   owes 0, or a `copy-over-connection` where no step claims the message. A 2xx to an INVITE and a
   reliable provisional are repeated on every transport.
+- **A party of an authored document (`origin: authored`) sends its own non-INVITE request again**
+  while no final answers it, over UDP: Timer E, T2 once a provisional came, 64·T1 at most (RFC
+  3261 §17.1.2.2). A stated `retransmits` is the count sent instead (0: once), and a message a
+  deviation states as it is sent goes once. These copies are the run's own: recorded as repeats
+  of the step, counted on no ladder, never holding the flow nor the settle; a response one of
+  them draws again is no arrival, in a stated silence included. A captured document sends the
+  copies it states and no other. An INVITE, and what the generic close sends, go once.
 - `retransmit_intervals_ms` states a captured ladder's own pacing; absent, the class's RFC pacing
   applies.
 - A peer that re-ACKs each repeated final on a fresh branch mints distinct datagrams: each ACK is

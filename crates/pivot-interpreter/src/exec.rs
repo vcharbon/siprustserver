@@ -38,6 +38,7 @@ mod ladders;
 mod legs;
 mod omission;
 mod policy;
+mod request_copies;
 mod script_end;
 mod settling;
 mod stall;
@@ -256,6 +257,8 @@ struct Runner<'a, 'p> {
     /// loop, never inside it, so every other leg keeps its own clock while a
     /// ladder runs (§6.9).
     pending_repeats: Vec<PendingRepeat>,
+    /// The requests the run sends again until their final ([`request_copies`]).
+    sent_requests: Vec<request_copies::SentRequest>,
     /// The one datagram a step is holding out on, and when it gives up. At most
     /// one at a time: the hold arbitrates a single instant, and a second hold
     /// would be a queue.
@@ -362,6 +365,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             stated: as_sent::Stated::default(),
             silent_until: None,
             pending_repeats: Vec::new(),
+            sent_requests: Vec::new(),
             held: None,
             injections: injects::Injections::default(),
             mscml_counterparts,

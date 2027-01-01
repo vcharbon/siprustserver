@@ -28,6 +28,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         // agent's own API.
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
+        if self.drawn_again(&message, &bytes) {
+            return true;
+        }
         if sighting.owner == Owner::TxnDuplicate {
             let leg =
                 self.leg_carrying(actor, &inbound).unwrap_or_else(|| "unattributed".to_string());

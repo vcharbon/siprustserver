@@ -48,8 +48,11 @@ impl<'a, 'p> Runner<'a, 'p> {
         };
         let leg = self.leg_carrying(actor, &inbound).unwrap_or_else(|| "unattributed".to_string());
 
-        self.break_silence(actor, &leg, &inbound);
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
+        if self.drawn_again(&message, &bytes) {
+            return;
+        }
+        self.break_silence(actor, &leg, &inbound);
         let repeat = sighting.repeat;
         if sighting.owner == Owner::TxnDuplicate {
             self.count_absorbed(&leg, &inbound, &bytes);
@@ -296,7 +299,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 break;
             }
             // A ladder outliving the flow keeps its own clock here.
-            if !self.drain_repeats().await {
+            if !self.drain_repeats().await || !self.send_due_copies().await {
                 break;
             }
             // Whatever the close still owes goes out BEFORE the loop waits again,
@@ -309,7 +312,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             if let Some(rung) = self.next_repeat() {
                 wake = wake.min(rung);
             }
-            match self.wait(wake).await {
+            match self.wait(self.or_copy_due(wake)).await {
                 // An event past the flow releases nothing: no send is left.
                 Wake::Timer | Wake::HungUp | Wake::Event(_) | Wake::Injected(_) => {}
                 Wake::Message { actor, message } => {
