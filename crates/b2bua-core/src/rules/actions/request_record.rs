@@ -6,7 +6,7 @@
 //! | settled by | relay | own | held |
 //! |---|---|---|---|
 //! | its final | the final is relayed to the originator | nothing more; a 500 behind a later CSeq may send it once more (ADR-0073) | — |
-//! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2); a 500 where it reached nobody on a leg whose session timer runs ([`super::unreached_relay`]) | the method table's own timeout, read by `handle-timeout` | — |
+//! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2); what it draws where it reached nobody on a leg whose session timer runs ([`super::unreached_relay`]) | the method table's own timeout, read by `handle-timeout` | — |
 //! | its leg's end | the method table's owed final (RFC 3261 §8.2.6) | stays until its final or timeout | 487 (§15.1.2) |
 //! | the call's release | as its leg's end | as its leg's end | 487 |
 //! | its deadline | — | — | 500 (RFC 4320 §4.2) |

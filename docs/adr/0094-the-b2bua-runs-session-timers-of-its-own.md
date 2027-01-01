@@ -33,8 +33,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
    it makes none. A bare 2xx leaves it to us, at our interval. Asked an interval under the
    side's floor by a peer without `timer`, we run the floor (RFC 4028 §8.1).
 5. **A refresh is an UPDATE without a body**, when the peer's last `Allow` lists it. Otherwise it is
-   a re-INVITE with the description the peer holds, byte for byte; once the peer has refused a later
-   offer, that description leaves under the version after it. Neither reaches the other party, and the
+   a re-INVITE with the description the peer holds, byte for byte; once a later offer was refused
+   or reached nobody, that description leaves under the version after it. Neither reaches the other party, and the
    media relay is told of neither. One due while another exchange is open on the dialog waits 10 s.
 6. **A peer's UPDATE without a body is answered here.** Any offer is relayed, and its 2xx refreshes
    both legs; 11 says what becomes of one that reaches nobody.
@@ -88,7 +88,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
 - **L7.** A route applied after a callee's refusal gives the caller no timer: where the first stated
   none, a `timer` she requires is neither served nor refused 420.
 - **L8.** A relayed request that draws silence ends the call at Timer F or B, a timer running or not:
-  one written to a connection that then broke is such a request.
+  one written to a connection that then broke is such a request. So does a 200 of 11 that draws no
+  ACK.
 - **L9.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
   when the second INVITE fails.
 - **L10.** While a party is away, an offer that changes anything (a hold, a codec, an address, or one
@@ -98,6 +99,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
   offer until the callee answers: at a short interval her own expiry may end the call before.
 - **L12.** At equal intervals our re-INVITE to one party and the relayed one of the other fall due
   together. Each period one draws 491, and its retry passes.
+- **L13.** After an offer that reached nobody, the next to cross may raise the `o=` version by more
+  than one (RFC 3264 §8).
 
 ## Considered
 
@@ -105,5 +108,3 @@ come back before it. Relayed between the parties, it runs only where both suppor
   deployment may want the timer on both.
 - **A new leg after a 422.** The call does not keep what the route stated for the leg, and the
   failure would be told as an attempt.
-- **A refresh deadline kept on the leg.** The ledger already moves every deadline with the clock frame
-  of the node that serves the call (ADR-0055 §9).

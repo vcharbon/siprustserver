@@ -103,3 +103,7 @@ pub(crate) fn changes_nothing(
         .is_some_and(|theirs| sip_message::sdp_media_equivalent(offer, &theirs))
         && answers_as_it_stands(offer, held)
 }
+
+#[cfg(test)]
+#[path = "refresh_offer_tests.rs"]
+mod tests;
