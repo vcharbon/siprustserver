@@ -82,6 +82,11 @@ const PROBES: &[Probe] = &[
         kept: &["a=fmtp:101 0-15;caller=", ";at=", ";by="],
     },
     Probe {
+        lines: &["a=fmtp:101 0-15;caller=15552010123"],
+        gone: &["5552010123"],
+        kept: &["a=fmtp:101 0-15;caller="],
+    },
+    Probe {
         lines: &["a=fmtp:101 ref=+835552010123;to=sip:5553@pc7.notreal-op.zz"],
         gone: &["5552010123", "5553", "notreal-op"],
         kept: &["a=fmtp:101 ref=+", ";to=sip:"],
