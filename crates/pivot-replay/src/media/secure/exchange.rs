@@ -120,7 +120,11 @@ pub(in crate::media) struct Exchange {
     /// The latest last: of each method one way of a dialog those that await
     /// their final response, and the latest.
     asked: Vec<Asked>,
+    /// Those of the latest INVITE.
     late: Vec<Late>,
+    /// The place of each INVITE before it whose late offer was answered, and
+    /// the dialog that was on.
+    past: Vec<(u64, DialogId)>,
 }
 
 impl Exchange {
@@ -221,7 +225,8 @@ impl Exchange {
             None => (None, None),
         };
         if method == "INVITE" {
-            self.late.clear();
+            let answered = self.late.drain(..).filter(|late| late.answered);
+            self.past.extend(answered.map(|late| (late.invite, late.dialog)));
         }
         self.asked.retain(|asked| !(of(asked) && asked.ended));
         let ended = method == "ACK";
@@ -267,8 +272,9 @@ impl Exchange {
     }
 
     /// The response to the INVITE at `invite`, which made no offer, states
-    /// `stated`: an offer, but where one was answered. One it repeats is made
-    /// as late as this response: only a reliable one makes it.
+    /// `stated`: an offer, but where one was answered, which it repeats
+    /// whatever crossed since (RFC 3261 §13.2.1). One not answered that it
+    /// repeats is made as late as this response: only a reliable one makes it.
     fn offers_late(
         &mut self,
         dir: Dir,
@@ -276,6 +282,9 @@ impl Exchange {
         (invite, made_by): (u64, Option<u64>),
         stated: Vec<u8>,
     ) -> Option<Told> {
+        if self.past.iter().any(|(at, on)| *at == invite && on == dialog) {
+            return None;
+        }
         let place = self.next_place();
         let at = self.late.iter().position(|late| late.dir == dir && late.dialog == *dialog);
         if let Some(late) = at.and_then(|at| self.late.get_mut(at)) {
