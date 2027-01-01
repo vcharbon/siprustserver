@@ -1,8 +1,12 @@
 //! The descriptions of a secured party: its keys drawn and stated. A key
 //! belongs to the text it is stated in: the same text again states it
-//! again, and another is another draw.
+//! again, and another is another draw, but where it answers the same offer
+//! from the same address (RFC 3261 §13.2.1).
+
+use std::net::SocketAddr;
 
 use sip_message::sdp_doc::{parse_sdp_body, MediaLine};
+use sip_message::sdp_stream::first_audio_stream;
 use srtp::{sdes, MasterKey, Suite};
 
 use super::description::{covered, secured, Cover};
@@ -15,7 +19,23 @@ use super::LegSrtp;
 #[derive(Clone)]
 struct Written {
     text: String,
+    /// The offer it answers; `None` where it is one.
+    answers: Option<Vec<u8>>,
     draw: u64,
+}
+
+impl Written {
+    /// Whether its draw is that of `own` too, the answer to the offer
+    /// `answers` where it is one.
+    fn is_of(&self, own: &str, answers: Option<&[u8]>) -> bool {
+        let answers_it = answers.is_some() && self.answers.as_deref() == answers;
+        self.text == own || (answers_it && rtp_of(&self.text) == rtp_of(own))
+    }
+}
+
+/// Where the party takes its audio, by its description `own`.
+fn rtp_of(own: &str) -> Option<SocketAddr> {
+    first_audio_stream(own.as_bytes())?.rtp
 }
 
 /// What a party of a leg stated so far.
@@ -44,7 +64,7 @@ impl Writer {
     /// `own` as an offer: a line per suite, in order, tagged from 1 (RFC 4568
     /// §5.1.1).
     pub(super) fn offer(&mut self, own: &str) -> String {
-        let draw = self.draw_of(own, false);
+        let draw = self.draw_of(own, None, false);
         covered(own, |index, transport| {
             let stated = |(at, suite): (usize, &Suite)| {
                 format!("a=crypto:{} {} {}", at + 1, suite.name(), self.key(*suite, draw, index))
@@ -60,7 +80,7 @@ impl Writer {
     /// offered without SRTP, or with no line it takes, refused. Where the
     /// system `moved`, a key is drawn whatever the text.
     pub(super) fn answer(&mut self, own: &str, offer: &[u8], moved: bool) -> String {
-        let draw = self.draw_of(own, moved);
+        let draw = self.draw_of(own, Some(offer), moved);
         let offered = parse_sdp_body(offer).map(|doc| doc.media).unwrap_or_default();
         covered(own, |index, transport| {
             secured(transport)?;
@@ -96,16 +116,18 @@ impl Writer {
         self.before = None;
     }
 
-    /// The draw of the keys of `own`: that of its last description where the
-    /// text is the same and no `new` one is called for.
-    fn draw_of(&mut self, own: &str, new: bool) -> u64 {
-        if let Some(last) = self.last.as_ref().filter(|last| !new && last.text == own) {
+    /// The draw of the keys of `own`, the answer to the offer `answers` where
+    /// it is one: that of its last description where the key is the same and
+    /// no `new` one is called for.
+    fn draw_of(&mut self, own: &str, answers: Option<&[u8]>, new: bool) -> u64 {
+        if let Some(last) = self.last.as_ref().filter(|last| !new && last.is_of(own, answers)) {
             return last.draw;
         }
         self.draws += 1;
         let streams = parse_sdp_body(own.as_bytes()).map_or(0, |doc| doc.media.len());
         self.streams = self.streams.max(streams);
-        self.before = self.last.replace(Written { text: own.to_string(), draw: self.draws });
+        let (text, answers) = (own.to_string(), answers.map(<[u8]>::to_vec));
+        self.before = self.last.replace(Written { text, answers, draw: self.draws });
         self.draws
     }
 
