@@ -7,6 +7,7 @@ mod numbers;
 mod refused;
 mod renewed;
 mod scene;
+mod shares;
 mod statements;
 
 pub use scene::{key, keystream, payload, rtcp, rtp, sealed_by};
