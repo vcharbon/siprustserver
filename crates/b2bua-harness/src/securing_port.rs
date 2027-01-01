@@ -3,6 +3,8 @@
 //! commands say of keys is asserted against it, on a relay that knows none.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -69,8 +71,8 @@ pub enum Renewals {
 }
 
 /// How a far address stated its side's security, the keys as a description
-/// writes them (`inline:…`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// writes them (`inline:…`). Printed, each key is a digest of itself.
+#[derive(Clone, PartialEq, Eq)]
 pub enum ToldSecurity {
     Plain,
     /// Secured, and closed.
@@ -79,6 +81,23 @@ pub enum ToldSecurity {
         party: String,
         ours: String,
     },
+}
+
+impl fmt::Debug for ToldSecurity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digest = |key: &String| {
+            let mut hasher = DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        match self {
+            Self::Plain => f.write_str("Plain"),
+            Self::Closed => f.write_str("Closed"),
+            Self::Keyed { party, ours } => {
+                write!(f, "Keyed {{ party: {:x}, ours: {:x} }}", digest(party), digest(ours))
+            }
+        }
+    }
 }
 
 impl FakeSecuringPort {

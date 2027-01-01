@@ -11,7 +11,7 @@ use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, B2buaSutBuilder, FakeSecuringPort, ToldSecurity};
 use call::features::FeatureActivations;
 use scenario_harness::run::RunReport;
-use scenario_harness::WaiverScope;
+use scenario_harness::{Harness, WaiverScope};
 use srtp::{sdes, MasterKey, Suite};
 
 use crate::scene::Anchored;
@@ -66,13 +66,19 @@ impl Secured {
 
     /// The scene `name`, its B2BUA the one `build` makes from bob's port.
     pub async fn deciding(name: &str, build: impl FnOnce(u16) -> B2buaSutBuilder) -> Self {
+        Self::deciding_on(Harness::new(name), build).await
+    }
+
+    /// [`deciding`](Self::deciding) on the harness `h`: a fabric of the test's
+    /// own.
+    pub async fn deciding_on(h: Harness, build: impl FnOnce(u16) -> B2buaSutBuilder) -> Self {
         let mut kept = None;
         let keyed = |anchor| {
             let port = FakeSecuringPort::over(Arc::new(anchor));
             kept = Some(port.clone());
             port as Arc<dyn AnchorPort>
         };
-        let anchored = Anchored::through(name, 8, keyed, build).await;
+        let anchored = Anchored::through_on(h, 8, keyed, build).await;
         Self { anchored, port: kept.expect("the scene made its port") }
     }
 

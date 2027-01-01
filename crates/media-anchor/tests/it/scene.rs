@@ -170,6 +170,17 @@ impl Anchored {
         Self::built_on(h, pairs, bound, |recorded| recorded, |anchor| Arc::new(anchor), route).await
     }
 
+    /// [`through`](Self::through) on the harness `h`.
+    pub async fn through_on(
+        h: Harness,
+        pairs: u16,
+        port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
+        build: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
+        let bound = NoticeInbox::DEFAULT_BOUND;
+        Self::built_on(h, pairs, bound, |recorded| recorded, port, build).await
+    }
+
     /// [`on_network`](Self::on_network) on the harness `h`, the B2BUA's
     /// notice inbox holding `bound` notices.
     async fn built_on(
