@@ -6,6 +6,7 @@ use b2bua::anchor::AnchorSideId;
 use b2bua_harness::settle_until;
 use srtp::Suite;
 
+use crate::rekeyed::renewed;
 use crate::reoffer::REOFFER;
 use crate::scene::{ANSWER, HOP, OFFER};
 use crate::sealed_keys::{encoded, Canary};
@@ -23,7 +24,8 @@ fn granted(secured: &Secured, side: AnchorSideId) -> Vec<Canary> {
 }
 
 /// A traced call with a re-INVITE to a new address, under a new key of the
-/// secured party's, either side secured: the relay's keys and the party's are
+/// secured party's, either side secured, alice's renewed as she moves: the
+/// relay's keys, those a renewal replaced included, and the party's are
 /// on that party's wire, and absent from the record, the trace, the log, what
 /// is printed of the relay's openings and commands, the CDR, the metrics and
 /// every message given to the other party. The record and the trace name the
@@ -52,6 +54,7 @@ async fn a_granted_key_is_on_the_wire_of_its_own_side_alone() {
         let mut to_alice = vec![call.expect(200).await.image().to_vec()];
         let mut dialog = call.ack().await;
         scene.bob.receive("ACK").await;
+        let opened = granted(&secured, side);
         let mut reinvite = dialog.reinvite(Some(&write(by_alice, REOFFER, &second))).await;
         let mut uas = scene.bob.receive("INVITE").await;
         to_bob.push(uas.request().image().to_vec());
@@ -86,7 +89,8 @@ async fn a_granted_key_is_on_the_wire_of_its_own_side_alone() {
         places.extend(plain.into_iter().map(|image| ("the other party's wire", image)));
         let suite = Suite::from_name(GCM_256).unwrap();
         let hers = [&first, &second].map(|params| Canary::stated(suite, params));
-        for key in granted(&secured, side).iter().chain(&hers) {
+        assert_eq!(renewed(&secured).is_empty(), !by_alice, "alice alone moves");
+        for key in opened.iter().chain(&granted(&secured, side)).chain(&hers) {
             for (place, text) in &places {
                 key.is_absent(place, text);
             }

@@ -4,8 +4,8 @@
 //! every step each side was last told what the test's own table holds of its
 //! party, no key of the relay's was used again once left, and a renewal was
 //! asked for each move taken and for nothing else. The last move of a case
-//! may meet a relay that renews none: the call ends, the relay told nothing
-//! more. Each case is a full call, its session released, the RFC audit on.
+//! may meet a relay that refuses, does not answer, grants past the bound or
+//! repeats its keys: the call ends, the relay told nothing more. Each case is a full call, its session released, the RFC audit on.
 //!
 //! `RENEWAL_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..RENEWAL_PROPERTY_CASES` (default [`CASES`]) run in turn.
@@ -170,7 +170,12 @@ async fn run(seed: u64) {
         let moved = parties[by].key.is_some() && parties[by].port != before[by].port;
         if moved && draw.chance(1, 6) {
             let told = secured.port.stated();
-            let how = if draw.chance(1, 2) { Renewals::Refused } else { Renewals::Unanswered };
+            let how = match draw.below(4) {
+                0 => Renewals::Refused,
+                1 => Renewals::Unanswered,
+                2 => Renewals::GrantedAfter(HOP * 10),
+                _ => Renewals::Repeated,
+            };
             secured.port.answer_renewals(how);
             let by_party = (&mut dialogs[by], agents[by]);
             fails(&secured, by_party, agents[to], (&offer, &answer)).await;
