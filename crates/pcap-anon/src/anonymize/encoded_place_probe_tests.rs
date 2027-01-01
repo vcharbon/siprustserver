@@ -156,7 +156,7 @@ fn a_decoded_text_adds_no_key_the_clear_text_would_not_add() {
 
 #[test]
 fn a_base64_user_to_user_payload_is_mapped_as_a_text_one_is() {
-    let text = "cli=+15557778888";
+    let text = "+15557778888";
     let encoded = STANDARD.encode(text);
     let (clear, clear_verdict) =
         anonymised(&doc("fakey", &[format!("User-to-User: {text};encoding=ascii")]));

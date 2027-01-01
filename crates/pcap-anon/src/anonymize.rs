@@ -482,9 +482,13 @@ mod framing_probe_tests;
 #[cfg(test)]
 mod kept_text_probe_tests;
 #[cfg(test)]
+mod media_line_probe_tests;
+#[cfg(test)]
 mod media_names_probe_tests;
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod payload_probe_tests;
 #[cfg(test)]
 mod protocol_text_probe_tests;
 #[cfg(test)]

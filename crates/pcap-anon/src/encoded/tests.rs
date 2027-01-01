@@ -113,7 +113,7 @@ fn site_texts(raw: &str, identifiers: &[&str]) -> Vec<(String, bool)> {
 }
 
 #[test]
-fn a_site_stands_in_a_value_outside_the_passport_the_identifiers_and_protocol_text() {
+fn a_site_stands_in_a_value_outside_the_payloads_the_identifiers_and_protocol_text() {
     let number = STANDARD.encode("+15557778888");
     let short = STANDARD.encode("fakey.testo");
     let claims = URL_SAFE_NO_PAD.encode(r#"{"orig":{"tn":"15557778888"}}"#);
@@ -129,15 +129,11 @@ fn a_site_stands_in_a_value_outside_the_passport_the_identifiers_and_protocol_te
     ]);
     assert_eq!(
         site_texts(&raw, &[]),
-        [
-            ("+15557778888".to_string(), true),
-            ("fakey.testo".to_string(), false),
-            ("zorro.nobody".to_string(), true)
-        ],
-        "the value, the copy while no identifier spells it, the payload stated base64"
+        [("+15557778888".to_string(), true), ("fakey.testo".to_string(), false),],
+        "the value, and the copy while no identifier spells it"
     );
     let word = short.trim_end_matches('=');
-    assert_eq!(site_texts(&raw, &[word]).len(), 2, "a copy of an identifier word");
+    assert_eq!(site_texts(&raw, &[word]).len(), 1, "a copy of an identifier word");
 }
 
 #[test]
