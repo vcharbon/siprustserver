@@ -41,6 +41,7 @@ impl HeldBytes for WaiverScope {
             ssrc: _,
             opened_by,
             cut_until_ms: _,
+            seen_from_ms: _,
             justification,
         } = self;
         rule.held_bytes()

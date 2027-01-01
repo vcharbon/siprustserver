@@ -252,7 +252,12 @@ fn a_waiver_of_a_media_kind_and_stream_covers_that_flow_alone() {
     let waivers =
         [WaiverState::new(narrowed.of_kind("not-forwarded").on_stream(0x1234).conditional())];
     let found = vec![media_finding(rule, "203.0.113.1:30002"); 4];
-    let shape = |kind, ssrc| MediaShape { kind, ssrc: Some(ssrc), arrived_until_ms: None };
+    let shape = |kind, ssrc| MediaShape {
+        kind,
+        ssrc: Some(ssrc),
+        arrived_until_ms: None,
+        seen_at_ms: None,
+    };
     let shapes =
         [shape("not-forwarded", 0x1234), shape("not-forwarded", 0x5678), shape("released", 0x1234)];
     let out = apply_media_waivers(&found, &shapes, &waivers, &map, &sut);
@@ -271,14 +276,23 @@ fn a_cut_waiver_covers_the_cut_arrived_by_its_bound_and_nothing_after() {
     map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
     let sut = HashSet::from(["relay".to_string()]);
     let rule = "media-pass-through";
-    let cut =
-        |at| MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), arrived_until_ms: Some(at) };
+    let cut = |at| MediaShape {
+        kind: CUT_AT_START,
+        ssrc: Some(0x1234),
+        arrived_until_ms: Some(at),
+        seen_at_ms: None,
+    };
     let found = vec![media_finding(rule, "203.0.113.1:30002"); 2];
     let bounded = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
     let waivers = [WaiverState::new(bounded.cut_until(1000).on_stream(0x1234))];
     let out = apply_media_waivers(&found, &[cut(1000), cut(1001)], &waivers, &map, &sut);
     assert_eq!(out.gating.len(), 1, "the cut arrived after the bound stays");
-    let middle = MediaShape { kind: LOST_IN_MIDDLE, ssrc: Some(0x1234), arrived_until_ms: None };
+    let middle = MediaShape {
+        kind: LOST_IN_MIDDLE,
+        ssrc: Some(0x1234),
+        arrived_until_ms: None,
+        seen_at_ms: None,
+    };
     let any = [WaiverState::new(WaiverScope::rule(rule, "any").on_party("relay").conditional())];
     let out = apply_media_waivers(&found, &[cut(0), middle], &any, &map, &sut);
     assert_eq!(out.gating.len(), 2, "a waiver naming no kind covers no figure of the measure");
@@ -299,7 +313,12 @@ fn a_cut_waiver_whose_bound_is_not_derived_covers_no_cut() {
     map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
     let sut = HashSet::from(["relay".to_string()]);
     let rule = "media-pass-through";
-    let cut = MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), arrived_until_ms: Some(0) };
+    let cut = MediaShape {
+        kind: CUT_AT_START,
+        ssrc: Some(0x1234),
+        arrived_until_ms: Some(0),
+        seen_at_ms: None,
+    };
     let opening = Transaction::new("b-leg", 1, "INVITE");
     let named = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
     let waivers = [WaiverState::new(named.cut_until_answered(opening).on_stream(0x1234))];
@@ -350,4 +369,26 @@ fn on_the_load_lane_the_unrecorded_peer_is_the_sut() {
     assert!(!covered(&WaiverScope::rule(rule, "any"), &by_sut, &entries, &attr));
     let named = WaiverScope::rule(rule, "the SUT").on_party(UNRECORDED);
     assert!(covered(&named, &by_sut, &entries, &attr));
+}
+
+/// A waiver that starts at an instant covers what was first seen from then
+/// on, and nothing seen before it.
+#[test]
+fn a_media_waiver_that_starts_covers_nothing_seen_before() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-sequence";
+    let seen = |at| MediaShape {
+        kind: "gap",
+        ssrc: Some(0x1234),
+        arrived_until_ms: None,
+        seen_at_ms: Some(at),
+    };
+    let found =
+        [media_finding(rule, "203.0.113.1:30002"), media_finding(rule, "203.0.113.1:30002")];
+    let scope = WaiverScope::rule(rule, "the relay closes the side of a hold").on_party("relay");
+    let waivers = [WaiverState::new(scope.of_kind("gap").seen_from(2_000))];
+    let out = apply_media_waivers(&found, &[seen(1_999), seen(2_000)], &waivers, &map, &sut);
+    assert_eq!((out.gating.len(), out.sut[rule]), (1, 1));
 }

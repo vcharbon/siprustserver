@@ -89,6 +89,9 @@ pub struct WaiverScope {
     /// as it registers the waiver; `None` until then, and a cut waiver
     /// without it covers no cut.
     pub(crate) cut_until_ms: Option<u64>,
+    /// A media waiver's start: the trace's instant, in milliseconds, before
+    /// which no finding it covers was first seen; `None` = the run's.
+    pub(crate) seen_from_ms: Option<u64>,
     /// Human-readable reason (surfaced on registration / in the report).
     pub(crate) justification: String,
 }
@@ -110,6 +113,7 @@ impl WaiverScope {
             ssrc: None,
             opened_by: None,
             cut_until_ms: None,
+            seen_from_ms: None,
             justification: justification.into(),
         }
     }
@@ -207,6 +211,15 @@ impl WaiverScope {
     /// and nothing else of the same party.
     pub fn on_stream(mut self, ssrc: u32) -> Self {
         self.ssrc = Some(ssrc);
+        self
+    }
+
+    /// Narrow a media waiver to the findings first seen at the trace's instant
+    /// `at_ms`, in milliseconds, or later: what one step of a run is known to
+    /// do, and no step before it. A flow's findings of one kind are one
+    /// finding, seen when the first was.
+    pub fn seen_from(mut self, at_ms: u64) -> Self {
+        self.seen_from_ms = Some(at_ms);
         self
     }
 
@@ -412,11 +425,13 @@ pub(crate) struct MediaShape<'a> {
     pub kind: &'a str,
     pub ssrc: Option<u32>,
     pub arrived_until_ms: Option<u64>,
+    /// The instant it was first seen; `None` for one of the media measure.
+    pub seen_at_ms: Option<u64>,
 }
 
-/// Whether `w`'s kind and stream narrowings admit a finding of `shape`: a
-/// waiver with neither admits any finding but the media measure's; one
-/// naming either admits a media finding of that kind and stream alone. A
+/// Whether `w`'s kind, stream and start narrowings admit a finding of `shape`: a
+/// waiver with none admits any finding but the media measure's; one naming
+/// any admits a media finding of that kind and stream, seen since, alone. A
 /// finding of the measure is admitted by a waiver naming its shape alone,
 /// and a cut at the start by one whose bound its last packet reached the
 /// element by.
@@ -432,9 +447,11 @@ fn admits(w: &WaiverScope, shape: Option<MediaShape>) -> bool {
                 || w.cut_until_ms
                     .zip(shape.arrived_until_ms)
                     .is_some_and(|(until, arrived)| arrived <= until);
-            kind && bounded && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
+            let since =
+                w.seen_from_ms.is_none_or(|from| shape.seen_at_ms.is_some_and(|seen| seen >= from));
+            kind && bounded && since && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
         }
-        None => w.kind.is_none() && w.ssrc.is_none(),
+        None => w.kind.is_none() && w.ssrc.is_none() && w.seen_from_ms.is_none(),
     }
 }
 

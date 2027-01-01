@@ -114,7 +114,7 @@ fn kept(
         let figure =
             format!("{CUT_AT_START}: {flow}: kept {count} owed {what}; {}", cut.cut_figure());
         let arrived_until_ms = arrived.last().copied();
-        let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms };
+        let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms, seen_at_ms: None };
         let verdict = quality.judge_cut(&cut);
         judged.push(stated(
             Kind::PassThroughNotForwarded,
@@ -134,7 +134,7 @@ fn kept(
         judged.push(stated(
             Kind::PassThroughNotForwarded,
             ends(),
-            MediaShape { kind: LOST_IN_MIDDLE, ssrc, arrived_until_ms: None },
+            MediaShape { kind: LOST_IN_MIDDLE, ssrc, arrived_until_ms: None, seen_at_ms: None },
             verdict.detail_of(figure),
         ));
     }
@@ -158,7 +158,7 @@ fn before(report: &Report, finding: &Finding, quality: &ListenerQuality) -> Judg
     let ends = (finding.from.to_string(), finding.to.to_string());
     let verdict = quality.judge_cut(&measured);
     let ssrc = finding.ssrc.map(|s| s.get());
-    let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms: None };
+    let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms: None, seen_at_ms: None };
     stated(Kind::BeforeDescription, ends, shape, verdict.detail_of(figure))
 }
 
