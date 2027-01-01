@@ -12,6 +12,13 @@
 //! side, its IP and the side's RTP port. A failed side B releases side A
 //! first.
 //!
+//! A side is opened as it is asked or refused: secured where the port serves that
+//! ([`RelayAnchor::securing`]), on an interface it serves
+//! ([`RelayAnchor::serving`]). A secured side is granted the keys the relay drew
+//! for it, the same to an `Open` repeated, others to a `Renew`, and is stated under
+//! the one of them the command names, by its name and its value, with its party's.
+//! One asked otherwise than it is held is refused, the session staying as it is.
+//!
 //! Each command the B2BUA sends is run against the relay as it is sent: a
 //! side's far address is stated with the RTCP address and the direction the
 //! command names, so the relay withholds RTP from a party that receives
@@ -56,19 +63,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, GrantedKeys, Open, OpenSide,
+    Probe, RelayKey, Renew, SideSecurity, Unreachable,
 };
 use commands::Counters;
-use media_relay::{RelayClosed, RelayHandle};
+use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle};
 use media_relay_core::{SessionId, Side};
+use srtp::Suite;
 
-/// A relay driven as a media port. Clones share the relay and the counters.
+/// A relay driven as a media port, its sides in the clear and on no interface of
+/// a name, unless it is made to serve more: what it does not serve it refuses.
+/// Clones share the relay and the counters.
 #[derive(Debug, Clone)]
 pub struct RelayAnchor {
     relay: RelayHandle,
     ip: IpAddr,
     pair: Arc<str>,
     secures: bool,
+    interfaces: Arc<BTreeSet<String>>,
     counters: Arc<Counters>,
 }
 
@@ -76,21 +88,20 @@ impl RelayAnchor {
     /// A port on `relay`, the relay pair named `pair`, whose ports are on
     /// `ip`. Every port on one relay is given its one pair name.
     pub fn new(relay: RelayHandle, ip: IpAddr, pair: impl Into<Arc<str>>) -> Self {
-        Self {
-            relay,
-            ip,
-            pair: pair.into(),
-            secures: false,
-            counters: Arc::new(Counters::default()),
-        }
+        let (interfaces, counters) = (Arc::default(), Arc::default());
+        Self { relay, ip, pair: pair.into(), secures: false, interfaces, counters }
     }
 
+    /// This port, granting secured sides too
+    /// ([`secures_media`](AnchorPort::secures_media)).
     pub fn securing(self) -> Self {
         Self { secures: true, ..self }
     }
 
-    pub fn serving<I: Into<String>>(self, _interfaces: impl IntoIterator<Item = I>) -> Self {
-        self
+    /// This port, a side named one of `interfaces` being served on the one
+    /// address it has.
+    pub fn serving<I: Into<String>>(self, interfaces: impl IntoIterator<Item = I>) -> Self {
+        Self { interfaces: Arc::new(interfaces.into_iter().map(Into::into).collect()), ..self }
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -121,6 +132,34 @@ impl RelayAnchor {
     fn at(&self, port: u16) -> SocketAddr {
         SocketAddr::new(self.ip, port)
     }
+
+    /// The suites a side asked as `side` is keyed under, where this port serves
+    /// what it asks.
+    fn served(&self, side: &OpenSide) -> Result<Vec<Suite>, AnchorRefused> {
+        if let Some(name) = side.interface.as_deref().filter(|name| !self.serves(name)) {
+            return Err(AnchorRefused(format!("the relay serves no interface {name:?}")));
+        }
+        self.suites(&side.security)
+    }
+
+    fn serves(&self, interface: &str) -> bool {
+        self.interfaces.contains(interface)
+    }
+
+    fn suites(&self, security: &SideSecurity) -> Result<Vec<Suite>, AnchorRefused> {
+        let Some(asked) = security.suites() else { return Ok(Vec::new()) };
+        if !self.secures {
+            return Err(AnchorRefused("the relay secures no side".to_owned()));
+        }
+        let suites = asked.iter().map(|suite| Suite::from_name(suite.name()));
+        let suites = suites.collect::<Option<Vec<_>>>().filter(|suites| !suites.is_empty());
+        suites.ok_or_else(|| AnchorRefused("a suite the relay does not serve".to_owned()))
+    }
+}
+
+/// What `grant` is to the B2BUA.
+fn keys(granted: Vec<GrantedKey>) -> Vec<RelayKey> {
+    granted.into_iter().map(|GrantedKey { tag, key }| RelayKey { tag, key }).collect()
 }
 
 /// The relay closed: no command reaches it.
@@ -137,16 +176,29 @@ impl AnchorPort for RelayAnchor {
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         let name = open.session.as_str();
         let session = session_id::of(name);
-        let a = self.relay.open(session, name, Side::A).await;
+        let (caller, callee) = (self.served(&open.caller)?, self.served(&open.callee)?);
+        let a = self.relay.open_secured(session, name, Side::A, &caller).await;
         let a = a.map_err(|e| AnchorRefused(e.to_string()))?;
-        let b = match self.relay.open(session, name, Side::B).await {
+        let b = match self.relay.open_secured(session, name, Side::B, &callee).await {
             Ok(b) => b,
+            Err(held @ AllocateFailure::HeldOtherwise) => {
+                return Err(AnchorRefused(held.to_string()));
+            }
             Err(e) => {
                 let _ = self.relay.release(session).await;
                 return Err(AnchorRefused(e.to_string()));
             }
         };
-        Ok(AnchorGrant::plain(self.at(a.rtp), self.at(b.rtp)))
+        let granted = AnchorGrant::plain(self.at(a.ports.rtp), self.at(b.ports.rtp));
+        let keys = GrantedKeys { caller: keys(a.keys), callee: keys(b.keys) };
+        Ok(AnchorGrant { keys, ..granted })
+    }
+
+    async fn renew(&self, renew: &Renew) -> Result<Vec<RelayKey>, AnchorRefused> {
+        let suites = self.suites(&renew.security)?;
+        let (session, side) = (session_id::of(&renew.session), commands::relay_side(renew.side));
+        let renewed = self.relay.renew(session, side, &suites).await;
+        renewed.map(keys).map_err(|e| AnchorRefused(e.to_string()))
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {

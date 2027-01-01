@@ -1,15 +1,19 @@
 //! The port's commands as the relay runs them, each answered and counted.
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorSideId, Answer, Direction, MediaSource, NoticeAddress, SessionReport,
-    SideReport, Tally, Unreachable,
+    AnchorCommand, AnchorSideId, Answer, Direction, FarKeys, FarSecurity, MediaSource,
+    NoticeAddress, SessionReport, SideReport, Tally, Unreachable,
 };
-use media_relay::{ExpectFarFailure, RelayHandle};
+use media_relay::{ExpectFarFailure, RelayHandle, StatedKeys};
 use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side, Source};
 
 use crate::session_id;
+
+/// The port a side that carries nothing is stated at: any but 0 (RFC 863).
+const DISCARD: u16 = 9;
 
 /// What the port counts.
 #[derive(Debug, Default)]
@@ -41,7 +45,25 @@ pub(crate) async fn perform(
                 source: relay_source(far.source),
             };
             let notices = far.notices.as_ref().map(NoticeAddress::as_str);
-            match relay.expect_far_notifying(session, relay_side(far.side), stated, notices).await {
+            let side = relay_side(far.side);
+            let answered = match &far.security {
+                FarSecurity::Plain => {
+                    relay.expect_far_notifying(session, side, stated, notices).await
+                }
+                FarSecurity::Secured(None) => {
+                    relay.expect_secured_far(session, side, closing(), None, notices).await
+                }
+                FarSecurity::Secured(Some(keys)) => match stated_keys(keys) {
+                    Ok(keys) => {
+                        relay.expect_secured_far(session, side, stated, Some(keys), notices).await
+                    }
+                    Err(why) => {
+                        counters.refused.fetch_add(1, Ordering::Relaxed);
+                        return Ok(Answer::Refused(why.to_owned()));
+                    }
+                },
+            };
+            match answered {
                 Ok(_) => Ok(Answer::Taken),
                 Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => {
                     counters.not_held.fetch_add(1, Ordering::Relaxed);
@@ -67,6 +89,26 @@ pub(crate) async fn perform(
         counters.refused.fetch_add(1, Ordering::Relaxed);
     }
     answer
+}
+
+/// The far address of a side that carries nothing.
+fn closing() -> FarAddress {
+    FarAddress {
+        rtp: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DISCARD),
+        rtcp: None,
+        direction: media_relay_core::Direction::Inactive,
+        source: Source::Stated,
+    }
+}
+
+/// `keys` as the relay is stated them, both being here and of the suite they
+/// name.
+fn stated_keys(keys: &FarKeys) -> Result<StatedKeys, &'static str> {
+    let (party, ours) = keys.both().ok_or("a key of the side is not at hand")?;
+    if [party, ours].iter().any(|key| key.suite().name() != keys.suite.name()) {
+        return Err("a key of the side is of another suite");
+    }
+    Ok(StatedKeys { tag: keys.relay_tag, ours: ours.clone(), party: party.clone() })
 }
 
 /// The B2BUA's report of the relay's `report`, its side A the caller's.
@@ -103,7 +145,7 @@ fn relay_source(source: MediaSource) -> Source {
 }
 
 /// The relay side facing the B2BUA's side `side`.
-fn relay_side(side: AnchorSideId) -> Side {
+pub(crate) fn relay_side(side: AnchorSideId) -> Side {
     match side {
         AnchorSideId::Caller => Side::A,
         AnchorSideId::Callee => Side::B,
