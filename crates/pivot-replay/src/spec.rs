@@ -13,6 +13,9 @@ use pivot_schema::scoping::CheckClass;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod srtp;
+pub use srtp::{SrtpEnd, SrtpEnds, SrtpSuite};
+
 /// The driver-compiled overlay: the `RunConfig` fields only a §4.3 compiler (or
 /// a hand-authored pilot spec) can state. Field semantics are
 /// `pivot_schema::bundle::RunConfig`'s; the lane fills in the rest.
@@ -266,6 +269,10 @@ pub struct HostedBlock {
     /// Read only where the audio model judges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playout_depth_ms: Option<u64>,
+    /// The ends whose media is SRTP, read only under the `shape` media;
+    /// absent, both are RTP.
+    #[serde(default, skip_serializing_if = "SrtpEnds::is_rtp")]
+    pub srtp: SrtpEnds,
 }
 
 impl HostedBlock {
@@ -329,6 +336,10 @@ pub struct SimulatedBlock {
     /// The audio model's playout depth in ms; absent, the receiver's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playout_depth_ms: Option<u64>,
+    /// The ends whose media is SRTP, read only under the `shape` media;
+    /// absent, both are RTP.
+    #[serde(default, skip_serializing_if = "SrtpEnds::is_rtp")]
+    pub srtp: SrtpEnds,
 }
 
 impl SimulatedBlock {

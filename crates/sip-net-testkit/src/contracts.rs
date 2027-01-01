@@ -44,6 +44,7 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
+use crate::media_view::Beneath;
 use sip_net::stream::ByteStreams;
 use sip_net::{BindStreamOpts, Origin, Recipient, StreamCounters};
 
@@ -437,16 +438,22 @@ impl RecordingSignalingNetwork {
     /// Bind `opts` on `plane`: a SIP bind records everything it exchanges
     /// as SIP events; a media bind records what it exchanges with another
     /// media bind on the media plane, and the rest as a SIP bind does.
+    /// `beneath`, where given, stands between the record and the socket.
     pub(crate) async fn bind_on(
         &self,
         opts: BindUdpOpts,
         plane: BindPlane,
+        beneath: Option<&Beneath>,
     ) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let bind = opts.clone();
         let streams = self.0.sip_over_streams.as_ref().filter(|_| plane == BindPlane::Sip);
         let endpoint = match streams.and_then(|streams| streams.opts_for(&opts)) {
             Some(opts) => self.0.inner.bind_stream(opts).await?,
             None => self.0.inner.bind_udp(opts).await?,
+        };
+        let endpoint = match beneath {
+            Some(beneath) => beneath(endpoint),
+            None => endpoint,
         };
         Ok(self.recorded(endpoint, &bind, plane))
     }
@@ -532,7 +539,7 @@ impl RecordingSignalingNetwork {
 impl SignalingNetwork for RecordingSignalingNetwork {
     /// A SIP bind: what crosses it is recorded as SIP, whatever its bytes.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        self.bind_on(opts, BindPlane::Sip).await
+        self.bind_on(opts, BindPlane::Sip, None).await
     }
 
     /// A stream listener, recorded message by message as a UDP bind is.

@@ -377,6 +377,8 @@ pub fn is_media(failure: &Finding) -> bool {
             | Finding::MediaEventLost { .. }
             | Finding::MediaEventExtra { .. }
             | Finding::MediaSilent { .. }
+            | Finding::MediaNotSecured { .. }
+            | Finding::MediaKeyRefused { .. }
     )
 }
 

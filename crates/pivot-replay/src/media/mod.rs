@@ -21,6 +21,8 @@
 //! - `expected`: what an authored case expects of them; `digits` the digits
 //!   it states, `leaps` the numbering a leg hears; pure.
 //! - `path`: the network between a party and the system, around its sockets.
+//! - `secure`: SRTP on a party's sockets, beneath the record of what they
+//!   sent and took, its keys in the descriptions of its leg.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
@@ -62,6 +64,7 @@ pub mod received;
 pub mod report;
 mod said;
 pub mod script;
+pub mod secure;
 mod sent_audio;
 mod sent_records;
 pub mod sockets;

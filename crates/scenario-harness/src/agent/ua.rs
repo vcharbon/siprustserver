@@ -4,6 +4,7 @@
 //! tolerant / absorbing receive policies in [`super::tolerant_recv`].
 
 use crate::decoration::Decoration;
+use crate::describes::{Describer, Describes};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -120,6 +121,9 @@ pub struct Agent {
     /// The sent-by this UA's requests name in their Via when it is not
     /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
     pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,
+    /// What writes the profile and the keys of its media into the
+    /// descriptions an actor sends as this UA. Shared across clones.
+    pub(crate) describer: Describer,
     /// The timeline this UA's endpoint stamps arrivals on, when the UA chose
     /// it at its bind: the receive view judges a datagram at its arrival.
     /// `None` where the network keeps its own (a load mux): a datagram is
@@ -294,6 +298,12 @@ impl Agent {
     /// on, in place of the one it had ([`Decoration::apply`]).
     pub fn decorate(&self, decoration: Decoration) {
         *self.decoration.lock().unwrap_or_else(PoisonError::into_inner) = decoration;
+    }
+
+    /// The descriptions an actor sends as this UA carry the profile and the
+    /// keys `by` writes, from the actor's start on.
+    pub fn described_by(&self, by: Arc<dyn Describes>) {
+        self.describer.set(by);
     }
 
     /// `wire` under this UA's decoration.

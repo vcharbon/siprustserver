@@ -24,6 +24,8 @@ pub use carrier::transport_of;
 pub mod claim;
 pub mod contact_form;
 pub mod decoration;
+mod describes;
+pub use describes::{Describes, Turn};
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;

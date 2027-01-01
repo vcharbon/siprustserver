@@ -219,6 +219,15 @@ pub enum Failure {
     /// `streams`, talks said one after another and each too short to fail
     /// alone: `missed_ms` in all, past `fails_past_ms`.
     MediaSilent { from_leg: String, streams: Vec<usize>, missed_ms: u64, fails_past_ms: u64 },
+    /// The RTP packets that reached leg `leg`, whose media is SRTP, and that
+    /// its party never heard: `unauthenticated` protected under another key
+    /// than the leg's descriptions state, `plain` not protected, together
+    /// more audio than `fails_past_ms`.
+    MediaNotSecured { leg: String, unauthenticated: u64, plain: u64, fails_past_ms: u64 },
+    /// A description of the system's on leg `leg`, whose media is SRTP,
+    /// states no key its party may take (RFC 4568): `fault` is the kind,
+    /// `detail` what was stated.
+    MediaKeyRefused { leg: String, fault: String, detail: String },
     /// A stream an endpoint was to play came out of the run with `outcomes`
     /// outcomes, where it has one: judged, not played for a stated reason,
     /// or ended before it was due. `stream` indexes the document's
@@ -423,6 +432,16 @@ impl std::fmt::Display for Failure {
                      most of each, past the {fails_past_ms} ms a listener's loss fails at",
                     streams.join(", ")
                 )
+            }
+            Failure::MediaNotSecured { leg, unauthenticated, plain, fails_past_ms } => write!(
+                f,
+                "leg {leg}, whose media is SRTP, heard none of {} RTP packets, past the \
+                 {fails_past_ms} ms a listener's loss fails at: {unauthenticated} did not \
+                 authenticate, {plain} were not protected",
+                unauthenticated.saturating_add(*plain)
+            ),
+            Failure::MediaKeyRefused { leg, fault, detail } => {
+                write!(f, "the description the system sent on leg {leg}: {fault}, {detail}")
             }
             Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(
                 f,

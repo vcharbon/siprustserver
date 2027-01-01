@@ -28,7 +28,7 @@ use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed};
 use crate::media::director::Director;
 use crate::register::{SimulatedCell, SimulatedSut, Stood};
-use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane, SrtpEnds};
 use crate::{run_config, Case, Failure, RunSummary};
 
 /// What the run-spec states of a simulated-lane cell.
@@ -53,11 +53,14 @@ pub struct SimulatedLane<'a> {
     pub audio: AudioKeeping,
     /// Which model judges a shape-mode cell's media.
     pub judging: MediaJudging,
+    /// The ends whose media is SRTP.
+    pub srtp: SrtpEnds,
 }
 
 impl SimulatedLane<'_> {
-    /// What the lane states of a cell's media, the lane named `name`.
-    fn media_lane<'n>(&'n self, name: &'n str) -> MediaLane<'n> {
+    /// What the lane, named `name`, states of the media of the cell of
+    /// `nonce`.
+    fn media_lane<'n>(&'n self, name: &'n str, nonce: &'n str) -> MediaLane<'n> {
         MediaLane {
             name,
             out_dir: self.out_dir,
@@ -66,6 +69,8 @@ impl SimulatedLane<'_> {
             replay: self.media_replay,
             audio: self.audio,
             judging: self.judging,
+            srtp: &self.srtp,
+            nonce,
         }
     }
 }
@@ -135,7 +140,7 @@ pub fn run(
         )
         .with_identity_nonce(nonce.clone());
         let (config, events) = run.directed(config);
-        let media_lane = lane.media_lane(sut.lane_name());
+        let media_lane = lane.media_lane(sut.lane_name(), &nonce);
         media_lane.clear()?;
         let director = match media_lane.replay.is_none() {
             true => None,

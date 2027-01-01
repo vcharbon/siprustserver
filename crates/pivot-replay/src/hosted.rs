@@ -51,7 +51,7 @@ use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane, SrtpEnds};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -99,6 +99,8 @@ pub struct HostedLane<'a> {
     pub audio: AudioKeeping,
     /// Which model judges a shape-mode cell's media.
     pub judging: MediaJudging,
+    /// The ends whose media is SRTP.
+    pub srtp: SrtpEnds,
     /// The domain and trunk a tier-2 position composes into a URI with.
     pub domain: &'a str,
     pub trunk: &'a str,
@@ -125,8 +127,8 @@ impl HostedLane<'_> {
         std::iter::once(self.ingress).chain(self.called_side).map(|side| side.ip()).collect()
     }
 
-    /// What the lane states of a cell's media.
-    pub fn media_lane(&self) -> MediaLane<'_> {
+    /// What the lane states of the media of the cell of `nonce`.
+    pub fn media_lane<'n>(&'n self, nonce: &'n str) -> MediaLane<'n> {
         MediaLane {
             name: self.name,
             out_dir: self.out_dir,
@@ -135,6 +137,8 @@ impl HostedLane<'_> {
             replay: self.media_replay,
             audio: self.audio,
             judging: self.judging,
+            srtp: &self.srtp,
+            nonce,
         }
     }
 
@@ -298,7 +302,7 @@ fn body(
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
     let addrs = bound.addrs.clone();
-    let media_lane = lane.media_lane();
+    let media_lane = lane.media_lane(&nonce);
     media_lane.clear()?;
     let director = rt.block_on(media_lane.endpoints(case, &binder, &bound.addrs, clock))?;
     let media = match &director {

@@ -15,7 +15,7 @@ use crate::media::director::{Director, LegRun};
 use crate::media::keep;
 use crate::media::listeners::{self, RunClock};
 use crate::media::plane::MediaPlane;
-use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane};
+use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane, SrtpEnds};
 use crate::{Case, Failure};
 
 /// What a lane states of a cell's media.
@@ -35,6 +35,11 @@ pub struct MediaLane<'a> {
     pub audio: AudioKeeping,
     /// Which model judges a shape-mode cell's media.
     pub judging: MediaJudging,
+    /// The ends whose media is SRTP.
+    pub srtp: &'a SrtpEnds,
+    /// What the cell's SRTP keys are drawn from: no other cell running
+    /// meanwhile has it.
+    pub nonce: &'a str,
 }
 
 impl MediaLane<'_> {

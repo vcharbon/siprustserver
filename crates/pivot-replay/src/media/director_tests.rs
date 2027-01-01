@@ -25,6 +25,7 @@ fn reporting(span_ms: u64, reports: u64, p50_ms: u64) -> LegPlan {
         path: Default::default(),
         opening: None,
         seed: None,
+        srtp: None,
     }
 }
 

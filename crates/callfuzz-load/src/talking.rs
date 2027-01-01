@@ -22,7 +22,7 @@ use pivot_replay::spec::JudgedBy;
 use scenario_harness::AgentBinder;
 use sip_net::SignalingNetwork;
 
-use crate::audio::{Audio, Heard, CALLEE, CALLER};
+use crate::audio::{Audio, Heard, SrtpEnds, CALLEE, CALLER};
 use crate::cells::{Cells, CELL_ID};
 use crate::lateness::Lateness;
 
@@ -48,6 +48,7 @@ pub struct Talking {
     cells: Arc<Cells>,
     by: JudgedBy,
     within_ms: Option<u64>,
+    srtp: SrtpEnds,
     network: Arc<dyn SignalingNetwork>,
     kept: Arc<Kept>,
     blocks: AtomicU16,
@@ -69,13 +70,19 @@ impl Talking {
         let lines = made.map_err(|e| format!("{}: {e}", path.display()))?;
         let kept = Arc::new(Kept { dir: dir.to_path_buf(), lines: Mutex::new(lines) });
         let (blocks, lateness) = (AtomicU16::new(0), OnceLock::new());
-        Ok(Self { cells, by, within_ms: None, network, kept, blocks, lateness })
+        let srtp = SrtpEnds::default();
+        Ok(Self { cells, by, within_ms: None, srtp, network, kept, blocks, lateness })
     }
 
     /// This, a call failing where a listener waits longer than `within_ms` after
     /// a change, where that is stated.
     pub fn holding_within(self, within_ms: Option<u64>) -> Self {
         Self { within_ms, ..self }
+    }
+
+    /// This, the media of the parties `srtp` names SRTP, in every call.
+    pub fn secured(self, srtp: SrtpEnds) -> Self {
+        Self { srtp, ..self }
     }
 
     fn next_block(&self) -> u16 {
@@ -100,10 +107,17 @@ impl Beside for Talking {
         }
         let callee = call.callees.iter().find(|(role, _)| *role == CALLEE);
         let (_, callee) = callee.ok_or("it has no callee")?;
+        let agents = [(CALLER, call.caller), (CALLEE, callee)];
         let (caller, callee) = (call.caller.addr(), callee.addr());
         let (ips, port) = ((caller.ip(), callee.ip()), self.next_block());
-        let bound = Audio::bind(call.binder, drawn, ips, port, call.clock.clone(), self.by);
+        let (clock, srtp) = (call.clock.clone(), &self.srtp);
+        let bound = Audio::bind_secured(call.binder, drawn, ips, port, clock, self.by, srtp);
         let audio = bound.now_or_never().ok_or("its media sockets do not bind at once")??;
+        for (role, agent) in agents {
+            if let Some(by) = audio.describes(role) {
+                agent.described_by(by);
+            }
+        }
         let ports: Vec<u16> = audio.addresses().iter().map(|(_, at)| at.port() - port).collect();
         if !matches!(ports[..], [0, 4] | [0, 6, 4] | [0, 4, 8]) {
             return Err(format!("a port of its block {port} is taken: it got {ports:?}"));

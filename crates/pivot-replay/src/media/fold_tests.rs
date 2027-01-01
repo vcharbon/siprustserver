@@ -69,6 +69,7 @@ pub(crate) fn fold(after_ms: i64) -> LegFold {
         path: Default::default(),
         opening: None,
         seed: None,
+        srtp: None,
     })
 }
 

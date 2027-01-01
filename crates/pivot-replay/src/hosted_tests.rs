@@ -19,6 +19,7 @@ fn lane<'a>(overlay: &'a RunOverlay, ingress: &str, called_side: Option<&str>) -
         media_replay: MediaReplay::default(),
         audio: AudioKeeping { level: KeepAudio::None, max_bytes: 0 },
         judging: MediaJudging::default(),
+        srtp: Default::default(),
         domain: "",
         trunk: "",
         multiplexed: None,

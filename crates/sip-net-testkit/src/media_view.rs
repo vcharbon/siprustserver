@@ -6,6 +6,7 @@
 //! Every other bind of the recording is a SIP bind. ADR-0081 §1.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -21,12 +22,27 @@ use crate::types::{BindError, BindUdpOpts, UndeliveredPacket};
 pub struct MediaView {
     recording: RecordingSignalingNetwork,
     plane: BindPlane,
+    beneath: Option<Beneath>,
+}
+
+/// What stands between a media bind's record and its socket: the record
+/// holds each datagram as the bind's holder sends it and takes it, the
+/// socket what this makes of it. One that takes no delivery tap has its
+/// arrivals recorded as they are read.
+pub type Beneath = Arc<dyn Fn(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint> + Send + Sync>;
+
+impl MediaView {
+    /// This view, `beneath` standing beneath the record of each bind made
+    /// through it.
+    pub fn over(self, beneath: Beneath) -> Self {
+        Self { beneath: Some(beneath), ..self }
+    }
 }
 
 impl RecordingSignalingNetwork {
     /// The view a scene binds its media endpoints through.
     pub fn media_view(&self) -> MediaView {
-        MediaView { recording: self.clone(), plane: BindPlane::Media }
+        MediaView { recording: self.clone(), plane: BindPlane::Media, beneath: None }
     }
 
     /// The view of media endpoints whose far parties no bind of the
@@ -34,7 +50,7 @@ impl RecordingSignalingNetwork {
     /// takes is media, its send to a far party outside the recording in
     /// flight for good, its arrival from one a record of its own.
     pub fn media_view_outside(&self) -> MediaView {
-        MediaView { recording: self.clone(), plane: BindPlane::MediaOutside }
+        MediaView { recording: self.clone(), plane: BindPlane::MediaOutside, beneath: None }
     }
 }
 
@@ -43,7 +59,7 @@ impl SignalingNetwork for MediaView {
     /// A media bind of the recording: what crosses it to another media bind
     /// (or, on the outside view, to any address) is on the media plane.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        self.recording.bind_on(opts, self.plane).await
+        self.recording.bind_on(opts, self.plane, self.beneath.as_ref()).await
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

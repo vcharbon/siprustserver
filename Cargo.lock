@@ -3724,6 +3724,7 @@ dependencies = [
  "sip-mux",
  "sip-net",
  "sip-net-testkit",
+ "srtp",
  "tokio",
 ]
 

@@ -29,6 +29,7 @@ use super::fold::Start;
 use super::keep::StreamAudio;
 use super::plan::{Played, Reference};
 use super::script::{self, Planned, EVENT_PAYLOAD_TYPE};
+use super::secure::SrtpFigures;
 pub(crate) use super::sent_records::{arrivals, sent_records};
 
 /// Where a figure in milliseconds stands against the listener quality.
@@ -217,6 +218,9 @@ pub struct LegFigures {
     /// The telephone events its endpoint heard, in the order first heard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heard_events: Vec<HeardEventFigures>,
+    /// What its SRTP did; absent where its media is RTP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub srtp: Option<SrtpFigures>,
 }
 
 fn is_all(expected: &Hears) -> bool {
@@ -679,6 +683,7 @@ fn leg_figures(
             })
             .collect(),
         heard_events: events::heard_events(&run.events_heard(None), sent_digits),
+        srtp: run.srtp.clone(),
     }
 }
 

@@ -18,6 +18,7 @@ use super::voice::AgentVoice;
 use super::Agent;
 use crate::absorption::{Absorption, TwoXxAcks};
 use crate::decoration::Decoration;
+use crate::describes::Describer;
 use crate::dialogs::DialogJudge;
 
 /// An [`Agent`] that does not keep its socket bound: what a harness holds so
@@ -38,6 +39,7 @@ pub(crate) struct WeakAgent {
     answers_as: Party,
     serves: &'static str,
     advertised: Arc<Mutex<Option<SocketAddr>>>,
+    describer: Describer,
     arrivals: Option<Clock>,
     voice: AgentVoice,
     decoration: Arc<Mutex<Decoration>>,
@@ -64,6 +66,7 @@ impl WeakAgent {
             answers_as: self.answers_as,
             serves: self.serves,
             advertised: self.advertised.clone(),
+            describer: self.describer.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),
@@ -92,6 +95,7 @@ impl Agent {
             answers_as: self.answers_as,
             serves: self.serves,
             advertised: self.advertised.clone(),
+            describer: self.describer.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),

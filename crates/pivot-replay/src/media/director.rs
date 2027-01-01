@@ -27,6 +27,7 @@ use std::time::Duration;
 use media_harness::player::{Began, HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use pivot_schema::media::Continues;
+use scenario_harness::Describes;
 use sip_clock::Clock;
 use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
@@ -39,6 +40,7 @@ use super::path::{self, Crossing, LegPath, Rebound};
 use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
 use super::script::script;
+use super::secure::SrtpFigures;
 use super::sockets::{Begun, SocketRun};
 use super::voice::{self, Voice};
 use crate::Failure;
@@ -80,6 +82,8 @@ pub struct LegRun {
     pub begun: BTreeMap<usize, Begun>,
     /// The public addresses its path moved `local` to.
     pub rebound: Vec<Rebound>,
+    /// What its SRTP did; `None` where its media is RTP.
+    pub srtp: Option<SrtpFigures>,
 }
 
 /// One socket of a leg's endpoint and the player on it.
@@ -373,6 +377,14 @@ impl Director {
         self.inner.legs.get(leg).map(|leg| leg.local)
     }
 
+    /// What writes the profile and the keys of `leg`'s media into the
+    /// descriptions its party sends; `None` where its media is RTP.
+    pub fn describes(&self, leg: &str) -> Option<Arc<dyn Describes>> {
+        let leg = self.inner.legs.get(leg)?;
+        leg.fold().plan().srtp.as_ref()?;
+        Some(Arc::new(super::secure::AsWritten))
+    }
+
     /// Where the endpoint of `leg` sends and takes media on its socket `name`.
     pub fn socket(&self, leg: &str, name: &str) -> Option<SocketAddr> {
         let sockets = self.inner.legs.get(leg)?.sockets();
@@ -440,6 +452,7 @@ impl Director {
                 further: runs_on,
                 rebound,
                 begun,
+                srtp: None,
             });
         }
         runs

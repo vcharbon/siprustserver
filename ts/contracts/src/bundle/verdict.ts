@@ -347,6 +347,24 @@ export const MediaSilent = failure("media-silent", {
   fails_past_ms: Schema.Int
 })
 
+/**
+ * RTP packets that reached a leg whose media is SRTP and that its party never heard: `unauthenticated`
+ * under another key than the leg's descriptions state, `plain` not protected.
+ */
+export const MediaNotSecured = failure("media-not-secured", {
+  leg: Schema.String,
+  unauthenticated: Schema.Int,
+  plain: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
+/** A description of the system's on a leg whose media is SRTP states no key its party may take (RFC 4568). */
+export const MediaKeyRefused = failure("media-key-refused", {
+  leg: Schema.String,
+  fault: Schema.String,
+  detail: Schema.String
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -391,7 +409,9 @@ export const Failure = Schema.Union([
   MediaLeapt,
   MediaEventLost,
   MediaEventExtra,
-  MediaSilent
+  MediaSilent,
+  MediaNotSecured,
+  MediaKeyRefused
 ])
 export type Failure = typeof Failure.Type
 

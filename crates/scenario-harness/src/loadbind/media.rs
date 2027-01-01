@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::{ParanoidSignalingNetwork, SipSeen};
+use sip_net_testkit::{Beneath, ParanoidSignalingNetwork, SipSeen};
 
 use super::AgentBinder;
 
@@ -29,6 +29,23 @@ impl AgentBinder {
                 view.bind_udp(opts).await
             }
             None => self.network.bind_udp(opts).await,
+        }
+    }
+
+    /// [`media_bind`](Self::media_bind), `beneath` standing between the
+    /// record of the endpoint and its socket.
+    pub async fn media_bind_over(
+        &self,
+        addr: SocketAddr,
+        beneath: Beneath,
+    ) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let opts = BindUdpOpts::new(addr, MEDIA_QUEUE_MAX);
+        match &self.recording {
+            Some(recording) => {
+                let view = recording.media_view_outside().over(beneath);
+                ParanoidSignalingNetwork::new(Arc::new(view)).bind_udp(opts).await
+            }
+            None => self.network.bind_udp(opts).await.map(|endpoint| beneath(endpoint)),
         }
     }
 

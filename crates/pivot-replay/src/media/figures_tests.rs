@@ -9,7 +9,7 @@ use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
 use crate::media::fold::Stated;
-use crate::media::plan::{LegPlan, Played};
+use crate::media::plan::{empty, LegPlan, Played};
 use crate::media::voice::Voice;
 
 pub(crate) const ALICE: &str = "127.0.0.2:40000";
@@ -80,17 +80,7 @@ pub(crate) fn document() -> PivotV3 {
 pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
     let played = |stream| Played { index: 0, stream, codec: Codec::Pcmu, ptime_ms: 20 };
     let stream = document().media.unwrap().streams.remove(0);
-    let plan = |leg: &str, plays| LegPlan {
-        leg: leg.into(),
-        plays,
-        unplayed: Vec::new(),
-        reference: Default::default(),
-        sockets: Vec::new(),
-        clean_numbering: false,
-        path: Default::default(),
-        opening: None,
-        seed: None,
-    };
+    let plan = |leg: &str, plays| LegPlan { plays, ..empty(leg) };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![
         LegRun {
@@ -114,6 +104,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             begun: Default::default(),
             shut: Vec::new(),
             rebound: Vec::new(),
+            srtp: None,
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -129,6 +120,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             begun: Default::default(),
             shut: Vec::new(),
             rebound: Vec::new(),
+            srtp: None,
         },
     ]
 }
