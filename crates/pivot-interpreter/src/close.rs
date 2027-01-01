@@ -181,13 +181,13 @@ struct LegView {
     /// Every INVITE this leg SENT that no final has answered, by CSeq: the
     /// instant of its first emission, and whether a provisional has arrived.
     pending_invites: BTreeMap<u32, (u64, bool)>,
-    /// Whether anything answered that INVITE, provisionally or finally.
-    heard_response: bool,
-    /// The final that answered it, where one has.
+    /// The last final that answered an INVITE this leg sent, while it was the
+    /// last one sent.
     took_final: Option<SipResponse>,
     /// The CSeq numbers this leg has ACKed.
     acked: BTreeSet<u32>,
-    sent_cancel: bool,
+    /// The INVITEs this leg sent a CANCEL for, by CSeq.
+    cancelled: BTreeSet<u32>,
     /// Whether a BYE crossed this leg in either direction: the dialog is over,
     /// or is being ended by the side that sent it.
     bye_seen: bool,
@@ -297,11 +297,9 @@ fn owed(reader: &dyn SipParser, messages: &[&RecordedMessage], teardown: Teardow
     // otherwise wait — for the response §9.1 requires before a CANCEL may be
     // sent at all, or for the final a CANCEL already out will draw. The
     // waiting leg is not DONE: that final still owes an ACK (§17.1.1.3).
-    if view.sent_invite.is_some() && view.took_final.is_none() {
-        return match (view.sent_cancel, view.heard_response) {
-            (false, true) => Owed::Cancel,
-            (true, _) | (false, false) => Owed::AwaitFinal,
-        };
+    if let Some((cseq, proceeding)) = view.opening_invite() {
+        let may_cancel = proceeding && !view.cancelled.contains(&cseq);
+        return if may_cancel { Owed::Cancel } else { Owed::AwaitFinal };
     }
     if holds_dialog {
         return Owed::AwaitTeardown;
@@ -437,6 +435,14 @@ impl LegView {
             }
             _ => 481,
         }
+    }
+
+    /// The last INVITE this leg sent, where no final answered it and no 2xx an
+    /// earlier one: its CSeq, and whether a provisional has arrived. An earlier
+    /// one refused, by a challenge say (RFC 3261 §22.2), changes nothing of it.
+    fn opening_invite(&self) -> Option<(u32, bool)> {
+        let cseq = self.sent_invite.filter(|_| !self.accepted)?;
+        self.pending_invites.get(&cseq).map(|(_, proceeding)| (cseq, *proceeding))
     }
 
     /// The final this leg took for the INVITE it sent and has not acknowledged
@@ -589,7 +595,9 @@ fn view(reader: &dyn SipParser, messages: &[&RecordedMessage]) -> LegView {
                     Method::Ack => {
                         view.acked.insert(cseq);
                     }
-                    Method::Cancel => view.sent_cancel = true,
+                    Method::Cancel => {
+                        view.cancelled.insert(cseq);
+                    }
                     Method::Bye => {
                         view.bye_seen = true;
                         view.pending_byes.insert(cseq);
@@ -723,7 +731,6 @@ fn view(reader: &dyn SipParser, messages: &[&RecordedMessage]) -> LegView {
                 if cseq.method() != Method::Invite || Some(cseq.seq()) != view.sent_invite {
                     continue;
                 }
-                view.heard_response = true;
                 let peer_tag = response.to().tag();
                 if response.status() < 200 {
                     if let Some(tag) = peer_tag {
