@@ -12,6 +12,7 @@
 mod callee_reinvite_net;
 mod drain;
 mod echo_peers;
+mod failed_call_audit;
 mod fake_net;
 mod fake_rig;
 mod from_user_net;
