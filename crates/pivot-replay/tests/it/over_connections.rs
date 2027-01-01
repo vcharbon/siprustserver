@@ -20,6 +20,7 @@ mod cut;
 mod disconnected;
 mod lost_ack;
 mod mixed;
+mod stray;
 
 const CELLS: usize = 3;
 
