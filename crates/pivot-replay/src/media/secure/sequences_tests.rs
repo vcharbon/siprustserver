@@ -127,9 +127,10 @@ impl Model {
         new
     }
 
-    /// What may come next.
+    /// What may come next. Of two callees the first is the one that answers
+    /// first.
     fn may_follow(&self) -> Vec<Event> {
-        let forks = if self.calls { 2 } else { 1 };
+        let forks = if self.calls && self.dialogs[0].is_some() { 2 } else { 1 };
         let mut events = Vec::new();
         for on in 0..forks {
             let answered = self.dialogs[on].is_some();
@@ -679,7 +680,7 @@ async fn all_hold(calls: bool) -> usize {
 #[tokio::test(start_paused = true)]
 async fn a_calling_party_follows_every_short_sequence() {
     let whole = all_hold(true).await;
-    assert!(whole >= 1191, "{whole} sequences");
+    assert!(whole >= 594, "{whole} sequences");
 }
 
 #[tokio::test(start_paused = true)]
