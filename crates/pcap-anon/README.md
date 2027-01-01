@@ -7,10 +7,10 @@ and writes the anonymised document. `sipflow --to-pcap` turns that document
 back into a capture file. It is offline tooling. No runner links it.
 
 The anonymiser knows nothing of a network until you tell it. You give it three
-files: a numbering **plan**, a network **profile** and a **reading**. You also
-give it a **seed** file, which the tool keeps for you: treat it like a
-password, since it inverts the mapping. `pcap-anon --help` says what each file
-holds and which addresses become fakes.
+files: a numbering plan, a network profile and a reading. You also name a seed
+file, which the tool writes and keeps. Treat it like a password, since it
+inverts the mapping. The seed never appears in the output. `pcap-anon --help`
+says what each file holds and which addresses become fakes.
 
 ## Run it
 
@@ -48,15 +48,18 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
 
 Each field is described in [src/plan.rs](src/plan.rs), and the profile's in
 [src/profile.rs](src/profile.rs). The report counts the numbers the plan does
-not recognise (`unrecognised`): they are faked all the same, and a plan that
-names their form gives one fake to every form of one number.
+not recognise (`unrecognised`). It fakes them all the same. A plan that names
+their form gives one fake to every form of one number.
 
 ## What a shared capture still shows
 
 Kept on purpose:
 
 - the protocol counters (CSeq, RSeq/RAck, Content-Length, Expires, the SDP
-  `o=` session id and version), ports, and the media types;
+  `o=` session id and version) and ports;
+- the media types of the message and of each part, with their `charset`,
+  `type`, `version` and `base` parameters, and the data type of an emergency
+  call (RFC 7852) wherever a header or a part names it;
 - the protocol text: a reason phrase, a Reason or Warning text, media-server
   control values;
 - the special-use host names (`invalid`, `test`, `example`, `localhost`), the
@@ -68,7 +71,7 @@ Kept on purpose:
 - the dates: the capture instants and the `Date` header;
 - the length and the punctuation of a display name.
 
-Not handled, so read the output before it leaves your hands:
+The tool does not handle these. Read the output before it leaves your hands:
 
 - **A User-to-User payload with no `encoding` parameter, or one other than
   `hex`, `ascii`, `text` and `base64`.** It stays in clear, and `--verify`

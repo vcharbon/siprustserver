@@ -3,15 +3,14 @@
 `callfuzz-loadgen` places calls drawn from a seed at any element that routes a call to the
 generator's callee: a B2BUA, a proxy, a gateway. Each draw is legal SIP, and the calls are judged
 on the wire and on their endings alone, so a failing call is the element's or the fuzzer's own
-defect. Every flag is in `--help`; this page is the order of work.
+defect. `--help` has every flag.
 
 ## Run
 
 The element under test is at `192.0.2.5:5060`, the generator's host at `192.0.2.1`. The caller
-sends from port 6000 (`--base-port`) and the callee listens on the next one: route the calls to
-`192.0.2.1:6001` first. `fz_cell` expects that one destination and no no-answer time on it: a
-callee whose `PRACK` is withheld rings past 64·T1 (32 s), and an element that gives up sooner
-fails the call.
+sends from port 6000 (`--base-port`) and the callee listens on the next one, so route the calls to
+`192.0.2.1:6001` first. Give that route no second destination and no no-answer time. A callee whose
+`PRACK` is withheld rings past 64·T1 (32 s), and an element that gives up sooner fails the call.
 
 ```bash
 cargo build --release -p callfuzz-load -p callfuzz
@@ -24,20 +23,25 @@ CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
   --out-dir run --message-records run/message-log.jsonl --message-records-whole
 ```
 
-- `--fuzz-seed` picks the calls: two runs of one seed place the same ones.
-- `--system-address 192.0.2.6:5060`, repeatable, for an element that calls the callee from another
-  address than `--target`: a ladder reads `sut` there too. It changes nothing else.
-- `--correlate header` instead of `to-user` for an element that rewrites the called number and
+- `--fuzz-seed` picks the calls. Two runs of one seed place the same ones.
+- `--system-address 192.0.2.6:5060`, repeatable, is for an element that calls the callee from another
+  address than `--target`. A ladder then reads `sut` there too.
+- `--correlate header` instead of `to-user` is for an element that rewrites the called number and
   relays the `X-Loadgen-Id` header.
-- A new directory per run: its files are appended to.
+- Give each run a new directory. A run appends to the files it finds.
 - `--fuzz-rate lost-message=100` loses one named message a call, `--drop-rate`, `--late-rate`,
   `--dup-rate` and `--echo-rate` any datagram by chance. The parties send again what is lost, so a
   call fails only where the element does not recover.
 
-On a lane of the rig, whose file states `[fuzz]` (each key in `ts/rig/src/lane-fuzz.ts`), the same calls run
-as a job: `siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1`. Its directory is a run as below.
+`--fuzz-black-box` leaves out the calls a compliant element may fail. Its help lists them, and how to put
+each back for an element that passes it.
 
-The help of `--fuzz-black-box` lists what it leaves out, and how to put each back for an element that does it.
+On a lane of the rig whose file has a `[fuzz]` table (`help("lane")` in a session has its keys), the same
+calls run as a job. Its directory is a run as below.
+
+```bash
+siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
+```
 
 ### A program that hosts the element
 
@@ -67,10 +71,9 @@ time on the first route (20 s or so), and draw `fz_failover` in place of `fz_cel
 --scenario fz_failover=1 --fuzz-failover-on 408,480,500,502,503,504
 ```
 
-`--fuzz-failover-on` lists the refusals the element fails over on (these by default); it relays
-any other. A first destination that rings too long or answers nothing always fails over. Every
-other flag keeps its meaning. A node of the reference worker does it with
-`B2BUA_DEST2`.
+`--fuzz-failover-on` lists the refusals the element fails over on, these by default. It must relay any
+other, and fail over on a first destination that rings too long or answers nothing. Every other flag
+keeps its meaning. A node of the reference worker does it with `B2BUA_DEST2`.
 
 ## Read
 
@@ -78,7 +81,7 @@ other flag keeps its meaning. A node of the reference worker does it with
 ./target/release/callfuzz-out judge run         # the verdict, and run/TRIAGE.md
 ```
 
-Start with `TRIAGE.md`: a row per failure mode, one call's ladder for each, the words of the draw
+Start with `TRIAGE.md`. It has a row per failure mode, one call's ladder for each, the words of the draw
 that tell its calls from the passing ones, and the command that places the call again.
 
 A ladder reads `sut` at the `target` of the run and at each of its `systemAddresses`, in
@@ -86,20 +89,19 @@ A ladder reads `sut` at the `target` of the run and at each of its `systemAddres
 state reads `bob -> bob`. On a lane whose target is a chain of several elements, `sut` is the whole chain: its
 first element at the caller's side, its last at the called parties'.
 
-One failure may not be the element's, `prack-after-invite-failure`: when a reliable provisional
-and the failure arrive together, an element whose transaction layer ACKs first may still send its
-PRACK.
+`prack-after-invite-failure` may not be the element's fault. When a reliable provisional and the failure
+arrive together, an element whose transaction layer ACKs first may still send its PRACK.
 
 ## Reduce
 
-Both verbs place calls: the element is still running, the generator's run has ended.
+Both verbs place calls. Keep the element up, and let the generator's run end first.
 
 ```bash
 ./target/release/callfuzz-out replay run <seed> --times 5
 ./target/release/callfuzz-out minimise run <seed>
 ```
 
-- `replay` says how many of the 5 calls failed, and how. Fewer than 5: the failure needs a race
+- `replay` says how many of the 5 calls failed, and how. With fewer than 5, the failure needs a race
   or a state the call alone does not make.
 - `minimise` names what the failure needs, then prints the shortest `replay` and the generator's own
   command, for a report to whoever runs the element. `callfuzz-out --help` says how to read its

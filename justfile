@@ -381,8 +381,7 @@ reference-image:
     docker build -f tooling/siprig/Dockerfile --target reference-binaries --resource memory=${SIPRIG_IMAGE_BUILD_MEMORY:-12g} --output type=local,dest=ts/reference-pack/image/build .
     tooling/siprig/kit pack ts/reference-pack
 
-# The recorded captures recorded again (ts/reference-pack/README.md, "The
-# reference capture" and "The recorded samples"): each recorded case played on
+# The recorded captures recorded again: each recorded case played on
 # the reference lane, the B2BUA runner's capture of it replacing its own file
 # under ts/reference-pack/capture/.
 reference-capture:

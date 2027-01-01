@@ -1,6 +1,5 @@
 /**
- * The answered call the recorded samples play (`README.md`, "The recorded
- * samples"): Alice Example calls Bob Example by number through the system,
+ * The answered call the recorded samples play: Alice Example calls Bob Example by number through the system,
  * Bob rings and answers, and Alice hangs up (RFC 3261 §13, §15). A variant
  * adds headers to the caller's INVITE, or has the caller put the call on
  * hold with a re-INVITE before hanging up (RFC 3264 §8.4): a sendonly offer

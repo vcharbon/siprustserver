@@ -103,7 +103,7 @@ const run = Command.make("run", {
     Flag.optional
   ),
   sources: Flag.string("sources").pipe(
-    Flag.withDescription("The case source modules to read, paths in the pack, comma-separated (the manifest's where none is named)"),
+    Flag.withDescription("The case source modules to read, each a path in the pack or an absolute one, comma-separated (the manifest's where none is named)"),
     Flag.optional
   ),
   overlays: Flag.string("overlays").pipe(
@@ -209,7 +209,7 @@ const validate = Command.make("validate", {
     Flag.withDefault(false)
   ),
   sources: Flag.string("sources").pipe(
-    Flag.withDescription("The case source modules to read, paths in the pack, comma-separated (the manifest's where none is named)"),
+    Flag.withDescription("The case source modules to read, each a path in the pack or an absolute one, comma-separated (the manifest's where none is named)"),
     Flag.optional
   )
 }, (input) =>

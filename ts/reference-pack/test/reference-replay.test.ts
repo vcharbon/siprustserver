@@ -1,6 +1,5 @@
 /**
- * The reference replay (`README.md`, "The reference capture" and "The
- * recorded samples"): each capture the pack records is ingested with the
+ * The reference replay: each capture the pack records is ingested with the
  * identity extraction (`@sip/corpus` `ExtractionIdentity`) by the extractor
  * `sipflow`, its kept flows document the raw one and its name kept when it
  * is extracted again; the base's case generator cuts it into one case, the

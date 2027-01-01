@@ -5,7 +5,7 @@
 
 export interface CallView {
   readonly legs: ReadonlyArray<Leg>
-  /** Every SIP message of every leg, in the order of their time. */
+  /** Every SIP message of every leg, in the order of their time. A retransmission is one more message. */
   readonly messages: ReadonlyArray<Message>
   /** What each party heard; empty where no audio was judged. */
   readonly heard: ReadonlyArray<Heard>
@@ -75,7 +75,11 @@ export interface ListenerAudio {
   readonly lacks: ReadonlyArray<string>
 }
 
-/** A check of a case in code: one line of text for each thing wrong with the finished call, none where nothing is. */
+/**
+ * A check of a case in code: one line of text for each thing wrong with the finished call, none where
+ * nothing is. It runs on every lane, and never for a call that did not run. One that throws fails its
+ * line. It waits for no promise, and nothing bounds its time: one that never returns holds its run.
+ */
 export type CaseCheck = (call: CallView) => ReadonlyArray<string>
 
 /** The checks of a module's cases, each by the `case` of the cells it is for: `export const checks: Checks` beside the default export. */

@@ -7,8 +7,8 @@ the rig. This page tells you how to start it, what to ask, and how to stop it.
 The page uses the image of the reference pack. Its wrapper, the command that starts the site, is
 `rigref`, and its system is the reference B2BUA. With your own pack, use the name of your wrapper.
 
-The image is all-in-one: the site, its database, the MCP server and the tools. All that you keep is
-in one directory of your machine, the workspace. You choose it. To put it in the repository of
+The image holds the site, its database, the MCP server and the tools. All that you keep is in one
+directory of your machine, the workspace. You choose it. To put it in the repository of
 another project, read [Tests for another project](#tests-for-another-project).
 
 ## Before you start
@@ -150,17 +150,11 @@ git config user.email "<address>"
 The hooks of the repository run in the container, with the tools of the image. A hook that needs
 another tool stops the commit.
 
-**What the directory holds.**
+**What to commit.** All that git shows. The `.gitignore` that `init` writes leaves out the database, the
+results, the captures and the token.
 
-| Commit | Ignored by git |
-|---|---|
-| `rig.toml`, `.gitignore` | `pgdata/`, `backups/`: the database |
-| `lanes/`, `targets/` | `runs/`, `artifacts/`, `logs/`, `state/`, `locks/`: the results and the logs |
-| `cases/`, `campaigns/`: the test cases | `pcaps/`, `inbox/`, `.seeds/`, `census/`: the captures |
-| `collectors/`, `judges/`, `operations/`, `parts/`, if you write some | `.siprig/mcp-token`: the token |
-
-If the directory has a `.gitignore`, `init` and each start add the lines it does not have, at its
-end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
+If the directory has a `.gitignore` already, `init` and each start add the lines it does not have, at
+its end. To commit one of these directories, replace its line with the opposite, such as `!/pcaps/`. To
 commit a part of one, replace its line with two, such as `/pcaps/*` and `!/pcaps/golden/`.
 
 **Move it or delete it.** First use `rigref down`. Then move the directory, and use `up` in the new
@@ -227,21 +221,9 @@ For audio, the lane must state `media = true`. The lane `reference` states `medi
 its system relays no audio, and the parties then stay silent. Write `media = true` in the copy of
 your workspace: the parties send their audio directly to each other.
 
-## What the agent can do
-
-| The agent can | Where the result stays |
-|---|---|
-| Write and run calls, a few or a hundred, on one lane or several | In the session, and in `runs/` |
-| Read each message, and measure what each party heard | In the session |
-| Start a fuzz job or a campaign | On the site, as a job |
-| Read and write files, and commit them | In the workspace, and in its repository with `up --repository` |
-| Run any command as the user of the site | Where the command writes |
-
-A session keeps the system of a lane on between two runs, for 4 hours. A session with no call for
-8 hours closes. `lane_idle` and `session_idle` below `[mcp]` in `rig.toml` change these times, such as
-`lane_idle = "45m"`. If the
-agent loses its connection, the session goes on, and the agent finds it again by its name. `restart`
-and `down` end each session.
+If the agent loses its connection, its session goes on, and the agent finds it again by its name. A
+session with no call for some hours closes, and it lets go of the system that it kept on. `rig.toml` states
+both times. `restart` and `down` end each session.
 
 ## Stop
 

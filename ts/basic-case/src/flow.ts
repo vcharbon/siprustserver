@@ -50,7 +50,12 @@ export interface Breaks {
 export interface SendOptions extends Placement, Breaks {
   /** The stack sends it unasked (the ACK to a final). */
   readonly auto?: boolean
-  /** The lines the message carries in place of the stack's of those names, whatever they break. */
+  /**
+   * The lines the message carries in place of the stack's of those names, whatever they break; nothing
+   * else is adjusted. The stack owns Via, From, To, Call-ID, CSeq, Contact, Route, Record-Route,
+   * Max-Forwards, Content-Type and Content-Length. Any other line is one of the message's `headers`. A
+   * line holds no literal `${`: write that message whole.
+   */
   readonly lines?: StatedLines | ((own: OwnVariables) => StatedLines)
   /** The headers the stack writes and the message leaves out. */
   readonly omit?: ReadonlyArray<string>

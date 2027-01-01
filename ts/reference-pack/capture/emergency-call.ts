@@ -1,6 +1,5 @@
 /**
- * The case the emergency call capture records (`README.md`, "The recorded
- * samples"): the basic call (`answered-call.ts`), its INVITE marked an
+ * The case the emergency call capture records: the basic call (`answered-call.ts`), its INVITE marked an
  * emergency call by `Resource-Priority: esnet.0` (RFC 4412 §3.1, the `esnet`
  * namespace of RFC 7135), which the system carries to the callee side.
  */

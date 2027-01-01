@@ -1,6 +1,5 @@
 /**
- * The case the re-INVITE capture records (`README.md`, "The recorded
- * samples"): the basic call (`answered-call.ts`), in which Alice Example puts
+ * The case the re-INVITE capture records: the basic call (`answered-call.ts`), in which Alice Example puts
  * the answered call on hold with a re-INVITE, a sendonly offer that Bob
  * Example answers recvonly (RFC 3264 §8.4), before she hangs up.
  */

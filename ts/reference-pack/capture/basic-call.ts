@@ -1,6 +1,5 @@
 /**
- * The case the basic call capture records (`README.md`, "The recorded
- * samples"): Alice Example calls Bob Example, who rings and answers, and
+ * The case the basic call capture records: Alice Example calls Bob Example, who rings and answers, and
  * Alice hangs up (`answered-call.ts`).
  */
 import { cellOf } from "./answered-call.ts"

@@ -9,8 +9,8 @@ what the run must check. One interpreter replays it against any lane.
   absence tolerated without the cut naming why.
 - **Authored**: written by hand. It may use the whole format.
 
-The generator decides, the interpreter obeys: a corner case is a field of the document, and a run
-told nothing refuses by name, never guesses.
+The generator decides and the interpreter obeys. A corner case is a field of the document. Where the
+document does not say what to do, the run refuses by name.
 
 ```sh
 cargo run -p pivot-schema -- schema pivot        # every field and what it means
@@ -24,7 +24,8 @@ The structs of `crates/pivot-schema` are the format, and their worked examples i
 ## What it does not carry
 
 - A REFER with `Replaces` (attended transfer): the generator refuses such a call.
-- Loops, conditions or jumps: what repeats is unrolled by the code that writes the document.
-- The scene: which system, network and faults a case needs are tokens (`case.requires`), met elsewhere.
-- HTTP bodies: a lane's routing is compiled from `calls` before the run, and tested there.
-- A captured stream's audio and digits: `media` holds its shape, the packets stay in the raw capture.
+- Loops, conditions or jumps. The code that writes the document unrolls what repeats.
+- The system, the network and the faults a case needs. It names them as tokens (`case.requires`), and the
+  lane meets them.
+- HTTP bodies. The tooling compiles a lane's routing from `calls` before the run.
+- A captured stream's audio and digits. `media` holds its shape, and the packets stay in the raw capture.
