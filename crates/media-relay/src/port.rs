@@ -57,13 +57,8 @@ pub(crate) struct Departure {
     pub(crate) to: SocketAddr,
 }
 
-/// What an owner decided of a datagram read.
-pub(crate) enum Decided {
-    Sent(Departure),
-    Dropped,
-    /// The port's session is no longer held.
-    Stale,
-}
+/// The session of a port read is no longer held.
+pub(crate) struct Stale;
 
 /// Send `departure` at once or not at all ([`send_to`](UdpEndpoint::send_to)),
 /// for `owner`, who is told of a refusal and of a panic.
@@ -114,9 +109,9 @@ async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
             tokio::task::yield_now().await;
         }
         match port.owner.with(|owner| owner.datagram(port.place, read)) {
-            Some(Decided::Sent(departure)) => send(port.owner, departure).await,
-            Some(Decided::Dropped) => {}
-            Some(Decided::Stale) | None => return Over::Asked,
+            Some(Ok(Some(departure))) => send(port.owner, departure).await,
+            Some(Ok(None)) => {}
+            Some(Err(Stale)) | None => return Over::Asked,
         }
         if in_a_row >= TURN_MAX {
             in_a_row = 0;

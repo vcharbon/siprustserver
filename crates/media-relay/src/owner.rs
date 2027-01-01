@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::contained::{contained, Panicked};
-use crate::port::{Decided, Departure, Read};
+use crate::port::{Departure, Read, Stale};
 use crate::room::DATAGRAMS_MAX;
 
 /// A port as its session's owner holds it.
@@ -206,13 +206,17 @@ impl Owner {
     }
 
     /// Decide `read`, had at the port at `place`, as of the instant it
-    /// arrived. One of a session no longer held is counted stale. None
+    /// arrived: what is to be sent of it, if it is not dropped. One of a session no longer held is counted stale. None
     /// reaches a later holding of the session: the control task opens that
     /// once the tasks of the ports before are over.
-    pub(crate) fn datagram(&mut self, place: Place, read: Read) -> Decided {
+    pub(crate) fn datagram(
+        &mut self,
+        place: Place,
+        read: Read,
+    ) -> Result<Option<Departure>, Stale> {
         let Some(hosted) = self.hosted.get(&place.session) else {
             self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(1);
-            return Decided::Stale;
+            return Err(Stale);
         };
         let Read { packet, arrived_at, .. } = read;
         let at = self.since_origin(arrived_at);
@@ -220,17 +224,17 @@ impl Owner {
         let verdict = contained(|| media.on_datagram(place, packet.src, &packet.raw, at));
         let (from, to) = match verdict {
             Ok(Verdict::Forward { from, to }) => (from, to),
-            Ok(Verdict::Drop(_)) => return Decided::Dropped,
+            Ok(Verdict::Drop(_)) => return Ok(None),
             Err(Panicked) => {
                 self.end(place.session);
-                return Decided::Dropped;
+                return Ok(None);
             }
         };
         let Some(out) = hosted.ports.iter().find(|owned| owned.port == from) else {
             self.unsent();
-            return Decided::Dropped;
+            return Ok(None);
         };
-        Decided::Sent(Departure { place, packet, from: out.endpoint.clone(), to })
+        Ok(Some(Departure { place, packet, from: out.endpoint.clone(), to }))
     }
 
     /// A send the network refused.
@@ -267,7 +271,7 @@ impl Owner {
     }
 
     fn decide_into(&mut self, departures: &mut Vec<Departure>, place: Place, read: Read) {
-        if let Decided::Sent(departure) = self.datagram(place, read) {
+        if let Ok(Some(departure)) = self.datagram(place, read) {
             departures.push(departure);
         }
     }
