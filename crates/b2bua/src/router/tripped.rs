@@ -91,6 +91,11 @@ pub(super) async fn end_unread(
         return;
     }
     let resident = ctx.state.peek(call_ref);
+    #[cfg(feature = "media")]
+    if let (Unusable::KeysRefused(why), Some(call), Some(relay)) = (&why, &resident, &ctx.anchor) {
+        let side = b2bua_core::anchor::facing(call, source_leg_id);
+        relay.queue().count_keys_refused(side, *why);
+    }
     let answer = answer_unread(ctx, resident.as_ref(), event, now_ms).map(Box::new);
     let safepoint = resident.map(|call| {
         let owners = ctx.owners(call_ref);

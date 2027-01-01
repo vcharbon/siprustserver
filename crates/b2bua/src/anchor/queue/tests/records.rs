@@ -10,7 +10,7 @@ use sip_clock::Clock;
 
 use super::*;
 use crate::anchor::record::{MediaRecord, MediaRecordSink, RecordRefused};
-use crate::anchor::{SideReport, Tally};
+use crate::anchor::{SideRecord, SideReport, Tally};
 
 /// The records a sink wrote, in order.
 #[derive(Default)]
@@ -135,7 +135,9 @@ async fn each_release_is_recorded_and_counted_by_the_relay_s_answer() {
     ];
     assert_eq!(sink.ends(), ends);
     let reported = &sink.0.lock().unwrap()[0];
-    assert_eq!((reported.caller, reported.callee), (carried().caller, carried().callee));
+    let report = |side: Option<SideRecord>| side.map(|side| side.report);
+    let (caller, callee) = (report(reported.caller), report(reported.callee));
+    assert_eq!(SessionReport { caller, callee }, carried());
     let counts = queue.counts();
     let by_answer = (
         counts.releases_reported,

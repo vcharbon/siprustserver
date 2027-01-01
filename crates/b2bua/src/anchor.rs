@@ -33,6 +33,7 @@ mod breaker;
 #[cfg(test)]
 mod drain_tests;
 pub(crate) mod gone;
+mod key_counts;
 pub(crate) mod keys;
 mod notices;
 mod opening;
@@ -45,19 +46,22 @@ mod renewing;
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, FarKeys, FarSecurity,
-    HeldOffer, KeyRef, KeysRefused, MediaBeforeAnswer, MediaInterfaces, MediaSecurity, MediaSource,
-    MediaSources, NoticeAddress, OurKey, PartyAddress, PartyKey, Release, SecuredSide,
-    SideSecurity, SrtpSuite, Statement, Told, ToldKeys, Unaddressed, Unbuilt, ANCHOR_EXT,
-    EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
+    HeldOffer, KeyRef, KeysRefused, MediaBeforeAnswer, MediaInterfaces, MediaProfile,
+    MediaSecurity, MediaSource, MediaSources, NoticeAddress, OurKey, PartyAddress, PartyKey,
+    Release, SecuredSide, SideMedia, SideSecurity, SrtpSuite, Statement, Told, ToldKeys,
+    Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
+pub use key_counts::{KeyRenewals, KeysRefusedCounts};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
 pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, GrantedKeys, Open, OpenSide, Probe, RelayKey,
     Renew, SessionReport, SideReport, Tally, Unreachable,
 };
 pub use queue::{RelayBacklog, RelayCounts};
-pub use record::{MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, DEFAULT_RECORD_BOUND};
+pub use record::{
+    MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, SideRecord, DEFAULT_RECORD_BOUND,
+};
 pub(crate) use relay::WorkerRelay;
 pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
 
@@ -183,6 +187,7 @@ pub(crate) async fn allocated(
     match (anchor, treated) {
         (Some(anchoring), Initial::Route { mut call, route }) => {
             if let Some(why) = keys_refused(&anchoring, &route.features, a_invite) {
+                anchoring.relay.queue().count_keys_refused(AnchorSideId::Caller, why);
                 let mut call = *call;
                 if anchoring.birth {
                     disown_session(&mut call);
@@ -222,7 +227,7 @@ pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
 pub(crate) fn release_owed(ctx: &RouterCtx, call: &Call) {
     let Some(relay) = &ctx.anchor else { return };
     if session_owed(call) {
-        relay.hand_over(AnchorCommand::Release(Release::new(session_name(call))));
+        relay.hand_over(AnchorCommand::Release(Release::of(call)));
     }
 }
 

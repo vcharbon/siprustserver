@@ -47,10 +47,10 @@ pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};
 pub(crate) use negotiated::{breaks_negotiation, offer_refused_for};
-pub use negotiated::{first_offer_refused, unsecured_offer_rules};
+pub use negotiated::{first_offer_refused, offer_keys_refused, unsecured_offer_rules};
 pub use port::{
-    AnchorCommand, Direction, Far, FarKeys, FarSecurity, KeyRef, NoticeAddress, Release,
-    Unaddressed, Unbuilt,
+    AnchorCommand, Direction, Far, FarKeys, FarSecurity, KeyRef, MediaProfile, NoticeAddress,
+    Release, SideMedia, Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
 pub(crate) use refreshed::{answering, refresh_answered};
@@ -276,6 +276,14 @@ pub enum AnchorSideId {
 }
 
 impl AnchorSideId {
+    /// The side's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Caller => "caller",
+            Self::Callee => "callee",
+        }
+    }
+
     /// The session's other side.
     pub fn other(self) -> Self {
         match self {

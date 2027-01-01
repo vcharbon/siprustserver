@@ -7,11 +7,12 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use call::features::MediaSource;
+use call::features::{MediaSource, SrtpSuite};
+use call::Call;
 use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
 
-use super::AnchorSideId;
+use super::{anchor_of, session_name, AnchorSideId};
 
 mod security;
 
@@ -184,14 +185,48 @@ impl Unaddressed {
 }
 
 /// `session` is released: the call holding it has ended. The relay answers
-/// with the session's report, or that it held no such session.
+/// with the session's report, or that it held no such session. How each side
+/// was secured is for the shell's record of it, nothing a relay acts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub session: String,
+    pub caller: SideMedia,
+    pub callee: SideMedia,
 }
 
 impl Release {
+    /// The release of `session`, its sides in the clear.
     pub fn new(session: impl Into<String>) -> Self {
-        Self { session: session.into() }
+        let (caller, callee) = (SideMedia::default(), SideMedia::default());
+        Self { session: session.into(), caller, callee }
     }
+
+    /// The release of `call`'s session.
+    pub fn of(call: &Call) -> Self {
+        let anchor = anchor_of(call);
+        let media = |side| anchor.as_ref().map(|anchor| anchor.side(side).media());
+        Self {
+            session: session_name(call).to_string(),
+            caller: media(AnchorSideId::Caller).unwrap_or_default(),
+            callee: media(AnchorSideId::Callee).unwrap_or_default(),
+        }
+    }
+}
+
+/// How the media of a side was secured as its session was released.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SideMedia {
+    pub security: MediaProfile,
+    /// The suite a secured side's party last spoke under, where it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suite: Option<SrtpSuite>,
+}
+
+/// Whether a side's media is in the clear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaProfile {
+    #[default]
+    Rtp,
+    Srtp,
 }

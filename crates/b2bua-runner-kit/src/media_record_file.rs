@@ -101,7 +101,7 @@ impl MediaRecordSink for FileMediaRecordWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use b2bua::anchor::{SessionEnd, SideReport, Tally};
+    use b2bua::anchor::{SessionEnd, SideMedia, SideRecord, SideReport, Tally};
 
     /// A directory of its own under the system's temporary one, emptied first.
     fn scratch(name: &str) -> PathBuf {
@@ -112,7 +112,7 @@ mod tests {
     }
 
     fn record(incarnation: &str, end: SessionEnd) -> MediaRecord {
-        let side = SideReport {
+        let report = SideReport {
             received: Tally { packets: 200, bytes: 34_400 },
             sent: Tally { packets: 198, bytes: 34_056 },
         };
@@ -121,7 +121,7 @@ mod tests {
             pair: "pair-a".into(),
             at: 1_000,
             end,
-            caller: Some(side),
+            caller: Some(SideRecord { report, media: SideMedia::default() }),
             callee: None,
         }
     }

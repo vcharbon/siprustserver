@@ -34,7 +34,7 @@ impl WorkerRelay {
         let (side, security) = (owed.side, owed.security.clone());
         let renew = Renew { session: session_name(call).to_string(), side, security };
         let granted = self.renewed_keys(&renew).await;
-        self.queue().count_renewal(granted.is_ok());
+        self.queue().count_renewal(owed.cause, granted.is_ok());
         let ours = granted.inspect_err(|why| {
             tracing::warn!(call_ref = %call.call_ref, %why, "the keys of a side were not renewed");
         })?;

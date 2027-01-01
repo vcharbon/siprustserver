@@ -65,10 +65,14 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use super::gone::{GoneOutcome, GoneSource, SessionsGone};
+use super::key_counts::{KeyRenewals, KeysRefusedCounts};
 use super::record::{Recorder, SessionEnd};
 use super::relay::RelayBounds;
-use super::{AnchorCommand, AnchorPort, SessionReport, Unreachable};
+use super::{
+    AnchorCommand, AnchorPort, AnchorSideId, KeysRefused, Release, SessionReport, Unreachable,
+};
 use crate::limiter::release_queue::ReleaseFlush;
+use b2bua_core::anchor::RenewalCause;
 use b2bua_sdk::event::CallEvent;
 use line::State;
 pub(crate) use line::{Refusal, BACKOFF_MAX};
@@ -133,11 +137,13 @@ pub struct RelayCounts {
     pub refused_budget_spent: u64,
     /// Openings the relay answered with a refusal.
     pub refused_by_relay: u64,
+    /// Descriptions refused for their media keys.
+    pub keys_refused: KeysRefusedCounts,
     /// Renewals of a side's keys the relay granted.
-    pub renewals_granted: u64,
+    pub renewals_granted: KeyRenewals,
     /// Renewals of a side's keys refused, unanswered in time or not asked:
     /// the leg to dial was refused, or the call ended.
-    pub renewals_refused: u64,
+    pub renewals_refused: KeyRenewals,
     /// Far addresses and unaddressed sides the relay refused: the call goes
     /// on, the relay keeping what that side stated before.
     pub statements_refused: u64,
@@ -329,12 +335,17 @@ impl CommandQueue {
         Hold { queue: self.clone(), name: Arc::from(name) }
     }
 
-    /// The renewal of a side's keys settled, `granted` or not.
-    pub(crate) fn count_renewal(&self, granted: bool) {
+    /// A description received on `side` was refused for its media keys.
+    pub(crate) fn count_keys_refused(&self, side: AnchorSideId, why: KeysRefused) {
+        self.lock().counts.keys_refused.add(side, why);
+    }
+
+    /// The renewal of a side's keys owed for `cause` settled, `granted` or not.
+    pub(crate) fn count_renewal(&self, cause: RenewalCause, granted: bool) {
         let counts = &mut self.lock().counts;
         let count =
             if granted { &mut counts.renewals_granted } else { &mut counts.renewals_refused };
-        *count += 1;
+        count.add(cause);
     }
 
     /// Whether a new opening may be tried now; a refusal is counted and
@@ -514,11 +525,11 @@ impl CommandQueue {
         given_up
     }
 
-    /// Hand the record of `name`'s release, ended `end` with `report`, to
-    /// the record buffer, when the host keeps records.
-    fn record(&self, name: &str, end: SessionEnd, report: SessionReport) {
+    /// Hand the record of `release`, ended `end` with `report`, to the record
+    /// buffer, when the host keeps records.
+    fn record(&self, release: &Release, end: SessionEnd, report: SessionReport) {
         if let Some(records) = &self.records {
-            records.record(name, end, report);
+            records.record(release, end, report);
         }
     }
 
@@ -526,7 +537,7 @@ impl CommandQueue {
     /// buffer, given up now.
     fn record_given_up(&self, names: Vec<Arc<str>>) {
         for name in names {
-            self.record(&name, SessionEnd::GivenUp, SessionReport::default());
+            self.record(&Release::new(&*name), SessionEnd::GivenUp, SessionReport::default());
         }
     }
 

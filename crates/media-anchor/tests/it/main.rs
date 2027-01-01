@@ -45,6 +45,7 @@ mod rtcp_port;
 mod scene;
 mod sealed_keys;
 mod secured;
+mod secured_counted;
 mod secured_crossings;
 mod secured_exchanges;
 mod secured_forks;

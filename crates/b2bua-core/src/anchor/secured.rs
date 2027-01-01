@@ -15,7 +15,10 @@ use sip_message::sdp_secure::{
     stream_security, AnswerRefused, OfferRefused, StatedSecurity, StreamSecurity,
 };
 
-use super::{granted_in, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef};
+use super::{
+    granted_in, AnchorSide, AnchorSideId, CallAnchor, EarlyKey, FarKeys, KeyRef, MediaProfile,
+    SideMedia,
+};
 use crate::rules::relay::Part;
 
 /// The keys of a secured side.
@@ -88,6 +91,19 @@ pub enum KeysRefused {
 }
 
 impl KeysRefused {
+    /// Every reason's name, each once.
+    pub const LABELS: [&'static str; 9] = [
+        "no-srtp",
+        "no-suite",
+        "srtp-not-allowed",
+        "downgrade",
+        "suite-changed",
+        "own-key-returned",
+        "bad-answer",
+        "moved-in-answer",
+        "fork-suite",
+    ];
+
     /// The reason's name.
     pub fn label(self) -> &'static str {
         match self {
@@ -231,6 +247,16 @@ pub(crate) fn in_the_clear<'a>(ext: Option<&call::ExtMap>, sdp: &'a [u8]) -> Cow
             Cow::Owned(secure_description(sdp, StatedSecurity::Plain))
         }
         _ => Cow::Borrowed(sdp),
+    }
+}
+
+impl AnchorSide {
+    /// How the side's media is secured.
+    pub(super) fn media(&self) -> SideMedia {
+        let Some(secured) = &self.secured else { return SideMedia::default() };
+        let spoken = secured.spoken.map(|spoken| spoken.suite);
+        let suite = spoken.or_else(|| secured.in_use.map(|line| line.suite));
+        SideMedia { security: MediaProfile::Srtp, suite }
     }
 }
 

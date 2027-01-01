@@ -33,6 +33,7 @@ use tokio::time::Instant;
 
 use super::port::{SessionReport, SideReport};
 use super::queue::supervised;
+use super::{Release, SideMedia};
 use crate::cdr::{LineRate, LINE_INTERVAL};
 
 /// The records a worker's buffer holds when the host has no reason to state
@@ -56,10 +57,20 @@ pub struct MediaRecord {
     pub end: SessionEnd,
     /// What the side facing the a-leg carried, as the relay reported it;
     /// `None` with no report of it.
-    pub caller: Option<SideReport>,
+    pub caller: Option<SideRecord>,
     /// What the side facing every dialled leg carried, as the relay
     /// reported it; `None` with no report of it.
-    pub callee: Option<SideReport>,
+    pub callee: Option<SideRecord>,
+}
+
+/// What one side carried and how its media was secured, one object of the
+/// record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SideRecord {
+    #[serde(flatten)]
+    pub report: SideReport,
+    #[serde(flatten)]
+    pub media: SideMedia,
 }
 
 /// How a session's release ended.
@@ -266,20 +277,22 @@ impl Recorder {
         (Self { tx, pair: pair.to_owned(), clock, tally }, drain)
     }
 
-    /// Hand the record of the session `incarnation`, whose release ended
-    /// `end` with `report`, to the buffer; never waits. A full buffer drops
+    /// Hand the record of `release`, which ended `end` with `report`, to the
+    /// buffer; never waits. A full buffer drops
     /// it, counted, and so does a planned exit's bound once passed.
-    pub(crate) fn record(&self, incarnation: &str, end: SessionEnd, report: SessionReport) {
+    pub(crate) fn record(&self, release: &Release, end: SessionEnd, report: SessionReport) {
         if !self.tally.handed() {
             return;
         }
+        let side =
+            |report: Option<SideReport>, media| report.map(|report| SideRecord { report, media });
         let record = MediaRecord {
-            incarnation: incarnation.to_owned(),
+            incarnation: release.session.clone(),
             pair: self.pair.clone(),
             at: self.clock.now_ms(),
             end,
-            caller: report.caller,
-            callee: report.callee,
+            caller: side(report.caller, release.caller),
+            callee: side(report.callee, release.callee),
         };
         if self.tx.try_send(record).is_err() && self.tally.settle_one() {
             self.tally.dropped(&self.tally.dropped_full, "the record buffer is full");

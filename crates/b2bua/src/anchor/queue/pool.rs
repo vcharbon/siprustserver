@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use super::line::{Next, State};
 use super::{unanswered, CommandQueue, GoneSource};
-use crate::anchor::{AnchorCommand, Answer, SessionEnd, SessionReport, Unreachable};
+use crate::anchor::{AnchorCommand, Answer, Release, SessionEnd, SessionReport, Unreachable};
 use shared_loop::AbortOnDrop;
 
 /// What a send task ends with.
@@ -122,8 +122,8 @@ impl CommandQueue {
         if read.gone {
             self.post_gone(&name, GoneSource::NotHeld);
         }
-        if let Some((end, report)) = read.released {
-            self.record(&name, end, report);
+        if let Some((release, end, report)) = read.released {
+            self.record(&release, end, report);
         }
         self.record_given_up(given_up);
         if panicked {
@@ -138,7 +138,7 @@ struct Read {
     /// A far address whose session the relay does not hold.
     gone: bool,
     /// A release, and how it ended.
-    released: Option<(SessionEnd, SessionReport)>,
+    released: Option<(Release, SessionEnd, SessionReport)>,
 }
 
 /// What `answer` says of `command`, read into `state`: a statement refused
@@ -147,8 +147,9 @@ struct Read {
 fn read(state: &mut State, command: &AnchorCommand, answer: &Answer, abandoned: bool) -> Read {
     match (command, answer) {
         (AnchorCommand::Release(_), _) if abandoned => Read::default(),
-        (AnchorCommand::Release(_), answer) => {
-            Read { gone: false, released: Some(released(state, answer)) }
+        (AnchorCommand::Release(release), answer) => {
+            let (end, report) = released(state, answer);
+            Read { gone: false, released: Some((release.clone(), end, report)) }
         }
         (AnchorCommand::Far(_), Answer::NotHeld) => Read { gone: true, released: None },
         (_, Answer::Refused(_)) => {

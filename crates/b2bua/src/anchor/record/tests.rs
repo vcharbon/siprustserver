@@ -1,6 +1,7 @@
 use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
+use super::super::{MediaProfile, SrtpSuite};
 use super::*;
 use crate::anchor::port::Tally as Flow;
 
@@ -53,21 +54,26 @@ fn started(sink: Arc<Kept>, bound: usize) -> Recorder {
     recorder
 }
 
+const SRTP: SideMedia =
+    SideMedia { security: MediaProfile::Srtp, suite: Some(SrtpSuite::AeadAes128Gcm) };
+
 /// A record names the session, the pair and the instant on the worker's
-/// clock, and holds each side as the report gives it.
+/// clock, and holds each side as the report gives it and as the release says
+/// it was secured.
 #[tokio::test(start_paused = true)]
 async fn a_record_holds_the_session_its_pair_its_instant_and_the_report() {
     let sink = Arc::new(Kept::default());
     let recorder = started(sink.clone(), 4);
     tokio::time::advance(Duration::from_millis(250)).await;
-    recorder.record("w0|c@h|t#k1", SessionEnd::Released, report(3));
+    let release = Release { caller: SRTP, ..Release::new("w0|c@h|t#k1") };
+    recorder.record(&release, SessionEnd::Released, report(3));
     yields().await;
     let expected = MediaRecord {
         incarnation: "w0|c@h|t#k1".into(),
         pair: "pair-a".into(),
         at: 1_250,
         end: SessionEnd::Released,
-        caller: report(3).caller,
+        caller: Some(SideRecord { report: report(3).caller.unwrap(), media: SRTP }),
         callee: None,
     };
     assert_eq!(*sink.written.lock().unwrap(), [expected]);
@@ -80,10 +86,10 @@ async fn a_record_holds_the_session_its_pair_its_instant_and_the_report() {
 async fn a_record_handed_to_a_full_buffer_is_dropped_and_counted() {
     let sink = Arc::new(Kept { hold: Some(Duration::from_secs(1)), ..Kept::default() });
     let recorder = started(sink.clone(), 1);
-    recorder.record("w0|a@h|t#k1", SessionEnd::Released, report(1));
+    recorder.record(&Release::new("w0|a@h|t#k1"), SessionEnd::Released, report(1));
     yields().await;
-    recorder.record("w0|b@h|t#k2", SessionEnd::Released, report(1));
-    recorder.record("w0|c@h|t#k3", SessionEnd::Released, report(1));
+    recorder.record(&Release::new("w0|b@h|t#k2"), SessionEnd::Released, report(1));
+    recorder.record(&Release::new("w0|c@h|t#k3"), SessionEnd::Released, report(1));
     assert_eq!(recorder.counts().dropped_full, 1, "the third, the buffer holding the second");
     for _ in 0..2 {
         tokio::time::advance(Duration::from_secs(1)).await;
@@ -108,7 +114,7 @@ async fn a_refused_or_panicked_write_is_counted_and_the_writer_goes_on() {
     });
     let recorder = started(sink.clone(), 4);
     for name in ["w0|a@h|t#k1", "w0|b@h|t#k2", "w0|c@h|t#k3"] {
-        recorder.record(name, SessionEnd::NotHeld, SessionReport::default());
+        recorder.record(&Release::new(name), SessionEnd::NotHeld, SessionReport::default());
     }
     yields().await;
     let names: Vec<String> =
@@ -125,13 +131,13 @@ async fn a_refused_or_panicked_write_is_counted_and_the_writer_goes_on() {
 async fn the_settle_waits_for_the_records_handed_within_its_deadline() {
     let sink = Arc::new(Kept { hold: Some(Duration::from_millis(300)), ..Kept::default() });
     let recorder = started(sink.clone(), 4);
-    recorder.record("w0|a@h|t#k1", SessionEnd::GivenUp, SessionReport::default());
+    recorder.record(&Release::new("w0|a@h|t#k1"), SessionEnd::GivenUp, SessionReport::default());
     let start = Instant::now();
     recorder.settle(start + Duration::from_secs(5)).await;
     assert_eq!(start.elapsed(), Duration::from_millis(300), "once the record is written");
     assert_eq!(recorder.counts().written, 1);
 
-    recorder.record("w0|b@h|t#k2", SessionEnd::GivenUp, SessionReport::default());
+    recorder.record(&Release::new("w0|b@h|t#k2"), SessionEnd::GivenUp, SessionReport::default());
     let start = Instant::now();
     recorder.settle(start + Duration::from_millis(100)).await;
     assert_eq!(start.elapsed(), Duration::from_millis(100), "at the deadline");
@@ -146,7 +152,7 @@ fn a_record_serialises_its_end_and_each_side() {
         pair: "pair-a".into(),
         at: 7,
         end: SessionEnd::NotHeld,
-        caller: report(1).caller,
+        caller: Some(SideRecord { report: report(1).caller.unwrap(), media: SideMedia::default() }),
         callee: None,
     };
     let json = serde_json::to_value(&record).unwrap();

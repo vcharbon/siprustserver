@@ -268,7 +268,7 @@ impl WorkerRelay {
     }
 
     /// The worker's command queue.
-    pub(super) fn queue(&self) -> &Arc<CommandQueue> {
+    pub(crate) fn queue(&self) -> &Arc<CommandQueue> {
         &self.queue
     }
 

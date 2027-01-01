@@ -40,14 +40,36 @@ pub fn unsecured_offer_rules() -> Vec<RuleDefinition> {
 /// Why the event, an offer inside a dialog, is refused for its keys; `None`
 /// for any other event and for an offer that is not.
 pub(crate) fn offer_refused_for(ctx: &RuleContext) -> Option<KeysRefused> {
-    let req = ctx.request()?;
-    req.to().tag()?;
-    let anchor = granted_in(ctx.call.ext()).filter(|anchor| anchor.keys_sealed)?;
     let side = match ctx.direction {
         Direction::FromA => AnchorSideId::Caller,
         Direction::FromB => AnchorSideId::Callee,
     };
-    let early = EarlyKey::new(ctx.source_leg_id, req.from().tag().unwrap_or_default());
+    inside_refused(ctx.call.ext(), (side, ctx.source_leg_id), ctx.request()?)
+}
+
+/// Why `req`, an offer received on `leg_id` of `call` inside a dialog, is
+/// refused for its keys, and the side it came on; `None` for any other
+/// request.
+pub fn offer_keys_refused(
+    call: &Call,
+    leg_id: &str,
+    req: &SipRequest,
+) -> Option<(AnchorSideId, KeysRefused)> {
+    let side = facing(call, leg_id);
+    Some((side, inside_refused(call.ext.as_ref(), (side, leg_id), req)?))
+}
+
+fn inside_refused(
+    ext: Option<&call::ExtMap>,
+    (side, leg_id): (AnchorSideId, &str),
+    req: &SipRequest,
+) -> Option<KeysRefused> {
+    req.to().tag()?;
+    if !matches!(req.method(), Method::Invite | Method::Update) {
+        return None;
+    }
+    let anchor = granted_in(ext).filter(|anchor| anchor.keys_sealed)?;
+    let early = EarlyKey::new(leg_id, req.from().tag().unwrap_or_default());
     anchor.judged(side, Some(&early), Part::Offer, req.sdp()?).err()
 }
 

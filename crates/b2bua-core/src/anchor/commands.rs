@@ -242,12 +242,12 @@ impl ObligationKind for AnchorObligation {
         if !session_owed(call) {
             return;
         }
-        let release = AnchorCommand::Release(Release::new(session_name(call)));
-        let released = effects
-            .fire_and_forget
-            .iter()
-            .any(|e| matches!(e, FireAndForgetEffect::Anchor(c) if *c == release));
+        let release = Release::of(call);
+        let released = effects.fire_and_forget.iter().any(|e| {
+            matches!(e, FireAndForgetEffect::Anchor(AnchorCommand::Release(r)) if r.session == release.session)
+        });
         if !released {
+            let release = AnchorCommand::Release(release);
             effects.fire_and_forget.push(FireAndForgetEffect::Anchor(release));
         }
     }

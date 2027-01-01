@@ -27,7 +27,7 @@ const CALLEE: AnchorSideId = AnchorSideId::Callee;
 const CAROL_PORT: u16 = 5071;
 /// How long a trunk may ring, where its route bounds it.
 const RING: Duration = Duration::from_secs(2);
-const CAROL_ANSWER: &str = "v=0\r\no=carol 3108844564 3108844564 IN IP4 198.51.100.30\r\n\
+pub const CAROL_ANSWER: &str = "v=0\r\no=carol 3108844564 3108844564 IN IP4 198.51.100.30\r\n\
                             s=-\r\nc=IN IP4 198.51.100.30\r\nt=0 0\r\nm=audio 5006 RTP/AVP 0\r\n";
 
 /// A route to `port` whose failure is consulted, counted by a limiter of its
@@ -42,7 +42,7 @@ fn trunk(port: u16, secured: bool) -> RouteDecision {
 }
 
 /// Bob first, then carol once he failed, each secured as `secured` states.
-fn routed_again(secured: [bool; 2]) -> impl FnOnce(u16) -> B2buaSutBuilder {
+pub fn routed_again(secured: [bool; 2]) -> impl FnOnce(u16) -> B2buaSutBuilder {
     move |bob_port| {
         let decision = ScriptedDecisionEngine::builder()
             .fallback(move |_| NewCallResponse::Route(trunk(bob_port, secured[0])))

@@ -139,10 +139,11 @@ impl Bench {
         ours.iter().map(|key| key.handle).eq([self.keys.handle(&key(byte).key)])
     }
 
-    /// The counts of renewals: granted, refused.
+    /// The counts of renewals, each owed for a leg dialled: granted, refused.
     fn renewals(&self) -> (u64, u64) {
         let counts = self.worker.counts();
-        (counts.renewals_granted, counts.renewals_refused)
+        assert_eq!((counts.renewals_granted.moved, counts.renewals_refused.moved), (0, 0));
+        (counts.renewals_granted.dialled, counts.renewals_refused.dialled)
     }
 }
 

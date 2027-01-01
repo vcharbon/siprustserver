@@ -18,7 +18,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, MediaRecord, MediaRecordSink,
-    Open, Probe, RecordRefused, SessionEnd, SideReport, Tally, Unreachable, DEFAULT_RECORD_BOUND,
+    Open, Probe, RecordRefused, SessionEnd, SideMedia, SideRecord, SideReport, Tally, Unreachable,
+    DEFAULT_RECORD_BOUND,
 };
 use b2bua::drain::DrainBounds;
 use b2bua_harness::{settle_until, B2buaSut};
@@ -30,10 +31,10 @@ use crate::session_gone::established;
 
 /// The records a sink wrote, in order.
 #[derive(Default)]
-struct Kept(Mutex<Vec<MediaRecord>>);
+pub struct Kept(Mutex<Vec<MediaRecord>>);
 
 impl Kept {
-    fn records(&self) -> Vec<MediaRecord> {
+    pub fn records(&self) -> Vec<MediaRecord> {
         self.0.lock().unwrap().clone()
     }
 }
@@ -69,6 +70,14 @@ fn the_record(sink: &Kept) -> MediaRecord {
     let records = sink.records();
     let [record] = records.as_slice() else { panic!("one record: {records:#?}") };
     record.clone()
+}
+
+/// What `side`, whose media was in the clear, carried.
+fn in_the_clear(side: Option<SideRecord>) -> Option<SideReport> {
+    side.map(|side| {
+        assert_eq!(side.media, SideMedia::default());
+        side.report
+    })
 }
 
 /// The incarnation the one CDR of `anchored` carries.
@@ -121,8 +130,14 @@ async fn a_call_released_with_a_report_leaves_one_record_of_what_each_party_sent
     assert_eq!(record.incarnation, cdr_incarnation(&anchored), "the CDR's incarnation");
     assert_eq!(record.pair, PAIR);
     assert_eq!(record.end, SessionEnd::Released);
-    assert_eq!(record.caller, Some(SideReport { received: from_alice, sent: from_bob }));
-    assert_eq!(record.callee, Some(SideReport { received: from_bob, sent: from_alice }));
+    assert_eq!(
+        in_the_clear(record.caller),
+        Some(SideReport { received: from_alice, sent: from_bob })
+    );
+    assert_eq!(
+        in_the_clear(record.callee),
+        Some(SideReport { received: from_bob, sent: from_alice })
+    );
     let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
     assert_eq!((counts.sessions_opened, counts.releases_reported), (1, 1));
     assert_eq!(counts.records_written, 1);
@@ -384,7 +399,8 @@ async fn a_late_grant_leaves_a_second_record_of_the_same_incarnation_released() 
     assert_eq!(ends, [SessionEnd::NotHeld, SessionEnd::Released], "{records:#?}");
     assert_eq!(records[0].incarnation, records[1].incarnation);
     let nothing = SideReport::default();
-    assert_eq!((records[1].caller, records[1].callee), (Some(nothing), Some(nothing)));
+    let sides = (in_the_clear(records[1].caller), in_the_clear(records[1].callee));
+    assert_eq!(sides, (Some(nothing), Some(nothing)));
     let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
     assert_eq!((counts.sessions_opened, counts.releases()), (0, 2), "two releases, no opening");
     every_release_recorded(&anchored);

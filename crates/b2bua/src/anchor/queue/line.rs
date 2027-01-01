@@ -51,7 +51,7 @@ struct Pending {
     seq: u64,
     caller: Option<(Statement, Instant)>,
     callee: Option<(Statement, Instant)>,
-    release: Option<Instant>,
+    release: Option<(Release, Instant)>,
     /// A release was handed over: it is queued or in flight, and no
     /// statement is queued after it.
     released: bool,
@@ -136,7 +136,8 @@ impl Pending {
     fn oldest(&self) -> Option<Instant> {
         let caller = self.caller.as_ref().map(|(_, at)| *at);
         let callee = self.callee.as_ref().map(|(_, at)| *at);
-        [caller, callee, self.release].into_iter().flatten().min()
+        let release = self.release.as_ref().map(|(_, at)| *at);
+        [caller, callee, release].into_iter().flatten().min()
     }
 
     /// `command`, handed over at `at`: a statement takes its side's place,
@@ -148,10 +149,10 @@ impl Pending {
             return;
         }
         match command {
-            AnchorCommand::Release(_) => {
+            AnchorCommand::Release(release) => {
                 self.caller = None;
                 self.callee = None;
-                self.release = Some(at);
+                self.release = Some((release, at));
                 self.released = true;
             }
             AnchorCommand::Far(far) => {
@@ -202,8 +203,8 @@ impl Pending {
                 return Some((command, at));
             }
         }
-        let at = self.release.take()?;
-        Some((AnchorCommand::Release(Release::new(name)), at))
+        let (release, at) = self.release.take()?;
+        Some((AnchorCommand::Release(release), at))
     }
 
     /// Whether `command`, whose send failed, is still to be sent: a release
@@ -225,7 +226,7 @@ impl Pending {
             return;
         }
         match command {
-            AnchorCommand::Release(_) => self.release = Some(at),
+            AnchorCommand::Release(release) => self.release = Some((release, at)),
             AnchorCommand::Far(far) => {
                 let side = far.side;
                 *self.side(side) = Some((Statement::Far(far), at));
@@ -245,7 +246,7 @@ impl Pending {
                 given_up.statements += 1;
             }
         }
-        if self.release.take_if(|at| stale(*at)).is_some() {
+        if self.release.take_if(|(_, at)| stale(*at)).is_some() {
             given_up.releases.push(name.clone());
         }
     }
