@@ -190,8 +190,8 @@ impl SecuredSide {
     pub(super) fn rekeyed(mut self, ours: Vec<OurKey>) -> Self {
         self.former.extend(self.ours.iter().map(|ours| ours.handle.name()));
         let over = self.former.len().saturating_sub(FORMER_MAX);
-        self.former.drain(..over);
-        Self { ours, spoken: None, ..self }
+        let former = self.former.into_iter().skip(over).collect();
+        Self { ours, spoken: None, former, ..self }
     }
 
     /// What the shell is told of a party that speaks under `party`.

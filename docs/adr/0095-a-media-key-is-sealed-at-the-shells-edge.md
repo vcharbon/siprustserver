@@ -78,6 +78,11 @@ and cross as they were written.
 - A message stopped by the last guard is traced as `sip.stopped`, and the CDR names the reason. A
   stopped request leaves a gap in its dialog's CSeq before the BYE, which the peer must take (RFC 3261
   §12.2.2).
+- A stopped 2xx to an INVITE is repeated as what stands in its place, each copy counted, until the
+  call's end. A key in a party's Contact stops the ACK and the BYE sent to it: the call is released
+  by its termination timeout, and the party by its own.
+- A party another leg took the place of is judged, for what it describes later, against that leg's
+  keys: a suite other than the first then ends the call.
 - The bound on a message's size is judged on the sealed form, which is shorter than the opened one by
   under 20 bytes a key.
 - Every fork of a secured callee knows the keys his INVITE offered. Until one answers, the side moves
