@@ -23,7 +23,7 @@ pub use failure::{Arrived, Failure, GatedOn};
 /// What the interpreter decided, from `failures` alone. The cell's own pass is
 /// its run's `campaign.json`: lane rules that name every failure pass a cell
 /// whose verdict failed, and an RFC finding or a difference from the capture
-/// no rule accepts (`confrontation.ndjson`) fails one whose verdict held.
+/// no rule accepts (`confrontation.ndjson`) can fail one whose verdict held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VerdictStatus {
