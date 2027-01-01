@@ -20,6 +20,8 @@ use crate::owner::Owner;
 use crate::owner_task::{Gone, OwnerTask};
 
 #[cfg(test)]
+mod owner_tests;
+#[cfg(test)]
 mod tests;
 
 /// The commands the handles may queue before the control task takes them.

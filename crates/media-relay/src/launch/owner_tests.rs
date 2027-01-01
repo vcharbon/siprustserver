@@ -1,0 +1,78 @@
+//! What the end of an owner, or its failing to start, costs; and that an owner
+//! of its own thread is watched.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use media_relay_core::{Notice, SessionId, Side};
+use poll_watchdog::{schedstat, Watchdog};
+use sip_net::BindUdpOpts;
+use sip_net_testkit::SimulatedSignalingNetwork;
+use tokio::task::JoinHandle;
+
+use super::*;
+use crate::{AllocateFailure, RelayClosed};
+
+const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
+const FIRST_PORT: u16 = 30000;
+const TWO: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+
+fn config() -> RelayConfig {
+    RelayConfig::new(RELAY_IP, FIRST_PORT, 4, Duration::from_secs(30)).unwrap()
+}
+
+fn fabric() -> Arc<SimulatedSignalingNetwork> {
+    Arc::new(SimulatedSignalingNetwork::new(1))
+}
+
+/// Two sessions, each with an owner of its own, one of which dies with no
+/// command asked: the relay ends, and both are told.
+#[tokio::test(start_paused = true)]
+async fn an_owner_that_dies_ends_the_relay_and_each_session_is_told_gone() {
+    let net = fabric();
+    let tasks: Mutex<Vec<JoinHandle<()>>> = Mutex::default();
+    let start = |task: OwnerRun| {
+        tasks.lock().unwrap().push(tokio::spawn(task));
+        Ok(Handle::current())
+    };
+    let Launched { control, handle, mut notices } = launch(net.clone(), config(), TWO, start);
+    tokio::spawn(control.run());
+    for id in [0, 1] {
+        handle.open(SessionId(id), &format!("call-{id}"), Side::A).await.unwrap();
+    }
+    tasks.lock().unwrap()[1].abort();
+
+    for id in [0, 1] {
+        let gone = notices.recv().await.unwrap();
+        assert_eq!(gone.notice, Notice::Gone { session: SessionId(id) });
+        assert_eq!(gone.name.as_deref(), Some(format!("call-{id}").as_str()));
+    }
+    assert!(notices.recv().await.is_none(), "the relay is over");
+    assert_eq!(handle.status().await, Err(RelayClosed));
+    for port in FIRST_PORT..FIRST_PORT + 4 {
+        let rebind = net.bind_udp(BindUdpOpts::new(SocketAddr::new(RELAY_IP, port), 8)).await;
+        assert!(rebind.is_ok(), "port {port} is free on the network");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_owner_that_does_not_start_is_told_at_the_first_command() {
+    let refuse = |_: OwnerRun| Err(io::Error::from(io::ErrorKind::OutOfMemory));
+    let Launched { control, handle, mut notices } = launch(fabric(), config(), TWO, refuse);
+    tokio::spawn(control.run());
+    let refused = handle.allocate(SessionId(1), Side::A).await;
+    assert!(matches!(refused, Err(AllocateFailure::Closed(RelayClosed))), "{refused:?}");
+    assert!(notices.recv().await.is_none(), "no session was held");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_of_its_own_thread_is_read_by_the_processes_watchdog() {
+    let (_serving, served) = tokio::sync::oneshot::channel::<()>();
+    let runtime = hosting::start(Box::pin(async {
+        let _ = served.await;
+    }));
+    let thread = runtime.unwrap().spawn(async { schedstat::own_tid().unwrap() }).await.unwrap();
+    assert_ne!(thread, schedstat::own_tid().unwrap());
+    assert!(Watchdog::process().registered_threads().contains(&thread));
+}
