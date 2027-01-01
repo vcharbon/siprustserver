@@ -9,6 +9,7 @@ mod as_sent;
 mod as_sent_bench;
 mod as_sent_beside;
 mod as_sent_books;
+mod as_sent_cancel;
 mod bound_address;
 mod crossing_final;
 mod document_faults;
