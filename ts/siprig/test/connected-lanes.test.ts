@@ -15,8 +15,9 @@ const laneOf = (end: "caller" | "called", isPinned: boolean, callerSide = "127.0
     LaneView.hostedOf({ id: "lab", file: "lab.toml", lane, parts, operations: new Map(), capabilities: new Set() }, "simulated")))
 }
 
-it("a called end on connections is refused where each dial pins its call: the pin names no transport", () => {
-  expect(hostedRefusalOf(laneOf("called", true))).toMatch(/^lab: .*the pin names no transport.*name no b2bua-runner part/)
+it("a called end on connections is refused where each dial pins its call and the sides are at two IP addresses: the pin states no address to dial from", () => {
+  expect(hostedRefusalOf(laneOf("called", true))).toMatch(/^lab: .*127\.0\.0\.2:5060.*127\.0\.0\.3:5060.*name no b2bua-runner part/)
+  expect(hostedRefusalOf(laneOf("called", true, "127.0.0.3:5061"))).toBeNull()
   expect(hostedRefusalOf(laneOf("called", false))).toBeNull()
   expect(hostedRefusalOf(laneOf("caller", true))).toBeNull()
 })

@@ -169,7 +169,7 @@ const twoSidedRefusalOf = (lane: LaneView.Hosted, called: string): string | null
 
 /**
  * Why the base cannot host `lane`, or null: it serves no backend, the runner
- * it starts speaks UDP alone, a called end on connections is dialled by a pin, which names no transport, a part does not read, or a runner taking each side at an address of its own cannot give
+ * it starts speaks UDP alone, a pin states no address to dial a called end on connections from, a part does not read, or a runner taking each side at an address of its own cannot give
  * what it asks ({@link twoSidedRefusalOf}).
  */
 export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
@@ -180,12 +180,12 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
     return `${lane.id}: the runner the base starts takes SIP over UDP alone: start a system that takes TCP or TLS yourself, and state managed = false`
   }
   const part = lane.loaded.parts.get(RUNNER_PART)
-  if (lane.sip.over?.called !== undefined && part !== undefined) {
-    return `${lane.id}: its ${RUNNER_PART} part ${part.file} has each call pinned to the called party, and the pin names no transport: ` +
-      `the runner would send it over UDP to an end on ${lane.sip.over.called.transport.toUpperCase()}. ` +
-      `Route the calls to the called end in the runner's own configuration and name no ${RUNNER_PART} part, or state the called end on UDP`
-  }
   const called = LaneView.calledSideApart(lane.chain)
+  if (lane.sip.over?.called !== undefined && part !== undefined && called !== undefined && hostOf(called) !== hostOf(lane.sip.ingress)) {
+    return `${lane.id}: its ${RUNNER_PART} part ${part.file} has each call pinned to the called party, on ${lane.sip.over.called.transport.toUpperCase()}: ` +
+      `the runner dials it from the address it took the call at, ${lane.sip.ingress}, and its called side is ${called}. ` +
+      `Route the calls to the called end in the runner's own configuration and name no ${RUNNER_PART} part, or state both sides at one IP address`
+  }
   const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)
   if (apart !== null) return apart
   const parts: ReadonlyArray<Result.Result<unknown, string>> = [

@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use scenario_harness::egress::Way;
 use serde::Deserialize;
 use sip_clock::Clock;
 use sip_net::stream::Securing;
@@ -45,7 +46,26 @@ fn listens() -> bool {
     true
 }
 
+impl Over {
+    /// What a call pinned to a party over it states: the name `own` the party proves, where
+    /// it does not listen and the system has only its connection to send the call on.
+    pub fn way(self, listens: bool, own: Option<&str>) -> Way {
+        match self {
+            Over::Tcp => Way { transport: Some("tcp"), peer: None },
+            Over::Tls => {
+                let peer = own.filter(|_| !listens).map(str::to_string);
+                Way { transport: Some("tls"), peer }
+            }
+        }
+    }
+}
+
 impl PartySpec {
+    /// Where a call pinned to the party goes, and how.
+    pub fn way(&self) -> (SocketAddr, Way) {
+        (self.address, self.transport.way(self.listens, self.name.as_deref()))
+    }
+
     /// Its connections to the system, as stated; an error says what of it is wrong.
     pub fn connected(&self, clock: &Clock) -> Result<ConnectedParty, String> {
         if self.address.port() == 0 || self.address.ip().is_unspecified() {

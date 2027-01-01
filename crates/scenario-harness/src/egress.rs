@@ -28,10 +28,22 @@
 //! topology — which is the point of "match the same shape as the real end to
 //! end".
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use crate::Invite;
 use serde::Serialize;
+
+/// What a pin states of the way to a callee beyond its address; nothing of one over UDP.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Way {
+    /// The transport its leg goes over, on the SUT's home over it at the caller's address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<&'static str>,
+    /// The peer the SUT knows it as, whose own connection the leg goes on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+}
 
 /// The `destination` object of the proprietary `X-Api-Call` test-control header
 /// the b2bua decision engine reads (`b2bua::decision::test_adapter`):
@@ -46,12 +58,19 @@ pub struct ApiCallDestination {
     pub port: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Read of a route of a plan alone.
+    #[serde(flatten)]
+    pub way: Way,
 }
 
 impl ApiCallDestination {
     /// The `{host, port}` pin for a resolved callee (no userpart).
     fn of(addr: SocketAddr) -> Self {
-        ApiCallDestination { host: addr.ip().to_string(), port: addr.port(), user: None }
+        Self::at(addr.ip().to_string(), addr.port())
+    }
+
+    fn at(host: impl Into<String>, port: u16) -> Self {
+        ApiCallDestination { host: host.into(), port, user: None, way: Way::default() }
     }
 }
 
@@ -99,8 +118,15 @@ impl ApiCall {
     /// Pin the b-leg callee to `host:port` (no userpart) — the real cluster's
     /// single-destination `{"destination":{"host":…,"port":…}}`.
     pub fn pin(host: impl Into<String>, port: u16) -> Self {
+        ApiCall { destination: Some(ApiCallDestination::at(host, port)), ..Default::default() }
+    }
+
+    /// Pin the b-leg callee to `addr`, reached the way `way` states: a plan of one route,
+    /// the form whose destination states more than an address.
+    pub fn pin_over(addr: SocketAddr, way: Way) -> Self {
+        let destination = ApiCallDestination { way, ..ApiCallDestination::of(addr) };
         ApiCall {
-            destination: Some(ApiCallDestination { host: host.into(), port, user: None }),
+            routes: vec![ApiCallRoute { destination, new_ruri: None, no_answer_ms: None }],
             ..Default::default()
         }
     }
@@ -135,7 +161,7 @@ impl ApiCall {
     /// `{"refer_key":…,"destination":{…}}` the transfer shapes send on the REFER.
     pub fn refer(key: impl Into<String>, host: impl Into<String>, port: u16) -> Self {
         ApiCall {
-            destination: Some(ApiCallDestination { host: host.into(), port, user: None }),
+            destination: Some(ApiCallDestination::at(host, port)),
             refer_key: Some(key.into()),
             ..Default::default()
         }
@@ -180,6 +206,9 @@ pub enum EgressPolicy {
     /// `B2BUA_DEST`. One candidate → a `destination` pin; several → a `routes`
     /// failover plan walked on b-leg rejection.
     ApiCallPin,
+    /// [`ApiCallPin`](Self::ApiCallPin) on a layout whose callees at these addresses are on
+    /// connections: a pin to one of them states its [`Way`] too.
+    ApiCallPinOver(BTreeMap<SocketAddr, Way>),
     /// Dial the (primary) callee's registered AOR: rewrite the Request-URI to
     /// `sip:<callee>@<domain>` so the register front proxy resolves the binding.
     /// A pure proxy has no failover, so only the primary candidate is used.
@@ -219,19 +248,34 @@ impl EgressPolicy {
             EgressPolicy::RegistrarAor { .. } => {
                 EgressRewrite { ruri: candidates.first().map(|c| c.uri.clone()), headers: vec![] }
             }
-            EgressPolicy::ApiCallPin => {
-                let api = match candidates {
-                    [] => return EgressRewrite::default(),
-                    [one] => ApiCall::pin(one.addr.ip().to_string(), one.addr.port()),
-                    many => ApiCall::routes_with_no_answer(many, no_answer_ms),
-                };
-                EgressRewrite {
-                    ruri: None,
-                    headers: vec![("X-Api-Call".to_string(), api.to_header())],
-                }
-            }
+            EgressPolicy::ApiCallPin => pinned(candidates, no_answer_ms, &BTreeMap::new()),
+            EgressPolicy::ApiCallPinOver(ways) => pinned(candidates, no_answer_ms, ways),
         }
     }
+}
+
+/// The pin of one candidate, or the plan of several, each of those in `ways` reached so.
+fn pinned(
+    candidates: &[CalleeTarget],
+    no_answer_ms: Option<i64>,
+    ways: &BTreeMap<SocketAddr, Way>,
+) -> EgressRewrite {
+    let way_to = |addr: SocketAddr| ways.get(&addr).cloned();
+    let api = match candidates {
+        [] => return EgressRewrite::default(),
+        [one] => match way_to(one.addr) {
+            Some(way) => ApiCall::pin_over(one.addr, way),
+            None => ApiCall::pin(one.addr.ip().to_string(), one.addr.port()),
+        },
+        many => {
+            let mut plan = ApiCall::routes_with_no_answer(many, no_answer_ms);
+            for (route, to) in plan.routes.iter_mut().zip(many) {
+                route.destination.way = way_to(to.addr).unwrap_or_default();
+            }
+            plan
+        }
+    };
+    EgressRewrite { ruri: None, headers: vec![("X-Api-Call".to_string(), api.to_header())] }
 }
 
 /// The concrete rewrite of a logical INVITE into the wire INVITE: an optional
@@ -271,6 +315,32 @@ mod tests {
         CalleeTarget { role: role.to_string(), uri: format!("sip:{role}@{addr}"), addr }
     }
 
+    /// A callee on connections is pinned with the way to it, alone and in a plan; one on
+    /// UDP as on a layout with none.
+    #[test]
+    fn a_pin_to_a_callee_on_connections_states_the_way_to_it() {
+        let (over, udp) = (target("bob", "192.0.2.5:5061"), target("bob2", "192.0.2.6:5060"));
+        let way = Way { transport: Some("tls"), peer: Some("bob".into()) };
+        let policy = EgressPolicy::ApiCallPinOver(BTreeMap::from([(over.addr, way)]));
+        let plan_of = |candidates: &[CalleeTarget]| -> serde_json::Value {
+            let header = policy.rewrite_for(candidates).headers.remove(0).1;
+            serde_json::from_str(&header).expect("JSON")
+        };
+        let there = serde_json::json!(
+            {"host": "192.0.2.5", "port": 5061, "transport": "tls", "peer": "bob"}
+        );
+        let one = plan_of(std::slice::from_ref(&over));
+        assert_eq!(one, serde_json::json!({"routes": [{"destination": there}]}));
+        let routes = plan_of(&[over, udp.clone()])["routes"].clone();
+        assert_eq!(routes[0]["destination"], there);
+        assert_eq!(
+            routes[1]["destination"],
+            serde_json::json!({"host": "192.0.2.6", "port": 5060})
+        );
+        let udp = [udp];
+        assert_eq!(policy.rewrite_for(&udp), EgressPolicy::ApiCallPin.rewrite_for(&udp));
+    }
+
     #[test]
     fn pin_serializes_host_port_only() {
         // Host and port only: what `route_dest_from_api_call` reads (host
@@ -294,7 +364,7 @@ mod tests {
     #[test]
     fn user_is_omitted_unless_set() {
         let with_user =
-            ApiCallDestination { host: "core".into(), port: 5060, user: Some("bob".into()) };
+            ApiCallDestination { user: Some("bob".into()), ..ApiCallDestination::at("core", 5060) };
         let h = ApiCall { destination: Some(with_user), ..Default::default() }.to_header();
         assert!(h.contains(r#""user":"bob""#), "{h}");
         assert!(!ApiCall::pin("h", 1).to_header().contains("user"));

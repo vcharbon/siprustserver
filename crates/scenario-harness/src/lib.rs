@@ -86,7 +86,7 @@ pub use callflow::{establish, hangup, Call, ANSWER_SDP, OFFER_SDP};
 pub use dsl::{AgentId, Match, Scenario, Step};
 // The layout-owned egress model (shared with the e2e framework via
 // `e2e_model::egress`): how a topology realizes a logical INVITE on its wire.
-pub use egress::{ApiCall, CalleeTarget, EgressPolicy, EgressRewrite};
+pub use egress::{ApiCall, CalleeTarget, EgressPolicy, EgressRewrite, Way};
 pub use run::{run, ExpectOutcome, RunReport};
 // The per-call environment shared by the load generator and the in-process
 // functional leak gate, plus the actor-scenario runners

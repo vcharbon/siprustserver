@@ -723,9 +723,10 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   run and the log of a fuzz job state each connection lost, each not open as they end, the attempts
   refused, and, as siprig's own limit, the connections of the system it could not take.
   A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
-  The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone,
-  and a call pinned for a `b2bua-runner` part goes over UDP, so such a lane is refused a called end over
-  TCP or TLS.
+  The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
+  A call pinned for a `b2bua-runner` part to a party over TCP or TLS states its transport, and the name its
+  certificate is for where it does not listen: the runner knows it as a peer of that name. The pin states no
+  address to dial from, so such a lane is refused where the two sides are at two IP addresses.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
   method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where

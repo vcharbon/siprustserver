@@ -19,10 +19,12 @@ use std::sync::Arc;
 
 use pivot_interpreter::{Injector, LaneEvents};
 use pivot_schema::bundle::RunConfig;
+use scenario_harness::egress::{ApiCall, Way};
 use scenario_harness::Agent;
 
 use crate::batch::Host;
 use crate::hosted::{HostedCell, HostedRun, HostedSystem, Wire};
+use crate::lanes::multiplexed::Multiplexed;
 use crate::lanes::{recorded, Ran};
 use crate::plain::{CLEANUP, GATES};
 use crate::plain_batch::PlainBatch;
@@ -32,10 +34,14 @@ use crate::{audit, verdict, verifications, Cleaned, Failure, RunSummary};
 /// The header a dial carries its b-leg's destination in.
 pub const DESTINATION_HEADER: &str = "X-Api-Call";
 
-/// The `X-Api-Call` value pinning a call's b-leg to `egress`.
-pub fn destination_of(egress: SocketAddr) -> String {
-    serde_json::json!({ "destination": { "host": egress.ip().to_string(), "port": egress.port() } })
-        .to_string()
+/// The `X-Api-Call` value pinning a call's b-leg to `egress`, reached the way `way` states
+/// where it is on connections.
+pub fn destination_of(egress: SocketAddr, way: Option<&Way>) -> String {
+    let pin = match way {
+        Some(way) => ApiCall::pin_over(egress, way.clone()),
+        None => ApiCall::pin(egress.ip().to_string(), egress.port()),
+    };
+    pin.to_header()
 }
 
 /// The plain system behind a hosted lane, for the cells of one batch.
@@ -67,13 +73,15 @@ struct PlainHostedRun<'a> {
     host: &'a Host<PlainBatch>,
     spec: &'a str,
     out_dir: &'a std::path::Path,
-    pins: BTreeMap<String, SocketAddr>,
+    /// Call id → the `X-Api-Call` value its dial carries.
+    pins: BTreeMap<String, String>,
     routes_itself: bool,
 }
 
 /// Call id → where its b-leg goes: the cell's egress, and for a call the egress
 /// endpoint places itself, the endpoint it dials.
-fn pins_of(cell: &HostedCell<'_>) -> BTreeMap<String, SocketAddr> {
+fn pins_of(cell: &HostedCell<'_>) -> BTreeMap<String, String> {
+    let parties = cell.lane.multiplexed.and_then(Multiplexed::parties);
     let document = &cell.case.document;
     let endpoint_of = |leg_id: &str| {
         let leg = document.legs.iter().find(|leg| leg.id == leg_id)?;
@@ -84,7 +92,9 @@ fn pins_of(cell: &HostedCell<'_>) -> BTreeMap<String, SocketAddr> {
         let is_from_egress = endpoint_of(&call.caller_leg) == Some(cell.lane.egress_endpoint);
         let dialled = call.attempts.first().filter(|_| is_from_egress);
         let dialled = dialled.and_then(|attempt| cell.addrs.get(endpoint_of(&attempt.leg)?));
-        (call.id.clone(), dialled.copied().unwrap_or(cell.egress))
+        let to = dialled.copied().unwrap_or(cell.egress);
+        let way = parties.and_then(|parties| parties.way_to(to));
+        (call.id.clone(), destination_of(to, way))
     };
     document.calls.iter().map(pin).collect()
 }
@@ -96,7 +106,7 @@ impl HostedRun for PlainHostedRun<'_> {
             return (config, None);
         }
         let config = self.pins.iter().fold(config, |config, (call, to)| {
-            config.with_call_header(call, DESTINATION_HEADER, destination_of(*to))
+            config.with_call_header(call, DESTINATION_HEADER, to.clone())
         });
         (config, None)
     }

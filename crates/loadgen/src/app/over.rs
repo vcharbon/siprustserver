@@ -1,12 +1,14 @@
 //! What each party's SIP goes over: UDP, or TCP or TLS connections it keeps to the
 //! outside addresses of the system under test.
 
+use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::ValueEnum;
+use scenario_harness::egress::{EgressPolicy, Way};
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
 
@@ -127,6 +129,18 @@ struct Stated<'a> {
     listens: bool,
 }
 
+impl Stated<'_> {
+    /// Where a call pinned to it goes, and how, one over TLS proving its role's name.
+    fn way(&self) -> Option<(SocketAddr, Way)> {
+        let over = match self.over {
+            Over::Udp => return None,
+            Over::Tcp => crate::mux::connections::Over::Tcp,
+            Over::Tls => crate::mux::connections::Over::Tls,
+        };
+        Some((self.at, over.way(self.listens, Some(self.role))))
+    }
+}
+
 impl OverArgs {
     /// The parties of `roles`, one an address: two that share one are one endpoint, and
     /// are refused where they do not go over the same or only one listens.
@@ -187,6 +201,9 @@ impl OverArgs {
     }
 }
 
+/// The parties on connections, and how a call pinned to each reaches it.
+type Connected = (Vec<ConnectedParty>, BTreeMap<SocketAddr, Way>);
+
 /// Why faults of datagrams are refused to a run with no party on UDP.
 const NO_DATAGRAM: &str =
     "a loss, a copy, a delay and an echo are of datagrams: no party is on UDP";
@@ -199,7 +216,7 @@ fn stated_in(
     target: SocketAddr,
     changes_datagrams: bool,
     clock: &Clock,
-) -> Result<Vec<ConnectedParty>, String> {
+) -> Result<Connected, String> {
     let at = |why: String| format!("--parties {}: {why}", file.display());
     let text = std::fs::read_to_string(file).map_err(|e| at(e.to_string()))?;
     let stated: Vec<PartySpec> = serde_json::from_str(&text).map_err(|e| at(e.to_string()))?;
@@ -219,13 +236,15 @@ fn stated_in(
     let connected = |party: &PartySpec| {
         party.connected(clock).map_err(|why| at(format!("the party at {}: {why}", party.address)))
     };
-    stated.iter().map(connected).collect()
+    let ways = stated.iter().map(PartySpec::way).collect();
+    Ok((stated.iter().map(connected).collect::<Result<_, _>>()?, ways))
 }
 
 /// The fabric the parties are bound on, and what notes their connections.
 pub(super) struct Fabric {
     pub network: Arc<dyn SignalingNetwork>,
     connections: Option<Arc<OverConnections>>,
+    ways: BTreeMap<SocketAddr, Way>,
 }
 
 /// The fabric `args` ask for, for the parties at `roles`, toward `target`: connections for
@@ -240,14 +259,14 @@ pub(super) fn fabric(
     let refused = |why: String| Error::new(ErrorKind::InvalidInput, why);
     let real: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     if let Some(file) = &args.parties {
-        let connected =
-            stated_in(file, roles, target, changes_datagrams, clock).map_err(refused)?;
-        return over_connections(real, connected, clock);
+        let stated = stated_in(file, roles, target, changes_datagrams, clock);
+        let (connected, ways) = stated.map_err(refused)?;
+        return over_connections(real, connected, ways, clock);
     }
     let parties = args.parties(roles).map_err(refused)?;
     let on_connections = |party: &&Stated<'_>| party.over != Over::Udp;
     if !parties.iter().any(|party| on_connections(&party)) {
-        return Ok(Fabric { network: real, connections: None });
+        return Ok(Fabric { network: real, connections: None, ways: BTreeMap::new() });
     }
     let caller = parties.iter().filter(on_connections).find(|party| party.role == CALLER);
     let reaches = |party: &Stated<'_>| {
@@ -259,24 +278,36 @@ pub(super) fn fabric(
     if changes_datagrams && parties.iter().all(|party| party.over != Over::Udp) {
         return Err(refused(NO_DATAGRAM.to_string()));
     }
+    let ways = parties.iter().filter_map(Stated::way).collect();
     let connected = parties.iter().filter(on_connections);
     let connected = connected.map(|party| args.connected(*party, clock));
     let connected = connected.collect::<Result<_, String>>().map_err(refused)?;
-    over_connections(real, connected, clock)
+    over_connections(real, connected, ways, clock)
 }
 
 /// `real` with the parties `connected` on connections of it.
 fn over_connections(
     real: Arc<dyn SignalingNetwork>,
     connected: Vec<ConnectedParty>,
+    ways: BTreeMap<SocketAddr, Way>,
     clock: &Clock,
 ) -> std::io::Result<Fabric> {
     let over = OverConnections::new(real, connected, clock.clone());
     let over = Arc::new(over.map_err(|why| Error::new(ErrorKind::InvalidInput, why))?);
-    Ok(Fabric { network: over.clone(), connections: Some(over) })
+    Ok(Fabric { network: over.clone(), connections: Some(over), ways })
 }
 
 impl Fabric {
+    /// `policy`, each call it pins to a party on connections pinned over them.
+    pub fn pinned(&self, policy: EgressPolicy) -> EgressPolicy {
+        match policy {
+            EgressPolicy::ApiCallPin if !self.ways.is_empty() => {
+                EgressPolicy::ApiCallPinOver(self.ways.clone())
+            }
+            _ => policy,
+        }
+    }
+
     /// Resolves once every connection the parties of `core` keep is open and taken up;
     /// each is supervised from then on.
     pub async fn connected(&self, core: &MuxCore) -> std::io::Result<()> {

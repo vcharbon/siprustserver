@@ -3,12 +3,13 @@
 //! every cell of the party is on it: were each cell to have its own, the system could send
 //! a cell's call on another's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
 use pivot_interpreter::HangUp;
+use scenario_harness::egress::Way;
 use sip_clock::Clock;
 pub use sip_mux::connections::PartySpec;
 use sip_mux::connections::{ConnectionLog, Happened, OverConnections};
@@ -26,6 +27,7 @@ pub const CONNECTIONS_FILE: &str = "connections.jsonl";
 pub struct Parties {
     over: OverConnections,
     log: Arc<ConnectionLog>,
+    ways: BTreeMap<SocketAddr, Way>,
     /// How the parties stood as the first cell of this run began; `None` before it.
     began: tokio::sync::Mutex<Option<Result<(), String>>>,
 }
@@ -44,12 +46,18 @@ impl Parties {
         let connected = parties.iter().map(connected).collect::<Result<_, _>>()?;
         let over = OverConnections::new(fabric, connected, clock.clone());
         let over = over.map_err(|why| Failure::Refused(format!("parties: {why}")))?;
-        Ok(Self { log: over.log(), over, began: Default::default() })
+        let ways = parties.iter().map(PartySpec::way).collect();
+        Ok(Self { log: over.log(), over, ways, began: Default::default() })
     }
 
     /// The fabric their endpoints are bound on.
     pub fn fabric(&self) -> &OverConnections {
         &self.over
+    }
+
+    /// How a call pinned to `address` reaches it; `None` for one on UDP.
+    pub fn way_to(&self, address: SocketAddr) -> Option<&Way> {
+        self.ways.get(&address)
     }
 
     /// Resolves once each party, an endpoint of `core`, is connected.

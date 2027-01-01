@@ -106,3 +106,20 @@ fn a_file_states_each_party_on_connections_by_its_address() {
         assert!(why.contains(says), "{case}: {why:?}");
     }
 }
+
+/// A call pinned to a party on connections states how it is reached, from the flags as
+/// from the file; a system that routes its calls itself is told nothing.
+#[test]
+fn a_pin_states_the_way_to_a_party_on_connections() {
+    let roles = [("alice", at(6000)), ("bob", at(6001))];
+    let target = "192.0.2.1:5060".parse().expect("an address");
+    let over = |line: &str| {
+        fabric(&stated(line), &roles, target, false, &Clock::test_at(0)).expect("a fabric")
+    };
+    let way = Way { transport: Some("tcp"), peer: None };
+    let pinned = EgressPolicy::ApiCallPinOver(BTreeMap::from([(at(6001), way)]));
+    let connected = over(&format!("--party-transport bob=tcp {TO}"));
+    assert_eq!(connected.pinned(EgressPolicy::ApiCallPin), pinned);
+    assert_eq!(connected.pinned(EgressPolicy::Transparent), EgressPolicy::Transparent);
+    assert_eq!(over("").pinned(EgressPolicy::ApiCallPin), EgressPolicy::ApiCallPin);
+}

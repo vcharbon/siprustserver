@@ -235,13 +235,13 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let (uac, uas, refer) =
         (endpoint.addr("alice"), endpoint.addr("bob"), endpoint.addr("charlie"));
     let via = endpoint.addr("lb");
-    let egress = endpoint.egress_policy();
     let recv_timeout = endpoint.recv_timeout();
 
     let changes_datagrams =
         base_tuning.changes_datagrams() || tuning.values().any(CallTuning::changes_datagrams);
     let roles = [("alice", uac), ("bob", uas), ("charlie", refer)];
     let fabric = over::fabric(&args.over, &roles, via, changes_datagrams, &clock)?;
+    let egress = fabric.pinned(endpoint.egress_policy());
     let transport = bind(&fabric, roles, correlation, sample_cap, recv_timeout, &clock).await?;
     let core = transport.core.clone();
     let uas = transport.uas_addr;
@@ -418,7 +418,7 @@ fn egress_label(egress: &crate::EgressPolicy) -> String {
     use crate::EgressPolicy;
     match egress {
         EgressPolicy::Transparent => "transparent".to_string(),
-        EgressPolicy::ApiCallPin => "api-call-pin".to_string(),
+        EgressPolicy::ApiCallPin | EgressPolicy::ApiCallPinOver(_) => "api-call-pin".to_string(),
         EgressPolicy::RegistrarAor { domain } => format!("registrar-aor:{domain}"),
     }
 }
