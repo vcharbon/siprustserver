@@ -1,6 +1,6 @@
 /**
  * `RoutingCompiler` — how a document's routing INTENT becomes the run
- * configuration a lane can execute (`PCAP2TEST_PIVOT_V3.md` §4.3).
+ * configuration a lane can execute.
  *
  * The interpreter never reads `calls` to steer a run: routing reaches it only as
  * the pre-compiled directive headers, identity bindings, claim numbers and
@@ -31,7 +31,7 @@ export class RoutingRefused extends Schema.TaggedError<RoutingRefused>()("Driver
 }
 
 export interface Interface {
-  /** The §4.3 overlay this cell runs with. */
+  /** The run overlay this cell runs with. */
   readonly compile: (
     cell: Campaign.PivotReplayCell,
     pivot: Pivot.PivotV3

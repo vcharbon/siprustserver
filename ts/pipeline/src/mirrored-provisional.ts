@@ -1,7 +1,7 @@
 /**
  * A relayed provisional crosses the vantage TWICE — arriving on the leg it was
  * sent to, leaving on the leg it is relayed to — and the document has to say the
- * same thing about both halves (§6.9).
+ * same thing about both halves.
  *
  * An unreliable provisional rides no timer, so it does not retransmit: a
  * platform that rings twice has SENT TWICE, and a B2BUA relays each one as it
@@ -75,11 +75,11 @@ export interface MirrorInput {
 
 /**
  * An unreliable provisional — the class that never repeats, so every emission is
- * a step (§6.9).
+ * a step.
  *
  * Both spellings of the RSeq, because a `send` and an `expect` state it
  * differently: a send stores the header, an expect states its existence through
- * `headers-present`, the stack owning the value (§9.1). Reading one spelling
+ * `headers-present`, the stack owning the value. Reading one spelling
  * would classify one leg of a reliable stream unreliable, which is the
  * asymmetry this pass exists to remove.
  */

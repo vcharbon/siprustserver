@@ -1,6 +1,6 @@
 //! What an authored case states of its media and no capture does: where a
 //! stream leaves from, which numbering it carries, what of it must be heard,
-//! and the sockets and expectations of a leg (§12.2).
+//! and the sockets and expectations of a leg.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,11 @@ pub struct StreamPlay {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Continues {
+    /// What is added to the RTP timestamp the time since gives, in
+    /// microseconds of media; absent, none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub timestamp_leap_us: i64,
+    /// What is added to the next sequence number, in packets; absent, none.
     #[serde(default, skip_serializing_if = "is_unmoved")]
     pub sequence_leap: i16,
 }
@@ -58,6 +61,7 @@ pub const OWN_SOCKET: &str = "own";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Expect {
+    /// How much of the stream must reach the listener.
     pub heard: Hears,
     /// The socket of its listener's leg it must arrive on, by name,
     /// [`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may
@@ -83,6 +87,7 @@ pub enum Hears {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LegMedia {
+    /// The leg the entry is about; one entry a leg at most.
     pub leg: String,
     /// The sockets its party holds beside its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

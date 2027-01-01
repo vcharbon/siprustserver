@@ -35,8 +35,8 @@
  * keeps a relay answerable for the bodies and responses it does author. The
  * severity drops from gating to recorded; nothing is waived and no finding is
  * deleted. A scripted party's own finding is never the SUT's and never
- * inherited: the run already wrote it cancelled, unjudged or a source fault
- * (`docs/PCAP2TEST_PIVOT_V3.md` §11.1), and a source fault is carried in
+ * inherited: the run already wrote it cancelled, unjudged or a source fault,
+ * and a source fault is carried in
  * {@link Ruling.source} as it stands.
  *
  * The document's `relays` statement clears a SUT copy first, in the run

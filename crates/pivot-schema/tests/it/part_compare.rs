@@ -1,6 +1,6 @@
 //! A MIME part of an expected multipart body states how its received
 //! counterpart is compared, with the same `compare` a single resource body
-//! carries (`PCAP2TEST_PIVOT_V3.md` §8.3).
+//! carries.
 
 use pivot_schema::body::{BodyCompare, Part};
 

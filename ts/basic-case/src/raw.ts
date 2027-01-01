@@ -2,7 +2,7 @@
  * What a message the author states is written with: the values of the run as
  * variables, and the `sip` template that writes a datagram of any bytes with
  * them. A variable is put in a text or a template as `${…}` of the language;
- * the run resolves it when the message leaves (`PCAP2TEST_PIVOT_V3.md` §8.1),
+ * the run resolves it when the message leaves,
  * so none is ever spelled by hand.
  */
 import { Tokens } from "@sip/contracts"

@@ -47,7 +47,7 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
 }
 
 /// What is wrong with `violation`'s `relays` naming `origin`, by lint code;
-/// `None` where it carries on a scripted party's entry as §11.1 says.
+/// `None` where it carries on a scripted party's entry of the same rule.
 fn relays_defect(
     index: &Index<'_>,
     violation: &crate::violation::RfcViolation,

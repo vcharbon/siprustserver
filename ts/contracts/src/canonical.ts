@@ -1,6 +1,6 @@
 /**
- * Canonical serialization, the TypeScript half of `pivot_schema::canonical`
- * (`PCAP2TEST_PIVOT_V3.md` §2.1): keys sorted lexically at every level,
+ * Canonical serialization, the TypeScript half of `pivot_schema::canonical`:
+ * keys sorted lexically at every level,
  * two-space indent, one trailing newline.
  *
  * Serialization is FORMATTER-owned. No emitter reproduces a struct's

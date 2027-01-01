@@ -1,5 +1,5 @@
 /**
- * The `case` block (`PCAP2TEST_PIVOT_V3.md` §3), mirroring `pivot_schema::case`:
+ * The `case` block, mirroring `pivot_schema::case`:
  * identity, provenance, per-lane replayability, the capabilities a rig must
  * have, and the informative annotation sidecar.
  *

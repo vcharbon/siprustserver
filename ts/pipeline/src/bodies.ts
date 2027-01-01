@@ -78,7 +78,7 @@ export const decompose = (m: Flows.Msg, slug: string, parts?: Decomposed): BodyR
   const h = handlerFor(payload.mediaType)
   return {
     // The content type rides VERBATIM, parameters included, because emission
-    // puts it back as the message's own `Content-Type` (§8.3). Bare
+    // puts it back as the message's own `Content-Type`. Bare
     // `application/sdp` is the one value left unstated: render derives exactly
     // it, so the stored and derived values cannot drift.
     body: {
@@ -106,12 +106,12 @@ const multipart = (m: Flows.Msg, slug: string, d: Decomposed, container: string)
     out.push({
       // Verbatim, parameters included: the composer writes this line back as
       // the part's own `Content-Type`, so a `charset=` the capture carried is
-      // a byte the replay owes (§8.3).
+      // a byte the replay owes.
       "content-type": p.contentType,
       ref: relPath,
       ...(h.rewrite ? { rewrite: h.rewrite } : {}),
       ...(h.mode ? { mode: h.mode } : {}),
-      // The part replays under its own id and its own entity headers (§8.3):
+      // The part replays under its own id and its own entity headers:
       // both are stated where the capture carried them, and omitted where it
       // did not.
       ...(p.contentId === undefined ? {} : { "content-id": p.contentId }),
@@ -125,7 +125,7 @@ const multipart = (m: Flows.Msg, slug: string, d: Decomposed, container: string)
   })
   return {
     // The container keeps every parameter it carried EXCEPT `boundary`, which
-    // emission derives from the parts (§8.3).
+    // emission derives from the parts.
     body: { multipart: { "content-type": container, parts: out } },
     resources,
     flags,
@@ -242,8 +242,8 @@ const expectMultipart = (slug: string, d: Decomposed, container: string): Stored
 }
 
 /**
- * The body registry's LOOKUP KEY: `type/subtype` lowercased, parameters stripped
- * (§8.2). Never what the pivot stores — the stored value is verbatim.
+ * The body registry's LOOKUP KEY: `type/subtype` lowercased, parameters stripped.
+ * Never what the pivot stores — the stored value is verbatim.
  */
 export const mimeKey = (contentType: string): string =>
   (contentType.split(";")[0] ?? "").trim().toLowerCase()

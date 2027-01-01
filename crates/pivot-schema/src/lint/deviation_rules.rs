@@ -8,7 +8,7 @@
 //! interpreter never composed that message, so there is nothing to withhold.
 //! Each reads as deliberate non-compliance and reproduces none. A
 //! `verbatim-emission` on an auto step is NOT among them: such a step stores
-//! what any step stores (§6.3), so there is a block to preserve.
+//! what any step stores, so there is a block to preserve.
 //!
 //! These mirror the interpreter's plan refusals, so a generator learns at lint
 //! time rather than at run time.

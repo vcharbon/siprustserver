@@ -1,7 +1,7 @@
 /**
  * The pivot step builder a shape writes its call with: one `send`, `expect`
  * or `inject` at a time, each step's id, its dwell, its dialog marking and
- * its wait on an inject derived here (`PCAP2TEST_PIVOT_V3.md` §6.1, §6.6).
+ * its wait on an inject derived here.
  *
  * A leg's 2xx to its INVITE confirms its dialog: every later step of the leg
  * is `in_dialog`, and the leg's first ACK after it is the one that
@@ -11,7 +11,7 @@
  *
  * A message the stack would not write is one the author states, in lines of an
  * ordinary `send` (`lines`, `omit`) or whole (`sendRaw`); the deviations and
- * the resources that carry it (§11) are the builder's.
+ * the resources that carry it are the builder's.
  */
 import { type Check, Deviation, Flow, type Msg, Tokens, type Violation } from "@sip/contracts"
 import { type LegVariables, legVariables, type OwnVariables, ownVariables, type StepVariables, stepVariables, type Variable } from "./raw.js"
@@ -98,7 +98,7 @@ export class CallFlow {
     return this.nodes.filter(Flow.isStepNode)
   }
 
-  /** Inject `action` once the step `after` completed (`PCAP2TEST_PIVOT_V3.md` §6.6): the node's id. */
+  /** Inject `action` once the step `after` completed: the node's id. */
   inject(action: string, after: string): string {
     const id = `i${this.nextInject++}`
     this.nodes.push({ id, op: "inject", action, after: [after] })

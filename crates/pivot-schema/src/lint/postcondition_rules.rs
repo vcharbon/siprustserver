@@ -1,4 +1,4 @@
-//! The settle contract (§10): a case states what the run must have billed, or
+//! The settle contract: a case states what the run must have billed, or
 //! says in one greppable token why it cannot; its call-records claim is
 //! stated once, as a `{ count, checks }`.
 

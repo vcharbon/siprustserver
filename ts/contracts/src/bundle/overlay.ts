@@ -1,5 +1,5 @@
 /**
- * The **run overlay** (`PCAP2TEST_PIVOT_V3.md` §4.3): the {@link RunConfig}
+ * The **run overlay**: the {@link RunConfig}
  * fields only a driver's routing compiler — or a hand-authored pilot spec — can
  * state, layered over whatever the lane derives for itself.
  *

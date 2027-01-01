@@ -1,4 +1,4 @@
-//! Lint of `paths` (§12.3), on the base document of [`super::lint`], whose
+//! Lint of `paths`, on the base document of [`super::lint`], whose
 //! legs are A and B.
 
 use serde_json::{json, Value};

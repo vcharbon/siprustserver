@@ -1,5 +1,5 @@
 /**
- * `postconditions` (`PCAP2TEST_PIVOT_V3.md` §10), mirroring
+ * `postconditions`, mirroring
  * `pivot_schema::postcondition`: what must hold once the flow has run and the
  * settle phase has completed.
  *

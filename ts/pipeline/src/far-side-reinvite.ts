@@ -1,6 +1,6 @@
 /**
  * The far side of an in-dialog INVITE exchange the capture holds on ONE leg
- * only, because the vantage lost the other leg past the 2xx it sent (§6.9).
+ * only, because the vantage lost the other leg past the 2xx it sent.
  *
  * Where the platform profile states the platform relays an in-dialog INVITE end
  * to end (`PlatformProfile.relaysReinvite`), every exchange the near leg carries and the
@@ -430,7 +430,7 @@ const placeholderDelay = (): StepDraft["delay"] => ({
  * The far leg's `expect INVITE`: the near leg's request, compared by body
  * content where it carried one — the platform relays the offer — and by shape
  * where the document states the body as one. No frozen headers: the far leg
- * is one the platform initiated, so its arrivals record (§6.4) and a frozen
+ * is one the platform initiated, so its arrivals record and a frozen
  * set would assert nothing.
  */
 const deriveInvite = (farLeg: string, near: StepDraft): StepDraft => ({
@@ -477,7 +477,7 @@ const deriveAnswer = (farLeg: string, near: StepDraft): StepDraft => {
  * leg's; nothing resolves the number), and a body it carried — a delayed
  * offer's answer — is compared by content, since the platform relays it end
  * to end. No `retransmits`: a count on the far leg is drawn from its own
- * final's ladder (§6.3), and the near leg's send count is an instruction to
+ * final's ladder, and the near leg's send count is an instruction to
  * the peer.
  */
 const deriveAck = (farLeg: string, near: StepDraft): StepDraft => ({
@@ -499,7 +499,7 @@ const deriveAck = (farLeg: string, near: StepDraft): StepDraft => ({
 /**
  * The far leg's `send INVITE` of the far party's re-INVITE: the offer and the
  * frozen headers as the near leg's expect took them — a send needs content and
- * the capture holds no other. The frozen set is §8's tier 3 as the near expect
+ * the capture holds no other. The frozen set is the tier-3 headers as the near expect
  * holds it: `msgspec.ts` already dropped the hop-by-hop dialog and transaction
  * headers (`OMIT_HEADERS`, the stack-owned set), so what lands is end to end,
  * except the session-timer pair (`Session-Expires`, `Min-SE`; RFC 4028 §7.4,

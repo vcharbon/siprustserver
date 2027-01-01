@@ -1,7 +1,7 @@
 //! The detector ROSTER: a captured document's account of what its extractor
 //! looked for.
 //!
-//! §2.2 reads absence as "none" and nothing else, so a document that states no
+//! An absent field reads as "none" and nothing else, so a document that states no
 //! `relay18x` is indistinguishable between "transparent, decided" and "the
 //! detector never ran". The roster closes that by naming every detector and
 //! its outcome. These rules check the account is INTERNALLY complete — which

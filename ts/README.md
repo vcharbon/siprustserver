@@ -64,7 +64,7 @@ const composed = Layer.mergeAll(
   CaseAssembler.layer.pipe(Layer.provide(LogicExtractor.layerWith(myPolicy))),
   Reclassifier.layerWith(myReading),      // the post-run escape hatch
   LanePresets.layerWith(myLanes),         // what a lane NAME binds or spawns
-  RoutingCompiler.layerWith(myCompiler)   // routing intent → the §4.3 overlay
+  RoutingCompiler.layerWith(myCompiler)   // routing intent → the run overlay
 )
 ```
 

@@ -30,7 +30,7 @@ pub enum VerdictStatus {
     Failed,
 }
 
-/// One RFC violation the document declares, as the verdict lists it (§11.1).
+/// One RFC violation the document declares, as the verdict lists it.
 ///
 /// A scripted peer's entry states what that party broke in the source: it is
 /// listed and gates nothing itself, and the RFC audit cancels the run's finding
@@ -53,7 +53,7 @@ pub struct ViolationNote {
     pub relays: Option<String>,
 }
 
-/// One classified check that did not hold and did not gate (§9.1).
+/// One classified check that did not hold and did not gate.
 ///
 /// The check IS evaluated — a downgrade is not a skip — and its finding lands
 /// here instead of in `failures`, so the run's status stays a statement about
@@ -102,9 +102,9 @@ impl ArrivalClaim {
     }
 }
 
-/// One step's retransmission ladder, as the run counted it (§6.9).
+/// One step's retransmission ladder, as the run counted it.
 ///
-/// One step's retransmission ladder, declared against observed (§6.9): a
+/// One step's retransmission ladder, declared against observed: a
 /// `send`'s ladder is what the peer emitted, an `expect`'s what came back
 /// byte-identical to the datagram the step matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -123,7 +123,7 @@ pub enum LadderSide {
 /// asserted: `intervals_ms` is the pacing the document's count was read under,
 /// `dwell_us` the window the closer gave the ladder, `rfc_rungs` what an
 /// RFC-paced ladder of this message's class puts inside the window it had —
-/// which is what an expect of a paced class is held to (§6.9).
+/// which is what an expect of a paced class is held to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RetransmitNote {
@@ -135,7 +135,7 @@ pub struct RetransmitNote {
     pub declared: u32,
     /// What the run saw. Equal to `declared` on a run that held.
     pub observed: u32,
-    /// The document's own gaps for this step (§6.9); empty where it stated none.
+    /// The document's own gaps for this step; empty where it stated none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intervals_ms: Vec<u64>,
     /// The claimed datagram to the closer that ended the ladder; absent where
@@ -149,7 +149,7 @@ pub struct RetransmitNote {
     pub rfc_rungs: Option<u32>,
 }
 
-/// One timer-anchored dwell, declared against observed (§9.2).
+/// One timer-anchored dwell, declared against observed.
 ///
 /// Every `timer_linked` expect the run completed is listed, whether the run
 /// measured the declared value exactly or the tolerance absorbed a difference:
@@ -159,7 +159,7 @@ pub struct RetransmitNote {
 pub struct TimingNote {
     pub step: String,
     pub leg: String,
-    /// What the document states the system's timer measures (§6.8).
+    /// What the document states the system's timer measures.
     pub declared_ms: u64,
     /// What this run measured between the dwell's anchor and the arrival.
     pub observed_ms: u64,
@@ -201,7 +201,7 @@ pub struct RunVerdict {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rfc_violations: Vec<ViolationNote>,
     /// The script a run that could not go on ended, and the generic close that
-    /// terminated its call instead (§11.2). Absent on every run that followed
+    /// terminated its call instead. Absent on every run that followed
     /// its flow to the end, whatever its verdict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abandoned: Option<Abandoned>,
@@ -217,11 +217,11 @@ pub struct RunVerdict {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waived: Vec<Waived>,
     /// The retransmission ladders the document declares, declared against
-    /// observed (§6.9). A step that declares none is absent from this list.
+    /// observed. A step that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retransmits: Vec<RetransmitNote>,
-    /// The timer-anchored dwells the run measured, declared against observed
-    /// (§9.2). A document that declares none is absent from this list.
+    /// The timer-anchored dwells the run measured, declared against observed.
+    /// A document that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timings: Vec<TimingNote>,
     /// Every leg claimed by arrival order in place of its position claim, in

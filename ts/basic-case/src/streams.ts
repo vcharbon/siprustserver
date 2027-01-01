@@ -1,5 +1,5 @@
 /**
- * The media of a basic call asking for it (`PCAP2TEST_PIVOT_V3.md` §12): each
+ * The media of a basic call asking for it: each
  * party talks without a pause, one PCMU stream of 20 ms
  * packets (RFC 3551 §4.5.14) starting {@link TALK_AFTER_US} after its leg
  * learned the call was answered (the caller its 200, the callee its ACK), and

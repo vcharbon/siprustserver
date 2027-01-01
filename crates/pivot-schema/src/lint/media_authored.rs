@@ -1,4 +1,4 @@
-//! What an authored case states of its media (§12.2): every socket it names
+//! What an authored case states of its media: every socket it names
 //! is declared, every numbering gone on in is an earlier stream's, and a
 //! captured case states none of it.
 

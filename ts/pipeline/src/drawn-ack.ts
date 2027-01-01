@@ -1,6 +1,6 @@
 /**
  * An auto ACK expectation's count is DRAWN by what makes the platform under
- * replay put an ACK on that leg (§6.3), never counted off the wire: the two
+ * replay put an ACK on that leg, never counted off the wire: the two
  * platforms are different UACs, and a captured platform that under-ACKed states
  * its own non-compliance rather than what the run will see.
  *
@@ -19,7 +19,7 @@
  * (`owed-ack.ts`); that expectation names no captured ACK and takes no count.
  *
  * **Displaced by the next INVITE.** The stack holds ONE emitted ACK per leg,
- * reset on every new INVITE transaction (§6.1), so a copy landing once the SUT
+ * reset on every new INVITE transaction, so a copy landing once the SUT
  * has opened a later transaction on that leg answers a transaction the dialog
  * holds no ACK for and draws none. Only the band between the ACK and that reset
  * draws.
@@ -125,7 +125,7 @@ const drawingCopies = (
 
 /**
  * The wait before each of `final`'s `rungs` repeats, rung 1 first: the gaps
- * the document states where the capture measured them (§6.9), otherwise the
+ * the document states where the capture measured them, otherwise the
  * RFC's schedule for the final's class — the one table `sip-retransmit` walks
  * (ADR-0032 X1), read as data rather than walked again here.
  */
@@ -174,7 +174,7 @@ const heldCopies = (final: StepDraft, ack: StepDraft): number => {
  * on the leg, which draw no ACK back.
  *
  * The stack's emitted ACK is held per leg and reset on every new INVITE
- * transaction (§6.1), so a copy arriving past that reset answers a transaction
+ * transaction, so a copy arriving past that reset answers a transaction
  * the dialog holds no ACK for. Paced off the document's own declared timeline,
  * which is what the run follows: when the SUT opens that later transaction is
  * the document's `delay` graph, not an instant the source platform measured.

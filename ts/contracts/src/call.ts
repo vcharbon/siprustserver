@@ -1,5 +1,5 @@
 /**
- * The `calls` block (`PCAP2TEST_PIVOT_V3.md` §4), mirroring `pivot_schema::call`:
+ * The `calls` block, mirroring `pivot_schema::call`:
  * one entry per call the document plays, each owning its attempt chain and the
  * routing configuration detected for it.
  *

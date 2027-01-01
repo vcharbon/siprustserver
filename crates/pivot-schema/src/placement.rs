@@ -1,4 +1,4 @@
-//! `endpoints`, `actors` and `legs` (`PCAP2TEST_PIVOT_V3.md` §5): where the
+//! `endpoints`, `actors` and `legs`: where the
 //! replay binds, what it simulates there, and the symbolic dialogs it plays.
 //!
 //! An **endpoint** is one mux socket. An **actor** is one simulated network

@@ -1,4 +1,4 @@
-//! Lane events (§6.7g): a `send` may wait on an event the lane observes off the
+//! Lane events: a `send` may wait on an event the lane observes off the
 //! SIP wire. The token is the lane's, so lint checks only where it sits.
 
 use crate::flow::Op;

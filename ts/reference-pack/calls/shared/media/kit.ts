@@ -2,8 +2,7 @@
  * Writes a call with audio part by part: `MediaCall` tells the call, `says` what a party says. What
  * each talk states: its source, its socket, how much of it is to be heard; what `cell` states: the
  * network the audio crosses (`paths`), what a leg must hear. The same call serves a `System` that
- * passes a re-INVITE on to the other party and one that answers it itself
- * (`PCAP2TEST_PIVOT_V3.md` §12.2, §12.3).
+ * passes a re-INVITE on to the other party and one that answers it itself.
  */
 import { CallFlow, type Case } from "@sip/basic-case"
 import {

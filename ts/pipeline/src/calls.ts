@@ -243,7 +243,7 @@ const withoutJoin = (
 /**
  * The attempt's own terminal final: the leg's outcome, the final of its last
  * dialog-opening INVITE. An in-dialog final answers a renegotiation and never
- * closes a leg (`PCAP2TEST_PIVOT_V3.md` §4.1), and the failure a retried INVITE
+ * closes a leg, and the failure a retried INVITE
  * drew first is not what the attempt ended on.
  */
 const finalOf = (

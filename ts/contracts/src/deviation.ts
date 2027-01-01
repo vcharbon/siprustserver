@@ -1,5 +1,5 @@
 /**
- * `deviations` (`PCAP2TEST_PIVOT_V3.md` §11), mirroring
+ * `deviations`, mirroring
  * `pivot_schema::deviation`: named, reviewed, grep-able non-compliance the
  * replay must REPRODUCE.
  *

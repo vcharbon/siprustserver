@@ -1,8 +1,8 @@
 //! Body well-formedness: what a stored body may state given the step's `op`
 //! and its content type.
 //!
-//! A resource body on an EXPECT asserts the received body against the file
-//! (§8.3), and `compare` says how the two are held together. On a SEND the
+//! A resource body on an EXPECT asserts the received body against the file,
+//! and `compare` says how the two are held together. On a SEND the
 //! file is what goes on the wire and there is nothing to compare it with, so a
 //! `compare` there describes a check nobody runs and is refused rather than
 //! ignored. The `sdp` compare reads a session description, so a resource that

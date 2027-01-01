@@ -1,4 +1,4 @@
-//! The `flow` (`PCAP2TEST_PIVOT_V3.md` §6): the choreography, in order.
+//! The `flow`: the choreography, in order.
 //!
 //! A captured flow lists EVERY captured message, protocol-mechanical automatics
 //! included, so a reader can tell "elided automatic" from "never happened". A
@@ -147,20 +147,20 @@ pub struct Step {
     /// `true` when the interpreter's own stack COMPOSES this message (100
     /// Trying, ACK-to-final, PRACK and its 2xx), deriving its R-URI, Route, Via
     /// and CSeq from the transaction that obliged it rather than from dialog
-    /// state (§6.3). It is not a storage policy: the step stores what any step
+    /// state. It is not a storage policy: the step stores what any step
     /// stores, and only a body the stack could not place is withheld.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto: bool,
     /// `true` when the message belongs to a transaction inside an ESTABLISHED
-    /// dialog. Generic, method-blind and TOTAL (§6.1): every step of a leg
+    /// dialog. Generic, method-blind and TOTAL: every step of a leg
     /// after that leg's dialog-creating final carries it, none at or before it
     /// does, and a CANCEL never does. What it marks on a final is that the final
     /// answers a re-negotiation rather than creating the dialog, and an
-    /// in-dialog final never closes a leg (§4.1), so a `cause` may not cite one.
+    /// in-dialog final never closes a leg, so a `cause` may not cite one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub in_dialog: bool,
     /// `true` on the one ACK that answers a leg's dialog-creating final, and on
-    /// no other step (§6.1). It separates the ACK completing the dialog
+    /// no other step. It separates the ACK completing the dialog
     /// handshake from an ordinary in-dialog ACK — a re-INVITE's — which the
     /// method cannot and a CSeq chase may not. It rides BESIDE `in_dialog`,
     /// never instead of it, and beside `early` where the ACK names its fork.
@@ -175,7 +175,7 @@ pub struct Step {
     /// pacing: `retransmits` says how many rungs and this says when, so a peer
     /// whose ladder is not the RFC's is replayed as it ran. Empty — on every
     /// authored step, and on a generated one whose producer measured none — the
-    /// ladder falls back to the RFC pacing for the message class (§6.9).
+    /// ladder falls back to the RFC pacing for the message class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retransmit_intervals_ms: Vec<u64>,
     /// `expect` only: whether the stored content is matched or merely recorded.
@@ -197,15 +197,16 @@ pub struct Step {
     /// peer forking (a response `expect` carries it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early: Option<String>,
-    /// A declared race: this step and the named one may arrive in either order.
+    /// A declared race: this step and the named one, the step just before it
+    /// on the same leg, may settle in either order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlap: Option<String>,
     /// `send` only: a lane event that must have occurred before the message
-    /// goes out (§6.7g), an open token from the lane's event registry
+    /// goes out, an open token from the lane's event registry
     /// (`decision-request-in-flight`). Each occurrence releases one send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaits: Option<String>,
-    /// The message itself, under the three-tier model (§8).
+    /// The message itself, under the three-tier model.
     pub msg: MsgSpec,
     /// When the step runs, relative to what.
     pub delay: Delay,
@@ -290,7 +291,7 @@ pub struct Unordered {
 }
 
 /// `auto` and `optional` are omitted when false: no field's emptiness carries
-/// meaning (§2.2).
+/// meaning.
 fn is_false(flag: &bool) -> bool {
     !*flag
 }
@@ -308,6 +309,7 @@ pub enum Op {
 /// The `op` of an `inject` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
 pub enum InjectOp {
     Inject,
 }
@@ -315,6 +317,7 @@ pub enum InjectOp {
 /// The `op` of an `alt` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
 pub enum AltOp {
     Alt,
 }
@@ -322,6 +325,7 @@ pub enum AltOp {
 /// The `op` of an `unordered` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
 pub enum UnorderedOp {
     Unordered,
 }

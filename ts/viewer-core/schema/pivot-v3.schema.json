@@ -143,7 +143,7 @@
     },
     "Annotations": {
       "additionalProperties": false,
-      "description": "Generator diagnostics and detection evidence that drives nothing, save the\n`census-uncovered` flag, which a run's RFC audit reads as the document's\nword that it states none of its scripted parties' violations (§11.1).",
+      "description": "Generator diagnostics and detection evidence that drives nothing, save the\n`census-uncovered` flag, which a run's RFC audit reads as the document's\nword that it states none of its scripted parties' violations.",
       "properties": {
         "flags": {
           "description": "Decisions the generator owes a human, one per diagnostic.",
@@ -365,7 +365,7 @@
       ]
     },
     "BodyMode": {
-      "description": "How the registry handles a stored body or part: `frozen` replays and\ncompares byte-exact whatever the payload holds, except that an MSCML\n`<response>` a send emits takes the client-defined id and the command name\nof the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is\ntext or bytes is a fact of the bytes, never a declared mode (ADR-0035).",
+      "description": "How the registry handles a stored body or part: `frozen` replays and\ncompares byte-exact whatever the payload holds, except that an MSCML\n`<response>` a send emits takes the client-defined id and the command name\nof the request it answers (RFC 5022 §10.2). Whether the payload is\ntext or bytes is a fact of the bytes, never a declared mode (ADR-0035).",
       "enum": [
         "frozen"
       ],
@@ -533,7 +533,7 @@
           "description": "Where the document came from. What the generator-subset lint gate turns\non: a captured document may carry only what a capture can justify."
         },
         "origin_lane": {
-          "description": "The lane whose system produced the content this document asserts — the\ncaptured platform, or the deployment a test was authored against. Open\ntoken, and the one input to the lane-scoped downgrade of §9.1: replayed\non another lane, a CLASSIFIED check is evaluated and recorded without\ngating. A document that states none downgrades nothing.",
+          "description": "The lane whose system produced the content this document asserts — the\ncaptured platform, or the deployment a test was authored against. Open\ntoken, and the one input to the lane-scoped downgrade: replayed\non another lane, a CLASSIFIED check is evaluated and recorded without\ngating. A document that states none downgrades nothing.",
           "type": [
             "string",
             "null"
@@ -602,7 +602,7 @@
     },
     "CasePath": {
       "additionalProperties": false,
-      "description": "What the RTP and RTCP of each party of `legs` cross. Its signalling\ncrosses none of it. Loss, outage, delay and repeats act on what the party\nsends; a stranger's socket stands on no path.",
+      "description": "What the RTP and RTCP of each party of `legs` cross. Its signalling\ncrosses none of it. Loss, outage, delay and repeats act on what the party\nsends, drawn from a seed of the leg and the socket, so every run of a case\nloses the same packets; a stranger's socket stands on no path.",
       "properties": {
         "hops": {
           "description": "The hops, from the party to the system.",
@@ -707,7 +707,7 @@
               "type": "null"
             }
           ],
-          "description": "Which vocabulary the check reads (§9.1). Stated where the assertion is\nthe ORIGIN platform's rather than SIP's, so a run on another lane\nevaluates and records it without gating on it. An unclassified check\ngates on every lane."
+          "description": "Which vocabulary the check reads. Stated where the assertion is\nthe ORIGIN platform's rather than SIP's, so a run on another lane\nevaluates and records it without gating on it. An unclassified check\ngates on every lane."
         },
         "field": {
           "description": "Field selector. Open token: `from.userInfo`, `header(P-Asserted-Identity)`,\n`body`, or a deployment observable's name in a postcondition.",
@@ -861,12 +861,14 @@
       "description": "How far a stream's numbering leaps from where the time puts it, either\nway, under the same SSRC.",
       "properties": {
         "sequence_leap": {
+          "description": "What is added to the next sequence number, in packets; absent, none.",
           "format": "int16",
           "maximum": 32767,
           "minimum": -32768,
           "type": "integer"
         },
         "timestamp_leap_us": {
+          "description": "What is added to the RTP timestamp the time since gives, in\nmicroseconds of media; absent, none.",
           "format": "int64",
           "type": "integer"
         }
@@ -1149,7 +1151,8 @@
       "description": "What a stream's listener must hear of it.",
       "properties": {
         "heard": {
-          "$ref": "#/$defs/Hears"
+          "$ref": "#/$defs/Hears",
+          "description": "How much of the stream must reach the listener."
         },
         "on": {
           "description": "The socket of its listener's leg it must arrive on, by name,\n[`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may\nstate.",
@@ -1272,7 +1275,7 @@
               "type": "null"
             }
           ],
-          "description": "Which vocabulary this header is (§9.1), where it is the ORIGIN\nplatform's rather than SIP's. Under `check: assert` a classified header\nis matched on the lane the document came from and merely recorded\nelsewhere; an unclassified header is matched on every lane."
+          "description": "Which vocabulary this header is, where it is the ORIGIN\nplatform's rather than SIP's. Under `check: assert` a classified header\nis matched on the lane the document came from and merely recorded\nelsewhere; an unclassified header is matched on every lane."
         },
         "name": {
           "description": "Header name, in the capture's own spelling and casing.",
@@ -1497,6 +1500,7 @@
           "type": "boolean"
         },
         "leg": {
+          "description": "The leg the entry is about; one entry a leg at most.",
           "type": "string"
         },
         "sockets": {
@@ -1636,6 +1640,7 @@
           "type": "integer"
         },
         "ssrc": {
+          "description": "The SSRC its packets carry.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1914,7 +1919,7 @@
       "oneOf": [
         {
           "const": "capture",
-          "description": "Generated from a packet capture. Restricted to the generator subset\n(§13): no authored-only construct may appear.",
+          "description": "Generated from a packet capture. Restricted to the generator subset:\nno authored-only construct may appear.",
           "type": "string"
         },
         {
@@ -1954,7 +1959,7 @@
           ]
         },
         "content-type": {
-          "description": "The part's `Content-Type` value, VERBATIM and with its parameters —\nthe composer writes this line back unchanged. The body registry (§8.2)\nmatches on the bare type, so a parameter never changes the handling.",
+          "description": "The part's `Content-Type` value, VERBATIM and with its parameters —\nthe composer writes this line back unchanged. The body registry\nmatches on the bare type, so a parameter never changes the handling.",
           "type": "string"
         },
         "headers": {
@@ -2034,6 +2039,7 @@
           "description": "`percent` of the packets lost, in runs of `burst`.",
           "properties": {
             "burst": {
+              "description": "How many packets in a row each loss takes; absent, one.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -2044,6 +2050,7 @@
               "type": "string"
             },
             "percent": {
+              "description": "The share of the packets lost, at most 100.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -2065,12 +2072,14 @@
               "type": "string"
             },
             "lasts_us": {
+              "description": "How long it lasts, in microseconds.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "$ref": "#/$defs/StreamStart"
+              "$ref": "#/$defs/StreamStart",
+              "description": "When it begins, against the signalling."
             }
           },
           "required": [
@@ -2085,11 +2094,13 @@
           "description": "Each packet held for `by_us` and up to `jitter_us` more, so one may\novertake another.",
           "properties": {
             "by_us": {
+              "description": "How long each packet is held at least, in microseconds.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "jitter_us": {
+              "description": "The most a packet is held beyond `by_us`, drawn per packet, in\nmicroseconds; absent, none.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -2114,6 +2125,7 @@
               "type": "string"
             },
             "percent": {
+              "description": "The share of the packets sent twice, at most 100.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -2315,7 +2327,7 @@
           "type": "array"
         },
         "socket": {
-          "description": "The socket of the sending leg (§12.2) the rewritten address and port\nof the description's first stream name; absent, the leg's own.",
+          "description": "The socket of the sending leg the rewritten address and port\nof the description's first stream name; absent, the leg's own.",
           "type": [
             "string",
             "null"
@@ -2579,11 +2591,11 @@
           "type": "array"
         },
         "auto": {
-          "description": "`true` when the interpreter's own stack COMPOSES this message (100\nTrying, ACK-to-final, PRACK and its 2xx), deriving its R-URI, Route, Via\nand CSeq from the transaction that obliged it rather than from dialog\nstate (§6.3). It is not a storage policy: the step stores what any step\nstores, and only a body the stack could not place is withheld.",
+          "description": "`true` when the interpreter's own stack COMPOSES this message (100\nTrying, ACK-to-final, PRACK and its 2xx), deriving its R-URI, Route, Via\nand CSeq from the transaction that obliged it rather than from dialog\nstate. It is not a storage policy: the step stores what any step\nstores, and only a body the stack could not place is withheld.",
           "type": "boolean"
         },
         "awaits": {
-          "description": "`send` only: a lane event that must have occurred before the message\ngoes out (§6.7g), an open token from the lane's event registry\n(`decision-request-in-flight`). Each occurrence releases one send.",
+          "description": "`send` only: a lane event that must have occurred before the message\ngoes out, an open token from the lane's event registry\n(`decision-request-in-flight`). Each occurrence releases one send.",
           "type": [
             "string",
             "null"
@@ -2608,7 +2620,7 @@
           "type": "array"
         },
         "confirms_dialog": {
-          "description": "`true` on the one ACK that answers a leg's dialog-creating final, and on\nno other step (§6.1). It separates the ACK completing the dialog\nhandshake from an ordinary in-dialog ACK — a re-INVITE's — which the\nmethod cannot and a CSeq chase may not. It rides BESIDE `in_dialog`,\nnever instead of it, and beside `early` where the ACK names its fork.",
+          "description": "`true` on the one ACK that answers a leg's dialog-creating final, and on\nno other step. It separates the ACK completing the dialog\nhandshake from an ordinary in-dialog ACK — a re-INVITE's — which the\nmethod cannot and a CSeq chase may not. It rides BESIDE `in_dialog`,\nnever instead of it, and beside `early` where the ACK names its fork.",
           "type": "boolean"
         },
         "delay": {
@@ -2627,7 +2639,7 @@
           "type": "string"
         },
         "in_dialog": {
-          "description": "`true` when the message belongs to a transaction inside an ESTABLISHED\ndialog. Generic, method-blind and TOTAL (§6.1): every step of a leg\nafter that leg's dialog-creating final carries it, none at or before it\ndoes, and a CANCEL never does. What it marks on a final is that the final\nanswers a re-negotiation rather than creating the dialog, and an\nin-dialog final never closes a leg (§4.1), so a `cause` may not cite one.",
+          "description": "`true` when the message belongs to a transaction inside an ESTABLISHED\ndialog. Generic, method-blind and TOTAL: every step of a leg\nafter that leg's dialog-creating final carries it, none at or before it\ndoes, and a CANCEL never does. What it marks on a final is that the final\nanswers a re-negotiation rather than creating the dialog, and an\nin-dialog final never closes a leg, so a `cause` may not cite one.",
           "type": "boolean"
         },
         "leg": {
@@ -2636,7 +2648,7 @@
         },
         "msg": {
           "$ref": "#/$defs/MsgSpec",
-          "description": "The message itself, under the three-tier model (§8)."
+          "description": "The message itself, under the three-tier model."
         },
         "observed": {
           "anyOf": [
@@ -2658,14 +2670,14 @@
           "type": "boolean"
         },
         "overlap": {
-          "description": "A declared race: this step and the named one may arrive in either order.",
+          "description": "A declared race: this step and the named one, the step just before it\non the same leg, may settle in either order.",
           "type": [
             "string",
             "null"
           ]
         },
         "retransmit_intervals_ms": {
-          "description": "The gap, in ms, before each repeat this step declares — one entry per\nrepeat, measured from the emission before it. A CAPTURED ladder's own\npacing: `retransmits` says how many rungs and this says when, so a peer\nwhose ladder is not the RFC's is replayed as it ran. Empty — on every\nauthored step, and on a generated one whose producer measured none — the\nladder falls back to the RFC pacing for the message class (§6.9).",
+          "description": "The gap, in ms, before each repeat this step declares — one entry per\nrepeat, measured from the emission before it. A CAPTURED ladder's own\npacing: `retransmits` says how many rungs and this says when, so a peer\nwhose ladder is not the RFC's is replayed as it ran. Empty — on every\nauthored step, and on a generated one whose producer measured none — the\nladder falls back to the RFC pacing for the message class.",
           "items": {
             "format": "uint64",
             "minimum": 0,
@@ -2706,6 +2718,7 @@
       "description": "One RFC 4733 event as a record shows it: when its first packet was\nsent and how many it took. Its code, duration and end bit ride the\npayload, which a record does not keep; an authored case states its code.",
       "properties": {
         "at_us": {
+          "description": "Its first packet, in microseconds after the stream's first.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2721,6 +2734,7 @@
           ]
         },
         "packets": {
+          "description": "How many packets carried it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2737,22 +2751,26 @@
       "description": "One payload type of a stream.",
       "properties": {
         "from_us": {
+          "description": "Its first packet, in microseconds after the stream's first.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "packets": {
+          "description": "How many of the stream's packets carried it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "pt": {
+          "description": "The RTP payload type number.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
         },
         "until_us": {
+          "description": "Its last packet, in microseconds after the stream's first.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2827,6 +2845,7 @@
           ]
         },
         "packets": {
+          "description": "How many RTCP compounds it sent.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2862,11 +2881,13 @@
       "description": "A span a stream's sender sent without a gap.",
       "properties": {
         "from_us": {
+          "description": "Its first packet, in microseconds after the stream's first.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "until_us": {
+          "description": "Its end, in microseconds after the stream's first packet.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2898,7 +2919,7 @@
           "type": "integer"
         },
         "settle_budget_ms": {
-          "description": "The ceiling on the settle phase (§10): how long the runner waits for\nevery scripted dialog to reach a terminal state and for the system's\nown call count to fall to zero. Failing to settle inside it is test\nfailure — there is no soft mode.",
+          "description": "The ceiling on the settle phase: how long the runner waits for\nevery scripted dialog to reach a terminal state and for the system's\nown call count to fall to zero. Failing to settle inside it is test\nfailure — there is no soft mode.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3033,10 +3054,10 @@
           "type": "null"
         }
       ],
-      "description": "The shape of each RTP stream the capture showed on a leg (§12).\nOmitted where none was seen; nothing reads it yet."
+      "description": "The media a lane that replays it plays toward the system under test\n(the `peer` streams) and judges what the system sends against (the\n`sut` ones): the shape of each RTP stream the capture showed on a leg,\nor what an authored case states. A lane without media ignores it.\nOmitted where no stream sits on a leg."
     },
     "paths": {
-      "description": "What an authored case puts between its parties' media and the system\n(§12.3); a leg on none of them meets the system directly.",
+      "description": "What an authored case puts between its parties' media and the system;\na leg on none of them meets the system directly.",
       "items": {
         "$ref": "#/$defs/CasePath"
       },

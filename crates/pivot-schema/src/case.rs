@@ -1,4 +1,4 @@
-//! The `case` block (`PCAP2TEST_PIVOT_V3.md` §3): identity, provenance,
+//! The `case` block: identity, provenance,
 //! per-lane replayability, the capabilities a rig must have, and the
 //! informative annotation sidecar.
 //!
@@ -45,7 +45,7 @@ pub struct Case {
     pub requires: Vec<String>,
     /// The lane whose system produced the content this document asserts — the
     /// captured platform, or the deployment a test was authored against. Open
-    /// token, and the one input to the lane-scoped downgrade of §9.1: replayed
+    /// token, and the one input to the lane-scoped downgrade: replayed
     /// on another lane, a CLASSIFIED check is evaluated and recorded without
     /// gating. A document that states none downgrades nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,8 +75,8 @@ pub enum Variant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
-    /// Generated from a packet capture. Restricted to the generator subset
-    /// (§13): no authored-only construct may appear.
+    /// Generated from a packet capture. Restricted to the generator subset:
+    /// no authored-only construct may appear.
     Capture,
     /// Written by hand or by an authoring program. The full format.
     Authored,
@@ -122,7 +122,7 @@ pub struct DefectMarker {
 
 /// Generator diagnostics and detection evidence that drives nothing, save the
 /// `census-uncovered` flag, which a run's RFC audit reads as the document's
-/// word that it states none of its scripted parties' violations (§11.1).
+/// word that it states none of its scripted parties' violations.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Annotations {

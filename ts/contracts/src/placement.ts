@@ -1,5 +1,5 @@
 /**
- * `endpoints`, `actors` and `legs` (`PCAP2TEST_PIVOT_V3.md` §5), mirroring
+ * `endpoints`, `actors` and `legs`, mirroring
  * `pivot_schema::placement`: where the replay binds, what it simulates there,
  * and the symbolic dialogs it plays.
  *

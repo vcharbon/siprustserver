@@ -1,4 +1,4 @@
-//! The one check vocabulary (`PCAP2TEST_PIVOT_V3.md` §9), borrowed unchanged
+//! The one check vocabulary, borrowed unchanged
 //! from the upstream `e2e-model` so a reviewer reads one assertion grammar
 //! across both worlds.
 //!
@@ -26,7 +26,7 @@ pub struct Check {
     /// `${…}` accessors. Absent exactly for `Exists` and `Absent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    /// Which vocabulary the check reads (§9.1). Stated where the assertion is
+    /// Which vocabulary the check reads. Stated where the assertion is
     /// the ORIGIN platform's rather than SIP's, so a run on another lane
     /// evaluates and records it without gating on it. An unclassified check
     /// gates on every lane.

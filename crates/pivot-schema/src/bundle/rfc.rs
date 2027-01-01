@@ -4,7 +4,7 @@
 //!
 //! The run tests the system under test: a gating finding is the SUT's, and it
 //! fails the cell. A document actor's violation is named as that actor's and
-//! never fails the cell as the SUT's (§11.1): the document's statement of the
+//! never fails the cell as the SUT's: the document's statement of the
 //! same violation on the same transaction cancels it (written beside it, for
 //! information); one the document does not state is a SOURCE FAULT — the
 //! replayed party repeats a captured message where, in this run, the RFC no

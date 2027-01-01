@@ -57,7 +57,7 @@ name.
 | `telephone-events.ts` | each description binds 101 to `telephone-event/8000` (RFC 4733) | each 1 s from the answer, one event each, stated as 8 packets |
 | `caller-cancels.ts` | Bob rings; Alice cancels; Bob answers 487 (RFC 3261 §9) | nobody: the case asks for its signalling alone |
 | `called-party-hangs-up.ts` | answered; Bob hangs up (and a call where Bob first sends a re-INVITE of his own, `sendrecv` both ways, then hangs up) (RFC 3261 §15) | each 600 ms from its leg's answer |
-| `media-matrix.ts` | 37 calls, one per media corner case, on numbers of their own: an SSRC, a timestamp or a sequence number that changes with and without a re-INVITE, a port that moves, digits across each, early media and two forks under 100rel, a stranger's RTP, lossy and translated paths | each case's timelines (`calls/shared/media/`, `docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3) |
+| `media-matrix.ts` | 37 calls, one per media corner case, on numbers of their own: an SSRC, a timestamp or a sequence number that changes with and without a re-INVITE, a port that moves, digits across each, early media and two forks under 100rel, a stranger's RTP, lossy and translated paths | each case's timelines (`calls/shared/media/`) |
 | `near-raw.ts`, `raw-invite.ts`, `raw-messages.ts` | messages no stack writes, one cell per mechanism (`basic-case/README.md`): a stated line, a line left out, a whole INVITE, BYE, CANCEL and 486, bytes that are no SIP | nobody |
 | `ring-in-time.ts` | Bob rings and answers; Alice hangs up; a check in code reads how long the 180 took to cross (`basic-case/README.md`) | nobody |
 

@@ -12,7 +12,7 @@
  *   is the nearer preceding instant and sits within the proximity window, in
  *   which case the send anchors THERE: two near-simultaneous originations have
  *   an order the capture states and independent anchors cannot hold, each chain
- *   drifting by its own relay latencies (§6.8);
+ *   drifting by its own relay latencies;
  * - an `expect` that has a cross-leg emit of the same message type within the
  *   proximity window is a relay: `propagated`, ~0, anchored at that send, and
  *   NEVER timer-linked — the 0 is synthetic and the hop's latency belongs to
@@ -28,7 +28,7 @@
  * A step that OPENS its leg has no instant on that leg to measure from and
  * anchors on the document's own predecessor instead (`headAnchorOf`), never on
  * the run's start: the trigger is an instant the capture did not measure, and
- * claiming it discards the gap (§6.8).
+ * claiming it discards the gap.
  *
  * The CAUSALITY is this module's own reading and is not a pivot field: the
  * emitted delay keeps the anchor and drops the reason it was chosen.
@@ -213,10 +213,10 @@ export const classify = (steps: ReadonlyArray<StepTiming>): Array<ClassifiedDela
  * A leg's head has no dwell on its own leg, and the run's start is not what the
  * capture measured it from: a serial reroute's second attempt opens at the
  * instant the first one failed, forty seconds in, and `trigger + 0` states both
- * that and case start at once. §6.8 opens an expect's budget at its anchor, so
+ * that and case start at once. An expect's budget opens at its anchor, so
  * the zero spends the whole budget across the very gap the document states. The
  * predecessor is the causal barrier the capture holds — for a second attempt,
- * the last step of the failed one's leg (§14's `attempts[].leg` + `position`) —
+ * the last step of the failed one's leg (`attempts[].leg` + `position`) —
  * it points backwards as every anchor must, and the dwell across it is
  * SUT-relative where an offset from the trigger would pin captured absolute
  * time.
@@ -228,7 +228,7 @@ export const classify = (steps: ReadonlyArray<StepTiming>): Array<ClassifiedDela
  *
  * A head dwell is NEVER timer-linked, whatever the message offers: it is
  * measured across two legs and no system timer runs across two, so the value is
- * the SUT's own decision latency and §9.2 would hold a fresh SUT to the captured
+ * the SUT's own decision latency and the tolerance would hold a fresh SUT to the captured
  * platform's.
  */
 const headAnchorOf = (steps: ReadonlyArray<StepTiming>, i: number): number =>

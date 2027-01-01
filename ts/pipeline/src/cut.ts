@@ -304,8 +304,8 @@ const hairpinHops = (
 
 /**
  * Which anchored vantage an unanchored boundary hop belongs to: the one at the
- * SAME SUT SOCKET, since that socket names the instance the dialog is at
- * (§4). Direction only separates anchors that share the socket. A leg with one
+ * SAME SUT SOCKET, since that socket names the instance the dialog is at.
+ * Direction only separates anchors that share the socket. A leg with one
  * anchor takes all of its boundary hops, which is the common case — a peer that
  * PRACKs or BYEs from a second address of its own is still the same dialog.
  */

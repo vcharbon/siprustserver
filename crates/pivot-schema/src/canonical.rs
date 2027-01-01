@@ -1,4 +1,4 @@
-//! Canonical pivot serialization (`PCAP2TEST_PIVOT_V3.md` §2.1): keys sorted
+//! Canonical pivot serialization: keys sorted
 //! lexically at every level, two-space indent, one trailing newline.
 //!
 //! Serialization is FORMATTER-owned. Generator output and hand edits are

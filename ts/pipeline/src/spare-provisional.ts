@@ -1,6 +1,6 @@
 /**
  * A caller-facing provisional the SUT is not CAUSED to emit is a tolerated
- * absence, not an obligation (§6.9).
+ * absence, not an obligation.
  *
  * A captured platform can put more provisionals toward the caller than it took
  * from the callee — it emits one ring twice sub-millisecond apart with a header
@@ -17,7 +17,7 @@
  *
  * **The surplus is stamped at the END of its run, not on the copy that caused
  * it.** A tolerated absence is released when a LATER step on the same leg
- * matches (§6.5), so it can only be overtaken by a step of a DIFFERENT
+ * matches, so it can only be overtaken by a step of a DIFFERENT
  * discriminator — which is the one after the run, never a sibling inside it.
  * Members of a run are interchangeable expectations of one status, so which one
  * carries the tolerance changes nothing about what the leg demands.
@@ -66,7 +66,7 @@ export const stampSpareProvisionals = (steps: Array<StepDraft>): Array<Spared> =
  * The maximal runs of consecutive same-status provisional expectations, per leg,
  * as step indices in document order.
  *
- * Relayed and MINTED alike (§6.4's `check`): which of the two a provisional is
+ * Relayed and MINTED alike (the step's `check`): which of the two a provisional is
  * says where its content came from, and this pass asks what CAUSED it — a
  * question only the anchor answers. A platform that owns the caller-facing
  * provisionals mints them off a peer emission just as a transparent one relays

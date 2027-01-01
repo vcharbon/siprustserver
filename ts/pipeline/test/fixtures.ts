@@ -373,7 +373,7 @@ export const sutAnswersAfterCancelFlows = (): Flows.FlowsDoc =>
 /**
  * An answered call that then RENEGOTIATES: a re-INVITE inside the established
  * dialog, its own 200 and its own ACK. Two ACKs on one leg, both in-dialog, and
- * only the first confirms the dialog (§6.1).
+ * only the first confirms the dialog.
  */
 export const reInviteFlows = (): Flows.FlowsDoc =>
   doc(

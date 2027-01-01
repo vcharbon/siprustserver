@@ -111,7 +111,7 @@ export interface DocumentStep {
    * WITHIN the document and never against an arrived datagram.
    */
   readonly cseq?: number
-  /** The step is transaction-derived, not transcribed content (§6.3). */
+  /** The step is transaction-derived, not transcribed content. */
   readonly auto: boolean
   /** The step is a tolerated absence — see the pivot's `optional`. */
   readonly optional: boolean

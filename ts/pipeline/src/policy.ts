@@ -181,7 +181,7 @@ export interface CasePolicy {
    */
   readonly adaptFlow: (flows: Flows.FlowsDoc, flow: FlowOut, layout: Layout) => FlowOut
   /**
-   * The §9.1 class an ASSERTED frozen header of this name carries, where the
+   * The check class an ASSERTED frozen header of this name carries, where the
    * deployment owns its vocabulary (`origin-platform-header` families).
    */
   readonly headerClass: HeaderClassifier

@@ -99,8 +99,8 @@ export const rungIntervalsMs = (cls: ClassName): ReadonlyArray<number> => {
 
 /**
  * The wait before each of a message's `rungs` repeats, rung 1 first: the gaps
- * `stated` where the capture measured them (a step's `retransmit_intervals_ms`,
- * §6.9), otherwise `cls`'s schedule. A count longer than either list repeats
+ * `stated` where the capture measured them (a step's `retransmit_intervals_ms`),
+ * otherwise `cls`'s schedule. A count longer than either list repeats
  * the last gap, as `Schedule::exact` does past its list: steady pacing rather
  * than a class the message never chose.
  */

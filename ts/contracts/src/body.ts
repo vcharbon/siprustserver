@@ -1,5 +1,5 @@
 /**
- * Message bodies (`PCAP2TEST_PIVOT_V3.md` §8.3), mirroring `pivot_schema::body`.
+ * Message bodies, mirroring `pivot_schema::body`.
  *
  * Three shapes, and a body is exactly one of them: a resource the send emits (or
  * the expect asserts by content), a declared shape the expect checks, or a
@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema"
  * How the registry handles a stored body or part: `frozen` replays and
  * compares byte-exact whatever the payload holds, except that an MSCML
  * `<response>` a send emits takes the client-defined id and the command name
- * of the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is
+ * of the request it answers (RFC 5022 §10.2). Whether the payload is
  * text or bytes is a fact of the bytes, never a declared mode (ADR-0035).
  */
 export const BodyMode = Schema.Literals(["frozen"])
@@ -90,7 +90,7 @@ export const ResourceBody = Schema.Struct({
   mode: Schema.optionalKey(BodyMode),
   "content-type": Schema.optionalKey(Schema.String),
   compare: Schema.optionalKey(BodyCompare),
-  /** The socket of the sending leg (§12.2) the rewritten address and port name; absent, the leg's own. */
+  /** The socket of the sending leg the rewritten address and port name; absent, the leg's own. */
   socket: Schema.optionalKey(Schema.String)
 })
 export interface ResourceBody extends Schema.Schema.Type<typeof ResourceBody> {}

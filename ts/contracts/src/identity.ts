@@ -1,5 +1,5 @@
 /**
- * The `identities` registry (`PCAP2TEST_PIVOT_V3.md` §8.5), mirroring
+ * The `identities` registry, mirroring
  * `pivot_schema::identity`: every number or domain the document names, declared
  * once and referenced by NAME everywhere else.
  *

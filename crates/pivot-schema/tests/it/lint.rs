@@ -150,7 +150,7 @@ pub(crate) fn flow(document: &mut Value) -> &mut Vec<Value> {
 
 /// Answer the base document's call: leg B's dialog-creating 200 (`s3`) and the
 /// ACK that confirms it (`s4`). Every step a test appends after this one is
-/// in-dialog by §6.1, which is what makes the marker testable on a document
+/// in-dialog, which is what makes the marker testable on a document
 /// whose base has no dialog at all.
 pub(crate) fn answered(document: &mut Value) {
     flow(document).push(json!({
@@ -377,7 +377,7 @@ fn raced_on_two_anchors(document: &mut Value) {
     }));
 }
 
-/// Both shapes §6.7a states are races, and the lint takes neither for a defect.
+/// Both shapes of an `overlap` are races, and the lint takes neither for a defect.
 #[test]
 fn both_shapes_of_a_declared_race_are_accepted() {
     for shape in [raced_on_one_anchor as fn(&mut Value), raced_on_two_anchors] {
@@ -388,7 +388,7 @@ fn both_shapes_of_a_declared_race_are_accepted() {
 }
 
 /// The stamp is read when the step arms, so it names the EARLIER of the pair —
-/// §6.7a puts the field on the later one, and a document that stamps backwards
+/// the field sits on the later one, and a document that stamps backwards
 /// compiles nowhere.
 #[test]
 fn a_race_stamped_on_the_earlier_step_of_the_pair_is_refused() {
@@ -732,8 +732,6 @@ fn an_automatic_states_its_transaction_and_records_what_arrives() {
         flow(d)[1]["msg"]["cseq"] = json!(1);
     });
     assert_fires("auto/cseq-on-scripted", |d| flow(d)[1]["msg"]["cseq"] = json!(1));
-    // §6.3: an automatic stores what any step stores. Frozen headers on one are
-    // its content, not a contradiction of the marker.
     assert_clean("auto/not-record", |d| {
         flow(d)[1]["auto"] = json!(true);
         flow(d)[1]["check"] = json!("record");
@@ -742,7 +740,7 @@ fn an_automatic_states_its_transaction_and_records_what_arrives() {
     });
 }
 
-/// §6.3: three transaction-derived classes carry a body — the ACK to a 2xx
+/// Three transaction-derived classes carry a body — the ACK to a 2xx
 /// (RFC 3261 §13.2.1) and PRACK with its 2xx (RFC 3262 §5). On the two that do
 /// not, a stored body would be emitted by nobody.
 #[test]
@@ -833,7 +831,7 @@ fn a_body_is_refused_where_the_stack_could_not_place_it() {
     }
 }
 
-/// §8.3: `compare` says how an EXPECT holds the received body against its
+/// `compare` says how an EXPECT holds the received body against its
 /// resource. A send emits the resource and compares it with nothing.
 #[test]
 fn a_body_compare_mode_belongs_to_an_expect_and_to_nothing_else() {
@@ -866,7 +864,7 @@ fn a_body_compare_mode_belongs_to_an_expect_and_to_nothing_else() {
     assert_clean("body/compare-on-send", info("expect", None));
 }
 
-/// §8.3: `compare: sdp` reads a session description, so it rides a body whose
+/// `compare: sdp` reads a session description, so it rides a body whose
 /// stated content type is `application/sdp` — bare or with parameters — or one
 /// stating no type, which is what a bare `application/sdp` resource omits.
 #[test]
@@ -897,7 +895,7 @@ fn an_sdp_compare_rides_a_session_description_and_nothing_else() {
     assert_clean("body/compare-sdp-type", described(Some("application/example+xml"), "exact"));
 }
 
-/// §6.3: a transaction-derived ACK is composed from the final that answered the
+/// A transaction-derived ACK is composed from the final that answered the
 /// INVITE, so a flow that ACKs a transaction it never finalises names a message
 /// nothing can build.
 #[test]
@@ -953,8 +951,6 @@ fn an_ack_s_count_is_drawn_by_an_automatic_or_it_is_not_stated() {
         flow(d)[0]["msg"] = json!({ "method": "ACK" });
         flow(d)[0]["retransmits"] = json!(2);
     });
-    // The same count on the `auto` step that names its transaction is the
-    // drawn ladder §6.3 defines, and lints clean.
     let clean = broken(|d| {
         flow(d)[0]["auto"] = json!(true);
         flow(d)[0]["msg"] = json!({ "method": "ACK", "cseq": 1 });
@@ -1150,7 +1146,7 @@ fn a_number_accessor_must_ask_for_a_form_the_identity_declares() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §6.1: an early accessor names a fork some step declares. An id no step
+/// An early accessor names a fork some step declares. An id no step
 /// carries names no dialog, and one two legs carry names two.
 #[test]
 fn an_early_accessor_must_name_one_leg_s_declared_fork() {
@@ -1248,7 +1244,7 @@ fn a_captured_document_may_tolerate_a_surplus_provisional_it_declares() {
 
 /// Two steps naming one captured message is what a DERIVED provisional
 /// expectation does: the SUT emits that message twice, so it is what both
-/// datagrams are compared against (§6.9). Both halves gate, as they
+/// datagrams are compared against. Both halves gate, as they
 /// do for `optional` — the flag alone would exempt every duplicate in the file,
 /// the shape alone a silent inference.
 #[test]
@@ -1283,7 +1279,7 @@ fn a_captured_document_may_derive_a_second_step_on_one_coordinate() {
 }
 
 /// The far side of a relayed in-dialog INVITE exchange the capture holds on one
-/// leg only (§6.9): the callee leg's record ends at its 2xx, and the caller's
+/// leg only: the callee leg's record ends at its 2xx, and the caller's
 /// re-INVITE, its 2xx and its ACK are transcribed onto it, each naming the
 /// caller-leg message it copies. Both halves gate here too: the flag, and the
 /// three shapes the pass derives and no other.
@@ -1377,7 +1373,7 @@ fn a_captured_document_may_transcribe_a_relayed_re_invite_onto_the_leg_the_vanta
     assert_fires("capture/observed-duplicated", far_side);
 }
 
-/// The same pass in the other direction (§6.9): the far party's re-INVITE the
+/// The same pass in the other direction: the far party's re-INVITE the
 /// platform relayed onto the caller, whose callee leg the vantage lost past its
 /// 2xx. The callee's `send INVITE`, `expect 2xx` and auto `send ACK` each name
 /// the caller-leg message they mirror, and the rule reads the pair's legs and
@@ -1525,9 +1521,6 @@ fn a_captured_document_may_not_carry_an_authored_construct() {
         captured(d);
         flow(d)[0]["msg"]["headers"] = json!([{ "name": "X-A", "value": "${num:called-0-0" }]);
     });
-    // A `num:` composition is the one accessor a capture justifies (§6.4): it
-    // resolves statically through the document's declared identities and dial
-    // forms, wherever it is written.
     for edit in [
         (|d: &mut Value| {
             flow(d)[0]["msg"]["headers"] =
@@ -1836,8 +1829,8 @@ fn a_defined_deviation_kind_must_carry_its_payload() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §11: a `verbatim-emission` rides the block the document STORES, and an auto
-/// step stores one like any other (§6.3) — so the pairing compiles.
+/// A `verbatim-emission` rides the block the document STORES, and an auto
+/// step stores one like any other — so the pairing compiles.
 #[test]
 fn a_verbatim_emission_naming_an_automatic_is_accepted() {
     let report = broken(|d| {
@@ -1903,7 +1896,7 @@ fn two_branches_of_one_alt_cannot_share_a_name() {
     );
 }
 
-/// §6.3: an auto EXPECT records, an auto SEND is checked by nothing at all —
+/// An auto EXPECT records, an auto SEND is checked by nothing at all —
 /// the spec once said "an auto step always carries check: record", which would
 /// have had an implementer writing documents lint refuses.
 #[test]
@@ -1926,7 +1919,7 @@ fn an_automatic_send_carries_no_check() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §4.1: a `cause` cites the attempt's own dialog-creating final or an actual
+/// A `cause` cites the attempt's own dialog-creating final or an actual
 /// closer. The leg here answered 200 and was released by the platform's BYE
 /// after the FAR END refused a re-negotiation; citing that in-dialog 488 reads
 /// as "this callee answered 488", which is not what happened.
@@ -1956,7 +1949,7 @@ fn a_cause_may_not_cite_an_in_dialog_final() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §6.1: the marking is TOTAL. A BYE after the dialog-creating 200 that states
+/// The marking is TOTAL. A BYE after the dialog-creating 200 that states
 /// no `in_dialog` is an error, because a leg marked on some of its post-final
 /// messages and not on others says nothing about any of them.
 #[test]
@@ -2063,7 +2056,7 @@ fn an_alt_branch_reads_only_the_dialogs_its_own_run_opened() {
 
 // --- the confirming ACK -------------------------------------------------
 
-/// §6.1: the ACK answering a dialog-creating final SAYS that it does. Dropping
+/// The ACK answering a dialog-creating final SAYS that it does. Dropping
 /// the marker leaves the document unable to tell that ACK from a re-INVITE's,
 /// which is the whole reason the marker exists.
 #[test]
@@ -2188,7 +2181,7 @@ fn the_ack_to_the_2xx_confirms_the_dialog_not_a_491_rounds_ack_before_it() {
 /// The pairing is by position on the leg, with no CSeq to read: a 2xx
 /// re-emitted AFTER a later INVITE of its direction was answered lands on that
 /// INVITE, so an authored document states the repeat as the folded step's
-/// `retransmits` (§6.9) — as the cut does — and not as a step of its own.
+/// `retransmits` — as the cut does — and not as a step of its own.
 #[test]
 fn a_re_emitted_2xx_is_folded_onto_the_step_it_repeats_not_stated_after_a_newer_invite() {
     let round_491 = |d: &mut Value| {
@@ -2348,7 +2341,7 @@ fn the_first_forks_ack_names_no_fork_and_a_re_invite_inside_opens_no_third_dialo
 
 /// The same two dialogs seen from the leg that RECEIVES the forks: the 2xx
 /// expects name the observed forks, and the ACKs the leg sends name none — a
-/// request send names a fork only where it rides one (§6.1) — so each ACK
+/// request send names a fork only where it rides one — so each ACK
 /// pairs with its dialog by the 2xx it discharges as leg state holds it
 /// (RFC 3261 §13.2.2.4), and each carries the marker.
 #[test]
@@ -2478,7 +2471,7 @@ fn a_closed_bye_cause_names_a_bye_the_flow_carries() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §11.1: an `rfc_violations` entry lands on a step of this flow and names an
+/// An `rfc_violations` entry lands on a step of this flow and names an
 /// emitter this document declares.
 #[test]
 fn an_rfc_violation_anchors_on_a_step_and_names_an_emitter() {
@@ -2501,7 +2494,7 @@ fn an_rfc_violation_anchors_on_a_step_and_names_an_emitter() {
     }
 }
 
-/// §11.1: a `relays` rides a `sut` entry of a relayable rule and names an
+/// A `relays` rides a `sut` entry of a relayable rule and names an
 /// earlier step, on another leg of the call, carrying a scripted party's entry
 /// of the same rule; each defect is refused under its own code.
 #[test]
@@ -2542,7 +2535,7 @@ fn a_relayed_rfc_violation_names_the_partys_entry_it_carries_on() {
     assert!(!report.has_errors(), "{}", report.render());
 }
 
-/// §11.1: the rule vocabulary is closed, so a document cannot name a rule no
+/// The rule vocabulary is closed, so a document cannot name a rule no
 /// detector can decide.
 #[test]
 fn an_rfc_violation_rule_outside_the_vocabulary_is_refused() {
@@ -2552,7 +2545,7 @@ fn an_rfc_violation_rule_outside_the_vocabulary_is_refused() {
     });
 }
 
-/// §9.1: a check class only means something beside an origin lane — without one
+/// A check class only means something beside an origin lane — without one
 /// there is no lane to compare against, and the class gates everywhere.
 #[test]
 fn a_classified_check_without_an_origin_lane_is_flagged() {

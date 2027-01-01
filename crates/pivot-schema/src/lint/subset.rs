@@ -9,14 +9,14 @@
 //! a run-time accessor has inferred something, and inference belongs to a human
 //! whose reasoning is reviewable — so the two exemptions below are the two the
 //! generator puts ON THE PAGE. A tolerated caller-facing PROVISIONAL passes when
-//! the document names the pass that derived it ([`SURPLUS_PROVISIONAL_FLAG`],
-//! §6.9): the trace shows the platform emitting more provisionals toward the
+//! the document names the pass that derived it ([`SURPLUS_PROVISIONAL_FLAG`]):
+//! the trace shows the platform emitting more provisionals toward the
 //! caller than it took from the callee, and a surplus answering to no peer
 //! emission is exactly the absence a relaying SUT is entitled to.
 //! A `num:` composition is the one accessor a
 //! capture DOES justify: it resolves statically through the identities and dial
 //! forms the document itself declares, which is what makes a captured number
-//! portable across lanes (§8.5).
+//! portable across lanes.
 //!
 //! The gate runs the other way too: a captured document must carry what a
 //! capture DOES justify — its provenance, its coordinates, its span — so a
@@ -103,12 +103,6 @@ fn authored_constructs(index: &Index<'_>, report: &mut Report) {
             refuse(report, "subset/after", path, "an `after` ordering");
         }
     }
-    // The ONE tolerated absence a capture justifies (§6.9): a
-    // caller-facing PROVISIONAL beyond the peer emissions that anchor it, on a
-    // document that SAYS it derived one. The flag is what puts the inference in
-    // front of a reviewer, which is the whole of what this gate asks (module
-    // doc); the shape bound is what keeps the exemption from covering anything
-    // else the generator might one day tolerate silently.
     let declared = index
         .pivot
         .case
@@ -194,18 +188,18 @@ fn authored_constructs(index: &Index<'_>, report: &mut Report) {
 const SURPLUS_PROVISIONAL_FLAG: &str = "provisional-expect-surplus-tolerated";
 
 /// The flag the relay-deficit pass is obliged to write beside what it derived,
-/// so a second step on one capture coordinate is never silent (§6.9).
+/// so a second step on one capture coordinate is never silent.
 const DERIVED_PROVISIONAL_FLAG: &str = "relayed-provisional-expect-derived";
 
 /// The flag the far-side pass is obliged to write beside what it transcribed
 /// onto a leg the vantage lost past its 2xx: the other leg's in-dialog INVITE,
 /// its 2xx and its ACK, whichever party sent the INVITE, each naming the
-/// message it copies (§6.9).
+/// message it copies.
 const FAR_SIDE_REINVITE_FLAG: &str = "far-side-reinvite-derived";
 
 /// The flag the owed-ACK pass is obliged to write beside the ACK it expects
 /// where the capture holds none: the SUT acknowledges a 2xx whose dialog a
-/// BYE ended first (§6.3), and that step names no captured message.
+/// BYE ended first, and that step names no captured message.
 const OWED_ACK_FLAG: &str = "owed-ack-expected";
 
 /// The step ids an owed-ACK flag's detail names, each written `<id> (leg …`.

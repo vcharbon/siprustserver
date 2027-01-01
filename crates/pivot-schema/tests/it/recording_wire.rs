@@ -3,7 +3,7 @@
 //! alone. A line whose datagram carries a body also states the body's LAYOUT —
 //! the extractor's `body` enrichment, media type, length and the MIME parts
 //! located by offset — so a reader finds a part without splitting on a
-//! boundary (`PCAP2TEST_PIVOT_V3.md` §14 item 12).
+//! boundary.
 
 use base64::Engine as _;
 use pivot_schema::bundle::RecordedMessage;

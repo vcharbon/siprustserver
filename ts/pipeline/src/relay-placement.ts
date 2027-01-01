@@ -1,6 +1,6 @@
 /**
  * Every relayed arrival listed after the emission it relays, and a leg's relays
- * in the order of their sources (§6.9).
+ * in the order of their sources.
  *
  * The document lists steps in capture order, and capture order is not always
  * causal order. A B2BUA may relay two provisionals in another order than they

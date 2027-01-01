@@ -18,7 +18,9 @@ const TS_CLOSE: &str = "] as const";
 /// One copy: where it lives and what the registry says it holds.
 #[derive(Debug)]
 pub struct RuleCopy {
+    /// Where it lives.
     pub path: PathBuf,
+    /// The text the registry says it holds.
     pub expected: String,
 }
 

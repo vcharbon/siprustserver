@@ -1,4 +1,4 @@
-//! Lint of a lane event a send awaits (§6.7g), on the base document of
+//! Lint of a lane event a send awaits, on the base document of
 //! [`super::lint`].
 
 use serde_json::json;

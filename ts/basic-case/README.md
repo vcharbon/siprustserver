@@ -197,5 +197,4 @@ Each is put in a template or a string with `${…}`; the run fills it in when th
 - Limit: an answer that does not read as SIP ends the run by name; no `expect` takes it.
 - Limit: over TCP or TLS, bytes that are no SIP (they frame no message) are not supported.
 
-More of them: `reference-pack/calls/raw-messages.ts`. The document they compile to:
-`docs/PCAP2TEST_PIVOT_V3.md` §8.1, §11.
+More of them: `reference-pack/calls/raw-messages.ts`.

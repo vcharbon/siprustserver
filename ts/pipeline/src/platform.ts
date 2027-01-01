@@ -20,7 +20,7 @@ export interface PlatformProfile {
   readonly relaysReinvite: boolean
   /**
    * Whether the platform audits every dialog it holds with an in-dialog
-   * `OPTIONS`, which every actor owning a leg answers `200` (§5.1). The policy
+   * `OPTIONS`, which every actor owning a leg answers `200`. The policy
    * also collapses the captured side's own locally-minted `OPTIONS`
    * exchanges into it (`background.ts`); an `OPTIONS` relayed end to end keeps
    * its steps. The policy states no count: the cadence is the platform's timer.

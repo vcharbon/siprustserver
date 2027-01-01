@@ -4,10 +4,9 @@
  * instead of being dropped, so an elided automatic and a message the capture
  * never carried stop looking alike; a retransmission collapses onto the step it
  * repeats as a count instead of vanishing — except where nothing paces the
- * copies, which is the unreliable provisional: that repeat stays its own step
- * (§6.9, §13.2).
+ * copies, which is the unreliable provisional: that repeat stays its own step.
  *
- * `auto` is a COMPOSITION marker, never a storage one (§6.3): such a step goes
+ * `auto` is a COMPOSITION marker, never a storage one: such a step goes
  * through the same three-tier build as any other, so an ACK's frozen headers
  * and the delayed-offer answer riding it have the home the closed field list
  * denied them. The one thing the marker withholds is a body the stack could not
@@ -21,18 +20,18 @@
  * of one leg and direction, so a repeat carries its original's Via branch and
  * is `retx` too. It is BOUNDED by the transaction envelope (64·T1 = 32 s), so
  * bytes matching an earlier message past it arrive here carrying no
- * `repeat_of` and become their own step — a re-emission, never a count (§6.9).
+ * `repeat_of` and become their own step — a re-emission, never a count.
  * A document whose producer did not compute the field collapses the
  * timeline's retransmissions alone and SAYS so — never silently.
  *
- * Assert-vs-record is decided HERE and stated in the document (§6.4): relayed
+ * Assert-vs-record is decided HERE and stated in the document: relayed
  * content is asserted, a SUT-MINTED message is recorded. Authorship, not delay
  * causality: every message the SUT sends on a leg IT initiated is minted — a
  * B2BUA's egress INVITE propagates content AND mints the message — so every
  * expect at a UAS actor records; on the caller's leg an expect whose content no
  * captured cross-leg message relayed was minted too. No lane re-reads this.
  *
- * `in_dialog` is stamped here too, TOTALLY (§6.1): the method never says where a
+ * `in_dialog` is stamped here too, TOTALLY: the method never says where a
  * transaction sits — an OPTIONS rides a dialog or does not — so every step after
  * its leg's dialog-creating final states the marker and `pivot-schema lint`
  * refuses a leg marked on only some of them. The ACK that ANSWERS that final
@@ -67,7 +66,7 @@ import { canonicalName, hasHeader } from "./wire.js"
 export const stepId = (n: number): string => `s${n}`
 
 /**
- * The §9.1 class an asserted frozen header of this NAME carries, where the
+ * The check class an asserted frozen header of this NAME carries, where the
  * deployment owns its vocabulary. What an unconfigured pipeline runs:
  * {@link NO_HEADER_CLASS}, which classifies nothing.
  */
@@ -148,7 +147,7 @@ export const synthesize = (
   /**
    * Whether the captured platform relayed its provisionals AS THEY ARRIVED. A
    * platform running a rewrite mode emits one 18x by design, so its legs are
-   * not one for one and the capture is missing nothing (§6.9).
+   * not one for one and the capture is missing nothing.
    */
   transparent18x = true,
   /**
@@ -301,12 +300,12 @@ export const synthesize = (
   }
 
   // First of the passes over positions: every later one reads "the emission
-  // listed before" as the source of a relay (§6.9).
+  // listed before" as the source of a relay.
   // The records hold step OBJECTS: the flag is written once every id has settled.
   const placed = placeRelaysAfterSources({ steps, timings, sources, transparent18x })
 
   // Before the delays, so a derived step is classified like any other — the
-  // relay it is, the answer it emits (§6.9). Every array below indexes the
+  // relay it is, the answer it emits. Every array below indexes the
   // others, and the records hold step OBJECTS: the provisional pass renumbers
   // behind this one, and the flag is written once every id has settled.
   const farSide = relaysReinvite
@@ -314,7 +313,7 @@ export const synthesize = (
     : { derived: [], left: [] }
 
   // Before the delays, so a derived arrival is classified like any other: the
-  // relay it is (§6.9). Every array below indexes the others.
+  // relay it is. Every array below indexes the others.
   const derived = transparent18x
     ? mirrorRelayedProvisionals({ resources, sources, steps, timings, dialogOf: (src) => capturedToTag(flows, src) })
     : []
@@ -325,7 +324,7 @@ export const synthesize = (
         `${derived.length} caller-facing provisional expectation(s) derived from the emission ` +
         `that causes them: an unreliable provisional does not retransmit, so each emission is ` +
         `its own message and a relaying B2BUA passes each one on, where this capture holds the ` +
-        `arrival on one leg only (§6.9). Each copies a captured arrival, its coordinate ` +
+        `arrival on one leg only. Each copies a captured arrival, its coordinate ` +
         `included: ` +
         derived
           .map((d) => `${d.step} (leg ${d.leg}, ${d.status}, relays ${d.relays}, copies ${d.copies})`)
@@ -357,7 +356,7 @@ export const synthesize = (
         `${placed.length} relayed arrival(s) listed after the emission carrying their content ` +
         `rather than at their capture instant: a relay stamped before its source (its session ` +
         `description, or identifying values no earlier emission delivered), or relays out of ` +
-        `their sources' order, are expected as a relaying platform emits them (§6.9): ` +
+        `their sources' order, are expected as a relaying platform emits them: ` +
         placed.map((p) => `${p.step.id} relays ${p.source.id} (${p.why})`).join("; ")
     })
   }
@@ -369,7 +368,7 @@ export const synthesize = (
         `${farSide.derived.length} in-dialog INVITE exchange(s) the capture holds on one leg only ` +
         `transcribed onto the far leg: that leg's record ends at the 2xx its peer sent, so the ` +
         `exchange the near leg carries has no counterpart there, and the replaying platform ` +
-        `relays it (§6.9). Each derived step copies the near-leg message it mirrors, coordinate ` +
+        `relays it. Each derived step copies the near-leg message it mirrors, coordinate ` +
         `included: ` +
         farSide.derived
           .map(
@@ -401,8 +400,8 @@ export const synthesize = (
     layout.actorsObs.filter((a) => a.kind === "uas").map((a) => a.pivotLeg)
   )
   const inbound = inboundValues(steps)
-  // §6.4 at header granularity: a value the capture never shows reaching the
-  // SUT was minted by the origin platform, so it is its own vocabulary (§9.1)
+  // Relayed or minted, per header: a value the capture never shows reaching the
+  // SUT was minted by the origin platform, so it is its own vocabulary
   // whatever the header's name. The deployment's name classifier speaks first.
   const classOf = (h: { name: string; value: string }): Check.CheckClass | undefined =>
     headerClass(h.name) ??
@@ -417,9 +416,9 @@ export const synthesize = (
     }
     // An automatic is the stack's business either way, so its content is only
     // ever recorded; a message on a SUT-initiated leg is SUT-minted and
-    // recorded (§6.4); otherwise a relayed expect is matched and a
+    // recorded; otherwise a relayed expect is matched and a
     // SUT-originated one is not. An asserted message's origin-platform headers
-    // are scoped per header (§9.1), never by weakening the whole check.
+    // are scoped per header, never by weakening the whole check.
     if (step.op === "expect") {
       step.check =
         step.auto || mintedLegs.has(step.leg) || d.derived === "sut-originated"
@@ -463,7 +462,7 @@ export const synthesize = (
       kind: "ack-count-drawn-from-final",
       detail:
         `${drawn.length} ACK expectation(s) carry the count their answered final DRAWS ` +
-        `rather than the ACKs the capture held (§6.3): ` +
+        `rather than the ACKs the capture held: ` +
         drawn
           .map((d) =>
             `${d.step} (leg ${d.leg}, ${d.drawn} drawn against ${d.final}, ` +
@@ -480,7 +479,7 @@ export const synthesize = (
       detail:
         `${spared.length} caller-facing provisional expectation(s) marked \`optional\`: the capture ` +
         `holds more relayed provisionals on the leg than peer emissions anchoring them, and a ` +
-        `platform's spare copy is not a datagram a relay is caused to send (§6.9). Stamped at the ` +
+        `platform's spare copy is not a datagram a relay is caused to send. Stamped at the ` +
         `END of each run, where a step of another status can release it: ` +
         spared
           .map((s) => `${s.step} (leg ${s.leg}, ${s.status}, ${s.surplus} of a ${s.run}-step run)`)
@@ -495,7 +494,7 @@ const TRIGGER = Tokens.anchorToken({ _tag: "trigger" })
 
 /**
  * Counts one more rung, captured at `at_us`, on the ladder `head` heads. The
- * count says how many rungs; the gap says when this one went out (§6.9),
+ * count says how many rungs; the gap says when this one went out,
  * measured from the emission BEFORE it (`previousAt_us`: the ladder's head on
  * the first rung, the previous rung after that), so a peer whose ladder is not
  * the RFC's is replayed as it ran, and the two 18x of a capture stay on the
@@ -510,7 +509,7 @@ const addRung = (head: StepDraft, previousAt_us: number, at_us: number): void =>
 }
 
 /**
- * States the captured CSeq NUMBER on a transaction-derived step (§6.3): the
+ * States the captured CSeq NUMBER on a transaction-derived step: the
  * label of the transaction that obliged the message, which pairs it for
  * confrontation and scopes an auto ACK's DRAWN `retransmits`. Never replayed:
  * the stack numbers its own.
@@ -538,7 +537,7 @@ const capturedToTag = (flows: Flows.FlowsDoc, src: StepSource): string | undefin
 
 /**
  * Mark every step that runs after its leg's DIALOG-CREATING FINAL — the first
- * 2xx to an INVITE on that leg (§6.1). Strictly after: the dialog exists once
+ * 2xx to an INVITE on that leg. Strictly after: the dialog exists once
  * that final's To-tag arrives (RFC 3261 §13.2.2.4), so the ACK answering it is
  * already a request within the dialog, while §17.1.1.3's transaction-owned ACK
  * is the one to a non-2xx final — and a leg that never took a 2xx has no dialog
@@ -627,7 +626,7 @@ const anchorId = (from: string): Tokens.Anchor => {
 /**
  * A message's resource slug: the actor plus an ordinal over the scripted
  * messages it sends (`uas1_3`) or, in its own counter, over the messages it
- * expects (`uas1_r3`, §8.4). Every message takes an ordinal, whether or not it
+ * expects (`uas1_r3`). Every message takes an ordinal, whether or not it
  * turns out to carry a body — the counter is the message's identity, not its
  * payload's, so adding a body to a message never renumbers its neighbours'
  * files, and the two counters never name one file.
@@ -640,8 +639,8 @@ const slug = (actor: ActorObs, emits: boolean, ordinals: Map<string, number>): s
 }
 
 /**
- * Whether the stack has anywhere to put this transaction-derived message's body
- * (§6.3). Three classes carry one: the ACK to a 2xx, which is where a delayed
+ * Whether the stack has anywhere to put this transaction-derived message's body.
+ * Three classes carry one: the ACK to a 2xx, which is where a delayed
  * offer's ANSWER rides (RFC 3261 §13.2.1), and PRACK with its 2xx (RFC 3262
  * §5). A 100 Trying negotiates nothing, and an ACK to a non-2xx is absorbed by
  * the INVITE transaction (RFC 3261 §17.1.1.3) and reaches no TU that could read
@@ -703,7 +702,7 @@ const built = (
  * An unreliable provisional — a 1xx carrying no `RSeq` — is re-sent at the
  * transaction user's discretion: RFC 3261 states no timer for it and RFC 3262 §3
  * paces only the RELIABLE one. A `retransmits` count carries the number and
- * borrows the PACING from the message class (§6.9), so on this class the count
+ * borrows the PACING from the message class, so on this class the count
  * asks for an interval that does not exist and the interpreter refuses it. The
  * repeat therefore stays its own step, keeping the measured dwell and the
  * `observed` coordinate a count cannot hold.

@@ -1,5 +1,5 @@
 /**
- * The same plain call over a network that loses, holds back, repeats or translates (§12.3). What
+ * The same plain call over a network that loses, holds back, repeats or translates. What
  * the path loses the system never owed; what left the path it must relay. Behind a translator the
  * party states a private address where nothing listens, so it hears only a system that sends to
  * where the party's media comes from (RFC 4961, RFC 7362).

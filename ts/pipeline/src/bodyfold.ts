@@ -1,6 +1,6 @@
 /**
  * How an expected BODY is compared with the one received, under the
- * `compare` mode the expectation states (§8.3). Both sides go through the
+ * `compare` mode the expectation states. Both sides go through the
  * same fold, so a difference the fold erases is erased on both and a
  * difference it keeps is stated verbatim.
  *

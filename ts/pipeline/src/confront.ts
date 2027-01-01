@@ -1106,7 +1106,7 @@ export const shapeProbes = (
  * not part of the key; `verdict.abandoned.closed` and the recording's own
  * `note` keep that distinction for whoever reads the bundle.
  *
- * Call-ID is deliberately not in the key: a leg IS one symbolic dialog (§5), so
+ * Call-ID is deliberately not in the key: a leg IS one symbolic dialog, so
  * CSeq number plus method already names one transaction on it, and the only
  * traffic riding a leg from another CSeq space is out-of-dialog (a keepalive),
  * which the method separates.

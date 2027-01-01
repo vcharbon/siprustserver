@@ -69,8 +69,8 @@ pub enum Failure {
     /// An `expect` was not satisfied inside its budget.
     ExpectTimedOut { step: String, leg: String, gated_on: String, within_ms: u64 },
     /// A datagram arrived on the leg that the armed expect does not match, and
-    /// no background policy answers it. Neither absorbed nor tolerated (§14
-    /// item 4). `reason` is the closest gate's own words for the refusal.
+    /// no background policy answers it. Neither absorbed nor tolerated.
+    /// `reason` is the closest gate's own words for the refusal.
     UnmatchedDatagram {
         step: String,
         leg: String,
@@ -130,7 +130,7 @@ pub enum Failure {
     InjectRefused { node: String, action: String, reason: String },
     /// The lane's injector did not answer an `inject` within its bound.
     InjectTimedOut { node: String, action: String, within_ms: u64 },
-    /// A send awaits a lane event the lane does not report (§6.7g): the run
+    /// A send awaits a lane event the lane does not report: the run
     /// refuses before it dials rather than wait on what can never come.
     LaneEventUnsupported { step: String, event: String },
     /// A send's awaited lane event did not occur inside the step's budget.
@@ -151,7 +151,7 @@ pub enum Failure {
     /// bundle is what the run had reached when it unwound.
     RunUnwound { detail: String },
     /// The document states an RFC violation the SYSTEM UNDER TEST emits. Such a
-    /// violation gates (§11.1), and no detector decides it yet, so the run
+    /// violation gates, and no detector decides it yet, so the run
     /// refuses rather than passing a claim nothing verified.
     RfcViolationUnverified {
         #[schemars(with = "crate::violation::RuleToken")]
@@ -159,7 +159,7 @@ pub enum Failure {
         step: String,
         emitter: String,
     },
-    /// A step's retransmission ladder (§6.9) is not the one its emitter owed:
+    /// A step's retransmission ladder is not the one its emitter owed:
     /// the count is a protocol fact, so it gates on every lane. `declared` is
     /// what the document stated and `expected` what the ladder's pacer owes —
     /// the same number on a scripted send, the RFC's rung count where the SUT
@@ -171,7 +171,7 @@ pub enum Failure {
         expected: u32,
         observed: u32,
     },
-    /// A `cseq-override` (§11) on a message whose CSeq the stack does not
+    /// A `cseq-override` on a message whose CSeq the stack does not
     /// choose. Emitting the compliant number instead would not reproduce the
     /// defect, so the run refuses rather than ignoring the entry.
     CseqOverrideRefused { step: String, leg: String, deviation: String, reason: String },
@@ -179,9 +179,9 @@ pub enum Failure {
     /// stored block as the document holds it. The property the deviation states
     /// is verified against the composed message, never assumed.
     EmissionNotPreserved { step: String, leg: String, deviation: String, detail: String },
-    /// A timer-anchored dwell (§6.8 `timer_linked`) the system did not measure:
+    /// A timer-anchored dwell (`timer_linked`) the system did not measure:
     /// the arrival sits further from its anchor than the document declares, by
-    /// more than the run's stated tolerance (§9.2).
+    /// more than the run's stated tolerance.
     TimingOutOfTolerance {
         step: String,
         leg: String,

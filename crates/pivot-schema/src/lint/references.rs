@@ -207,7 +207,7 @@ fn flow_refs(index: &Index<'_>, report: &mut Report) {
 
 /// A declared race holds only where a run can arm it: two steps on ONE leg,
 /// NEIGHBOURS in that leg's order, the field on the LATER of the pair, and the
-/// pair in one of the two shapes a race is made of (§6.7a). Across legs there
+/// pair in one of the two shapes a race is made of. Across legs there
 /// is no order to revoke, over a gap the skipped steps' order is one the
 /// document states, and a stamp read before its target has run does not resolve.
 fn overlap(index: &Index<'_>, report: &mut Report, path: &str, step: &Step, other: &str) {
@@ -273,7 +273,7 @@ fn overlap(index: &Index<'_>, report: &mut Report, path: &str, step: &Step, othe
     }
 }
 
-/// The two shapes a race is made of (§6.7a): a `send` and an arrival measured
+/// The two shapes a race is made of: a `send` and an arrival measured
 /// from ONE anchor, where the captured order is a dwell the document holds
 /// against a latency it does not; or two ARRIVALS, whose separate anchors are
 /// what makes the transactions independent.
@@ -349,7 +349,7 @@ fn ordering(
     }
 }
 
-/// A ref's `addr` is a From or To identity (§8): a name-addr, read with every
+/// A ref's `addr` is a From or To identity: a name-addr, read with every
 /// `${…}` standing for a token, that leaves the tag to the stack.
 fn name_addrs(index: &Index<'_>, report: &mut Report) {
     for (_, step) in index.all_steps() {

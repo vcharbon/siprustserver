@@ -169,7 +169,7 @@ passes its `media` line.
 
 `siprig-campaign run --campaign foreign-system-media` plays `media-matrix.ts`: sources and
 numberings that change, ports that move, digits, early media, strangers, lossy and translated
-paths, each stated as a timeline (`docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3). Four cells fail, and stay failed: each
+paths, each stated as a timeline. Four cells fail, and stay failed: each
 names a behaviour of FreeSWITCH, in this configuration, that its case rules out.
 
 | cell | what fails it | what FreeSWITCH does |

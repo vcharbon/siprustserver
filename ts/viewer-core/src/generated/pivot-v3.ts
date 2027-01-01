@@ -70,7 +70,7 @@ export type BodyCompare = "exact" | "xml" | "sdp"
  * How the registry handles a stored body or part: `frozen` replays and
  * compares byte-exact whatever the payload holds, except that an MSCML
  * `<response>` a send emits takes the client-defined id and the command name
- * of the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is
+ * of the request it answers (RFC 5022 §10.2). Whether the payload is
  * text or bytes is a fact of the bytes, never a declared mode (ADR-0035).
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -85,13 +85,6 @@ export type BodyMode = "frozen"
  * via the `definition` "Ref".
  */
 export type Ref = PositionalRef | FrozenRef
-/**
- * How much of a stream is to be heard, each side of it banded alike.
- *
- * This interface was referenced by `PivotV3`'s JSON-Schema
- * via the `definition` "Hears".
- */
-export type Hears = "all" | "nothing" | "any"
 /**
  * One hop of a path.
  *
@@ -119,22 +112,41 @@ export type PathHop =
       rebinds?: StreamStart1[]
     }
   | {
+      /**
+       * How many packets in a row each loss takes; absent, one.
+       */
       burst?: number
       kind: "loss"
+      /**
+       * The share of the packets lost, at most 100.
+       */
       percent: number
     }
   | {
       kind: "outage"
+      /**
+       * How long it lasts, in microseconds.
+       */
       lasts_us: number
-      start: StreamStart1
+      start: StreamStart2
     }
   | {
+      /**
+       * How long each packet is held at least, in microseconds.
+       */
       by_us: number
+      /**
+       * The most a packet is held beyond `by_us`, drawn per packet, in
+       * microseconds; absent, none.
+       */
       jitter_us?: number
       kind: "delay"
     }
   | {
       kind: "duplicate"
+      /**
+       * The share of the packets sent twice, at most 100.
+       */
       percent: number
     }
 /**
@@ -208,6 +220,13 @@ export type ClaimBy = "ruri-pos" | "arrival-order"
  * via the `definition` "Direction".
  */
 export type Direction = "out" | "in"
+/**
+ * How much of a stream is to be heard, each side of it banded alike.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "Hears".
+ */
+export type Hears = "all" | "nothing" | "any"
 /**
  * The `op` of an `inject` node.
  *
@@ -426,13 +445,16 @@ export interface PivotV3 {
    */
   legs: Leg[]
   /**
-   * The shape of each RTP stream the capture showed on a leg (§12).
-   * Omitted where none was seen; nothing reads it yet.
+   * The media a lane that replays it plays toward the system under test
+   * (the `peer` streams) and judges what the system sends against (the
+   * `sut` ones): the shape of each RTP stream the capture showed on a leg,
+   * or what an authored case states. A lane without media ignores it.
+   * Omitted where no stream sits on a leg.
    */
   media?: CaseMedia | null
   /**
-   * What an authored case puts between its parties' media and the system
-   * (§12.3); a leg on none of them meets the system directly.
+   * What an authored case puts between its parties' media and the system;
+   * a leg on none of them meets the system directly.
    */
   paths?: CasePath[]
   /**
@@ -813,7 +835,7 @@ export interface Case {
   /**
    * The lane whose system produced the content this document asserts — the
    * captured platform, or the deployment a test was authored against. Open
-   * token, and the one input to the lane-scoped downgrade of §9.1: replayed
+   * token, and the one input to the lane-scoped downgrade: replayed
    * on another lane, a CLASSIFIED check is evaluated and recorded without
    * gating. A document that states none downgrades nothing.
    */
@@ -841,7 +863,7 @@ export interface Case {
 /**
  * Generator diagnostics and detection evidence that drives nothing, save the
  * `census-uncovered` flag, which a run's RFC audit reads as the document's
- * word that it states none of its scripted parties' violations (§11.1).
+ * word that it states none of its scripted parties' violations.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "Annotations".
@@ -1067,13 +1089,13 @@ export interface Step {
    * `true` when the interpreter's own stack COMPOSES this message (100
    * Trying, ACK-to-final, PRACK and its 2xx), deriving its R-URI, Route, Via
    * and CSeq from the transaction that obliged it rather than from dialog
-   * state (§6.3). It is not a storage policy: the step stores what any step
+   * state. It is not a storage policy: the step stores what any step
    * stores, and only a body the stack could not place is withheld.
    */
   auto?: boolean
   /**
    * `send` only: a lane event that must have occurred before the message
-   * goes out (§6.7g), an open token from the lane's event registry
+   * goes out, an open token from the lane's event registry
    * (`decision-request-in-flight`). Each occurrence releases one send.
    */
   awaits?: string | null
@@ -1087,7 +1109,7 @@ export interface Step {
   checks?: Check[]
   /**
    * `true` on the one ACK that answers a leg's dialog-creating final, and on
-   * no other step (§6.1). It separates the ACK completing the dialog
+   * no other step. It separates the ACK completing the dialog
    * handshake from an ordinary in-dialog ACK — a re-INVITE's — which the
    * method cannot and a CSeq chase may not. It rides BESIDE `in_dialog`,
    * never instead of it, and beside `early` where the ACK names its fork.
@@ -1108,11 +1130,11 @@ export interface Step {
   id: string
   /**
    * `true` when the message belongs to a transaction inside an ESTABLISHED
-   * dialog. Generic, method-blind and TOTAL (§6.1): every step of a leg
+   * dialog. Generic, method-blind and TOTAL: every step of a leg
    * after that leg's dialog-creating final carries it, none at or before it
    * does, and a CANCEL never does. What it marks on a final is that the final
    * answers a re-negotiation rather than creating the dialog, and an
-   * in-dialog final never closes a leg (§4.1), so a `cause` may not cite one.
+   * in-dialog final never closes a leg, so a `cause` may not cite one.
    */
   in_dialog?: boolean
   /**
@@ -1134,7 +1156,8 @@ export interface Step {
    */
   optional?: boolean
   /**
-   * A declared race: this step and the named one may arrive in either order.
+   * A declared race: this step and the named one, the step just before it
+   * on the same leg, may settle in either order.
    */
   overlap?: string | null
   /**
@@ -1143,7 +1166,7 @@ export interface Step {
    * pacing: `retransmits` says how many rungs and this says when, so a peer
    * whose ladder is not the RFC's is replayed as it ran. Empty — on every
    * authored step, and on a generated one whose producer measured none — the
-   * ladder falls back to the RFC pacing for the message class (§6.9).
+   * ladder falls back to the RFC pacing for the message class.
    */
   retransmit_intervals_ms?: number[]
   /**
@@ -1164,7 +1187,7 @@ export interface Step {
  */
 export interface Check {
   /**
-   * Which vocabulary the check reads (§9.1). Stated where the assertion is
+   * Which vocabulary the check reads. Stated where the assertion is
    * the ORIGIN platform's rather than SIP's, so a run on another lane
    * evaluates and records it without gating on it. An unclassified check
    * gates on every lane.
@@ -1208,7 +1231,7 @@ export interface Delay {
   timer_linked: boolean
 }
 /**
- * The message itself, under the three-tier model (§8).
+ * The message itself, under the three-tier model.
  */
 export interface MsgSpec {
   /**
@@ -1328,7 +1351,7 @@ export interface Part {
   "content-id"?: string | null
   /**
    * The part's `Content-Type` value, VERBATIM and with its parameters —
-   * the composer writes this line back unchanged. The body registry (§8.2)
+   * the composer writes this line back unchanged. The body registry
    * matches on the bare type, so a parameter never changes the handling.
    */
   "content-type": string
@@ -1404,7 +1427,7 @@ export interface ResourceBody {
    */
   rewrite?: string[]
   /**
-   * The socket of the sending leg (§12.2) the rewritten address and port
+   * The socket of the sending leg the rewritten address and port
    * of the description's first stream name; absent, the leg's own.
    */
   socket?: string | null
@@ -1497,7 +1520,7 @@ export interface FrozenRef {
  */
 export interface Header {
   /**
-   * Which vocabulary this header is (§9.1), where it is the ORIGIN
+   * Which vocabulary this header is, where it is the ORIGIN
    * platform's rather than SIP's. Under `check: assert` a classified header
    * is matched on the lane the document came from and merely recorded
    * elsewhere; an unclassified header is matched on every lane.
@@ -1786,6 +1809,9 @@ export interface LegMedia {
    * packets (RFC 3550 §5.1).
    */
   clean_numbering?: boolean
+  /**
+   * The leg the entry is about; one entry a leg at most.
+   */
   leg: string
   /**
    * The sockets its party holds beside its own.
@@ -1869,6 +1895,9 @@ export interface MediaStream {
    * From its first packet to its last.
    */
   span_us: number
+  /**
+   * The SSRC its packets carry.
+   */
   ssrc: number
   start: StreamStart
   /**
@@ -1912,9 +1941,21 @@ export interface ObservedStream {
  * via the `definition` "StreamPayload".
  */
 export interface StreamPayload {
+  /**
+   * Its first packet, in microseconds after the stream's first.
+   */
   from_us: number
+  /**
+   * How many of the stream's packets carried it.
+   */
   packets: number
+  /**
+   * The RTP payload type number.
+   */
   pt: number
+  /**
+   * Its last packet, in microseconds after the stream's first.
+   */
   until_us: number
 }
 /**
@@ -1959,7 +2000,14 @@ export interface StreamPlay {
  * via the `definition` "Continues".
  */
 export interface Continues {
+  /**
+   * What is added to the next sequence number, in packets; absent, none.
+   */
   sequence_leap?: number
+  /**
+   * What is added to the RTP timestamp the time since gives, in
+   * microseconds of media; absent, none.
+   */
   timestamp_leap_us?: number
 }
 /**
@@ -1969,7 +2017,10 @@ export interface Continues {
  * via the `definition` "Expect".
  */
 export interface Expect {
-  heard: Hears
+  /**
+   * How much of the stream must reach the listener.
+   */
+  heard: "all" | "nothing" | "any"
   /**
    * The socket of its listener's leg it must arrive on, by name,
    * [`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may
@@ -1988,6 +2039,9 @@ export interface StreamRtcp {
    * The median time between two compounds; absent for one compound.
    */
   interval_us_p50?: number | null
+  /**
+   * How many RTCP compounds it sent.
+   */
   packets: number
 }
 /**
@@ -2012,7 +2066,13 @@ export interface StreamStart {
  * via the `definition` "Talkspurt".
  */
 export interface Talkspurt {
+  /**
+   * Its first packet, in microseconds after the stream's first.
+   */
   from_us: number
+  /**
+   * Its end, in microseconds after the stream's first packet.
+   */
   until_us: number
 }
 /**
@@ -2024,18 +2084,25 @@ export interface Talkspurt {
  * via the `definition` "StreamEvent".
  */
 export interface StreamEvent {
+  /**
+   * Its first packet, in microseconds after the stream's first.
+   */
   at_us: number
   /**
    * The event's code (RFC 4733 §3.2, `0` to `15` the DTMF digits), sent
    * and to be heard by the stream's listener.
    */
   digit?: number | null
+  /**
+   * How many packets carried it.
+   */
   packets: number
 }
 /**
  * What the RTP and RTCP of each party of `legs` cross. Its signalling
  * crosses none of it. Loss, outage, delay and repeats act on what the party
- * sends; a stranger's socket stands on no path.
+ * sends, drawn from a seed of the leg and the socket, so every run of a case
+ * loses the same packets; a stranger's socket stands on no path.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "CasePath".
@@ -2057,6 +2124,21 @@ export interface CasePath {
  * via the `definition` "StreamStart".
  */
 export interface StreamStart1 {
+  /**
+   * Its first packet after that step's observed instant; negative only
+   * before the leg's first step.
+   */
+  after_us: number
+  /**
+   * The latest step of its leg observed at or before its first packet,
+   * else the leg's first step.
+   */
+  step: string
+}
+/**
+ * A stream's first packet against the signalling.
+ */
+export interface StreamStart2 {
   /**
    * Its first packet after that step's observed instant; negative only
    * before the leg's first step.
@@ -2292,7 +2374,7 @@ export interface Timing {
    */
   expect_budget_ms: number
   /**
-   * The ceiling on the settle phase (§10): how long the runner waits for
+   * The ceiling on the settle phase: how long the runner waits for
    * every scripted dialog to reach a terminal state and for the system's
    * own call count to fall to zero. Failing to settle inside it is test
    * failure — there is no soft mode.
@@ -2380,7 +2462,7 @@ export interface Case1 {
   /**
    * The lane whose system produced the content this document asserts — the
    * captured platform, or the deployment a test was authored against. Open
-   * token, and the one input to the lane-scoped downgrade of §9.1: replayed
+   * token, and the one input to the lane-scoped downgrade: replayed
    * on another lane, a CLASSIFIED check is evaluated and recorded without
    * gating. A document that states none downgrades nothing.
    */
@@ -2663,7 +2745,7 @@ export interface ResourceBody1 {
    */
   rewrite?: string[]
   /**
-   * The socket of the sending leg (§12.2) the rewritten address and port
+   * The socket of the sending leg the rewritten address and port
    * of the description's first stream name; absent, the leg's own.
    */
   socket?: string | null
@@ -2699,7 +2781,7 @@ export interface Timing1 {
    */
   expect_budget_ms: number
   /**
-   * The ceiling on the settle phase (§10): how long the runner waits for
+   * The ceiling on the settle phase: how long the runner waits for
    * every scripted dialog to reach a terminal state and for the system's
    * own call count to fall to zero. Failing to settle inside it is test
    * failure — there is no soft mode.

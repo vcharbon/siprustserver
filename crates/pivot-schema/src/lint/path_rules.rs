@@ -1,4 +1,4 @@
-//! `paths` (§12.3): each names declared legs, a leg on one path at most, and
+//! `paths`: each names declared legs, a leg on one path at most, and
 //! its hops can be crossed: one translator giving every leg of the path a
 //! private address, shares of at most a hundred, instants timed from a step.
 //! A captured case states none.
