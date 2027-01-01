@@ -16,8 +16,9 @@ import * as Schedule from "effect/Schedule"
 import { spawn } from "node:child_process"
 import * as path from "node:path"
 import { createInterface } from "node:readline"
-import { BIN_DIR_VARIABLE, routesItself } from "./base-lane-hosting.ts"
+import { BIN_DIR_VARIABLE } from "./base-lane-hosting.ts"
 import type { Called, Fuzzed, InProcess } from "./fuzz-lane.ts"
+import { routesItself } from "./runner-part.ts"
 
 /** The variable naming the directory of both binaries, ahead of any other place. */
 export const FUZZ_BIN_VARIABLE = "CALLFUZZ_BIN_DIR"

@@ -1,7 +1,7 @@
 /**
  * What the lane file of a hosted lane, set against this host and the time,
  * makes its calls likely to fail on: a side of the system where nothing takes
- * SIP; a party over TCP that does not listen; a certificate out of its dates,
+ * SIP; both sides of the system at one IP address; a party over TCP that does not listen; a certificate out of its dates,
  * or that the lane's authority does not vouch for; drawn calls that lose messages, asked of a party on connections.
  * Each is said and the calls are placed: none refuses the lane.
  */
@@ -13,6 +13,7 @@ import { X509Certificate } from "node:crypto"
 import { createSocket } from "node:dgram"
 import { connect, isIPv6 } from "node:net"
 import * as path from "node:path"
+import { routesItself } from "./runner-part.ts"
 
 /** The host of `address` (`ip:port`, an IPv6 one bracketed), unbracketed. */
 const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
@@ -122,13 +123,22 @@ export const unreached = (lane: LaneView.Hosted): ReadonlyArray<string> =>
   LaneView.partiesOf(lane).filter(({ listens, transport }) => transport === "tcp" && !listens).map(({ address }) =>
     `${address} is over TCP and does not listen: a system that opens a connection of its own for a request, as the BYE of the other party, does not reach it`)
 
+/** The one IP address of both sides of `lane`'s system, where its requests are checked to come from the side of whom they reach and an end is on connections: on a connection the system opens, its port tells no side. */
+export const sharedOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
+  const called = LaneView.calledSideApart(lane.chain)
+  const isShared = called !== undefined && hostOf(called) === hostOf(lane.sip.ingress)
+  return isShared && lane.sip.over !== undefined && !routesItself(lane)
+    ? [`${hostOf(called)} is the address of both sides of the system: a request it sends from the wrong side, on a connection it opens, is not told from one of the right side. Give each side an address of its own`]
+    : []
+}
+
 /** What `lane` is suspected of, one line each. */
 export const suspicionsOf = (lane: LaneView.Hosted) =>
   Effect.gen(function*() {
     const { over } = lane.sip
     const secured = [over?.caller?.tls, over?.called?.tls].filter((tls) => tls !== undefined)
     const certified = yield* Effect.forEach(secured, uncertified)
-    return [...(yield* unheard(lane)), ...new Set(certified.flat()), ...unreached(lane)]
+    return [...(yield* unheard(lane)), ...new Set(certified.flat()), ...unreached(lane), ...sharedOf(lane)]
   })
 
 /** `suspicion` of the lane `id` as it is said. */

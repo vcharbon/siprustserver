@@ -54,9 +54,7 @@ import { mkdirSync, rmSync } from "node:fs"
 import { isIPv4, isIPv6 } from "node:net"
 import * as path from "node:path"
 import { suspicionsOf, unheard, warningOf } from "./lane-suspicions.ts"
-
-/** The part kind a hosted lane of the base names its runner's addresses in. */
-export const RUNNER_PART = "b2bua-runner"
+import { RUNNER_PART } from "./runner-part.ts"
 
 /** The part kind a hosted lane of the base names the file its runner's output is appended to in. */
 export const LOG_PART = "runner-log"
@@ -171,7 +169,7 @@ const twoSidedRefusalOf = (lane: LaneView.Hosted, called: string): string | null
 
 /**
  * Why the base cannot host `lane`, or null: it serves no backend, the runner
- * it starts speaks UDP alone, a part does not read, or a runner taking each side at an address of its own cannot give
+ * it starts speaks UDP alone, a called end on connections is dialled by a pin, which names no transport, a part does not read, or a runner taking each side at an address of its own cannot give
  * what it asks ({@link twoSidedRefusalOf}).
  */
 export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
@@ -180,6 +178,12 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   }
   if (lane.sip.lifecycle === "managed" && lane.sip.over !== undefined) {
     return `${lane.id}: the runner the base starts takes SIP over UDP alone: start a system that takes TCP or TLS yourself, and state managed = false`
+  }
+  const part = lane.loaded.parts.get(RUNNER_PART)
+  if (lane.sip.over?.called !== undefined && part !== undefined) {
+    return `${lane.id}: its ${RUNNER_PART} part ${part.file} has each call pinned to the called party, and the pin names no transport: ` +
+      `the runner would send it over UDP to an end on ${lane.sip.over.called.transport.toUpperCase()}. ` +
+      `Route the calls to the called end in the runner's own configuration and name no ${RUNNER_PART} part, or state the called end on UDP`
   }
   const called = LaneView.calledSideApart(lane.chain)
   const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)

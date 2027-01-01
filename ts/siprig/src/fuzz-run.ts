@@ -85,6 +85,10 @@ export const judged = Effect.fn("FuzzRun.judged")(function*(dir: string, by: "se
 const Event = Schema.Struct({ atMs: Schema.Number, party: Schema.String, isOwn: Schema.Boolean, to: Schema.String, happened: Schema.String })
 const eventOf = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
+/** The last line of a log that leaves events out, or whose generator turned connections away: the counts of the whole run. */
+const Counted = Schema.Struct({ leftOut: Schema.Number, refused: Schema.optionalKey(Schema.Number), turnedAway: Schema.optionalKey(Schema.Number) })
+const countedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Counted))
+
 /** What became of the connections of the parties of the run in `dir`, off its `connections.jsonl`; `undefined` where it has none. */
 export const connections = Effect.fn("FuzzRun.connections")(function*(dir: string) {
   const text = yield* (yield* FileSystem.FileSystem).readFileString(path.join(dir, "connections.jsonl"))
@@ -95,8 +99,15 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
     const again = own.slice(at + 1).find((one) => one.happened === "opened" && one.party === end.party && one.to === end.to)
     return [{ party: end.party, to: end.to, atMs: end.atMs, againAfterMs: again === undefined ? null : again.atMs - end.atMs }]
   })
-  const refused = events.filter(({ happened }) => happened === "refused").length
-  return { opened: own.length - lost.length, lost, refused } satisfies Connections.Report
+  const [counted] = text.split("\n").flatMap((line) => Option.toArray(countedOf(line)))
+  const refused = counted?.refused ?? events.filter(({ happened }) => happened === "refused").length
+  return {
+    opened: own.length - lost.length,
+    lost,
+    refused,
+    ...(counted === undefined || counted.leftOut === 0 ? {} : { leftOut: counted.leftOut }),
+    ...(counted?.turnedAway ? { turnedAway: counted.turnedAway } : {})
+  } satisfies Connections.Report
 }, Effect.orElseSucceed(() => undefined))
 
 const NEWLINE = 10

@@ -546,7 +546,8 @@ cannot read holds its own lane out, and no other.
 The rig stops a lane only where no call could be placed or judged: a file that does not read, a
 bind that is refused. What merely looks wrong is a warning and the calls are placed: nothing
 bound at an address of this host the system is stated at (said with `[sip] up`), or nothing that
-takes a connection there for a party over TCP or TLS; a party over TCP that does not listen; a party's certificate past its dates or not
+takes a connection there for a party over TCP or TLS; both sides of its system at one IP address where an
+end is over TCP or TLS and the source of its requests is checked; a party over TCP that does not listen; a party's certificate past its dates or not
 signed by its `ca.pem`; drawn calls that lose messages, which a connection does not; a loopback that
 tears a 4096-byte datagram. The first run of a session on a stand states them in its result. A lane whose connections do not open within 30 s runs nothing and says
 these with why. A check of a standing lane whose collector needs a part the lane does
@@ -680,7 +681,8 @@ each side at an address of its own. The lane block of its cells states `called_s
 go to the called side, the caller end's to the ingress, and each request the system sends a party
 and the run records, whichever leg, policy or none takes it, must come from that party's side,
 address and port, or the cell fails at `per-side source`: a system sending from its side's IP on
-another source port fails it. A system that routes each call itself (below) is not held to it. A datagram the run never took (one arriving after its settle
+another source port fails it. A connection the system opens comes from a port of its own choosing, so on
+one its IP is judged alone: two sides at one IP are not told apart there. A system that routes each call itself (below) is not held to it. A datagram the run never took (one arriving after its settle
 window) is not judged. On such a lane a case dialling
 an endpoint that placed a call over UDP before is not runnable. The base's hosted lane hands its B2BUA
 runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
@@ -711,14 +713,19 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   calls and is dialled there; behind a system that keeps the Call-ID, a call whose two ends are at
   one address fails.
 - **Parties over TCP or TLS.** Each keeps one connection to the side of the system that faces it,
-  opened before the first cell, opened again when it is lost, and shared by its calls, so such a
+  open before the first cell of each run (a run waits 30 s for it, then its cells fail as the
+  environment's), opened again when it is lost, at the latest a second after the system is back, and shared by its calls, so such a
   lane states fixed called addresses and a `[correlation]`. An attempt of the system to connect
-  to one that does not listen is refused and counted, and the calls go on. Over plain TCP a system
+  to one that does not listen is refused and counted, and the calls go on: refused is accepted
+  then closed with nothing read, as its address is its own connection's. Over plain TCP a system
   has only the party's address to send it a request at, so it opens a connection of its own there:
   `listens = false` is for a party its certificate names. The batch's end, the result of a session's
-  run and the log of a fuzz job state each connection lost and the attempts refused.
+  run and the log of a fuzz job state each connection lost, each not open as they end, the attempts
+  refused, and, as siprig's own limit, the connections of the system it could not take.
   A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
-  The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
+  The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone,
+  and a call pinned for a `b2bua-runner` part goes over UDP, so such a lane is refused a called end over
+  TCP or TLS.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
   method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where

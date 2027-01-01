@@ -31,5 +31,5 @@ it("a fuzz run tells each connection lost, when it opened again, and the attempt
   fs.writeFileSync(path.join(dir, "connections.jsonl"), [event(1, true, "opened"), event(5, true, "broken"), event(6, false, "refused"), event(9, true, "opened"), `{"leftOut":4}`, ""].join("\n"))
   const told = await Effect.runPromise(Effect.provide(FuzzRun.connections(dir), NodeServices.layer))
   fs.rmSync(dir, { recursive: true, force: true })
-  expect(told).toEqual({ opened: 2, lost: [loss(5, 4)], refused: 1 })
+  expect(told).toEqual({ opened: 2, lost: [loss(5, 4)], refused: 1, leftOut: 4 })
 })
