@@ -131,7 +131,7 @@ fn signature_section(
     let _ = writeln!(
         out,
         "\n```text\n{}\n```",
-        ladder(&messages, files.verdict.run.sut.as_deref()).join("\n")
+        ladder(&messages, files.verdict.run.system()).join("\n")
     );
 }
 

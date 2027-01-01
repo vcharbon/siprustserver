@@ -25,6 +25,8 @@ CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
 ```
 
 - `--fuzz-seed` picks the calls: two runs of one seed place the same ones.
+- `--system-address 192.0.2.6:5060`, repeatable, for an element that calls the callee from another
+  address than `--target`: a ladder reads `sut` there too. It changes nothing else.
 - `--correlate header` instead of `to-user` for an element that rewrites the called number and
   relays the `X-Loadgen-Id` header.
 - A new directory per run: its files are appended to.
@@ -38,8 +40,11 @@ also leaves out the calls its system cannot pass: `cells = "end!=keepalive-unans
 no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The words are those of
 `--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
 all the same. The job binds the caller on the port before `called` and the transfer target on the port
-after, all on one IP address. A system that tells its peers by the source address of a request takes that
-caller for the called party: `caller` and `transfer` state an address of their own for each.
+after, all on one IP address. Where the lane's system calls its called parties from another address
+than it is called at, the job states it (`--system-address`), unless the lane names it by a host
+name; a connection the system opens from another port still reads as the party's leg in the ladder.
+A system that tells its peers by the source address of a request takes that caller for the called
+party: `caller` and `transfer` state an address of their own for each.
 Without `called`, both parties are at the ends of the lane, and each speaks what its end does, TCP and
 TLS included; a connection loses no message, so `lost-message` does nothing there, and the job says so. The job's
 directory is a run as below; its `endpoints.json` holds the addresses, which a call placed again reads.
@@ -68,7 +73,8 @@ same as on any lane, for a program that keeps to this contract:
   `error: <why>` and another exit where they leave no call.
 - It writes under `--out-dir` `call-outcomes.jsonl`, a line as each call ends, `audio.jsonl` where
   asked, though no call talks, and `load-result.json`, whose `meta` holds `target`, `cps` and `commandLine`, its
-  own path first. The draws go to the file `CALLFUZZ_DRAWS` names, the messages to `--message-records`. It makes
+  own path first, and may hold `systemAddresses`, a list of the system's addresses beside `target`, each
+  `host:port`. The draws go to the file `CALLFUZZ_DRAWS` names, the messages to `--message-records`. It makes
   `--out-dir` and the directory of the draws where they are not there.
 - It exits 0 once every call is over, whatever they came to, else with another code. SIGTERM ends it.
 
@@ -169,6 +175,11 @@ few seconds at most, its trains and PRACK holds shorter than `fz_cell`'s: two se
 
 Start with `TRIAGE.md`: a row per failure mode, one call's ladder for each, the words of the draw
 that tell its calls from the passing ones, and the command that places the call again.
+
+A ladder reads `sut` at the `target` of the run and at each of its `systemAddresses`, in
+`load-result.json`. Any other address reads as a leg, so a system that calls from an address the run does not
+state reads `bob -> bob`. On a lane whose target is a chain of several elements, `sut` is the whole chain: its
+first element at the caller's side, its last at the called parties'.
 
 One failure may not be the element's, `prack-after-invite-failure`: when a reliable provisional
 and the failure arrive together, an element whose transaction layer ACKs first may still send its

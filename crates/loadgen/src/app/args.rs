@@ -69,6 +69,11 @@ pub struct Args {
     /// Shorthand: the SUT address the INVITE routes through (front-proxy VIP).
     #[arg(long, default_value = "192.168.60.250:5060")]
     pub target: SocketAddr,
+    /// Another address of the SUT, one it calls a party from, repeatable: the
+    /// run's report states each (`meta.systemAddresses`), and nothing else of
+    /// the run changes.
+    #[arg(long = "system-address", value_name = "HOST:PORT")]
+    pub system_addresses: Vec<SocketAddr>,
     /// Shorthand: local host IP to bind the mux endpoints on (reachable from the SUT).
     #[arg(long, default_value = "127.0.0.1")]
     pub bind_ip: IpAddr,

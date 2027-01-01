@@ -344,6 +344,7 @@ fn writes_and_parses_the_machine_readable_index() {
         finished_ms: 61_000,
         finished: true,
         target: "10.0.0.1:5060".to_string(),
+        system_addresses: vec!["10.0.0.2:5060".to_string()],
         cps: 20.0,
         duration_secs: 60,
         max_in_flight: 100,

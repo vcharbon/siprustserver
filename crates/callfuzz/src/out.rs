@@ -2,8 +2,9 @@
 //! files under the run's directory, written by [`Output`] alone.
 //!
 //! - `verdict.json`, one object: the [`Run`] (`run`, `lane`, `seed`,
-//!   `faults`, `sut`, `asked`, `placed`, `wall_s`, `error`), `failed` (the
-//!   calls a finding names), `verdict` (`PASS`, `FINDINGS` or `ERROR`), each
+//!   `faults`, `sut`, `system_addresses` (the system's others than `sut`,
+//!   absent where none is stated), `asked`, `placed`, `wall_s`, `error`),
+//!   `failed` (the calls a finding names), `verdict` (`PASS`, `FINDINGS` or `ERROR`), each
 //!   check's [`Counts`], `judged` in the check's own unit (calls, datagrams,
 //!   requests, or 1 for a check of the run) and `failed` its findings, under
 //!   `black_box` (the wire and the inputs the fuzzer controls) or
@@ -91,5 +92,7 @@ pub(crate) use judge::LOAD_RESULT;
 pub(crate) use order::{by_call, by_call_id};
 pub(crate) use writer::shell_word;
 
+#[cfg(test)]
+mod ends_tests;
 #[cfg(test)]
 mod tests;
