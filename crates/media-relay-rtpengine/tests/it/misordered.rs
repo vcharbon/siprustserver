@@ -59,7 +59,7 @@ impl Call {
         let seed = u64::try_from(n).expect("a few calls") + 1;
         let draws = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let first = (request.cookie(), Instant::now());
-        Self { draws, wait_ms, lost, is_begun: n % 2 == 0, first }
+        Self { draws, wait_ms, lost, is_begun: n.is_multiple_of(2), first }
     }
 
     fn below(&mut self, bound: u64) -> u64 {
