@@ -29,27 +29,48 @@ afterAll(async () => {
   if (served) await drop(DATABASE)
 })
 
-/** The bound of the runner that fails a call of more messages. */
-const BOUND = "B2BUA_MAX_MESSAGES_PER_CALL"
-
-/** Runs `test` on a runner that lets go of a call after its fifth message, so that every short call that is answered fails. */
-const failing = async (test: () => Promise<void>): Promise<void> => {
-  process.env[BOUND] = "5"
+/** Runs `test` on a runner whose bound `named` is `value`. */
+const bounded = async (named: string, value: string, test: () => Promise<void>): Promise<void> => {
+  process.env[named] = value
   try {
     await test()
   } finally {
-    delete process.env[BOUND]
+    delete process.env[named]
   }
 }
+
+/** Runs `test` on a runner that refuses every call before it calls anybody: no record of a call fits in a byte. Each call fails in the same way, whatever the speed of the box. */
+const refusing = (test: () => Promise<void>): Promise<void> => bounded("B2BUA_CAP_RECORD_BYTES", "1", test)
+
+/** Runs `test` on a runner that lets go of a call after its fifth message, so that every short call that is answered fails once the called party is reached. */
+const failing = (test: () => Promise<void>): Promise<void> => bounded("B2BUA_MAX_MESSAGES_PER_CALL", "5", test)
 
 /** The number of the job that `code` starts in session `id`. */
 const jobOf = (place: Place, id: string, code: string) =>
   Effect.flatMap(asked(place, id, code), (answer) =>
     answer._tag === "Job" ? Effect.succeed(answer.id) : Effect.die(new Error(JSON.stringify(answer, null, 2))))
 
-/** The Call-IDs of the packets of `place`'s system whose start line `holds`. */
-const callsWith = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
-  new Set(blocksOf(fs.readFileSync(capture)).filter((block) => block.type === 6).map(payloadOf).filter((payload) => holds(startLineOf(payload))).map(callIdOf))
+/** The Call-IDs of the packets of `capture` whose start line `holds`. */
+const callsOf = (capture: Uint8Array, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
+  new Set(blocksOf(capture).filter((block) => block.type === 6).map(payloadOf).filter((payload) => holds(startLineOf(payload))).map(callIdOf))
+
+/** The Call-IDs of the packets of `place`'s system whose start line `holds`, its capture ended. */
+const callsWith = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> => callsOf(fs.readFileSync(capture), holds)
+
+/** What is written so far of a capture the system still appends to: its bytes up to the end of its last whole block. */
+const writtenSoFar = (capture: Buffer): Buffer => {
+  let end = 0
+  while (end + 8 <= capture.length && end + capture.readUInt32LE(end + 4) <= capture.length) {
+    const length = capture.readUInt32LE(end + 4)
+    if (length < 12) return capture
+    end += length
+  }
+  return capture.subarray(0, end)
+}
+
+/** The Call-IDs of the packets `place`'s running system wrote so far whose start line `holds`; none before it opened its capture. */
+const callsSoFar = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
+  fs.existsSync(capture) ? callsOf(writtenSoFar(fs.readFileSync(capture)), holds) : new Set()
 
 /** The source and the destination of each INVITE among the packets of `place`'s system, as `<ip:port> > <ip:port>`. */
 const invitesOf = ({ capture }: Place): ReadonlyArray<string> =>
@@ -67,11 +88,11 @@ const addressIn = (text: string, key: string): string => new RegExp(`^${key} = "
 
 describe.skipIf(!served || skipping)("the jobs of a session", () => {
   it("fuzz a lane the session holds idle, then place a failing call again and reduce it", () =>
-    failing(() =>
+    refusing(() =>
       onReference((place) =>
         Effect.gen(function*() {
           const { id } = yield* opened(place)
-          yield* asked(place, id, `${CASES}yield* run(busy, { lane: "reference" })`)
+          yield* valued(place, id, `${CASES}yield* run(busy, { lane: "reference" })`, "0")
           expect(standing(place)).toHaveLength(1)
 
           const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye,talk=short", calls: 10, seed: 1 })`)
@@ -85,16 +106,16 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           expect(failures[0]).toEqual({ count: expect.any(Number), seed: expect.stringMatching(/^0x[0-9a-f]+$/), line: expect.stringMatching(/\S/) })
           expect(standing(place)).toEqual([])
 
-          yield* asked(place, id, `yield* run(busy, { lane: "reference" })`)
-          const [ladder, again, needs] = yield* valued(
+          yield* valued(place, id, `yield* run(busy, { lane: "reference" })`, "0")
+          const [ladder, again, needs, steps] = yield* valued(
             place,
             id,
             `const again = yield* worst.replay({ times: 2 })\nconst cause = yield* worst.minimise()`,
-            `[yield* worst.ladder(), [again.calls, again.failed], cause.needs]`
+            `[yield* worst.ladder(), [again.calls, again.failed], cause.needs, cause.steps]`
           )
           expect(ladder).toContain("INVITE")
           expect(again).toEqual([2, 2])
-          expect(needs).toMatch(/\S/)
+          expect(needs, steps).toBe("nothing it drew: the plainest call fails so")
 
           const reducing = yield* asked(place, id, "yield* worst.minimise()", 0)
           const call = reducing._tag === "Running" ? reducing.id : ""
@@ -127,7 +148,7 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
         const { id } = yield* opened(place)
         const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye", calls: 200, cps: 10, seed: 1 })`)
         const exit = path.join(place.workspace, "runs", "_jobs", String(job), "exit")
-        yield* until(() => fs.existsSync(exit) || (fs.existsSync(place.capture) && callsWith(place, (line) => line.startsWith("ACK ")).size >= 5))
+        yield* until(() => fs.existsSync(exit) || callsSoFar(place, (line) => line.startsWith("ACK ")).size >= 5)
         const { said, status } = base({ workspace: place.workspace, database: DATABASE }, "job-cli.ts", "stop", String(job))
         expect([status, said]).toEqual([0, expect.stringContaining("stop requested")])
 

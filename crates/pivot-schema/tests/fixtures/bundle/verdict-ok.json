@@ -37,6 +37,13 @@
   "released_optional": [
     "s4"
   ],
+  "request_copies": [
+    {
+      "copies": 3,
+      "leg": "A",
+      "step": "s7"
+    }
+  ],
   "retransmits": [
     {
       "declared": 2,

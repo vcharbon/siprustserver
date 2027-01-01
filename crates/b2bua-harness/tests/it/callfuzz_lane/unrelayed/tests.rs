@@ -118,6 +118,7 @@ fn a_drawn_refusal_passes_on_its_side() {
         call_id: "a@host".into(),
         desc: String::new(),
         refusals: vec![(side, "INFO", 420, None)],
+        unanswered: Vec::new(),
         final_within: None,
     };
     assert_eq!(judged(info_refused(420, vec![]), Some(&asked(Requester::Caller))), None);

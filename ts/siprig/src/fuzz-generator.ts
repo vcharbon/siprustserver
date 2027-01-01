@@ -79,6 +79,9 @@ export interface Ask {
   readonly audio: boolean
 }
 
+/** Whether the audio of the calls is checked in a run that asks for `asked` on a lane that states `fuzz`: the run's word, else the lane's. */
+export const isAudioChecked = (fuzz: Pick<LaneFuzz.Table, "audio">, asked: boolean | undefined): boolean => asked ?? fuzz.audio ?? false
+
 const matchOf = ({ extract, header, match }: LaneFuzz.ByAddress): ReadonlyArray<string> => [
   "--correlate",
   match,

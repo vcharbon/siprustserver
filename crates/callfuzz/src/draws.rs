@@ -3,7 +3,8 @@
 //! directory alone. One line per call: its `token`, `seed`
 //! ([`crate::out::seed_text`]), `call_id`, `desc`, `refusals` (each
 //! `{requester, method, code, body}`, the `body` digest as 16 hex digits,
-//! the way a call-outcome record names it) and `final_within_ms`.
+//! the way a call-outcome record names it), `unanswered` where it leaves a
+//! request so (each `{requester, method}`) and `final_within_ms`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +28,8 @@ struct Line {
     call_id: String,
     desc: String,
     refusals: Vec<RefusalLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unanswered: Vec<UnansweredLine>,
     final_within_ms: Option<u64>,
 }
 
@@ -37,6 +40,13 @@ struct RefusalLine {
     method: String,
     code: u16,
     body: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnansweredLine {
+    requester: Requester,
+    method: String,
 }
 
 impl Line {
@@ -53,6 +63,14 @@ impl Line {
             call_id: d.call_id.clone(),
             desc: d.desc.clone(),
             refusals: d.refusals.iter().map(refusal).collect(),
+            unanswered: d
+                .unanswered
+                .iter()
+                .map(|(requester, method)| UnansweredLine {
+                    requester: *requester,
+                    method: method.to_string(),
+                })
+                .collect(),
             final_within_ms: d
                 .final_within
                 .map(|b| u64::try_from(b.as_millis()).unwrap_or(u64::MAX)),
@@ -62,31 +80,40 @@ impl Line {
     fn drawn(self) -> Result<(String, Drawn), String> {
         let seed = parse_seed(&self.seed).ok_or_else(|| format!("seed {:?}", self.seed))?;
         let refusals = self.refusals.into_iter().map(refusal).collect::<Result<_, _>>()?;
+        let unanswered = self
+            .unanswered
+            .into_iter()
+            .map(|u| Ok((u.requester, in_dialog("unanswered", &u.method)?)))
+            .collect::<Result<_, String>>()?;
         let draw = Drawn {
             seed,
             call_id: self.call_id,
             desc: self.desc,
             refusals,
+            unanswered,
             final_within: self.final_within_ms.map(Duration::from_millis),
         };
         Ok((self.token, draw))
     }
 }
 
-/// A refusal read back: its method one an in-dialog request may carry, the
-/// only requests a draw refuses.
+/// The method of a request a draw names as one it `meets` so: one a request
+/// inside a dialog may carry, the only ones a draw names.
+fn in_dialog(meets: &str, method: &str) -> Result<&'static str, String> {
+    let known = method.parse::<Method>().ok().and_then(|m| InDialogMethod::try_from(&m).ok());
+    known
+        .map(|m| m.as_str())
+        .ok_or_else(|| format!("{meets} method {method:?}: no in-dialog request"))
+}
+
+/// A refusal read back.
 fn refusal(r: RefusalLine) -> Result<Refusal, String> {
-    let method = r
-        .method
-        .parse::<Method>()
-        .ok()
-        .and_then(|m| InDialogMethod::try_from(&m).ok())
-        .ok_or_else(|| format!("refusal method {:?}: no in-dialog request", r.method))?;
+    let method = in_dialog("refusal", &r.method)?;
     let body = r
         .body
         .map(|b| u64::from_str_radix(&b, 16).map_err(|_| format!("refusal body {b:?}")))
         .transpose()?;
-    Ok((r.requester, method.as_str(), r.code, body))
+    Ok((r.requester, method, r.code, body))
 }
 
 /// Write `draws` (by call token, as [`crate::take_drawn`] gives them) to
@@ -126,7 +153,7 @@ mod tests {
     }
 
     /// Every field of a draw reads back as written: each requester, a body
-    /// digest and none, a bound and none.
+    /// digest and none, a request left unanswered and none, a bound and none.
     #[test]
     fn a_draw_reads_back_as_written() {
         let draws = BTreeMap::from([
@@ -141,6 +168,7 @@ mod tests {
                         (Requester::Callee, "INVITE", 488, None),
                         (Requester::Either, "UPDATE", 491, None),
                     ],
+                    unanswered: vec![(Requester::Caller, "PRACK")],
                     final_within: Some(Duration::from_millis(900)),
                 },
             ),
@@ -151,6 +179,7 @@ mod tests {
                     call_id: "c2".into(),
                     desc: String::new(),
                     refusals: Vec::new(),
+                    unanswered: Vec::new(),
                     final_within: None,
                 },
             ),

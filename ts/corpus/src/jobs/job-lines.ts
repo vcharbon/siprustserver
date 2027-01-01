@@ -26,11 +26,15 @@ const verb = (kind: Jobs.Kind): string =>
     ? "over"
     : "cut"
 
+/** What is said of a fuzz job that does not judge what the parties of its calls hear. */
+export const SILENT = "audio not checked"
+
 /** What a job is, in a few words: a replay names its request and lane; the others what they planned. */
 export const what = (job: Jobs.Row): string =>
   `${job.kind}${job.requestId === null ? "" : ` request ${job.requestId}`}` +
   (job.lane === null ? "" : ` on ${job.lane}`) +
-  (job.planned === null || job.kind === "replay" ? "" : ` over ${job.planned} ${unit(job.kind)}(s)`)
+  (job.planned === null || job.kind === "replay" ? "" : ` over ${job.planned} ${unit(job.kind)}(s)`) +
+  (job.kind === "fuzz" && job.args["audio"] === false ? `, ${SILENT}` : "")
 
 export const listLine = (job: Jobs.Listed): string =>
   `job ${String(job.id).padStart(4)}  ${job.createdAt}  ${what(job).padEnd(34)}  ${job.status.padEnd(11)}` +

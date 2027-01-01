@@ -189,7 +189,13 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
         "simulated"
       ])
       fs.rmSync(said)
-      const every = await start({ capture: "busy" })
+      const running = `campaign job ${started.jobs[0]!.id} is running: one campaign run at a time`
+      let every = await start({ capture: "busy" })
+      await until(async () => {
+        if (every.status !== 400 || (await every.clone().json() as { readonly detail: string }).detail !== running) return true
+        every = await start({ capture: "busy" })
+        return false
+      })
       expect(every.status, JSON.stringify(await every.clone().json())).toBe(200)
       await until(async () => fs.existsSync(said) && fs.readFileSync(said, "utf8").endsWith("\n"))
       expect(fs.readFileSync(said, "utf8").trim().split("\n").slice(3)).toEqual(["--campaign", "busy", "--lanes", "simulated,standing"])

@@ -23,6 +23,34 @@ pub(super) struct Audit<'a> {
     pub(super) reporter: &'a Reporter,
 }
 
+/// What the audit of a failed call found at its failure, and what reads the
+/// call's recording again once its release is over.
+pub(super) struct Beside {
+    pub(super) found: Vec<RfcFinding>,
+    pub(super) binder: AgentBinder,
+    pub(super) waivers: Vec<WaiverScope>,
+}
+
+impl Beside {
+    /// The findings that still stand now ([`standing`]): an ACK owed at the
+    /// failure and taken during the release leaves none (RFC 3261 §17.1.1.3,
+    /// §13.2.2.4).
+    pub(super) fn standing(self) -> Vec<RfcFinding> {
+        standing(self.found, &self.binder.rfc_findings(&self.waivers).findings)
+    }
+}
+
+/// Those of `found`, at a call's failure, that `now`, after its release,
+/// still holds: the same rule charging the same party on the same lane. One
+/// of `now` alone came after the failure, which it does not explain.
+fn standing(mut found: Vec<RfcFinding>, now: &[RfcFinding]) -> Vec<RfcFinding> {
+    let same = |a: &RfcFinding, b: &RfcFinding| {
+        (&a.rule, &a.lane, &a.charged) == (&b.rule, &b.lane, &b.charged)
+    };
+    found.retain(|f| now.iter().any(|n| same(n, f)));
+    found
+}
+
 /// The waivers a call's audit applies: its attached case's lowered
 /// `allowViolations`, the scopes its body declared, then those of the parties
 /// its network made echo peers, the run's unused-waiver tally folding each by

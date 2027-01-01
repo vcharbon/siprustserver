@@ -71,6 +71,16 @@ pub(super) fn document(
           "msg": { "cseq": 1, "method": "ACK" } }),
     ];
     flow.extend(tail);
+    document_of(flow, background, expect_budget_ms)
+}
+
+/// The document of `flow`, over leg `A` (actor `uac1`) and leg `B` (actor
+/// `uas1`), `background` and `expect_budget_ms` as [`document`] has them.
+pub(super) fn document_of(
+    flow: Vec<serde_json::Value>,
+    background: serde_json::Value,
+    expect_budget_ms: u64,
+) -> PivotV3 {
     let doc = serde_json::json!({
         "pivot_version": 3,
         "actors": [

@@ -13,7 +13,7 @@ To: <${CALLEE}>
 Call-ID: ${a.callId}
 CSeq: ${a.nextCseq} INVITE
 Contact: <sip:alice@${a.address}>
-Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
+${own.laneHeaders}Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
 Supported:
 Content-Type: application/sdp
 Content-Length: ${own.bodyLength}

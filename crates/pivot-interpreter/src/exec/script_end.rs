@@ -56,9 +56,10 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
-        let teardown = match self.hung_up {
-            Some(_) => Teardown::EachLeg,
-            None => Teardown::Opener,
+        let teardown = if self.hung_up.is_some() || self.unattended {
+            Teardown::EachLeg
+        } else {
+            Teardown::Opener
         };
         let own = |leg: &str| self.stacks.get(leg).map(|stack| stack.call_id().to_string());
         close::obligations(&self.instance.recording(), own, teardown)
@@ -163,8 +164,8 @@ impl<'a, 'p> Runner<'a, 'p> {
                 ),
                 stack.next_hop(),
             ),
-            Owed::Cancel => (
-                SipMessage::Request(stack.cancel(&[]).map_err(|e| fail(e.to_string()))?),
+            Owed::Cancel(invite) => (
+                SipMessage::Request(stack.cancel_of(invite, &[]).map_err(|e| fail(e.to_string()))?),
                 stack.next_hop(),
             ),
             // Nothing to compose: the caller filtered these out by asking for the

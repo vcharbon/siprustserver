@@ -4,7 +4,8 @@
 //! on. A talking call ends on a BYE from each leg (RFC 3261 §15), a ringing one
 //! on the caller's CANCEL, the 487 it draws and its ACK (§9.1, §17.1.1.3). What
 //! the 10 s of a hang-up leave open is named in the line. The batch's `calls`
-//! lines tell each such call ringing, up and over.
+//! lines tell each such call ringing, up and over. A batch whose input ends
+//! while a call is held ends that call from each leg too.
 
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -117,6 +118,19 @@ fn a_hangup_ends_a_talking_call_with_a_bye_from_each_leg() {
         assert!(summary.contains("no call left open"), "{summary}");
         assert_eq!(batch.state_of(spec), "over");
     });
+    let out = &bundles[0];
+    for leg in ["A", "B"] {
+        assert!(holds(out, leg, Dir::Out, "BYE "), "leg {leg} sent its own BYE");
+        assert!(holds(out, leg, Dir::In, "SIP/2.0 200 "), "and leg {leg}'s BYE was answered");
+    }
+    assert_eq!(gating(out), 0, "the call ended by the RFC");
+}
+
+/// The batch's input ends while the call holds for its inject: nobody is left
+/// to answer it, which ends the call as a hang-up does.
+#[test]
+fn the_input_ending_on_a_held_call_ends_it_with_a_bye_from_each_leg() {
+    let bundles = in_batch("input-ended-talking", ("s9", "s10"), &["talking"], |_, _| {});
     let out = &bundles[0];
     for leg in ["A", "B"] {
         assert!(holds(out, leg, Dir::Out, "BYE "), "leg {leg} sent its own BYE");

@@ -34,6 +34,8 @@
  *   dimension by a `=` of its own draws those.
  * - `rates`: the share of the calls that a part of the draw takes, where its
  *   system asks for another than the generator's: `refer=0`.
+ * - `audio`: the parties talk and what each heard is judged, in a run that does
+ *   not ask otherwise. For a system that carries media.
  *
  * A lane without the table runs no drawn call.
  */
@@ -51,7 +53,8 @@ export const MATCHES = ["to-user", "header", "call-id"] as const
 const DRAWN = {
   black_box: Schema.optionalKey(Schema.Boolean),
   cells: Schema.optionalKey(Text),
-  rates: Schema.optionalKey(Schema.Array(Text))
+  rates: Schema.optionalKey(Schema.Array(Text)),
+  audio: Schema.optionalKey(Schema.Boolean)
 }
 
 /** The `[fuzz]` table of a lane on the simulated clock. */

@@ -35,4 +35,11 @@ pub trait Injector: Send + Sync {
     /// elapses as soon as nothing else is due, so an injector whose answer
     /// waits on real I/O serves a real-clock run only.
     fn within(&self) -> Duration;
+
+    /// Whether what performs the injects is still there. Once it is gone, an
+    /// inject it refuses ends the run's call from every leg, as a run told to
+    /// hang up ends it ([`HangUp`](crate::HangUp)).
+    fn attended(&self) -> bool {
+        true
+    }
 }

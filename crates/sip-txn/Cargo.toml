@@ -39,6 +39,8 @@ shared-loop = { path = "../shared-loop" }
 # The panic boundary of one turn of the owner loop (ADR-0051 §5).
 futures-util = "0.3"
 tracing.workspace = true
+# The bursts of a log line a peer draws, aggregated (no OTLP export tree).
+observe = { path = "../observe", default-features = false }
 # Identifiers are HMAC-SHA256 over a counter, keyed from the OS RNG (`rng.rs`).
 sip-ids = { path = "../sip-ids" }
 getrandom.workspace = true
@@ -51,6 +53,8 @@ tokio = { workspace = true, features = ["test-util"] }
 # A test endpoint double implements the `UdpEndpoint` async trait.
 async-trait = { workspace = true }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The in-memory subscriber the tests of a log line read it from.
+observe-testkit = { path = "../observe-testkit" }
 # The recorded fabric and its RFC gate, for the scenarios of a layer on several homes.
 scenario-harness = { path = "../scenario-harness" }
 # The no-panic property lane: its runner and the shared structured mutations.

@@ -48,11 +48,11 @@ pub struct PendingInvite {
 pub fn pending_invites(reader: &dyn SipParser, messages: &[RecordedMessage]) -> Vec<PendingInvite> {
     let pending = |Call { call_id, messages, .. }: Call<'_>| {
         let invites = view(reader, &messages).pending_invites.into_iter();
-        invites.map(move |(cseq, (sent_at_us, proceeding))| PendingInvite {
+        invites.map(move |(cseq, pending)| PendingInvite {
             call_id: call_id.clone(),
             cseq,
-            sent_at_us,
-            proceeding,
+            sent_at_us: pending.sent_at_us,
+            proceeding: pending.proceeding,
         })
     };
     calls(messages).into_iter().flat_map(pending).collect()

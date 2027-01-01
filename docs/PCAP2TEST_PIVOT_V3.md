@@ -437,6 +437,16 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   are neither sent nor owed, and a copy the system sends is a `retransmit-count-mismatch` that
   owes 0, or a `copy-over-connection` where no step claims the message. A 2xx to an INVITE and a
   reliable provisional are repeated on every transport.
+- **A party of an authored document (`origin: authored`) sends its own non-INVITE request again**
+  while no final answers it, over UDP: Timer E, T2 once a provisional came, 64·T1 at most (RFC
+  3261 §17.1.2.2). A stated `retransmits` is the count sent instead (0: once), and a message a
+  deviation states as it is sent goes once. These copies are the run's own: recorded as repeats
+  of the step, counted on no ladder, never holding the flow nor the settle. The verdict's
+  `request_copies` states how many left before the final, step by step, and gates nothing: a
+  system that forgets a request is seen there. A response one of them draws again, until T1 past
+  the later of the last copy and the last new response, is no arrival, in a stated silence
+  included. A captured document sends the copies it states and no other. An INVITE, and what the
+  generic close sends, go once.
 - `retransmit_intervals_ms` states a captured ladder's own pacing; absent, the class's RFC pacing
   applies.
 - A peer that re-ACKs each repeated final on a fresh branch mints distinct datagrams: each ACK is
@@ -514,8 +524,10 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
 - a deviation that states a message (§11) reads that message's own `${step:<id>.via-branch}`, the
   branch the leg's stack gives it, and `${step:<id>.body-length}`; anywhere after it, `via-branch`
   is the branch a step really sent or took. Its own leg's Call-ID and tag resolve there before the
-  leg has sent anything. `cseq.next` is refused while the leg rings several early dialogs, and
-  `remote-target` until a message gave one.
+  leg has sent anything. The header block of a `raw-message` reads its own
+  `${step:<id>.lane-headers}` too: the rows the lane adds to that message where the stack composes
+  it, each with its line end, and nothing where it adds none. `cseq.next` is refused while the leg
+  rings several early dialogs, and `remote-target` until a message gave one.
 
 ### 8.2 Tier data is NORMATIVE DATA, not prose
 
@@ -656,7 +668,8 @@ discriminator:
   twice gives two lines. No other byte moves: a stated `Content-Length` leaves the body alone.
   `{ "kind": "stated-lines", "step": "s1", "lines": [{ "name": "Content-Length", "value": "9" }], "omit": ["Max-Forwards"] }`
 - `raw-message`: the resource IS the datagram, any bytes, its accessors resolved and nothing
-  added: `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
+  added (the lane's headers are there only where it reads `lane-headers`, §8.1):
+  `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
   discriminator alone. A `${` in the resource opens an accessor, but for `${$}`, a literal `$`.
   Lint reads the resource beside the document and refuses an accessor as anywhere (§8.1); one the
   run cannot resolve yet fails it by name before the send. A
@@ -1077,7 +1090,9 @@ where it stands and closes the same way, with three differences. Every leg ends 
 the one that answered included, and one whose INVITE arrives after the order refuses it 480. The
 run has 10 s for it, whatever the document's budget. The steps that never ran are a
 `flow-incomplete`. A run told after its last step keeps the verdict its flow earned: that it was
-stopped is said by its outcome (`Outcome::hung_up`), never by the verdict.
+stopped is said by its outcome (`Outcome::hung_up`), never by the verdict. A script ended by an
+inject nobody is left to answer (`Injector::attended`) closes from every leg too, in the settle
+budget, and fails by the inject's name.
 
 What the interpreter never does: read `calls` beyond leg sequencing and per-call directive
 placement, read `case.annotations`, `case.requires` or `observed`, choose a matching strictness,

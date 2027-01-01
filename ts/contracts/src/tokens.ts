@@ -173,6 +173,7 @@ export type StepField =
   | { readonly _tag: "branch" }
   | { readonly _tag: "via-branch" }
   | { readonly _tag: "body-length" }
+  | { readonly _tag: "lane-headers" }
 
 export type AccessorValue =
   | { readonly _tag: "leg"; readonly leg: string; readonly field: LegField }
@@ -255,12 +256,14 @@ const parseStepField = (field: string): StepField => {
       return { _tag: "via-branch" }
     case "body-length":
       return { _tag: "body-length" }
+    case "lane-headers":
+      return { _tag: "lane-headers" }
     default:
       break
   }
   if (field === "header.") throw new Error("accessor `header.` names no header")
   if (field.startsWith("header.")) return { _tag: "header", name: field.slice("header.".length) }
-  throw new Error(`step field ${JSON.stringify(field)} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length`)
+  throw new Error(`step field ${JSON.stringify(field)} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length, lane-headers`)
 }
 
 export const parseAccessor = (token: Accessor | string): AccessorValue => {

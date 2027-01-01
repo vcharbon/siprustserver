@@ -63,7 +63,9 @@ export default [
 
 **All of it.** `sendRaw` with the datagram as a `sip` template. What stands before it
 (`{ method: "INVITE" }`, or a `status` and `cseq-method`) is what the flow counts it as. The stack
-goes on from it: this call's ACK and BYE are ordinary steps. A lane changes nothing in it.
+goes on from it: this call's ACK and BYE are ordinary steps. A lane changes nothing in it. Some
+lanes add headers to the INVITE that opens a call, for instance to tell the system where the called
+party listens: `own.laneHeaders` puts them in. Without it such a lane does not bring the call to `B`.
 
 ```ts
 import { ANSWER, CallFlow, defineFlow, REWRITE, sip } from "@sip/basic-case"
@@ -81,7 +83,7 @@ To: <${CALLEE}>
 Call-ID: ${a.callId}
 CSeq: ${a.nextCseq} INVITE
 Contact: <sip:alice@${a.address}>
-Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
+${own.laneHeaders}Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
 Supported:
 Content-Type: application/sdp
 Content-Length: ${own.bodyLength}
@@ -181,6 +183,7 @@ Each is put in a template or a string with `${…}`; the run fills it in when th
 | `address`, `system` | `flow.leg("A")` | the `host:port` of the party, and of the system |
 | `branch`, `cseq`, `header("To")` | `flow.step(invite)` | a message already sent or received, by what its step returned; a CANCEL and the ACK of a refusal take their INVITE's `branch`. `header` is the first row of that name: where several Via rows came, answer with an ordinary `send` and `lines` |
 | `branch`, `bodyLength` | the argument of the datagram's or the lines' function | the message being written: a branch of its own, its body's length |
+| `laneHeaders` | the argument of the datagram's function | the headers the lane adds to this message, each a whole line with its end: write it at the start of a header line. Nothing on a lane that adds none |
 
 ## What comes back
 

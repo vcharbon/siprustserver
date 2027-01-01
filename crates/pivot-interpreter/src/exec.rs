@@ -38,6 +38,7 @@ mod ladders;
 mod legs;
 mod omission;
 mod policy;
+mod request_copies;
 mod script_end;
 mod settling;
 mod stall;
@@ -231,6 +232,8 @@ struct Runner<'a, 'p> {
     abandoned: Option<Abandoned>,
     /// When the run was told to hang up; `None` while nobody told it.
     hung_up: Option<Instant>,
+    /// Whether the script ended on an inject nobody attends any more.
+    unattended: bool,
     /// Legs whose close emission was refused. A close that cannot compose or
     /// send says so ONCE: retrying it every settle turn would bury the cause
     /// under a thousand copies of itself.
@@ -254,6 +257,8 @@ struct Runner<'a, 'p> {
     /// loop, never inside it, so every other leg keeps its own clock while a
     /// ladder runs (§6.9).
     pending_repeats: Vec<PendingRepeat>,
+    /// The requests the run sends again until their final ([`request_copies`]).
+    sent_requests: Vec<request_copies::SentRequest>,
     /// The one datagram a step is holding out on, and when it gives up. At most
     /// one at a time: the hold arbitrates a single instant, and a second hold
     /// would be a queue.
@@ -352,6 +357,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             late_datagram_reported: false,
             abandoned: None,
             hung_up: None,
+            unattended: false,
             close_refused: std::collections::BTreeSet::new(),
             byes_sent: std::collections::BTreeSet::new(),
             timer_h_reported: std::collections::BTreeSet::new(),
@@ -359,6 +365,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             stated: as_sent::Stated::default(),
             silent_until: None,
             pending_repeats: Vec::new(),
+            sent_requests: Vec::new(),
             held: None,
             injections: injects::Injections::default(),
             mscml_counterparts,
@@ -413,6 +420,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // window, so counting before it would report a short ladder that is
         // still arriving.
         self.reconcile_retransmits();
+        self.state_request_copies();
         let left_open = self.left_open();
         self.state_abandonment();
         let timing = RunTiming {

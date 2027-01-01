@@ -366,9 +366,9 @@ probe  = "./probe"             # optional
   own id of that ask) and resumes on `{"injected":{"ask","spec","node"}}` or
   `{"refused":{"ask","spec","node","reason"}}` on stdin, echoing the three: an answer echoing
   another ask's id resolves nothing. A refusal, stdin closing first, or no answer within 90 s
-  fails the cell's run (`inject-refused`, `inject-timed-out`), and its close ends the call. The
-  rig refuses an inject line that does not decode where it names its ask, spec and node, and
-  fails that cell as an environment failure once it ended.
+  fails the cell's run (`inject-refused`, `inject-timed-out`), and its close ends the call, from
+  each leg where stdin closed. The rig refuses an inject line that does not decode where it names
+  its ask, spec and node, and fails that cell as an environment failure once it ended.
 - The base answers an inject by running the operation's `inject` with the cell's context
   (`scope = "cell"`, the cell its one `planned`), `injected` once it exited 0, `refused` with its
   words otherwise; a cell run with no step refuses every inject. Once the cell ended, each step
@@ -663,6 +663,7 @@ match = "to-user"              # what tells its calls apart there: to-user | hea
 # header = "X-Correlation"      # with header: the one the system copies to the called side
 # extract = "^[^-]+-(.*)$"      # with call-id: the pattern whose first group is the caller's Call-ID
 # black_box = true             # a system that is not the reference one: only calls no compliant system may fail
+# audio = true                 # the audio of its calls is checked, in a run that does not ask otherwise
 # cells = "end!=keepalive-unanswered"   # the calls its system can pass, as `--fuzz-cells` states them; a run's own `=` on a dimension holds over it
 # rates = ["refer=0"]          # the share of the calls a part of the draw takes, as `--fuzz-rate` states it
 # generator = "places-calls"   # simulated clock: the program that hosts the system and places the calls, on the PATH

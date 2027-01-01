@@ -14,7 +14,7 @@
  * the resources that carry it (§11) are the builder's.
  */
 import { type Check, Deviation, Flow, type Msg, Tokens, type Violation } from "@sip/contracts"
-import { type LegVariables, legVariables, type OwnVariables, ownVariables, type StepVariables, stepVariables, type Variable } from "./raw.js"
+import { type LegVariables, legVariables, type OwnVariables, ownVariables, type RawVariables, rawVariables, type StepVariables, stepVariables, type Variable } from "./raw.js"
 
 /** What a step waits on: the step its dwell is measured from (the call's start where absent) and the dwell. */
 export interface Timing {
@@ -139,11 +139,11 @@ export class CallFlow {
   }
 
   /** Send on `leg` the datagram `sip` (`raw.ts`) writes, exactly so, which the flow counts as `msg`: the step's id. */
-  sendRaw(leg: string, msg: RawMsg, datagram: (own: OwnVariables) => Uint8Array, options: Placement & Breaks = {}): string {
+  sendRaw(leg: string, msg: RawMsg, datagram: (own: RawVariables) => Uint8Array, options: Placement & Breaks = {}): string {
     const id = this.add(leg, "send", msg, options, {})
     const ref = `resources/${id}.sip`
     this.break(leg, id, options)
-    this.resources[ref] = datagram(ownVariables(id))
+    this.resources[ref] = datagram(rawVariables(id))
     this.deviate(id, { kind: Deviation.RAW_MESSAGE, ref })
     return id
   }

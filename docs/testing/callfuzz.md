@@ -53,6 +53,10 @@ directory is a run as below; its `endpoints.json` holds the addresses, which a c
 siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
 ```
 
+`audio = true` in the table has the parties talk and what each heard judged, for a system that carries
+media. The run's own word wins over it, `--audio` or `--no-audio`, `audio` in a session; where neither
+says, the audio is not checked, and the job's result says so. A call placed again does as its run did.
+
 In an agent's session (ADR-0092), `fuzz({ lane })` starts the job, and each of its `failures()`
 reads, places again and reduces its call. The binaries are those of `CALLFUZZ_BIN_DIR`, else the
 checkout's release build.
@@ -60,7 +64,7 @@ checkout's release build.
 ### On a simulated lane
 
 A lane on the simulated clock names in `[fuzz]` the program that places its calls, `generator`, a command
-on the `PATH` or an absolute path, beside `cells`, `rates` and `black_box`. The program hosts the system in
+on the `PATH` or an absolute path, beside `cells`, `rates`, `audio` and `black_box`. The program hosts the system in
 its own process, on a paused clock, and binds no address. The job, the judge, `replay` and `minimise` are the
 same as on any lane, for a program that keeps to this contract:
 

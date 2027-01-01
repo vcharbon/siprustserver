@@ -43,6 +43,8 @@ pub struct Bench {
     pub alice: Agent,
     pub sys: Agent,
     pub hangup: HangUp,
+    /// What the lane states of each run.
+    pub config: RunConfig,
     dir: PathBuf,
 }
 
@@ -70,7 +72,8 @@ impl Bench {
         let sys = h.agent("sys", "127.0.0.1:5193").await;
         let dir = std::env::temp_dir().join(format!("pivot-as-sent-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("resources")).expect("the case directory");
-        Bench { h, alice, sys, hangup: HangUp::default(), dir }
+        let config = RunConfig::new("upstream-demo", ClockMode::Virtual, sys.addr().to_string());
+        Bench { h, alice, sys, hangup: HangUp::default(), config, dir }
     }
 
     /// Store `bytes` as the resource `name` of the case.
@@ -78,8 +81,20 @@ impl Bench {
         std::fs::write(self.dir.join("resources").join(name), bytes).expect("a resource");
     }
 
-    /// Run `flow` over alice's `legs`, `extra` the document's further fields.
+    /// Run `flow` over alice's `legs`, `extra` the document's further fields, against a
+    /// system that reports no active call.
     pub async fn run(&self, legs: &[&str], flow: Vec<Value>, extra: Value) -> Outcome {
+        self.run_against(&Idle, legs, flow, extra).await
+    }
+
+    /// [`run`](Self::run) against the system `sut` states.
+    pub async fn run_against(
+        &self,
+        sut: &dyn Sut,
+        legs: &[&str],
+        flow: Vec<Value>,
+        extra: Value,
+    ) -> Outcome {
         let legs: Vec<Value> =
             legs.iter().map(|leg| json!({ "actor": "uac1", "dir": "out", "id": leg })).collect();
         let mut document = json!({
@@ -102,8 +117,6 @@ impl Bench {
         let document = PivotV3::from_json(&document.to_string()).expect("the document parses");
         let report = pivot_schema::lint::lint(&document);
         assert!(!report.has_errors(), "{}", report.render());
-        let config =
-            RunConfig::new("upstream-demo", ClockMode::Virtual, self.sys.addr().to_string());
         let lane = Lane {
             agents: BTreeMap::from([("uac1".to_string(), self.alice.clone())]),
             route_target: self.sys.addr(),
@@ -118,9 +131,15 @@ impl Bench {
             hangup: self.hangup.clone(),
             reader: std::sync::Arc::new(sip_message::CustomParser::built()),
         };
-        pivot_interpreter::replay(document, config, lane, &Idle, &self.dir.join("bundle"))
-            .await
-            .expect("the run replays and leaves its bundle")
+        pivot_interpreter::replay(
+            document,
+            self.config.clone(),
+            lane,
+            sut,
+            &self.dir.join("bundle"),
+        )
+        .await
+        .expect("the run replays and leaves its bundle")
     }
 }
 

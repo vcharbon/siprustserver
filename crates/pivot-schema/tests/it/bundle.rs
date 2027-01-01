@@ -6,8 +6,8 @@
 //! These bytes are the reference `@sip/contracts` decodes and re-emits, exactly
 //! as the pivot fixtures are for the document. They are hand-composed rather
 //! than cut from a run, so between them they hold what one run never does: every
-//! failure the verdict can state, both shapes of the RFC audit, a green run's four listings and an abandoned
-//! script's close.
+//! failure the verdict can state, both shapes of the RFC audit, a green run's listings and an
+//! abandoned script's close.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

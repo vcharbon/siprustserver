@@ -71,7 +71,7 @@ describe.skipIf(!served || skipping)("a campaign over a lane whose system captur
     onReference((place) =>
       Effect.gen(function*() {
         const { id } = yield* opened(place)
-        yield* asked(place, id, `${CASES}yield* run(busy, { lane: "reference" })`)
+        yield* valued(place, id, `${CASES}yield* run(busy, { lane: "reference" })`, "0")
         expect(standing(place)).toHaveLength(1)
         expect(yield* campaignThenRun(place, id)).toEqual(RIGHT)
       })))
