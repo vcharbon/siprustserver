@@ -245,6 +245,12 @@ pub trait AnchorPort: Send + Sync {
     /// Send `command` and answer what the relay made of it.
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable>;
 
+    /// The worker gave up the release of `session` past its bounds, sent or
+    /// not, and sends nothing more of it: the reconciliation or the relay's
+    /// timeouts take the session, and a port that remembers it may forget it.
+    /// It answers at once. A port that wraps another tells it.
+    fn release_given_up(&self, _session: &str) {}
+
     /// The names of the sessions the relay pair holds.
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable>;
 

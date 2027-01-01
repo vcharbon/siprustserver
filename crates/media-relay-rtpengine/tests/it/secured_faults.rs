@@ -451,3 +451,24 @@ async fn no_key_shows_in_an_answer_an_error_a_print_or_the_log() {
     assert_eq!(quoted, 3, "the reasons are still told: {shown:?}");
     assert_eq!(bodies(&bench.drained()), Vec::<String>::new());
 }
+
+/// The queue gave up the release of a secured session it never sent: the
+/// session goes at the bound as one released, and no other secured one does.
+#[tokio::test(start_paused = true)]
+async fn a_secured_session_whose_release_is_given_up_makes_room_for_another() {
+    let mut settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+    settings.granted_max = 1;
+    let bench = Bench::with(settings).await;
+    let named = |name: &str| Open { session: name.to_owned(), ..opening(&[], &ALL) };
+    let secured = [granted(AT_CALLEE, SAVP, &lines(&ALL, 1)), granted(AT_CALLER, AVP, "")];
+    let (answer, _) = open(&bench, named("example-1"), &secured).await;
+    assert!(matches!(answer, Some(Ok(_))), "{answer:?}");
+    bench.port.release_given_up("example-0");
+    let (answer, _) = open(&bench, named("example-2"), &[]).await;
+    assert!(matches!(answer, Some(Err(_))), "{answer:?}");
+    bench.port.release_given_up("example-1");
+    let (answer, _) = open(&bench, named("example-2"), &secured).await;
+    assert!(matches!(answer, Some(Ok(_))), "{answer:?}");
+    let (answer, _) = open(&bench, named("example-3"), &[]).await;
+    assert!(matches!(answer, Some(Err(_))), "{answer:?}");
+}

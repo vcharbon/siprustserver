@@ -45,6 +45,8 @@ struct Scripted {
     most: AtomicUsize,
     /// A name sent while one of its sends was in flight.
     overlapped: AtomicBool,
+    /// The names whose release it was told is given up.
+    given_up: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -82,6 +84,10 @@ impl AnchorPort for Scripted {
             AnchorCommand::Release(_) => Answer::Released(SessionReport::default()),
             AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => Answer::Taken,
         })
+    }
+
+    fn release_given_up(&self, session: &str) {
+        self.given_up.lock().unwrap().push(session.to_string());
     }
 
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
