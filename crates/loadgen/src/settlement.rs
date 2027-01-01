@@ -136,7 +136,8 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let echo_parties = net.echo_parties();
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
-    let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
+    let (tail, held) =
+        hold::hold(end, permit, (run.tails.clone(), &run.cut), net, agents, quiesce).await;
 
     let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers, &echo_parties);

@@ -102,7 +102,8 @@ async fn a_stopped_run_cancels_its_ringing_calls() {
 #[ignore = "slow lane: loadgen"]
 async fn a_stopped_run_ends_within_its_bound_against_a_silent_system() {
     let run = stopped_run(8320, Some(8329), Duration::ZERO, Duration::ZERO).await;
-    assert_eq!(run.after, STOP_BOUND);
+    assert!(run.after <= STOP_BOUND, "ended {:?} after its stop", run.after);
+    assert_eq!(run.records.len(), 5, "each placed call is recorded");
     assert_eq!(run.sent.len(), 5, "no call is placed past the stop");
     for sent in &run.sent {
         assert!(sent.iter().all(|method| method == "INVITE"), "{sent:?}");

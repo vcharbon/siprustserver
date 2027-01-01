@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use scenario_harness::realcall::RunStop;
 use scenario_harness::{AgentBinder, OFFER_SDP};
 use sip_clock::Clock;
 use sip_message::sniff;
@@ -133,7 +134,8 @@ async fn refused_with_no_reader(late: Option<Duration>) -> Option<String> {
     assert_eq!(end.open, late.is_some(), "the CANCEL awaits its final");
     let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
     let tails = Arc::new(RwLock::new(()));
-    hold(end, permit, tails, net, (&alice, &[("bob", bob)]), Duration::ZERO).await;
+    let run = (tails, &RunStop::new());
+    hold(end, permit, run, net, (&alice, &[("bob", bob)]), Duration::ZERO).await;
     let taken = tokio::time::timeout(Duration::from_millis(100), take(peer.as_ref().as_ref()));
     taken.await.ok().flatten().map(|(line, _)| line)
 }
