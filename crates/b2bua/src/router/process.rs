@@ -105,9 +105,14 @@ pub(super) async fn process(
     let mut passed = None;
     #[cfg_attr(not(feature = "media"), expect(unused_mut, reason = "no turn owes a renewal"))]
     let mut handled = if res.initial_invite {
-        let unrestored = res.unrestored_copy;
         let initial = super::initial_turn::arrived(
-            ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
+            ctx,
+            &call_ref,
+            event,
+            res.unrestored_copy,
+            now_ms,
+            admitted,
+            &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,
@@ -279,11 +284,7 @@ pub(super) async fn process(
         return true;
     }
     if turn.notes.unrecoverable() {
-        if matches!(handled, Handled::Ran(Ok(_))) {
-            super::notes::drain(ctx, &call_ref, &mut turn);
-        } else {
-            super::notes::drain_discarded(ctx, &mut turn);
-        }
+        drain_notes(ctx, &call_ref, &handled, &mut turn);
         let ids = &mut turn.ids;
         if !discharge_after_turn(ctx, &call_ref, (event, matched_client_txn), now_ms, ids).await {
             drop(_guard);
@@ -334,6 +335,16 @@ pub(super) enum NotRun {
     /// it again.
     #[cfg(feature = "media")]
     Unrenewed(Option<Box<Owing>>),
+}
+
+/// Drain the notes of `turn`, which `handled` ended: a turn that ran keeps
+/// them, any other discards them.
+fn drain_notes(ctx: &RouterCtx, call_ref: &str, handled: &Handled, turn: &mut TurnScope) {
+    if matches!(handled, Handled::Ran(Ok(_))) {
+        super::notes::drain(ctx, call_ref, turn);
+    } else {
+        super::notes::drain_discarded(ctx, turn);
+    }
 }
 
 /// End `call_ref`, whose turn on `event` does not land for `why`.
