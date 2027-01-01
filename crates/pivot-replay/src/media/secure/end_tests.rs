@@ -12,6 +12,7 @@ use std::time::Duration;
 use layer_harness::TransportKind;
 use pivot_interpreter::{Carrier, Dir};
 use pivot_schema::bundle::Failure;
+use rtp_player_core::Opening;
 use rtp_trace::MediaTrace;
 use scenario_harness::{AgentBinder, Describes, Turn};
 use sip_clock::Clock;
@@ -102,12 +103,23 @@ impl End {
 
     /// The party, its media under `srtp`, RTP where absent.
     pub(super) async fn of(srtp: Option<LegSrtp>) -> Self {
+        Self::opening(srtp, None).await
+    }
+
+    /// [`under`](Self::under), the first packet it says numbered `seq`.
+    pub(super) async fn numbered_from(suites: &[Suite], seq: u16) -> Self {
+        let srtp = LegSrtp { suites: suites.to_vec(), nonce: "cell-1".into() };
+        Self::opening(Some(srtp), Some(Opening { seq, timestamp: 0 })).await
+    }
+
+    async fn opening(srtp: Option<LegSrtp>, opening: Option<Opening>) -> Self {
         let net = Arc::new(SimulatedSignalingNetwork::new(1));
         let clock = Clock::test_at(0);
         let (fake, wait) = (TransportKind::Fake, Duration::from_secs(1));
         let binder = AgentBinder::with_network(net.clone(), clock.clone(), fake, wait, true);
         let mut plan = fold(0).plan().clone();
         plan.srtp = srtp;
+        plan.opening = opening;
         let ips = BTreeMap::from([("A".to_string(), at(PARTY).ip())]);
         let (base, none) = (at(PARTY).port(), BTreeMap::new());
         let director =
@@ -125,8 +137,13 @@ impl End {
 
     /// The party's own description, `extra` its attributes, sent as `turn`.
     pub(super) fn writes(&self, extra: &str, turn: Turn<'_>) -> String {
+        self.writes_at(PARTY, extra, turn)
+    }
+
+    /// [`writes`](Self::writes), its audio taken at `party`.
+    pub(super) fn writes_at(&self, party: &str, extra: &str, turn: Turn<'_>) -> String {
         let describes = self.describes.as_ref().expect("its media is SRTP");
-        describes.keyed(&sdp(PARTY, "0", extra), turn)
+        describes.keyed(&sdp(party, "0", extra), turn)
     }
 
     /// The party's description `own` as a lane sends it in a `carrier`.
@@ -165,6 +182,12 @@ impl End {
         }
     }
 
+    /// The system sends `wire` from its RTCP port to the party's.
+    pub(super) async fn reports(&self, wire: &[u8]) {
+        let party = SocketAddr::new(at(PARTY).ip(), at(PARTY).port() + 1);
+        self.rtcp.send_to(wire, party).await.unwrap();
+    }
+
     /// What reached the system's RTP port so far.
     pub(super) fn taken(&self) -> Vec<Vec<u8>> {
         std::iter::from_fn(|| self.rtp.try_recv()).map(|packet| packet.raw.to_vec()).collect()
@@ -177,6 +200,16 @@ impl End {
         let run = self.director.finish().await.remove(0);
         (run, self.binder.media_trace())
     }
+}
+
+/// Each of `failed` by its kind, and the fault of a description refused.
+pub(super) fn named(failed: &[Failure]) -> Vec<String> {
+    let name = |failure: &Failure| {
+        let stated = serde_json::to_value(failure).expect("a failure states itself");
+        let word = |key: &str| stated[key].as_str().map(str::to_string);
+        [word("failure"), word("fault")].into_iter().flatten().collect::<Vec<_>>().join(" ")
+    };
+    failed.iter().map(name).collect()
 }
 
 /// The RTP packets `trace` holds that were sent toward `to`.

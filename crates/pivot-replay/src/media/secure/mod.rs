@@ -92,3 +92,23 @@ mod refused_tests;
 #[cfg(test)]
 #[path = "declined_tests.rs"]
 mod declined_tests;
+
+#[cfg(test)]
+#[path = "moved_tests.rs"]
+mod moved_tests;
+
+#[cfg(test)]
+#[path = "own_key_tests.rs"]
+mod own_key_tests;
+
+#[cfg(test)]
+#[path = "clear_tests.rs"]
+mod clear_tests;
+
+#[cfg(test)]
+#[path = "fork_tests.rs"]
+mod fork_tests;
+
+#[cfg(test)]
+#[path = "restated_tests.rs"]
+mod restated_tests;
