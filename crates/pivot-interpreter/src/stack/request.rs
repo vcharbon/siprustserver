@@ -351,11 +351,21 @@ impl LegStack {
 
     /// The CANCEL for this leg's pending INVITE.
     pub fn cancel(&mut self, headers: &[TemplateHeader]) -> Result<SipRequest, StackError> {
-        let invite = self.sent_invite().cloned().ok_or_else(|| StackError::NoInvite {
+        let invite = self.sent_invite().ok_or_else(|| StackError::NoInvite {
             leg: self.leg.clone(),
             method: "CANCEL".into(),
         })?;
-        let txn = InviteClientTransactionHandle { original_invite: invite };
+        self.cancel_of(invite, headers)
+    }
+
+    /// The CANCEL for `invite`, one this leg sent: on its branch, under its
+    /// CSeq number (RFC 3261 §9.1).
+    pub fn cancel_of(
+        &self,
+        invite: &SipRequest,
+        headers: &[TemplateHeader],
+    ) -> Result<SipRequest, StackError> {
+        let txn = InviteClientTransactionHandle { original_invite: invite.clone() };
         let (hops, headers) = stated_hops(&self.leg, headers)?;
         let cancel = generate_cancel(&txn, &frozen(&headers))
             .map_err(|e| StackError::unbuilt(&self.leg, e))?;

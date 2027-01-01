@@ -164,8 +164,8 @@ impl<'a, 'p> Runner<'a, 'p> {
                 ),
                 stack.next_hop(),
             ),
-            Owed::Cancel => (
-                SipMessage::Request(stack.cancel(&[]).map_err(|e| fail(e.to_string()))?),
+            Owed::Cancel(invite) => (
+                SipMessage::Request(stack.cancel_of(invite, &[]).map_err(|e| fail(e.to_string()))?),
                 stack.next_hop(),
             ),
             // Nothing to compose: the caller filtered these out by asking for the

@@ -10,6 +10,7 @@ mod messages;
 mod refused_reinvite;
 mod transactions;
 
+use copies::cancel_of;
 use messages::{reply, request, response, taken};
 
 /// The close's readers over a recording made under `CustomParser::built()`.
@@ -134,7 +135,7 @@ fn the_leg_that_opened_the_dialog_acks_then_byes_and_cancels_before_a_final() {
     assert_eq!(alone, Owed::AwaitFinal, "§9.1 cancels nothing that has drawn no response");
 
     let trying = (Dir::In, response(100, "1 INVITE"));
-    assert_eq!(leg(&[invite.clone(), trying.clone()]), Owed::Cancel);
+    assert_eq!(leg(&[invite.clone(), trying.clone()]), cancel_of(INVITE));
 
     let ok = (Dir::In, response(200, "1 INVITE"));
     let Owed::Ack(acked) = leg(&[invite.clone(), trying.clone(), ok.clone()]) else {
@@ -376,7 +377,7 @@ fn only_an_obligation_with_an_emission_names_an_act() {
     assert_eq!(Owed::AwaitFinal.act(), None);
     assert_eq!(Owed::AwaitTeardown.act(), None);
     assert_eq!(Owed::Bye.act(), Some(CloseOwed::Bye));
-    assert_eq!(Owed::Cancel.act(), Some(CloseOwed::Cancel));
+    assert_eq!(cancel_of(INVITE).act(), Some(CloseOwed::Cancel));
     assert_eq!(answer("BYE", 2, Some("b1"), 200).act(), Some(CloseOwed::Answer));
     // Waiting is still OPEN: the close is not finished while a teardown the
     // far side owes has not arrived.
