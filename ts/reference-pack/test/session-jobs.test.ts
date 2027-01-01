@@ -47,9 +47,27 @@ const jobOf = (place: Place, id: string, code: string) =>
   Effect.flatMap(asked(place, id, code), (answer) =>
     answer._tag === "Job" ? Effect.succeed(answer.id) : Effect.die(new Error(JSON.stringify(answer, null, 2))))
 
-/** The Call-IDs of the packets of `place`'s system whose start line `holds`. */
-const callsWith = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
-  new Set(blocksOf(fs.readFileSync(capture)).filter((block) => block.type === 6).map(payloadOf).filter((payload) => holds(startLineOf(payload))).map(callIdOf))
+/** The Call-IDs of the packets of `capture` whose start line `holds`. */
+const callsOf = (capture: Uint8Array, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
+  new Set(blocksOf(capture).filter((block) => block.type === 6).map(payloadOf).filter((payload) => holds(startLineOf(payload))).map(callIdOf))
+
+/** The Call-IDs of the packets of `place`'s system whose start line `holds`, its capture ended. */
+const callsWith = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> => callsOf(fs.readFileSync(capture), holds)
+
+/** What is written so far of a capture the system still appends to: its bytes up to the end of its last whole block. */
+const writtenSoFar = (capture: Buffer): Buffer => {
+  let end = 0
+  while (end + 8 <= capture.length && end + capture.readUInt32LE(end + 4) <= capture.length) {
+    const length = capture.readUInt32LE(end + 4)
+    if (length < 12) return capture
+    end += length
+  }
+  return capture.subarray(0, end)
+}
+
+/** The Call-IDs of the packets `place`'s running system wrote so far whose start line `holds`; none before it opened its capture. */
+const callsSoFar = ({ capture }: Place, holds: (line: string) => boolean): ReadonlySet<string | undefined> =>
+  fs.existsSync(capture) ? callsOf(writtenSoFar(fs.readFileSync(capture)), holds) : new Set()
 
 /** The source and the destination of each INVITE among the packets of `place`'s system, as `<ip:port> > <ip:port>`. */
 const invitesOf = ({ capture }: Place): ReadonlyArray<string> =>
@@ -127,7 +145,7 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
         const { id } = yield* opened(place)
         const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye", calls: 200, cps: 10, seed: 1 })`)
         const exit = path.join(place.workspace, "runs", "_jobs", String(job), "exit")
-        yield* until(() => fs.existsSync(exit) || (fs.existsSync(place.capture) && callsWith(place, (line) => line.startsWith("ACK ")).size >= 5))
+        yield* until(() => fs.existsSync(exit) || callsSoFar(place, (line) => line.startsWith("ACK ")).size >= 5)
         const { said, status } = base({ workspace: place.workspace, database: DATABASE }, "job-cli.ts", "stop", String(job))
         expect([status, said]).toEqual([0, expect.stringContaining("stop requested")])
 
