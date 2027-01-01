@@ -319,8 +319,10 @@ async fn a_wrong_key_is_heard_as_silence_and_fails_with_its_count() {
     let failed = failures(&run, &trace);
     let expected = Failure::MediaNotSecured {
         leg: "A".into(),
-        unauthenticated: 30,
         plain: 0,
+        plain_rtcp: 0,
+        unauthenticated: 30,
+        repeated: 0,
         fails_past_ms: 500,
     };
     assert!(failed.contains(&expected), "{failed:?}");

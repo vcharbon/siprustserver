@@ -29,13 +29,14 @@ const ON_ITS_WAY_MS: u64 = ListenerQuality::DEFAULT.fails_past.as_millis() as u6
 
 /// The octets of 10 ms of G.711, all a player of the lane says or hears
 /// (RFC 3551 §4.5.14), and of an RFC 4733 event.
-const G711_FRAME: usize = 80;
+pub(super) const G711_FRAME: usize = 80;
 const EVENT: usize = 4;
 
 /// The reasons the verdict reads, and that of a packet before the first
 /// exchange settled.
 pub(super) const UNAUTHENTICATED: &str = "unauthenticated";
 pub(super) const PLAIN: &str = "plain";
+pub(super) const REPEATED: &str = "repeated";
 const BEFORE_KEY: &str = "before-key";
 
 /// A key of the system's.
@@ -275,7 +276,8 @@ fn counted(counts: &mut BTreeMap<String, u64>, reason: &str) {
 fn reason(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::AuthenticationFailed | Refusal::OtherMki => UNAUTHENTICATED,
-        Refusal::Repeated | Refusal::TooOld => "repeated",
+        Refusal::Repeated | Refusal::TooOld => REPEATED,
+        Refusal::Unencrypted => PLAIN,
         Refusal::KeyExhausted => "key-exhausted",
         _ => "unreadable",
     }

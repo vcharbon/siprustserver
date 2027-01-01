@@ -157,7 +157,9 @@ pub fn judge(
         .flat_map(LegRun::bound_at)
         .flat_map(|at| [at, SocketAddr::new(at.ip(), at.port().saturating_add(1))])
         .collect();
-    let lost = figures.streams.iter().flat_map(|stream| failures_of(stream, quality));
+    let lost: Vec<Finding> =
+        figures.streams.iter().flat_map(|stream| failures_of(stream, quality)).collect();
+    let unsecured = secure::failures(trace, runs, &lost, quality);
     let unaccounted = figures.unaccounted.iter().map(|u| Finding::MediaUnaccounted {
         stream: u.stream,
         from_leg: u.leg.clone(),
@@ -165,6 +167,7 @@ pub fn judge(
     });
     let against = figures.streams.iter().filter_map(|s| expected::heard_against(s, quality));
     let failures = lost
+        .into_iter()
         .chain(unaccounted)
         .chain(against)
         .chain(expected::diverted(trace, runs, quality))
@@ -172,7 +175,7 @@ pub fn judge(
         .chain(expected::silent(&figures, runs, &peers, document, quality))
         .chain(leaps::leapt(trace, runs, &formats, quality))
         .chain(digits::misheard(&figures, runs, &peers, document))
-        .chain(secure::failures(trace, runs, quality))
+        .chain(unsecured)
         .collect();
     let media = MediaReport {
         mode,
@@ -380,6 +383,7 @@ pub fn is_media(failure: &Finding) -> bool {
             | Finding::MediaEventExtra { .. }
             | Finding::MediaSilent { .. }
             | Finding::MediaNotSecured { .. }
+            | Finding::MediaStillSecured { .. }
             | Finding::MediaKeyRefused { .. }
     )
 }

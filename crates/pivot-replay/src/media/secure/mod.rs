@@ -34,7 +34,8 @@ pub struct LegSrtp {
     pub nonce: String,
 }
 
-/// What a description of the system's states that no SRTP endpoint takes.
+/// What a description of the system's states against what an SRTP endpoint
+/// takes of it, or may find in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyFault {
     /// Its kind, in kebab case.
