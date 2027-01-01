@@ -68,3 +68,7 @@ impl Describes for AsWritten {
 #[cfg(test)]
 #[path = "end_tests.rs"]
 mod end_tests;
+
+#[cfg(test)]
+#[path = "exchange_tests.rs"]
+mod exchange_tests;

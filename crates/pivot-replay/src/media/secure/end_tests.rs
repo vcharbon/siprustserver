@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer_harness::TransportKind;
-use pivot_interpreter::Dir;
+use pivot_interpreter::{Carrier, Dir};
 use pivot_schema::bundle::Failure;
 use rtp_trace::MediaTrace;
 use scenario_harness::{AgentBinder, Describes, Turn};
@@ -27,49 +27,49 @@ use crate::media::fold::tests::{answer, bye, fold, invite, sdp};
 use crate::media::report;
 use crate::spec::{MediaJudging, MediaReplay, SrtpSuite};
 
-const PARTY: &str = "192.0.2.10:40000";
-const SYSTEM: &str = "192.0.2.1:30000";
+pub(super) const PARTY: &str = "192.0.2.10:40000";
+pub(super) const SYSTEM: &str = "192.0.2.1:30000";
 /// The packets of 20 ms the party says, and those the system does.
 const SAID: usize = 30;
 
-fn at(text: &str) -> SocketAddr {
+pub(super) fn at(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
 
 /// The key the system draws under `suite`, its bytes all `byte`.
-fn key(suite: Suite, byte: u8) -> MasterKey {
+pub(super) fn key(suite: Suite, byte: u8) -> MasterKey {
     MasterKey::new(suite, &vec![byte; suite.key_len()], &vec![byte; suite.salt_len()]).unwrap()
 }
 
-fn places() -> NonZeroU16 {
+pub(super) fn places() -> NonZeroU16 {
     NonZeroU16::new(8).unwrap()
 }
 
 /// The `crypto` line of `key` under `tag`.
-fn crypto(tag: &str, key: &MasterKey) -> String {
+pub(super) fn crypto(tag: &str, key: &MasterKey) -> String {
     format!("a=crypto:{tag} {} {}\r\n", key.suite().name(), srtp::sdes::write(key).as_str())
 }
 
 /// The system's description: its audio at [`SYSTEM`], secured, `lines` its
 /// attributes.
-fn stated(lines: &str) -> String {
+pub(super) fn stated(lines: &str) -> String {
     sdp(SYSTEM, "0", lines).replace("RTP/AVP", "RTP/SAVP")
 }
 
 /// The transport and the `crypto` lines of `description`'s only stream.
-fn read(description: &str) -> (String, Vec<(String, String, String)>) {
+pub(super) fn read(description: &str) -> (String, Vec<(String, String, String)>) {
     let doc = parse_sdp_body(description.as_bytes()).expect("a description");
     let [media] = &doc.media[..] else { panic!("one stream: {description}") };
     (media.transport.clone(), extract_cryptos(media))
 }
 
 /// The key `line` states.
-fn key_of(line: &(String, String, String)) -> MasterKey {
+pub(super) fn key_of(line: &(String, String, String)) -> MasterKey {
     srtp::sdes::read(Suite::from_name(&line.1).expect("a suite"), &line.2).expect("a key").key
 }
 
 /// The RTP packet number `seq` of the source `ssrc`, 20 ms of PCMU.
-fn packet(ssrc: u32, seq: u16) -> Vec<u8> {
+pub(super) fn packet(ssrc: u32, seq: u16) -> Vec<u8> {
     let mut packet = vec![0x80, 0];
     packet.extend(seq.to_be_bytes());
     packet.extend((u32::from(seq) * 160).to_be_bytes());
@@ -78,7 +78,7 @@ fn packet(ssrc: u32, seq: u16) -> Vec<u8> {
     packet
 }
 
-fn protected(by: &mut Protector, plain: &[u8]) -> Vec<u8> {
+pub(super) fn protected(by: &mut Protector, plain: &[u8]) -> Vec<u8> {
     let mut buffer = vec![0; plain.len() + by.rtp_overhead()];
     buffer[..plain.len()].copy_from_slice(plain);
     by.protect_rtp(&mut buffer, plain.len()).expect("protected").to_vec()
@@ -86,7 +86,7 @@ fn protected(by: &mut Protector, plain: &[u8]) -> Vec<u8> {
 
 /// A party on leg A, and the system's sockets, bound on the bare fabric: no
 /// record holds what they send.
-struct End {
+pub(super) struct End {
     director: Director,
     describes: Arc<dyn Describes>,
     binder: AgentBinder,
@@ -96,7 +96,7 @@ struct End {
 
 impl End {
     /// The party's SRTP under `suites`.
-    async fn under(suites: &[Suite]) -> Self {
+    pub(super) async fn under(suites: &[Suite]) -> Self {
         let net = Arc::new(SimulatedSignalingNetwork::new(1));
         let clock = Clock::test_at(0);
         let (fake, wait) = (TransportKind::Fake, Duration::from_secs(1));
@@ -114,34 +114,39 @@ impl End {
         Self { director, describes, binder, rtp, rtcp }
     }
 
-    fn crosses(&self, dir: Dir, wire: &[u8]) {
+    pub(super) fn crosses(&self, dir: Dir, wire: &[u8]) {
         self.director.tap().datagram("A", dir, wire);
     }
 
     /// The party's own description, `extra` its attributes, sent as `turn`.
-    fn writes(&self, extra: &str, turn: Turn<'_>) -> String {
+    pub(super) fn writes(&self, extra: &str, turn: Turn<'_>) -> String {
         self.describes.keyed(&sdp(PARTY, "0", extra), turn)
     }
 
+    /// The party's description `own` as a lane sends it in a `carrier`.
+    pub(super) fn carried(&self, carrier: Carrier<'_>, own: &str) -> String {
+        self.director.booking("192.0.2.9").described("A", carrier, own.to_string())
+    }
+
     /// The party's INVITE, and the offer in it.
-    fn offers(&self) -> String {
+    pub(super) fn offers(&self) -> String {
         let offer = self.writes("", Turn::Offer);
         self.crosses(Dir::Out, &invite(1, false, &offer));
         offer
     }
 
     /// The system's 200 to the INVITE of number `cseq`, with `answering`.
-    fn answered(&self, cseq: u32, answering: &str) {
+    pub(super) fn answered(&self, cseq: u32, answering: &str) {
         self.crosses(Dir::In, &answer(200, &format!("{cseq} INVITE"), answering));
     }
 
     /// The party says its [`SAID`] packets from now.
-    fn talks(&self) {
+    pub(super) fn talks(&self) {
         self.director.tap().step("A", "s5");
     }
 
     /// The system sends `wire`, one packet each 20 ms.
-    async fn sent(&self, wire: impl IntoIterator<Item = Vec<u8>>) {
+    pub(super) async fn sent(&self, wire: impl IntoIterator<Item = Vec<u8>>) {
         for wire in wire {
             self.rtp.send_to(&wire, at(PARTY)).await.unwrap();
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -149,12 +154,12 @@ impl End {
     }
 
     /// What reached the system's RTP port so far.
-    fn taken(&self) -> Vec<Vec<u8>> {
+    pub(super) fn taken(&self) -> Vec<Vec<u8>> {
         std::iter::from_fn(|| self.rtp.try_recv()).map(|packet| packet.raw.to_vec()).collect()
     }
 
     /// The call ended: the party's run and what was recorded.
-    async fn ended(self) -> (LegRun, MediaTrace) {
+    pub(super) async fn ended(self) -> (LegRun, MediaTrace) {
         tokio::time::sleep(Duration::from_millis(700)).await;
         self.crosses(Dir::Out, &bye());
         let run = self.director.finish().await.remove(0);
@@ -163,15 +168,15 @@ impl End {
 }
 
 /// The RTP packets `trace` holds that were sent toward `to`.
-fn recorded_to(trace: &MediaTrace, to: &str) -> usize {
+pub(super) fn recorded_to(trace: &MediaTrace, to: &str) -> usize {
     trace.records().iter().filter(|r| r.to == at(to) && r.seen.rtp().is_some()).count()
 }
 
-fn srtp_of(run: &LegRun) -> SrtpFigures {
+pub(super) fn srtp_of(run: &LegRun) -> SrtpFigures {
     run.srtp.clone().expect("its SRTP")
 }
 
-fn failures(run: &LegRun, trace: &MediaTrace) -> Vec<Failure> {
+pub(super) fn failures(run: &LegRun, trace: &MediaTrace) -> Vec<Failure> {
     let runs = std::slice::from_ref(run);
     let judging = MediaJudging::default();
     report::judge(MediaReplay::Shape, judging, trace, runs, None, &document()).1
