@@ -102,6 +102,77 @@ async fn an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing
     hands.relay.close().await.unwrap();
 }
 
+/// Alice's first datagram is read and not decided as the statement is taken,
+/// a command being unanswered; the next two wait behind it.
+#[tokio::test(start_paused = true)]
+async fn a_datagram_in_hand_goes_before_the_statement_and_those_behind_it() {
+    let hands = Hands::new(Ways::default());
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    for number in 0..3 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
+    hands.relay.expect_far(SESSION, Side::A, moved).await.unwrap();
+    advance_settled(MS).await;
+
+    let report = hands.relay.query(SESSION).await.unwrap().unwrap();
+    let side_a = report.side(Side::A).unwrap().counters;
+    assert_eq!((side_a.received.packets, side_a.dropped_strict_source), (3, 0));
+    let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
+    assert_eq!(numbers, [0, 1, 2]);
+    hands.relay.close().await.unwrap();
+}
+
+async fn the_same_address_again(dated: bool) {
+    let hands = Hands::new(Ways { dated, ..Ways::default() });
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    for number in 0..50 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    let same = FarAddress::new(ALICE.parse().unwrap());
+    hands.relay.expect_far(SESSION, Side::A, same).await.unwrap();
+    for number in 50..100 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    advance_settled(MS).await;
+    let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
+    assert_eq!(numbers, (0..100).collect::<Vec<u32>>());
+    hands.relay.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_address_stated_again_leaves_a_stream_in_order() {
+    the_same_address_again(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_address_stated_again_leaves_a_dated_stream_in_order() {
+    the_same_address_again(true).await;
+}
+
+/// The datagram is read as the notice falls due and, a command being
+/// unanswered, not decided yet.
+#[tokio::test(start_paused = true)]
+async fn a_datagram_in_hand_counts_before_the_notice_due() {
+    let mut hands = Hands::new(Ways::default());
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(INACTIVITY - MS).await;
+    hands.put(a.rtp, ALICE, 7);
+    let relay = hands.relay.clone();
+    let mut asked = pin!(relay.status());
+    let answered = poll_fn(|cx| Poll::Ready(asked.as_mut().poll(cx).is_ready())).await;
+    assert!(!answered, "the relay has not run");
+    tokio::time::advance(MS).await;
+    asked.await.unwrap();
+    advance_settled(MS).await;
+
+    assert_eq!(hands.sent().len(), 1);
+    assert!(hands.notices.try_recv().is_err(), "the datagram is activity");
+    hands.relay.close().await.unwrap();
+}
+
 /// The port gives nothing to who awaits it, so the datagram is there, unread,
 /// when the notice falls due.
 #[tokio::test(start_paused = true)]

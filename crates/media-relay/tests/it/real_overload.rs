@@ -1,7 +1,7 @@
 //! The relay on the host's own sockets ([`MediaSockets`]) when its owner's
-//! thread does not keep up: what it has not read waits in the socket, half a
-//! second of one G.711 stream at most, the rest is counted, and a stall of
-//! 100 ms loses nothing. A released pair is free at once.
+//! thread does not keep up: what it has not read waits in the socket, as
+//! many bytes as the kernel charges its buffer, the rest is counted, and a
+//! stall of 100 ms loses nothing, of large audio packets either. A released pair is free at once.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -16,8 +16,12 @@ const INACTIVITY: Duration = Duration::from_secs(30);
 const FIRST_PORT: u16 = 21000;
 const SESSION: SessionId = SessionId(1);
 const G711: [u8; 172] = [0x80; 172];
-/// The packets of half a second of one G.711 stream of 20 ms, and one.
-const HALF_A_SECOND: u64 = 26;
+/// An audio packet of 640 octets, its RTP header included.
+const LARGE: [u8; 652] = [0x80; 652];
+/// The most G.711 packets the buffer holds on the loopback, which charges
+/// each under 1 KiB, and the fewest it has room for on any card.
+const HELD_AT_MOST: u64 = 72;
+const HELD_AT_LEAST: u64 = 16;
 /// Those of 100 ms.
 const STALL: u64 = 5;
 
@@ -61,37 +65,49 @@ async fn a_backlog_waits_in_the_socket_and_what_finds_it_full_is_counted() {
         alice.send_to(&G711, (ip, port)).unwrap();
     }
     let status = relay.status().await.unwrap();
-    assert!(status.overflowed >= sent - HALF_A_SECOND, "{status:?}");
+    assert!(status.overflowed >= sent - HELD_AT_MOST, "{status:?}");
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let Release::Released(report) = relay.release(SESSION).await.unwrap() else {
         panic!("the session is held");
     };
     let received = report.side(Side::A).unwrap().counters.received.packets;
-    assert!((STALL..=HALF_A_SECOND).contains(&received), "{received} waited");
+    assert!((HELD_AT_LEAST..=HELD_AT_MOST).contains(&received), "{received} waited");
     let status = relay.status().await.unwrap();
     assert_eq!(received + status.overflowed + status.stale_arrivals, sent);
     relay.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_stall_of_a_hundred_milliseconds_loses_nothing() {
-    let ip = own_ip(1);
+/// `bursts` bursts of `packets` of `packet`, each at a relay that reads none
+/// before the burst is whole: all of them reach Bob.
+async fn bursts_lose_nothing(test: u8, bursts: usize, packets: usize, packet: &[u8]) {
+    let ip = own_ip(test);
     let (relay, _notices) = relay_on(ip, 2);
-    let (alice, bob) = (party(2), party(3));
+    let (alice, bob) = (party(2 * test), party(2 * test + 1));
     let port = call(&relay, &alice, &bob).await;
-    for _ in 0..10 {
-        for _ in 0..STALL {
-            alice.send_to(&G711, (ip, port)).unwrap();
+    for _ in 0..bursts {
+        for _ in 0..packets {
+            alice.send_to(packet, (ip, port)).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     bob.set_nonblocking(true).unwrap();
     let mut buf = [0; 2048];
     let heard = (0..).take_while(|_| bob.recv_from(&mut buf).is_ok()).count();
-    assert_eq!(heard, 10 * 5);
+    assert_eq!(heard, bursts * packets);
     assert_eq!(relay.status().await.unwrap().overflowed, 0);
     relay.close().await.unwrap();
+}
+
+/// Three times what 100 ms bring.
+#[tokio::test]
+async fn a_stall_of_a_hundred_milliseconds_loses_nothing_with_room_to_spare() {
+    bursts_lose_nothing(4, 10, 15, &G711).await;
+}
+
+#[tokio::test]
+async fn a_burst_of_twenty_large_audio_packets_loses_nothing() {
+    bursts_lose_nothing(5, 1, 20, &LARGE).await;
 }
 
 /// Alice's backlog, sent before her side is stated elsewhere, goes to Bob and

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use media_relay_core::{SessionId, Side};
+use media_relay_core::{FarAddress, SessionId, Side};
 use sip_clock::testkit::{advance_settled, settle};
 
 use crate::by_hand::{Hands, Ways};
@@ -53,5 +53,28 @@ async fn a_port_is_read_no_faster_than_its_datagrams_are_sent() {
     assert_eq!(hands.sent().len(), 100);
     let report = hands.relay.query(BUSY).await.unwrap().unwrap();
     assert_eq!(report.side(Side::A).unwrap().counters.received.packets, 100);
+    hands.relay.close().await.unwrap();
+}
+
+/// The backlog a statement takes leaves in its port's turns, in its order.
+#[tokio::test(start_paused = true)]
+async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn() {
+    let hands = Hands::new(Ways::default());
+    let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
+    let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
+    advance_settled(MS).await;
+    for number in 0..1000 {
+        hands.put(busy.rtp, ALICE, number);
+    }
+    hands.put(quiet.rtp, CAROL, 1000);
+    let moved = FarAddress::new("192.0.2.11:49170".parse().unwrap());
+    hands.relay.expect_far(BUSY, Side::A, moved).await.unwrap();
+    advance_settled(MS).await;
+
+    let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
+    let before = numbers.iter().position(|number| *number == 1000).unwrap();
+    assert!(before <= TURN_AT_MOST, "{before} datagrams of the busy port went first");
+    let busy: Vec<u32> = numbers.into_iter().filter(|number| *number < 1000).collect();
+    assert_eq!(busy, (0..1000).collect::<Vec<u32>>());
     hands.relay.close().await.unwrap();
 }
