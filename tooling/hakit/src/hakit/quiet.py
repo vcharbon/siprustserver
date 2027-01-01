@@ -74,7 +74,8 @@ def _spans(w: Window, rule: QuietRule, record: Json, until_ms: float) -> list[_S
     if (silence := rule.connection_end) is None:
         return spans
     past: float = spans[0].until if spans else strike
-    ends = [e for e in jv.objs(record, "connections_ended") if strike <= jv.number(e, "at_ms") < until_ms]
+    since = max(strike, jv.number(record, "started_at_ms"))
+    ends = [e for e in jv.objs(record, "connections_ended") if since <= jv.number(e, "at_ms") < until_ms]
     for end in ends:
         at, again = jv.number(end, "at_ms"), jv.opt_number(end, "again_after_ms")
         owed = at + silence.after_ms

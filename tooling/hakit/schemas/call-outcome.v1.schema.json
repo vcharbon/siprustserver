@@ -160,7 +160,7 @@
       "items": { "type": "number" }
     },
     "connections_ended": {
-      "description": "Each end, while the call was up, of a connection the generator's parties opened, and how long after it the same party had one to the same address again, `null` where it had none as the record was written. Absent as `messages_at_ms`.",
+      "description": "Each end of a connection the generator's parties opened that was down at an instant of the call, `at_ms` before the call's start where it began down; how it `ended` (the other end `closed` it, it was `broken` with no word of the other end, or the generator `dropped` it); and how long after it the same party had one to the same address again, `null` where it had none as the record was written. Absent as `messages_at_ms`.",
       "type": "array",
       "items": {
         "type": "object",
@@ -168,6 +168,7 @@
         "required": ["at_ms", "again_after_ms"],
         "properties": {
           "at_ms": { "type": "number" },
+          "ended": { "enum": ["closed", "broken", "dropped"] },
           "again_after_ms": { "type": ["number", "null"] }
         }
       }
