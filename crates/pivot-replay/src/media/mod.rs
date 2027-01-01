@@ -73,5 +73,6 @@ pub mod sockets;
 pub mod summary;
 pub mod system;
 pub mod tape;
+pub mod unplayed;
 pub mod voice;
 pub mod wave;

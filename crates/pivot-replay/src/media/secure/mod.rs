@@ -11,6 +11,7 @@ mod contexts;
 mod description;
 mod draw;
 mod endpoint;
+mod ends;
 mod exchange;
 mod judged;
 mod leg;
@@ -20,9 +21,10 @@ mod taken;
 mod writer;
 
 pub(super) use description::is_secured;
-pub(super) use judged::failures;
+pub(super) use ends::Ends;
+pub(super) use judged::{failures, key_refused};
 pub(super) use leg::Secured;
-pub(super) use plain::Plain;
+use plain::Plain;
 
 /// A leg whose party's media is SRTP.
 #[derive(Debug, Clone, PartialEq, Eq)]

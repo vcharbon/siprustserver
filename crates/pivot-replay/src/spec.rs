@@ -269,7 +269,7 @@ pub struct HostedBlock {
     /// Read only where the audio model judges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playout_depth_ms: Option<u64>,
-    /// The ends whose media is SRTP, read only under the `shape` media;
+    /// The ends whose media is SRTP, read only under [`SdpPlane::Rewrite`];
     /// absent, both are RTP.
     #[serde(default, skip_serializing_if = "SrtpEnds::is_rtp")]
     pub srtp: SrtpEnds,
@@ -336,7 +336,7 @@ pub struct SimulatedBlock {
     /// The audio model's playout depth in ms; absent, the receiver's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playout_depth_ms: Option<u64>,
-    /// The ends whose media is SRTP, read only under the `shape` media;
+    /// The ends whose media is SRTP, read only under [`SdpPlane::Rewrite`];
     /// absent, both are RTP.
     #[serde(default, skip_serializing_if = "SrtpEnds::is_rtp")]
     pub srtp: SrtpEnds,

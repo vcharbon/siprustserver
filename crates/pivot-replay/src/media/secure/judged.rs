@@ -43,17 +43,25 @@ pub(in crate::media) fn failures(
     runs.iter().flat_map(of).collect()
 }
 
-/// The faults of the system's descriptions to `run`'s party, and why it
-/// refused a stream where none says it.
 fn refused(run: &LegRun) -> Vec<Failure> {
-    let faults = run.srtp.as_ref().map(|srtp| &srtp.faults).filter(|faults| !faults.is_empty());
-    let faults = faults.unwrap_or(&run.declined).iter();
+    let faults = run.srtp.as_ref().map(|srtp| srtp.faults.as_slice()).unwrap_or_default();
+    key_refused(&run.plan.leg, faults, &run.declined)
+}
+
+/// The `faults` of the system's descriptions to the party of `leg`, and where
+/// there is none why it `declined` a stream.
+pub(in crate::media) fn key_refused(
+    leg: &str,
+    faults: &[KeyFault],
+    declined: &[KeyFault],
+) -> Vec<Failure> {
+    let said = if faults.is_empty() { declined } else { faults };
     let failure = |KeyFault { fault, detail }: &KeyFault| Failure::MediaKeyRefused {
-        leg: run.plan.leg.clone(),
+        leg: leg.to_string(),
         fault: fault.clone(),
         detail: detail.clone(),
     };
-    faults.map(failure).collect()
+    said.iter().map(failure).collect()
 }
 
 /// What `run`'s party took and could not hear, where that fails: of the

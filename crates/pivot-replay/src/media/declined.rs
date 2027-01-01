@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use sip_message::sdp_doc::parse_sdp_body;
-use sip_message::sdp_stream::StatedStream;
+use sip_message::sdp_stream::{first_audio_stream, StatedStream};
 use sip_message::sniff;
 
 use super::secure::{is_secured, KeyFault};
@@ -16,6 +16,11 @@ pub(super) struct Own {
     pub(super) stream: StatedStream,
     /// Whether it refuses a stream its case does not.
     pub(super) declined: bool,
+}
+
+/// Whether `description` refuses its first audio stream.
+pub(super) fn refuses(description: &[u8]) -> bool {
+    first_audio_stream(description).is_some_and(|stream| stream.refused)
 }
 
 /// What a leg's party refused, and what the system last described there. Its

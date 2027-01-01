@@ -549,7 +549,7 @@ bound at an address of this host the system is stated at (said with `[sip] up`),
 takes a connection there for a party over TCP or TLS; both sides of its system at one IP address where a
 party over TCP or TLS listens and the source of its requests is checked; a party over TCP that does not listen; SRTP on an end
 whose SIP is not over TLS, its keys readable on the way; a party's certificate past its dates or not
-signed by its `ca.pem`; drawn calls that lose messages, which a connection does not; a loopback that
+signed by its `ca.pem`; SRTP on a lane whose system carries no media; drawn calls that lose messages, which a connection does not; a loopback that
 tears a 4096-byte datagram. The first run of a session on a stand states them in its result. A lane whose connections do not open within 30 s runs nothing and says
 these with why. A check of a standing lane whose collector needs a part the lane does
 not name reads `not-checked`, with that reason.
@@ -559,14 +559,17 @@ SRTP is stated beside the transport, each end on its own (RFC 4568):
 - The end offers or answers `RTP/SAVP` (`RTP/SAVPF` for an AVPF stream) with keys of its own, and each new description draws new ones. The keys are test
   keys: the message record shows them, and no other output does. Every judge and recording reads the media unprotected.
 - A party refuses, at port 0, an offer its end does not state: SRTP to an end of RTP, RTP to an end of SRTP. It then sends nothing.
+- It holds the system to keys of its own, to a new one when it moves, and to no packet in clear: RTP or RTCP, one fails the cell.
 - What a party withholds on a stream it refused is not owed only where its case's own stored description states port 0; any other refusal fails the cell.
 
 Its limits:
 
 - Only the first audio stream of a description is keyed.
 - Packets in clear are told from ones under a wrong key by their length alone (whole 10 ms frames of G.711, or one event). Neither is heard.
-- The system's former key is taken for 500 ms after a change, a provisional figure.
-- A cell that plays its signalling alone, and a drawn call that does not talk, state `RTP/AVP`.
+- The system's former key is taken for 500 ms after a change, or after the INVITE's final answer, a provisional figure.
+- A hold at the unspecified address is no move of the system's: its key may stay.
+- A replay is not charged to the system while another leg's path duplicates packets, up to as many as it did.
+- A drawn call that does not talk states `RTP/AVP`; where the system carries no media, descriptions ride as stored.
 - What a stranger sends in clear to a party under SRTP is not heard and fails nothing, a system that forwards it included.
 - No drawn numbering leaps under SRTP unless `rates` states `leap`: a receiver reads no leap of half the sequence space or more (RFC 3711 §3.3.1).
 

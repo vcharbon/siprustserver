@@ -50,6 +50,7 @@ use crate::lanes::sides::Sides;
 use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, seed, Ran};
 use crate::media::director::Director;
+use crate::media::unplayed::Unplayed;
 use crate::numbers::lane_numbers;
 use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane, SrtpEnds};
 use crate::sut::HostedSut;
@@ -304,10 +305,12 @@ fn body(
     let addrs = bound.addrs.clone();
     let media_lane = lane.media_lane(&nonce);
     media_lane.clear()?;
+    let unplayed = media_lane.unplayed(case, &clock);
     let director = rt.block_on(media_lane.endpoints(case, &binder, &bound.addrs, clock))?;
-    let media = match &director {
-        Some(director) => director.booking(&egress.ip().to_string()),
-        None => lane.media(egress),
+    let media = match (&director, &unplayed) {
+        (Some(director), _) => director.booking(&egress.ip().to_string()),
+        (None, Some(unplayed)) => unplayed.booking(lane.media(egress)),
+        (None, None) => lane.media(egress),
     };
     let composer = LaneComposer {
         ingress: lane.ingress,
@@ -349,7 +352,11 @@ fn body(
         composer: &composer,
         events,
         injector: run.injector(),
-        tap: call_state::all([director.as_ref().map(Director::tap), states]),
+        tap: call_state::all([
+            director.as_ref().map(Director::tap),
+            unplayed.as_ref().map(Unplayed::tap),
+            states,
+        ]),
         window: match lane.multiplexed {
             Some(multiplexed) => Window { span: multiplexed.window(), opened: run.settled() },
             None => Window::NONE,
@@ -380,6 +387,9 @@ fn body(
         if let Ok(Ok(outcome)) = &mut ran {
             media_lane.judge(&binder, &runs, case, outcome);
         }
+    }
+    if let (Some(unplayed), Ok(Ok(outcome))) = (&unplayed, &mut ran) {
+        unplayed.failures().into_iter().for_each(|failure| outcome.verdict.fail(failure));
     }
     let judged = sides.as_ref().filter(|_| run.sends_from_its_sides());
     if let (Some(sides), Ok(Ok(outcome))) = (judged, &mut ran) {
