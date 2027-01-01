@@ -29,9 +29,6 @@ const headlineOf = (counts: RunReport.Counts): string =>
   `${counts.calls} call${counts.calls === 1 ? "" : "s"}: ${counts.passed} passed, ${counts.failed} failed, ` +
   `${counts.skipped} skipped`
 
-const codeOf = (code: Model.Provenance): ReadonlyArray<CompareReport.CellComponent> =>
-  code.map((component) => ({ name: component.name, sha: component.sha, ...(component.dirty === true ? { dirty: true } : {}) }))
-
 const callsOf = (viewer: string, cells: ReadonlyArray<Compare.Cell>): ReadonlyArray<RunReport.Call> =>
   cells.map((cell) => ({
     capture: cell.capture,
@@ -68,7 +65,7 @@ export const fromRuns = (input: FromRuns): RunReport.RunReport => {
       status: run.status,
       env: run.env,
       branch: run.branch,
-      code: codeOf(run.code),
+      code: Report.codeJson(run.code),
       sweepId: run.sweepId,
       jobId: run.jobId,
       startedAt: run.startedAt,
@@ -128,7 +125,7 @@ export const fromSummary = (
       status: run.status,
       env: run.env,
       branch: run.branch,
-      code: codeOf(run.code),
+      code: Report.codeJson(run.code),
       sweepId: run.sweepId,
       jobId: run.jobId,
       startedAt: run.startedAt,
