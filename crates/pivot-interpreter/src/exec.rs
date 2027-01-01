@@ -310,6 +310,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
         let nonce = instance.nonce().to_string();
         let mut stacks = BTreeMap::new();
+        let mut connected = Vec::new();
         for (id, leg) in instance.plan().legs() {
             let actor = leg.actor.clone();
             // "Bound and heard nothing" and "never got that far" are different
@@ -323,6 +324,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             let stack =
                 LegStack::new(id.clone(), addr, route_target, &nonce, String::new(), String::new());
             let over = agent.map_or(Transport::Udp, Agent::transport);
+            if over != Transport::Udp {
+                connected.push(id.clone());
+            }
             stacks.insert(id.clone(), stack.over(over));
         }
         let early = EarlyDialogs::mint(instance.plan().steps(), &nonce);
@@ -343,7 +347,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             armed_at: BTreeMap::new(),
             finals: BTreeMap::new(),
             absorption: Absorption::transaction_view(),
-            repeats: Repeats::new(),
+            repeats: Repeats::new().over_connections(connected),
             drawn: DrawnAcks::new(),
             late_datagram_reported: false,
             abandoned: None,

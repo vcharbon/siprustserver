@@ -274,7 +274,8 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
   transaction drew. On an `expect` the generator derives the count from the final's own ladder,
   never from the ACKs the capture held, and flags it `ack-count-drawn-from-final`; a `send` keeps
   the captured count, which models the peer. Where neither the final nor its ACK states one, a
-  repeat past the ACK draws it again, and the final's own ladder judges the repeat. The rules
+  repeat past the ACK draws it again, and the final's own ladder judges the repeat. A relay then
+  puts that second ACK on its other leg, where one is allowed for each the run drew. The rules
   (relayed ACK to a 2xx, displaced by the next INVITE, composed on arrival for a non-2xx):
   `ts/pipeline/src/drawn-ack.ts`, `crates/pivot-interpreter/src/retransmit.rs`.
 - An ACK whose only final to acknowledge names a CSeq no INVITE of the leg carries acknowledges the
@@ -430,6 +431,10 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   ACK arrived (RFC 3261 §13.2.2.4), none for a copy before it; a copy that crossed the ACK in
   flight may draw one or none. A re-ACK beyond those, up to the count the document declares, is
   the capture's own: a relay repeats the re-ACK its other leg took.
+- **A leg over TCP or TLS carries a request, and any final but a 2xx to an INVITE, once** (RFC
+  3261 §17.1.1.2, §17.1.2.2, §17.2.1, §17.2.2): the copies and intervals a document states of one
+  are neither sent nor owed, and a copy the system sends is a `retransmit-count-mismatch` that
+  owes 0. A 2xx to an INVITE and a reliable provisional are repeated on every transport.
 - `retransmit_intervals_ms` states a captured ladder's own pacing; absent, the class's RFC pacing
   applies.
 - A peer that re-ACKs each repeated final on a fresh branch mints distinct datagrams: each ACK is

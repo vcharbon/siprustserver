@@ -44,6 +44,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         );
         self.repeats.answered(&ack.leg, &ack.wire, self.now_us());
         self.repeats.note(&ack.leg, &ack.wire, self.now_us());
+        self.repeats.reacked(&ack.step, &ack.leg, self.now_us());
         true
     }
 
@@ -62,7 +63,7 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Book a send step's declared retransmission ladder (§6.9): `count` more
     /// copies of the same bytes, each at the instant `schedule` paces it, counting
-    /// from the copy just sent. The loop emits them; nothing here waits.
+    /// from the copy just sent; none where the leg carries the message once. The loop emits them; nothing here waits.
     ///
     /// The peer stays RFC-compliant while it does it — the copies are identical,
     /// and the intervals are the RFC's own — and each one is recorded pointing
@@ -81,8 +82,6 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) {
         let mut at = Instant::now();
         for n in 1..=count {
-            // `schedule_of` refuses a class with no rung, so every rung a
-            // declared count names has its wait.
             let Some(wait) = schedule.interval(n) else { break };
             at += wait;
             self.pending_repeats.push(PendingRepeat {
