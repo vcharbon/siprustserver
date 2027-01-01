@@ -16,7 +16,9 @@ use crate::room;
 /// twice, 64 KiB, in bytes as the kernel charges them, not in datagrams: a
 /// small packet may cost 2 to 4 KiB on a network card, so 16 to 30 of one
 /// audio stream wait, some 0.3 to 0.6 s of G.711, and more on the loopback.
-/// It bounds how late an overloaded relay sends a datagram on.
+/// It bounds how late an overloaded relay sends a datagram on. A host whose
+/// `net.core.rmem_max` is lower grants less, and the
+/// relay runs on that without a word.
 pub(crate) const RECV_BUFFER_BYTES: usize = 32 * 1024;
 
 /// The fewest bytes the kernel charges a datagram that waits.

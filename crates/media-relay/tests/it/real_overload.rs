@@ -1,7 +1,8 @@
 //! The relay on the host's own sockets ([`MediaSockets`]) when its owner's
 //! thread does not keep up: what it has not read waits in the socket, as
 //! many bytes as the kernel charges its buffer, the rest is counted, and a
-//! stall of 100 ms loses nothing, of large audio packets either. A released pair is free at once.
+//! stall of 100 ms loses nothing, of large audio packets either. A released
+//! pair is free at once.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -85,24 +86,25 @@ async fn bursts_lose_nothing(test: u8, bursts: usize, packets: usize, packet: &[
     let (relay, _notices) = relay_on(ip, 2);
     let (alice, bob) = (party(2 * test), party(2 * test + 1));
     let port = call(&relay, &alice, &bob).await;
+    bob.set_nonblocking(true).unwrap();
+    let mut buf = [0; 2048];
+    let mut heard = 0;
     for _ in 0..bursts {
         for _ in 0..packets {
             alice.send_to(packet, (ip, port)).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
+        heard += (0..).take_while(|_| bob.recv_from(&mut buf).is_ok()).count();
     }
-    bob.set_nonblocking(true).unwrap();
-    let mut buf = [0; 2048];
-    let heard = (0..).take_while(|_| bob.recv_from(&mut buf).is_ok()).count();
     assert_eq!(heard, bursts * packets);
     assert_eq!(relay.status().await.unwrap().overflowed, 0);
     relay.close().await.unwrap();
 }
 
-/// Three times what 100 ms bring.
+/// Eight times what 100 ms bring.
 #[tokio::test]
 async fn a_stall_of_a_hundred_milliseconds_loses_nothing_with_room_to_spare() {
-    bursts_lose_nothing(4, 10, 15, &G711).await;
+    bursts_lose_nothing(4, 10, 40, &G711).await;
 }
 
 #[tokio::test]
