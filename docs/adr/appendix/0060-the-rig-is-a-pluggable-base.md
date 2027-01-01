@@ -720,8 +720,13 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   then closed with nothing read, as its address is its own connection's. Over plain TCP a system
   has only the party's address to send it a request at, so it opens a connection of its own there:
   `listens = false` is for a party its certificate names. The batch's end, the result of a session's
-  run and the log of a fuzz job state each connection lost, each not open as they end, the attempts
-  refused, and, as siprig's own limit, the connections of the system it could not take.
+  run and the log of a fuzz job state each connection lost and which side ended it, each not open as they
+  end, the attempts refused, those not secured with why, and, as siprig's own limits, the
+  connections of the system it closed and its attempts to take one with no descriptor left.
+  A cell's bundle holds every outage it had an instant in. A cell that failed fails as the
+  environment's where a party had no connection when it sent a message, which never left or left
+  more than 500 ms (T1) late, whoever ended the connection; one that failed on a connection that
+  was up, or after a shorter wait, fails as the system's.
   A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
   The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
   A call pinned for a `b2bua-runner` part to a party over TCP or TLS states its transport, and the name its

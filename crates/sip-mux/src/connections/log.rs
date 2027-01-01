@@ -374,17 +374,25 @@ impl ConnectionLog {
         let _ = open.wait_for(|open| *open >= count).await;
     }
 
-    /// The events as JSON, one a line. Where some were left out, or this side turned away
-    /// `turned_away` connections, a last line says how many, and how many it refused.
-    pub fn lines(&self, turned_away: u64) -> String {
+    /// The events as JSON, one a line. Where some were left out or not secured, or this side
+    /// turned away `turned_away` connections or failed to take one `accept_failures` times,
+    /// a last line counts each, and those refused.
+    pub fn lines(&self, turned_away: u64, accept_failures: u64) -> String {
         let (events, left_out) = self.events();
         let mut lines: Vec<String> =
             events.iter().map(|event| serde_json::to_string(event).unwrap_or_default()).collect();
-        if left_out > 0 || turned_away > 0 {
+        let unsecured = self.unsecured();
+        if left_out > 0 || turned_away > 0 || accept_failures > 0 || !unsecured.is_empty() {
             let refused = self.refused();
-            let counted = serde_json::json!({
+            let mut counted = serde_json::json!({
                 "leftOut": left_out, "refused": refused, "turnedAway": turned_away
             });
+            if !unsecured.is_empty() {
+                counted["unsecured"] = serde_json::json!(unsecured);
+            }
+            if accept_failures > 0 {
+                counted["acceptFailures"] = accept_failures.into();
+            }
             lines.push(counted.to_string());
         }
         lines.into_iter().map(|line| line + "\n").collect()

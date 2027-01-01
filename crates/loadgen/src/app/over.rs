@@ -331,7 +331,10 @@ impl Fabric {
     /// [`CONNECTIONS_FILE`] of `dir`.
     pub fn write_log(&self, dir: &Path, core: &MuxCore) -> std::io::Result<()> {
         let Some(log) = self.log() else { return Ok(()) };
-        std::fs::write(dir.join(CONNECTIONS_FILE), log.lines(core.turned_away()))
+        std::fs::write(
+            dir.join(CONNECTIONS_FILE),
+            log.lines(core.turned_away(), core.accept_failures()),
+        )
     }
 }
 

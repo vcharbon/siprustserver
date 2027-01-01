@@ -397,8 +397,9 @@ schema names for every producer, a loadgen record states:
   SUT's own logs;
 - on each failure, its `step`, `rule`, `method` and `code`, `null` when none;
 - over TCP and TLS, `messages_at_ms`, when each message of the call crossed one of its sides,
-  and `connections_ended`, when a connection of the parties ended while the call was up and how
-  soon it was open again.
+  and `connections_ended`, each connection of the parties that was down while the call was up: when
+  it ended, how (`closed` by the other end, `broken`, `dropped` by the generator) and how soon it
+  was open again.
 
 Records go to `--records-file` (default `<out-dir>/call-outcomes.jsonl`) and,
 with `--records-url`, to VictoriaLogs' `/insert/jsonline`. The file only ever

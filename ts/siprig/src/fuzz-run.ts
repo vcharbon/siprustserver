@@ -82,11 +82,19 @@ export const judged = Effect.fn("FuzzRun.judged")(function*(dir: string, by: "se
   } satisfies Judged
 })
 
+const ENDS = Schema.Literals(["closed", "broken", "dropped"])
+const isEnd = Schema.is(ENDS)
 const Event = Schema.Struct({ atMs: Schema.Number, party: Schema.String, isOwn: Schema.Boolean, to: Schema.String, happened: Schema.String })
 const eventOf = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
-/** The last line of a log that leaves events out, or whose generator turned connections away: the counts of the whole run. */
-const Counted = Schema.Struct({ leftOut: Schema.Number, refused: Schema.optionalKey(Schema.Number), turnedAway: Schema.optionalKey(Schema.Number) })
+/** The last line of a log that leaves events out, or whose run has connections not secured or not taken: the counts of the whole run. */
+const Counted = Schema.Struct({
+  leftOut: Schema.Number,
+  refused: Schema.optionalKey(Schema.Number),
+  turnedAway: Schema.optionalKey(Schema.Number),
+  unsecured: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  acceptFailures: Schema.optionalKey(Schema.Number)
+})
 const countedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Counted))
 
 /** What became of the connections of the parties of the run in `dir`, off its `connections.jsonl`; `undefined` where it has none. */
@@ -95,9 +103,9 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
   const events = text.split("\n").flatMap((line) => Option.toArray(eventOf(line)))
   const own = events.filter(({ isOwn }) => isOwn)
   const lost = own.flatMap((end, at) => {
-    if (end.happened === "opened") return []
+    if (!isEnd(end.happened)) return []
     const again = own.slice(at + 1).find((one) => one.happened === "opened" && one.party === end.party && one.to === end.to)
-    return [{ party: end.party, to: end.to, atMs: end.atMs, againAfterMs: again === undefined ? null : again.atMs - end.atMs }]
+    return [{ party: end.party, to: end.to, atMs: end.atMs, ended: end.happened, againAfterMs: again === undefined ? null : again.atMs - end.atMs }]
   })
   const [counted] = text.split("\n").flatMap((line) => Option.toArray(countedOf(line)))
   const refused = counted?.refused ?? events.filter(({ happened }) => happened === "refused").length
@@ -106,7 +114,9 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
     lost,
     refused,
     ...(counted === undefined || counted.leftOut === 0 ? {} : { leftOut: counted.leftOut }),
-    ...(counted?.turnedAway ? { turnedAway: counted.turnedAway } : {})
+    ...(counted?.turnedAway ? { turnedAway: counted.turnedAway } : {}),
+    ...(counted?.unsecured === undefined ? {} : { unsecured: counted.unsecured }),
+    ...(counted?.acceptFailures ? { acceptFailures: counted.acceptFailures } : {})
   } satisfies Connections.Report
 }, Effect.orElseSucceed(() => undefined))
 

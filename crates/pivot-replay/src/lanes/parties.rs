@@ -157,7 +157,10 @@ impl Parties {
     /// for a limit of this side, and how often it could take none for want of a descriptor.
     pub fn told(&self, work_dir: &Path, core: &MuxCore) -> Result<serde_json::Value, Failure> {
         let turned_away = core.turned_away();
-        written(&work_dir.join(CONNECTIONS_FILE), &self.log.lines(turned_away))?;
+        written(
+            &work_dir.join(CONNECTIONS_FILE),
+            &self.log.lines(turned_away, core.accept_failures()),
+        )?;
         let mut told = serde_json::json!({
             "opened": self.log.opened_so_far(),
             "lost": self.log.losses(),
