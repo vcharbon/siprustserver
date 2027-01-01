@@ -331,6 +331,10 @@ Two lines of this example are easy to forget. Without `cdr_sink_from_env`, the w
 its CDRs. Without `replication_setup_from_env`, the worker replicates nothing, and the
 `B2BUA_REPL` settings have no effect.
 
+`spawn_probe_server` logs a warning when it cannot listen at `B2BUA_METRICS` or `B2BUA_ADMIN`, and
+the worker takes calls. To refuse the start instead, call `RunnerEnv::probe_listeners` before
+`bind`, and give the listeners to `spawn_probe_server_on`.
+
 Each dependency has a default that you can replace before `spawn`: the call store, the CDR
 writer and its format, the limiter client, the replication. `ConfigCheck` takes the relations
 between your own settings. The worker then refuses to start on a bad set, with the same message
