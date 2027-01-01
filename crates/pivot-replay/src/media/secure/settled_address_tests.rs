@@ -22,9 +22,15 @@ struct Caller {
 
 impl Caller {
     async fn of(is_secured: bool) -> Self {
+        Self::offering(is_secured, true).await
+    }
+
+    /// Its INVITE, with an offer where it `offers`.
+    async fn offering(is_secured: bool, offers: bool) -> Self {
         let end = if is_secured { End::under(&[SUITE]).await } else { End::of(None).await };
         let caller = Self { end, is_secured };
-        caller.end.crosses(Dir::Out, &invite(1, false, &caller.own(Turn::Offer)));
+        let offer = if offers { caller.own(Turn::Offer) } else { String::new() };
+        caller.end.crosses(Dir::Out, &invite(1, false, &offer));
         caller
     }
 
@@ -124,5 +130,47 @@ async fn an_update_refused_before_the_2xx_moves_nothing() {
         caller.updated(8, MOVED, 488);
         caller.end.answered(1, &first);
         assert_eq!(caller.says().await, (30, 0), "SRTP: {is_secured}");
+    }
+}
+
+/// A party's `method` on the dialog, its number `cseq`, with `body`.
+fn request(method: &str, cseq: u32, body: &str) -> Vec<u8> {
+    message(&format!("{method} sip:x@192.0.2.1 SIP/2.0"), &format!("{cseq} {method}"), true, body)
+}
+
+/// The party acknowledges the next reliable response before the system answers
+/// the offer of its first PRACK (RFC 3262 §5).
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_prack_s_offer_moves_the_audio_past_the_next_prack() {
+    for is_secured in [false, true] {
+        let caller = Caller::of(is_secured).await;
+        let end = &caller.end;
+        end.crosses(Dir::In, &answer(183, "1 INVITE", &caller.stated(7, SYSTEM)));
+        end.crosses(Dir::Out, &request("PRACK", 2, &caller.own(Turn::Offer)));
+        end.crosses(Dir::In, &answer(180, "1 INVITE", ""));
+        end.crosses(Dir::Out, &request("PRACK", 3, ""));
+        end.crosses(Dir::In, &answer(200, "2 PRACK", &caller.stated(8, MOVED)));
+        end.crosses(Dir::In, &answer(200, "3 PRACK", ""));
+        assert_eq!(caller.says().await, (0, 30), "SRTP: {is_secured}");
+    }
+}
+
+/// The 2xx that made the offer of an INVITE with none is sent again after the
+/// party's re-INVITE moved the audio, and its ACK with it (RFC 3261 §13.2.1,
+/// §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_2xx_that_repeats_its_late_offer_leaves_the_audio_where_it_moved() {
+    for is_secured in [false, true] {
+        let caller = Caller::offering(is_secured, false).await;
+        let (end, late) = (&caller.end, caller.stated(7, SYSTEM));
+        end.answered(1, &late);
+        let acked = request("ACK", 1, &caller.own(Turn::Answer(late.as_bytes())));
+        end.crosses(Dir::Out, &acked);
+        end.crosses(Dir::Out, &invite(2, true, &caller.own(Turn::Offer)));
+        end.answered(2, &caller.stated(8, MOVED));
+        end.crosses(Dir::Out, &request("ACK", 2, ""));
+        end.answered(1, &late);
+        end.crosses(Dir::Out, &acked);
+        assert_eq!(caller.says().await, (0, 30), "SRTP: {is_secured}");
     }
 }

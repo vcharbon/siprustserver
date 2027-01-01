@@ -733,3 +733,44 @@ fn a_resume_the_system_leaves_unanswered_is_held_by_its_word() {
         assert_eq!(fold.shut(), [(300, None)], "by the party's 2xx: {is_late}");
     }
 }
+
+/// An offer the party's PRACK makes is settled by its answer past the next
+/// PRACK (RFC 3262 §5), and a hold later on is the system's word.
+#[test]
+fn a_hold_past_two_pracks_open_at_once_is_the_system_s() {
+    let prack = |cseq: u32, body: &str| {
+        message("PRACK sip:x@192.0.2.1 SIP/2.0", &format!("{cseq} PRACK"), true, body)
+    };
+    let mut fold = fold(0);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(50, answer(183, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Out(51, prack(2, &sdp(OFFER, "0", "a=sendrecv\r\n"))),
+            Event::In(60, answer(180, "1 INVITE", "")),
+            Event::Out(61, prack(3, "")),
+            Event::In(70, answer(200, "2 PRACK", &sdp(RELAY_A_LATER, "0", ""))),
+            Event::In(71, answer(200, "3 PRACK", "")),
+            Event::In(100, answer(200, "1 INVITE", "")),
+            Event::Out(101, ack(1)),
+            Event::In(300, invite(7, true, &sdp(RELAY_A_LATER, "0", "a=inactive\r\n"))),
+            Event::Out(310, answer(200, "7 INVITE", &sdp(OFFER, "0", ""))),
+            Event::In(311, ack(7)),
+        ],
+    );
+    assert_eq!(fold.shut(), [(310, None)]);
+}
+
+/// The offer a response to the party's bare re-INVITE made goes with the
+/// refusal of that INVITE (RFC 3261 §14.1).
+#[test]
+fn the_refusal_of_a_re_invite_takes_back_the_offer_its_response_made() {
+    let acts = playing_then(vec![
+        Event::Out(300, invite(2, true, "")),
+        Event::In(310, answer(183, "2 INVITE", &sdp(RELAY_A_LATER, "0", ""))),
+        Event::In(320, answer(488, "2 INVITE", "")),
+    ]);
+    let (moved, back) = (Act::Retarget(addr(RELAY_A_LATER)), Act::Retarget(addr(RELAY_A)));
+    assert_eq!(acts, [vec![], vec![moved], vec![back]]);
+}
