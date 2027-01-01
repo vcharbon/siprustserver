@@ -5,7 +5,7 @@
 //! no opening with a secured side is asked of the relay where there is none:
 //! it takes its place first.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use b2bua::anchor::{RelayKey, SideSecurity, SrtpSuite};
 use rtpengine_ng::{CryptoLine, Described, Profile, Side, Stream};
@@ -173,8 +173,9 @@ pub(crate) fn is_same(one: &MasterKey, other: &MasterKey) -> bool {
 pub(crate) struct Sessions {
     held: BTreeMap<String, (u64, Session)>,
     by_age: BTreeMap<u64, String>,
-    /// The places taken by openings with a secured side, not granted yet.
-    opening: BTreeSet<String>,
+    /// The places taken by openings with a secured side, not granted yet, and
+    /// whether a release of each was asked since.
+    opening: BTreeMap<String, bool>,
     granted: u64,
     max: usize,
 }
@@ -185,7 +186,7 @@ impl Sessions {
         Self {
             held: BTreeMap::new(),
             by_age: BTreeMap::new(),
-            opening: BTreeSet::new(),
+            opening: BTreeMap::new(),
             granted: 0,
             max: max.max(1),
         }
@@ -203,9 +204,10 @@ impl Sessions {
     /// [`give_back`](Self::give_back): an older session may be forgotten for
     /// it.
     pub(crate) fn take_place(&mut self, name: &str) -> bool {
-        let has = self.held.contains_key(name) || self.opening.contains(name) || self.make_room();
+        let has =
+            self.held.contains_key(name) || self.opening.contains_key(name) || self.make_room();
         if has {
-            self.opening.insert(name.to_owned());
+            self.opening.insert(name.to_owned(), false);
         }
         has
     }
@@ -214,6 +216,23 @@ impl Sessions {
     /// free.
     pub(crate) fn give_back(&mut self, name: &str) {
         self.opening.remove(name);
+    }
+
+    /// The release of `name` is asked, or given up: nothing more is stated of
+    /// it, it may be forgotten, and an opening of it under way goes no
+    /// further.
+    pub(crate) fn releasing(&mut self, name: &str) {
+        if let Some((_, session)) = self.held.get_mut(name) {
+            session.releasing = true;
+        }
+        if let Some(is_released) = self.opening.get_mut(name) {
+            *is_released = true;
+        }
+    }
+
+    /// Whether the release of `name`, being opened, was asked.
+    pub(crate) fn is_released(&self, name: &str) -> bool {
+        self.opening.get(name).is_some_and(|is_released| *is_released)
     }
 
     /// Whether there is a place for one more, the oldest session that may be
@@ -245,7 +264,7 @@ impl Sessions {
             *held = session;
             return false;
         }
-        if !self.opening.remove(name) && !self.make_room() {
+        if self.opening.remove(name).is_none() && !self.make_room() {
             return true;
         }
         self.granted = self.granted.wrapping_add(1);

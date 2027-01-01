@@ -193,7 +193,8 @@ impl RtpenginePort {
 
     /// The sides of `open`, one of them secured, the relay's interfaces
     /// `interfaces`: granted as asked, or refused, the session having its
-    /// [`Place`].
+    /// [`Place`]. Its second request may be an `offer`, which makes a session
+    /// the relay does not hold: it is not sent once a release was asked.
     pub(crate) async fn open_secured(
         &self,
         open: &Open,
@@ -206,6 +207,9 @@ impl RtpenginePort {
         let offer = Request::offer(&open.session, &nobody, interfaces, true)
             .secured(&suites(callee, caller), of_callee);
         let at_callee = granted(&self.described(offer).await?, callee)?;
+        if self.sessions(|sessions| sessions.is_released(&open.session)) {
+            return refused("the session was released");
+        }
         let nobody = secured::of_nobody(of_callee, Direction::SendRecv);
         let second = match of_caller {
             Profile::Avp => Request::answer(&open.session, Side::Callee, &nobody, true),

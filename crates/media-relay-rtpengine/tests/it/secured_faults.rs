@@ -106,6 +106,29 @@ async fn an_opening_keyed_otherwise_than_asked_is_refused() {
     assert_eq!(bench.port.counters().granted, 0);
 }
 
+/// Released while its first request is under way, an opening with a secured
+/// caller side sends no second, which would make the session again; opened
+/// anew under the name, it does.
+#[tokio::test(start_paused = true)]
+async fn an_opening_released_under_way_sends_no_second_request() {
+    let bench = Bench::new().await;
+    let port = bench.port.clone();
+    let asked = tokio::spawn(async move { port.open(&opening(&ALL, &[])).await });
+    let offer = bench.next().await;
+    let (port, release) = (bench.port.clone(), AnchorCommand::Release(Release::new(SESSION)));
+    let released = async move { port.send(&release).await };
+    let (answer, _) = scripted(&bench, released, &[RELEASED.to_owned()]).await;
+    assert!(matches!(answer, Some(Ok(Answer::Released(_)))), "{answer:?}");
+    bench.reply(&offer, &granted(AT_CALLEE, AVP, "")).await;
+    let refused = Err(AnchorRefused("the session was released".to_owned()));
+    assert_eq!(asked.await.unwrap(), refused);
+    let sent = bench.drained();
+    assert!(sent.iter().all(|request| request.cookie() == offer.cookie()), "none after it");
+    let replies = [granted(AT_CALLEE, AVP, ""), granted(AT_CALLER, SAVP, &lines(&ALL, 1))];
+    let (grant, _) = open(&bench, opening(&ALL, &[]), &replies).await;
+    assert!(matches!(grant, Some(Ok(_))), "{grant:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_secured_opening_lost_or_unread_stays_pending_and_one_answered_late_is_granted() {
     let bench = Bench::new().await;

@@ -50,14 +50,10 @@ impl RtpenginePort {
         Ok(answer)
     }
 
-    /// The release of `session` is asked, or given up: nothing more is stated
-    /// of it, and it may be forgotten.
+    /// The release of `session` is asked, or given up
+    /// ([`Sessions::releasing`](crate::sessions::Sessions::releasing)).
     pub(crate) fn releasing(&self, session: &str) {
-        self.sessions(|sessions| {
-            if let Some(session) = sessions.get_mut(session) {
-                session.releasing = true;
-            }
-        });
+        self.sessions(|sessions| sessions.releasing(session));
     }
 }
 
