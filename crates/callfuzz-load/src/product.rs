@@ -115,7 +115,8 @@ pub struct FuzzFlags {
     /// The end of each call whose media is SRTP, its keys in its descriptions
     /// (RFC 4568), `<caller|called>` or with its suites in order,
     /// `caller=AEAD_AES_128_GCM,AES_CM_128_HMAC_SHA1_80`; repeatable. Read where
-    /// the parties talk (`--fuzz-audio`).
+    /// the parties talk (`--fuzz-audio`). No numbering leaps unless
+    /// `--fuzz-rate leap=` says so.
     #[arg(long)]
     pub fuzz_srtp: Vec<String>,
 }
@@ -146,7 +147,9 @@ impl FuzzFlags {
     }
 
     /// The configuration the flags state, over the fuzzer's defaults or its
-    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said.
+    /// [`FuzzConfig::black_box`]; no audio is drawn where none is said, and no
+    /// numbering leaps under SRTP, which numbers no packet half a turn ahead
+    /// (RFC 3711 §3.3.1), unless a rate states it.
     pub fn config(&self) -> Result<FuzzConfig, String> {
         let base = match self.fuzz_black_box {
             true => FuzzConfig::black_box(),
@@ -163,6 +166,9 @@ impl FuzzFlags {
             stretch: self.fuzz_stretch.unwrap_or_default(),
             ..base
         };
+        if !self.fuzz_srtp.is_empty() {
+            config.rates.state("leap=0")?;
+        }
         for rate in &self.fuzz_rate {
             config.rates.state(rate)?;
         }
