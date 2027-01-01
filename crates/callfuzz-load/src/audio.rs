@@ -545,3 +545,7 @@ mod deaf_tests;
 #[cfg(test)]
 #[path = "audio/seeded_tests.rs"]
 mod seeded_tests;
+
+#[cfg(test)]
+#[path = "audio/keyed_tests.rs"]
+mod keyed_tests;
