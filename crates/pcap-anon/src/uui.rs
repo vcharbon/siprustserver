@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+use crate::plan::MIN_KEY_WIDTH;
 use crate::rewrite::params;
 
 pub(crate) mod sites;
@@ -26,7 +27,7 @@ pub struct Uui {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UuiEncoding {
     /// Pairs of hex digits: what `encoding=hex` states, and what a payload
-    /// that is nothing else is whatever it states. With no `encoding` the
+    /// that is nothing else is whatever it states ([`is_unstated_hex`]). With no `encoding` the
     /// package's default holds (RFC 7433 §4), hex for the ISDN package (RFC
     /// 7434 §9), which a value naming no package is of.
     Hex,
@@ -54,7 +55,8 @@ impl Uui {
         let encoding = match encoding {
             Some("ascii" | "text") => UuiEncoding::Text,
             Some("base64") if crate::encoded::Text::of(payload).is_some() => UuiEncoding::Base64,
-            _ if decode(payload).is_some() => UuiEncoding::Hex,
+            Some("hex") if decode(payload).is_some() => UuiEncoding::Hex,
+            _ if is_unstated_hex(payload) => UuiEncoding::Hex,
             _ => UuiEncoding::Unread,
         };
         Uui { payload: payload.to_string(), encoding }
@@ -72,6 +74,14 @@ impl Uui {
             UuiEncoding::Unread => Vec::new(),
         }
     }
+}
+
+/// Whether a payload that states no hex is read as hex: pairs of hex digits,
+/// and where they are decimal digits alone, which spell a number as likely,
+/// only ones whose text carries a number of its own.
+fn is_unstated_hex(payload: &str) -> bool {
+    let number = || digit_runs(payload).iter().any(|run| run.len() >= MIN_KEY_WIDTH);
+    decode(payload).is_some() && (!payload.bytes().all(|b| b.is_ascii_digit()) || number())
 }
 
 /// One element of a User-to-User value: where its payload stands, quotes

@@ -67,7 +67,7 @@ fn user_to_user_payloads_are_harvested_from_headers_and_uri_headers() {
             User-to-User: 0433;encoding=hex;purpose=isdn-uui\r\n\
             User-to-User: abc;encoding=text\r\n\
             User-to-User: a1;encoding=ASCII\r\n\
-            User-to-User: 0434\r\n\
+            User-to-User: 04ab\r\n\
             User-to-User: MDQ=;encoding=base64\r\n\
             Call-ID: c1\r\nCSeq: 1 INVITE\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n";
     let h = harvest(raw, &BodyTypes::default());
@@ -82,7 +82,7 @@ fn user_to_user_payloads_are_harvested_from_headers_and_uri_headers() {
             uui("0433", Hex),
             uui("abc", Text),
             uui("a1", Text),
-            uui("0434", Hex),
+            uui("04ab", Hex),
             uui("MDQ=", Unread)
         ]
     );
