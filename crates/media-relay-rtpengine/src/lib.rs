@@ -71,5 +71,5 @@ pub use notice_counters::{NoticeCounters, NoticeReader};
 pub use port::{Queried, RtpenginePort, StartError};
 pub use rtpengine_ng::callback::MAX_NAME;
 pub use rtpengine_ng::reply::{Count, Statistics, TagStatistics};
-pub use settings::{Settings, REPLY_CACHE};
+pub use settings::Settings;
 pub use supervise::{CONFIRMER, READER, RESTARTS, TASKS};

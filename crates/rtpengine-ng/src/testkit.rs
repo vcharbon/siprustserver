@@ -26,8 +26,8 @@ use crate::bencode::{Dict, Value};
 use crate::secured::{described, Profile};
 use crate::{frame, Request, Side};
 
-/// How long the relay's cache of replies turns over.
-const TURN: Duration = Duration::from_secs(30);
+/// How long the relay keeps a turn of its cache of replies, at least.
+pub const TURN: Duration = Duration::from_secs(30);
 /// The first port a call's sides are given.
 const FIRST_PORT: u16 = 30_000;
 /// The warning of a `delete` that ended no call.
