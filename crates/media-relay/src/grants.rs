@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use media_relay_core::{OurKey, PortPair, Side, SideSecurity};
-use srtp::{sdes, MasterKey, Suite};
+use srtp::{MasterKey, Suite};
 use zeroize::Zeroizing;
 
 use crate::handle::{ExpectFarFailure, NoKey};
@@ -136,20 +136,13 @@ impl Grants {
             StatedSecurity::Plain | StatedSecurity::Secured(None) => return Ok(()),
             StatedSecurity::Secured(Some(keys)) => keys,
         };
-        let granted = |key: &GrantedKey| key.tag == keys.tag && is_same(&key.key, &keys.ours);
+        let granted = |key: &GrantedKey| key.tag == keys.tag && key.key.is_same_key(&keys.ours);
         if !self.of(side).iter().any(granted) {
             return Err(ExpectFarFailure::NotGranted(keys.tag));
         }
-        if self.a.iter().chain(&self.b).any(|ours| is_same(&ours.key, &keys.party)) {
+        if self.a.iter().chain(&self.b).any(|ours| ours.key.is_same_key(&keys.party)) {
             return Err(ExpectFarFailure::OwnKey);
         }
         Ok(())
     }
-}
-
-/// Whether two keys have one keying, whatever is stated beside it.
-fn is_same(one: &MasterKey, other: &MasterKey) -> bool {
-    let written = [sdes::write(one), sdes::write(other)];
-    let [one_keying, other_keying] = written.each_ref().map(|key| key.as_str().split('|').next());
-    one.suite() == other.suite() && one_keying == other_keying
 }

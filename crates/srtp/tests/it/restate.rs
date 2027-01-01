@@ -113,3 +113,16 @@ fn a_key_not_held_is_not_restated() {
         assert_eq!(unprotected_rtp(&mut receiver, &packet), Ok(rtp(A, 10_001)));
     }
 }
+
+#[test]
+fn a_key_is_the_same_whatever_is_stated_beside_it_and_no_other() {
+    let lifetime = Lifetime::new(1 << 20).unwrap();
+    for suite in Suite::ALL {
+        let beside = key(suite, 1).with_lifetime(lifetime).with_mki(Mki::new(&[7]).unwrap());
+        assert!(key(suite, 1).is_same_key(&beside) && beside.is_same_key(&key(suite, 1)));
+        assert!(!key(suite, 1).is_same_key(&key(suite, 2)));
+        let octets = vec![1; suite.key_len()];
+        let salted = |salt: u8| MasterKey::new(suite, &octets, &vec![salt; suite.salt_len()]);
+        assert!(!salted(1).unwrap().is_same_key(&salted(2).unwrap()), "another salt");
+    }
+}

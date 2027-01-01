@@ -4,6 +4,7 @@ use core::fmt;
 
 use zeroize::Zeroizing;
 
+use crate::identity::Identity;
 use crate::mki::Mki;
 use crate::suite::Suite;
 
@@ -69,7 +70,8 @@ pub(crate) enum Keying {
 }
 
 /// The master key and master salt of one direction of one session, wiped on
-/// drop. It is neither copied nor compared, and its `Debug` names the suite,
+/// drop. It is not copied, two are compared by [`is_same_key`](Self::is_same_key)
+/// alone, and its `Debug` names the suite,
 /// the lifetime and the MKI alone.
 pub struct MasterKey {
     keying: Box<Keying>,
@@ -105,6 +107,12 @@ impl MasterKey {
     pub fn with_mki(mut self, mki: Mki) -> Self {
         self.mki = Some(mki);
         self
+    }
+
+    /// Whether `other` has this suite, key and salt, whatever lifetime and MKI
+    /// are stated beside either; told in constant time.
+    pub fn is_same_key(&self, other: &Self) -> bool {
+        Identity::of(self) == Identity::of(other)
     }
 
     pub fn suite(&self) -> Suite {
