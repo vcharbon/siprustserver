@@ -113,7 +113,8 @@ impl Keys {
 
     /// Seal `message`, received as `datagram`: every key its body states is
     /// replaced by its handle, or by why it is refused, and one its head
-    /// states is blotted out. The keys taken, none for a message whose body
+    /// states is blotted out. What `datagram` holds past the message, sealed
+    /// nowhere, is cut from it. The keys taken, none for a message whose body
     /// states none.
     pub(crate) fn seal(
         &self,
@@ -124,6 +125,7 @@ impl Keys {
             **message = read_stored(&image).map_err(|_| Unsealable)?;
             *datagram = without_head_keys(datagram).unwrap_or(image).into();
         }
+        cut_past(message.body(), datagram);
         let mut stated = StatedKeys::default();
         let sealed = seal_keys(message.body(), |suite, params| {
             if stated.0.len() >= KEYS_A_MESSAGE {
@@ -310,6 +312,14 @@ impl Keys {
     fn table(&self) -> MutexGuard<'_, Table> {
         crate::poison::locked(&self.table, crate::poison::ANCHOR_KEYS)
     }
+}
+
+/// `datagram`, which a message of `body` was read from, without the octets
+/// past that body.
+fn cut_past(body: &[u8], datagram: &mut Bytes) {
+    let follows = body_of(datagram).map_or(0, <[u8]>::len);
+    let past = follows.saturating_sub(body.len());
+    datagram.truncate(datagram.len().saturating_sub(past));
 }
 
 /// Why a key whose parameters read as `error` is refused.
