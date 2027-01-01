@@ -52,7 +52,7 @@ async fn tried(securing: Unsecured, listens: bool) -> (Vec<serde_json::Value>, u
     let invite = invite_to_called("5550100", "5550100", "one@192.0.2.9", "X-Corr: key\r\n");
     let _ = system.send_to(&invite, called()).await;
     tokio::time::sleep(Duration::from_secs(30)).await;
-    let lines = over.log().lines(0);
+    let lines = over.log().lines(0, 0);
     let events = lines.lines().map(|line| serde_json::from_str(line).expect("JSON")).collect();
     (events, core.turned_away())
 }
