@@ -5,9 +5,10 @@
  * (`GET /admin/calls`, each call by the Call-IDs of its legs) and answers the
  * cell's `calls-ended` per call: `pass` where the runner lists none of the
  * cell's Call-IDs, `fail` where it still lists one, naming it, and
- * `not-checkable` where the cell names no Call-ID. The calls of the lane's
- * other cells, in progress or not, change nothing. It attaches to
- * the cell what it read (`json`) and where it read it (`link`).
+ * `not-checkable` where the cell states no message. A cell whose messages name
+ * no Call-ID opened no call, and passes. The calls of the lane's other cells, in
+ * progress or not, change nothing. It attaches to the cell what it read
+ * (`json`) and where it read it (`link`).
  *
  * It needs no library: node runs it with its types stripped, it reads the
  * step's variables and `context.v1` itself, and answers in the lines of
@@ -22,9 +23,15 @@ const PART = "b2bua-runner"
 /** The verification it answers. */
 const VERIFICATION = "calls-ended"
 
+/** What the collector reads of one leg: a Call-ID its messages name, and the instant of the first of them. */
+interface Leg {
+  readonly call_id?: string
+  readonly start_us?: number
+}
+
 /** What the collector reads of `context.v1`: its one cell's legs, and the lane's parts. */
 interface Context {
-  readonly cells: ReadonlyArray<{ readonly legs: ReadonlyArray<{ readonly call_id?: string }> }>
+  readonly cells: ReadonlyArray<{ readonly legs: ReadonlyArray<Leg> }>
   readonly lane?: { readonly parts: Readonly<Record<string, { readonly value: Readonly<Record<string, unknown>> }>> }
 }
 
@@ -51,11 +58,13 @@ const liveCallsAt = async (url: string): Promise<ReadonlyArray<LiveCall>> => {
 }
 
 /**
- * The cell's answer, its calls' Call-IDs `own` of which the runner still
- * serves `held`: `not-checkable` where the cell placed no call to look for.
+ * The answer of the cell of `legs`, its calls' Call-IDs `own` of which the
+ * runner still serves `held`: `not-checkable` where no message of the cell is
+ * stated, so none can tell which calls were its own.
  */
-const answerOf = (own: ReadonlyArray<string>, held: ReadonlyArray<string>) => {
-  if (own.length === 0) return { verification: VERIFICATION, answer: "not-checkable", message: "the cell names no Call-ID" }
+const answerOf = (legs: ReadonlyArray<Leg>, own: ReadonlyArray<string>, held: ReadonlyArray<string>) => {
+  if (legs.every((leg) => leg.start_us === undefined)) return { verification: VERIFICATION, answer: "not-checkable", message: "the cell states no message" }
+  if (own.length === 0) return { verification: VERIFICATION, answer: "pass", message: "no message of the cell names a Call-ID: it opened no call" }
   if (held.length > 0) return { verification: VERIFICATION, answer: "fail", message: `the runner still serves ${held.join(", ")}` }
   return { verification: VERIFICATION, answer: "pass", message: `the runner serves none of the cell's ${own.length} Call-ID(s)` }
 }
@@ -71,7 +80,8 @@ const main = async (): Promise<void> => {
   const url = `http://${admin}/admin/calls`
   const live = await liveCallsAt(url)
   const listed = new Set(live.flatMap((call) => call.call_ids))
-  const own = context.cells.flatMap((cell) => cell.legs.flatMap((leg) => (leg.call_id === undefined ? [] : [leg.call_id])))
+  const legs = context.cells.flatMap((cell) => cell.legs)
+  const own = legs.flatMap((leg) => (leg.call_id === undefined ? [] : [leg.call_id]))
   const held = own.filter((id) => listed.has(id))
   fs.writeFileSync(path.join(variable("SIPRIG_OUT"), READING), `${JSON.stringify({ calls: live, held })}\n`)
   const attached = [
@@ -79,7 +89,7 @@ const main = async (): Promise<void> => {
     { attachment: { name: `${VERIFICATION}-calls`, kind: "link", title: "where the live calls were read", file: url } }
   ]
   for (const line of attached) process.stdout.write(`${JSON.stringify(line)}\n`)
-  process.stdout.write(`${JSON.stringify(answerOf(own, held))}\n`)
+  process.stdout.write(`${JSON.stringify(answerOf(legs, own, held))}\n`)
 }
 
 main().catch((error: unknown) => {
