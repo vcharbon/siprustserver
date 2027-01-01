@@ -14,11 +14,12 @@ import { Check } from "@sip/contracts"
 import type * as Arr from "effect/Array"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import { isIP } from "node:net"
 import * as Lane from "./lane.js"
 import * as LaneDifferences from "./lane-differences.js"
 import * as LaneEnd from "./lane-end.js"
 import * as LaneFuzz from "./lane-fuzz.js"
-import { hostOf } from "./host-port.js"
+import { hostOf, portOf } from "./host-port.js"
 import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
@@ -163,6 +164,12 @@ export type View = Simulated | Hosted
 export const calledSideApart = (chain: Chain): string | undefined => {
   const called = chain.elements[chain.elements.length - 1]!.called_side
   return called !== undefined && called !== chain.elements[0].caller_side ? called : undefined
+}
+
+/** {@link calledSideApart} as the source of a datagram reads: `undefined` too where it names a host by its name, or port 0. */
+export const calledFromApart = (chain: Chain): string | undefined => {
+  const side = calledSideApart(chain)
+  return side !== undefined && isIP(hostOf(side)) !== 0 && portOf(side) !== 0 ? side : undefined
 }
 
 /** The built-in lane `id` where no file states it: simulated, naming no part. */

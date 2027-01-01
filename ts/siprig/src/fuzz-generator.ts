@@ -147,10 +147,17 @@ export const prepared = Effect.fn("FuzzGenerator.prepared")(function*(fuzzed: Fu
   if (parties.length > 0) yield* written(partiesFile(dir), parties)
 })
 
-/** The system that the calls cross: the endpoints beside it, or the lane whose system the program hosts. */
+/** The address the called parties see the system at, where that is another than it is called at: the ladder of a call reads `sut` there too. */
+const calledFromOf = ({ lane }: Called): ReadonlyArray<string> => {
+  const address = LaneView.calledFromApart(lane.chain)
+  return address === undefined ? [] : ["--system-address", address]
+}
+
+/** The system that the calls cross: the endpoints beside it and its addresses, or the lane whose system the program hosts. */
 const systemOf = (fuzzed: Fuzzed, dir: string): ReadonlyArray<string> =>
   fuzzed.placedBy === "program" ? ["--lane", fuzzed.lane.id] : [
     ...["--endpoint-config", endpointsFile(dir)],
+    ...calledFromOf(fuzzed),
     ...(LaneView.fuzzPartiesOf(fuzzed.lane, fuzzed.fuzz).length === 0 ? [] : ["--parties", partiesFile(dir)]),
     ...matchOf(fuzzed.fuzz)
   ]

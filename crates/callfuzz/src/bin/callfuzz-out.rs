@@ -204,7 +204,7 @@ fn ladder(dir: &Path, call: &str) -> Result<(), Failure> {
             messages.iter().copied().filter(|m| m.call_id == call).collect();
         let seed = of_call.first().and_then(|m| m.seed.as_deref()).unwrap_or("none");
         lines.push(format!("== seed {seed} call {call}"));
-        lines.extend(out::ladder(&of_call, files.verdict.run.sut.as_deref()));
+        lines.extend(out::ladder(&of_call, files.verdict.run.system()));
     }
     print_lines(lines);
     Ok(())

@@ -685,6 +685,13 @@
           "type": "integer",
           "format": "int64"
         },
+        "systemAddresses": {
+          "description": "The SUT's other addresses, as the run's command states them: those it\ncalls a party from. It need not repeat `target`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "target": {
           "description": "The SUT ingress the INVITEs were routed through (the `lb`/VIP address).",
           "type": "string"
