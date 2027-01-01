@@ -9,12 +9,11 @@ import * as path from "node:path"
 import { describe, expect, it } from "vitest"
 import { PACK, skipping } from "./base-route.ts"
 import { readAgainst, type Stretch } from "./heard-file.ts"
-import { asked, onReference, opened, type Place, valued } from "./session-harness.ts"
+import { asked, done, onReference, opened, type Place, valued } from "./session-harness.ts"
 
 /** The examples of `topic`, one text each. */
 const examplesOf = (place: Place, id: string, topic: string) =>
-  Effect.flatMap(asked(place, id, `print(examples("${topic}"))`), (answer) =>
-    answer._tag === "Done" ? Effect.succeed(answer.printed.split(/\n\n(?=\/\/ [A-Z])/)) : Effect.die(new Error(JSON.stringify(answer))))
+  Effect.map(done(place, id, `print(examples("${topic}"))`), (printed) => printed.split(/\n\n(?=\/\/ [A-Z])/))
 
 /** A stretch as a call states it: who heard, and the file of it. */
 interface Heard extends Stretch {
@@ -42,7 +41,7 @@ describe.skipIf(skipping)("the examples of a run", () => {
         expect(examples).toHaveLength(4)
         for (const example of examples) {
           const { id } = yield* opened(place)
-          for (const code of example.split("// the next call")) expect(yield* asked(place, id, code), example).toMatchObject({ _tag: "Done" })
+          for (const code of example.split("// the next call")) yield* done(place, id, code)
           yield* SessionClient.stop(place.root, id, id)
         }
       })))
@@ -53,7 +52,7 @@ describe.skipIf(skipping)("the examples of a run", () => {
         const { id } = yield* opened(place)
         const [first, ...others] = yield* examplesOf(place, id, "run")
         const sweep = others.find((example) => example.includes("holdsMs"))!
-        expect(yield* asked(place, id, sweep), sweep).toMatchObject({ _tag: "Done" })
+        yield* done(place, id, sweep)
         const lasted = `swept.results.map(({ messages, status }) => {
   const at = (method: string) => messages.find((message) => message.method === method && message.direction === "sent")!
   return [status, at("BYE").leg, Math.round(at("BYE").at - at("ACK").at)]
@@ -77,13 +76,13 @@ describe.skipIf(skipping)("the examples of a run", () => {
       Effect.gen(function*() {
         const { id } = yield* opened(place)
         const [example, holding] = yield* examplesOf(place, id, "audio")
-        expect(yield* asked(place, id, example!), example).toMatchObject({ _tag: "Done" })
+        yield* done(place, id, example!)
         const heard = "spoken.results.map(({ heard, status }) => [status, spoken.notes.length, heard.map(({ listener, from, to }) => [listener, Math.round(to - from)])])"
         expect(yield* valued(place, id, "", heard)).toEqual([["pass", 0, [["B", 3], ["A", 3]]]])
         const kept = yield* valued(place, id, "", "spoken.results[0]?.bundle")
         expect(fs.readdirSync(`${kept}/media`).filter((file) => file.endsWith(".wav"))).toHaveLength(4)
 
-        expect(yield* asked(place, id, holding!), holding).toMatchObject({ _tag: "Done" })
+        yield* done(place, id, holding!)
         const { heard: held, lasts, status }: { readonly heard: ReadonlyArray<Heard>; readonly lasts: number; readonly status: string } = yield* valued(
           place,
           id,
@@ -91,12 +90,12 @@ describe.skipIf(skipping)("the examples of a run", () => {
           "({ heard: resumed!.heard, lasts: resumed!.messages.at(-1)!.at, status: resumed!.status })"
         )
         expect(status).toBe("pass")
-        for (const listener of ["A", "B"]) {
-          const stretches = held.filter((one) => one.listener === listener)
+        for (const [listener, sent] of [["A", [1.14, 1]], ["B", [1.16, 1]]] as const) {
+          const stretches = held.filter((one) => one.listener === listener).map((one, n) => ({ ...one, sent: sent[n]! }))
           expect(stretches, listener).toHaveLength(2)
           expect(new Set(stretches.map(({ file }) => path.basename(file)))).toEqual(new Set([`heard-by-${listener}.wav`]))
-          const { odd, seconds } = readAgainst(fs.readFileSync(stretches[0]!.file), stretches)
-          expect([odd, Math.abs(seconds - lasts) < 0.01], listener).toEqual([[], true])
+          const { missed, odd, seconds } = readAgainst(fs.readFileSync(stretches[0]!.file), stretches)
+          expect([odd, missed, Math.abs(seconds - lasts) < 0.01], listener).toEqual([[], 0, true])
         }
         const calls = /^\/\/ (\S+): telephone-events/m.exec(example!)?.[1]
         for (const file of ["hold-and-resume.ts", "telephone-events.ts", "early-media.ts"]) expect(fs.existsSync(`${calls}/${file}`), file).toBe(true)
