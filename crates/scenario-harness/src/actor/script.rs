@@ -378,7 +378,6 @@ pub(super) fn expect_response(
                 continue;
             }
             if f.status != status {
-                // Accepted-delta consult (ADR-0024 §6) before the fail-fast.
                 if try_accept_response_delta(st, status, f, st.resp_seen + i + 1)? {
                     return Ok(());
                 }
@@ -402,7 +401,6 @@ pub(super) fn expect_response(
                 continue;
             }
             if f.status != status {
-                // Accepted-delta consult (ADR-0024 §6) before the fail-fast.
                 if try_accept_response_delta(st, status, f, st.resp_seen + i + 1)? {
                     return Ok(());
                 }

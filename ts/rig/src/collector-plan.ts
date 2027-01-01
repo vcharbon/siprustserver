@@ -230,7 +230,7 @@ export interface CellPlan {
   readonly runs: ReadonlyArray<string>
   /** The instances of {@link runs} the cell `cell` runs, `dir` its scope's directory, holding theirs. */
   readonly instancesFor: (cell: string, dir: string) => ReadonlyArray<CollectorRun.Instance>
-  /** The cell-scope collectors the level runs and the lane wires that run on none of its cells: its clock is simulated (ADR-0060 item 12). */
+  /** The cell-scope collectors the level runs and the lane wires that run on none of its cells: its clock is simulated (ADR-0060). */
   readonly unrun: ReadonlyArray<string>
 }
 

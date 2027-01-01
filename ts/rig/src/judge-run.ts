@@ -17,7 +17,7 @@
  * cell and on the scope. Only an executable judge's timeout is enforced
  * whatever it does: a module judge is trusted code in the base's process,
  * timed out only while it awaits; one that blocks synchronously blocks the
- * base (ADR-0060 item 18).
+ * base (ADR-0060).
  */
 import type { Attachment, Verification } from "@sip/contracts"
 import * as Cause from "effect/Cause"

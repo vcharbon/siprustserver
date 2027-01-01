@@ -35,7 +35,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
 | A call whose parties talk | the canonical call's media variant, `callflow::Call::new(..).with_media()` ([below](#writing-a-new-b2bua-or-failover-test)): each scripted agent's media (`Agent::media`) is bound through the run's media view and judged at `finish` |
-| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::media_player` (or `media_player_with_rtcp`), watched by the run's ledger of refused sends, a raw endpoint with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0081 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
+| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::media_player` (or `media_player_with_rtcp`), watched by the run's ledger of refused sends, a raw endpoint with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0081). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
 | An outside element, from the wire alone, with drawn calls | `callfuzz-loadgen`: [callfuzz.md](callfuzz.md) |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
@@ -283,7 +283,7 @@ recording's outside view, every datagram it sends or takes is a media record
 an agent's media binds on the wall clock, with `media_tolerance(Tolerance::CAPTURE)`.
 The media rules judge each party's sends and arrivals against the recorded
 signalling there; the relay is no element of the run, so what it forwards is
-not judged (ADR-0082 §7, §8). `hangup` first lets the call go on until each listener heard one clip of
+not judged (ADR-0082). `hangup` first lets the call go on until each listener heard one clip of
 its speaker, then sends the BYE: each party stops talking where the BYE is
 sighted, whatever verb takes it, its sender at the send and its taker at the
 receipt. A BYE ends a party's media only when it names the party's own
@@ -293,7 +293,7 @@ with media ends at its 487. Datagrams still in flight toward a media bind that a
 element released, sent while that bind lived or within the grace after its
 release (one hop of the fabric plus 20 ms,
 `sip_net_testkit::media::release_grace_ms`), are recorded as released, not as
-undeliverable (ADR-0081 §3), so a BYE sent by hand with media running passes
+undeliverable (ADR-0081), so a BYE sent by hand with media running passes
 too.
 
 `finish` then asserts, unasked: the listener judgement of each party, no
@@ -327,7 +327,7 @@ whatever the cause, causes apart by less than a frame one span.
 (`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
 `ListenerQuality::NOTHING_LOST`), and `h.measure_quality(..)` those of the media
 measure: per flow, what a relay owed and kept and a party's media before its
-description, whether or not anybody listens there (ADR-0082 §11); a flow it
+description, whether or not anybody listens there (ADR-0082); a flow it
 fails fails the run after the media rules' gating findings and before the
 listener judgement, one it passes is printed (`media measure:`). A
 speaker that owed under 2 s in its call is too short to judge, which fails

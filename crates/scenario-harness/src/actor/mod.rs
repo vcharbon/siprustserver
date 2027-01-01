@@ -193,7 +193,7 @@ pub struct CallPlan {
     /// The lane-chosen stack automatics for scripted endpoints — emitted
     /// identically on every lane (the cross-lane behavior contract).
     pub automatics: Automatics,
-    /// The plan's accepted-delta policy (ADR-0024 §6): consulted by every
+    /// The plan's accepted-delta policy (ADR-0024): consulted by every
     /// actor when a due reception expectation meets a non-matching but
     /// classifiable inbound. `None` (the default) = hook absent, behavior
     /// unchanged.

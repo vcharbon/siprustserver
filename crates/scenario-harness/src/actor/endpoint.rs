@@ -411,11 +411,11 @@ pub struct ActorSpec {
     /// Which reactive events feed phases/checkpoints/the ringing gate — the
     /// per-body downstream contract (defaults stamp nothing).
     pub feed: CtxFeed,
-    /// A declared CSeq relative-pattern deviation (ADR-0024 §6). Attached at
+    /// A declared CSeq relative-pattern deviation (ADR-0024). Attached at
     /// EVERY dialog-formation point of this actor with ONE shared step counter,
     /// so a scope-refresh clone never forks it. `None` = stack numbering.
     pub cseq: Option<CseqPattern>,
-    /// Declared delayed automatics (ADR-0024 §6): each holds an ACK-to-2xx this
+    /// Declared delayed automatics (ADR-0024): each holds an ACK-to-2xx this
     /// actor owes — scoped via [`DelayedAutomatic::invite_ordinal`] to ONE of
     /// its originated INVITE transactions, or unscoped (every ACK-to-2xx).
     /// Empty = every automatic fires immediately.

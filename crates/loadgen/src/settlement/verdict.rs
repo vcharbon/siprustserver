@@ -67,7 +67,7 @@ pub(super) fn merged_waivers(
 }
 
 /// The body's `result` as an outcome, and whether it
-/// ended on an accepted branch; an accepted one is audited (ADR-0024 §6):
+/// ended on an accepted branch; an accepted one is audited (ADR-0024):
 /// the call's RFC findings, less those its caller's loss notes explain and
 /// those `waivers` cover (the attached case's `allowViolations`, then the
 /// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. A failed

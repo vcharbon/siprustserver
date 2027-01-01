@@ -14,7 +14,7 @@ use sip_message::sniff::Identity;
 /// crossing a CANCEL is recovered (RFC 3261 §9.2, §13.3.1.4, §13.2.2.4), so a
 /// simulated UA's may be held, but never the SUT's: the caller's ending reads
 /// arrival order as the SUT's send order, and a hold explains nothing
-/// (ADR-0071 §3).
+/// (ADR-0071).
 pub fn holdable(id: &Identity<'_>, from_sut: bool) -> bool {
     match id.status {
         Some(status) if status < 200 => !id.reliable,

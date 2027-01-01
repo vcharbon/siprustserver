@@ -1,4 +1,4 @@
-/** The token of the site's MCP server: whoever holds it runs commands as the site's user (ADR-0092 item 17). */
+/** The token of the site's MCP server: whoever holds it runs commands as the site's user (ADR-0092). */
 import { GitIgnore } from "@sip/workspace"
 import { Effect, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"

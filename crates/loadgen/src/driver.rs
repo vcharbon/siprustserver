@@ -515,7 +515,7 @@ pub(crate) async fn run_one(
 
 /// Build the call's Load body once and run it behind its panic boundary: the
 /// verdict, or the panic of its build or its run, and the waivers the built
-/// body declares (ADR-0024 §6). A build guard error is the call's `build`
+/// body declares (ADR-0024). A build guard error is the call's `build`
 /// failure. An actor scenario rides the per-endpoint reactor runner, which
 /// owns the per-actor teardown scopes. A panic is read where it is caught,
 /// its site with it ([`Panicked::caught`]).

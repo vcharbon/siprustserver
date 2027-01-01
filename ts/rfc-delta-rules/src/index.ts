@@ -1,5 +1,5 @@
 /**
- * **@sip/rfc-delta-rules** — the generic delta rows (ADR-0062 item 5), written
+ * **@sip/rfc-delta-rules** — the generic delta rows (ADR-0062), written
  * on `@sip/delta-rules`: each names a difference in RFC or 3GPP terms, or the
  * documented behaviour of this repository's B2BUA or replay rig, and cites its
  * clause or ADR.

@@ -1,5 +1,5 @@
 /**
- * The generic rows' order (ADR-0062 item 6): their sections, in match order,
+ * The generic rows' order (ADR-0062): their sections, in match order,
  * and each row's place in its section. First match wins, so where two rows
  * name one probe the earlier one rules it; `test/overlap.golden.json` pins
  * every such winner. A deployment places these rows in its own sections, its

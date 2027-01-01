@@ -218,12 +218,6 @@ async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), St
         return Ok(());
     }
 
-    // A Scripted actor's in-dialog park-or-react (ACK stays a stack automatic,
-    // never parked; CANCEL parks only via its dedicated claim above): a request
-    // a remaining `ExpectRequest` matches waits for the script; an unclaimed
-    // one is offered to the plan's accepted-delta policy (ADR-0024 §6) and,
-    // not accepted, falls through to the reactive core, recorded as a serviced
-    // stray so divergence is never silent.
     if matches!(st.disposition, Disposition::Scripted) && method != "ACK" {
         let now = Instant::now();
         if method != "CANCEL" && scripted_wants_in_dialog(st, &method) {

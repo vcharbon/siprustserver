@@ -269,7 +269,7 @@ impl WaiverState {
     }
 }
 
-/// How a finding's OFFENDING message maps to an emitting party (ADR-0024 §6).
+/// How a finding's OFFENDING message maps to an emitting party (ADR-0024).
 /// Attribution always references the offending wire-entry's `from_lane`
 /// structurally — never a detail string — differing only in how a bind key
 /// resolves to a party name.
@@ -566,7 +566,7 @@ pub(super) fn apply_media_waivers(
     waive(findings, shapes, &[], waivers, &Attribution::AddrNames { names, sut })
 }
 
-/// The finding-preserving apply variant (ADR-0024 §6): the surviving structured
+/// The finding-preserving apply variant (ADR-0024): the surviving structured
 /// [`RfcFinding`]s, so the load driver can bucket them by rule id (not by "first
 /// error seen"). Marks each covering waiver used (read `WaiverState::used`
 /// after, per campaign). `attr` is the lane's party attribution. Evaluates the

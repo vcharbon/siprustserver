@@ -1,5 +1,5 @@
 /**
- * A case's check in code (ADR-0092 item 13): a line of its own beside the
+ * A case's check in code (ADR-0092): a line of its own beside the
  * others of its case, the same by a session's `run` and by a campaign given as
  * files, on the simulated lane and on the reference one. A module whose checks
  * do not hold is refused when it is loaded. The suite builds and drops its own

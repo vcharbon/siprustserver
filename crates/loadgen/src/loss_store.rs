@@ -1,6 +1,6 @@
 //! A load call's loss-fact store: one per call, sampled or not, fed once by
 //! the call's mux endpoints ([`CopyTap`]), the provider of the call's loss
-//! facts (ADR-0071 §4). It keeps, per message any copy of which the loss
+//! facts (ADR-0071). It keeps, per message any copy of which the loss
 //! model lost or held, every copy the endpoints sent or took ([`copies`]),
 //! held copies apart from lost ones; the departures that say whether a
 //! request reached the SUT ahead of its UA's own final ([`departures`]); and
@@ -100,7 +100,7 @@ impl LossStore {
     /// The place the next copy told takes in the store's order. A mux
     /// endpoint tells its wire tap of a datagram before its copy tap, so the
     /// wire tap reads here the place that datagram's copy takes; a copy
-    /// another task tells in between takes it first (ADR-0071 §4).
+    /// another task tells in between takes it first.
     pub(crate) fn place(&self) -> u64 {
         self.next.load(Ordering::Relaxed)
     }
@@ -244,8 +244,8 @@ impl CopyTap for LossStore {
     }
 }
 
-/// The store as the provider the call's dialog tables ask while they judge
-/// (ADR-0071 §4): they stamp the places they need as they go, a copy taken at
+/// The store as the provider the call's dialog tables ask while they
+/// judge: they stamp the places they need as they go, a copy taken at
 /// the place its arrival carried ([`CopyTap::received`]), since the store
 /// keeps no copy no loss touched to search them in.
 impl LaneLosses for LossStore {

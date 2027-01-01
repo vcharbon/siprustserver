@@ -362,7 +362,7 @@ sipp-exporter-check:
 hakit-check:
     cd tooling/hakit && uv run --locked pyright && uv run --locked pytest
 
-# The reference pack's suite (ts/reference-pack, ADR-0060 item 17): its two
+# The reference pack's suite (ts/reference-pack, ADR-0060): its two
 # cases on its simulated lane and on its reference lane (the B2BUA runner on
 # loopback) through the base's campaign run, the recorded captures ingested,
 # cut and replayed, and the vendored ones ingested and cut; the plain replay

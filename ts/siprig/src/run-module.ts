@@ -1,5 +1,5 @@
 /**
- * The session module that runs calls (ADR-0092 item 9): `lanes`, `load`, `run`
+ * The session module that runs calls (ADR-0092): `lanes`, `load`, `run`
  * and `compare` (`run-surface.ts`) over a pack's lanes, its hosting and its
  * way of writing a cell. What it runs is recorded in no store.
  */

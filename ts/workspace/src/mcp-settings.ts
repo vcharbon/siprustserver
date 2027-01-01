@@ -1,6 +1,6 @@
 /**
  * The configuration file's `[mcp]` table, which turns on the site's MCP
- * server (ADR-0092 item 17): how long a lane and a session stay
+ * server (ADR-0092): how long a lane and a session stay
  * unused, and the file that holds the token.
  */
 import { decoderOf, refuse, tomlOf } from "@sip/rig/manifest-file"

@@ -1,5 +1,5 @@
 /**
- * The cell-scope collectors of a batch (ADR-0060 item 5).
+ * The cell-scope collectors of a batch (ADR-0060).
  * Each cell is a scope of its own, in a directory of its own under the
  * plan's root (`CollectorPlan.cellPlanOf`): its collectors open before the
  * cell's call, then, once the call ended, collect, each `delay_s` (the lane's

@@ -2,7 +2,7 @@
  * The verification lines a cell's bundle states (ADR-0060), for a
  * cell that ran:
  * - the lines the lane's in-process verifications answered, where the cell
- *   wrote `verifications.json` (ADR-0060 item 13): its call and each gate;
+ *   wrote `verifications.json` (ADR-0060): its call and each gate;
  *   else `call`, the interpreter's: `verdict.json`'s status, its first failure
  *   where it failed, a failure where it wrote none, and each check a lane's
  *   known bug stood down as a waived failure of it; then `claim`, the

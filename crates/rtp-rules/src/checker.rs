@@ -101,7 +101,7 @@ impl Checker {
 
     /// The trace's next record, at a stamp after the last one fed. An
     /// element's faithful copy of a packet in raises none of the facts that
-    /// packet raised: the element did nothing (ADR-0082 §7). Nor does it a
+    /// packet raised: the element did nothing. Nor does it a
     /// step or a gap its sender made, that shows on the copy alone because
     /// the element withheld the packets before it.
     pub fn feed(&mut self, record: &MediaRecord) {

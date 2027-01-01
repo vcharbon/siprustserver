@@ -1,6 +1,6 @@
 /**
- * A campaign job that ends during a held call on the reference lane (ADR-0092
- * item 12): both parties hang up, and the runner writes the record of a call
+ * A campaign job that ends during a held call on the reference lane
+ * (ADR-0092): both parties hang up, and the runner writes the record of a call
  * a party ended before it is stopped itself.
  *
  * The case's step holds the call: the operation bound to it says the call is

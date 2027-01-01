@@ -43,7 +43,7 @@
  *
  * A phase STOPS on request, never by being cut: once its `Stop` is done it
  * admits no cell and places no call, and has a batch process hang up the calls
- * of its running cells (ADR-0092 item 12). It gives the cells in flight the
+ * of its running cells (ADR-0092). It gives the cells in flight the
  * grace the stop carries, then interrupts them (the driver's cell SIGTERMs its
  * interpreter, SIGKILL after the toolchain's grace; a batch process that lost
  * such a cell before its line takes no cleanup gate), and every run row still open closes `interrupted` over the

@@ -142,7 +142,7 @@ async fn not_accepted_response_delta_pins_wrong_status() {
 #[tokio::test(start_paused = true)]
 async fn satisfies_steps_overrun_fails_fast_bounded() {
     let h = Harness::new("actor-delta-overrun").describe(
-        "ADR-0024 §6: satisfies_steps beyond the remaining goals is a \
+        "ADR-0024: satisfies_steps beyond the remaining goals is a \
          bounded StepError, never a silent pass",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
@@ -184,7 +184,7 @@ async fn satisfies_steps_overrun_fails_fast_bounded() {
 #[tokio::test(start_paused = true)]
 async fn response_delta_rejects_terminate_reaction() {
     let h = Harness::new("actor-delta-response-bad-reaction").describe(
-        "ADR-0024 §6: a response substitution must take DeltaReaction::\
+        "ADR-0024: a response substitution must take DeltaReaction::\
          Default — TerminatePendingInitial fails fast",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;

@@ -1,4 +1,4 @@
-//! The actor-side accepted-delta consult (ADR-0024 §6): when a due reception
+//! The actor-side accepted-delta consult (ADR-0024): when a due reception
 //! expectation meets a non-matching but classifiable inbound, the plan's
 //! [`super::delta::AcceptedDeltaPolicy`] decides whether the substitution
 //! satisfies the script. The policy VOCABULARY does not live here — see
@@ -71,7 +71,7 @@ pub(super) fn check_satisfies_bound(
     Ok(())
 }
 
-/// The accepted-delta hook for an observed REQUEST (ADR-0024 §6): when this
+/// The accepted-delta hook for an observed REQUEST (ADR-0024): when this
 /// actor's DUE goal is an `ExpectRequest` of a different kind, the plan's
 /// policy decides whether the substitution satisfies the script. Acceptance
 /// records the `AcceptedDelta` observation (never silent), advances the cursor
@@ -147,7 +147,7 @@ pub(super) async fn try_accept_request_delta(
     Ok(None)
 }
 
-/// The accepted-delta hook for an observed RESPONSE (ADR-0024 §6): consulted
+/// The accepted-delta hook for an observed RESPONSE (ADR-0024): consulted
 /// by `ExpectResponse` on a status mismatch BEFORE failing `WrongStatus`.
 /// Acceptance records the observation, consumes the response facts through the
 /// observed one, and advances the cursor past the satisfied steps beyond the

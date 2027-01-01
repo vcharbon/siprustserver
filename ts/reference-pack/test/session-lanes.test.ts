@@ -1,6 +1,6 @@
 /**
- * What becomes of a lane that a session keeps standing (ADR-0092 items 8 to
- * 11): held by a run in progress, given to another run between two, stood
+ * What becomes of a lane that a session keeps standing
+ * (ADR-0092): held by a run in progress, given to another run between two, stood
  * again after a death or an idle time. `TOOLCHAIN_TEST_SKIP=1` skips the
  * suite.
  */

@@ -1,5 +1,5 @@
 //! RFC 3261 §17.2 absorption — the live classification of inbound datagrams
-//! (a capture marks its own, ADR-0072 §4) — and the two views of the datagram
+//! (a capture marks its own, ADR-0072) — and the two views of the datagram
 //! stream it separates.
 //!
 //! A receiving stack sees one stream of datagrams and owes two answers about

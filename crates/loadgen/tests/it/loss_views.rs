@@ -1,4 +1,4 @@
-//! A load call's two providers of loss facts (ADR-0071 §4) state the same
+//! A load call's two providers of loss facts (ADR-0071) state the same
 //! copies of its lost messages. Each call is a sampled call on the
 //! paused-clock rig, its mux endpoints dropping a share of their datagrams,
 //! the retransmission engine on: a basic call, a reliable establishment with
@@ -13,7 +13,7 @@
 //! The verdict depends on the runtime being the paused current-thread one:
 //! the recording places a send where it is called, the store where the mux
 //! endpoint hands it on, and only a single thread keeps the two in one order
-//! (ADR-0071 §4: sends closer than one scheduling step are not ordered).
+//! (sends closer than one scheduling step are not ordered).
 
 use std::sync::Arc;
 use std::time::Duration;

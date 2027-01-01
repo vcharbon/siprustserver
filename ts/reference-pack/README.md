@@ -1,6 +1,6 @@
 # The reference pack
 
-A pack of the rig (ADR-0060 item 17) that exercises its seams on the upstream B2BUA. It has no
+A pack of the rig (ADR-0060) that exercises its seams on the upstream B2BUA. It has no
 provisioning and no test value of its own: each sample is the smallest one that shows its seam,
 documentation that runs. Its names, numbers and addresses are those the RFCs reserve for
 examples.

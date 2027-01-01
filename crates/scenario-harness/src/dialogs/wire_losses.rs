@@ -1,6 +1,6 @@
 //! The run's recording as the provider of the loss facts its UAs' dialog
 //! tables read, projected from the recorded channel at each question
-//! (ADR-0006, ADR-0071 §4): its loss-fact view, where a request's sender
+//! (ADR-0006, ADR-0071): its loss-fact view, where a request's sender
 //! learned of its dialog's end, and where a UA first took a request numbered
 //! above another. Only a run that declares a loss model hands it over.
 

@@ -14,7 +14,7 @@
 //!
 //! The caller, who cannot tell which early dialog is attached, is charged
 //! `media-direction` before the answer only where no live early dialog of
-//! her leg lets her send (ADR-0082 §4): neither a returned dialog's earlier
+//! her leg lets her send: neither a returned dialog's earlier
 //! `P-Early-Media` nor, at a re-route, a failed attempt's dialog the caller
 //! was sent no 199 for charges her while another dialog lets her. None of
 //! her streams is waived for either.

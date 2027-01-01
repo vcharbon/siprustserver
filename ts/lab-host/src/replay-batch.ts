@@ -12,8 +12,8 @@
  * exactly as it reads one it exec'd. `end` closes stdin and resolves on the
  * batch's own gate (the SUT's reap, in the process); `kill` is the stop's
  * SIGTERM, which the process answers by exiting, and resolves once it closed
- * (a SIGKILL past the grace). Every stop ends the calls first (ADR-0092 item
- * 12): `hangup`, which `kill` does for the cells still running and an
+ * (a SIGKILL past the grace). Every stop ends the calls first
+ * (ADR-0092): `hangup`, which `kill` does for the cells still running and an
  * interrupted run for its own, writes the line and waits for the cell lines
  * at most {@link HANG_UP_MS}. A second SIGTERM would end the process at once,
  * and the first reads no gate, so the lines are read before it. The process

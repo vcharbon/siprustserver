@@ -137,7 +137,7 @@ type LossWatch = Arc<dyn Fn(&SignalingNetworkEvent) + Send + Sync>;
 
 /// Which plane a bind of the recording is on: what a media bind exchanges
 /// with another media bind is media, and everything an outside media bind
-/// exchanges; everything else is SIP (ADR-0081 §1).
+/// exchanges; everything else is SIP (ADR-0081).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BindPlane {
     Sip,

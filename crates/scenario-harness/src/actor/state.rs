@@ -536,7 +536,7 @@ impl ObservedState {
         self.inner.lock().unwrap().replay.clone()
     }
 
-    /// The run's accepted deltas (ADR-0024 §6) — the replay record filtered to
+    /// The run's accepted deltas (ADR-0024) — the replay record filtered to
     /// its [`ReplayEntry::AcceptedDelta`] entries, the list a report consumer
     /// classifies on (e.g. an `ok-with-accepted-delta` bucket).
     pub fn accepted_deltas(&self) -> Vec<ReplayEntry> {

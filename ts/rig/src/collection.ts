@@ -1,5 +1,5 @@
 /**
- * Wiring (ADR-0060 item 10): the workspace file's collection
+ * Wiring (ADR-0060): the workspace file's collection
  * levels (`[collection]`), each setting collectors to `always`, `on-failure`,
  * `on-demand` or `never` for one job, and a lane file's `[collectors]`, which
  * excludes collectors and overrides their parameters.

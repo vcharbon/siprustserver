@@ -80,7 +80,7 @@ pub struct LossRefusal {
 }
 
 /// The result of applying the structural waivers to a sampled call's audit
-/// (ADR-0024 §6): the surviving findings plus a per-waiver "did it filter
+/// (ADR-0024): the surviving findings plus a per-waiver "did it filter
 /// anything" mask aligned to the input scopes — the load driver buckets the
 /// findings by rule id and folds `used` into the per-CAMPAIGN unused gate.
 pub struct WaiverOutcome {
@@ -395,7 +395,7 @@ impl AgentBinder {
     }
 
     /// The non-advisory RFC 3261/3262/3264 findings over this call's recorded
-    /// trace that SURVIVE the structural waivers (ADR-0024 §6) — the load-driver
+    /// trace that SURVIVE the structural waivers (ADR-0024) — the load-driver
     /// analogue of the harness hard gate, surfaced as data instead of a panic so
     /// the driver can classify an otherwise-OK call as RFC-dirty. `waivers` are
     /// the merged plan + case waivers; attribution resolves the mux sub-lane key

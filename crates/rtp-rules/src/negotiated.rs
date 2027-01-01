@@ -15,7 +15,7 @@ use crate::rule::Kind;
 use crate::session_view::{End, SessionView};
 use crate::signalling::{Description, Signalling};
 
-/// The millisecond a trace's instants are rounded to (ADR-0082 §10).
+/// The millisecond a trace's instants are rounded to.
 const ROUNDED_MS: u64 = 1;
 
 /// The session and the end of it a packet's sender is.
@@ -188,7 +188,7 @@ impl Negotiated {
     /// The ends that state `at` as their own and hold at `at_ms` by an
     /// exchange their offerer follows, each with its session: on a port an
     /// element's duties follow the dialog attached then, never one whose
-    /// answer stands aside or was displaced (ADR-0082 §5).
+    /// answer stands aside or was displaced.
     fn followed_ends_of(
         &self,
         at: SocketAddr,

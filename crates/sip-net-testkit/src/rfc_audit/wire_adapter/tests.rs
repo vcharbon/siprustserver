@@ -479,7 +479,7 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
     );
 }
 
-/// The live repeat mark has no time bound (ADR-0072 §4): a final a bind sends
+/// The live repeat mark has no time bound (ADR-0072): a final a bind sends
 /// again byte for byte 40 s later, past the capture's 32 s envelope, is still
 /// a repeat in the audit view.
 #[test]
@@ -494,7 +494,7 @@ fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
     assert_eq!(repeats, vec![false, true]);
 }
 
-/// A bind's send table remembers every image under a final key (ADR-0072 §4):
+/// A bind's send table remembers every image under a final key (ADR-0072):
 /// the 2xx of fork `f1` sent again after its sibling `f2`'s, on one
 /// transaction, repeats `f1`'s in the audit view, and so does every later copy.
 #[test]

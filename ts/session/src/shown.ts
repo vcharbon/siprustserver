@@ -6,7 +6,7 @@ import type { RejectedError } from "./answer.ts"
 import { type BoundedText, KEPT } from "./bounded-text.ts"
 import { type Frames, withAgentFrames } from "./frames.ts"
 
-/** The characters an answer holds at most (ADR-0092 item 18). */
+/** The characters an answer holds at most. */
 export const LIMIT = 20_000
 
 /** `value` as text: a string as it is, an object in its own short form where it states one (`util.inspect.custom`), an error with the agent's `frames`. */

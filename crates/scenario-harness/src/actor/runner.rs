@@ -214,12 +214,12 @@ pub struct ActorState<'c> {
     pub(super) reinvite_ack_bodies: HashMap<u32, Option<String>>,
     /// The plan's lane-chosen stack automatics.
     pub(super) automatics: Automatics,
-    /// This actor's ONE CSeq deviation counter (ADR-0024 §6): a shared handle
+    /// This actor's ONE CSeq deviation counter (ADR-0024): a shared handle
     /// attached at EVERY dialog-formation point, so all of the leg's dialogs and
     /// their scope-refresh clones number from one step sequence. `None` = stack
     /// numbering.
     pub(super) cseq_dev: Option<Arc<Mutex<CseqDeviation>>>,
-    /// Declared delayed automatics (ADR-0024 §6) on this actor's ACK-to-2xx —
+    /// Declared delayed automatics (ADR-0024) on this actor's ACK-to-2xx —
     /// per-transaction scoped or unscoped ([`DelayedAutomatic::invite_ordinal`]).
     /// Empty = every ACK fires immediately.
     pub(super) delayed: Vec<DelayedAutomatic>,
@@ -242,7 +242,7 @@ pub struct ActorState<'c> {
     /// `Invite`/`InviteTemplate` (fallback: `Disposition::Caller`). Keys the
     /// §14.1 glare owner dwell and the caller attribution.
     pub(super) originates: bool,
-    /// The plan's accepted-delta policy (ADR-0024 §6): consulted when a due
+    /// The plan's accepted-delta policy (ADR-0024): consulted when a due
     /// reception expectation is confronted with a non-matching but
     /// classifiable inbound, BEFORE the mismatch path. `None` = the hook is
     /// absent and behavior is unchanged.

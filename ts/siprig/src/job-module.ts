@@ -1,5 +1,5 @@
 /**
- * The session module of the jobs (ADR-0092 items 7, 14 and 15): `fuzz`, `job`
+ * The session module of the jobs (ADR-0092): `fuzz`, `job`
  * and `campaign` (`job-surface.ts`) over a pack's lanes, its campaigns and its
  * launcher. A job is started as the site starts one, detached, and outlives
  * the session. The store is opened at the first use of a job, so that a

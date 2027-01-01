@@ -4,7 +4,7 @@
  * yields, an array of {@link CompiledCell.CompiledCell}. How a source builds
  * them is its own: the base imports the module and reads the array. Its
  * `checks` export, where it has one, holds a check in code by case
- * (ADR-0092 item 13), which each cell of that case carries.
+ * (ADR-0092), which each cell of that case carries.
  *
  * A source is refused, naming its file, when it does not load, when its
  * default export is no array, when a cell does not decode or does not hold

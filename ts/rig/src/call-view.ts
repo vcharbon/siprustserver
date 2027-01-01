@@ -1,6 +1,6 @@
 /**
  * A call as code reads it once its case ended: what a case's check is given
- * (ADR-0092 item 13), and what a result of a run holds of its calls.
+ * (ADR-0092), and what a result of a run holds of its calls.
  */
 
 export interface CallView {

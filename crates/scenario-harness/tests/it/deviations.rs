@@ -174,7 +174,7 @@ async fn zero_deviation_cseq_is_natural() {
     h.finish().await;
 }
 
-/// ADR-0024 §6: the CSeq step counter is SHARED across a scope-refresh clone —
+/// ADR-0024: the CSeq step counter is SHARED across a scope-refresh clone —
 /// the exact `dialog.clone()` the actor engine takes into its teardown scope.
 /// Consuming a deviation op on the LIVE dialog advances the ONE shared counter
 /// for the clone too, so a teardown BYE never re-consumes an op the live dialog

@@ -509,7 +509,7 @@ fn a_fork_not_in_force_that_the_relay_drops_charges_the_relay_nothing() {
 
 /// Fork B, displaced, still sends, and the relay forwards it to alice in
 /// place of fork A, silent: an element's copies are judged by their
-/// addresses (ADR-0082 §7), and side A toward alice is in force, so no one
+/// addresses, and side A toward alice is in force, so no one
 /// is charged.
 #[test]
 fn a_fork_not_in_force_that_the_relay_forwards_charges_no_one() {

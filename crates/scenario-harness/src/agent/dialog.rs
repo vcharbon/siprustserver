@@ -48,7 +48,7 @@ pub struct Dialog {
     /// The step counter is SHARED (`Arc<Mutex>`), so cloning a `Dialog` — the
     /// scope-refresh clone the actor engine takes for teardown — does NOT fork
     /// it: every clone consumes ONE counter, so the teardown BYE never
-    /// re-consumes an op the live dialog already did (ADR-0024 §6, the
+    /// re-consumes an op the live dialog already did (ADR-0024, the
     /// documented clone hazard).
     cseq_dev: Option<SharedCseqDev>,
     /// Where its messages go in place of its next hop; boxed, an actor holding many dialogs.
@@ -56,7 +56,7 @@ pub struct Dialog {
 }
 
 /// A CSeq deviation whose step counter is shared across a dialog's scope-refresh
-/// clones (ADR-0024 §6). `Mutex` (not `RefCell`) because a `Dialog` crosses
+/// clones (ADR-0024). `Mutex` (not `RefCell`) because a `Dialog` crosses
 /// threads on the load lane; access is always uncontended (one actor task).
 pub type SharedCseqDev = Arc<Mutex<CseqDeviation>>;
 
