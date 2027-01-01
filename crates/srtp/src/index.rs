@@ -8,22 +8,34 @@ use crate::refusal::Refusal;
 /// §3.3.2 asks for 64 at least). An index further behind is refused.
 pub const REPLAY_WINDOW: u64 = 1024;
 
+/// [`REPLAY_WINDOW`] of a [`ShortProtector`](crate::ShortProtector).
+pub const SHORT_WINDOW: u64 = 128;
+
 const WORD_BITS: u64 = 64;
-const WORDS: usize = 16;
 const HALF_SEQUENCE: u32 = 1 << 15;
 
 /// The index of number 0 at rollover counter 1.
 const FIRST_ROLLOVER: u64 = 1 << 16;
 
-/// The highest index taken of one source, and which of those behind it were.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Window {
+/// The highest index taken of one source, and which of those behind it were,
+/// 64 a word.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Recent<const WORDS: usize> {
     highest: Option<u64>,
     /// Bit `b` of word `w` is the index `64 * w + b` behind the highest.
     taken: [u64; WORDS],
 }
 
-impl Window {
+/// [`REPLAY_WINDOW`] indices.
+pub(crate) type Window = Recent<16>;
+
+impl<const WORDS: usize> Default for Recent<WORDS> {
+    fn default() -> Self {
+        Self { highest: None, taken: [0; WORDS] }
+    }
+}
+
+impl<const WORDS: usize> Recent<WORDS> {
     pub(crate) const fn highest(&self) -> Option<u64> {
         self.highest
     }
@@ -116,7 +128,7 @@ const fn bit(behind: u64) -> u64 {
 }
 
 /// `taken` with every index `ahead` further behind the highest.
-fn moved_back(taken: &[u64; WORDS], ahead: u64) -> [u64; WORDS] {
+fn moved_back<const WORDS: usize>(taken: &[u64; WORDS], ahead: u64) -> [u64; WORDS] {
     let words = usize::try_from(ahead / WORD_BITS).unwrap_or(usize::MAX);
     let bits = (ahead % WORD_BITS) as u32;
     let mut moved = [0; WORDS];

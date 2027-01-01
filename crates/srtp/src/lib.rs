@@ -82,10 +82,10 @@ mod transform;
 mod unprotect;
 
 pub use budget::PacketsLeft;
-pub use index::REPLAY_WINDOW;
+pub use index::{REPLAY_WINDOW, SHORT_WINDOW};
 pub use key::{KeyLengthError, Lifetime, MasterKey, OtherKey, RekeyError, MAX_KEYS};
 pub use mki::Mki;
-pub use protect::Protector;
+pub use protect::{Protector, ProtectorOf, ShortProtector};
 pub use refusal::Refusal;
 pub use suite::Suite;
 pub use unprotect::{Taken, Unprotector};

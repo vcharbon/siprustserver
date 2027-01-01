@@ -51,6 +51,10 @@ impl<S> Sources<S> {
         self.held.len().saturating_add(self.silent.len())
     }
 
+    pub(crate) fn holds(&self, ssrc: Ssrc) -> bool {
+        self.held.contains_key(&ssrc) || self.silent.contains_key(&ssrc)
+    }
+
     fn max(&self) -> usize {
         self.max.get().into()
     }

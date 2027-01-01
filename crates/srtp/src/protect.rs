@@ -6,7 +6,7 @@ use std::num::NonZeroU16;
 use rtp_wire::{demux, Demux, RtpPacket, Ssrc};
 
 use crate::budget::PacketsLeft;
-use crate::index::Window;
+use crate::index::Recent;
 use crate::key::{fill, MasterKey, OtherKey, RekeyError};
 use crate::located::{Clear, Located, ENCRYPTED, RTCP_CLEAR_LEN};
 use crate::refusal::Refusal;
@@ -19,19 +19,29 @@ use crate::MAX_PACKET_LEN;
 /// What a sender knows of one source: the SRTP indices it spent, and the
 /// next SRTCP index.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Sent {
-    pub(crate) rtp: Window,
+pub(crate) struct Sent<const WORDS: usize> {
+    pub(crate) rtp: Recent<WORDS>,
     pub(crate) next_rtcp: u32,
 }
 
-/// Protects the packets of one direction under one master key.
+/// A [`ProtectorOf`] that tells the last [`REPLAY_WINDOW`](crate::REPLAY_WINDOW)
+/// indices of a source apart.
+pub type Protector = ProtectorOf<16>;
+
+/// A [`ProtectorOf`] that tells the last [`SHORT_WINDOW`](crate::SHORT_WINDOW)
+/// indices of a source apart: for many sources, none of whose packets comes
+/// later than that.
+pub type ShortProtector = ProtectorOf<2>;
+
+/// Protects the packets of one direction under one master key. A source takes
+/// the room of `WORDS` words of 64 indices, when its first packet is protected.
 ///
 /// An index is spent once per source (RFC 3711 §9.1, RFC 7714 §8.4). The
 /// packets may be numbered by another party: one whose number was used, that
 /// is a duplicate or another packet under the same number, is refused as
 /// [`Refusal::Repeated`], and one too far behind to tell as
-/// [`Refusal::TooOld`]. A late packet within [`REPLAY_WINDOW`] whose number
-/// was not used is protected.
+/// [`Refusal::TooOld`]. A late packet within the window, `WORDS` words, whose
+/// number was not used is protected.
 ///
 /// The highest number is believed: after a jump ahead, what goes on from
 /// before it is refused until it catches up, 2^15 packets at most, 11 minutes
@@ -39,14 +49,12 @@ pub(crate) struct Sent {
 /// checks a jump first (RFC 3550 appendix A.1), renumbers a source that starts
 /// again or gives it another SSRC, and lets in no SSRC it did not expect: each
 /// takes a place for good.
-///
-/// [`REPLAY_WINDOW`]: crate::REPLAY_WINDOW
-pub struct Protector {
+pub struct ProtectorOf<const WORDS: usize> {
     pub(crate) session: Session,
-    pub(crate) sources: Sources<Sent>,
+    pub(crate) sources: Sources<Sent<WORDS>>,
 }
 
-impl Protector {
+impl<const WORDS: usize> ProtectorOf<WORDS> {
     /// A context for `key`, of `max_sources` sources at most, each at rollover
     /// counter 0. No context ran under `key` before.
     ///
@@ -102,6 +110,11 @@ impl Protector {
     /// The sources that took a place, of the most the context was given.
     pub fn sources_held(&self) -> usize {
         self.sources.len()
+    }
+
+    /// Whether `ssrc` took a place, by a packet of either kind.
+    pub fn knows(&self, ssrc: Ssrc) -> bool {
+        self.sources.holds(ssrc)
     }
 
     /// The bytes protection adds to an RTP packet: the tag, and the key's MKI.
@@ -179,7 +192,7 @@ impl Protector {
     }
 }
 
-impl fmt::Debug for Protector {
+impl<const WORDS: usize> fmt::Debug for ProtectorOf<WORDS> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Protector")
             .field("suite", &self.session.suite)

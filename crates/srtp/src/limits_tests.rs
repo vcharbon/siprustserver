@@ -10,7 +10,7 @@ use rtp_wire::Ssrc;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::budget::Budget;
-use crate::index::{first_indices, Window, REPLAY_WINDOW};
+use crate::index::{first_indices, Recent, Window, REPLAY_WINDOW, SHORT_WINDOW};
 use crate::{MasterKey, Protector, Refusal, Suite, Unprotector};
 
 const SOURCE: Ssrc = Ssrc::new(0x5555_0001);
@@ -158,31 +158,40 @@ fn step() -> impl Strategy<Value = i64> {
     prop_oneof![4 => -80_i64..80, 2 => -1100_i64..1100, 1 => -5000_i64..5000]
 }
 
+/// A window of `WORDS` words answers as the set of every index taken does.
+fn is_the_set_of_indices_taken<const WORDS: usize>(
+    first: u64,
+    steps: &[i64],
+    len: u64,
+) -> Result<(), TestCaseError> {
+    let mut window = Recent::<WORDS>::default();
+    let mut taken = BTreeSet::new();
+    let mut index = first;
+    for step in steps {
+        let expected = match taken.last().copied() {
+            Some(highest) if index + len <= highest => Err(Refusal::TooOld),
+            _ if taken.contains(&index) => Err(Refusal::Repeated),
+            _ => Ok(()),
+        };
+        prop_assert_eq!(window.check(index), expected);
+        if expected.is_ok() {
+            window.take(index);
+            taken.insert(index);
+        }
+        let highest = taken.last().copied().unwrap_or(index);
+        index = highest.saturating_add_signed(*step);
+    }
+    Ok(())
+}
+
 proptest! {
-    /// The window answers as the set of every index taken does.
     #[test]
     fn the_window_is_the_set_of_indices_taken(
         first in 0_u64..10_000,
         steps in prop::collection::vec(step(), 1..200),
     ) {
-        let mut window = Window::default();
-        let mut taken = BTreeSet::new();
-        let mut index = first;
-        for step in steps {
-            let highest = taken.last().copied();
-            let expected = match highest {
-                Some(highest) if index + REPLAY_WINDOW <= highest => Err(Refusal::TooOld),
-                _ if taken.contains(&index) => Err(Refusal::Repeated),
-                _ => Ok(()),
-            };
-            prop_assert_eq!(window.check(index), expected);
-            if expected.is_ok() {
-                window.take(index);
-                taken.insert(index);
-            }
-            let highest = taken.last().copied().unwrap_or(index);
-            index = highest.saturating_add_signed(step);
-        }
+        is_the_set_of_indices_taken::<16>(first, &steps, REPLAY_WINDOW)?;
+        is_the_set_of_indices_taken::<2>(first, &steps, SHORT_WINDOW)?;
     }
 }
 

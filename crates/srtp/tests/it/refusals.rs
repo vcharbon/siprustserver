@@ -1,7 +1,10 @@
 //! Each refusal by its name, for every suite; after it the next good packet
 //! is taken, and what the refused one claimed changed nothing.
 
-use srtp::{Lifetime, Protector, Refusal, Suite, Unprotector, MAX_PACKET_LEN, REPLAY_WINDOW};
+use srtp::{
+    Lifetime, Protector, Refusal, ShortProtector, Suite, Unprotector, MAX_PACKET_LEN,
+    REPLAY_WINDOW, SHORT_WINDOW,
+};
 
 use crate::common::{
     ends, key, one_source, protected_rtcp, protected_rtp, rtcp, rtp, sources, unprotected_rtcp,
@@ -51,6 +54,25 @@ fn an_index_behind_the_window_is_refused_both_ways() {
 
         let edge = protected_rtp(&mut sender, &rtp(A, behind + 1)).expect("the window's last");
         assert_eq!(unprotected_rtp(&mut receiver, &edge), Ok(rtp(A, behind + 1)));
+    }
+}
+
+/// A short window refuses one behind its last, and seals its last once.
+#[test]
+fn an_index_behind_a_short_window_is_refused() {
+    let behind = 5000 - u16::try_from(SHORT_WINDOW).expect("a short window");
+    for suite in Suite::ALL {
+        let mut sender = ShortProtector::new(key(suite, 1), one_source());
+        let mut protected = |seq| {
+            let mut buffer = rtp(A, seq);
+            let len = buffer.len();
+            buffer.resize(len + sender.rtp_overhead(), 0);
+            sender.protect_rtp(&mut buffer, len).map(|_| ())
+        };
+        assert_eq!(protected(5000), Ok(()));
+        assert_eq!(protected(behind), Err(Refusal::TooOld));
+        assert_eq!(protected(behind + 1), Ok(()));
+        assert_eq!(protected(behind + 1), Err(Refusal::Repeated));
     }
 }
 
