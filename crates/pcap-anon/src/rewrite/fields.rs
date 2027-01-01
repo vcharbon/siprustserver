@@ -98,8 +98,7 @@ pub(crate) fn is_counter(input: &[u8], start: usize, end: usize) -> bool {
     if line.len() >= 2 && line[0].is_ascii_lowercase() && line[1] == b'=' {
         // An origin's session id and version are counters whatever they spell.
         let at = start - (line.as_ptr() as usize - input.as_ptr() as usize);
-        return (sdp_counter(line)
-            && !super::media_names::named(line).iter().any(|name| name.contains(&at)))
+        return (sdp_counter(line) && !super::media_names::names_at(line, at))
             || (line[0] == b'o' && super::origin_field(input, start, end).is_some());
     }
     header_name(input, start).is_some_and(|name| COUNTER_HEADERS.contains(&name.as_str()))
@@ -208,9 +207,12 @@ pub(crate) fn digit_runs(input: &[u8]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// The digits of the highest port, 65535.
+const MAX_PORT_WIDTH: usize = 5;
+
 /// Whether the run is the port of a hostport (module doc).
 fn is_port(input: &[u8], start: usize, end: usize) -> bool {
-    if start < 2 || input[start - 1] != b':' {
+    if start < 2 || input[start - 1] != b':' || end - start > MAX_PORT_WIDTH {
         return false;
     }
     let ends = input.get(end).is_none_or(|b| {

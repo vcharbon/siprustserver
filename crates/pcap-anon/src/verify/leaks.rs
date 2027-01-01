@@ -1,8 +1,9 @@
 //! The leak check that does not trust the harvest: it reads the anonymised
 //! document alone and judges it by the fakes the run wrote
 //! ([`crate::anonymize::Fakes`]). Every domain-shaped token, every address
-//! the scope maps, every word of free text (`words`), every digit run that
-//! is no protocol counter (`digits`) and every non-ASCII run, head and body
+//! the scope maps, every word of free text (`words`), everything a media
+//! line names (`media`), every digit run that is no protocol counter
+//! (`digits`) and every non-ASCII run, head and body
 //! alike, is identity-shaped, and so is every address the document names
 //! outside its messages (a hop's ends, a correlation's sockets, a media
 //! stream's source and destination); one that is neither a fake of the run, nor protocol
@@ -54,6 +55,7 @@ struct Tokens {
 }
 
 mod digits;
+mod media;
 mod words;
 
 /// What of `anonymised`, read under `reading`, the run's `fakes` do not
@@ -126,6 +128,10 @@ fn tokens(anonymised: &Flows, scope: &Scope, fakes: &Fakes, reading: &Reading) -
                     }
                 }
             }
+            let (named, numbers) =
+                media::unexplained(as_written.as_ref().unwrap_or(&raw), scope, fakes);
+            out.words.extend(named);
+            out.digits.extend(numbers);
             let read = decoded.as_ref().unwrap_or(&written);
             let unmedia = super::without_vocabulary(read, scope.bodies());
             out.digits.extend(digits::unexplained(&unmedia, fakes));

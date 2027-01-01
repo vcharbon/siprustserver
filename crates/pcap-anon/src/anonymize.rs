@@ -87,7 +87,7 @@ use crate::fake::Seed;
 use crate::model::Flows;
 use crate::plan::{Plan, MIN_KEY_WIDTH};
 use crate::rewrite::{DigitSubs, DisplaySubs};
-use crate::uui::{self, sites::redacted};
+use crate::uui;
 use stretches::outside;
 
 pub(crate) mod bodies;
@@ -98,6 +98,7 @@ mod document;
 pub mod fakes;
 mod guard;
 mod identifiers;
+mod media;
 mod memo;
 mod message_ids;
 pub mod names;
@@ -323,11 +324,7 @@ pub fn anonymize_in(
         .map(|p| p.clone().into_bytes())
         .collect();
     let payload_digits = |said: &[u8]| payload_subs.apply(said, None);
-    let uui_redacted = uuis
-        .iter()
-        .filter(|u| u.mapped(payload_digits).is_none())
-        .filter(|u| redacted(u.payload.as_bytes()) != u.payload.as_bytes())
-        .count();
+    let uui_redacted = payload_rewrite::redacted(&uuis, payload_digits);
     let raw_pairs: Vec<(Vec<u8>, Vec<u8>)> = strong_pairs
         .into_iter()
         .chain(payload_pairs)
@@ -353,17 +350,7 @@ pub fn anonymize_in(
         .collect();
     // No name's fake writes a number key as a whole digit run.
     let number_keys: HashSet<Vec<u8>> = number_fakes.keys().cloned().collect();
-    let mut phones: HashSet<Vec<u8>> = entries
-        .iter()
-        .filter(|e| e.class.starts_with("cc "))
-        .map(|e| e.original.clone().into_bytes())
-        .collect();
-    let composed_phones: Vec<Vec<u8>> = composed
-        .iter()
-        .filter(|(_, key)| phones.contains(key.as_bytes()))
-        .map(|(run, _)| run.clone().into_bytes())
-        .collect();
-    phones.extend(composed_phones);
+    let phones = phones(&entries, &composed);
     let raw_subs = DigitSubs::anchored(raw_pairs, weak_pairs, anchors)
         .standing_alone(&payloads)
         .mapping_phones_in_sdp(&phones);
@@ -416,6 +403,7 @@ pub fn anonymize_in(
         let mut out = head.to_vec();
         out.extend(id_pass.apply_outside(&named, &protected));
         message_id_pass.apply(&mut out);
+        media::rewrite(raw, &mut out, scope.bodies(), &name_pass, |v| raw_subs.apply(v, None));
         out
     };
     let rw_bytes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
@@ -466,6 +454,19 @@ pub fn anonymize_in(
         fakes,
         redacted_parts,
     })
+}
+
+/// The phone numbers of a document: every key recognised behind a CC, and
+/// every `composed` run that holds one.
+fn phones(entries: &[MappingEntry], composed: &[(String, String)]) -> HashSet<Vec<u8>> {
+    let keys: HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.class.starts_with("cc "))
+        .map(|e| e.original.as_str())
+        .collect();
+    let runs = composed.iter().filter(|(_, key)| keys.contains(key.as_str()));
+    let runs = runs.map(|(run, _)| run.as_str());
+    keys.iter().copied().chain(runs).map(|n| n.as_bytes().to_vec()).collect()
 }
 
 /// Whether a display name is left as found: `anonymous` (any case) or a

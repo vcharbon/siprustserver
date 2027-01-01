@@ -41,8 +41,8 @@
 //! bytes that decode to text by accident are shaped like anything.
 //!
 //! No check reads protocol text (a reason phrase, a Reason's or a Warning's
-//! text, a control-protocol attribute value, the line that states a media
-//! key): the rewrite never anonymises it, so every check blanks it by position first
+//! text, a control-protocol attribute value, a media key with the head of its
+//! line): the rewrite never anonymises it, so every check blanks it by position first
 //! (`without_protocol_text`).
 
 use std::collections::{HashMap, HashSet};
@@ -64,7 +64,6 @@ use crate::identities::{self, BodyTypes, Uui};
 use crate::model::Flows;
 use crate::passport;
 use crate::plan::{NumberClass, Plan, MIN_KEY_WIDTH};
-use crate::rewrite::media_names::format_number;
 use crate::rewrite::{origin_field, protocol_counter_run_at};
 
 /// `raw` with every protocol-text span ([`crate::rewrite::protocol_spans`])
@@ -141,8 +140,7 @@ pub fn survivor_sites(
 /// Every needle left in place in one reading of an anonymised datagram —
 /// `before` the same reading of the datagram before the rewrite, `keep` the
 /// CSeq value it states — with its offset in the reading. A phone-width
-/// needle left in an `o=` session field, or whole in an SDP format parameter,
-/// counts, a counter or not.
+/// needle left in an `o=` session field counts, a counter or not.
 fn left_in(
     reading: &[u8],
     before: Option<&[u8]>,
@@ -162,10 +160,10 @@ fn left_in(
         }
         let (end, exempt) = protocol_counter_run_at(hay, i, Some((&keep.0, &keep.1)));
         let run = std::str::from_utf8(&hay[i..end]).expect("digits are ASCII");
-        let phone_in_sdp = run.len() >= PHONE_WIDTH
+        let phone_session = run.len() >= PHONE_WIDTH
             && needles.get(run) == Some(&true)
-            && (origin_field(hay, i, end).is_some() || format_number(hay, i, end));
-        let counted = (!exempt || phone_in_sdp) && run.len() >= MIN_KEY_WIDTH;
+            && origin_field(hay, i, end).is_some();
+        let counted = (!exempt || phone_session) && run.len() >= MIN_KEY_WIDTH;
         if let Some((needle, _)) = needles.get_key_value(run).filter(|_| counted) {
             if before.is_none_or(|b| left_in_place(&haystack, i, end, &blanked, b)) {
                 found.push((haystack.datagram_offset(i), needle.clone()));
@@ -222,8 +220,7 @@ fn needles(raw: &Flows, plan: &Plan, types: &BodyTypes) -> HashMap<String, bool>
             let payloads = h.uuis.iter().filter(|_| as_written);
             let runs = payloads.flat_map(Uui::digit_runs);
             let inner: Vec<String> = claims.chain(runs).collect();
-            let formats = h.format_numbers.iter().filter(|n| plan.is_phone(n));
-            for user in h.numbers.iter().chain(&inner).chain(&h.digit_runs).chain(formats) {
+            for user in h.numbers.iter().chain(&inner).chain(&h.digit_runs) {
                 let Some(class) = plan.classify_any(user) else { continue };
                 let digits = user.strip_prefix('+').unwrap_or(user);
                 let width = digits.bytes().take_while(|b| b.is_ascii_digit()).count();

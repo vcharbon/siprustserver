@@ -17,7 +17,7 @@ use crate::rewrite::DigitSubs;
 /// Walk every datagram in capture order and collect the mapping inputs: number
 /// keys (via the plan's total classification, the string claims of every
 /// PASSporT payload, the digit runs of every User-to-User payload that
-/// reads and the phone numbers of the SDP format parameters included; keys already in the fake space are skipped — idempotence), the
+/// reads included; keys already in the fake space are skipped — idempotence), the
 /// raw non-frozen display names (`anonymous`, `urn:` names dropped), the
 /// payloads and the trunk ids dialed over. Display masking and the payload
 /// rewrites are deferred to [`anonymize`] because they need the resolved
@@ -96,7 +96,6 @@ pub(super) fn discover<'a>(
                 .chain(&claims.collect::<Vec<_>>())
                 .chain(&runs)
                 .chain(&h.digit_runs)
-                .chain(h.format_numbers.iter().filter(|n| plan.is_phone(n)))
             {
                 if user.eq_ignore_ascii_case("anonymous") {
                     continue;

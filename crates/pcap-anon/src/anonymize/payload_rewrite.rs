@@ -40,3 +40,10 @@ pub(super) fn pairs(
     }
     pairs
 }
+
+/// How many of `uuis` the rewrite redacts under the number mapping `digits`,
+/// one of masks alone left out.
+pub(super) fn redacted(uuis: &[Uui], digits: impl Fn(&[u8]) -> Vec<u8>) -> usize {
+    let masks = |u: &Uui| uui::sites::redacted(u.payload.as_bytes()) == u.payload.as_bytes();
+    uuis.iter().filter(|u| u.mapped(&digits).is_none() && !masks(u)).count()
+}

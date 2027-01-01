@@ -21,8 +21,7 @@
 //! length, a timer, the media lines of a description, an SDP `o=`
 //! sess-version whatever key it spells, so the version keeps its +1 step,
 //! RFC 3264 §8, and a sess-id but where a phone-width key spells it: that is
-//! the number, mapped alike in every offer, and so is a phone number that is a
-//! whole format parameter). The same digits as a user-part,
+//! the number, mapped alike in every offer). The same digits as a user-part,
 //! Call-ID or display run still map. Display names
 //! match in two forms — quoted, or unquoted and directly followed by optional
 //! whitespace then `<` — the longest name first at every position.
@@ -74,7 +73,7 @@ pub struct DigitSubs {
     /// beside it ([`DigitSubs::standing_alone`]).
     alone: Vec<bool>,
     /// Whether pattern `i` is a phone number, mapped even as an `o=` session
-    /// id or a format parameter ([`DigitSubs::mapping_phones_in_sdp`]).
+    /// id ([`DigitSubs::mapping_phones_in_sdp`]).
     phone: Vec<bool>,
     /// Whether any pattern is weak.
     has_weak: bool,
@@ -124,8 +123,7 @@ impl DigitSubs {
         DigitSubs { automaton, fakes, weak, anchor, keys, alone, phone, has_weak, has_anchor }
     }
 
-    /// Map `keys`, phone numbers, where one is an `o=` session id, or a run
-    /// of a format parameter whole ([`media_names::format_number`]): a field
+    /// Map `keys`, phone numbers, where one is an `o=` session id: a field
     /// that spells a phone number is that number.
     pub fn mapping_phones_in_sdp(mut self, keys: &HashSet<Vec<u8>>) -> DigitSubs {
         self.phone = self.keys.iter().map(|k| keys.contains(k)).collect();
@@ -213,8 +211,7 @@ impl DigitSubs {
                 _ => *judged.insert(Judged::around(input, start, keep)),
             };
             let phone = self.phone[id] && end - start >= PHONE_WIDTH;
-            let whole = start == run.start && end == run.end;
-            let counter = run.counter && !(phone && (run.sess_id || (run.format && whole)));
+            let counter = run.counter && !(phone && run.sess_id);
             // A percent escape's hex digits spell a byte, never a number.
             let escape = fields::in_escape(input, start) || fields::in_escape(input, end - 1);
             // An identifier is the identifier pass's alone.
@@ -255,14 +252,11 @@ impl DigitSubs {
 /// One digit run as the rewrite judges it.
 #[derive(Clone, Copy)]
 struct Judged {
-    start: usize,
     end: usize,
     counter: bool,
     /// An `o=` session id: one that spells a phone number is that number,
     /// mapped the same in every offer, so the origin's continuity holds.
     sess_id: bool,
-    /// A whole SDP format parameter ([`media_names::format_number`]).
-    format: bool,
 }
 
 impl Judged {
@@ -271,8 +265,7 @@ impl Judged {
         let (end, counter) = protocol_counter_run_at(input, at, keep);
         let start = digit_run_start(input, at);
         let sess_id = origin_field(input, start, end) == Some(OriginField::SessId);
-        let format = media_names::format_number(input, start, end);
-        Judged { start, end, counter, sess_id, format }
+        Judged { end, counter, sess_id }
     }
 }
 
