@@ -151,3 +151,20 @@ fn a_correlation_token_is_redacted_as_its_header_value() {
         wire(&out)
     );
 }
+
+/// Decimal digits under no stated encoding are a number as likely as hex:
+/// read as hex only where their text carries a number of its own, redacted
+/// where it spells chance letters (`UR2BR`).
+#[test]
+fn a_decimal_payload_whose_hex_spells_no_number_is_redacted() {
+    for line in ["User-to-User: 5552324252", "User-to-User: 5552324252;purpose=isdn-uui"] {
+        let raw = probe(line);
+        let (mut out, report) = anonymised(&raw);
+        let text = wire(&out);
+        assert!(text.contains(&line.replace("5552324252", "0000000000")), "{text}");
+        assert_eq!(counted(&raw, &out, &report), 0, "{text}");
+        let left = text.replace(line_of(&text, "User-to-User"), line);
+        set_wire(&mut out.legs[0].msgs[0], left.as_bytes());
+        assert!(counted(&raw, &out, &report) > 0, "{line}");
+    }
+}
