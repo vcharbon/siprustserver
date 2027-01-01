@@ -57,6 +57,13 @@ struct Before {
     receiving: Option<u64>,
 }
 
+/// Which side takes its RTP elsewhere than it did.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Moved {
+    pub(super) own: bool,
+    pub(super) far: bool,
+}
+
 /// What the packets of a leg came to, by reason.
 #[derive(Default, Clone)]
 pub(super) struct Counts {
@@ -86,18 +93,19 @@ pub(super) struct Contexts {
 impl Contexts {
     /// The keys of `settled` are in force from `now_ms`. One already in
     /// force keeps its counters; the system's before serves what is on its
-    /// way ([`ON_ITS_WAY_MS`]). Where the system `moved`, a new key starts its
-    /// session again (RFC 4568 §7.1.4), and else goes on in it.
+    /// way ([`ON_ITS_WAY_MS`]). A new key starts the session again where its
+    /// sender `moved`, the party's also where the system did (RFC 4568
+    /// §7.1.4), and else goes on in it.
     pub(super) fn follow(
         &mut self,
         settled: &Settled,
-        moved: bool,
+        moved: Moved,
         now_ms: u64,
     ) -> Result<(), SdesError> {
         let Settled { suite, own, far } = settled;
         let (own_key, far_key) = (own.key(*suite)?, far.key(*suite)?);
         if !self.sending.as_ref().is_some_and(|sending| sending.holds(&own_key)) {
-            let before = self.sending.as_ref().filter(|_| !moved);
+            let before = self.sending.as_ref().filter(|_| !(moved.own || moved.far));
             let on = before.and_then(|before| before.rekeyed(own_key).ok());
             let fresh = || Ok(Protector::new(own.key(*suite)?, SOURCES));
             let replaced = self.sending.replace(on.map_or_else(fresh, Ok)?);
@@ -117,7 +125,7 @@ impl Contexts {
                 (held.nth, held.by)
             }
             None => {
-                let before = self.receiving.first().filter(|_| !moved);
+                let before = self.receiving.first().filter(|_| !moved.far);
                 let on = before.and_then(|before| before.by.rekeyed(far_key).ok());
                 let fresh = || Ok(Unprotector::new(far.key(*suite)?, SOURCES));
                 (self.counts.far_keys, on.map_or_else(fresh, Ok)?)

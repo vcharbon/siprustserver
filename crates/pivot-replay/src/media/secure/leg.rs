@@ -10,7 +10,7 @@ use sip_clock::Clock;
 use sip_message::sniff;
 use sip_net_testkit::Beneath;
 
-use super::contexts::Contexts;
+use super::contexts::{Contexts, Moved};
 use super::description::covered;
 use super::description::{secured, Cover};
 use super::endpoint::SecureEndpoint;
@@ -25,14 +25,22 @@ pub(in crate::media) struct Secured {
     state: Mutex<State>,
 }
 
+/// Where each side last said it takes the leg's RTP, its keys settled.
+#[derive(Debug, Clone, Copy, Default)]
+struct Addresses {
+    far: Option<SocketAddr>,
+    /// The party's; `None` in it for the unspecified address, one it may move
+    /// to as to any other.
+    own: Option<Option<SocketAddr>>,
+}
+
 struct State {
     writer: Writer,
     exchange: Exchange,
     contexts: Contexts,
-    /// Where the system last said it takes the leg's RTP, its keys settled.
-    far: Option<SocketAddr>,
-    /// `far` as the latest offer found it.
-    far_before: Option<SocketAddr>,
+    at: Addresses,
+    /// `at` as the latest offer found it.
+    at_before: Addresses,
     faults: Vec<KeyFault>,
 }
 
@@ -42,8 +50,8 @@ impl Secured {
             writer: Writer::new(leg, srtp),
             exchange: Exchange::default(),
             contexts: Contexts::default(),
-            far: None,
-            far_before: None,
+            at: Addresses::default(),
+            at_before: Addresses::default(),
             faults: Vec::new(),
         };
         Arc::new(Self { clock, state: Mutex::new(state) })
@@ -117,7 +125,7 @@ impl State {
 
     /// Whether `far` takes the leg's RTP elsewhere than it did.
     fn moved(&self, far: &Stated) -> bool {
-        matches!((self.far, far.rtp), (Some(before), Some(now)) if before != now)
+        matches!((self.at.far, far.rtp), (Some(before), Some(now)) if before != now)
     }
 
     fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
@@ -128,7 +136,7 @@ impl State {
         if self.exchange.accepts(dir, wire) || answers_late {
             self.writer.accepted();
             self.contexts.accepted();
-            self.far_before = self.far;
+            self.at_before = self.at;
         }
     }
 
@@ -137,13 +145,13 @@ impl State {
     fn undo(&mut self, now_ms: u64) {
         self.writer.refused();
         self.contexts.undo(now_ms);
-        self.far = self.far_before;
+        self.at = self.at_before;
     }
 
     fn settles(&mut self, told: Option<Told>, dir: Dir, now_ms: u64) {
         if let Some(Told::Offered(_)) = &told {
             self.contexts.offered();
-            self.far_before = self.far;
+            self.at_before = self.at;
         }
         match (told, dir) {
             (Some(Told::Offered(offer)), Dir::In) => {
@@ -155,7 +163,7 @@ impl State {
                     return;
                 };
                 match of_answer(&own, &far) {
-                    Some(Ok(settled)) => self.follow(&settled, &far, now_ms),
+                    Some(Ok(settled)) => self.follow(&settled, &own, &far, now_ms),
                     Some(Err(fault)) => self.fault(Some(fault)),
                     None => {}
                 }
@@ -165,7 +173,7 @@ impl State {
                     return;
                 };
                 if let Some(settled) = of_offer(&far, &own, self.writer.suites()) {
-                    self.follow(&settled, &far, now_ms);
+                    self.follow(&settled, &own, &far, now_ms);
                 }
             }
             (Some(Told::Refused), _) => self.undo(now_ms),
@@ -173,9 +181,12 @@ impl State {
         }
     }
 
-    fn follow(&mut self, settled: &Settled, far: &Stated, now_ms: u64) {
-        let moved = self.moved(far);
-        self.far = far.rtp.or(self.far);
+    fn follow(&mut self, settled: &Settled, own: &Stated, far: &Stated, now_ms: u64) {
+        let moved = Moved {
+            own: self.at.own.is_some_and(|before| before != own.rtp),
+            far: self.moved(far),
+        };
+        self.at = Addresses { far: far.rtp.or(self.at.far), own: Some(own.rtp) };
         if let Err(why) = self.contexts.follow(settled, moved, now_ms) {
             self.fault(Some(KeyFault::of("unreadable-key", why.to_string())));
         }
