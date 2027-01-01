@@ -38,5 +38,6 @@ pub use runconfig::{CheckDisposition, ClockMode, MediaMode, RunConfig};
 pub use timing::RunTiming;
 pub use verdict::{
     Abandoned, ArrivalClaim, Arrived, CloseAct, CloseOwed, Failure, GatedOn, Informative,
-    LadderSide, RetransmitNote, RunVerdict, TimingNote, VerdictStatus, ViolationNote, Waived,
+    LadderSide, RequestCopies, RetransmitNote, RunVerdict, TimingNote, VerdictStatus,
+    ViolationNote, Waived,
 };

@@ -532,6 +532,18 @@ export const RetransmitNote = Schema.Struct({
 export interface RetransmitNote extends Schema.Schema.Type<typeof RetransmitNote> {}
 
 /**
+ * One request a party of an authored document sent again by its own timers
+ * (§6.9): the system left it unanswered past the first of them. It gates nothing.
+ */
+export const RequestCopies = Schema.Struct({
+  step: Schema.String,
+  leg: Schema.String,
+  /** The copies sent before its final, or in all where none came. */
+  copies: Schema.Int
+})
+export interface RequestCopies extends Schema.Schema.Type<typeof RequestCopies> {}
+
+/**
  * One timer-anchored dwell, declared against observed (§9.2). Every completed
  * `timer_linked` expect is listed: a window that hides what it swallowed is a
  * window nobody can audit.
@@ -583,6 +595,8 @@ export const RunVerdict = Schema.Struct({
   informative: Schema.optionalKey(Schema.Array(Informative)),
   waived: Schema.optionalKey(Schema.Array(Waived)),
   retransmits: Schema.optionalKey(Schema.Array(RetransmitNote)),
+  /** The requests the run sent again while the system left them without a final, in the order sent. */
+  request_copies: Schema.optionalKey(Schema.Array(RequestCopies)),
   timings: Schema.optionalKey(Schema.Array(TimingNote)),
   /** Every leg claimed by arrival order in place of its position claim, in the order the claims happened. */
   arrival_claims: Schema.optionalKey(Schema.Array(ArrivalClaim)),
