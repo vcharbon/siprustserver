@@ -15,7 +15,7 @@ use super::contexts::Contexts;
 use super::description::{covered, secured, Cover};
 use super::dialogs::{Dialogs, InForce, Session};
 use super::endpoint::SecureEndpoint;
-use super::exchange::{Answering, Asks, Crossed, DialogId, Exchange, Told};
+use super::exchange::{negotiates, Answering, Asks, Crossed, DialogId, Exchange, Told};
 use super::frames::Frames;
 use super::taken::{fault_of, of_answer, of_offer, Settled, Stated};
 use super::writer::{Held, Offer, Writer};
@@ -131,7 +131,8 @@ impl State {
     }
 
     fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
-        let Some(crossed) = self.exchange.crosses(dir, wire) else { return };
+        let crossed = negotiates(wire).then(|| self.exchange.crosses(dir, wire)).flatten();
+        let Some(crossed) = crossed else { return };
         let Crossed { dialog, told, asks, made_by } = crossed;
         match told {
             Some(Told::Offered(offer)) if dir == Dir::In => self.takes(&offer),

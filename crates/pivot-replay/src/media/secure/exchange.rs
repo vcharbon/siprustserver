@@ -108,6 +108,14 @@ pub(super) struct Crossed {
     pub(super) made_by: Option<u64>,
 }
 
+/// Whether the description of `wire` may be an offer or an answer: in any
+/// other method it states a capability (RFC 3261 §11.2, §13.2.1, RFC 3262 §5,
+/// RFC 3311 §5).
+pub(super) fn negotiates(wire: &[u8]) -> bool {
+    let method = sniff::cseq_method_token(wire);
+    matches!(method.as_deref(), Some("INVITE" | "ACK" | "PRACK" | "UPDATE"))
+}
+
 /// The exchanges of a leg so far. It has no `Debug`: descriptions hold keys.
 #[derive(Default)]
 pub(super) struct Exchange {
