@@ -420,13 +420,18 @@ impl Agent {
     /// keeps is held back, in arrival order, for the body's next receive.
     pub async fn sight_queued(&self) {
         while let Some(pkt) = self.ep.try_recv() {
-            let held = match self.parse(&pkt.raw) {
-                Err(e) => Some(Err(e)),
-                Ok(msg) => self.surface(&pkt, msg).await.map(Ok),
-            };
-            if let Some(held) = held {
-                self.holdback.lock().unwrap().push_back(held);
-            }
+            self.sight_held_back(&pkt).await;
+        }
+    }
+
+    /// Sight `pkt`, holding back what the TU view keeps of it.
+    pub(super) async fn sight_held_back(&self, pkt: &UdpPacket) {
+        let held = match self.parse(&pkt.raw) {
+            Err(e) => Some(Err(e)),
+            Ok(msg) => self.surface(pkt, msg).await.map(Ok),
+        };
+        if let Some(held) = held {
+            self.holdback.lock().unwrap().push_back(held);
         }
     }
 
