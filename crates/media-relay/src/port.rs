@@ -120,8 +120,8 @@ async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
     }
 }
 
-/// The next datagram of `endpoint`, or `stop`. `in_a_row` counts the
-/// datagrams had without a wait.
+/// `stop`, which a port that never runs dry does not put off, or the next
+/// datagram of `endpoint`. `in_a_row` counts the datagrams had without a wait.
 async fn next(
     endpoint: &dyn UdpEndpoint,
     stop: &mut oneshot::Receiver<()>,
@@ -129,15 +129,20 @@ async fn next(
 ) -> Next {
     let mut received = pin!(endpoint.recv());
     let mut stop = pin!(stop);
-    poll_fn(|cx| match received.as_mut().poll(cx) {
-        Poll::Ready(Some(packet)) => {
-            *in_a_row = in_a_row.saturating_add(1);
-            Poll::Ready(Next::Datagram(packet))
+    poll_fn(|cx| {
+        if stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Next::Over(Over::Asked));
         }
-        Poll::Ready(None) => Poll::Ready(Next::Over(Over::Deaf)),
-        Poll::Pending => {
-            *in_a_row = 0;
-            stop.as_mut().poll(cx).map(|_| Next::Over(Over::Asked))
+        match received.as_mut().poll(cx) {
+            Poll::Ready(Some(packet)) => {
+                *in_a_row = in_a_row.saturating_add(1);
+                Poll::Ready(Next::Datagram(packet))
+            }
+            Poll::Ready(None) => Poll::Ready(Next::Over(Over::Deaf)),
+            Poll::Pending => {
+                *in_a_row = 0;
+                Poll::Pending
+            }
         }
     })
     .await
