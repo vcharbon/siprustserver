@@ -228,3 +228,7 @@ mod tests;
 #[cfg(test)]
 #[path = "talking/secured_tests.rs"]
 mod secured_tests;
+
+#[cfg(test)]
+#[path = "talking/refused_tests.rs"]
+mod refused_tests;
