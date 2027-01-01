@@ -183,7 +183,7 @@ async fn a_2xx_after_a_late_offer_was_answered_states_the_key_in_force() {
     end.crosses(Dir::In, &update);
     let second = end.carried(Carrier::Response("UPDATE"), &own);
     end.crosses(Dir::Out, &answer(200, "3 UPDATE", &second));
-    let last = end.carried(response, &own);
+    let last = end.carried(response, &sdp(PARTY, "0", "a=ptime:20\r\n"));
     end.crosses(Dir::Out, &answer(200, "1 INVITE", &last));
     let key_in = |description: &str| read(description).1.remove(0).2;
     assert!(key_in(&second) != key_in(&early), "the system moved");

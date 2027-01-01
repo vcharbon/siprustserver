@@ -49,3 +49,25 @@ async fn a_key_stated_again_with_an_mki_is_the_same_key() {
         assert!(failures(&run, &trace).is_empty(), "{status}: {:?}", failures(&run, &trace));
     }
 }
+
+/// The system states another key and then its first again: that one knows the
+/// packets it took, and one of them sent again is refused as such.
+#[tokio::test(start_paused = true)]
+async fn a_key_that_comes_back_knows_the_packets_it_took() {
+    let end = End::under(&[SUITE]).await;
+    end.offers();
+    end.answered(1, &keyed(""));
+    let mut by = protector("");
+    let first: Vec<_> = (1..=10).map(|seq| protected(&mut by, &packet(0xB, seq))).collect();
+    end.sent(first.clone()).await;
+    for (cseq, offer) in [(2, stated(&crypto("1", &key(SUITE, 8)))), (3, keyed(""))] {
+        end.crosses(Dir::In, &invite(cseq, true, &offer));
+        let own = end.writes("", Turn::Answer(offer.as_bytes()));
+        end.crosses(Dir::Out, &answer(200, &format!("{cseq} INVITE"), &own));
+    }
+    end.sent(first).await;
+    end.sent((11..=40).map(|seq| protected(&mut by, &packet(0xB, seq)))).await;
+    let (run, trace) = end.ended().await;
+    assert_eq!(recorded_to(&trace, PARTY), 40);
+    assert_eq!(srtp_of(&run).refused, [("repeated".to_string(), 10)].into());
+}
