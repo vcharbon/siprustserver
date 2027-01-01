@@ -495,4 +495,6 @@ mod refusal_probe_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod uui_probe_tests;
+#[cfg(test)]
 mod vocabulary_probe_tests;
