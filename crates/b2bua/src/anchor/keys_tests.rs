@@ -205,3 +205,22 @@ fn a_key_granted_goes_once_no_record_names_it_any_more() {
     worker.settle(&call);
     assert_eq!(worker.held(), 0, "named no more");
 }
+
+/// Octets past the body a datagram's message declares (RFC 3261 §18.3) are
+/// no part of it, and are not kept beside it: no key they state is traced,
+/// whether the message states one or not.
+#[test]
+fn what_follows_a_message_in_its_datagram_is_not_kept() {
+    let worker = keys();
+    for lines in [vec![], vec![offered(1, &params(1))]] {
+        let (_, alone) = arrived(&lines);
+        let follows = format!("{}\r\n", offered(1, &params(2)));
+        let mut datagram: Bytes = [&alone[..], follows.as_bytes()].concat().into();
+        let read = sip_message::CustomParser::new().parse(&datagram).unwrap();
+        let mut message = Box::new(read);
+        worker.seal(&mut message, &mut datagram).unwrap();
+        let kept = String::from_utf8_lossy(&datagram);
+        assert!(!kept.contains("inline:"), "a key past the message is kept");
+        assert_eq!(body_of(&datagram), Some(&**message.body()), "the message alone");
+    }
+}
