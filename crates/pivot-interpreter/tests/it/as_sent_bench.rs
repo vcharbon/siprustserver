@@ -78,8 +78,20 @@ impl Bench {
         std::fs::write(self.dir.join("resources").join(name), bytes).expect("a resource");
     }
 
-    /// Run `flow` over alice's `legs`, `extra` the document's further fields.
+    /// Run `flow` over alice's `legs`, `extra` the document's further fields, against a
+    /// system that reports no active call.
     pub async fn run(&self, legs: &[&str], flow: Vec<Value>, extra: Value) -> Outcome {
+        self.run_against(&Idle, legs, flow, extra).await
+    }
+
+    /// [`run`](Self::run) against the system `sut` states.
+    pub async fn run_against(
+        &self,
+        sut: &dyn Sut,
+        legs: &[&str],
+        flow: Vec<Value>,
+        extra: Value,
+    ) -> Outcome {
         let legs: Vec<Value> =
             legs.iter().map(|leg| json!({ "actor": "uac1", "dir": "out", "id": leg })).collect();
         let mut document = json!({
@@ -118,7 +130,7 @@ impl Bench {
             hangup: self.hangup.clone(),
             reader: std::sync::Arc::new(sip_message::CustomParser::built()),
         };
-        pivot_interpreter::replay(document, config, lane, &Idle, &self.dir.join("bundle"))
+        pivot_interpreter::replay(document, config, lane, sut, &self.dir.join("bundle"))
             .await
             .expect("the run replays and leaves its bundle")
     }

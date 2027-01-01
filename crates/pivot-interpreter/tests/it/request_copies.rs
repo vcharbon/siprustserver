@@ -7,7 +7,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use pivot_interpreter::{Dir, Outcome};
+use pivot_interpreter::{Dir, Failure, Outcome, RequestCopies};
 use pivot_schema::case::Origin;
 use pivot_schema::PivotV3;
 use scenario_harness::{Agent, Harness, Inbound, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
@@ -72,6 +72,21 @@ async fn next(sys: &Agent, method: &str) -> Box<ServerTxn> {
     }
 }
 
+/// Answers `taken` 200 as its next copy, `rung_ms` after the last one taken, is on its way:
+/// that copy draws the same 200 (RFC 3261 §17.2.2).
+async fn answers_across_a_copy(sys: &Agent, taken: &mut ServerTxn, rung_ms: u64) {
+    tokio::time::sleep(Duration::from_millis(rung_ms - SIMULATED_TRANSIT_DELAY_MS)).await;
+    taken.respond(200, "OK").await;
+    let method = taken.request().method().to_string();
+    next(sys, &method).await;
+    taken.respond(200, "OK").await;
+}
+
+/// What the verdict says of the step `asked`, sent again `copies` times.
+fn copied(copies: u32) -> RequestCopies {
+    RequestCopies { step: "asked".to_string(), leg: "A".to_string(), copies }
+}
+
 /// When alice sent each copy of the step `id`, the first included, in ms from it.
 fn sendings(outcome: &Outcome, id: &str) -> Vec<u64> {
     let legs = outcome.recording.legs();
@@ -100,6 +115,7 @@ async fn a_request_the_system_forgets_is_sent_again_until_its_final() {
     let first = legs["A"].iter().find(|m| m.step.as_deref() == Some("asked")).expect("the BYE");
     let copies = legs["A"].iter().filter(|m| m.repeat_of == Some(first.seq)).count();
     assert_eq!(copies, 3, "each copy names the request it repeats");
+    assert_eq!(outcome.verdict.request_copies, [copied(3)], "the verdict says it");
     bench.h.finish().await;
 }
 
@@ -113,12 +129,13 @@ async fn a_request_never_answered_is_sent_until_timer_f_and_no_longer() {
 
     let at = [0, 500, 1_500, 3_500, 7_500, 11_500, 15_500, 19_500, 23_500, 27_500, 31_500];
     assert_eq!(sendings(&outcome, "asked"), at);
+    assert_eq!(outcome.verdict.request_copies, [copied(10)]);
     let _ = bench.h.finish_collecting().await;
 }
 
 /// A provisional sets Timer E to T2 from its next firing on, and a system that took a copy
-/// sends its latest provisional again (RFC 3261 §17.2.2): neither it nor the final it may
-/// send again is an arrival the flow did not script.
+/// sends its latest response again (RFC 3261 §17.2.2): neither the provisional nor the final
+/// is then an arrival the flow did not script. A request answered in time is no finding.
 #[tokio::test(start_paused = true)]
 async fn a_provisional_slows_the_copies_and_what_they_draw_again_is_no_finding() {
     let bench = Bench::over_datagrams("provisional", WHY).await;
@@ -135,14 +152,14 @@ async fn a_provisional_slows_the_copies_and_what_they_draw_again_is_no_finding()
             next(&bench.sys, "INFO").await;
             info.respond(183, "Session Progress").await;
         }
-        info.respond(200, "OK").await;
-        info.respond(200, "OK").await;
+        answers_across_a_copy(&bench.sys, &mut info, 4_000).await;
         next(&bench.sys, "BYE").await.respond(200, "OK").await;
     };
     let (outcome, ()) = tokio::join!(bench.run(&["A"], flow, json!({})), system);
 
     assert_ok(&outcome);
-    assert_eq!(sendings(&outcome, "asked"), [0, 500, 4_500]);
+    assert_eq!(sendings(&outcome, "asked"), [0, 500, 4_500, 8_500]);
+    assert_eq!(outcome.verdict.request_copies, [copied(3)]);
     bench.h.finish().await;
 }
 
@@ -177,20 +194,15 @@ async fn a_cancel_the_system_forgets_is_sent_again() {
     bench.h.finish().await;
 }
 
-/// Alice's BYE, a copy of it sent, is answered again on that copy once the flow is over,
-/// in the silence the document states: `answers` finals in all.
-async fn answered_in_the_silence(name: &str, answers: usize) -> Outcome {
+/// Alice's BYE, answered by `system`, its flow over at the first 200 and the document
+/// stating 5 s of silence from there.
+async fn bye_then_silence(name: &str, system: impl AsyncFnOnce(&Agent)) -> Outcome {
     let bench = Bench::over_datagrams(name, WHY).await;
     let mut flow = call_then(&bench, json!({ "method": "BYE" }));
     flow.push(awaits("s5", "step:asked", 200, "BYE"));
     let system = async {
         takes_the_call(&bench.sys).await;
-        let mut bye = next(&bench.sys, "BYE").await;
-        next(&bench.sys, "BYE").await;
-        for _ in 0..answers {
-            bye.respond(200, "OK").await;
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        system(&bench.sys).await;
     };
     let silent = json!({ "postconditions": { "silent_ms": 5_000 } });
     let (outcome, ()) = tokio::join!(bench.run(&["A"], flow, silent), system);
@@ -198,11 +210,59 @@ async fn answered_in_the_silence(name: &str, answers: usize) -> Outcome {
     outcome
 }
 
+/// The silence of `outcome` was broken, and nothing else failed.
+fn assert_silence_broken(outcome: &Outcome) {
+    let failures = &outcome.verdict.failures;
+    assert!(matches!(failures[..], [Failure::DatagramAfterFlow { .. }]), "{failures:#?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_answer_a_copy_draws_breaks_no_silence_and_one_more_does() {
-    assert_ok(&answered_in_the_silence("drawn-in-the-silence", 2).await);
-    let outcome = answered_in_the_silence("one-too-many-in-the-silence", 3).await;
-    assert_eq!(outcome.verdict.failures.len(), 1, "{:#?}", outcome.verdict.failures);
+    let drawn = bye_then_silence("drawn-in-the-silence", async |sys| {
+        let mut bye = next(sys, "BYE").await;
+        answers_across_a_copy(sys, &mut bye, 500).await;
+    });
+    assert_ok(&drawn.await);
+    let one_more = bye_then_silence("one-too-many-in-the-silence", async |sys| {
+        let mut bye = next(sys, "BYE").await;
+        answers_across_a_copy(sys, &mut bye, 500).await;
+        bye.respond(200, "OK").await;
+    });
+    assert_silence_broken(&one_more.await);
+}
+
+/// The system forgets the BYE and answers its copy: the same 200 sent 4 s later answers
+/// neither.
+#[tokio::test(start_paused = true)]
+async fn an_answer_sent_again_long_after_the_last_copy_breaks_the_silence() {
+    let outcome = bye_then_silence("repeated-late-in-the-silence", async |sys| {
+        next(sys, "BYE").await;
+        let mut copy = next(sys, "BYE").await;
+        copy.respond(200, "OK").await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        copy.respond(200, "OK").await;
+    });
+    assert_silence_broken(&outcome.await);
+}
+
+/// A flow that ends on alice's BYE still sends it again while the system holds the call.
+#[tokio::test(start_paused = true)]
+async fn a_request_the_flow_ends_on_is_sent_again_in_the_settle() {
+    let bench = Bench::over_datagrams("forgotten-at-the-end", WHY).await;
+    let flow = call_then(&bench, json!({ "method": "BYE" }));
+    let sut = ScriptedSystem::default();
+    let system = async {
+        takes_the_call(&bench.sys).await;
+        next(&bench.sys, "BYE").await;
+        next(&bench.sys, "BYE").await.respond(200, "OK").await;
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let run = bench.run_against(&sut, &["A"], flow, json!({}));
+    let (outcome, ()) = tokio::join!(run, system);
+
+    assert_ok(&outcome);
+    assert_eq!(sendings(&outcome, "asked"), [0, 500]);
+    bench.h.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
