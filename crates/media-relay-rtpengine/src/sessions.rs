@@ -81,7 +81,7 @@ pub(crate) struct Session {
     pub(crate) suites: Vec<SrtpSuite>,
     /// Whether a renewal began and did not succeed: no side is stated.
     pub(crate) unfinished: bool,
-    /// Whether its release was asked.
+    /// Whether its release was asked, or given up unsent.
     pub(crate) releasing: bool,
 }
 
@@ -95,6 +95,12 @@ impl Session {
     /// profile, and its replies are checked.
     pub(crate) fn is_keyed(&self) -> bool {
         !self.suites.is_empty() || self.unfinished
+    }
+
+    /// Whether it may be forgotten: its media was never secured, or its
+    /// release was asked.
+    fn may_go(&self) -> bool {
+        !self.is_keyed() || self.releasing
     }
 
     pub(crate) fn facing(&self, side: Side) -> &Facing {
@@ -190,12 +196,15 @@ impl Sessions {
         self.held.contains_key(name) || self.held.len() < self.max || self.forgettable().is_some()
     }
 
-    /// The oldest session that may be forgotten: one whose media was never
-    /// secured, or whose release was asked.
+    /// The secured sessions held: none is forgotten for another.
+    pub(crate) fn secured_held(&self) -> u64 {
+        let held = self.held.values().filter(|(_, session)| !session.may_go()).count();
+        u64::try_from(held).unwrap_or(u64::MAX)
+    }
+
+    /// The oldest session that may be forgotten.
     fn forgettable(&self) -> Option<u64> {
-        let may_go = |name: &String| {
-            self.get(name).is_none_or(|session| !session.is_keyed() || session.releasing)
-        };
+        let may_go = |name: &String| self.get(name).is_none_or(Session::may_go);
         self.by_age.iter().find(|(_, name)| may_go(name)).map(|(age, _)| *age)
     }
 

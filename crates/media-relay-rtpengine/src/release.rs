@@ -11,11 +11,7 @@ use crate::port::RtpenginePort;
 
 impl RtpenginePort {
     pub(crate) async fn release(&self, session: &str) -> Result<Answer, Unreachable> {
-        self.sessions(|sessions| {
-            if let Some(session) = sessions.get_mut(session) {
-                session.releasing = true;
-            }
-        });
+        self.releasing(session);
         let raw = self.command(session, Slot::Release, &Request::delete(session)).await?;
         let frame = released_frame(&raw).map_err(|e| self.unreadable(e.to_string()))?;
         let outcome = reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))?;
@@ -52,6 +48,16 @@ impl RtpenginePort {
             Answer::Refused(_) | Answer::Taken => Counters::bump(&self.counters.refused),
         }
         Ok(answer)
+    }
+
+    /// The release of `session` is asked, or given up: nothing more is stated
+    /// of it, and it may be forgotten.
+    pub(crate) fn releasing(&self, session: &str) {
+        self.sessions(|sessions| {
+            if let Some(session) = sessions.get_mut(session) {
+                session.releasing = true;
+            }
+        });
     }
 }
 

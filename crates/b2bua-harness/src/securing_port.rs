@@ -306,6 +306,10 @@ impl AnchorPort for FakeSecuringPort {
         self.inner.send(&AnchorCommand::Far(plain)).await
     }
 
+    fn release_given_up(&self, session: &str) {
+        self.inner.release_given_up(session);
+    }
+
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
         self.inner.list().await
     }

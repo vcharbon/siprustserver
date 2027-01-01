@@ -143,9 +143,10 @@ impl RtpenginePort {
         Ok((Arc::new(port), reader))
     }
 
-    /// What the port counted.
+    /// What the port counted, and holds secured now.
     pub fn counters(&self) -> PortCounters {
-        self.counters.snapshot()
+        let secured_held = self.sessions(|sessions| sessions.secured_held());
+        PortCounters { secured_held, ..self.counters.snapshot() }
     }
 
     /// The address the control socket is bound on.
@@ -417,6 +418,10 @@ impl AnchorPort for RtpenginePort {
             }
             AnchorCommand::Release(release) => self.release(&release.session).await,
         }
+    }
+
+    fn release_given_up(&self, session: &str) {
+        self.releasing(session);
     }
 
     async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {

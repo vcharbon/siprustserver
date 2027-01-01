@@ -24,7 +24,7 @@ pub(crate) struct Counters {
     pub(crate) channel_closed: AtomicU64,
 }
 
-/// What the port counted since it started.
+/// What the port counted since it started, and the secured sessions it holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PortCounters {
     /// The sessions the relay granted an opening of: an opening of a session
@@ -68,6 +68,10 @@ pub struct PortCounters {
     pub dispatch_panics: u64,
     /// 1 once the control endpoint closed: the port then fails closed.
     pub channel_closed: u64,
+    /// The sessions with a secured side held now, their release neither asked
+    /// nor given up. At `Settings::granted_max` of them no opening with a
+    /// secured side is granted.
+    pub secured_held: u64,
 }
 
 impl Counters {
@@ -95,6 +99,7 @@ impl Counters {
             reports_unread: read(&self.reports_unread),
             dispatch_panics: read(&self.dispatch_panics),
             channel_closed: read(&self.channel_closed),
+            secured_held: 0,
         }
     }
 }

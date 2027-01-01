@@ -533,10 +533,11 @@ impl CommandQueue {
         }
     }
 
-    /// Hand the record of each release `names` gives up to the record
-    /// buffer, given up now.
+    /// Tell the port of each release `names` gives up, and hand its record to
+    /// the record buffer, given up now.
     fn record_given_up(&self, names: Vec<Arc<str>>) {
         for name in names {
+            self.port.release_given_up(&name);
             self.record(&Release::new(&*name), SessionEnd::GivenUp, SessionReport::default());
         }
     }
