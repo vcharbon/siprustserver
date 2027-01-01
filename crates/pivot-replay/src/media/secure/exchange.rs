@@ -24,8 +24,7 @@ impl DialogId {
     }
 }
 
-/// The latest request of a method one way of a dialog, its description, and
-/// whether that is an offer.
+/// A request, its description, and whether that is an offer.
 struct Asked {
     /// Its place among the requests and the late offers of the leg.
     place: u64,
@@ -35,7 +34,7 @@ struct Asked {
     cseq: Option<u32>,
     stated: Option<Vec<u8>>,
     offers: bool,
-    /// Whether it had a final response.
+    /// Whether it had a final response, or is an ACK, which has none.
     ended: bool,
 }
 
@@ -118,7 +117,8 @@ pub(in crate::media) fn negotiates(wire: &[u8]) -> bool {
 pub(in crate::media) struct Exchange {
     /// The places taken so far, by a request or a late offer.
     places: u64,
-    /// The latest last.
+    /// The latest last: of each method one way of a dialog those that await
+    /// their final response, and the latest.
     asked: Vec<Asked>,
     late: Vec<Late>,
 }
@@ -131,7 +131,8 @@ impl Exchange {
     }
 
     /// [`answered_by`](Self::answered_by), and what the offer belongs to: the
-    /// latest the carrier may answer, whichever dialog it is of.
+    /// latest the carrier may answer, whichever dialog it is of, one that
+    /// awaits its final response first.
     pub(super) fn answering(&self, dir: Dir, carrier: Carrier<'_>) -> Option<Answering<'_>> {
         let late = self.late.last().filter(|late| late.dir != dir);
         match carrier {
@@ -140,7 +141,9 @@ impl Exchange {
             Carrier::Request(_) => None,
             Carrier::Response(method) => {
                 let of = |a: &&Asked| a.dir != dir && a.method == method;
-                self.asked.iter().rev().find(of)?.answering()
+                let asked = || self.asked.iter().rev().filter(of);
+                let open = asked().find(|asked| asked.offers && !asked.ended);
+                open.or_else(|| asked().next())?.answering()
             }
         }
     }
@@ -165,8 +168,8 @@ impl Exchange {
     }
 
     /// What `wire`, crossing the leg in `dir`, does. Nothing is told of a
-    /// request sent again, of a response to no request of the leg's latest,
-    /// nor of the description in a refusal or in an ACK that answers nothing.
+    /// request sent again, of a response to no request held, nor of the
+    /// description in a refusal or in an ACK that answers nothing.
     pub(in crate::media) fn crosses(&mut self, dir: Dir, wire: &[u8]) -> Option<Crossed> {
         let stated = sniff::session_description(wire).map(<[u8]>::to_vec);
         let (method, cseq) = (sniff::cseq_method_token(wire)?, sniff::cseq_number(wire));
@@ -208,12 +211,8 @@ impl Exchange {
         stated: Option<Vec<u8>>,
     ) -> Option<Crossed> {
         let of = |a: &Asked| a.dir == dir && a.method == method && a.dialog == dialog;
-        let latest = self.asked.iter().position(of);
-        let again = |at| {
-            let asked: &Asked = &self.asked[at];
-            asked.cseq == cseq && asked.stated == stated
-        };
-        if latest.is_some_and(again) {
+        let is_again = |a: &Asked| of(a) && a.cseq == cseq && a.stated == stated;
+        if self.asked.iter().any(is_again) {
             return None;
         }
         let place = self.next_place();
@@ -224,20 +223,11 @@ impl Exchange {
         if method == "INVITE" {
             self.late.clear();
         }
-        if let Some(at) = latest {
-            self.asked.remove(at);
-        }
+        self.asked.retain(|asked| !(of(asked) && asked.ended));
+        let ended = method == "ACK";
         let offers = matches!(told, Some(Told::Offered { .. }));
-        let asked = Asked {
-            place,
-            dir,
-            dialog: dialog.clone(),
-            method,
-            cseq,
-            stated,
-            offers,
-            ended: false,
-        };
+        let asked =
+            Asked { place, dir, dialog: dialog.clone(), method, cseq, stated, offers, ended };
         self.asked.push(asked);
         Some(Crossed { dialog, told, asks: None, made_by })
     }
