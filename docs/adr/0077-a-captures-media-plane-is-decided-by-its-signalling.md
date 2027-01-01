@@ -105,5 +105,4 @@ has no bind. Its only statement of where media flows is its own signalling.
 - A capture sees no delivery: an answer holds for both ends from its capture instant, and
   no packet in is owed forwarding, so a packet an element kept is a note, never a breach.
 - Screened wrong: a fork whose two branches state descriptions, and a serial retry whose
-  failed branch stated one
-  ([appendix](appendix/0077-a-captures-media-plane-is-decided-by-its-signalling.md)).
+  failed branch stated one (`chain.rs`, `steps`).

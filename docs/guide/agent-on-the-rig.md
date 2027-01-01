@@ -66,7 +66,7 @@ it is not there, the agent loses time on calls that your system answers with 404
    Change the addresses in the files of your lane if another program uses them.
 
 The first start writes a token in `.siprig/mcp-token`. Only your user can read the file, and git
-ignores it.
+ignores it. To use another file, write `token_file = "<path>"` below `[mcp]` in `rig.toml`.
 
 **The token is a shell.** The holder of the token can run any command as the user of the site,
 with no sandbox. Keep the token private. To change it, delete the file and use
@@ -238,7 +238,8 @@ your workspace: the parties send their audio directly to each other.
 | Run any command as the user of the site | Where the command writes |
 
 A session keeps the system of a lane on between two runs, for 4 hours. A session with no call for
-8 hours closes. `lane_idle` and `session_idle` in `rig.toml` change these times. If the
+8 hours closes. `lane_idle` and `session_idle` below `[mcp]` in `rig.toml` change these times, such as
+`lane_idle = "45m"`. If the
 agent loses its connection, the session goes on, and the agent finds it again by its name. `restart`
 and `down` end each session.
 

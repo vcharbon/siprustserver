@@ -4,8 +4,7 @@
 
 **Owner:** `ts/delta-rules/` (the rule type, the engine, the readings, the lane lists, the
 overlap graph, the rules page), `ts/rfc-delta-rules/` (the generic rows, their order and the
-facts they read), `ts/bless/` (the post-run bless). The readings, the stack-owned values and
-a worked placement: [appendix](appendix/0062-delta-rules-run-on-a-generic-engine.md).
+facts they read), `ts/bless/` (the post-run bless).
 
 ## Context
 
@@ -34,7 +33,7 @@ ingress gate; a delta rule names a difference between a replay and its reference
    any archive it keeps, and lists each pair of rules seen naming one probe, with the pair's
    winner. The deployment checks that list in as a golden file and a test regenerates it: an edit
    that changes a winner fails, naming the pair.
-3. **The readings a predicate is written with** are the engine's (appendix). A reading that
+3. **The readings a predicate is written with** are the engine's. A reading that
    names a deployment's header vocabulary, mode or leg roles stays with the deployment.
 4. **What a deployment supplies:**
    - its case-facts type, read once per cell;
@@ -51,7 +50,7 @@ ingress gate; a delta rule names a difference between a replay and its reference
 5. **The generic rows** (`@sip/rfc-delta-rules`) name a difference in RFC or 3GPP terms, of
    one of three kinds:
    - a value or an outcome an RFC leaves to the sending stack or to arrival order, arising
-     on any B2BUA replay of any capture (appendix);
+     on any B2BUA replay of any capture;
    - a break of a named RFC clause by the captured side, which the replayed system may keep or
      reproduce;
    - the documented behaviour of this repository's B2BUA or replay rig, citing in place of a
@@ -60,8 +59,8 @@ ingress gate; a delta rule names a difference between a replay and its reference
    The one exception: a third-party stack's behaviour that breaks no named clause is a row only
    where a reference-pack capture needs it. A row moves here once it is generic. No row
    here names a break by the replayed system itself: a deployment states those. Each row cites
-   its clause or ADR in `why` and `rfc` and carries no lane note; its fixtures follow the
-   appendix. A fact one row reads lives beside it; a fact moves to the engine only when an RFC
+   its clause or ADR in `why` and `rfc` and carries no lane note; its fixtures use 555 numbers
+   and RFC 5737 addresses. A fact one row reads lives beside it; a fact moves to the engine only when an RFC
    states it and two rows here read it. A header list lives beside its rows and cites its RFC
    or 3GPP clause, or is named a grouping.
 6. **Upstream orders its rows.** `@sip/rfc-delta-rules` states its sections, their order and
@@ -82,13 +81,14 @@ ingress gate; a delta rule names a difference between a replay and its reference
    - It audits a passing cell and files each finding against its rule, never the cell.
    - A cell file that will not read is logged and read as absent: the verdict stands.
 9. **A campaign cell's shape failures are explained by the ready classifier** where its pack
-   and lane name a list; it never judges the cell (appendix §9).
+   and lane name a list; it never judges the cell, and reads its shape and retransmission
+   probes alone.
 
 ## Considered and rejected
 
 - **A priority per row, or upstream sections placed whole.** A deployment's row may win over a
   generic row on some probes and lose to it on others, and may need to sit between two generic
-  rows of one section (appendix).
+  rows of one section.
 - **The generic rows as one block ahead of the deployment's.** Some deployment rows (an
   exchange the stack answers itself, a dialog's own address) win over generic rows. A block
   would move those winners.

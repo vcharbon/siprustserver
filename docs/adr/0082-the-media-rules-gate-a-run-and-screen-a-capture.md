@@ -5,7 +5,7 @@
 **Owner:** the rules in `crates/rtp-rules`; the descriptions a run's SIP states in
 `crates/sip-message/src/sdp_stream.rs`; the gate in
 `crates/scenario-harness/src/agent/media_gate.rs`, `media_signalling.rs` and `media_rounds.rs`.
-Each kind, its rule and its level: [appendix](appendix/0082-the-media-rules-gate-a-run-and-screen-a-capture.md).
+Each kind, its rule and its level: `crates/rtp-rules/src/rule.rs`.
 
 ## Context
 
@@ -79,18 +79,19 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
     A flow's measure is three judgements, each against its own thresholds in the run's measure
     quality (`Harness::measure_quality`), the worst the verdict: the cut at the start, the
     longest silence in the middle, the total lost in the middle by its ratio to what was owed.
-    The figures, the findings and how they are charged: appendix.
+    The cut and the loss in the middle are two findings, each waived alone, charged as the rule
+    they break charges them.
 12. **Every allowance states what justifies it and is bounded by exactly that**: one packet,
     or one frame, beyond the bound fails a test. A cut waiver covers the packets that reached the
     element by the instant, inclusive, the answer of the transaction the test names, which opens
     the way, reached the system (`WaiverScope::cut_until_answered`; the harness derives it). The
     suites whose relay is simulated hold a measure that allows nothing
-    (`Harness::simulated_relay`). The rest of this rule and the allowance table: appendix.
+    (`Harness::simulated_relay`).
 
 ## Consequences
 
 - A simulated party that breaks a rule on purpose waives it on that party, as a SIP fixture does.
 - A description's formats apply run-wide: a payload type bound by one session's `rtpmap` is read
   so in every flow. `a=ptime` is not read; the timestamp-against-time check covers a wrong one.
-- What a checker cannot see ahead, what a record keeps, and pairs judged without their calls:
-  the limits are in the appendix.
+- The checker reads no packet ahead, a record keeps no CSRC nor header extension, and a pair is
+  judged without its call: each limit is stated where the code meets it.

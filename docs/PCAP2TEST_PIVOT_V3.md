@@ -826,7 +826,7 @@ for it plays one PCMU stream each way.
   the payload type its own endpoint plays, the one its leg negotiated. Both stand on the
   recording's clock. The listener is the peer leg whose audio holds the most frames of the
   stream; a frame is heard where its copy plays, at or after the instant it was sent
-  (ADR-0082 appendix, the measure). The figures are the ones above, counted over the audio
+  (`media_harness::audio::heard_frames`). The figures are the ones above, counted over the audio
   frames sent up to the listener's dialog end (telephone events left out), the first and last
   heard instants the instants the listener played those frames; the thresholds, the lines
   and the failures are the same. Telephone events are paired in order on the leg: the n-th

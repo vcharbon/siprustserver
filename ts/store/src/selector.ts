@@ -4,8 +4,8 @@
  * A selector is one or more terms joined by `/`, and the set is the runs every
  * term admits:
  *
- *   @current          the current population (`current.ts`): its env and
- *                     branch, every tree clean
+ *   @current          the current population (`current.ts`): the finished runs
+ *                     of its env and branch, dirty trees included
  *   @env:X            runs made from environment X
  *   @run:N  N  runN   one run by id
  *   @sha:X            runs on a commit of any component starting with X, dirty trees included

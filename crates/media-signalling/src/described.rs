@@ -18,7 +18,8 @@ const TELEPHONE_EVENT: &str = "telephone-event";
 const COMFORT_NOISE: &str = "CN";
 
 /// The first audio stream of `raw`'s session description, when it carries
-/// one, in any framing.
+/// one, in any framing. An offer whose first audio line is on port 0 is read
+/// by that line, whatever audio its later lines offer.
 pub fn stated(raw: &[u8]) -> Option<StatedStream> {
     first_audio_stream(sniff::session_description(raw)?)
 }

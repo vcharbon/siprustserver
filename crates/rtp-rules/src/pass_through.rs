@@ -323,7 +323,9 @@ impl PassThrough {
     /// Another port of the element that `party` is a party of, and `port`
     /// not, at `at_ms`: each showed since the latest pair of each port was
     /// stated, so a party of a port granted to an earlier session counts
-    /// for neither.
+    /// for neither. Of two ports copying toward an address that sends
+    /// nothing, the first one's copy makes it a party, and the later is
+    /// charged.
     fn party_elsewhere(
         &self,
         party: SocketAddr,

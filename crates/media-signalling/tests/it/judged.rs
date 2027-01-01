@@ -735,7 +735,7 @@ fn fork_a_moved_in_force() -> Signalling {
 /// Fork A, in force for side B again, sends from 1000; the relay keeps all
 /// of it. The dialog attached toward alice is read from her leg alone,
 /// where relay-a2's `inactive` stays in force: the relay is charged
-/// nothing (ADR-0082's appendix, Limits).
+/// nothing.
 #[test]
 fn on_the_callers_side_the_dialog_attached_is_read_from_that_leg_alone() {
     let report =

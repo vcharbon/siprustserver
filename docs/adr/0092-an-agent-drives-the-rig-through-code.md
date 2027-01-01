@@ -5,9 +5,6 @@
 **Owner:** `ts/session/` (the session process and its functions), `ts/site/` (the `/mcp` route),
 `crates/pivot-replay` (the batch process), `crates/pivot-interpreter` (the close on a stop).
 
-Signatures, protocol lines and the files a session writes are in the
-[appendix](appendix/0092-an-agent-drives-the-rig-through-code.md).
-
 ## Context
 
 The machine that reaches a SIP network is often not the one an AI agent runs on. The agent needs
@@ -35,7 +32,7 @@ milliseconds, and nothing on the site writes a case.
    has declared the same name meanwhile, the later value stays, and the value of the call that
    ended is read by its id. Code that fails or is stopped keeps the variables it had set.
 6. **A session is a process of its own**, started detached as a job is, reached by the site over
-   a unix socket (appendix §6). A restart of the site loses no session: the client
+   a unix socket. A restart of the site loses no session: the client
    initialises again and names the same one. A session with no call for 8 hours and nothing
    running closes.
 7. **`run` is not a job.** `run(cases, …)` answers its results as objects. It opens no job row and
@@ -53,7 +50,7 @@ milliseconds, and nothing on the site writes a case.
 9. **A lane's lock is held while calls run on it.** It covers the addresses that the lane's file
    and its parts state. A lane that stands idle holds none: it is given back to whoever asks,
    another session or a job. A record beside the locks names its session and its processes
-   (appendix §9): the next taker of any lane, or `lanes()`, ends those of a dead session. A session's
+   (`standing-lanes.ts`): the next taker of any lane, or `lanes()`, ends those of a dead session. A session's
    runs take only this lock, never the load limit of large replays.
 10. **A session does not block itself.** Its runs on one lane queue. A job, or another lane that
     shares an address, waits for a run in progress, and its progress names the run.

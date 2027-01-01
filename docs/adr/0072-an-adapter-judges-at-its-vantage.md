@@ -7,8 +7,7 @@ drop), `crates/sip-net-testkit/src/rfc_audit/relay_lanes.rs` (the live relay-lan
 `crates/sip-net-testkit/src/repeat.rs` (the live repeat mark), `crates/sip-pcap/src/rfc/`
 `mod.rs`, `adapter.rs`, `relay.rs` and `census.rs` (the capture's relayed findings),
 `crates/sip-pcap/src/callfacts.rs` (the capture repeat mark), the `Msg::repeat` contract in
-`crates/rfc-rules/src/wire.rs`. The evidence, per difference, is in the
-[appendix](appendix/0072-an-adapter-judges-at-its-vantage.md).
+`crates/rfc-rules/src/wire.rs`.
 
 Amends nothing. It states the observation policy ADR-0071 §1 leaves to each adapter.
 
@@ -24,7 +23,7 @@ stated one 64·T1 envelope for both repeat marks; the live mark applies none.
 ### 1. A relayed finding: dropped live, kept in the capture
 
 A rule marks a finding `relayed` where the view shows the emitter forwarded the behaviour rather
-than originating it, each family on its own evidence (appendix §1): the same request from an
+than originating it, each family on its own evidence: the same request from an
 emitter nearer its origin (`cseq`), a bare 2xx relayed from a bare far 2xx (`capability`), a
 2xx forwarded that the emitter had been sent (`cancel`; `ack`, where the view holds an earlier
 2xx of the dialog), a far UAS's answer carried back after a CANCEL (`cancel`), a `sess-version`
@@ -56,8 +55,7 @@ it drops the origin's hit where a forwarding hop takes it and keeps the forwarde
 in a capture alike. In a capture it would also drop the findings of a B2BUA that keeps Call-ID
 and tags, which builds what it sends. Live keeps its skip: a live relay lane is a proxy, a
 harness party or the proxy under test, never a B2BUA under test, which gives each leg its own
-Call-ID. The cost is that those rows never judge the proxy under test's own sends. The census
-measurement is in the appendix, §3.
+Call-ID. The cost is that those rows never judge the proxy under test's own sends.
 
 ### 3. Relayed onward: capture only
 

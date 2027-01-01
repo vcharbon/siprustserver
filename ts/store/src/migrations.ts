@@ -31,7 +31,7 @@
  * deployment replaces the function and re-adds the generated column.
  *
  * The views, for SQL questions the commands do not class:
- * - `current_runs`: the clean, finished runs of the current population, of
+ * - `current_runs`: the finished runs of the current population, of
  *   every branch of its env where it names none.
  * - `current_cells`: one row per (capture, lane, case) — the call's CURRENT
  *   result, its latest `current_runs` row holding the case, no older than the

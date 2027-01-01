@@ -44,7 +44,9 @@ impl Paths {
     /// still sends: two sources interleaved. The displaced one still sends
     /// when its latest packet is no further back than its pace, else the
     /// returning one's, past the `tolerance` and the millisecond instants
-    /// are rounded to; with neither pace known, it does.
+    /// are rounded to; with neither pace known, it does. No packet is read
+    /// ahead: a source that stops within one pace of the other's return
+    /// reads as interleaved.
     pub(crate) fn feed(
         &mut self,
         record: &MediaRecord,

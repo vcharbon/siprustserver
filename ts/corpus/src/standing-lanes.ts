@@ -3,7 +3,9 @@
  * locked: its session states it in a record beside the locks, and whoever
  * takes one of its addresses asks the session to give it back, then waits
  * until what stood is down. What a session that died left standing on any lane
- * is ended by whoever next takes a lane or asks which stand.
+ * is ended by whoever next takes a lane or asks which stand. A session's run
+ * holds the lane's locks from its first call to the end of its last; a job
+ * from before its system stands until it is down.
  */
 import { SessionClient } from "@sip/session/session-client"
 import { Liveness } from "@sip/toolchain"

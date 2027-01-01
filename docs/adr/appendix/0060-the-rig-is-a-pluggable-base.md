@@ -440,7 +440,7 @@ audit failing it as it does where the lane states nothing. A deciding line charg
 failures alone stays on the pass, passing, its stated lines beside it.
 
 Where the pack names the lists of the ready delta classifier and the lane one of them
-(`delta_list`, §11), a failure its table leaves is classified (ADR-0062 item 9, appendix §9):
+(`delta_list`, §11), a failure its table leaves is classified (ADR-0062 item 9):
 one whose probes at its place the lane's list all accepts is stated as the rule that names
 them, the rule's `why` its reason, and the `differences` line names the list that decided. A
 probe the list does not accept decides nothing: it shows on the informative line `deltas`,

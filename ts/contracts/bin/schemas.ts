@@ -1,7 +1,7 @@
 /**
  * Writes the published JSON Schemas of the report formats this package owns
- * under `schemas/`, one file per format: `tsx bin/schemas.ts`. The package's
- * tests fail while a committed file differs from what this writes.
+ * under `schemas/`, one file per format: `tsx bin/schemas.ts`. No test
+ * compares them with the committed files: run it after a change to a format.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import * as Effect from "effect/Effect"

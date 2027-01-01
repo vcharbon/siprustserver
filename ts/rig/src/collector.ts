@@ -63,7 +63,7 @@ export const Collector = Schema.Struct({
   scope_only: Schema.optionalKey(Schema.Boolean),
   /** The judge of the path that decides over its records. */
   judge: Schema.optionalKey(Name),
-  /** True: it runs over a scope whose planned cells, where stated, include one claiming under its name ({@link isClaimed}); never a pre-check's. */
+  /** True: it runs over a scope whose planned cells, where stated, include one claiming under its name ({@link isClaimed}); never a pre-check's. A cell never waits for its claim: it ends with its call, the claim a pending verification. */
   claimed: Schema.optionalKey(Schema.Boolean),
   /** Box-wide locks held from `open` to `close`, one name for every lane; none on a cell-scope collector. */
   locks: Schema.optionalKey(Schema.Array(Name)),

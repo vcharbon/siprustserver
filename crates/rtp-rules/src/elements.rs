@@ -8,7 +8,10 @@ use std::net::SocketAddr;
 /// pairs: a packet that reaches one port of a pair leaves by the other. A
 /// pair holds from the instant it was stated while both its ports' latest
 /// pairs name each other: pairing a port again ends the pair its former
-/// partner was in (a relay grants a port to another session).
+/// partner was in (a relay grants a port to another session). The pairs come
+/// from the element's own grant: nothing in the SIP of a B2BUA's two legs
+/// tells that they are one call's (an origin line, RFC 4566 §5.2, may be
+/// copied or rewritten).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Elements {
     ports: BTreeSet<SocketAddr>,

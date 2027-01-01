@@ -53,9 +53,13 @@ enum Lost<'a> {
     /// Another dialog is attached in its place; it lives on.
     Displaced,
     /// It ended by a message `by` sent: its 199 (RFC 6228), or a failure
-    /// final to the INVITE (RFC 3261 §12.3).
+    /// final to the INVITE (RFC 3261 §12.3), which ends every live dialog,
+    /// one branch's that a forking proxy absorbs (§16.7) too. A provisional
+    /// read after that final states its dialog again.
     Ended(&'a str),
-    /// Another dialog's 2xx answered the INVITE.
+    /// Another dialog's 2xx answered the INVITE. Its own end after that, by
+    /// the answer to a CANCEL or a BYE, is not read: what its party sends
+    /// while the call lasts is charged nothing.
     Outanswered,
 }
 
@@ -69,7 +73,10 @@ pub(crate) struct Rounds {
     /// the offer's index: another dialog's answer still answers it.
     refused_by: BTreeMap<usize, String>,
     /// The offer a 2xx or a reliable provisional made, by the INVITE
-    /// dialog it answers in: the ACK or the PRACK answers it.
+    /// dialog it answers in: the ACK or the PRACK answers it. Each fork of
+    /// an INVITE with no offer makes one, held by both its ends whichever
+    /// dialog an element attaches: what the element keeps of another fork
+    /// may be charged to it.
     made: BTreeMap<InviteDialog, usize>,
     /// The INVITE dialogs whose made offer was answered: a description in
     /// a later response to that INVITE in that dialog offers nothing (RFC
@@ -267,7 +274,8 @@ impl Rounds {
     /// A request's description, `described`: the answer an ACK or a PRACK
     /// (its `rack` naming the INVITE's CSeq) gives an offer a response made
     /// in the dialog `to_tag` names, else an offer, `initial` when an
-    /// initial INVITE carries it.
+    /// initial INVITE carries it. Both ends follow an offer answered inside
+    /// an early dialog (RFC 3311), attached or not.
     fn request(
         &mut self,
         transaction: Transaction,

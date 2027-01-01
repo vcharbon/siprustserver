@@ -27,11 +27,11 @@
 //! sets of streams never meet.
 //!
 //! The players' own records judge the relay apart from the media rules,
-//! which read the caller's leg from its own signalling alone (ADR-0082's
-//! appendix, Limits): the caller hears no stream a fork played while not
-//! attached, and every packet of each stream a fork played while attached,
-//! which the table lets cross; a fork hears no stream of the caller's but
-//! those she played toward its own address.
+//! which read the caller's leg from its own signalling alone: the caller
+//! hears no stream a fork played while not attached, and every packet of
+//! each stream a fork played while attached, which the table lets cross; a
+//! fork hears no stream of the caller's but those she played toward its own
+//! address.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;

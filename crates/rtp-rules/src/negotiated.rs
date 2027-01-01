@@ -146,8 +146,7 @@ impl Negotiated {
     /// `pair`, reached it toward a closed direction: both ends live, and
     /// `pair`'s exchange in force then, or `ROUNDED_MS` before, one its
     /// offerer follows then ([`Negotiated::followed_ends_of`]), does not
-    /// send to a peer that receives. ADR-0082 appendix, "A relay withholds
-    /// toward a closed direction".
+    /// send to a peer that receives.
     pub(crate) fn withholds(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
         let Some(pair) = pair else { return false };
         let earlier = at_ms.saturating_sub(ROUNDED_MS);
@@ -165,7 +164,9 @@ impl Negotiated {
     }
 
     /// Whether two sessions state `port` as an end's own at `at_ms`, each
-    /// live for that end then: an element granted it twice.
+    /// live for that end then: an element granted it twice. A session whose
+    /// offer nothing answered or refused, and that nothing ended, stays
+    /// live.
     pub(crate) fn shared(&self, port: SocketAddr, at_ms: u64) -> bool {
         let mut holding = self.owners.get(&port).into_iter().flatten().filter(|s| {
             let Some(view) = self.views.get(s.session) else { return false };

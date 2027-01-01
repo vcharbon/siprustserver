@@ -2,8 +2,7 @@
 
 **Status:** accepted.
 
-**Owner:** `rfc_rules::loss`, its providers and the unless-lost rows; the full list is in the
-[appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#owner).
+**Owner:** `rfc_rules::loss`, its providers and the unless-lost rows.
 
 Amends ADR-0049 §4.1.
 
@@ -56,9 +55,8 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    call's recording feeds its rules and report, never its outcome record. The store keeps a
    held copy apart from a lost one, and chains a call's copies as the recording does, by
    record, ends and bytes; a delivered copy older than a transaction's lifetime (64·T1) is not
-   in a later lost copy's chain. What it keeps of a UA's departures, and where the two
-   providers agree: the
-   [appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#providers-agree).
+   in a later lost copy's chain. On a call run on one thread,
+   with no copy held or duplicated, the two providers state the lost messages' copies alike.
 5. **Rules stay batch.** A rule judges a call's whole stream after its traffic, an explanation
    reads the whole call's facts; an in-run judge (§7) reads them as they stand when it judges.
    An unsampled load call runs no rules.
