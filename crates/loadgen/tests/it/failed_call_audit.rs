@@ -272,8 +272,8 @@ async fn a_final_never_acked_is_a_missing_ack_of_the_failed_call() {
 }
 
 /// The callee fails as it rings, so the caller's INVITE is cancelled once the
-/// call is over, and no party reads the 487 that CANCEL draws: the record
-/// states the callee's step alone, nothing of the release.
+/// call is over, and the 487 that CANCEL draws is ACKed during the release:
+/// the record states the callee's step alone, nothing of the release.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn what_the_release_of_a_failed_call_draws_is_no_failure_of_it() {

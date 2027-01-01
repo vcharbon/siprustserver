@@ -3,8 +3,9 @@ use std::time::Duration;
 use scenario_harness::actor::ScenarioVerdict;
 use scenario_harness::{AgentBinder, CseqOp, CseqOpAt, CseqPattern, WaiverScope};
 use sip_message::generators::InDialogMethod;
+use sip_net_testkit::RfcFinding;
 
-use super::{audited, Audit};
+use super::{audited, standing, Audit};
 use crate::class::CallOutcome;
 use crate::ctx::CallCtx;
 use crate::report::{Reporter, ReporterCfg};
@@ -57,4 +58,32 @@ async fn a_waiver_a_failed_call_used_is_no_stale_waiver() {
     assert!(!accepted && matches!(outcome, CallOutcome::Panic(_)), "{outcome:?}");
     assert!(beside.iter().all(|f| f.rule != RULE), "the waiver covers its finding: {beside:?}");
     assert_eq!(reporter.unused_waivers(), Vec::new(), "the failed call used the waiver");
+}
+
+/// A finding of the `lane` that `charged` a party with a missing ACK.
+fn missing_ack(lane: &str, charged: &str) -> RfcFinding {
+    RfcFinding {
+        rule: "unacked-invite-non-2xx-final".into(),
+        lane: lane.into(),
+        detail: "no ACK".into(),
+        advisory: false,
+        offending: None,
+        charged: Some(charged.into()),
+        counterpart: None,
+        at_ms: None,
+    }
+}
+
+/// A finding of the failure is kept while its rule still charges its party on
+/// its lane, wherever its message now stands; the same rule on another lane or
+/// against another party does not keep it, nor is it stated itself.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn only_a_finding_of_the_failure_that_still_holds_stands() {
+    let (bob, charlie) = (missing_ack("bob", "sut"), missing_ack("charlie", "sut"));
+    let moved = RfcFinding { offending: Some(9), ..bob.clone() };
+    assert_eq!(standing(vec![bob.clone()], &[charlie.clone(), moved]), [bob.clone()]);
+    for later in [charlie, missing_ack("bob", "bob")] {
+        assert_eq!(standing(vec![bob.clone()], &[later]), []);
+    }
 }

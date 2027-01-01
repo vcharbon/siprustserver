@@ -32,18 +32,23 @@ pub(super) struct Beside {
 }
 
 impl Beside {
-    /// The findings that still stand now: an ACK owed at the failure and
-    /// taken during the release leaves none (RFC 3261 §17.1.1.3, §13.2.2.4).
-    /// One the release alone draws, such as the unread final of the
-    /// generator's own CANCEL, is not the call's, so it is not added. A
-    /// finding stands while its rule still charges the same party on its lane.
+    /// The findings that still stand now ([`standing`]): an ACK owed at the
+    /// failure and taken during the release leaves none (RFC 3261 §17.1.1.3,
+    /// §13.2.2.4).
     pub(super) fn standing(self) -> Vec<RfcFinding> {
-        let Beside { mut found, binder, waivers } = self;
-        let now = binder.rfc_findings(&waivers).findings;
-        let of = |f: &RfcFinding| (f.rule.clone(), f.lane.clone(), f.charged.clone());
-        found.retain(|f| now.iter().any(|n| of(n) == of(f)));
-        found
+        standing(self.found, &self.binder.rfc_findings(&self.waivers).findings)
     }
+}
+
+/// Those of `found`, at a call's failure, that `now`, after its release,
+/// still holds: the same rule charging the same party on the same lane. One
+/// of `now` alone came after the failure, which it does not explain.
+fn standing(mut found: Vec<RfcFinding>, now: &[RfcFinding]) -> Vec<RfcFinding> {
+    let same = |a: &RfcFinding, b: &RfcFinding| {
+        (&a.rule, &a.lane, &a.charged) == (&b.rule, &b.lane, &b.charged)
+    };
+    found.retain(|f| now.iter().any(|n| same(n, f)));
+    found
 }
 
 /// The waivers a call's audit applies: its attached case's lowered
