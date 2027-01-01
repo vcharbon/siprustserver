@@ -14,6 +14,7 @@ mod plain_cleanup;
 mod plain_gates;
 mod plain_hangup;
 mod plain_stop;
+mod secured_media;
 mod shape_media;
 mod simulated_media;
 mod simulated_sides;

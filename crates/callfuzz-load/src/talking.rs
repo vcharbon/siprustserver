@@ -224,3 +224,7 @@ impl Kept {
 #[cfg(test)]
 #[path = "talking_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "talking/secured_tests.rs"]
+mod secured_tests;

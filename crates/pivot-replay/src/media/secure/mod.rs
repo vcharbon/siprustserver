@@ -64,3 +64,7 @@ impl Describes for AsWritten {
         own.to_string()
     }
 }
+
+#[cfg(test)]
+#[path = "end_tests.rs"]
+mod end_tests;
