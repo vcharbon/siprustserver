@@ -55,7 +55,7 @@ export const Operation = Schema.Struct({
   needs: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "The part kinds it reads: a lane that lacks one cannot run a case asking for it." }),
   stops: Schema.optionalKey(Schema.Literals(STOPS)).annotateKey({ description: `system: its inject stops the managed system of the lane, whose pid it writes in the file \`${STOPPED_FILE}\` of SIPRIG_OUT, and the rig starts it again. Any other death of the system fails the batch.` }),
   locks: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Machine-wide locks held from `inject` to `heal`." }),
-  params: Schema.optionalKey(Params).annotateKey({ description: "Its parameters with their values, which a lane's binding or a case's step overrides." }),
+  params: Schema.optionalKey(Params).annotateKey({ description: "Its parameters with their values, which a lane's `[operations.<name>]` overrides for a case's step." }),
   timeouts: Schema.optionalKey(Timeouts).annotateKey({ description: "How long each of its executables may take." }),
   run: Run.annotateKey({ description: "Its executables, by paths from this directory." })
 }).annotate({ description: "operations/<name>/operation.toml: what changes the lab under a call, or before a campaign, and restores it." })

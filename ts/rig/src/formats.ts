@@ -35,10 +35,14 @@ export const OF_THE_RIG: ReadonlyArray<Format> = [
   of(Preparer.FILE, Preparer.Preparer)
 ]
 
+/** What every part file may write in place of a value (`expand.ts`). */
+const REFERENCES = "Any string of the file may hold `${VAR}` or `${VAR:-default}`, read from the environment as the lanes are loaded: a variable unset or empty, with no default, " +
+  "holds out the lanes that name the file. `$${VAR}` is kept as the text `${VAR}`, for what reads the file later."
+
 /** The format of the part files of a kind, `targets/<kind>`. */
 export const ofPart = ({ kind, schema }: PartSchema): Format => ({
   name: `${TARGETS_DIR}/${kind}`,
-  summary: typeof schema["description"] === "string" ? schema["description"] : "",
+  summary: [...(typeof schema["description"] === "string" ? [schema["description"]] : []), REFERENCES].join(" "),
   fields: () => ofDocument(schema)
 })
 

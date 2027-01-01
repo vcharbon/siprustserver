@@ -44,6 +44,7 @@ export * as JudgePlan from "./judge-plan.js"
 export * as JudgeRun from "./judge-run.js"
 export * as Lane from "./lane.js"
 export * as LaneCatalog from "./lane-catalog.js"
+export * as LaneDefaults from "./lane-defaults.js"
 export * as LaneDifferences from "./lane-differences.js"
 export * as LaneEnd from "./lane-end.js"
 

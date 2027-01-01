@@ -121,7 +121,7 @@ const TLS_KEYS = Object.keys(OF_TLS) as ReadonlyArray<keyof typeof OF_TLS>
 /** Why `end`, the lane's `which` one facing the side `system`, does not hold, or `undefined`. */
 export const meaningOf = (which: "caller" | "called", end: End, system: string): string | undefined => {
   const { addresses, host, transport } = end
-  if ((host === undefined) === (addresses === undefined)) return `target.${which}: states one of host and addresses (at, in the plain form)`
+  if ((host === undefined) === (addresses === undefined)) return `target.${which}: states one of host and addresses`
   if (transport !== "tls") {
     const stated = TLS_KEYS.find((key) => end[key] !== undefined)
     if (stated !== undefined) return `target.${which}.${stated}: ${OF_TLS[stated]}, of an end over TLS: state transport = "tls" with it`

@@ -10,10 +10,9 @@
  * ({@link Fabric}). Every other lane is hosted: a SUT the rig reaches over SIP
  * on the wall clock.
  */
-import { Check } from "@sip/contracts"
+import type { Check } from "@sip/contracts"
 import type * as Arr from "effect/Array"
 import * as Result from "effect/Result"
-import * as Schema from "effect/Schema"
 import { isIP } from "node:net"
 import * as Lane from "./lane.js"
 import * as LaneDifferences from "./lane-differences.js"
@@ -22,7 +21,7 @@ import * as LaneFuzz from "./lane-fuzz.js"
 import { hostOf, portOf } from "./host-port.js"
 import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
-import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
+import { type Refusal, refuse } from "./manifest-file.js"
 
 /** The SUT's timers a case names, in ms, by their lane-file name (`keepalive_ms`). */
 export type Timers = Readonly<Record<string, number>>
@@ -305,8 +304,6 @@ export const fuzzPartiesOf = ({ sip: { over } }: Pick<Hosted, "sip">, fuzz: Lane
   })
 }
 
-const decodeKnownBugs = decoderOf(Schema.Array(Check.KnownBug))
-
 /** The hosted lane `loaded` states, refused where it runs on the simulated clock: a simulated lane is the built-in `simulatedId` or a declared one ({@link declaredOf}). */
 export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Result<Hosted, Refusal> => {
   const { lane, file } = loaded
@@ -314,8 +311,6 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
   const sip = lane.sip!
   const target = lane.target!
   const backend = lane.backend!
-  const knownBugs = lane.known_bugs === undefined ? undefined : decodeKnownBugs(lane.known_bugs)
-  if (knownBugs !== undefined && Result.isFailure(knownBugs)) return Result.fail(refuse([file], `known_bugs.${knownBugs.failure}`))
   const { ceilings, campaign, ...knobs } = lane.pacing ?? {}
   const addresses = target.called!.addresses
   const byAudio = LaneMedia.byAudioOf(lane.media)
@@ -334,7 +329,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
       called: addresses === undefined ? { kind: "host", host: target.called!.host! } : { kind: "fixed", addresses },
       ...overOf(target, file),
       exclusive: sip.exclusive,
-      known_bugs: knownBugs?.success,
+      known_bugs: lane.known_bugs,
       http_budget: backend.http_budget,
       knobs: lane.pacing === undefined ? undefined : knobs,
       ceilings,

@@ -22,6 +22,12 @@ const isTable = (value: unknown): value is Table => typeof value === "object" &&
 /** The system's budget for a backend request, read by no lane whose backend is `none`. */
 export const HTTP_BUDGET = { new_call_ms: 2000, follow_up_ms: 2000, transit_ms: 1 }
 
+/** A campaign's pace on a lane on the real clock that states none and takes no {@link PACE}. */
+export const UNSTATED_PACE = { concurrency: 50, starts_per_second: 10, timing_tolerance_ms: 20 }
+
+/** A campaign's pace on a simulated lane that states none. */
+export const SIMULATED_PACE = { concurrency: 4, timing_tolerance_ms: 20 }
+
 /** A campaign's pace: one cell at a time, the only one that tells calls apart with no `[correlation]`. */
 export const PACE = { concurrency: 1, starts_per_second: 5, timing_tolerance_ms: 250 }
 
@@ -56,13 +62,13 @@ const fixesCalled = (target: unknown): boolean => {
   return isTable(called) && called["addresses"] !== undefined
 }
 
-/** A plain lane's calls at once, where each reaches its own cell. */
-const SIDE_BY_SIDE = 4
+/** The calls at once of a lane in the short form, where each reaches its own cell. */
+export const SIDE_BY_SIDE = 4
 
 /** Whether `address` names a port. */
 const hasPort = (address: string): boolean => !isIPv6(address) && /:\d+$/.test(address)
 
-/** The caller's host where the plain form states none: the loopback address `side` is at, else none. */
+/** The caller's host where the short form states none: the loopback address `side` is at, else none. */
 const callerBeside = (side: unknown): string | undefined => {
   const host = typeof side === "string" ? side.slice(0, side.lastIndexOf(":")) : ""
   return host.startsWith("127.") ? host : host === "[::1]" ? "::1" : undefined
@@ -74,7 +80,7 @@ const placeOf = (stated: unknown): Table => typeof stated === "string" ? hasPort
 /** The end `stated` as a table, its `at` read as {@link placeOf}. */
 const endOf = ({ at, ...rest }: Table): Table => ({ ...(at === undefined ? {} : placeOf(at)), ...rest })
 
-/** The `[target]` the plain form's `system`, `caller` and `called` stand for. */
+/** The `[target]` the short form's `system`, `caller` and `called` stand for. */
 const targetOf = ({ system, caller, called }: Table): Table => {
   const sides = isTable(system) ? system : { caller_side: system }
   const host = caller ?? callerBeside(sides["caller_side"])
@@ -85,12 +91,12 @@ const targetOf = ({ system, caller, called }: Table): Table => {
   }
 }
 
-/** `raw` with its plain form read as the tables it stands for; as it is where it states no `system`, or a `[target]` beside it. */
+/** `raw` with its short form read as the tables it stands for; as it is where it states no `system`, or a `[target]` beside it. */
 const unfolded = (raw: Table): Table => {
   if (raw["system"] === undefined || raw["target"] !== undefined) return raw
   const { system: _system, caller: _caller, called: _called, managed, ...rest } = raw
   const target = targetOf(raw)
-  const lifecycle = managed === undefined || managed === false ? "standing" : managed === true ? "managed" : managed
+  const lifecycle = managed === true ? "managed" : "standing"
   const pacing = rest["pacing"] ?? {}
   const concurrency = fixesCalled(target) && rest["correlation"] === undefined ? PACE.concurrency : SIDE_BY_SIDE
   return {

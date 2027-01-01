@@ -56,9 +56,6 @@ export type LaneCollectors = typeof LaneCollectors.Type
  */
 export const collectionOf: (raw: unknown) => Result.Result<Collection, string> = decoderOf(Collection)
 
-/** A lane file's `[collectors]` table as read, or why it is none, as {@link collectionOf}. */
-export const laneCollectorsOf: (raw: unknown) => Result.Result<LaneCollectors, string> = decoderOf(LaneCollectors)
-
 /** The levels a `[collection]` defines and the one a job takes when it names none. */
 export interface Levels {
   readonly default: string

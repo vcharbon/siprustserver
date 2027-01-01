@@ -66,15 +66,15 @@ export const Collector = Schema.Struct({
   informative: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: its lines are shown and never decide a cell, a `not checkable` one included.", default: false }),
   scope_only: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: its lines are the job's or the batch's own, never a cell's.", default: false }),
   judge: Schema.optionalKey(Name).annotateKey({ description: "The judge that decides over its records, by the name of its directory. Where absent, its own verification lines decide." }),
-  claimed: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: it runs only where a planned cell of its scope claims something under its name.", default: false }),
+  claimed: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: where its scope states its planned cells, it runs only if one of them claims something under its name.", default: false }),
   locks: Schema.optionalKey(Schema.Array(Name)).annotateKey({ description: "Machine-wide locks held from `open` to `close`, so that two runs never use what they name at once. None on a collector that runs per cell." }),
   locks_on: Schema.optionalKey(Schema.Array(PartField)).annotateKey({ description: "Locks on the values of part fields, each `<part>.<field>`: two lanes wait for each other only where the values are the same." }),
   delay_s: Schema.optionalKey(Seconds).annotateKey({ description: "Per cell: how many seconds after the cell ended it runs, for a system that writes late.", default: 0 }),
   holds_cell_locks: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "Per cell, true: the cell's own locks are kept until it answered.", default: false }),
   params: Schema.optionalKey(Params).annotateKey({ description: "Its parameters with their values, which `collect` reads and a lane's `[collectors.<name>]` overrides." }),
   join: Schema.optionalKey(Schema.Struct({
-    key: Text.annotateKey({ description: "The field of its records that holds the key." })
-  })).annotateKey({ description: "How the rig gives each record to a cell: by a key the cell's call exported. Where absent, each record names its cell itself." }),
+    key: Text.annotateKey({ description: "The cell's key a record is matched on, by its name: `call_id`, or one the cell's call exported. A record is given to the cell with a value of it equal to the `key` its line states beside `record`." })
+  })).annotateKey({ description: "How the rig gives each record to a cell, by a key of the cell. Where absent, each record's line names its `cell` itself." }),
   timeouts: Schema.optionalKey(Timeouts).annotateKey({ description: "How long each of its executables may take." }),
   run: Run.annotateKey({ description: "Its executables, by paths from this directory." })
 }).annotate({ description: "collectors/<name>/collector.toml: what reads the lab around a job, a batch or a cell, and answers verification lines, records and attachments." })

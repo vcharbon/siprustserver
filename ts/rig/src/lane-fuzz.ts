@@ -26,17 +26,17 @@ const DRAWN = {
 
 /** The `[fuzz]` table of a lane on the simulated clock. */
 export const ByProgram = Schema.Struct({
-  generator: Text.annotateKey({ description: "On a simulated lane: the program that hosts the system in its own process and places the calls, a command on the PATH or an absolute path." }),
+  generator: Text.annotateKey({ description: "On a simulated lane, and required there: the program that hosts the system in its own process and places the calls, a command on the PATH or an absolute path." }),
   ...DRAWN
 })
 export interface ByProgram extends Schema.Schema.Type<typeof ByProgram> {}
 
 /** The `[fuzz]` table of a lane on the real clock. */
 export const ByAddress = Schema.Struct({
-  called: HostPort.annotateKey({ description: "ip:port the system sends the drawn calls to, where the generator listens as the called party; the first address of the lane's called end where absent, and the caller is then at the lane's caller end." }),
+  called: HostPort.annotateKey({ description: "ip:port the system sends the drawn calls to, where the generator listens as the called party. Required where the lane's called end states a host alone; else it may be left out, for the first address of that end, with the caller at the lane's caller end." }),
   caller: Schema.optionalKey(HostPort).annotateKey({ description: "ip:port the generator places its calls from; where absent, the lane's caller end, or the port before `called`." }),
   transfer: Schema.optionalKey(HostPort).annotateKey({ description: "ip:port of the party a call is transferred to, over UDP; the port after `called` where absent." }),
-  match: Schema.Literals(MATCHES).annotateKey({ description: "What tells the generator's calls apart in a request of the system: to-user, the user of the To; header, a header the system copies to the called side; call-id, part of the Call-ID." }),
+  match: Schema.Literals(MATCHES).annotateKey({ description: "On a real lane, and required there: what tells the generator's calls apart in a request of the system: to-user, the user of the To; header, a header the system copies to the called side; call-id, part of the Call-ID." }),
   header: Schema.optionalKey(Text).annotateKey({ description: "The header's name; of match header, which requires it." }),
   extract: Schema.optionalKey(Text).annotateKey({ description: "A regular expression over the Call-ID whose first capture group is the caller's own; of match call-id, which requires it." }),
   ...DRAWN

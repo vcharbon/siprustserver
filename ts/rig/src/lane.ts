@@ -20,11 +20,11 @@
  * case asks for (`[operations]`). Every other property is a part.
  *
  * A file states what its system needs said and no more: `lane-defaults.ts`
- * fills the rest, the plain form `system`, `caller`, `called` among it. A key
+ * fills the rest, the short form `system`, `caller`, `called` among it. A key
  * the schema does not name, or a value of the wrong shape, is refused naming
  * the file and the dotted key.
  */
-import { Verification } from "@sip/contracts"
+import { Check, Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
@@ -34,7 +34,7 @@ import * as LaneDifferences from "./lane-differences.js"
 import * as LaneEnd from "./lane-end.js"
 import * as LaneFuzz from "./lane-fuzz.js"
 import * as LaneMedia from "./lane-media.js"
-import { filled, HTTP_BUDGET, PACE, PLAIN } from "./lane-defaults.js"
+import { filled, HTTP_BUDGET, PACE, PLAIN, SIDE_BY_SIDE, SIMULATED_PACE, UNSTATED_PACE } from "./lane-defaults.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
 /** The schema version a lane file states. */
@@ -148,7 +148,9 @@ const Pacing = Schema.Struct({
   batch_size: Schema.optionalKey(Count).annotateKey({ description: "How many cells one batch of a capture replay holds, likewise." }),
   starts_per_second: Schema.optionalKey(Rate).annotateKey({ description: "How many cells a capture replay starts a second, likewise; 0 sets no limit." }),
   ceilings: Schema.optionalKey(Ceilings).annotateKey({ description: "The most the lane takes, whatever a caller asks for." }),
-  campaign: Schema.optionalKey(CampaignPacing).annotateKey({ description: "How a campaign paces its cells on the lane, and how late its timers may be. On a real lane a key left out of the table takes its default, and a lane in the short form runs four cells at once where they can be told apart." })
+  campaign: Schema.optionalKey(CampaignPacing).annotateKey({ description: `How a campaign paces its cells on the lane, and how late its timers may be. On a real lane a key left out of the table takes its default, but concurrency is ${SIDE_BY_SIDE} in the short form of a lane whose calls can be told apart; a simulated lane's table states all three. ` +
+      `A real lane with a [target] and no such table takes other values: ${UNSTATED_PACE.concurrency} cells at once, ${UNSTATED_PACE.starts_per_second} starts a second and ${UNSTATED_PACE.timing_tolerance_ms} ms, or the defaults where its called parties bind fixed addresses with no [correlation]. ` +
+      `A simulated lane without it runs ${SIMULATED_PACE.concurrency} cells at once, with ${SIMULATED_PACE.timing_tolerance_ms} ms.` })
 })
 
 /**
@@ -214,15 +216,17 @@ const LaneShape = Schema.Struct({
   pacing: Schema.optionalKey(Pacing).annotateKey({ description: "How fast cells run on the lane." }),
   correlation: Schema.optionalKey(Correlation).annotateKey({ description: "What tells the calls apart where the called parties bind fixed addresses: with it cells run side by side there, without it one at a time. Required where an end is over TCP or TLS." }),
   timers: Schema.optionalKey(Schema.Record(TimerName, Millis)).annotateKey({ description: "The system's own timers a case may name, each in ms: `keepalive_ms = 30000`." }),
-  known_bugs: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Names of failures this lane waives." }),
+  known_bugs: Schema.optionalKey(Schema.Array(Check.KnownBug)).annotateKey({ description: "The failures of its system this lane waives; of a lane on the real clock." }),
   differences: Schema.optionalKey(LaneDifferences.Table).annotateKey({ description: "What the system is known to do otherwise than the reference a case was cut from: a cell shows such a difference apart from a failure." }),
   media: Schema.optionalKey(LaneMedia.Table).annotateKey({ description: "How the media of a case is judged; read where the target carries media." }),
   fuzz: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  not_checked: Schema.optionalKey(Schema.Record(Name, Text)).annotateKey({ description: "The checks this lane does not make, `<line> = \"<reason>\"`: each line reads `not-checked` with its reason and decides no cell. Never the call's own lines." }),
+  not_checked: Schema.optionalKey(Schema.Record(Name, Text)).annotateKey({ description: "The checks this lane does not make, `<line> = \"<reason>\"`: each line reads `not-checked` with its reason and decides no cell. `<line>` is one that a collector (its `answers`), a judge or the pack answers, and any other name has no effect; never the call's own lines." }),
   site_refusal: Schema.optionalKey(Text).annotateKey({ description: "Why the site starts no replay on this lane, where its cells need what only the pack's own commands prepare. The site replays on it where absent." }),
-  parts: Schema.optionalKey(Schema.Record(Name, Name)).annotateKey({ description: "What else the lane's system has, `<kind> = \"<name>\"`: each names the file targets/<kind>/<name>.toml. A check that needs a part the lane does not name cannot be made there." }),
+  parts: Schema.optionalKey(Schema.Record(Name, Name)).annotateKey({ description: "What else the lane's system has, `<kind> = \"<name>\"`: each names the file targets/<kind>/<name>.toml, whose strings may read the environment: the lane file itself reads no `${VAR}`. A check that needs a part the lane does not name cannot be made there." }),
   tags: Schema.optionalKey(Tags).annotateKey({ description: "The campaign tags this lane treats otherwise than each tag's own default." }),
-  collectors: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  collectors: Schema.optionalKey(Collection.LaneCollectors).annotateKey({
+    description: "`exclude = [\"<name>\"]`: the collectors this lane never runs. `[collectors.<name>]`: its own values of that collector's parameters, and the `delay_s` of one that runs per cell."
+  }),
   operations: Schema.optionalKey(Schema.Record(Name, Schema.Union([Name, Binding]))).annotateKey({ description: "Per name a case asks for, the operation this lane runs for it: its name, or a table. A case asking for a name the lane does not bind is skipped there." })
 })
 
@@ -230,17 +234,13 @@ const LaneShape = Schema.Struct({
 export const Form = Schema.Struct({
   ...PLAIN,
   ...LaneShape.fields,
-  fuzz: Schema.optionalKey(Schema.Union([LaneFuzz.ByAddress, LaneFuzz.ByProgram])).annotateKey({ description: "How the calls a fuzz job draws run on the lane. A lane without the table runs none." }),
-  collectors: Schema.optionalKey(Collection.LaneCollectors).annotateKey({
-    description: "`exclude = [\"<name>\"]`: the collectors this lane never runs. `[collectors.<name>]`: its own values of that collector's parameters, and the `delay_s` of one that runs per cell."
-  })
+  fuzz: Schema.optionalKey(Schema.Union([LaneFuzz.ByAddress, LaneFuzz.ByProgram])).annotateKey({ description: "How the calls a fuzz job draws run on the lane. A lane without the table runs none." })
 }).annotate({
   description: "lanes/<name>.toml: where a system under test is, and where the rig's callers and called parties are around it. The shortest one states system, caller and called; every other key has a default or may be left out."
 })
 
-/** A lane file as read: its `[collectors]` table read by {@link Collection.laneCollectorsOf}, its `[fuzz]` one in the form of its clock by {@link LaneFuzz.tableOf}. */
-export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "collectors" | "fuzz"> {
-  readonly collectors?: Collection.LaneCollectors
+/** A lane file as read: its `[fuzz]` table in the form of its clock by {@link LaneFuzz.tableOf}. */
+export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "fuzz"> {
   readonly fuzz?: LaneFuzz.Table
 }
 
@@ -384,21 +384,9 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   return undefined
 }
 
-type Read = Omit<Schema.Schema.Type<typeof LaneShape>, "fuzz"> & Pick<LaneFile, "fuzz">
-
 /** `raw` with its `[fuzz]` table read, or why the table does not hold (`fuzz.<key>: …`). */
-const withFuzz = ({ fuzz, ...rest }: Schema.Schema.Type<typeof LaneShape>): Result.Result<Read, string> =>
+const withFuzz = ({ fuzz, ...rest }: Schema.Schema.Type<typeof LaneShape>): Result.Result<LaneFile, string> =>
   fuzz === undefined ? Result.succeed(rest) : Result.map(LaneFuzz.tableOf(fuzz, rest.clock), (table) => ({ ...rest, fuzz: table }))
-
-/** `raw` with its `[collectors]` table read, or why the table does not hold (`collectors.<key>: …`). */
-const withCollectors = (raw: Read): Result.Result<LaneFile, string> => {
-  const { collectors, ...rest } = raw
-  if (collectors === undefined) return Result.succeed(rest)
-  return Result.mapBoth(Collection.laneCollectorsOf(collectors), {
-    onFailure: (reason) => `collectors.${reason}`,
-    onSuccess: (read) => ({ ...rest, collectors: read })
-  })
-}
 
 /** `raw`, or why a lane on its clock has no such end ({@link LaneEnd.simulatedRefusalOf}). */
 const ofItsClock = (raw: unknown): Result.Result<unknown, string> => {
@@ -406,9 +394,21 @@ const ofItsClock = (raw: unknown): Result.Result<unknown, string> => {
   return why === undefined ? Result.succeed(raw) : Result.fail(why)
 }
 
+const decodePlain = decoderOf(Schema.Struct(PLAIN))
+
+/** `raw`, or why the keys of its short form do not hold: read as stated, before they stand for the long one. */
+const ofItsForm = (raw: unknown): Result.Result<unknown, string> => {
+  const stated = Object.entries(raw as object).filter(([key]) => Object.hasOwn(PLAIN, key))
+  const alone = stated.find(([key]) => key !== "system")
+  const { system, target } = raw as { readonly system?: unknown; readonly target?: unknown }
+  if (stated.length > 0 && target !== undefined) return Result.fail(`${stated[0]![0]}: of the short form, which [target] stands in place of: state one of them`)
+  if (alone !== undefined && system === undefined) return Result.fail(`${alone[0]}: of the short form, which states system too`)
+  return Result.map(decodePlain(Object.fromEntries(stated)), () => raw)
+}
+
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const read = tomlOf(text).pipe(Result.flatMap(ofItsClock), Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz), Result.flatMap(withCollectors))
+  const read = tomlOf(text).pipe(Result.flatMap(ofItsClock), Result.flatMap(ofItsForm), Result.map(filled), Result.flatMap(decode), Result.flatMap(withFuzz))
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)
   return why === undefined ? Result.succeed(read.success) : Result.fail(refuse([file], why))
