@@ -54,8 +54,8 @@ impl Outbound {
     /// going on where it does already.
     pub(crate) fn speak(&mut self, tag: u32) {
         let Self::Unused(ours) = self else { return };
-        let Some(place) = ours.iter().position(|ours| ours.tag == tag) else { return };
-        let OurKey { key, .. } = ours.swap_remove(place);
+        let named = std::mem::take(ours).into_iter().find(|ours| ours.tag == tag);
+        let Some(OurKey { key, .. }) = named else { return };
         let protector = Protector::new(key, MAX_SOURCES);
         *self = Self::Speaking(tag, Box::new(Speaker { protector, sources: BTreeMap::new() }));
     }
@@ -98,8 +98,9 @@ impl Speaker {
         };
         let sent = numbering.number(seq, arrived).ok_or(Unsealed::Unconfirmed)?;
         if sent != seq {
-            let number = buffer.get_mut(2..4).ok_or(Unsealed::Malformed)?;
-            number.copy_from_slice(&sent.get().to_be_bytes());
+            let start = buffer.first_chunk_mut().ok_or(Unsealed::Malformed)?;
+            let [_, _, high, low] = start;
+            [*high, *low] = sent.get().to_be_bytes();
         }
         Ok(())
     }

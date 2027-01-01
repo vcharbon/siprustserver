@@ -56,7 +56,7 @@ pub struct SideCounters {
 }
 
 /// The datagrams decided toward a secured side and not sent, by cause
-/// ([`Unsealed`](crate::Unsealed)).
+/// ([`Unsealed`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Unseals {
     pub withdrawn: u64,
