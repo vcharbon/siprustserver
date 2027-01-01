@@ -7,20 +7,24 @@
       "type": "string",
       "enum": [
         "sip.run-report/1"
-      ]
+      ],
+      "description": "The format and its version; a change of shape is a new version."
     },
     "selector": {
-      "type": "string"
+      "type": "string",
+      "description": "The selector as typed."
     },
     "source": {
       "type": "string",
       "enum": [
         "runs",
         "summaries"
-      ]
+      ],
+      "description": "What the calls were read off: `runs`, the store's run rows and results; `summaries`, what a citation kept of a run whose row is gone. Summarised cells hold verdicts, steps and main errors, never a bless class, an accepted count or a ladder."
     },
     "headline": {
-      "type": "string"
+      "type": "string",
+      "description": "The counts as one sentence."
     },
     "runs": {
       "type": "array",
@@ -28,19 +32,24 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "integer"
+            "type": "integer",
+            "description": "The run's number."
           },
           "capture": {
-            "type": "string"
+            "type": "string",
+            "description": "The capture it replayed."
           },
           "lane": {
-            "type": "string"
+            "type": "string",
+            "description": "The lane it ran on."
           },
           "setKind": {
-            "type": "string"
+            "type": "string",
+            "description": "Which of the capture's cases it ran: `full`, all those its cut holds; `cases`, the ones named."
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "How it ended: `done`; `no-cases`, the cut holds none to run; `error`, it did not finish; `interrupted`, it was stopped."
           },
           "env": {
             "anyOf": [
@@ -50,7 +59,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The environment it ran from; null where not recorded."
           },
           "branch": {
             "anyOf": [
@@ -60,7 +70,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The branch it ran on; null where not recorded."
           },
           "code": {
             "type": "array",
@@ -68,7 +79,8 @@
               "type": "object",
               "properties": {
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "The repository, as the deployment calls it."
                 },
                 "sha": {
                   "anyOf": [
@@ -78,18 +90,22 @@
                     {
                       "type": "null"
                     }
-                  ]
+                  ],
+                  "description": "Its commit; null where not recorded."
                 },
                 "dirty": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "True where its tree differed from that commit."
                 }
               },
               "required": [
                 "name",
                 "sha"
               ],
-              "additionalProperties": false
-            }
+              "additionalProperties": false,
+              "description": "One repository of the code the run was on."
+            },
+            "description": "The code it ran; empty where not recorded."
           },
           "sweepId": {
             "anyOf": [
@@ -99,7 +115,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The sweep it belongs to."
           },
           "jobId": {
             "anyOf": [
@@ -109,10 +126,12 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The job that ran it."
           },
           "startedAt": {
-            "type": "string"
+            "type": "string",
+            "description": "When it started."
           },
           "finishedAt": {
             "anyOf": [
@@ -122,19 +141,23 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "When it ended; null while it runs, or where it never closed."
           },
           "cases": {
-            "type": "integer"
+            "type": "integer",
+            "description": "How many cases it ran."
           },
           "failed": {
-            "type": "integer"
+            "type": "integer",
+            "description": "How many did not pass."
           },
           "citedBy": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The records citing it; empty where none does, or where `source` does not say."
           }
         },
         "required": [
@@ -154,29 +177,36 @@
           "failed",
           "citedBy"
         ],
-        "additionalProperties": false
-      }
+        "additionalProperties": false,
+        "description": "One run of the set: one capture on one lane."
+      },
+      "description": "The newest runs of the set, as many as the reader lists."
     },
     "total": {
-      "type": "integer"
+      "type": "integer",
+      "description": "How many runs the set holds."
     },
     "side": {
       "type": "object",
       "properties": {
         "selector": {
-          "type": "string"
+          "type": "string",
+          "description": "The selector as typed."
         },
         "runs": {
-          "type": "integer"
+          "type": "integer",
+          "description": "How many runs it names."
         },
         "cells": {
-          "type": "integer"
+          "type": "integer",
+          "description": "How many calls they hold, each at the latest run holding it."
         },
         "lanes": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "The lanes they ran on."
         },
         "envs": {
           "type": "array",
@@ -189,7 +219,8 @@
                 "type": "null"
               }
             ]
-          }
+          },
+          "description": "The environments they ran from; null where not recorded."
         },
         "branches": {
           "type": "array",
@@ -202,7 +233,8 @@
                 "type": "null"
               }
             ]
-          }
+          },
+          "description": "The branches they ran on; null where not recorded."
         },
         "components": {
           "type": "array",
@@ -210,7 +242,8 @@
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "type": "string",
+                "description": "The repository, as the deployment calls it."
               },
               "shas": {
                 "type": "array",
@@ -223,15 +256,18 @@
                       "type": "null"
                     }
                   ]
-                }
+                },
+                "description": "Every commit its runs were on; null for a run that recorded none."
               }
             },
             "required": [
               "name",
               "shas"
             ],
-            "additionalProperties": false
-          }
+            "additionalProperties": false,
+            "description": "One repository of the side's code."
+          },
+          "description": "The code they ran."
         },
         "laneHashes": {
           "type": "array",
@@ -244,7 +280,8 @@
                 "type": "null"
               }
             ]
-          }
+          },
+          "description": "The lane behaviours they ran on, by hash; null where not recorded."
         },
         "sweeps": {
           "type": "array",
@@ -252,10 +289,12 @@
             "type": "object",
             "properties": {
               "id": {
-                "type": "integer"
+                "type": "integer",
+                "description": "The sweep's number."
               },
               "universe": {
-                "type": "string"
+                "type": "string",
+                "description": "The work list it took: `all`, `standing`, `known`, `named` or `request`."
               },
               "selection": {
                 "anyOf": [
@@ -265,10 +304,12 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The population it was opened with, in words; null on a sweep that did not record it."
               },
               "captures": {
-                "type": "integer"
+                "type": "integer",
+                "description": "How many captures it took."
               }
             },
             "required": [
@@ -277,8 +318,10 @@
               "selection",
               "captures"
             ],
-            "additionalProperties": false
-          }
+            "additionalProperties": false,
+            "description": "A sweep the side's runs belong to."
+          },
+          "description": "The sweeps they belong to."
         }
       },
       "required": [
@@ -292,22 +335,27 @@
         "laneHashes",
         "sweeps"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "The set as a comparison states one of its sides."
     },
     "counts": {
       "type": "object",
       "properties": {
         "calls": {
-          "type": "integer"
+          "type": "integer",
+          "description": "All of them."
         },
         "passed": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Those whose cell passed."
         },
         "failed": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Those whose cell did not."
         },
         "skipped": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Those that did not run: their document blocks the lane."
         }
       },
       "required": [
@@ -316,7 +364,8 @@
         "failed",
         "skipped"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "How the set's calls ended."
     },
     "calls": {
       "type": "array",
@@ -324,19 +373,23 @@
         "type": "object",
         "properties": {
           "capture": {
-            "type": "string"
+            "type": "string",
+            "description": "The capture it was cut from."
           },
           "caseId": {
-            "type": "string"
+            "type": "string",
+            "description": "Its case id in that capture."
           },
           "cell": {
             "type": "object",
             "properties": {
               "run": {
-                "type": "integer"
+                "type": "integer",
+                "description": "The run's number."
               },
               "lane": {
-                "type": "string"
+                "type": "string",
+                "description": "The lane it ran on."
               },
               "env": {
                 "anyOf": [
@@ -346,7 +399,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The environment it ran from; null where not recorded."
               },
               "branch": {
                 "anyOf": [
@@ -356,7 +410,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The branch it ran on; null where not recorded."
               },
               "code": {
                 "type": "array",
@@ -364,7 +419,8 @@
                   "type": "object",
                   "properties": {
                     "name": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The repository, as the deployment calls it."
                     },
                     "sha": {
                       "anyOf": [
@@ -374,40 +430,49 @@
                         {
                           "type": "null"
                         }
-                      ]
+                      ],
+                      "description": "Its commit; null where not recorded."
                     },
                     "dirty": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "True where its tree differed from that commit."
                     }
                   },
                   "required": [
                     "name",
                     "sha"
                   ],
-                  "additionalProperties": false
-                }
+                  "additionalProperties": false,
+                  "description": "One repository of the code the run was on."
+                },
+                "description": "The code it ran; empty where not recorded."
               },
               "verdict": {
-                "type": "string"
+                "type": "string",
+                "description": "What the interpreter decided: `ok` or `failed`; `absent` where it wrote none. Not the cell's pass: see `passed`."
               },
               "passed": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the cell passed, the lane's rules, the RFC audit and the confrontation taken in."
               },
               "repeats": {
                 "type": "object",
                 "properties": {
                   "runs": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "How many."
                   },
                   "passed": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "How many passed."
                   }
                 },
                 "required": [
                   "runs",
                   "passed"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "description": "The side's runs of this call on the same code, document and lane, its own included. Neither 0 nor all passing is a call that flips by itself."
               },
               "skipped": {
                 "anyOf": [
@@ -417,7 +482,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "Why the document blocks the lane; null where the call ran."
               },
               "failedStep": {
                 "anyOf": [
@@ -427,7 +493,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The flow step the verdict failed at; null where it names none."
               },
               "mainError": {
                 "anyOf": [
@@ -442,7 +509,8 @@
                           "failure",
                           "bad-body",
                           "refused"
-                        ]
+                        ],
+                        "description": "Which evidence the cell leads with, the first of these it has. `refused`: the run was refused or crashed before a verdict. `rfc`: an RFC violation charged to the system. `died`: the first `unmatched-datagram` or `expect-timed-out`. `failure`: the verdict's first other failure, else the first header or shape difference no rule accepts. `bad-body`: a body difference no rule accepts."
                       },
                       "rule": {
                         "anyOf": [
@@ -452,7 +520,8 @@
                           {
                             "type": "null"
                           }
-                        ]
+                        ],
+                        "description": "The name to count by: an RFC rule's id, a failure's tag, a record's class, `bad-body`, `interpreter-refused`, or, where a header failed, the header, what happened to it and its message."
                       },
                       "rfc": {
                         "anyOf": [
@@ -462,7 +531,8 @@
                           {
                             "type": "null"
                           }
-                        ]
+                        ],
+                        "description": "The section an RFC rule cites, `RFC 3581 §4`; null where the detail cites none."
                       },
                       "step": {
                         "anyOf": [
@@ -472,7 +542,8 @@
                           {
                             "type": "null"
                           }
-                        ]
+                        ],
+                        "description": "The flow step it happened at; null where it has none."
                       },
                       "expected": {
                         "anyOf": [
@@ -482,16 +553,19 @@
                           {
                             "type": "null"
                           }
-                        ]
+                        ],
+                        "description": "On `died`: the message the step waited for."
                       },
                       "detail": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "The evidence on one line: the finding's text, why the step refused what came, every header that failed, or a record's naming rule and signature."
                       },
                       "source": {
                         "type": "object",
                         "properties": {
                           "rule": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "The RFC rule's id."
                           },
                           "rfc": {
                             "anyOf": [
@@ -501,10 +575,12 @@
                               {
                                 "type": "null"
                               }
-                            ]
+                            ],
+                            "description": "The section it cites."
                           },
                           "detail": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "The party, then what it did."
                           }
                         },
                         "required": [
@@ -512,13 +588,15 @@
                           "rfc",
                           "detail"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "A scripted party's own violation in the same run; absent where it has none."
                       },
                       "headers": {
                         "type": "array",
                         "items": {
                           "type": "string"
-                        }
+                        },
+                        "description": "Every header `detail` lists, each once under its full name; absent where no header failed."
                       }
                     },
                     "required": [
@@ -529,12 +607,14 @@
                       "expected",
                       "detail"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "The ONE thing a failing cell is said to have failed on. It is a label to sort and count by, not the cause: the verdict, the audit and the records hold the rest."
                   },
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "What the cell leads its failure with; null where it passed or was skipped."
               },
               "bless": {
                 "type": "string",
@@ -544,7 +624,8 @@
                   "unlisted",
                   "unknown",
                   "unmeasured"
-                ]
+                ],
+                "description": "The worst class among the cell's differences from the capture: `unknown` no rule names one, `unlisted` no list of the lane classes one, `known-bug` one is tolerated against a ticket, `clean` none of these; `unmeasured` where none was recorded."
               },
               "accepted": {
                 "anyOf": [
@@ -554,7 +635,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "How many differences from the capture the lane accepts for good; null where not recorded."
               },
               "knownBugs": {
                 "anyOf": [
@@ -564,7 +646,8 @@
                       "type": "object",
                       "properties": {
                         "rule": {
-                          "type": "string"
+                          "type": "string",
+                          "description": "The rule."
                         },
                         "ticket": {
                           "anyOf": [
@@ -574,10 +657,12 @@
                             {
                               "type": "null"
                             }
-                          ]
+                          ],
+                          "description": "The ticket it waits on."
                         },
                         "records": {
-                          "type": "integer"
+                          "type": "integer",
+                          "description": "How many differences it tolerated."
                         }
                       },
                       "required": [
@@ -585,13 +670,15 @@
                         "ticket",
                         "records"
                       ],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "description": "One known-bug rule that tolerated differences of the cell."
                     }
                   },
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The known-bug rules that tolerated some; null where the run's files are gone or were not read."
               },
               "ladder": {
                 "anyOf": [
@@ -604,23 +691,27 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The call as it ran, one line an event; null where the run's files are gone, or past the number of ladders asked for."
               },
               "links": {
                 "type": "object",
                 "properties": {
                   "study": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Its page."
                   },
                   "text": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Its evidence as text."
                   }
                 },
                 "required": [
                   "study",
                   "text"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "description": "Where the viewer shows the call in that run."
               }
             },
             "required": [
@@ -641,7 +732,8 @@
               "ladder",
               "links"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "One call in one run."
           }
         },
         "required": [
@@ -649,8 +741,10 @@
           "caseId",
           "cell"
         ],
-        "additionalProperties": false
-      }
+        "additionalProperties": false,
+        "description": "One call of the set, at the latest run holding it."
+      },
+      "description": "Every call of the set."
     }
   },
   "required": [
@@ -664,5 +758,6 @@
     "counts",
     "calls"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "description": "One run set: how each of its calls ended."
 }

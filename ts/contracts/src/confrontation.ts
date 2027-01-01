@@ -16,83 +16,96 @@ import * as Schema from "effect/Schema"
 import { format, formatLine } from "./canonical.js"
 import { STRICT } from "./strict.js"
 
-/**
- * How a confronted difference classifies on a lane. `accepted`: a rule names it
- * and the lists accept it forever. `known-bug`: a rule names it and this lane
- * tolerates it against a ticket. `declared`: a header row the lane's system
- * declares in its header-delta file. These three pass. `unlisted`: a rule names
- * it and no list classes it. `unknown`: no rule names it. Both fail an
- * enforcing run.
- */
-export const RecordClass = Schema.Literals(["accepted", "known-bug", "declared", "unlisted", "unknown"])
+export const RecordClass = Schema.Literals(["accepted", "known-bug", "declared", "unlisted", "unknown"]).annotate({
+  description: "What the lane's rules make of the difference. Three pass: `accepted`, a rule names it and the lane " +
+    "accepts it for good; `known-bug`, a rule names it and the lane tolerates it against a ticket; " +
+    "`declared`, the system declares the header change in its header-delta file. Two fail an enforcing " +
+    "run: `unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule " +
+    "names it."
+})
 export type RecordClass = typeof RecordClass.Type
 
-/** Whether classification decides the run's exit or only lands on the record. */
-export const ConfrontMode = Schema.Literals(["record", "enforce"])
+export const ConfrontMode = Schema.Literals(["record", "enforce"]).annotate({
+  description: "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass, " +
+    "`record` only writes it down."
+})
 export type ConfrontMode = typeof ConfrontMode.Type
 
-/**
- * One confronted difference. Flat and total: every key is present on every
- * line, so `jq 'select(.class=="unknown") | .signature'` never misses a field.
- */
 export const ConfrontationRecord = Schema.Struct({
-  /** The replay lane whose rule lists decided `class`. */
-  lane: Schema.String,
-  /** The capture the case came from; empty for an authored document. */
-  capture: Schema.String,
-  case: Schema.String,
-  /** Repetition index of this case within one campaign, 0-based. */
-  run: Schema.Int,
-  /** The flow step the difference was observed at; empty when unattributed. */
-  step: Schema.String,
-  kind: Schema.Literals(["header", "shape", "body"]),
-  /** Stable grouping key, e.g. `header:contact:response:200:INVITE`. */
-  signature: Schema.String,
-  /** Header name for a header record, the media type for a body record, empty for a shape record. */
-  name: Schema.String,
-  /** The message scope, e.g. `initial-invite`; empty when unpinned. */
-  scope: Schema.String,
-  captured: Schema.Array(Schema.String),
-  replayed: Schema.Array(Schema.String),
-  /** Whether the capture shows this header reaching the replayed system. */
-  inbound: Schema.Boolean,
-  /** Set-folded membership gains; empty for every other fold. */
-  added: Schema.Array(Schema.String),
-  removed: Schema.Array(Schema.String),
+  lane: Schema.String.annotate({ description: "The lane whose rule lists decided `class`." }),
+  capture: Schema.String.annotate({ description: "The capture the case was cut from; empty for an authored document." }),
+  case: Schema.String.annotate({ description: "The document's case id." }),
+  run: Schema.Int.annotate({ description: "Repetition of the case within one campaign, from 0." }),
+  step: Schema.String.annotate({
+    description: "The flow step the difference was seen at; empty where it belongs to none."
+  }),
+  kind: Schema.Literals(["header", "shape", "body"]).annotate({
+    description: "What differs: `header`, one header's values; `shape`, the exchange itself (a message more, " +
+      "fewer, or another than the document's); `body`, a body or one line of a session description."
+  }),
+  signature: Schema.String.annotate({
+    description: "What differs without its values: the key to group on, the same in every capture and run. " +
+      "`header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or " +
+      "`shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, " +
+      "`status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` " +
+      "(an unscripted request the leg answered), `trying-omitted`, `repeated-request:<M>:<copies>` or " +
+      "`retransmission:<M>:2xx`."
+  }),
+  name: Schema.String.annotate({ description: "The header's name, a body's media type; empty for a shape." }),
+  scope: Schema.String.annotate({
+    description: "The message it was seen on: `initial-invite`, `request:<M>`, `request:<M>:in-dialog` or " +
+      "`response:<status>:<M>`; empty where none is pinned."
+  }),
+  captured: Schema.Array(Schema.String).annotate({ description: "What the capture shows; empty where it shows nothing." }),
+  replayed: Schema.Array(Schema.String).annotate({ description: "What the system sent in the run; empty where it sent nothing." }),
+  inbound: Schema.Boolean.annotate({
+    description: "On a header: whether the capture shows it arriving at the system too, in which case the system " +
+      "may be relaying it rather than writing it."
+  }),
+  added: Schema.Array(Schema.String).annotate({
+    description: "On a header read as a set (`Allow`, `Supported`): the members only the run has."
+  }),
+  removed: Schema.Array(Schema.String).annotate({ description: "On such a header: the members only the capture has." }),
   class: RecordClass,
-  /** The rule that named the difference; empty when none matched. */
-  rule: Schema.String,
-  /** The ticket a `known-bug`, or a `declared` row's declaration, waits on; empty otherwise. */
-  ticket: Schema.String
+  rule: Schema.String.annotate({ description: "The rule that names the difference; empty where none does." }),
+  ticket: Schema.String.annotate({
+    description: "The ticket a `known-bug` or a `declared` row waits on; empty otherwise."
+  })
+}).annotate({
+  description: "One difference between what the system sent in the run and what the capture shows at the same " +
+    "step, one JSON object per line of `confrontation.ndjson`. Every key is on every line, so `jq " +
+    "'select(.class==\"unknown\") | .signature'` misses none."
 })
 export interface ConfrontationRecord extends Schema.Schema.Type<typeof ConfrontationRecord> {}
 
-/**
- * The per-run classification summary, as `classification.json` beside the
- * bundle. `passed` is the classification verdict alone — whether every record
- * passes ({@link recordPasses}) — which only an enforce-mode driver folds into
- * the cell outcome.
- */
 export const ClassificationSummary = Schema.Struct({
-  case: Schema.String,
-  lane: Schema.String,
+  case: Schema.String.annotate({ description: "The document's case id." }),
+  lane: Schema.String.annotate({ description: "The lane whose rule lists classed them." }),
   mode: ConfrontMode,
-  records: Schema.Int,
-  accepted: Schema.Int,
-  known_bug: Schema.Int,
-  /** The `declared` records; absent on a summary written before the class existed. */
-  declared: Schema.optionalKey(Schema.Int),
-  unlisted: Schema.Int,
-  unknown: Schema.Int,
-  /** Receptions whose captured reference was found and compared. */
-  compared: Schema.Int,
-  /**
-   * Receptions that compared NOTHING — no capture coordinate, or no flows
-   * document supplied. Never zero-filled: an unreferenced reception must not
-   * read as verified transparency.
-   */
-  unreferenced: Schema.Int,
-  passed: Schema.Boolean
+  records: Schema.Int.annotate({ description: "All the differences." }),
+  accepted: Schema.Int.annotate({ description: "Those a rule names and the lane accepts for good." }),
+  known_bug: Schema.Int.annotate({ description: "Those the lane tolerates against a ticket." }),
+  declared: Schema.optionalKey(Schema.Int.annotate({
+    description: "Those the system declares in its header-delta file; absent on a summary older than the class."
+  })),
+  unlisted: Schema.Int.annotate({
+    description: "Those a rule names and no list of the lane classes; they fail an enforcing run."
+  }),
+  unknown: Schema.Int.annotate({ description: "Those no rule names; they fail an enforcing run." }),
+  compared: Schema.Int.annotate({
+    description: "Messages received from the system and compared with the captured one of their step."
+  }),
+  unreferenced: Schema.Int.annotate({
+    description: "Messages received and compared with NOTHING, for want of a captured one: never read them as " +
+      "verified."
+  }),
+  passed: Schema.Boolean.annotate({
+    description: "Whether no difference is `unlisted` or `unknown`. Not whether the cell passed: the verdict and " +
+      "the RFC audit decide that too."
+  })
+}).annotate({
+  description: "What `classification.json` states of a cell: how many differences of each class its " +
+    "`confrontation.ndjson` holds."
 })
 export interface ClassificationSummary extends Schema.Schema.Type<typeof ClassificationSummary> {}
 

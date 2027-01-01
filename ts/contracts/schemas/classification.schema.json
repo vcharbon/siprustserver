@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Classification summary",
+  "type": "object",
+  "properties": {
+    "case": {
+      "type": "string",
+      "description": "The document's case id."
+    },
+    "lane": {
+      "type": "string",
+      "description": "The lane whose rule lists classed them."
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "record",
+        "enforce"
+      ],
+      "description": "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass, `record` only writes it down."
+    },
+    "records": {
+      "type": "integer",
+      "description": "All the differences."
+    },
+    "accepted": {
+      "type": "integer",
+      "description": "Those a rule names and the lane accepts for good."
+    },
+    "known_bug": {
+      "type": "integer",
+      "description": "Those the lane tolerates against a ticket."
+    },
+    "declared": {
+      "type": "integer",
+      "description": "Those the system declares in its header-delta file; absent on a summary older than the class."
+    },
+    "unlisted": {
+      "type": "integer",
+      "description": "Those a rule names and no list of the lane classes; they fail an enforcing run."
+    },
+    "unknown": {
+      "type": "integer",
+      "description": "Those no rule names; they fail an enforcing run."
+    },
+    "compared": {
+      "type": "integer",
+      "description": "Messages received from the system and compared with the captured one of their step."
+    },
+    "unreferenced": {
+      "type": "integer",
+      "description": "Messages received and compared with NOTHING, for want of a captured one: never read them as verified."
+    },
+    "passed": {
+      "type": "boolean",
+      "description": "Whether no difference is `unlisted` or `unknown`. Not whether the cell passed: the verdict and the RFC audit decide that too."
+    }
+  },
+  "required": [
+    "case",
+    "lane",
+    "mode",
+    "records",
+    "accepted",
+    "known_bug",
+    "unlisted",
+    "unknown",
+    "compared",
+    "unreferenced",
+    "passed"
+  ],
+  "additionalProperties": false,
+  "description": "What `classification.json` states of a cell: how many differences of each class its `confrontation.ndjson` holds."
+}

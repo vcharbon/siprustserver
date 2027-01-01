@@ -107,7 +107,8 @@ pub enum RunRfcAudit {
     /// The full suite ran over the recorded wire.
     Audited {
         /// Every finding, the advisory ones included. One with `gating` true
-        /// fails the cell.
+        /// fails the cell, unless the post-run ruling reads in the recording
+        /// that the system only carried it from another leg.
         findings: Vec<RfcFinding>,
     },
 }
