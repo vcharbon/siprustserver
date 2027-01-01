@@ -41,6 +41,15 @@ const project = (): readonly [string, string] => {
   return [top, path.join(top, "sip-tests")]
 }
 
+/** `sample --help`: its exit status, and what it prints after its own text. */
+const verbsHelped = () => {
+  const out = spawnSync(wrapper, ["--help"], { encoding: "utf8", env: { ...process.env, SIPRIG_IMAGE: "", PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` } })
+  expect(out.stdout, out.stderr).toContain("sample init [--mcp] <dir>")
+  return { status: out.status, verbs: out.stdout.slice(out.stdout.lastIndexOf("\n\n") + 2) }
+}
+
+const LISTED = "The pack's verbs:\n  campaign <flags>…  a run\n  silent\n"
+
 const NOT_MOUNTED = "an agent cannot commit"
 
 it("mounts the workspace alone and says what then cannot be done, until a new up is asked for the repository", () => {
@@ -106,11 +115,39 @@ it("asks for the real path of a workspace named through a link, which git needs"
   expect(refused.text).toContain(`\`sample -w ${workspace} up --repository\``)
 })
 
-it("asks its image for the verbs --help ends with, and exits 0", () => {
-  const help = spawnSync(wrapper, ["--help"], { encoding: "utf8", env: { ...process.env, PATH: `${docker.bin}:${process.env["PATH"] ?? ""}` } })
-  expect(help.status, help.stderr).toBe(0)
-  expect(help.stdout).toContain("sample init [--mcp] <dir>")
-  expect(docker.calls()).toContain("run --rm --network none --entrypoint siprig-in sample-rig:t1 verbs")
+it("ends --help with the verbs its image lists, or why it lists none, and exits 0", () => {
+  expect(verbsHelped()).toEqual({ status: 0, verbs: "sample-rig:t1 does not list its verbs.\n" })
+  docker.lists(LISTED)
+  expect(verbsHelped()).toEqual({ status: 0, verbs: LISTED })
+  docker.unloaded()
+  expect(verbsHelped()).toEqual({ status: 0, verbs: "The verbs of sample-rig:t1 are listed here once it is loaded.\n" })
+})
+
+it("refuses a line its help does not know with exit 2, naming what it does not know", () => {
+  const [, workspace] = project()
+  for (const [line, named] of [
+    ["--bogus up", "--bogus"],
+    ["up --bogus", "--bogus"],
+    ["init --bogus", "--bogus"],
+    ["down --force --bogus", "--bogus"],
+    ["restart --bogus", "--bogus"],
+    ["status --bogus", "--bogus"],
+    ["logs bogus", "bogus"],
+    ["upgrade-pg --bogus", "--bogus"],
+    ["load", "image tarball"]
+  ] as const) {
+    const refused = sample(workspace, ...line.split(" "))
+    expect(refused.status, line).toBe(2)
+    expect(refused.text, line).toContain(named)
+  }
+})
+
+it("refuses a verb its image does not list with exit 2, and one it lists, or may have, for want of a container with 1", () => {
+  const [, workspace] = project()
+  expect(sample(workspace, "bogus")).toMatchObject({ status: 1, text: expect.stringContaining("is not running") })
+  docker.lists(LISTED)
+  expect(sample(workspace, "bogus")).toMatchObject({ status: 2, text: expect.stringContaining("bogus is no verb of sample-rig:t1") })
+  expect(sample(workspace, "silent")).toMatchObject({ status: 1, text: expect.stringContaining("is not running") })
 })
 
 it("lists the pack's verbs by the forms their commands state, and the base's that none of them replaces", () => {
