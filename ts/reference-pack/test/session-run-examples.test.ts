@@ -8,6 +8,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { describe, expect, it } from "vitest"
 import { PACK, skipping } from "./base-route.ts"
+import { readAgainst, type Stretch } from "./heard-file.ts"
 import { asked, onReference, opened, type Place, valued } from "./session-harness.ts"
 
 /** The examples of `topic`, one text each. */
@@ -15,27 +16,10 @@ const examplesOf = (place: Place, id: string, topic: string) =>
   Effect.flatMap(asked(place, id, `print(examples("${topic}"))`), (answer) =>
     answer._tag === "Done" ? Effect.succeed(answer.printed.split(/\n\n(?=\/\/ [A-Z])/)) : Effect.die(new Error(JSON.stringify(answer))))
 
-interface Stretch {
+/** A stretch as a call states it: who heard, and the file of it. */
+interface Heard extends Stretch {
   readonly listener: string
-  readonly from: number
-  readonly to: number
   readonly file: string
-}
-
-/** How far the edge of a stretch may stand from the first and the last sample, in seconds: two packets. */
-const EDGE = 0.04
-
-/** The file `stretches` name, read against them: how long it is, and the instants at which it is silent within one or sounds between them. */
-const readAgainst = (stretches: ReadonlyArray<Stretch>) => {
-  const wav = fs.readFileSync(stretches[0]!.file)
-  const samples = Array.from({ length: (wav.length - 44) / 2 }, (_, n) => wav.readInt16LE(44 + n * 2))
-  const frames = Array.from({ length: Math.floor(samples.length / 160) }, (_, n) => ({
-    at: n * 0.02,
-    sounds: samples.slice(n * 160, (n + 1) * 160).some((sample) => sample !== 0)
-  }))
-  const near = (at: number, by: number) => stretches.some(({ from, to }) => at > from - by && at + 0.02 < to + by)
-  const odd = frames.filter(({ at, sounds }) => (sounds ? !near(at, EDGE) : near(at, -EDGE)))
-  return { seconds: samples.length / 8000, odd: odd.map(({ at }) => at) }
 }
 
 describe.skipIf(skipping)("the examples of a run", () => {
@@ -100,7 +84,7 @@ describe.skipIf(skipping)("the examples of a run", () => {
         expect(fs.readdirSync(`${kept}/media`).filter((file) => file.endsWith(".wav"))).toHaveLength(4)
 
         expect(yield* asked(place, id, holding!), holding).toMatchObject({ _tag: "Done" })
-        const { heard: held, lasts }: { readonly heard: ReadonlyArray<Stretch>; readonly lasts: number } = yield* valued(
+        const { heard: held, lasts }: { readonly heard: ReadonlyArray<Heard>; readonly lasts: number } = yield* valued(
           place,
           id,
           "const [resumed] = paused.results",
@@ -110,7 +94,7 @@ describe.skipIf(skipping)("the examples of a run", () => {
           const stretches = held.filter((one) => one.listener === listener)
           expect(stretches, listener).toHaveLength(2)
           expect(new Set(stretches.map(({ file }) => path.basename(file)))).toEqual(new Set([`heard-by-${listener}.wav`]))
-          const { odd, seconds } = readAgainst(stretches)
+          const { odd, seconds } = readAgainst(fs.readFileSync(stretches[0]!.file), stretches)
           expect([odd, Math.abs(seconds - lasts) < 0.01], listener).toEqual([[], true])
         }
         const calls = /^\/\/ (\S+): telephone-events/m.exec(example!)?.[1]
