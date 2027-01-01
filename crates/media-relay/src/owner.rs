@@ -5,8 +5,9 @@
 //! contained: one that panics ends that session, and the control task is
 //! told.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::task::Waker;
 use std::time::Duration;
 
 use media_relay_core::{
@@ -17,9 +18,9 @@ use sip_net::UdpEndpoint;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+use crate::bound::SOCKET_HOLDS_MAX;
 use crate::contained::{contained, Panicked};
 use crate::port::{Departure, Read, Stale};
-use crate::room::DATAGRAMS_MAX;
 
 /// A port as its session's owner holds it.
 pub(crate) struct OwnedPort {
@@ -100,7 +101,36 @@ pub(crate) enum Told {
 
 struct Hosted {
     incarnation: u64,
-    ports: Vec<OwnedPort>,
+    ports: Vec<HostedPort>,
+}
+
+/// A port of a session, and what its task ([`crate::port`]) leaves here and
+/// finds here.
+struct HostedPort {
+    owned: OwnedPort,
+    /// A datagram its task received and has not decided.
+    in_hand: Option<Read>,
+    /// What its task is to send before it receives the next, oldest first.
+    leaving: VecDeque<Departure>,
+    /// Its task, when it waits.
+    idle: Option<Waker>,
+}
+
+impl HostedPort {
+    fn new(owned: OwnedPort) -> Self {
+        Self { owned, in_hand: None, leaving: VecDeque::new(), idle: None }
+    }
+
+    /// What is received at the port and undecided, oldest first: no more of
+    /// what waits unread than waited as this began, which a socket, that does
+    /// not say, bounds by what it can hold.
+    fn undecided(&mut self) -> Vec<Read> {
+        let endpoint = self.owned.endpoint.as_ref();
+        let waiting = endpoint.queue_depth().max(SOCKET_HOLDS_MAX);
+        let unread = (0..waiting).map_while(|_| endpoint.try_recv());
+        let unread = unread.map(|packet| Read::now(endpoint, packet));
+        self.in_hand.take().into_iter().chain(unread).collect()
+    }
 }
 
 pub(crate) struct Owner {
@@ -145,21 +175,20 @@ impl Owner {
             return false;
         }
         let hosted = Hosted { incarnation, ports: Vec::new() };
-        self.hosted.entry(session).or_insert(hosted).ports.extend(owned);
+        self.hosted.entry(session).or_insert(hosted).ports.extend(owned.map(HostedPort::new));
         let now = self.since_origin(Instant::now());
         self.step(session, |media| media.open_side(session, side, ports, now)).is_ok()
     }
 
     /// State the far address of `side` of `session`. What waited at the
     /// side's ports before is decided first, under the address it had, and
-    /// what an endpoint says arrived no earlier than the statement after it:
-    /// `departures` is given what is to be sent of either.
+    /// what an endpoint says arrived no earlier than the statement after it.
+    /// The ports' tasks send it.
     pub(crate) fn expect_far(
         &mut self,
         session: SessionId,
         side: Side,
         far: FarAddress,
-        departures: &mut Vec<Departure>,
     ) -> Result<FarChange, ExpectFarError> {
         let now = Instant::now();
         let mut later = Vec::new();
@@ -167,20 +196,24 @@ impl Owner {
             if read.dated && read.arrived_at >= now {
                 later.push((place, read));
             } else {
-                self.decide_into(departures, place, read);
+                self.decide_waiting(place, read);
             }
         }
         let at = self.since_origin(now);
         let stated = self.step(session, |media| media.expect_far(session, side, far, at));
         for (place, read) in later {
-            self.decide_into(departures, place, read);
+            self.decide_waiting(place, read);
         }
         stated.unwrap_or(Err(ExpectFarError::NotHeld(session)))
     }
 
+    /// Let `session` go. What its ports have yet to send is not sent, and
+    /// counted so.
     pub(crate) fn close(&mut self, session: SessionId) -> Release {
         let closed = self.step(session, |media| media.close(session));
-        self.hosted.remove(&session);
+        if let Some(hosted) = self.hosted.remove(&session) {
+            hosted.ports.iter().flat_map(|port| &port.leaving).for_each(|_| self.unsent());
+        }
         closed.unwrap_or(Release::NotHeld)
     }
 
@@ -189,13 +222,12 @@ impl Owner {
     }
 
     /// Raise the notice of each session due now that is idle, once what waits
-    /// at its ports is decided: `departures` is given what is to be sent of
-    /// it.
-    pub(crate) fn raise_due(&mut self, departures: &mut Vec<Departure>) {
+    /// at its ports is decided, for the ports' tasks to send.
+    pub(crate) fn raise_due(&mut self) {
         let now = self.since_origin(Instant::now());
         for session in self.media.due(now) {
             for (place, read) in self.waiting(session, |_| true) {
-                self.decide_into(departures, place, read);
+                self.decide_waiting(place, read);
             }
             let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
             let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
@@ -215,8 +247,7 @@ impl Owner {
         read: Read,
     ) -> Result<Option<Departure>, Stale> {
         let Some(hosted) = self.hosted.get(&place.session) else {
-            self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(1);
-            return Err(Stale);
+            return self.stale();
         };
         let Read { packet, arrived_at, .. } = read;
         let at = self.since_origin(arrived_at);
@@ -230,14 +261,53 @@ impl Owner {
                 return Ok(None);
             }
         };
-        let Some(out) = hosted.ports.iter().find(|owned| owned.port == from) else {
+        let Some(out) = hosted.ports.iter().find(|port| port.owned.port == from) else {
             self.unsent();
             return Ok(None);
         };
-        Ok(Some(Departure { place, packet, from: out.endpoint.clone(), to }))
+        Ok(Some(Departure { place, packet, from: out.owned.endpoint.clone(), to }))
     }
 
-    /// A send the network refused.
+    /// Keep `read`, had at the port at `place`, undecided, until its task asks
+    /// for it ([`held`](Self::held)) or the owner decides what waits there.
+    pub(crate) fn hold(&mut self, place: Place, read: Read) {
+        if let Some(port) = self.port_mut(place) {
+            port.in_hand = Some(read);
+        }
+    }
+
+    /// [`datagram`](Self::datagram) for the one kept at `place`; none to send
+    /// when it was decided meanwhile.
+    pub(crate) fn held(&mut self, place: Place) -> Result<Option<Departure>, Stale> {
+        if !self.hosted.contains_key(&place.session) {
+            return self.stale();
+        }
+        let read = self.port_mut(place).and_then(|port| port.in_hand.take());
+        read.map_or(Ok(None), |read| self.datagram(place, read))
+    }
+
+    /// What the task of the port at `place` is to send next; with nothing to
+    /// send, `task` is woken when there is.
+    pub(crate) fn leaving(&mut self, place: Place, task: &Waker) -> Option<Departure> {
+        let port = self.port_mut(place)?;
+        let departure = port.leaving.pop_front();
+        if departure.is_none() && !port.idle.as_ref().is_some_and(|idle| idle.will_wake(task)) {
+            port.idle = Some(task.clone());
+        }
+        departure
+    }
+
+    fn port_mut(&mut self, place: Place) -> Option<&mut HostedPort> {
+        let hosted = self.hosted.get_mut(&place.session)?;
+        hosted.ports.iter_mut().find(|port| port.owned.place == place)
+    }
+
+    fn stale(&mut self) -> Result<Option<Departure>, Stale> {
+        self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(1);
+        Err(Stale)
+    }
+
+    /// A datagram not sent, the network refusing it or its session over.
     pub(crate) fn unsent(&mut self) {
         self.counts.send_errors = self.counts.send_errors.saturating_add(1);
     }
@@ -250,18 +320,15 @@ impl Owner {
         }
     }
 
-    /// What waits unread at the ports of `session` that `of` picks, oldest
-    /// first at each. A port that receives faster than it is read here gives
-    /// no more than its room holds. A read that panics ends the session.
+    /// What is undecided at the ports of `session` that `of` picks, oldest
+    /// first at each. A read that panics ends the session.
     fn waiting(&mut self, session: SessionId, of: impl Fn(Place) -> bool) -> Vec<(Place, Read)> {
         let mut waiting = Vec::new();
-        let Some(hosted) = self.hosted.get(&session) else { return waiting };
+        let Some(hosted) = self.hosted.get_mut(&session) else { return waiting };
         let read = contained(|| {
-            for port in hosted.ports.iter().filter(|port| of(port.place)) {
-                let endpoint = port.endpoint.as_ref();
-                let packets = (0..DATAGRAMS_MAX).map_while(|_| endpoint.try_recv());
-                let read = |packet| (port.place, Read::now(endpoint, packet));
-                waiting.extend(packets.map(read));
+            for port in hosted.ports.iter_mut().filter(|port| of(port.owned.place)) {
+                let place = port.owned.place;
+                waiting.extend(port.undecided().into_iter().map(|read| (place, read)));
             }
         });
         if read.is_err() {
@@ -270,9 +337,15 @@ impl Owner {
         waiting
     }
 
-    fn decide_into(&mut self, departures: &mut Vec<Departure>, place: Place, read: Read) {
-        if let Ok(Some(departure)) = self.datagram(place, read) {
-            departures.push(departure);
+    /// Decide `read`, which waited at the port at `place`, and leave it to the
+    /// port's task to send.
+    fn decide_waiting(&mut self, place: Place, read: Read) {
+        let Ok(Some(departure)) = self.datagram(place, read) else { return };
+        if let Some(port) = self.port_mut(place) {
+            port.leaving.push_back(departure);
+            if let Some(idle) = port.idle.take() {
+                idle.wake();
+            }
         }
     }
 

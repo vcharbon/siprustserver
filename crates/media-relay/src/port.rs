@@ -1,5 +1,6 @@
 //! The task of one port: it receives a datagram, has the port's owner decide
-//! it, and sends it, then receives the next. What it does not keep up with
+//! it, and sends it, then receives the next. It alone sends what its port
+//! received, so a stream leaves in its order. What it does not keep up with
 //! stays at the port, unread.
 
 use std::future::{poll_fn, Future};
@@ -62,7 +63,7 @@ pub(crate) struct Stale;
 
 /// Send `departure` at once or not at all ([`send_to`](UdpEndpoint::send_to)),
 /// for `owner`, who is told of a refusal and of a panic.
-pub(crate) async fn send(owner: OwnerKey, departure: Departure) {
+async fn send(owner: OwnerKey, departure: Departure) {
     let Departure { place, packet, from, to } = departure;
     match contained_task(async { from.send_to(&packet.raw, to).await }).await {
         Ok(Ok(())) => {}
@@ -93,6 +94,8 @@ enum Over {
 }
 
 enum Next {
+    /// Decided by the owner out of the port's turn.
+    Leaving(Departure),
     Datagram(UdpPacket),
     Over(Over),
 }
@@ -100,18 +103,16 @@ enum Next {
 async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
     let mut in_a_row = 0;
     loop {
-        let packet = match next(port.endpoint.as_ref(), &mut stop, &mut in_a_row).await {
-            Next::Datagram(packet) => packet,
+        let departure = match next(port, &mut stop, &mut in_a_row).await {
+            Next::Leaving(departure) => Some(departure),
+            Next::Datagram(packet) => match decided(port, packet).await {
+                Ok(departure) => departure,
+                Err(Stale) => return Over::Asked,
+            },
             Next::Over(over) => return over,
         };
-        let read = Read::now(port.endpoint.as_ref(), packet);
-        if port.unanswered.any() {
-            tokio::task::yield_now().await;
-        }
-        match port.owner.with(|owner| owner.datagram(port.place, read)) {
-            Some(Ok(Some(departure))) => send(port.owner, departure).await,
-            Some(Ok(None)) => {}
-            Some(Err(Stale)) | None => return Over::Asked,
+        if let Some(departure) = departure {
+            send(port.owner, departure).await;
         }
         if in_a_row >= TURN_MAX {
             in_a_row = 0;
@@ -120,18 +121,36 @@ async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
     }
 }
 
-/// `stop`, which a port that never runs dry does not put off, or the next
-/// datagram of `endpoint`. `in_a_row` counts the datagrams had without a wait.
-async fn next(
-    endpoint: &dyn UdpEndpoint,
-    stop: &mut oneshot::Receiver<()>,
-    in_a_row: &mut usize,
-) -> Next {
-    let mut received = pin!(endpoint.recv());
+/// What the owner decides of `packet`, just received. While a command is
+/// unanswered the owner holds it undecided and the command goes first: a
+/// statement or a notice due takes it with what waits behind it.
+async fn decided(port: &Served, packet: UdpPacket) -> Result<Option<Departure>, Stale> {
+    let Served { owner, place, .. } = *port;
+    let read = Read::now(port.endpoint.as_ref(), packet);
+    let decided = if port.unanswered.any() {
+        owner.with(|owner| owner.hold(place, read));
+        tokio::task::yield_now().await;
+        owner.with(|owner| owner.held(place))
+    } else {
+        owner.with(|owner| owner.datagram(place, read))
+    };
+    decided.unwrap_or(Err(Stale))
+}
+
+/// `stop`, which a port that never runs dry does not put off, then what the
+/// owner has for the port to send, then the next datagram of its endpoint.
+/// `in_a_row` counts those had without a wait.
+async fn next(port: &Served, stop: &mut oneshot::Receiver<()>, in_a_row: &mut usize) -> Next {
+    let mut received = pin!(port.endpoint.recv());
     let mut stop = pin!(stop);
     poll_fn(|cx| {
         if stop.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Next::Over(Over::Asked));
+        }
+        let leaving = port.owner.with(|owner| owner.leaving(port.place, cx.waker()));
+        if let Some(departure) = leaving.flatten() {
+            *in_a_row = in_a_row.saturating_add(1);
+            return Poll::Ready(Next::Leaving(departure));
         }
         match received.as_mut().poll(cx) {
             Poll::Ready(Some(packet)) => {

@@ -6,7 +6,6 @@ use tokio::time::Instant;
 
 use crate::hosting::OwnerKey;
 use crate::owner::{Owner, OwnerCommand};
-use crate::port::{send, Departure};
 
 /// Tells the control task, as it drops, that an owner is gone.
 pub(crate) struct Gone(pub(crate) mpsc::Sender<()>);
@@ -42,7 +41,6 @@ impl OwnerTask {
                     timer.as_mut().reset(at);
                 }
             }
-            let mut departures = Vec::new();
             tokio::select! {
                 biased;
                 command = commands.recv() => match command {
@@ -52,30 +50,27 @@ impl OwnerTask {
                         return;
                     }
                     Some(command) => {
-                        key.with(|owner| apply(owner, command, &mut departures));
+                        key.with(|owner| apply(owner, command));
                     }
                     None => return,
                 },
                 () = &mut timer, if armed.is_some() => {
                     armed = None;
-                    key.with(|owner| owner.raise_due(&mut departures));
+                    key.with(Owner::raise_due);
                 }
-            }
-            for departure in departures {
-                send(key, departure).await;
             }
         }
     }
 }
 
 /// Apply `command` and answer it; [`OwnerCommand::End`] is the task's own.
-fn apply(owner: &mut Owner, command: OwnerCommand, departures: &mut Vec<Departure>) {
+fn apply(owner: &mut Owner, command: OwnerCommand) {
     match command {
         OwnerCommand::Open { opening, reply } => {
             let _ = reply.send(owner.open(opening));
         }
         OwnerCommand::ExpectFar { session, side, far, reply } => {
-            let _ = reply.send(owner.expect_far(session, side, far, departures));
+            let _ = reply.send(owner.expect_far(session, side, far));
         }
         OwnerCommand::Close { session, reply } => {
             let _ = reply.send(owner.close(session));

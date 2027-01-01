@@ -107,7 +107,10 @@ impl Control {
         let ending = loop {
             let served = tokio::select! {
                 biased;
-                Some(event) = self.ways_in.events.recv() => self.told(event).await,
+                Some(event) = self.ways_in.events.recv() => {
+                    self.told(event).await;
+                    Ok(())
+                }
                 Some(()) = self.ways_in.owners_gone.recv() => Err(Ending::OwnerGone),
                 asked = self.ways_in.commands.recv() => match asked {
                     Some(Asked { command, unanswered }) => {
@@ -189,12 +192,10 @@ impl Control {
     }
 
     /// What an owner tells of a session, unless that holding of it is over.
-    /// A session that ended is let go once its owner has sent what it had of
-    /// it: it then answers.
-    async fn told(&mut self, event: OwnerEvent) -> Result<(), Ending> {
+    async fn told(&mut self, event: OwnerEvent) {
         let OwnerEvent { session, incarnation, what } = event;
         if self.held.get(&session).map(|held| held.incarnation) != Some(incarnation) {
-            return Ok(());
+            return;
         }
         match what {
             Told::Notice(notice) => {
@@ -202,13 +203,11 @@ impl Control {
                 self.outlet.inactive(notice, self.held.len());
             }
             Told::Ended => {
-                self.close(session).await?;
                 if let Some(held) = self.held.remove(&session) {
                     self.gone(session, held).await;
                 }
             }
         }
-        Ok(())
     }
 
     /// The owner `session` is with for its life, by its id alone.

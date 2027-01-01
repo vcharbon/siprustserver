@@ -19,6 +19,12 @@ use crate::room;
 /// It bounds how late an overloaded relay sends a datagram on.
 pub(crate) const RECV_BUFFER_BYTES: usize = 32 * 1024;
 
+/// The fewest bytes the kernel charges a datagram that waits.
+const LEAST_CHARGE_BYTES: usize = 512;
+
+/// The most datagrams a port's socket holds.
+pub(crate) const SOCKET_HOLDS_MAX: usize = 2 * RECV_BUFFER_BYTES / LEAST_CHARGE_BYTES;
+
 /// A port held bound. Dropping it stops its task; the port is unbound once
 /// the task and every sender on its endpoint are gone.
 pub(crate) struct BoundPort {
