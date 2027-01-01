@@ -12,24 +12,34 @@ use media_relay_core::{
     SessionId, Side,
 };
 use sip_net::{BindError, SignalingNetwork};
+use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::bound::{Arrival, BoundPort};
+use crate::bound::BoundPort;
 use crate::contained::{contained_task, Panicked};
-use crate::handle::{AllocateFailure, Command, RelayStatus};
+use crate::handle::{AllocateFailure, Asked, Command, RelayStatus, Unanswered};
+use crate::hosting::OwnerKey;
 use crate::ledger::Ledger;
 use crate::notice::{GoneRoom, NoticeOutlet, NoticeRoutes, NoticesUnread, RelayNotice};
 use crate::owner::{Opening, OwnedPort, OwnerCommand, OwnerCounts, OwnerEvent, Told};
+use crate::port::Served;
 
-/// The way to one media owner.
+/// The way to one media owner, and the runtime its tasks run on.
 #[derive(Debug, Clone)]
 pub(crate) struct OwnerLink {
+    pub(crate) key: OwnerKey,
     pub(crate) commands: mpsc::Sender<OwnerCommand>,
-    pub(crate) arrivals: mpsc::Sender<Arrival>,
+    pub(crate) runtime: Handle,
 }
 
-/// The relay ends: a handle closed it, or an owner is gone.
-pub(crate) struct Ending;
+/// The relay ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// Its handles closed it, or are gone.
+    Closed,
+    /// An owner did not start, or is gone: no session is relayed whole.
+    OwnerGone,
+}
 
 /// A session held: the number of its holding, its bound ports, and the room
 /// for the notice that it is gone.
@@ -39,14 +49,22 @@ struct Held {
     gone: GoneRoom,
 }
 
+/// What reaches the control task.
+pub(crate) struct WaysIn {
+    pub(crate) commands: mpsc::Receiver<Asked>,
+    pub(crate) unanswered: Unanswered,
+    pub(crate) events: mpsc::Receiver<OwnerEvent>,
+    /// One for each owner gone.
+    pub(crate) owners_gone: mpsc::Receiver<()>,
+}
+
 /// The control task's state. Invariant: `held` and `directory` hold the same
 /// sessions between two commands.
 pub(crate) struct Control {
     directory: Directory,
     net: Arc<dyn SignalingNetwork>,
-    commands: mpsc::Receiver<Command>,
-    events: mpsc::Receiver<OwnerEvent>,
-    pub(crate) owners: Vec<OwnerLink>,
+    ways_in: WaysIn,
+    owners: Vec<OwnerLink>,
     held: BTreeMap<SessionId, Held>,
     ledger: Ledger,
     routes: NoticeRoutes,
@@ -62,16 +80,14 @@ impl Control {
     pub(crate) fn new(
         directory: Directory,
         net: Arc<dyn SignalingNetwork>,
-        commands: mpsc::Receiver<Command>,
-        events: mpsc::Receiver<OwnerEvent>,
+        ways_in: WaysIn,
         owners: Vec<OwnerLink>,
         outlet: NoticeOutlet,
     ) -> Self {
         Self {
             directory,
             net,
-            commands,
-            events,
+            ways_in,
             owners,
             held: BTreeMap::new(),
             ledger: Ledger::default(),
@@ -85,25 +101,28 @@ impl Control {
     }
 
     /// Serve what the owners tell, then the commands, until a handle closes
-    /// the relay or every handle is gone; then unbind every port.
+    /// the relay, every handle is gone or an owner is; then unbind every
+    /// port. Each session an owner's end took is told gone.
     pub(crate) async fn run(mut self) {
-        loop {
+        let ending = loop {
             let served = tokio::select! {
                 biased;
-                Some(event) = self.events.recv() => {
-                    self.told(event).await;
-                    Ok(())
-                }
-                command = self.commands.recv() => match command {
-                    Some(command) => self.command(command).await,
-                    None => Err(Ending),
+                Some(event) = self.ways_in.events.recv() => self.told(event).await,
+                Some(()) = self.ways_in.owners_gone.recv() => Err(Ending::OwnerGone),
+                asked = self.ways_in.commands.recv() => match asked {
+                    Some(Asked { command, unanswered }) => {
+                        let served = self.command(command).await;
+                        drop(unanswered);
+                        served
+                    }
+                    None => Err(Ending::Closed),
                 },
             };
-            if served.is_err() {
-                break;
+            if let Err(ending) = served {
+                break ending;
             }
-        }
-        self.end_all().await;
+        };
+        self.end_all(ending).await;
     }
 
     /// Answer `command`. A session whose step panicked at its owner answers
@@ -161,19 +180,21 @@ impl Control {
                 let _ = reply.send(self.ledger.names());
             }
             Command::Close { reply } => {
-                self.end_all().await;
+                self.end_all(Ending::Closed).await;
                 let _ = reply.send(());
-                return Err(Ending);
+                return Err(Ending::Closed);
             }
         }
         Ok(())
     }
 
     /// What an owner tells of a session, unless that holding of it is over.
-    pub(crate) async fn told(&mut self, event: OwnerEvent) {
+    /// A session that ended is let go once its owner has sent what it had of
+    /// it: it then answers.
+    async fn told(&mut self, event: OwnerEvent) -> Result<(), Ending> {
         let OwnerEvent { session, incarnation, what } = event;
         if self.held.get(&session).map(|held| held.incarnation) != Some(incarnation) {
-            return;
+            return Ok(());
         }
         match what {
             Told::Notice(notice) => {
@@ -181,18 +202,21 @@ impl Control {
                 self.outlet.inactive(notice, self.held.len());
             }
             Told::Ended => {
+                self.close(session).await?;
                 if let Some(held) = self.held.remove(&session) {
                     self.gone(session, held).await;
                 }
             }
         }
+        Ok(())
     }
 
     /// The owner `session` is with for its life, by its id alone.
-    fn owner_of(&self, session: SessionId) -> Option<&OwnerLink> {
-        let owners = u64::try_from(self.owners.len()).ok()?;
-        let index = session.0.checked_rem(owners)?;
-        self.owners.get(usize::try_from(index).ok()?)
+    fn owner_of(&self, session: SessionId) -> Result<&OwnerLink, Ending> {
+        let owners = u64::try_from(self.owners.len()).ok();
+        let index = owners.and_then(|owners| session.0.checked_rem(owners));
+        let index = index.and_then(|index| usize::try_from(index).ok());
+        index.and_then(|index| self.owners.get(index)).ok_or(Ending::OwnerGone)
     }
 
     /// The answer of `session`'s owner to `command`.
@@ -201,7 +225,7 @@ impl Control {
         session: SessionId,
         command: impl FnOnce(oneshot::Sender<T>) -> OwnerCommand,
     ) -> Result<T, Ending> {
-        asked(self.owner_of(session).ok_or(Ending)?, command).await
+        asked(self.owner_of(session)?, command).await
     }
 
     /// Have `session`'s owner let it go: its last report.
@@ -214,7 +238,8 @@ impl Control {
 
     /// Unbind the `ports` of `session`, gone from its owner and from `held`,
     /// free its pairs and forget its name and notice address.
-    async fn free(&mut self, session: SessionId, ports: Vec<BoundPort>) {
+    async fn free(&mut self, session: SessionId, mut ports: Vec<BoundPort>) {
+        BoundPort::stop(&mut ports).await;
         for port in ports {
             self.unbind(port).await;
         }
@@ -268,12 +293,13 @@ impl Control {
                 Err(NoticesUnread) => return Ok(Err(AllocateFailure::NoticesUnread)),
             }
         };
+        let runtime = self.owner_of(session)?.runtime.clone();
         let mut refused = None;
         for _ in 0..self.directory.free_pairs() {
             let Some(pair) = self.directory.next_pair() else {
                 break;
             };
-            match self.bind_pair(pair).await {
+            match self.bind_pair(&runtime, pair).await {
                 Ok(Ok(bound)) => return self.open(session, side, room, bound).await,
                 Ok(Err(error)) => {
                     self.directory.set_aside_next();
@@ -297,17 +323,18 @@ impl Control {
         Ok(Err(refused.map_or(AllocateFailure::Exhausted, AllocateFailure::Bind)))
     }
 
-    /// Bind both ports of `pair`, RTP first, or neither: an RTP port whose
+    /// Bind both ports of `pair` on `runtime`, RTP first, or neither: an RTP port whose
     /// RTCP port does not bind is unbound, what it received counted.
     async fn bind_pair(
         &mut self,
+        runtime: &Handle,
         pair: PortPair,
     ) -> Result<Result<[BoundPort; 2], BindError>, Panicked> {
-        let rtp = match self.bind(pair.rtp).await? {
+        let rtp = match self.bind(runtime, pair.rtp).await? {
             Ok(rtp) => rtp,
             Err(refused) => return Ok(Err(refused)),
         };
-        let refused = match self.bind(pair.rtcp).await {
+        let refused = match self.bind(runtime, pair.rtcp).await {
             Ok(Ok(rtcp)) => return Ok(Ok([rtp, rtcp])),
             Ok(Err(refused)) => Ok(Err(refused)),
             Err(Panicked) => Err(Panicked),
@@ -316,9 +343,13 @@ impl Control {
         refused
     }
 
-    async fn bind(&self, port: u16) -> Result<Result<BoundPort, BindError>, Panicked> {
+    async fn bind(
+        &self,
+        runtime: &Handle,
+        port: u16,
+    ) -> Result<Result<BoundPort, BindError>, Panicked> {
         let at = SocketAddr::new(self.directory.config().ip(), port);
-        contained_task(BoundPort::bind(self.net.as_ref(), at)).await
+        contained_task(BoundPort::bind(self.net.as_ref(), runtime, at)).await
     }
 
     /// Give `side` of `session` the pair the directory hands out next, bound
@@ -333,7 +364,7 @@ impl Control {
         room: Option<GoneRoom>,
         bound: [BoundPort; 2],
     ) -> Result<Result<PortPair, AllocateFailure>, Ending> {
-        let link = self.owner_of(session).ok_or(Ending)?.clone();
+        let link = self.owner_of(session)?.clone();
         let Ok(ports) = self.directory.allocate(session, side) else {
             return Ok(Err(AllocateFailure::Exhausted));
         };
@@ -363,7 +394,10 @@ impl Control {
         for (mut port, (place, bind)) in [rtp, rtcp].into_iter().zip(places.into_iter().zip(binds))
         {
             if opened {
-                port.read(place, bind, link.arrivals.clone());
+                let endpoint = port.endpoint();
+                let unanswered = self.ways_in.unanswered.clone();
+                let served = Served { owner: link.key, place, bind, endpoint, unanswered };
+                port.serve(&link.runtime, served);
             }
             held.ports.push(port);
         }
@@ -401,14 +435,19 @@ impl Control {
         Ok(status)
     }
 
-    /// End every owner, then unbind every port.
-    async fn end_all(&mut self) {
+    /// Stop every port, end every owner, then unbind every port; each session
+    /// held is told gone when it is an owner's end that ends the relay.
+    async fn end_all(&mut self, ending: Ending) {
+        for held in self.held.values_mut() {
+            BoundPort::stop(&mut held.ports).await;
+        }
         for owner in std::mem::take(&mut self.owners) {
             let _ = asked(&owner, |reply| OwnerCommand::End { reply }).await;
         }
-        for (_, held) in std::mem::take(&mut self.held) {
-            for port in held.ports {
-                self.unbind(port).await;
+        for (session, held) in std::mem::take(&mut self.held) {
+            match ending {
+                Ending::OwnerGone => self.gone(session, held).await,
+                Ending::Closed => self.free(session, held.ports).await,
             }
         }
     }
@@ -420,6 +459,6 @@ async fn asked<T>(
     command: impl FnOnce(oneshot::Sender<T>) -> OwnerCommand,
 ) -> Result<T, Ending> {
     let (reply, answer) = oneshot::channel();
-    owner.commands.send(command(reply)).await.map_err(|_| Ending)?;
-    answer.await.map_err(|_| Ending)
+    owner.commands.send(command(reply)).await.map_err(|_| Ending::OwnerGone)?;
+    answer.await.map_err(|_| Ending::OwnerGone)
 }

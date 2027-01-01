@@ -1,29 +1,29 @@
 //! A relay's tasks and the channels between them.
 
+use std::future::Future;
+use std::io;
 use std::num::NonZeroUsize;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use media_relay_core::{Directory, RelayConfig};
 use sip_net::SignalingNetwork;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::bound::PORT_TURNS;
-use crate::control::{Control, OwnerLink};
-use crate::handle::RelayHandle;
+use crate::control::{Control, OwnerLink, WaysIn};
+use crate::handle::{RelayHandle, Unanswered};
+use crate::hosting::{self, OwnerKey};
 use crate::notice::{NoticeOutlet, RelayNotice};
 use crate::owner::Owner;
-
-#[cfg(test)]
-mod tests;
+use crate::owner_task::{Gone, OwnerTask};
 
 /// The commands the handles may queue before the control task takes them.
 const COMMANDS_MAX: usize = 64;
 /// The commands an owner may be sent before it takes them: the control task
 /// awaits each one's answer.
 const OWNER_COMMANDS_MAX: usize = 1;
-/// The ports of a pair.
-const PAIR_PORTS: usize = 2;
 
 /// Start a relay on `net` over `config`, its ports bound at the
 /// configuration's [`ip`](RelayConfig::ip), with one media owner. The relay's
@@ -33,6 +33,13 @@ const PAIR_PORTS: usize = 2;
 /// place for the `Gone` of each session held: a controller that listens and
 /// reads none is, in the end, refused new sessions
 /// ([`AllocateFailure::NoticesUnread`](crate::AllocateFailure::NoticesUnread)).
+///
+/// Called on a current-thread runtime, which one thread drives for the
+/// relay's life, the relay runs there whole and follows its clock. On any
+/// other, each media owner has a thread and a runtime of its own, watched by
+/// the process's poll watchdog. An owner that does not start, or is gone, ends
+/// the relay: its sessions are told [`Gone`](media_relay_core::Notice::Gone),
+/// its ports are unbound and its handles answer that it is closed.
 pub fn spawn(
     net: Arc<dyn SignalingNetwork>,
     config: RelayConfig,
@@ -40,60 +47,62 @@ pub fn spawn(
     spawn_with_owners(net, config, NonZeroUsize::MIN)
 }
 
-/// [`spawn`], its sessions spread over `owners` media owners, each a task of
-/// its own: a session is with one, by its id, for its life.
+/// [`spawn`], its sessions spread over `owners` media owners: a session is
+/// with one, by its id, for its life.
 pub fn spawn_with_owners(
     net: Arc<dyn SignalingNetwork>,
     config: RelayConfig,
     owners: NonZeroUsize,
 ) -> (RelayHandle, mpsc::Receiver<RelayNotice>) {
-    let Tasks { control, owners, handle, notices } = tasks(net, config, owners);
-    for mut owner in owners {
-        tokio::spawn(shared_loop::run(async move { owner.run().await }));
-    }
+    let Launched { control, handle, notices } = launch(net, config, owners, hosting::start);
     tokio::spawn(shared_loop::run(control.run()));
     (handle, notices)
 }
 
-/// A relay's tasks, not yet running.
-struct Tasks {
+/// A relay whose owners are started, and whose control task is not.
+struct Launched {
     control: Control,
-    owners: Vec<Owner>,
     handle: RelayHandle,
     notices: mpsc::Receiver<RelayNotice>,
 }
 
-/// The queues are bounded by the range. An owner's arrivals have a place for
-/// every turn of every port. The owners' events have two for each session
-/// held, and for the one a command opens: the control task takes every event
-/// before its next command, and a holding tells two at most.
-fn tasks(net: Arc<dyn SignalingNetwork>, config: RelayConfig, owners: NonZeroUsize) -> Tasks {
-    let pairs = usize::from(config.pairs());
-    let arrivals_max = pairs.saturating_mul(PAIR_PORTS).saturating_mul(PORT_TURNS);
-    let events_max = pairs.saturating_add(1).saturating_mul(2);
+/// An owner's own task, not yet running.
+type OwnerRun = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// A relay on `net` over `config`, `start` starting the own task of each of
+/// its `owners` and answering where the tasks of its ports run.
+///
+/// The queues are bounded by the range. The owners' events have two places for
+/// each session held, and for the one a command opens: the control task takes
+/// every event before its next command, and a holding tells two at most.
+fn launch(
+    net: Arc<dyn SignalingNetwork>,
+    config: RelayConfig,
+    owners: NonZeroUsize,
+    mut start: impl FnMut(OwnerRun) -> io::Result<Handle>,
+) -> Launched {
+    let events_max = usize::from(config.pairs()).saturating_add(1).saturating_mul(2);
     #[expect(clippy::disallowed_methods, reason = "one place at least")]
     let (events_tx, events) = mpsc::channel(events_max);
     #[expect(clippy::disallowed_methods, reason = "COMMANDS_MAX is not zero")]
-    let (handles, handled) = mpsc::channel(COMMANDS_MAX);
+    let (handles, commands) = mpsc::channel(COMMANDS_MAX);
+    #[expect(clippy::disallowed_methods, reason = "one owner at least")]
+    let (gone, owners_gone) = mpsc::channel(owners.get());
     let origin = Instant::now();
-    let (links, owners) = (0..owners.get())
+    let links = (0..owners.get())
         .map(|_| {
             #[expect(clippy::disallowed_methods, reason = "OWNER_COMMANDS_MAX is not zero")]
             let (commands_tx, commands) = mpsc::channel(OWNER_COMMANDS_MAX);
-            #[expect(clippy::disallowed_methods, reason = "a configuration's range holds a pair")]
-            let (arrivals_tx, arrivals) = mpsc::channel(arrivals_max);
-            let owner = Owner::new(
-                config.clone(),
-                origin,
-                commands,
-                arrivals,
-                events_tx.clone(),
-                handles.downgrade(),
-            );
-            (OwnerLink { commands: commands_tx, arrivals: arrivals_tx }, owner)
+            let key = OwnerKey::next();
+            let owner = Owner::new(config.clone(), origin, events_tx.clone());
+            let task = OwnerTask { key, owner, commands, gone: Gone(gone.clone()) };
+            let runtime = start(Box::pin(task.run())).unwrap_or_else(|_| Handle::current());
+            OwnerLink { key, commands: commands_tx, runtime }
         })
-        .unzip();
+        .collect();
     let (outlet, notices) = NoticeOutlet::new(config.pairs());
-    let control = Control::new(Directory::new(config), net, handled, events, links, outlet);
-    Tasks { control, owners, handle: RelayHandle { commands: handles }, notices }
+    let unanswered = Unanswered::default();
+    let ways_in = WaysIn { commands, unanswered: unanswered.clone(), events, owners_gone };
+    let control = Control::new(Directory::new(config), net, ways_in, links, outlet);
+    Launched { control, handle: RelayHandle { commands: handles, unanswered }, notices }
 }

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A media relay on a SignalingNetwork (ADR-0093): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each hold the media state of their sessions, feed the core every datagram at the tokio instant it arrived and send what it decides. A flooded port drops its own surplus, and a panic or a port that receives no more ends one session. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same code runs on the simulated fabric under a paused clock and on real UDP."
+description = "A media relay on a SignalingNetwork (ADR-0093): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each on a thread of its own, hold the media state of their sessions. One task a port receives a datagram, has the owner's core decide it and sends it, then reads the next, so an overloaded relay leaves its backlog in the sockets. A panic or a port that receives no more ends one session. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same tasks run on the simulated fabric under a paused clock and on real UDP, through `MediaSockets`."
 
 [package.metadata.purity]
 tier = "shell"
@@ -21,8 +21,10 @@ testkit = []
 
 [dependencies]
 media-relay-core = { path = "../media-relay-core" }
+# An owner's own runtime is read by the process's watchdog.
+poll-watchdog = { path = "../poll-watchdog" }
 sip-net = { path = "../sip-net" }
-# The relay's tasks are taken up by any free thread.
+# The control task is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
 thiserror = { workspace = true }
 tokio = { workspace = true }

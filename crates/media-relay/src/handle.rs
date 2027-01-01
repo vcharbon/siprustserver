@@ -1,6 +1,7 @@
 //! The relay's command side: a cloneable handle whose every call is one
 //! command to the control task, answered on its own channel.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use media_relay_core::{
@@ -51,7 +52,37 @@ pub(crate) enum Command {
     },
 }
 
-/// The relay has ended: a handle closed it.
+/// The commands the handles asked that the control task has not answered.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Unanswered(Arc<AtomicUsize>);
+
+impl Unanswered {
+    /// One more, until the answer drops.
+    fn one(&self) -> OneUnanswered {
+        self.0.fetch_add(1, Ordering::Release);
+        OneUnanswered(self.clone())
+    }
+
+    pub(crate) fn any(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
+    }
+}
+
+pub(crate) struct OneUnanswered(Unanswered);
+
+impl Drop for OneUnanswered {
+    fn drop(&mut self) {
+        self.0 .0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// A command on its way, counted [`Unanswered`] until it is done.
+pub(crate) struct Asked {
+    pub(crate) command: Command,
+    pub(crate) unanswered: OneUnanswered,
+}
+
+/// The relay has ended: a handle closed it, or a media owner is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the relay is closed")]
 pub struct RelayClosed;
@@ -89,20 +120,22 @@ pub enum ExpectFarFailure {
 }
 
 /// The relay's counters and what its tasks count of the network, over the
-/// relay's life. Each datagram a port's endpoint took is counted once: on its
-/// session's side ([`SessionReport`]), or here. In no count are those a
-/// socket still held as it closed, those of a session that ended on a panic,
-/// whose counts went with its state, and those of a port whose own endpoint
-/// panicked.
+/// relay's life. Each datagram that reached a port is counted once: on its
+/// session's side ([`SessionReport`]), or here. In no count are those of a
+/// session that ended on a panic, whose counts went with its state, and those
+/// of a port whose own endpoint panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
     /// Sends the network refused.
     pub send_errors: u64,
     /// Datagrams of a bind that was no longer their port's when they came to
-    /// be taken: the port released, or bound again. The core never sees one.
+    /// be taken: the port released, or bound again, those left at it then
+    /// included. The core never sees one.
     pub stale_arrivals: u64,
-    /// Datagrams that found their port's room full, in number or in bytes.
+    /// Datagrams that found their port's room full: its socket's receive
+    /// buffer, as the kernel counts them, or its queue on a network that
+    /// keeps one. What an overloaded relay loses shows here.
     pub overflowed: u64,
     /// Panics met and ports that ceased to receive, each for one session,
     /// which ended if it was held.
@@ -116,7 +149,8 @@ pub struct RelayStatus {
 /// unbinds every port it holds first.
 #[derive(Debug, Clone)]
 pub struct RelayHandle {
-    pub(crate) commands: mpsc::Sender<Command>,
+    pub(crate) commands: mpsc::Sender<Asked>,
+    pub(crate) unanswered: Unanswered,
 }
 
 impl RelayHandle {
@@ -125,7 +159,8 @@ impl RelayHandle {
         command: impl FnOnce(oneshot::Sender<T>) -> Command,
     ) -> Result<T, RelayClosed> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(command(reply)).await.map_err(|_| RelayClosed)?;
+        let asked = Asked { command: command(reply), unanswered: self.unanswered.one() };
+        self.commands.send(asked).await.map_err(|_| RelayClosed)?;
         answer.await.map_err(|_| RelayClosed)
     }
 

@@ -1,7 +1,9 @@
-//! A media owner: the one task that holds its sessions' media state, takes
-//! their datagrams and sends them on. Nothing it holds is shared, so a
-//! datagram takes no lock. Each step for a session is contained: one that
-//! panics ends that session, and the control task is told.
+//! A media owner's state: the media state of its sessions and their ports'
+//! endpoints. Its tasks, each port's ([`crate::port`]) and its own
+//! ([`crate::owner_task`]), run on one thread and change it in steps none of
+//! which awaits, so a datagram takes no lock. Each step for a session is
+//! contained: one that panics ends that session, and the control task is
+//! told.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,12 +17,9 @@ use sip_net::UdpEndpoint;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::bound::{Arrival, Datagram};
-use crate::contained::{contained, contained_task, Panicked};
-use crate::handle::Command;
-
-/// The datagrams an owner takes before it looks at its timer again.
-const BATCH_MAX: usize = 64;
+use crate::contained::{contained, Panicked};
+use crate::port::{Decided, Departure, Read};
+use crate::room::DATAGRAMS_MAX;
 
 /// A port as its session's owner holds it.
 pub(crate) struct OwnedPort {
@@ -110,13 +109,8 @@ pub(crate) struct Owner {
     media: MediaSessions,
     hosted: BTreeMap<SessionId, Hosted>,
     origin: Instant,
-    commands: mpsc::Receiver<OwnerCommand>,
-    arrivals: mpsc::Receiver<Arrival>,
     events: mpsc::Sender<OwnerEvent>,
-    /// The handles' queue at the control task, read for its length alone.
-    handles: mpsc::WeakSender<Command>,
     counts: OwnerCounts,
-    ended: bool,
 }
 
 impl Owner {
@@ -125,138 +119,173 @@ impl Owner {
     pub(crate) fn new(
         config: RelayConfig,
         origin: Instant,
-        commands: mpsc::Receiver<OwnerCommand>,
-        arrivals: mpsc::Receiver<Arrival>,
         events: mpsc::Sender<OwnerEvent>,
-        handles: mpsc::WeakSender<Command>,
     ) -> Self {
         Self {
             media: MediaSessions::new(config),
             hosted: BTreeMap::new(),
             origin,
-            commands,
-            arrivals,
             events,
-            handles,
             counts: OwnerCounts::default(),
-            ended: false,
         }
     }
 
-    /// Serve commands, then due notices, then arrivals, until told to end or
-    /// the control task is gone. A due notice first takes the arrivals queued
-    /// when the timer fires, each at the instant it arrived; a datagram a
-    /// port's reader hands over after that is forwarded after the notice, as
-    /// the crate's inactivity contract allows. The timer is one sleep
-    /// re-aimed at the sessions' next deadline.
-    pub(crate) async fn run(&mut self) {
-        let timer = tokio::time::sleep_until(self.origin);
-        tokio::pin!(timer);
-        let mut armed: Option<Duration> = None;
-        while !self.ended {
-            let deadline = self.media.next_deadline();
-            if deadline != armed {
-                armed = deadline.and_then(|at| {
-                    timer.as_mut().reset(self.origin.checked_add(at)?);
-                    Some(at)
-                });
-            }
-            tokio::select! {
-                biased;
-                command = self.commands.recv() => match command {
-                    Some(command) => self.command(command),
-                    None => return,
-                },
-                () = &mut timer, if armed.is_some() => {
-                    armed = None;
-                    self.take_queued(self.arrivals.len()).await;
-                    self.raise_due();
-                }
-                Some(arrival) = self.arrivals.recv() => {
-                    self.commands_beside_arrivals().await;
-                    self.arrival(arrival).await;
-                    self.take_queued(self.arrivals.len().min(BATCH_MAX)).await;
-                }
-            }
-        }
+    /// The instant the next session may have a notice to raise.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.origin.checked_add(self.media.next_deadline()?)
     }
 
-    fn now(&self) -> Duration {
-        Instant::now().saturating_duration_since(self.origin)
-    }
-
-    /// Take `queued` arrivals, each behind the commands queued by then.
-    async fn take_queued(&mut self, queued: usize) {
-        for _ in 0..queued {
-            self.take_commands();
-            let Ok(arrival) = self.arrivals.try_recv() else {
-                return;
-            };
-            self.arrival(arrival).await;
-        }
-    }
-
-    fn take_commands(&mut self) {
-        while let Ok(command) = self.commands.try_recv() {
-            self.command(command);
-        }
-    }
-
-    /// Take the commands queued at the relay beside an arrival, which act
-    /// before it: when the handles have one queued, the yield lets the
-    /// control task, ready by then, hand it over. One queued after the
-    /// arrival was taken acts after it. A current-thread runtime alone makes
-    /// the order exact.
-    async fn commands_beside_arrivals(&mut self) {
-        let queued = |handles: mpsc::Sender<Command>| handles.capacity() < handles.max_capacity();
-        if self.handles.upgrade().is_some_and(queued) {
-            tokio::task::yield_now().await;
-        }
-        self.take_commands();
-    }
-
-    fn command(&mut self, command: OwnerCommand) {
-        match command {
-            OwnerCommand::Open { opening, reply } => {
-                let _ = reply.send(self.open(opening));
-            }
-            OwnerCommand::ExpectFar { session, side, far, reply } => {
-                let now = self.now();
-                let stated = self.step(session, |media| media.expect_far(session, side, far, now));
-                let _ = reply.send(stated.unwrap_or(Err(ExpectFarError::NotHeld(session))));
-            }
-            OwnerCommand::Close { session, reply } => {
-                let closed = self.step(session, |media| media.close(session));
-                self.hosted.remove(&session);
-                let _ = reply.send(closed.unwrap_or(Release::NotHeld));
-            }
-            OwnerCommand::Query { session, reply } => {
-                let report = self.step(session, |media| media.query(session));
-                let _ = reply.send(report.ok().flatten());
-            }
-            OwnerCommand::Counts { reply } => {
-                let dropped_unknown_port = self.media.dropped_unknown_port();
-                let _ = reply.send(OwnerCounts { dropped_unknown_port, ..self.counts });
-            }
-            OwnerCommand::End { reply } => {
-                self.hosted.clear();
-                self.ended = true;
-                let _ = reply.send(());
-            }
-        }
+    pub(crate) fn counts(&self) -> OwnerCounts {
+        OwnerCounts { dropped_unknown_port: self.media.dropped_unknown_port(), ..self.counts }
     }
 
     /// Host the side; `false` for the second side of a session that ended
     /// since its first, and for one whose opening panicked.
-    fn open(&mut self, opening: Opening) -> bool {
+    pub(crate) fn open(&mut self, opening: Opening) -> bool {
         let Opening { session, incarnation, first, side, ports, owned } = opening;
         if !first && !self.hosted.contains_key(&session) {
             return false;
         }
         let hosted = Hosted { incarnation, ports: Vec::new() };
         self.hosted.entry(session).or_insert(hosted).ports.extend(owned);
-        let now = self.now();
+        let now = self.since_origin(Instant::now());
         self.step(session, |media| media.open_side(session, side, ports, now)).is_ok()
+    }
+
+    /// State the far address of `side` of `session`. What waited at the
+    /// side's ports before is decided first, under the address it had, and
+    /// what an endpoint says arrived no earlier than the statement after it:
+    /// `departures` is given what is to be sent of either.
+    pub(crate) fn expect_far(
+        &mut self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        departures: &mut Vec<Departure>,
+    ) -> Result<FarChange, ExpectFarError> {
+        let now = Instant::now();
+        let mut later = Vec::new();
+        for (place, bind, read) in self.waiting(session, |place| place.side == side) {
+            if read.dated && read.arrived_at >= now {
+                later.push((place, bind, read));
+            } else {
+                self.decide_into(departures, place, bind, read);
+            }
+        }
+        let at = self.since_origin(now);
+        let stated = self.step(session, |media| media.expect_far(session, side, far, at));
+        for (place, bind, read) in later {
+            self.decide_into(departures, place, bind, read);
+        }
+        stated.unwrap_or(Err(ExpectFarError::NotHeld(session)))
+    }
+
+    pub(crate) fn close(&mut self, session: SessionId) -> Release {
+        let closed = self.step(session, |media| media.close(session));
+        self.hosted.remove(&session);
+        closed.unwrap_or(Release::NotHeld)
+    }
+
+    pub(crate) fn query(&mut self, session: SessionId) -> Option<SessionReport> {
+        self.step(session, |media| media.query(session)).ok().flatten()
+    }
+
+    /// Raise the notice of each session due now that is idle, once what waits
+    /// at its ports is decided: `departures` is given what is to be sent of
+    /// it.
+    pub(crate) fn raise_due(&mut self, departures: &mut Vec<Departure>) {
+        let now = self.since_origin(Instant::now());
+        for session in self.media.due(now) {
+            for (place, bind, read) in self.waiting(session, |_| true) {
+                self.decide_into(departures, place, bind, read);
+            }
+            let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
+            let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
+            if let (Some(notice), Some(incarnation)) = (raised, incarnation) {
+                self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice) });
+            }
+        }
+    }
+
+    /// Decide `read`, had at the port at `place` of the bind numbered `bind`,
+    /// as of the instant it arrived. One of a bind its session no longer
+    /// holds (released, or bound again since) is counted stale and reaches no
+    /// session.
+    pub(crate) fn datagram(&mut self, place: Place, bind: u64, read: Read) -> Decided {
+        let Some(hosted) = self.hosted.get(&place.session).filter(|h| h.holds(place, bind)) else {
+            self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(1);
+            return Decided::Stale;
+        };
+        let Read { packet, arrived_at, .. } = read;
+        let at = self.since_origin(arrived_at);
+        let media = &mut self.media;
+        let verdict = contained(|| media.on_datagram(place, packet.src, &packet.raw, at));
+        let (from, to) = match verdict {
+            Ok(Verdict::Forward { from, to }) => (from, to),
+            Ok(Verdict::Drop(_)) => return Decided::Dropped,
+            Err(Panicked) => {
+                self.end(place.session);
+                return Decided::Dropped;
+            }
+        };
+        let Some(out) = hosted.ports.iter().find(|owned| owned.port == from) else {
+            self.unsent();
+            return Decided::Dropped;
+        };
+        Decided::Sent(Departure { place, bind, packet, from: out.endpoint.clone(), to })
+    }
+
+    /// A send the network refused.
+    pub(crate) fn unsent(&mut self) {
+        self.counts.send_errors = self.counts.send_errors.saturating_add(1);
+    }
+
+    /// The port at `place`, of the bind numbered `bind`, receives no more, or
+    /// a step of it panicked: its session ends, unless it is over.
+    pub(crate) fn failed(&mut self, place: Place, bind: u64) {
+        if self.hosted.get(&place.session).is_some_and(|hosted| hosted.holds(place, bind)) {
+            self.end(place.session);
+        }
+    }
+
+    /// What waits unread at the ports of `session` that `of` picks, oldest
+    /// first at each. A port that receives faster than it is read here gives
+    /// no more than its room holds. A read that panics ends the session.
+    fn waiting(
+        &mut self,
+        session: SessionId,
+        of: impl Fn(Place) -> bool,
+    ) -> Vec<(Place, u64, Read)> {
+        let mut waiting = Vec::new();
+        let Some(hosted) = self.hosted.get(&session) else { return waiting };
+        let read = contained(|| {
+            for port in hosted.ports.iter().filter(|port| of(port.place)) {
+                let endpoint = port.endpoint.as_ref();
+                let packets = (0..DATAGRAMS_MAX).map_while(|_| endpoint.try_recv());
+                let read = |packet| (port.place, port.bind, Read::now(endpoint, packet));
+                waiting.extend(packets.map(read));
+            }
+        });
+        if read.is_err() {
+            self.end(session);
+        }
+        waiting
+    }
+
+    fn decide_into(
+        &mut self,
+        departures: &mut Vec<Departure>,
+        place: Place,
+        bind: u64,
+        read: Read,
+    ) {
+        if let Decided::Sent(departure) = self.datagram(place, bind, read) {
+            departures.push(departure);
+        }
+    }
+
+    fn since_origin(&self, at: Instant) -> Duration {
+        at.saturating_duration_since(self.origin)
     }
 
     /// `step` on the media state, for `session`, which ends when it panics.
@@ -274,25 +303,13 @@ impl Owner {
     }
 
     /// End `session`, a step of which panicked or a port of which receives no
-    /// more: its state is dropped unread
-    /// and its endpoints let go, for the control task to unbind.
+    /// more: its state is dropped unread and its endpoints let go, for the
+    /// control task to unbind.
     fn end(&mut self, session: SessionId) {
         self.counts.panics = self.counts.panics.saturating_add(1);
         self.media.forget(session);
         if let Some(Hosted { incarnation, .. }) = self.hosted.remove(&session) {
             self.tell(OwnerEvent { session, incarnation, what: Told::Ended });
-        }
-    }
-
-    /// Raise the notice of each session due now that is idle.
-    fn raise_due(&mut self) {
-        let now = self.now();
-        for session in self.media.due(now) {
-            let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
-            let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
-            if let (Some(notice), Some(incarnation)) = (raised, incarnation) {
-                self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice) });
-            }
         }
     }
 
@@ -302,53 +319,10 @@ impl Owner {
         let told = self.events.try_send(event);
         debug_assert!(!matches!(told, Err(mpsc::error::TrySendError::Full(_))), "room by design");
     }
-
-    /// Feed `arrival` to its session at the instant it arrived and send what
-    /// is decided. One of a bind its session no longer holds (released, or
-    /// bound again since) is counted stale and reaches no session. A send
-    /// that cannot be made at once fails at once
-    /// ([`send_to`](UdpEndpoint::send_to)), so no session waits on another's.
-    async fn arrival(&mut self, arrival: Arrival) {
-        let Arrival { place, bind, datagram } = arrival;
-        let hosted = self.hosted.get(&place.session);
-        let Some(hosted) = hosted.filter(|h| h.ports.iter().any(|p| p.is(place, bind))) else {
-            let datagrams = u64::from(datagram.is_some());
-            self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(datagrams);
-            return;
-        };
-        let Some(Datagram { arrived_at, packet, turn: _turn }) = datagram else {
-            self.end(place.session);
-            return;
-        };
-        let arrived_at = arrived_at.saturating_duration_since(self.origin);
-        let media = &mut self.media;
-        let forwarded = contained_task(async {
-            let verdict = media.on_datagram(place, packet.src, &packet.raw, arrived_at);
-            let Verdict::Forward { from, to } = verdict else { return true };
-            match hosted.ports.iter().find(|owned| owned.port == from) {
-                Some(owned) => owned.endpoint.send_to(&packet.raw, to).await.is_ok(),
-                None => false,
-            }
-        });
-        match forwarded.await {
-            Ok(true) => {}
-            Ok(false) => self.counts.send_errors = self.counts.send_errors.saturating_add(1),
-            Err(Panicked) => self.end(place.session),
-        }
-    }
 }
 
-#[cfg(test)]
-impl Owner {
-    /// The number of the bind the port at `place` holds now.
-    pub(crate) fn bind_at(&self, place: Place) -> Option<u64> {
-        let hosted = self.hosted.get(&place.session)?;
-        hosted.ports.iter().find(|owned| owned.place == place).map(|owned| owned.bind)
-    }
-}
-
-impl OwnedPort {
-    fn is(&self, place: Place, bind: u64) -> bool {
-        self.place == place && self.bind == bind
+impl Hosted {
+    fn holds(&self, place: Place, bind: u64) -> bool {
+        self.ports.iter().any(|port| port.place == place && port.bind == bind)
     }
 }

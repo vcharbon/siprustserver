@@ -1,6 +1,6 @@
-//! The room of one port: the datagrams that wait at it, unread, bounded in
-//! number and in bytes. What arrives past either bound is dropped there,
-//! counted, and costs no other port.
+//! The room of one port on a network that queues its datagrams: those that
+//! wait at it, unread, bounded in number and in bytes. What arrives past either
+//! bound is dropped there, counted, and costs no other port.
 
 use std::collections::VecDeque;
 use std::sync::Arc;

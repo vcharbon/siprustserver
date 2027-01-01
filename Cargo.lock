@@ -3028,6 +3028,7 @@ dependencies = [
  "media-harness",
  "media-relay",
  "media-relay-core",
+ "poll-watchdog",
  "rtp-rules",
  "rtp-trace",
  "rtp-wire",
