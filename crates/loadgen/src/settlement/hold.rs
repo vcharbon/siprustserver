@@ -1,6 +1,7 @@
 //! What a call owes the SUT before its endpoints drop. A failed call: its
-//! teardown transactions run to their end, and its callee legs answer what
-//! the SUT still sends them; then what the call leaves once its traffic is
+//! teardown transactions run to their end, its caller ACKs the non-2xx final
+//! its CANCEL draws, and its callee legs answer what the SUT still sends
+//! them; then what the call leaves once its traffic is
 //! over. A call that did not fail, with an exchange still awaiting the SUT
 //! at its end (a client transaction its final, a 2xx its ACK), is held the
 //! same way with no quiesce; a recorded one settles in place instead: that
@@ -9,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use scenario_harness::realcall::RunStop;
 use scenario_harness::Agent;
 use tokio::sync::{oneshot, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock};
 
@@ -85,17 +87,18 @@ pub(crate) struct CallEnd {
 /// its end, retransmitted until answered, so the audit that follows reads the
 /// final or the ACK a retransmission draws after the verdict.
 /// Any other call ends at once. A call that did not fail has what is queued
-/// at its endpoints read before its audit ([`take_unread`]).
+/// at its endpoints read before its audit ([`take_unread`]). `cut` ends the
+/// release of a failed call, whatever it still awaits.
 pub(crate) async fn hold(
     end: CallEnd,
     permit: OwnedSemaphorePermit,
-    tails: Arc<RwLock<()>>,
+    (tails, cut): (Arc<RwLock<()>>, &RunStop),
     net: Arc<MuxNetwork>,
     (caller, callees): (&Agent, &[(&str, Agent)]),
     quiesce: Duration,
 ) -> (Tail, Held) {
     let CallEnd { failed, open, recorded } = end;
-    let quiesce = match (failed, open, recorded) {
+    let (quiesce, cut) = match (failed, open, recorded) {
         (false, false, _) => {
             Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Permit { _permit: permit });
@@ -107,10 +110,10 @@ pub(crate) async fn hold(
             Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Tails { _tails: held });
         }
-        (true, ..) => quiesce,
-        (false, true, false) => Duration::ZERO,
+        (true, ..) => (quiesce, Some(cut.clone())),
+        (false, true, false) => (Duration::ZERO, None),
     };
-    let tail = release(tails, net, caller, callees, quiesce).await;
+    let tail = release((tails, cut), net, caller, callees, quiesce).await;
     (tail, Held::Permit { _permit: permit })
 }
 
@@ -127,11 +130,13 @@ async fn take_unread(caller: &Agent, callees: &[(&str, Agent)]) {
 /// and `tails` read-locked meanwhile (the driver's drain write-locks it):
 /// every exchange of its endpoints awaiting the SUT runs to its end, its
 /// teardown CANCEL or BYE retransmitted until its final (RFC 3261 §17.1.2),
-/// a 2xx until its ACK,
-/// while for `quiesce` its callee legs answer what the SUT still sends them;
-/// then it runs what the returned [`Tail`] is handed.
+/// a 2xx until its ACK, while for `quiesce` its callee legs answer what the
+/// SUT still sends them; then it runs what the returned [`Tail`] is handed.
+/// A failed call has a `cut`, which ends its release once raised, and its
+/// caller ACKs meanwhile the non-2xx final of an INVITE it gave up on
+/// (§17.1.1.3).
 async fn release(
-    tails: Arc<RwLock<()>>,
+    (tails, cut): (Arc<RwLock<()>>, Option<RunStop>),
     net: Arc<MuxNetwork>,
     caller: &Agent,
     callees: &[(&str, Agent)],
@@ -149,7 +154,19 @@ async fn release(
                 }
             }
         };
-        tokio::join!(net.peer_settled(), answer);
+        let settled = async { tokio::join!(net.peer_settled(), answer) };
+        match cut {
+            Some(cut) => {
+                let over = async {
+                    tokio::select! {
+                        _ = settled => {}
+                        () = cut.stopped() => {}
+                    }
+                };
+                caller.sight_while(over).await;
+            }
+            None => drop(settled.await),
+        }
         if let Ok(then) = then.await {
             then();
         }

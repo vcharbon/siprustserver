@@ -1,11 +1,12 @@
 //! Method-filtered receive policies on [`Agent`]: *tolerate* (answer 200 OK,
 //! 481 to a NOTIFY naming no subscription the UA holds, nothing to an ACK,
 //! and keep waiting), *absorb* (drop silently and keep waiting), the ACK of
-//! one CSeq past the ACKs of others, and the two
+//! one CSeq past the ACKs of others, the two
 //! bounded drain windows — the strict transfer-lane
 //! [`drain_expecting`](Agent::drain_expecting) and the failed-call
-//! [`release_failed_call`](Agent::release_failed_call). The plain asserting
-//! receive lives in [`super::ua`].
+//! [`release_failed_call`](Agent::release_failed_call) — and the reading of a
+//! UA whose body is over ([`sight_while`](Agent::sight_while)). The plain
+//! asserting receive lives in [`super::ua`].
 
 use std::future::Future;
 use std::time::Duration;
@@ -93,6 +94,21 @@ impl Agent {
                 .expect("a response to the request");
             let dst = top_via_addr(&r).unwrap_or(self.addr);
             let _ = self.try_send(&SipMessage::Response(resp), dst).await;
+        }
+    }
+
+    /// Run `until` to its end, sighting each datagram as it arrives meanwhile
+    /// as [`sight_queued`](Agent::sight_queued) does: a UA whose body reads it
+    /// no longer ACKs at once the non-2xx final of an INVITE it gave up on
+    /// (RFC 3261 §17.1.1.3).
+    pub async fn sight_while(&self, until: impl Future<Output = ()>) {
+        let mut until = std::pin::pin!(until);
+        loop {
+            tokio::select! {
+                biased;
+                Some(pkt) = self.ep.recv() => Box::pin(self.sight_held_back(&pkt)).await,
+                () = &mut until => return Box::pin(self.sight_queued()).await,
+            }
         }
     }
 

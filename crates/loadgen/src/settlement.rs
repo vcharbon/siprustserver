@@ -14,7 +14,10 @@
 //!    no record waits for its release). A call
 //!    that settles in place gives up its permit here, read-locks `tails`
 //!    instead until step 6, and waits for its client transactions to end.
-//! 3. **Audit**, then the attached case's **checks** ([`verdict`]).
+//! 3. **Audit**, then the attached case's **checks** ([`verdict`]). What the
+//!    audit of a failed call finds is read again at its record write, and
+//!    stated only if it still stands ([`verdict::Beside`]): an ACK owed at
+//!    the failure arrives during the release.
 //! 4. **Class.** An accepted call whose wire facts are final is `degraded`
 //!    by a failed in-dialog exchange ([`degraded`]). The from-user key is
 //!    released while the endpoints still hold it, cleanly for an accepted
@@ -27,12 +30,14 @@
 //! 5. **Record write, ladder fold, judge-bytes reading** ([`after`]), handed
 //!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
 //!    its release for a held one, whose record waits for the release only
-//!    when a final is awaited or the failed call was answered: its record
-//!    states whether the teardown BYE released the dialog, so it reads that
-//!    BYE's final, retransmitted until answered (RFC 3261 §17.1.2). The write settles the call's final outcome,
-//!    which the fold reads, and leaves the message sample of a failed call
-//!    that ran unrecorded. The reading, last, frees the call's loss-fact
-//!    store: no reader of it runs after.
+//!    when a final is awaited, or the failed call's audit found something, or
+//!    it was answered: its record states whether the teardown BYE released
+//!    the dialog, so it reads that BYE's final, retransmitted until answered
+//!    (RFC 3261 §17.1.2). A stopped run cuts a failed call's release short
+//!    of its own bound, and the record reads what stands then. The write
+//!    settles the call's final outcome, which the fold reads, and leaves the
+//!    message sample of a failed call that ran unrecorded. The reading, last,
+//!    frees the call's loss-fact store: no reader of it runs after.
 //! 6. **Round trips, in-flight decrement, release, free.** The call's task
 //!    ends here, giving up its permit, or the `tails` read lock of a call
 //!    settled in place. A held call's release outlives it: it holds the
@@ -132,11 +137,12 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let echo_parties = net.echo_parties();
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
-    let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
+    let (tail, held) =
+        hold::hold(end, permit, (run.tails.clone(), &run.cut), net, agents, quiesce).await;
 
     let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers, &echo_parties);
-    let (outcome, accepted, beside) = verdict::audited(result, &waivers, &a);
+    let (outcome, accepted, found) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
     let accepted_ok = matches!(outcome, CallOutcome::Ok { .. });
     let deferred = accepted_ok && awaits && tail.is_held();
@@ -172,14 +178,16 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let sinks = (run.outcomes.clone(), wire);
     let notes = ctx.notes();
     let unsent = notes.iter().filter_map(|n| n.strip_prefix(UNSENT)).map(str::to_string).collect();
-    let produced = after::Producing { tally: tally.clone(), case, beside, unsent };
     let recorded = binder.is_recording();
+    let beside = (!found.is_empty()).then(|| verdict::Beside { found, binder, waivers });
+    let awaited = awaits || releases || beside.is_some();
+    let produced = after::Producing { tally: tally.clone(), case, beside, unsent };
     let reporter = run.reporter.clone();
     let settled = run.settled.clone();
     let telling = after::Telling { reporter, id, recorded, e2e, deferred, settled };
     let write =
         after::outcome_write(sinks, telling, outcome.clone(), (ended_at_ms, produced), excused);
-    tail.finish(write, fold, Box::new(judged.reading(id)), awaits || releases);
+    tail.finish(write, fold, Box::new(judged.reading(id)), awaited);
     rtts.finish();
     drop(in_flight);
     drop(held);

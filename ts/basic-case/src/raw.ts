@@ -53,6 +53,15 @@ export interface OwnVariables {
   readonly bodyLength: Variable
 }
 
+/** The values of the datagram being written whole. */
+export interface RawVariables extends OwnVariables {
+  /**
+   * The headers the lane adds to this message where the stack writes it, each a whole line with
+   * its end: put at the start of a line of the header block. Nothing where the lane adds none.
+   */
+  readonly laneHeaders: Variable
+}
+
 export const legVariables = (leg: string): LegVariables => {
   const of = (field: Tokens.LegField) => new Variable({ _tag: "leg", leg, field })
   return {
@@ -78,6 +87,11 @@ export const stepVariables = (step: string): StepVariables => ({
 export const ownVariables = (step: string): OwnVariables => ({
   branch: stepVariable(step, { _tag: "via-branch" }),
   bodyLength: stepVariable(step, { _tag: "body-length" })
+})
+
+export const rawVariables = (step: string): RawVariables => ({
+  ...ownVariables(step),
+  laneHeaders: stepVariable(step, { _tag: "lane-headers" })
 })
 
 /** `values` as bytes of a datagram, for those no text holds: a zero, a lone LF, what is no UTF-8. */

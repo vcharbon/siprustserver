@@ -50,8 +50,13 @@ pub(crate) use one_call::{LossViewsSlot, SettledSlot};
 use record::record_unrun;
 use seeds::{next_seed, xorshift};
 
-/// How long a stopped run waits for its calls to end.
+/// How long a stopped run waits for its calls to end. A failed call still
+/// released a second before then is recorded as it stands.
 pub const STOP_BOUND: Duration = Duration::from_secs(10);
+
+/// What a stopped run keeps of its [`STOP_BOUND`] for the records of the
+/// failed calls it releases no further.
+const RELEASES_CUT: Duration = Duration::from_secs(1);
 
 /// The mux transport the driver binds calls on.
 pub struct MuxTransport {
@@ -122,6 +127,9 @@ pub(crate) struct Run {
     pub(crate) beside: Option<Arc<dyn Beside>>,
     /// The run's stop, each call's own.
     pub(crate) stop: RunStop,
+    /// The stop of the failed calls' releases, [`RELEASES_CUT`] before a
+    /// stopped run gives up on its calls.
+    pub(crate) cut: RunStop,
 }
 
 /// The faults of one call's simulated network, beside the rates its tuning
@@ -192,6 +200,7 @@ impl Driver {
                 copy_tap: None,
                 beside: None,
                 stop: RunStop::new(),
+                cut: RunStop::new(),
             },
         }
     }
@@ -306,7 +315,7 @@ impl Driver {
 
     /// Wait for every in-flight call (its permit), then every held call's
     /// release (the `tails` lock); on a stopped run, [`STOP_BOUND`] at most
-    /// from its stop.
+    /// from its stop, the failed calls' releases cut [`RELEASES_CUT`] before.
     async fn drain(&self) {
         let ended = async {
             let _ = self.sem.acquire_many(self.max_in_flight as u32).await;
@@ -314,7 +323,9 @@ impl Driver {
         };
         let given_up = async {
             self.run.stop.stopped().await;
-            tokio::time::sleep(STOP_BOUND).await;
+            tokio::time::sleep(STOP_BOUND - RELEASES_CUT).await;
+            self.run.cut.stop();
+            tokio::time::sleep(RELEASES_CUT).await;
         };
         tokio::select! {
             _ = ended => {}

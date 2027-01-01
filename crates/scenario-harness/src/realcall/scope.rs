@@ -21,7 +21,8 @@
 //! dialog, and an answering party's confirmed dialog, which a SUT that lost the
 //! call would otherwise leave open (a 2xx never ACKed ends in a BYE,
 //! §13.3.1.4). A canceled INVITE is given up: the party's transaction layer
-//! still ACKs its non-2xx final (§17.1.1.3).
+//! ACKs its non-2xx final (§17.1.1.3) when its endpoint is read, past the
+//! teardown too ([`Agent::sight_while`](crate::Agent::sight_while)).
 
 use std::sync::Mutex;
 

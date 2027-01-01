@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use scenario_harness::actor::answers::Reply;
 use scenario_harness::actor::{originating_role, ActorCall, GoalStep};
 use sip_message::generators::InDialogMethod;
 
@@ -28,6 +29,10 @@ pub struct Drawn {
     /// ([`GoalStep::EarlyInfo`]), `500`: its peer may have nobody to relay it
     /// to yet (§21.5.1).
     pub refusals: Vec<Refusal>,
+    /// The in-dialog requests no party answers, one entry each: the PRACK a
+    /// callee was drawn to leave so, which ends at its asker's Timer F
+    /// (RFC 3261 §17.1.2.2).
+    pub unanswered: Vec<Unanswered>,
     /// The bound the caller's final to its INVITE arrives within, counted
     /// from the INVITE, when the draw states one ([`seal_bounded`]).
     pub final_within: Option<std::time::Duration>,
@@ -39,12 +44,7 @@ impl Drawn {
     /// or by a callee leg ([`Drawn::refusals`]).
     pub fn refuses(&self, caller: bool, method: &str, code: u16, body: Option<u64>) -> bool {
         self.refusals.iter().any(|(requester, m, c, of)| {
-            let side = match requester {
-                Requester::Caller => caller,
-                Requester::Callee => !caller,
-                Requester::Either => true,
-            };
-            side && *m == method && *c == code && (of.is_none() || *of == body)
+            requester.is(caller) && *m == method && *c == code && (of.is_none() || *of == body)
         })
     }
 }
@@ -54,7 +54,10 @@ impl Drawn {
 /// as the call record names it; `None` answers any of them.
 pub type Refusal = (Requester, &'static str, u16, Option<u64>);
 
-/// Whose in-dialog request a drawn final answers.
+/// One request a draw leaves unanswered, `(requester, method)`.
+pub type Unanswered = (Requester, &'static str);
+
+/// Whose in-dialog request a draw refuses or leaves unanswered.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -65,6 +68,26 @@ pub enum Requester {
     /// A callee leg's: its record failures name the leg.
     Callee,
     Either,
+}
+
+impl Requester {
+    /// Whether a request of the caller's (`caller`), else of a callee leg's, is
+    /// one of this side.
+    pub fn is(self, caller: bool) -> bool {
+        match self {
+            Requester::Caller => caller,
+            Requester::Callee => !caller,
+            Requester::Either => true,
+        }
+    }
+}
+
+/// The requests `call`'s draw leaves unanswered ([`Drawn::unanswered`]).
+fn unanswered(call: &ActorCall) -> Vec<Unanswered> {
+    let caller = originating_role(&call.actors);
+    let silent = call.actors.iter().filter(|a| a.answers.prack == Reply::Never);
+    let asker = |role| if role == caller { Requester::Callee } else { Requester::Caller };
+    silent.map(|a| (asker(a.role), "PRACK")).collect()
 }
 
 /// The in-dialog finals `call`'s draw asks for ([`Drawn::refusals`]).
@@ -176,7 +199,8 @@ pub fn seal_bounded(
         let id = used.split('@').next().unwrap_or(&used);
         eprintln!("FUZZ-DRAW {id} seed={seed:#018x} {desc}");
     }
-    let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
+    let (refusals, unanswered) = (refusals(call), unanswered(call));
+    let draw = Drawn { seed, call_id: used, desc, refusals, unanswered, final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
 }
 

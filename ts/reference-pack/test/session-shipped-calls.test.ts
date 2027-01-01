@@ -2,8 +2,8 @@
  * The pack's own calls in a workspace of a session: a file that annotates a
  * cell loads, and the messages no stack writes (`calls/raw-messages.ts`,
  * `calls/near-raw.ts`, `calls/raw-invite.ts`), whose bytes are resources of
- * their case, run on the simulated lane and on the reference one, where each
- * comes to what a campaign gives it. The suite builds and drops its own
+ * their case, pass on the simulated lane and on the reference one, in a
+ * session as in a campaign. The suite builds and drops its own
  * database (`@sip/store/test-server`). `TOOLCHAIN_TEST_SKIP=1` skips it.
  */
 import { drop, fresh, migrated, on, scratch, served, urlFor } from "@sip/store/test-server"
@@ -29,8 +29,8 @@ afterAll(async () => {
 
 const FILES = ["raw-messages", "near-raw", "raw-invite"].map((name) => `calls/${name}.ts`)
 
-/** The cases that pass wherever they run: the others need a lane that routes an INVITE by its own lines, or one that reads no Call-ID. */
-const ANYWHERE = ["content-length-past-the-body", "no-max-forwards", "raw-cancel", "raw-refusal", "stray-bye"]
+/** Every case of {@link FILES}, by name. */
+const CASES = ["content-length-past-the-body", "no-call-id", "no-max-forwards", "no-sip", "raw-cancel", "raw-invite", "raw-refusal", "stray-bye"]
 
 const READ = "results.map((one) => [one.case, one.status, one.failures] as const).sort(([a], [b]) => a < b ? -1 : 1)"
 
@@ -49,15 +49,16 @@ describe.skipIf(!served || skipping)("the pack's calls in a session", () => {
         copied(place)
         const { id } = yield* opened(place)
         yield* asked(place, id, `const stated = (yield* Effect.all(${JSON.stringify(FILES)}.map((file) => load(file)))).flat()`)
+        const passed = CASES.map((name) => [name, "pass", []])
         const simulated = yield* valued(place, id, `const quick = yield* run(stated, { lane: "simulated" })`, `quick.${READ}`)
-        expect(simulated).toEqual([...ANYWHERE, "no-call-id", "no-sip", "raw-invite"].sort().map((name) => [name, "pass", []]))
+        expect(simulated).toEqual(passed)
 
         const started = yield* asked(place, id, `yield* campaign.start(${JSON.stringify(FILES)}, { lanes: ["reference"] })`)
         const job = started._tag === "Job" ? started.id : expect.fail(JSON.stringify(started))
         const inCampaign = yield* valued(place, id, `const [stored] = yield* (yield* (yield* job(${job})).ended()).result()`, `stored!.${READ}`)
         const inSession = yield* valued(place, id, `const real = yield* run(stated, { lane: "reference" })`, `real.${READ}`)
-        expect(inSession).toEqual(inCampaign)
-        expect(inSession).toEqual(expect.arrayContaining(ANYWHERE.map((name) => [name, "pass", []])))
+        expect(inSession).toEqual(passed)
+        expect(inCampaign).toEqual(passed)
       })))
 
   it("are named by the help of `run`, whose examples name the page that tells how a message is sent whole", () =>

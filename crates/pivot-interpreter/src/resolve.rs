@@ -111,6 +111,9 @@ pub struct Sending<'a> {
     pub via_branch: &'a str,
     /// The length of its body; `None` while the body itself is resolved.
     pub body_length: Option<usize>,
+    /// The header rows the lane adds to it; `None` but in the header block of a
+    /// raw datagram.
+    pub lane_headers: Option<&'a str>,
 }
 
 impl<'a> Resolver<'a> {
@@ -288,6 +291,7 @@ impl<'a> Resolver<'a> {
             let own = match field {
                 StepField::ViaBranch => Some(sending.via_branch.to_string()),
                 StepField::BodyLength => sending.body_length.map(|n| n.to_string()),
+                StepField::LaneHeaders => sending.lane_headers.map(str::to_string),
                 _ => None,
             };
             if let Some(own) = own {
@@ -314,6 +318,7 @@ impl<'a> Resolver<'a> {
             }
             StepField::ViaBranch => outcome.via_branch.clone().ok_or_else(|| unset("Via branch")),
             StepField::BodyLength => Err(unset("body length to read: its own step reads it")),
+            StepField::LaneHeaders => Err(unset("lane headers to read: its own datagram does")),
             StepField::Branch => unreachable!("handled above"),
         }
     }

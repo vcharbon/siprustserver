@@ -47,7 +47,7 @@ describe("a flow with messages its author states", () => {
       omit: ["Max-Forwards"],
       breaks: ["max-forwards"]
     })
-    const raw = flow.sendRaw("B", { status: 200, "cseq-method": "OPTIONS" }, (own) => sip`${own.branch}${own.bodyLength}`, { breaks: ["branch-prefix"] })
+    const raw = flow.sendRaw("B", { status: 200, "cseq-method": "OPTIONS" }, (own) => sip`${own.branch}${own.bodyLength}${own.laneHeaders}`, { breaks: ["branch-prefix"] })
     flow.send("A", { method: "OPTIONS" })
     const { document, resources } = defineFlow(CALL, flow)
     expect(document.deviations).toEqual([
@@ -65,7 +65,7 @@ describe("a flow with messages its author states", () => {
       },
       { id: "d2", kind: "raw-message", step: raw, ref: "resources/s2.sip" }
     ])
-    expect(text(resources["resources/s2.sip"] as Uint8Array)).toBe("${step:s2.via-branch}${step:s2.body-length}")
+    expect(text(resources["resources/s2.sip"] as Uint8Array)).toBe("${step:s2.via-branch}${step:s2.body-length}${step:s2.lane-headers}")
     expect(document.rfc_violations).toEqual([
       { rule: "max-forwards", step: "s1", emitter: "caller" },
       { rule: "branch-prefix", step: "s2", emitter: "callee" }

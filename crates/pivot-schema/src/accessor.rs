@@ -85,10 +85,14 @@ pub enum StepField {
     /// The length in bytes of the body of the message being sent. Only the
     /// as-sent deviation of the step itself reads it.
     BodyLength,
+    /// The header rows the lane adds to the message of the step where the
+    /// stack composes it, each with its line end; none where it adds none.
+    /// Only the header block of the step's own raw datagram reads them.
+    LaneHeaders,
 }
 
 impl StepField {
-    /// Whether an as-sent deviation reads this field off the very message its
+    /// Whether each as-sent deviation reads this field off the very message its
     /// own step sends.
     pub fn read_while_sending(&self) -> bool {
         matches!(self, StepField::ViaBranch | StepField::BodyLength)
@@ -134,6 +138,7 @@ impl fmt::Display for StepField {
             StepField::Branch => f.write_str("branch"),
             StepField::ViaBranch => f.write_str("via-branch"),
             StepField::BodyLength => f.write_str("body-length"),
+            StepField::LaneHeaders => f.write_str("lane-headers"),
         }
     }
 }
@@ -204,12 +209,13 @@ impl Accessor {
                     "branch" => StepField::Branch,
                     "via-branch" => StepField::ViaBranch,
                     "body-length" => StepField::BodyLength,
+                    "lane-headers" => StepField::LaneHeaders,
                     other => match other.strip_prefix("header.") {
                         Some("") => return Err("accessor `header.` names no header".into()),
                         Some(name) => StepField::Header(name.to_string()),
                         None => {
                             return Err(format!(
-                                "step field {other:?} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length"
+                                "step field {other:?} is none of header.<name>, cseq, rseq, status, branch, via-branch, body-length, lane-headers"
                             ));
                         }
                     },
@@ -333,6 +339,7 @@ mod tests {
             "${step:a1.branch}",
             "${step:s7.via-branch}",
             "${step:s7.body-length}",
+            "${step:s7.lane-headers}",
             "${num:caller:private}",
             "${num:called-0-1:trunk-composed}",
         ] {

@@ -2,8 +2,9 @@
  * The `calls-ended` collector's answer for one cell, against an operator
  * server standing in for the runner's (`GET /admin/calls`): `pass` where the
  * runner lists none of the cell's Call-IDs, whatever other calls it serves;
- * `fail` where it lists one of them, naming it; the step refused where the
- * runner cannot list its calls.
+ * `fail` where it lists one of them, naming it; `pass` too where no
+ * message of the cell names a Call-ID, and `not-checkable` where the cell
+ * states no message; the step refused where the runner cannot list its calls.
  */
 import { spawn } from "node:child_process"
 import * as fs from "node:fs"
@@ -35,8 +36,14 @@ const operator = async (status: number, calls: ReadonlyArray<ReadonlyArray<strin
   return { server, admin: `127.0.0.1:${(server.address() as net.AddressInfo).port}` }
 }
 
-/** The collector's `collect` for the cell, against the operator at `admin`, in the directory `name`: its exit, its lines and its reading. */
-const collected = async (name: string, admin: string) => {
+/** A leg as `cell.v1` states it, of what the collector reads. */
+interface Leg {
+  readonly call_id?: string
+  readonly start_us?: number
+}
+
+/** The collector's `collect` for the cell of `legs`, against the operator at `admin`, in the directory `name`: its exit, its lines and its reading. */
+const collected = async (name: string, admin: string, legs: ReadonlyArray<Leg> = CELL.map((call_id) => ({ call_id, start_us: 0 }))) => {
   const dir = path.join(work, name)
   const out = path.join(dir, "out")
   fs.mkdirSync(out, { recursive: true })
@@ -44,7 +51,7 @@ const collected = async (name: string, admin: string) => {
   fs.writeFileSync(
     context,
     JSON.stringify({
-      cells: [{ id: "cell", legs: CELL.map((call_id) => ({ call_id })) }],
+      cells: [{ id: "cell", legs }],
       lane: { parts: { "b2bua-runner": { value: { admin } } } }
     })
   )
@@ -86,6 +93,28 @@ describe("calls-ended", () => {
       expect(ran.answer?.["answer"]).toBe("fail")
       expect(String(ran.answer?.["message"])).toContain(CELL[0]!)
       expect(ran.reading?.["held"]).toEqual(CELL)
+    } finally {
+      server.close()
+    }
+  })
+
+  it("passes a cell whose messages name no Call-ID, which opened no call", async () => {
+    const { server, admin } = await operator(200, [[OTHER]])
+    try {
+      const ran = await collected("no-call-id", admin, [{ start_us: 0 }, {}])
+      expect(ran.answer?.["answer"]).toBe("pass")
+    } finally {
+      server.close()
+    }
+  })
+
+  it("cannot tell of a cell that states no message of its legs", async () => {
+    const { server, admin } = await operator(200, [[OTHER]])
+    try {
+      for (const [name, legs] of [["unheard", [{}, {}]], ["no-legs", []]] as const) {
+        const ran = await collected(name, admin, legs)
+        expect(ran.answer?.["answer"], name).toBe("not-checkable")
+      }
     } finally {
       server.close()
     }

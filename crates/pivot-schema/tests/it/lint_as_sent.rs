@@ -92,7 +92,8 @@ fn an_as_sent_deviation_shares_its_step_with_none_it_would_silence() {
 }
 
 /// The message being sent is read by the lines of its own step alone, and a
-/// body's length by nothing else.
+/// body's length by nothing else. The stated lines of a composed message read no
+/// header of the lane's: the stack writes those.
 #[test]
 fn a_step_reads_the_message_it_sends_in_its_own_stated_lines_alone() {
     let own = |d: &mut Value| {
@@ -114,6 +115,9 @@ fn a_step_reads_the_message_it_sends_in_its_own_stated_lines_alone() {
     }
     assert_fires("accessor/body-length-elsewhere", elsewhere("${step:s1.body-length}"));
     assert_fires("accessor/forward-step", elsewhere("${step:s1.via-branch}"));
+    assert_fires("accessor/lane-headers-elsewhere", |d| {
+        deviating(d, lines(json!([{ "name": "Via", "value": "${step:s1.lane-headers}" }])));
+    });
 }
 
 /// A document whose leg opens with an OPTIONS dials nobody: it declares no
@@ -189,6 +193,7 @@ fn a_bad_accessor_of_a_raw_datagram_is_refused_with_the_names_it_may_have() {
         ("leg", "${leg:Z.call-id}", "accessor/leg-unknown", "`legs`: A, B"),
         ("later", "${step:s2.header.Via}", "accessor/forward-step", "has not run yet"),
         ("body", "\r\n\r\n${step:s1.body-length}", "accessor/body-length-elsewhere", "s1"),
+        ("rows", "\r\n\r\n${step:s1.lane-headers}", "accessor/lane-headers-elsewhere", "s1"),
     ] {
         let found = raw_findings(name, format!("INVITE sip:a SIP/2.0\r\nX: {text}").as_bytes());
         let [(found_rule, message)] = found.as_slice() else { panic!("{name}: {found:?}") };
@@ -200,8 +205,24 @@ fn a_bad_accessor_of_a_raw_datagram_is_refused_with_the_names_it_may_have() {
 #[test]
 fn a_raw_datagram_reads_its_own_message_and_holds_any_byte_and_a_literal_dollar() {
     let datagram = b"INVITE \xff\x00 ${$}{name} $5 ${leg:A.call-id}\r\n\
-        Via: ${step:s1.via-branch}\r\nl: ${step:s1.body-length}\r\n\r\n${step:s1.via-branch}";
+        Via: ${step:s1.via-branch}\r\n${step:s1.lane-headers}l: ${step:s1.body-length}\r\n\r\n\
+        ${step:s1.via-branch}";
     assert_eq!(raw_findings("clean", datagram), []);
+}
+
+/// Each header of the lane's brings its line end, so one more after them is the
+/// empty line that ends the header block: the rows below it would be body.
+#[test]
+fn a_line_end_after_the_lane_s_headers_is_refused() {
+    for (name, end) in [("crlf", "\r\n"), ("lf", "\n")] {
+        let datagram = format!(
+            "INVITE sip:a SIP/2.0\r\nCSeq: 1 INVITE\r\n${{step:s1.lane-headers}}{end}l: 0\r\n\r\n"
+        );
+        let found = raw_findings(name, datagram.as_bytes());
+        let [(rule, message)] = found.as_slice() else { panic!("{name}: {found:?}") };
+        assert_eq!(rule, "accessor/lane-headers-line-end", "{name}");
+        assert!(message.contains("${step:s1.lane-headers}"), "{name}: {message}");
+    }
 }
 
 #[test]

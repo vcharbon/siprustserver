@@ -28,11 +28,11 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.hung_up.is_some()
     }
 
-    /// The leg of an initial INVITE that reaches a run told to hang up: claimed
+    /// The leg of an initial INVITE that reaches a run whose script ended: claimed
     /// as the flow claims one, so the close refuses it (RFC 3261 §21.4.18).
     /// `None` on any other datagram, and where no leg can claim it.
     pub(super) fn claims_late(&mut self, actor: &str, inbound: &Inbound) -> Option<String> {
-        if self.hung_up.is_none() || !opens_dialog(inbound) {
+        if self.abandoned.is_none() || !opens_dialog(inbound) {
             return None;
         }
         self.leg_of(actor, inbound).ok()

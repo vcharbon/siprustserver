@@ -83,7 +83,9 @@ pub use lost::lost_message;
 pub use only::Only;
 pub use perturb::perturb;
 pub use rng::{call_seed, stable_hash, Rng};
-pub use stamp::{drawn, seal, seal_bounded, take_drawn, Drawn, Refusal, Requester, FINAL_BOUND};
+pub use stamp::{
+    drawn, seal, seal_bounded, take_drawn, Drawn, Refusal, Requester, Unanswered, FINAL_BOUND,
+};
 pub use stretch::Stretch;
 pub use train::draw_trains;
 pub use wrap::{wrapped_id, wrapped_shapes, FuzzWrap, Policy};

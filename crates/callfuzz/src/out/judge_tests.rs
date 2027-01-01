@@ -64,6 +64,7 @@ fn draws(dir: &Path, drawn: &[(u64, &str)]) {
                 call_id: call_id.to_string(),
                 desc: "a draw".into(),
                 refusals: vec![],
+                unanswered: vec![],
                 final_within: None,
             };
             (call_id.to_string(), draw)
