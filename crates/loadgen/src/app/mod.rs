@@ -398,13 +398,14 @@ fn lost_messages(outcomes: &OutcomeSink) -> String {
 }
 
 /// The connections that came to carry no SIP, as the run's last line states them: those the
-/// system opened to a party that does not listen, those not secured, those this side did not
-/// take for a limit of its own, and its attempts to take one with no descriptor left. Empty
+/// system opened to a party that does not listen, those not secured, those not in time, those
+/// this side did not take for a limit of its own, and its attempts to take one with no descriptor left. Empty
 /// when there is none.
 fn refused_connections(view: &RunView) -> String {
     let told = [
         (view.refused_connections(), "connections REFUSED by a party that does not listen"),
         (view.unsecured_connections(), "connections of the system NOT SECURED"),
+        (view.slow_connections(), "connections NOT SECURED IN TIME, either side being slow"),
         (view.core.turned_away(), "connections TURNED AWAY by a limit of the generator's own"),
         (view.core.accept_failures(), "FAILED attempts to take a connection, no descriptor left"),
     ];

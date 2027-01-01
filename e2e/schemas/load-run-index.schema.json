@@ -142,6 +142,13 @@
           "default": 0,
           "minimum": 0
         },
+        "connectionsSlow": {
+          "description": "Connections the SUT opened that were not secured in time: nothing says which side was\nslow.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "connectionsTurnedAway": {
           "description": "Connections the generator closed for a limit of its own.",
           "type": "integer",

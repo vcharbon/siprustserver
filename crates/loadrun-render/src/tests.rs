@@ -152,6 +152,7 @@ fn index(finished: bool) -> LoadRunIndex {
             connections_refused: 3,
             connections_turned_away: 6,
             connections_unsecured: 8,
+            connections_slow: 7,
             accept_failures: 9,
             ringing_expected: 100,
             ringing_received: 97,

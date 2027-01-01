@@ -93,12 +93,13 @@ const Counted = Schema.Struct({
   refused: Schema.optionalKey(Schema.Number),
   turnedAway: Schema.optionalKey(Schema.Number),
   unsecured: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  slow: Schema.optionalKey(Schema.Number),
   acceptFailures: Schema.optionalKey(Schema.Number)
 })
 const countedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Counted))
 
 /** Why siprig itself secures no connection: none of the system's making. */
-const OWN_LIMITS: ReadonlySet<string> = new Set(["crowded", "slow", "fault"])
+const OWN_LIMITS: ReadonlySet<string> = new Set(["crowded", "fault"])
 
 /** What became of the connections of the parties of the run in `dir`, off its `connections.jsonl`; `undefined` where it has none. */
 export const connections = Effect.fn("FuzzRun.connections")(function*(dir: string) {
@@ -114,7 +115,8 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
   const refused = counted?.refused ?? events.filter(({ happened }) => happened === "refused").length
   const notSecured: Record<string, number> = {}
   for (const { why } of events) if (why !== undefined && !OWN_LIMITS.has(why)) notSecured[why] = (notSecured[why] ?? 0) + 1
-  const unsecured = counted === undefined ? notSecured : counted.unsecured ?? {}
+  const { slow: late = 0, ...others } = notSecured
+  const { slow, unsecured } = counted === undefined ? { slow: late, unsecured: others } : { slow: counted.slow ?? 0, unsecured: counted.unsecured ?? {} }
   return {
     opened: own.length - lost.length,
     lost,
@@ -122,6 +124,7 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
     ...(counted === undefined || counted.leftOut === 0 ? {} : { leftOut: counted.leftOut }),
     ...(counted?.turnedAway ? { turnedAway: counted.turnedAway } : {}),
     ...(Object.keys(unsecured).length === 0 ? {} : { unsecured }),
+    ...(slow === 0 ? {} : { slow }),
     ...(counted?.acceptFailures ? { acceptFailures: counted.acceptFailures } : {})
   } satisfies Connections.Report
 }, Effect.orElseSucceed(() => undefined))

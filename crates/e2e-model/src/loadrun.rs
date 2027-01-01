@@ -222,6 +222,10 @@ pub struct Canaries {
     /// generator's: a certificate it refused, a handshake the SUT left.
     #[serde(default)]
     pub connections_unsecured: u64,
+    /// Connections the SUT opened that were not secured in time: nothing says which side was
+    /// slow.
+    #[serde(default)]
+    pub connections_slow: u64,
     /// How many times the generator could take no connection, for want of a descriptor:
     /// attempts, one that waits being tried again.
     #[serde(default)]
@@ -431,6 +435,7 @@ mod tests {
                 connections_refused: 1,
                 connections_turned_away: 2,
                 connections_unsecured: 3,
+                connections_slow: 4,
                 accept_failures: 7,
                 ringing_expected: 1185,
                 ringing_received: 1184,

@@ -35,6 +35,8 @@ export const Report = Schema.Struct({
   turnedAway: Schema.optionalKey(Schema.Number),
   /** How many connections the system opened were not secured, by reason, for no limit of this side; absent where none was. */
   unsecured: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  /** How many connections the system opened were not secured in time, whichever side was slow; absent where none was. */
+  slow: Schema.optionalKey(Schema.Number),
   /** How many times this side found no file descriptor to take a connection with; absent where none was. */
   acceptFailures: Schema.optionalKey(Schema.Number)
 })
@@ -45,7 +47,7 @@ export const Told = Schema.Union([Report, Schema.Struct({ unwritten: Schema.Stri
 export type Told = Schema.Schema.Type<typeof Told>
 
 /** `name` as the count `now` beyond `before`; no key where there is none. */
-const more = (name: "leftOut" | "turnedAway" | "acceptFailures", now = 0, before = 0) => (now > before ? { [name]: now - before } : {})
+const more = (name: "leftOut" | "turnedAway" | "slow" | "acceptFailures", now = 0, before = 0) => (now > before ? { [name]: now - before } : {})
 
 /** The counts by reason `now` beyond `before`; no key where there is none. */
 const moreUnsecured = (now: Report["unsecured"] = {}, before: Report["unsecured"] = {}): Pick<Report, "unsecured"> => {
@@ -67,6 +69,7 @@ export const since = (told: Told, before: Told | undefined): Told =>
       ...more("leftOut", told.leftOut, before.leftOut),
       ...more("turnedAway", told.turnedAway, before.turnedAway),
       ...moreUnsecured(told.unsecured, before.unsecured),
+      ...more("slow", told.slow, before.slow),
       ...more("acceptFailures", told.acceptFailures, before.acceptFailures)
     }
 
@@ -76,7 +79,7 @@ const isOf = ({ party, to }: NotOpen) => (one: Loss): boolean => one.party === p
 export const linesOf = (told: Told | undefined): ReadonlyArray<string> => {
   if (told === undefined) return []
   if ("unwritten" in told) return [`what became of the connections is not known: ${told.unwritten}`]
-  const { acceptFailures = 0, leftOut = 0, lost, notOpen = [], refused, turnedAway = 0, unsecured = {} } = told
+  const { acceptFailures = 0, leftOut = 0, lost, notOpen = [], refused, slow = 0, turnedAway = 0, unsecured = {} } = told
   const ended = lost.map((one) => {
     const why = notOpen.find((down) => isOf(down)(one))?.why
     const again = one.againAfterMs === null ? `did not open again${why === undefined ? "" : `: ${why}`}` : `opened again after ${one.againAfterMs} ms`
@@ -87,13 +90,15 @@ export const linesOf = (told: Told | undefined): ReadonlyArray<string> => {
   const reasons = Object.entries(unsecured)
   const handshakes = reasons.reduce((sum, [, count]) => sum + count, 0)
   const plural = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`
+  const notSecured = (count: number): string => `${plural(count, "connection")} the system opened ${count === 1 ? "was" : "were"} not secured`
   return [
     ...ended,
     ...down,
     ...(refused === 0 ? [] : [`the system tried ${times(refused)} to connect to a party that does not listen: each attempt was refused`]),
     ...(handshakes === 0
       ? []
-      : [`${plural(handshakes, "connection")} the system opened ${handshakes === 1 ? "was" : "were"} not secured: ${reasons.map(([why, count]) => `${why} ${count}`).join(", ")}`]),
+      : [`${notSecured(handshakes)}: ${reasons.map(([why, count]) => `${why} ${count}`).join(", ")}`]),
+    ...(slow === 0 ? [] : [`${notSecured(slow)} in time: which side was slow is not known`]),
     ...(leftOut === 0 ? [] : [`${plural(leftOut, "event")} of the connections the system opened are not written down`]),
     ...(turnedAway === 0
       ? []

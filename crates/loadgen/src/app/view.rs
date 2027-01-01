@@ -35,6 +35,7 @@ impl RunView {
             connections_refused: self.refused_connections(),
             connections_turned_away: self.core.turned_away(),
             connections_unsecured: self.unsecured_connections(),
+            connections_slow: self.slow_connections(),
             accept_failures: self.core.accept_failures(),
             ..mux_canaries(&self.core)
         };
@@ -49,6 +50,11 @@ impl RunView {
     /// How many times the system connected to a party that does not listen.
     pub(super) fn refused_connections(&self) -> u64 {
         self.connections.as_ref().map_or(0, |log| log.refused())
+    }
+
+    /// How many connections the system opened were not secured in time.
+    pub(super) fn slow_connections(&self) -> u64 {
+        self.connections.as_ref().map_or(0, |log| log.slow())
     }
 
     /// How many connections the system opened were not secured, for no limit of this side.

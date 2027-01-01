@@ -124,6 +124,10 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
         let unsecured = flagged("the SUT opened and did not secure", c.connections_unsecured);
         rows.push(("handshakes", unsecured));
     }
+    if c.connections_slow > 0 {
+        let slow = flagged("not secured in time, either side being slow", c.connections_slow);
+        rows.push(("slow handshakes", slow));
+    }
     if c.accept_failures > 0 {
         let failed =
             flagged("attempts to take a connection, no descriptor left", c.accept_failures);
