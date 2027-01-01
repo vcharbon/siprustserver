@@ -6,6 +6,7 @@ mod anchored_call;
 mod callback_address;
 mod hostile;
 mod keyed;
+mod late_openings;
 mod learning;
 mod notice_call;
 mod notices;

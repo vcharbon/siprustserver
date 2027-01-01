@@ -28,6 +28,8 @@ struct Slow {
     asked: AtomicUsize,
     granted: Mutex<Vec<String>>,
     sent: Mutex<Vec<AnchorCommand>>,
+    /// Woken to have the relay answer the commands it left hanging.
+    answered: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -53,7 +55,7 @@ impl AnchorPort for Slow {
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
         self.sent.lock().unwrap().push(command.clone());
         if self.sends_hung.load(Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+            self.answered.notified().await;
         }
         Ok(Answer::Released(SessionReport::default()))
     }
@@ -151,6 +153,49 @@ async fn an_opening_answered_late_is_refused_at_its_bound_and_its_late_grant_rel
     let released =
         RelayCounts { refused_unanswered: 1, releases_unreported: 1, ..Default::default() };
     assert_eq!(counts, released, "its late grant released, the test relay reporting nothing");
+}
+
+/// The relay may have made the session before it refused the rest: where the
+/// call's release was handed over, it is released once more.
+#[tokio::test(start_paused = true)]
+async fn an_opening_refused_late_is_released_again_once_the_call_s_release_was_handed_over() {
+    let release = || AnchorCommand::Release(Release::new("a"));
+    for is_released in [true, false] {
+        let refuses = AtomicBool::new(true);
+        let late = Duration::from_millis(500);
+        let rig =
+            Rig::new(Slow { delay: late, refuses, ..Slow::default() }, RelayBounds::default());
+        let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
+        assert_eq!(answer, asked(UNANSWERED));
+        if is_released {
+            rig.queue.push(release());
+        }
+        advance_settled(late).await;
+        settle().await;
+        let sent = if is_released { vec![release(), release()] } else { Vec::new() };
+        assert_eq!(rig.sent(), sent, "the call's release handed over: {is_released}");
+    }
+}
+
+/// A release in flight may have been applied before the grant: the grant's is
+/// sent once that one is settled.
+#[tokio::test(start_paused = true)]
+async fn a_grant_that_lands_while_the_call_s_release_is_in_flight_is_released_after_it() {
+    let late = Duration::from_millis(500);
+    let slow = Slow { delay: late, sends_hung: true.into(), ..Slow::default() };
+    let rig = Rig::new(slow, RelayBounds::default());
+    let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
+    assert_eq!(answer, asked(UNANSWERED));
+    rig.queue.push(AnchorCommand::Release(Release::new("a")));
+    advance_settled(late).await;
+    settle().await;
+    assert_eq!(*rig.slow.granted.lock().unwrap(), ["a"]);
+    assert_eq!(rig.sent().len(), 1, "one at a time");
+    rig.slow.sends_hung.store(false, Ordering::SeqCst);
+    rig.slow.answered.notify_waiters();
+    settle().await;
+    let release = || AnchorCommand::Release(Release::new("a"));
+    assert_eq!(rig.sent(), [release(), release()]);
 }
 
 /// An opening the relay refuses is answered: counted under its own reason,

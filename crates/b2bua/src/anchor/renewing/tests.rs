@@ -27,7 +27,8 @@ use crate::router::test_support::answered;
 enum Says {
     /// The key drawn from this byte, after this long.
     Key(u8, Duration),
-    Refused,
+    /// Refused after this long.
+    Refused(Duration),
 }
 
 /// A relay port that logs what reaches it, in order, answers a renewal as the
@@ -61,7 +62,10 @@ impl AnchorPort for Renewing {
                 tokio::time::sleep(after).await;
                 Ok(vec![key(byte)])
             }
-            Says::Refused => Err(AnchorRefused("no key".to_string())),
+            Says::Refused(after) => {
+                tokio::time::sleep(after).await;
+                Err(AnchorRefused("no key".to_string()))
+            }
         }
     }
 
@@ -162,7 +166,7 @@ async fn a_side_renewed_holds_the_key_granted_and_no_other() {
 
 #[tokio::test(start_paused = true)]
 async fn a_renewal_refused_or_giving_a_key_held_leaves_the_call_as_it_was() {
-    for says in [Says::Refused, Says::Key(1, SOON)] {
+    for says in [Says::Refused(Duration::ZERO), Says::Key(1, SOON)] {
         let mut bench = Bench::new(says, Duration::ZERO);
         assert!(bench.renew().await.is_err());
         assert!(bench.names(1));
@@ -181,6 +185,25 @@ async fn a_renewal_that_misses_its_bound_is_refused_and_its_late_grant_released(
     assert_eq!(bench.log(), ["renew Callee", "release"], "the call's own");
     advance_settled(LATE).await;
     assert_eq!(bench.log(), ["renew Callee", "release", "release"], "the late grant's");
+}
+
+/// The session is left to a call that goes on; one its call released may have
+/// been made again by the renewal, and is released once more.
+#[tokio::test(start_paused = true)]
+async fn a_renewal_refused_late_releases_the_session_only_if_its_call_did() {
+    for is_released in [true, false] {
+        let mut bench = Bench::new(Says::Refused(LATE), Duration::ZERO);
+        assert_eq!(bench.renew().await, Err(AnchorRefused(UNANSWERED.to_string())));
+        if is_released {
+            bench.worker.hand_over(AnchorCommand::Release(Release::new(bench.session())));
+        }
+        advance_settled(LATE).await;
+        let log: &[&str] = match is_released {
+            true => &["renew Callee", "release", "release"],
+            false => &["renew Callee"],
+        };
+        assert_eq!(bench.log(), log);
+    }
 }
 
 #[tokio::test(start_paused = true)]
