@@ -158,9 +158,9 @@ fn narrowed(dialog: &Dialog, answer: Description) -> Description {
 }
 
 /// What `answer` states after `before`: its addresses and direction, but
-/// that an answer at no address of its own (the unspecified address, RFC
-/// 3264 §8.4, or a domain name) states no new address: it keeps the one
-/// stated before, and receives nothing, since nothing can be sent to it.
+/// that an answer at the unspecified address (RFC 3264 §8.4) keeps the
+/// address stated before and receives nothing. One at a domain name (RFC
+/// 4566 §5.7) is read the same way: the rules resolve no name.
 fn restated(before: Option<Stated>, answer: &Description) -> Stated {
     match (answer.rtp, before) {
         (Some(_), _) => (answer.rtp, answer.rtcp, answer.direction),

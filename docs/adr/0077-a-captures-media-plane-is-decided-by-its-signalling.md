@@ -105,4 +105,5 @@ has no bind. Its only statement of where media flows is its own signalling.
 - A capture sees no delivery: an answer holds for both ends from its capture instant, and
   no packet in is owed forwarding, so a packet an element kept is a note, never a breach.
 - Screened wrong: a fork whose two branches state descriptions, and a serial retry whose
-  failed branch stated one (`chain.rs`, `steps`).
+  failed branch stated one, where the element offers each branch a port of its own
+  (`chain.rs`, `steps`).

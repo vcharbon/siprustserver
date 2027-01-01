@@ -51,9 +51,10 @@ pub(super) fn chain(legs: &[FlowLeg], group: &CallGroup) -> Vec<Link> {
 
 /// The consecutive steps of `chain`, each from a hop to the next. Two
 /// branches of a fork, or of a serial retry, follow each other there though
-/// no message passes from one to the other. Where both state a description,
-/// that step reads as a relay: it pairs the first callee with the element's
-/// port toward the second, and the call's media is screened wrong.
+/// no message passes from one to the other. Where both state a description
+/// and the element offers each a port of its own, that step reads as a
+/// relay: it pairs the first callee with the element's port toward the
+/// second, and the call's media is screened wrong.
 pub(super) fn steps(chain: &[Link]) -> impl Iterator<Item = (&Link, &Link)> {
     chain.iter().zip(chain.iter().skip(1))
 }
