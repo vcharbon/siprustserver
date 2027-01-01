@@ -568,6 +568,7 @@ Its limits:
 - Packets in clear are told from ones under a wrong key by their length alone (whole 10 ms frames of G.711, or one event). Neither is heard.
 - The system's former key is taken for 500 ms after a change, or after the INVITE's final answer, a provisional figure.
 - A hold at the unspecified address is no move of the system's: its key may stay.
+- A party that answers early and again from another port states another key in the 200: a system that holds to the first answer (RFC 3261 §13.2.1) does not hear it.
 - A replay is not charged to the system while another leg's path duplicates packets, up to as many as it did.
 - A drawn call that does not talk states `RTP/AVP`; where the system carries no media, descriptions ride as stored.
 - What a stranger sends in clear to a party under SRTP is not heard and fails nothing, a system that forwards it included.
