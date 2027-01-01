@@ -1,0 +1,57 @@
+//! What a busy port leaves the others, and where its surplus waits: at the
+//! port itself, unread.
+
+use std::time::Duration;
+
+use media_relay_core::{SessionId, Side};
+use sip_clock::testkit::{advance_settled, settle};
+
+use crate::by_hand::{Hands, Ways};
+
+const BUSY: SessionId = SessionId(1);
+const QUIET: SessionId = SessionId(2);
+const ALICE: &str = "192.0.2.10:49170";
+const BOB: &str = "198.51.100.20:5004";
+const CAROL: &str = "192.0.2.30:49170";
+const DAVE: &str = "198.51.100.40:5004";
+const MS: Duration = Duration::from_millis(1);
+/// The most of one port's datagrams that go before another port's.
+const TURN_AT_MOST: usize = 32;
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_port_holds_its_owners_other_ports_back_by_a_bounded_turn() {
+    let hands = Hands::new(Ways::default());
+    let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
+    let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
+    advance_settled(MS).await;
+    for number in 0..1000 {
+        hands.put(busy.rtp, ALICE, number);
+    }
+    hands.put(quiet.rtp, CAROL, 1000);
+    advance_settled(MS).await;
+
+    let sent = hands.sent();
+    assert_eq!(sent.len(), 1001);
+    let before = sent.iter().position(|sent| sent.number == 1000).unwrap();
+    assert!(before <= TURN_AT_MOST, "{before} datagrams of the busy port went first");
+    hands.relay.close().await.unwrap();
+}
+
+/// A relay that sends one datagram a millisecond has read one at a time: the
+/// other ninety-nine wait where they arrived.
+#[tokio::test(start_paused = true)]
+async fn a_port_is_read_no_faster_than_its_datagrams_are_sent() {
+    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+    let (a, _) = hands.call(BUSY, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    for number in 0..100 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    settle().await;
+    assert_eq!(hands.waiting(a.rtp), 99);
+    advance_settled(200 * MS).await;
+    assert_eq!(hands.sent().len(), 100);
+    let report = hands.relay.query(BUSY).await.unwrap().unwrap();
+    assert_eq!(report.side(Side::A).unwrap().counters.received.packets, 100);
+    hands.relay.close().await.unwrap();
+}

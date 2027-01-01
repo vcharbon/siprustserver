@@ -1,0 +1,104 @@
+//! What is at a port when a command or a notice comes to be taken: a command
+//! queued acts before the datagram that arrives behind it, what waited before
+//! a statement is taken under the address before it, and a datagram that waits
+//! as a notice falls due is activity.
+
+use std::future::{poll_fn, Future};
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
+
+use media_relay_core::{FarAddress, Notice, SessionId, Side};
+use sip_clock::testkit::advance_settled;
+
+use crate::by_hand::{learned, Hands, Ways};
+use crate::plain::INACTIVITY;
+
+const SESSION: SessionId = SessionId(1);
+const ALICE: &str = "192.0.2.10:49170";
+const ALICE_MOVED: &str = "192.0.2.11:49170";
+/// Where Bob is stated first, and sends from.
+const BOB: &str = "198.51.100.50:5004";
+/// Where he is stated next, on the port he had, and where he sends from then.
+const BOB_MOVED: &str = "198.51.100.9:5004";
+const BOB_TRANSLATED: &str = "192.0.2.200:41000";
+const MS: Duration = Duration::from_millis(1);
+
+/// Poll `command` once, which queues it at the relay, run `then` with no task
+/// of the relay run in between, and await the answer.
+async fn queued_before<T>(command: impl Future<Output = T>, then: impl FnOnce()) -> T {
+    let mut command = pin!(command);
+    let answered = poll_fn(|cx| Poll::Ready(command.as_mut().poll(cx).is_ready())).await;
+    assert!(!answered, "the relay has not run");
+    then();
+    command.await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_statement_queued_before_an_arrival_acts_before_it() {
+    let hands = Hands::new(Ways { dated: true, ..Ways::default() });
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
+    queued_before(hands.relay.expect_far(SESSION, Side::A, moved), || {
+        hands.put(a.rtp, ALICE_MOVED, 7);
+    })
+    .await
+    .unwrap();
+    advance_settled(MS).await;
+
+    let report = hands.relay.query(SESSION).await.unwrap().unwrap();
+    let side_a = report.side(Side::A).unwrap().counters;
+    assert_eq!((side_a.received.packets, side_a.dropped_strict_source), (1, 0));
+    assert_eq!(hands.sent().len(), 1);
+    hands.relay.close().await.unwrap();
+}
+
+/// The ports date nothing, as sockets do: what waits there when Bob is stated
+/// elsewhere came from where he was, and goes to Alice.
+#[tokio::test(start_paused = true)]
+async fn an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing() {
+    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+    let (_, b) = hands.call(SESSION, [ALICE, BOB]).await;
+    for number in 0..20 {
+        hands.put(b.rtp, BOB, number);
+    }
+    advance_settled(5 * MS).await;
+    hands.relay.expect_far(SESSION, Side::B, learned(BOB_MOVED)).await.unwrap();
+    advance_settled(100 * MS).await;
+    for number in 20..30 {
+        hands.put(b.rtp, BOB_TRANSLATED, number);
+        advance_settled(20 * MS).await;
+    }
+
+    let report = hands.relay.query(SESSION).await.unwrap().unwrap();
+    let side_b = report.side(Side::B).unwrap();
+    assert_eq!(side_b.learned.rtp, Some(BOB_TRANSLATED.parse().unwrap()));
+    assert_eq!(side_b.counters.dropped_strict_source, 0);
+    let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
+    assert_eq!(numbers, (0..30).collect::<Vec<u32>>());
+    hands.relay.close().await.unwrap();
+}
+
+/// The port gives nothing to who awaits it, so the datagram is there, unread,
+/// when the notice falls due.
+#[tokio::test(start_paused = true)]
+async fn a_datagram_that_waits_at_its_port_counts_before_the_notice_due() {
+    let port = crate::plain::FIRST_PORT;
+    let ways = Ways { dated: true, unawaited: Some(port), ..Ways::default() };
+    let mut hands = Hands::new(ways);
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    assert_eq!(a.rtp, port);
+    advance_settled(INACTIVITY - MS).await;
+    hands.put(port, ALICE, 7);
+    advance_settled(MS).await;
+
+    assert!(hands.notices.try_recv().is_err(), "the datagram is activity");
+    assert_eq!(hands.sent().len(), 1);
+    advance_settled(INACTIVITY - 2 * MS).await;
+    assert!(hands.notices.try_recv().is_err(), "none before its own inactivity");
+    advance_settled(MS).await;
+    let notice = hands.notices.try_recv().map(|notice| notice.notice);
+    assert_eq!(notice, Ok(Notice::Inactive { session: SESSION, idle_since: INACTIVITY - MS }));
+    hands.relay.close().await.unwrap();
+}
