@@ -17,11 +17,16 @@ use sip_message::Transport;
 use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use super::ConnectedParty;
 
-/// The most events kept: a run whose peers flap past it says how many it left out.
+/// The most events kept of connections the other ends opened: a run whose peers open more
+/// says how many it left out. Those of the parties' own are all kept.
 const KEPT: usize = 10_000;
+
+/// The shortest wait between two looks at the connections.
+const LEAST: Duration = Duration::from_millis(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +67,14 @@ pub struct Loss {
     pub again_after_ms: Option<i64>,
 }
 
+/// A connection a party keeps that is not open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotOpen {
+    pub party: SocketAddr,
+    pub to: SocketAddr,
+    pub why: String,
+}
+
 /// The end of a connection, in a call's record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectionEnd {
@@ -74,6 +87,8 @@ pub struct ConnectionEnd {
 #[derive(Default)]
 struct Standing {
     open: usize,
+    /// When the last of them opened.
+    since: Option<Instant>,
     /// Why some did not open, or broke, each reason once.
     failed: BTreeSet<String>,
 }
@@ -81,11 +96,62 @@ struct Standing {
 #[derive(Default)]
 struct Events {
     kept: Vec<ConnectionEvent>,
+    /// How many of those are of connections the other ends opened.
+    of_others: usize,
     left_out: u64,
+    /// The party, and where the other end came from, of each connection it opened.
+    by_others: BTreeSet<(SocketAddr, SocketAddr)>,
     opened: u64,
     refused: u64,
     /// By the party and the address it connects to.
     own: HashMap<(SocketAddr, SocketAddr), Standing>,
+}
+
+impl Standing {
+    /// Why the party had no connection there all of the last `held`, where it had none.
+    fn missing(standing: Option<&Self>, held: Duration) -> Option<String> {
+        let open = standing.filter(|standing| standing.open > 0);
+        let since = open.and_then(|standing| standing.since);
+        if since.is_some_and(|since| since.elapsed() >= held) {
+            return None;
+        }
+        let failed = standing.map(|standing| &standing.failed);
+        if let Some(failed) = failed.filter(|failed| !failed.is_empty()) {
+            return Some(failed.iter().map(String::as_str).collect::<Vec<_>>().join(", "));
+        }
+        let why = if open.is_some() { "opened just now" } else { "nobody took the connection" };
+        Some(why.to_string())
+    }
+}
+
+impl Events {
+    fn note(&mut self, event: ConnectionEvent) {
+        let ConnectionEvent { party, to, is_own, happened, .. } = event;
+        let is_open = happened == Happened::Opened;
+        if happened == Happened::Refused {
+            self.refused = self.refused.saturating_add(1);
+        }
+        if is_own {
+            self.opened = self.opened.saturating_add(is_open.into());
+            let standing = self.own.entry((party, to)).or_default();
+            if is_open {
+                standing.open = standing.open.saturating_add(1);
+                standing.since = Some(Instant::now());
+            } else {
+                standing.open = standing.open.saturating_sub(1);
+            }
+        } else if is_open {
+            self.by_others.insert((party, to));
+        }
+        if is_own {
+            self.kept.push(event);
+        } else if self.of_others < KEPT {
+            self.of_others = self.of_others.saturating_add(1);
+            self.kept.push(event);
+        } else {
+            self.left_out = self.left_out.saturating_add(1);
+        }
+    }
 }
 
 pub struct ConnectionLog {
@@ -103,29 +169,14 @@ impl ConnectionLog {
     fn note(&self, whose: Whose, happened: Happened) {
         let Whose { party, to, is_own } = whose;
         let event = ConnectionEvent { at_ms: self.clock.now_ms(), party, is_own, to, happened };
+        self.events.lock().expect("the events").note(event);
         if is_own {
-            self.open.send_modify(|open| match happened {
-                Happened::Opened => *open = open.saturating_add(1),
-                _ => *open = open.saturating_sub(1),
+            self.open.send_modify(|open| {
+                *open = match happened {
+                    Happened::Opened => open.saturating_add(1),
+                    _ => open.saturating_sub(1),
+                }
             });
-        }
-        let mut events = self.events.lock().expect("the events");
-        if happened == Happened::Refused {
-            events.refused = events.refused.saturating_add(1);
-        }
-        if is_own {
-            let is_open = happened == Happened::Opened;
-            events.opened = events.opened.saturating_add(is_open.into());
-            let standing = events.own.entry((party, to)).or_default();
-            standing.open = match is_open {
-                true => standing.open.saturating_add(1),
-                false => standing.open.saturating_sub(1),
-            };
-        }
-        if events.kept.len() < KEPT {
-            events.kept.push(event);
-        } else {
-            events.left_out = events.left_out.saturating_add(1);
         }
     }
 
@@ -134,26 +185,55 @@ impl ConnectionLog {
         events.own.entry((party, to)).or_default().failed.insert(why);
     }
 
-    /// Why `party` has no connection to `to`, where it has none.
-    pub(super) fn missing(&self, party: SocketAddr, to: SocketAddr) -> Option<String> {
+    /// Those of `kept`, each a party and the address it connects to, that were not open all
+    /// of the last `held`.
+    pub(super) fn not_open(
+        &self,
+        kept: &[(SocketAddr, SocketAddr)],
+        held: Duration,
+    ) -> Vec<NotOpen> {
         let events = self.events.lock().expect("the events");
-        match events.own.get(&(party, to)) {
-            Some(standing) if standing.open > 0 => None,
-            standing => {
-                let failed = standing.map(|standing| &standing.failed);
-                let failed = failed.filter(|failed| !failed.is_empty());
-                Some(failed.map_or_else(
-                    || "nobody took the connection".to_string(),
-                    |failed| failed.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
-                ))
+        let missing = |(party, to): &(SocketAddr, SocketAddr)| {
+            let why = Standing::missing(events.own.get(&(*party, *to)), held)?;
+            Some(NotOpen { party: *party, to: *to, why })
+        };
+        kept.iter().filter_map(missing).collect()
+    }
+
+    /// Resolves once each of `kept` has been open for `held`.
+    pub(super) async fn taken_up(&self, kept: &[(SocketAddr, SocketAddr)], held: Duration) {
+        let mut open = self.open.subscribe();
+        loop {
+            open.borrow_and_update();
+            if self.not_open(kept, held).is_empty() {
+                return;
             }
+            let _ = tokio::time::timeout(self.soonest(kept, held), open.changed()).await;
         }
+    }
+
+    /// How long until each of `kept` can have been open for `held`, were nothing to change.
+    fn soonest(&self, kept: &[(SocketAddr, SocketAddr)], held: Duration) -> Duration {
+        let events = self.events.lock().expect("the events");
+        let since = kept.iter().filter_map(|pair| events.own.get(pair)?.since).max();
+        since.map_or(held, |since| held.saturating_sub(since.elapsed())).max(LEAST)
     }
 
     /// The events so far, the first first, and how many more were left out.
     pub fn events(&self) -> (Vec<ConnectionEvent>, u64) {
         let events = self.events.lock().expect("the events");
         (events.kept.clone(), events.left_out)
+    }
+
+    /// How many events were left out so far.
+    pub fn left_out(&self) -> u64 {
+        self.events.lock().expect("the events").left_out
+    }
+
+    /// The party, and where the other end came from, of each connection the other ends
+    /// opened.
+    pub fn opened_by_others(&self) -> BTreeSet<(SocketAddr, SocketAddr)> {
+        self.events.lock().expect("the events").by_others.clone()
     }
 
     /// How many connections the parties opened.
@@ -211,19 +291,18 @@ impl ConnectionLog {
         let _ = open.wait_for(|open| *open >= count).await;
     }
 
-    /// Resolves once fewer than `count` connections the parties opened are open.
-    pub(super) async fn short_of(&self, count: usize) {
-        let mut open = self.open.subscribe();
-        let _ = open.wait_for(|open| *open < count).await;
-    }
-
-    /// The events as JSON, one a line, the last line saying how many were left out if any.
-    pub fn lines(&self) -> String {
+    /// The events as JSON, one a line. Where some were left out, or this side turned away
+    /// `turned_away` connections, a last line says how many, and how many it refused.
+    pub fn lines(&self, turned_away: u64) -> String {
         let (events, left_out) = self.events();
         let mut lines: Vec<String> =
             events.iter().map(|event| serde_json::to_string(event).unwrap_or_default()).collect();
-        if left_out > 0 {
-            lines.push(format!("{{\"leftOut\":{left_out}}}"));
+        if left_out > 0 || turned_away > 0 {
+            let refused = self.refused();
+            let counted = serde_json::json!({
+                "leftOut": left_out, "refused": refused, "turnedAway": turned_away
+            });
+            lines.push(counted.to_string());
         }
         lines.into_iter().map(|line| line + "\n").collect()
     }
@@ -407,6 +486,8 @@ impl AsyncWrite for Noted {
     }
 }
 
+#[cfg(test)]
+mod counted;
 #[cfg(test)]
 mod kept;
 #[cfg(test)]

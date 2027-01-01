@@ -143,8 +143,7 @@ impl PlainBatch {
     /// What the batch's end states beside its gates: its parties' connections,
     /// where it has any on some.
     fn report(&self) -> serde_json::Value {
-        let parties = self.multiplexed.as_ref().and_then(Multiplexed::parties);
-        match parties.map(|parties| parties.told(&self.work_dir)) {
+        match self.multiplexed.as_ref().and_then(|on_it| on_it.told(&self.work_dir)) {
             None => serde_json::json!({}),
             Some(Ok(told)) => serde_json::json!({ "connections": told }),
             Some(Err(why)) => {
@@ -246,6 +245,7 @@ impl Registered for PlainBatch {
     async fn end(host: &Host<PlainBatch>, placed: &[Placed]) -> Ended<serde_json::Value> {
         if let Some(multiplexed) = &host.multiplexed {
             multiplexed.logged().await;
+            multiplexed.run_ended().await;
         }
         let Some(metrics) = host.metrics else {
             return Ended {

@@ -251,6 +251,8 @@ export const Canaries = Schema.Struct({
   lateAnswered: defaulted(Schema.Int, 0),
   /** Connections the SUT opened to a party that takes none, each refused. */
   connectionsRefused: defaulted(Schema.Int, 0),
+  /** Connections the SUT opened that the generator closed for a limit of its own. */
+  connectionsTurnedAway: defaulted(Schema.Int, 0),
   /** Calls that reached the ring→answer step (the 18x-delivery denominator). */
   ringingExpected: Schema.Int,
   /** Of those, how many saw the 18x ringing provisional. A RATE gated at >99%. */
@@ -446,6 +448,7 @@ export const loadRunIndexJson = (index: LoadRunIndex): Record<string, unknown> =
       inboxDrops: index.canaries.inboxDrops,
       lateAnswered: index.canaries.lateAnswered,
       connectionsRefused: index.canaries.connectionsRefused,
+      connectionsTurnedAway: index.canaries.connectionsTurnedAway,
       ringingExpected: index.canaries.ringingExpected,
       ringingReceived: index.canaries.ringingReceived
     },

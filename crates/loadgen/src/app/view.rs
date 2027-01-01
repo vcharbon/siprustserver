@@ -33,6 +33,7 @@ impl RunView {
         let meta = LoadRunMeta { finished_ms: self.clock.now_ms(), finished, ..self.meta.clone() };
         let canaries = Canaries {
             connections_refused: self.refused_connections(),
+            connections_turned_away: self.core.turned_away(),
             ..mux_canaries(&self.core)
         };
         let mut idx = self.reporter.build_index(meta, canaries);

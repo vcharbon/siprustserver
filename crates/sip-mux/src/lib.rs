@@ -115,6 +115,7 @@ mod tally;
 mod taps;
 mod tee;
 pub mod timers;
+mod turned_away;
 
 pub use correlation::Correlation;
 pub use datagram::Datagram;

@@ -226,7 +226,8 @@ hop goes again over UDP alone. The flags that change datagrams act on the partie
 are refused where there is none.
 
 `<out-dir>/connections.jsonl` says when each connection opened and ended, and how, and each one
-refused. The report's headline and the run's last line count the refused ones.
+refused. The report's headline and the run's last line count the refused ones, and apart from
+them those the generator closed for a limit of its own.
 
 ```bash
 loadgen --target 192.0.2.5:5061 --party-transport alice=tls \

@@ -135,6 +135,13 @@
           "default": 0,
           "minimum": 0
         },
+        "connectionsTurnedAway": {
+          "description": "Connections the SUT opened that the generator closed for a limit of its own.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "dropsIn": {
           "description": "Inbound datagrams discarded by the simulated packet-loss model (0 when\nloss is off).",
           "type": "integer",

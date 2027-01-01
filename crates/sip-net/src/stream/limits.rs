@@ -64,8 +64,11 @@ pub struct StreamLimits {
     /// carries nothing either way.
     pub idle_within: Duration,
     /// The longest wait before a connection kept open that ended is opened again, the
-    /// first time: each failure in a row doubles it, to a minute at most.
+    /// first time: each failure in a row doubles it, to
+    /// [`reopened_at_most`](Self::reopened_at_most).
     pub reopened_within: Duration,
+    /// The longest that wait gets.
+    pub reopened_at_most: Duration,
     /// The longest wait before a connection kept open that nobody answered is tried again:
     /// a machine led its address late has the connection by then.
     pub redialled_within: Duration,
@@ -93,6 +96,7 @@ impl StreamLimits {
         first_message_within: Duration::from_secs(32),
         idle_within: Duration::from_secs(600),
         reopened_within: Duration::from_secs(1),
+        reopened_at_most: Duration::from_secs(60),
         redialled_within: Duration::from_secs(5),
         door: DoorLimits::DEFAULT,
         dials: DialLimits::DEFAULT,
@@ -129,6 +133,7 @@ impl StreamLimits {
             ("first_message_within", self.first_message_within),
             ("idle_within", self.idle_within),
             ("reopened_within", self.reopened_within),
+            ("reopened_at_most", self.reopened_at_most),
             ("redialled_within", self.redialled_within),
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);

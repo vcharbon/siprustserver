@@ -135,7 +135,7 @@ impl Multiplexed {
             _ => Some(Parties::over(real.clone(), parties, &clock)?),
         };
         let fabric: &dyn SignalingNetwork = match &connected {
-            Some((_, over)) => over,
+            Some(parties) => parties.fabric(),
             None => real.as_ref(),
         };
         let correlated = correlation.clone();
@@ -150,20 +150,15 @@ impl Multiplexed {
         core.on_orphan(move |reason, raw| {
             let _ = observer.send(Logged::Arrival(reason.to_string(), raw.to_vec()));
         });
-        let parties = match connected {
-            Some((parties, over)) => {
-                let opened = over.connected(&core).await;
-                opened.map_err(|e| Failure::Environment(format!("the parties: {e}")))?;
-                Some(parties)
-            }
-            None => None,
-        };
+        if let Some(parties) = &connected {
+            parties.connected(&core).await?;
+        }
         Ok(Multiplexed {
             core,
             correlation,
             strategy: spec.strategy,
             addresses,
-            parties,
+            parties: connected,
             window,
             turns: Arc::default(),
             log,
@@ -202,16 +197,33 @@ impl Multiplexed {
         self.parties.as_ref()
     }
 
+    /// What becomes of the parties' connections, as [`Parties::told`] tells it, where the lane
+    /// has any.
+    pub fn told(&self, work_dir: &std::path::Path) -> Option<Result<serde_json::Value, Failure>> {
+        self.parties.as_ref().map(|parties| parties.told(work_dir, &self.core))
+    }
+
+    /// The gates covered the cells so far: the next is the first of another run.
+    pub async fn run_ended(&self) {
+        if let Some(parties) = &self.parties {
+            parties.run_ended().await;
+        }
+    }
+
     /// `cell`'s endpoints bound, those at a fixed called address on the
     /// multiplexer under its keys, the others on sockets of their own;
     /// each refusal of a key waited out first, on the calling thread,
-    /// before `runtime` runs anything of the cell. A cell told to hang up
-    /// while it waits its turn is stopped within a second.
+    /// before `runtime` runs anything of the cell, and the parties connected
+    /// where it is the first of its run ([`Parties::ready`]). A cell told to hang up
+    /// while it waits is stopped within a second.
     pub fn bind(
         &self,
         runtime: &tokio::runtime::Runtime,
         cell: &CellBind<'_>,
     ) -> Result<(AgentBinder, Bound), Failure> {
+        if let Some(parties) = &self.parties {
+            runtime.block_on(parties.ready(cell.hangup))?;
+        }
         loop {
             if cell.hangup.raised() {
                 return Err(Failure::Stopped("told to hang up before it placed a call".into()));

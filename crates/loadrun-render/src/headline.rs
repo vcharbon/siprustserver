@@ -116,6 +116,10 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
         let refused = flagged("refused by a party that does not listen", c.connections_refused);
         rows.push(("connections", refused));
     }
+    if c.connections_turned_away > 0 {
+        let own = flagged("turned away by a limit of the generator", c.connections_turned_away);
+        rows.push(("generator's connections", own));
+    }
     out.push_str("<h2>Headline</h2><table>");
     for (label, value) in rows {
         let _ = write!(out, "<tr><th>{label}</th><td>{value}</td></tr>");

@@ -19,6 +19,7 @@ use cut::{Ack, Cut};
 mod cut;
 mod disconnected;
 mod lost_ack;
+mod mixed;
 
 const CELLS: usize = 3;
 

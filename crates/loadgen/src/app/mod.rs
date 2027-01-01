@@ -360,7 +360,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     reporter.tick(core.stats().late_answered.load(std::sync::atomic::Ordering::Relaxed));
     reporter.write_report(&args.out_dir, &view.index(true))?;
     outcomes.close();
-    fabric.write_log(&args.out_dir)?;
+    fabric.write_log(&args.out_dir, &core)?;
     // The final `/metrics` body, for whoever reads the run's counters once the
     // process is gone.
     std::fs::write(
@@ -397,12 +397,17 @@ fn lost_messages(outcomes: &OutcomeSink) -> String {
     }
 }
 
-/// The connections the system opened to a party that does not listen, as the run's last
-/// line states them; empty when there is none.
+/// The connections the system opened to a party that does not listen, and those this side
+/// did not take for a limit of its own, as the run's last line states them; empty when
+/// there is none.
 fn refused_connections(view: &RunView) -> String {
-    match view.refused_connections() {
+    let refused = match view.refused_connections() {
         0 => String::new(),
         n => format!(", {n} connections REFUSED by a party that does not listen"),
+    };
+    match view.core.turned_away() {
+        0 => refused,
+        n => format!("{refused}, {n} connections TURNED AWAY by a limit of the generator's own"),
     }
 }
 

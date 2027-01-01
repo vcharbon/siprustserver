@@ -352,6 +352,7 @@ fn body(
     };
     let sut = HostedSut { metrics: lane.metrics };
     let parties = lane.multiplexed.and_then(Multiplexed::parties);
+    let left_out = parties.map(Parties::left_out).unwrap_or_default();
     let http_epoch_ms = now_ms();
     let mut ran = catch_unwind(AssertUnwindSafe(|| {
         rt.block_on(pivot_interpreter::replay(
@@ -383,7 +384,7 @@ fn body(
     }
     if let Some(parties) = parties {
         let bound = addrs.values().copied().collect();
-        if let Err(unwritten) = parties.write_met(lane.out_dir, &bound, http_epoch_ms) {
+        if let Err(unwritten) = parties.write_met(lane.out_dir, &bound, http_epoch_ms, left_out) {
             crate::diag::line(unwritten);
         }
     }

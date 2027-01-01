@@ -27,7 +27,7 @@ impl HangUp {
     }
 
     /// Returns once the run is told.
-    pub(crate) async fn told(&self) {
+    pub async fn told(&self) {
         let _ = self.0.subscribe().wait_for(|raised| *raised).await;
     }
 }

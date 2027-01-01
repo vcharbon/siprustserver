@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_clock::Clock;
-use sip_net::stream::{Securing, StreamLimits};
+use sip_net::stream::{DoorLimits, Rate, Securing, StreamLimits};
 use sip_net::{
     BindError, BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint, UndeliveredPacket,
 };
@@ -23,7 +23,9 @@ mod plain;
 mod stated;
 mod tls;
 
-pub use log::{ConnectionEnd, ConnectionEvent, ConnectionLog, Happened, Loss, PartyConnections};
+pub use log::{
+    ConnectionEnd, ConnectionEvent, ConnectionLog, Happened, Loss, NotOpen, PartyConnections,
+};
 pub use plain::ByAddress;
 pub use stated::{Over, PartySpec};
 pub use tls::{Outside, Party, TlsParties};
@@ -31,7 +33,42 @@ pub use tls::{Outside, Party, TlsParties};
 /// The wait before a connection that ended is opened again: a peer that reconnects at once.
 const AT_ONCE: Duration = Duration::from_millis(1);
 
-/// How long the parties have to be connected before the first call.
+/// The longest wait before it is tried again, however often it failed.
+const AT_MOST: Duration = Duration::from_secs(1);
+
+/// More connections than any system under test opens.
+const ANY: usize = 1_000_000;
+
+/// Faster than any system under test opens them: one a call, at the rates of a load run.
+const AT_ANY_RATE: Rate = Rate { per_second: 100_000, burst: 100_000 };
+
+/// More handshakes at once than such a system has.
+const SECURING: usize = 65_536;
+
+/// Longer than a run: a system may open a connection and leave it silent.
+const NEVER: Duration = Duration::from_secs(30 * 24 * 3_600);
+
+/// What a party of a test bears of the system: everything the host has room for. A
+/// connection it still turns away is a limit of this side ([`MuxCore::turned_away`]).
+const LIMITS: StreamLimits = StreamLimits {
+    reopened_within: AT_ONCE,
+    reopened_at_most: AT_MOST,
+    redialled_within: AT_MOST,
+    max_securing: SECURING,
+    max_securing_unknown: SECURING,
+    first_message_within: NEVER,
+    idle_within: NEVER,
+    door: DoorLimits {
+        max_connections: ANY,
+        max_per_address: ANY,
+        new_per_address: AT_ANY_RATE,
+        max_per_peer: ANY,
+        new_per_peer: AT_ANY_RATE,
+    },
+    ..StreamLimits::DEFAULT
+};
+
+/// How long the parties have to be connected before the first call of a run.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(30);
 
 /// How long the system under test has to take up a connection the party counts open: over
@@ -39,8 +76,8 @@ const CONNECTED_WITHIN: Duration = Duration::from_secs(30);
 /// the other's does.
 const TAKEN_UP_WITHIN: Duration = Duration::from_secs(1);
 
-/// How often each party asks each address if it is there: a plain connection that carried
-/// no message is closed after 32 s ([`StreamLimits`]).
+/// How often each party asks each address if it is there: a system may close a plain
+/// connection that carried no message, this stack's own after 32 s ([`StreamLimits`]).
 const SUPERVISED_EVERY: Duration = Duration::from_secs(20);
 
 /// A party whose SIP goes over connections.
@@ -92,31 +129,31 @@ impl OverConnections {
         self.log.clone()
     }
 
-    /// Resolves once every connection the bound parties keep is open and taken up. An error
-    /// states each one that is not, and why.
-    pub async fn opened(&self) -> std::io::Result<()> {
+    /// Each party with each address it keeps a connection to.
+    fn kept(&self) -> Vec<(SocketAddr, SocketAddr)> {
         let kept = |party: &ConnectedParty| {
             let at = party.at;
             party.kept().into_iter().map(move |to| (at, to))
         };
-        let kept: Vec<_> = self.parties.iter().flat_map(kept).collect();
-        let count = kept.len();
-        let taken_up = async {
-            loop {
-                self.log.opened(count).await;
-                let refused = tokio::time::timeout(TAKEN_UP_WITHIN, self.log.short_of(count));
-                if refused.await.is_err() {
-                    return;
-                }
-            }
-        };
+        self.parties.iter().flat_map(kept).collect()
+    }
+
+    /// The connections the bound parties keep that are not open now.
+    pub fn not_open(&self) -> Vec<NotOpen> {
+        self.log.not_open(&self.kept(), Duration::ZERO)
+    }
+
+    /// Resolves once every connection the bound parties keep is open and taken up. An error
+    /// states each one that is not, and why.
+    pub async fn opened(&self) -> std::io::Result<()> {
+        let kept = self.kept();
+        let taken_up = self.log.taken_up(&kept, TAKEN_UP_WITHIN);
         tokio::time::timeout(CONNECTED_WITHIN, taken_up).await.map_err(|_| {
-            let missing = |(party, to): &(SocketAddr, SocketAddr)| {
-                let why = self.log.missing(*party, *to)?;
-                Some(format!("; {party} to {to}: {why}"))
-            };
-            let missing: String = kept.iter().filter_map(missing).collect();
-            let why = format!("{} of {count} connections opened{missing}", self.log.open_now());
+            let missing = self.log.not_open(&kept, TAKEN_UP_WITHIN);
+            let (count, open) = (kept.len(), kept.len().saturating_sub(missing.len()));
+            let why =
+                missing.iter().map(|one| format!("; {} to {}: {}", one.party, one.to, one.why));
+            let why = format!("{open} of {count} connections opened{}", why.collect::<String>());
             Error::new(ErrorKind::TimedOut, why)
         })
     }
@@ -139,11 +176,7 @@ impl SignalingNetwork for OverConnections {
             return self.fabric.bind_udp(opts).await;
         };
         let securing = Arc::new(log::Noting::new(party.clone(), self.log.clone()));
-        let limits = StreamLimits {
-            reopened_within: AT_ONCE,
-            max_queued: opts.queue_max,
-            ..StreamLimits::DEFAULT
-        };
+        let limits = StreamLimits { max_queued: opts.queue_max, ..LIMITS };
         let opts = BindStreamOpts::new(opts).with_limits(limits).secured_by(securing);
         self.fabric.bind_stream(opts).await
     }

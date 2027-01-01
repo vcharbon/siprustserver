@@ -296,10 +296,11 @@ impl Fabric {
         self.log().map(|log| PartyConnections::new(log, roles))
     }
 
-    /// Writes what the connections went through to [`CONNECTIONS_FILE`] of `dir`.
-    pub fn write_log(&self, dir: &Path) -> std::io::Result<()> {
+    /// Writes what the connections of `core`'s parties went through to
+    /// [`CONNECTIONS_FILE`] of `dir`.
+    pub fn write_log(&self, dir: &Path, core: &MuxCore) -> std::io::Result<()> {
         let Some(log) = self.log() else { return Ok(()) };
-        std::fs::write(dir.join(CONNECTIONS_FILE), log.lines())
+        std::fs::write(dir.join(CONNECTIONS_FILE), log.lines(core.turned_away()))
     }
 }
 
