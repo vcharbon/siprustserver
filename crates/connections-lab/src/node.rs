@@ -122,6 +122,20 @@ impl Places {
 
     /// The node, serving, its calls sent as `sends` says.
     pub async fn node(&self, sends: Sends, connects_to_bob: bool) -> (RunnerBase, Arc<B2buaCore>) {
+        self.node_deciding(self.engine(sends), connects_to_bob).await
+    }
+
+    /// The node, serving, each of its calls sent where its own `X-Api-Call` says.
+    pub async fn node_by_api_call(&self, connects_to_bob: bool) -> (RunnerBase, Arc<B2buaCore>) {
+        let nowhere = ScriptedDecisionEngine::route_by_api_call("192.0.2.254", 9);
+        self.node_deciding(nowhere, connects_to_bob).await
+    }
+
+    async fn node_deciding(
+        &self,
+        engine: ScriptedDecisionEngine,
+        connects_to_bob: bool,
+    ) -> (RunnerBase, Arc<B2buaCore>) {
         let stated = |variable: &str| match variable {
             "B2BUA_LISTEN" | "B2BUA_ADVERTISE" => Some(self.udp.to_string()),
             "B2BUA_METRICS" => Some(self.probes[0].to_string()),
@@ -140,7 +154,7 @@ impl Places {
         let peers = self.peers.map(|at| FurtherHome::new("peers", at, Transport::Tcp));
         env.further_homes = std::iter::once(trunks).chain(peers).collect();
         let base = env.bind_with("mixed-transports", &connections).await.expect("bound");
-        let deps = base.deps(Arc::new(self.engine(sends)), None).await;
+        let deps = base.deps(Arc::new(engine), None).await;
         let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
         (base, core)
     }
