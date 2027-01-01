@@ -124,6 +124,29 @@ async fn a_datagram_in_hand_goes_before_the_statement_and_those_behind_it() {
     hands.relay.close().await.unwrap();
 }
 
+/// On a network whose ports hold more than a socket does: all that waited is
+/// older, and what is past a socket's hold is counted, not sent.
+#[tokio::test(start_paused = true)]
+async fn a_backlog_deeper_than_a_socket_is_older_than_the_statement() {
+    let hands = Hands::new(Ways::default());
+    let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    for number in 0..300 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
+    hands.relay.expect_far(SESSION, Side::A, moved).await.unwrap();
+    advance_settled(MS).await;
+
+    let report = hands.relay.query(SESSION).await.unwrap().unwrap();
+    let side_a = report.side(Side::A).unwrap().counters;
+    assert_eq!((side_a.received.packets, side_a.dropped_strict_source), (300, 0));
+    let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
+    assert_eq!(numbers, (0..128).collect::<Vec<u32>>());
+    assert_eq!(hands.relay.status().await.unwrap().send_errors, 300 - 128);
+    hands.relay.close().await.unwrap();
+}
+
 async fn the_same_address_again(dated: bool) {
     let hands = Hands::new(Ways { dated, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;

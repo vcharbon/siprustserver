@@ -63,7 +63,7 @@ async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn
     let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
     let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
     advance_settled(MS).await;
-    for number in 0..1000 {
+    for number in 0..120 {
         hands.put(busy.rtp, ALICE, number);
     }
     hands.put(quiet.rtp, CAROL, 1000);
@@ -75,7 +75,7 @@ async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn
     let before = numbers.iter().position(|number| *number == 1000).unwrap();
     assert!(before <= TURN_AT_MOST, "{before} datagrams of the busy port went first");
     let busy: Vec<u32> = numbers.into_iter().filter(|number| *number < 1000).collect();
-    assert_eq!(busy, (0..1000).collect::<Vec<u32>>());
+    assert_eq!(busy, (0..120).collect::<Vec<u32>>());
     hands.relay.close().await.unwrap();
 }
 

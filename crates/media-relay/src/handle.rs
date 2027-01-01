@@ -127,7 +127,10 @@ pub enum ExpectFarFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
-    /// Sends the network refused, and those a release left undone.
+    /// Datagrams decided and not sent: refused by the network, or left when
+    /// their session was released, their destination moved by a statement, or
+    /// their port had as many to send as a socket holds. A side's `sent`
+    /// counts them.
     pub send_errors: u64,
     /// Datagrams of a bind that was no longer their port's when they came to
     /// be taken: the port released, or bound again, those left at it then

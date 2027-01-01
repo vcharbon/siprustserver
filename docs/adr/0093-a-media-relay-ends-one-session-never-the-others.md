@@ -36,12 +36,13 @@ A datagram waits at its port, unread, and costs no other port its place. On real
 socket, whose receive buffer the relay sets: 64 KiB as Linux grants it, provisional. The kernel
 charges bytes, not datagrams, and 2 to 4 KiB for a small packet on a network card: 16 to 30 wait,
 some 0.3 to 0.6 s of one G.711 stream, more on the loopback. So an overloaded relay is late by that
-much at most, and a thread held for 100 ms loses none of it. The size is for one audio stream a
-side, which is all the engine anchors. Video is not: a packet of 1,200 bytes costs 2 to 4 KiB too,
-and a burst of more than about sixteen loses its end when the relay reads none of it meanwhile. What
-finds no room is dropped by the kernel and counted among the datagrams overflowed, which is where an
-operator sees an overload: the delay before it has no counter. A network that queues in the process
-bounds a port in datagrams and in bytes.
+much at most, and by 128 datagrams more after statements (below), and a thread held for 100 ms loses
+none of it. A host whose `net.core.rmem_max` is below 32 KiB grants less. The size is for one audio
+stream a side, which is all the engine anchors. Video is not: a packet of 1,200 bytes costs 2 to 4
+KiB too, and a burst of more than about sixteen loses its end when the relay reads none of it
+meanwhile. What finds no room is dropped by the kernel and counted among the datagrams overflowed,
+which is where an operator sees an overload: the delay before it has no counter. A network that
+queues in the process bounds a port in datagrams and in bytes.
 
 A port takes at most sixteen datagrams in a row, then its owner's other ports have their turn. Its
 task alone sends what it received, so a stream leaves in its order. A send that cannot be made at
@@ -50,9 +51,13 @@ once is dropped and counted. A bind delays commands and no datagram.
 A socket does not say when a datagram arrived. So what waits at a side's ports is decided before a
 statement of its far address takes effect, under the address before, and what waits at the ports of
 a session is decided before its inactivity notice is raised: the datagram a port's task has in hand
-first, then no more than the socket can hold. The task sends them in its turns. A command queued
-acts before a datagram that arrives behind it, but one a socket got while a statement was on its way
-is taken for older.
+first, then no more than the socket can hold. The task sends them in its turns, before it receives
+again. However many statements come, a port has at most 128 such datagrams to send, what the socket
+holds of the smallest: one past them is dropped and counted, never judged by the newer statement.
+Once a statement that moves or closes a side is answered, nothing leaves for the address before:
+what was still to be sent there is dropped and counted, and a datagram not yet decided goes by the
+new one. A command queued acts before a datagram that arrives behind it, but one a socket got while
+a statement was on its way is taken for older.
 
 ### 4. A panic ends one session
 

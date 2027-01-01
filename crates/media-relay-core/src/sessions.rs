@@ -3,11 +3,12 @@
 //! session, read it.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::answers::{ExpectFarError, FarChange, Release};
 use crate::config::RelayConfig;
-use crate::ids::{PortPair, SessionId, Side};
+use crate::ids::{Component, PortPair, SessionId, Side};
 use crate::inactivity::Deadlines;
 use crate::session::{FarAddress, Session, SessionReport, SideState};
 
@@ -106,6 +107,22 @@ impl MediaSessions {
     /// Whether `session` is held.
     pub fn holds(&self, session: SessionId) -> bool {
         self.sessions.contains_key(&session)
+    }
+
+    /// Where a datagram toward the far party of `side` of `session` goes now
+    /// on `component`; `None` when none is sent to it.
+    pub fn destination(
+        &self,
+        session: SessionId,
+        side: Side,
+        component: Component,
+    ) -> Option<SocketAddr> {
+        let session = self.sessions.get(&session)?;
+        let state = match side {
+            Side::A => session.a.as_ref(),
+            Side::B => session.b.as_ref(),
+        };
+        state?.destination(component).ok()
     }
 
     /// What `session` is now, when it is held.
