@@ -88,7 +88,7 @@ pub(super) fn protected(by: &mut Protector, plain: &[u8]) -> Vec<u8> {
 /// record holds what they send.
 pub(super) struct End {
     director: Director,
-    describes: Arc<dyn Describes>,
+    describes: Option<Arc<dyn Describes>>,
     binder: AgentBinder,
     rtp: Box<dyn UdpEndpoint>,
     rtcp: Box<dyn UdpEndpoint>,
@@ -97,17 +97,22 @@ pub(super) struct End {
 impl End {
     /// The party's SRTP under `suites`.
     pub(super) async fn under(suites: &[Suite]) -> Self {
+        Self::of(Some(LegSrtp { suites: suites.to_vec(), nonce: "cell-1".into() })).await
+    }
+
+    /// The party, its media under `srtp`, RTP where absent.
+    pub(super) async fn of(srtp: Option<LegSrtp>) -> Self {
         let net = Arc::new(SimulatedSignalingNetwork::new(1));
         let clock = Clock::test_at(0);
         let (fake, wait) = (TransportKind::Fake, Duration::from_secs(1));
         let binder = AgentBinder::with_network(net.clone(), clock.clone(), fake, wait, true);
         let mut plan = fold(0).plan().clone();
-        plan.srtp = Some(LegSrtp { suites: suites.to_vec(), nonce: "cell-1".into() });
+        plan.srtp = srtp;
         let ips = BTreeMap::from([("A".to_string(), at(PARTY).ip())]);
         let (base, none) = (at(PARTY).port(), BTreeMap::new());
         let director =
             Director::bind(&binder, vec![plan], &ips, base, &none, clock, false).await.unwrap();
-        let describes = director.describes("A").expect("its media is SRTP");
+        let describes = director.describes("A");
         let rtp = net.bind_udp(BindUdpOpts::new(at(SYSTEM), 256)).await.unwrap();
         let above = SocketAddr::new(at(SYSTEM).ip(), at(SYSTEM).port() + 1);
         let rtcp = net.bind_udp(BindUdpOpts::new(above, 256)).await.unwrap();
@@ -120,7 +125,8 @@ impl End {
 
     /// The party's own description, `extra` its attributes, sent as `turn`.
     pub(super) fn writes(&self, extra: &str, turn: Turn<'_>) -> String {
-        self.describes.keyed(&sdp(PARTY, "0", extra), turn)
+        let describes = self.describes.as_ref().expect("its media is SRTP");
+        describes.keyed(&sdp(PARTY, "0", extra), turn)
     }
 
     /// The party's description `own` as a lane sends it in a `carrier`.
@@ -177,7 +183,11 @@ pub(super) fn srtp_of(run: &LegRun) -> SrtpFigures {
 }
 
 pub(super) fn failures(run: &LegRun, trace: &MediaTrace) -> Vec<Failure> {
-    let runs = std::slice::from_ref(run);
+    failures_among(std::slice::from_ref(run), trace)
+}
+
+/// What fails of the media of `runs`.
+pub(super) fn failures_among(runs: &[LegRun], trace: &MediaTrace) -> Vec<Failure> {
     let judging = MediaJudging::default();
     report::judge(MediaReplay::Shape, judging, trace, runs, None, &document()).1
 }

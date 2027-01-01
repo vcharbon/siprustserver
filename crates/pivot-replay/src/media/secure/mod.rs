@@ -90,3 +90,7 @@ mod exchange_tests;
 #[cfg(test)]
 #[path = "refused_tests.rs"]
 mod refused_tests;
+
+#[cfg(test)]
+#[path = "declined_tests.rs"]
+mod declined_tests;
