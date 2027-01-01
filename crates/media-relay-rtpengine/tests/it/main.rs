@@ -5,6 +5,7 @@
 mod anchored_call;
 mod callback_address;
 mod hostile;
+mod keyed;
 mod learning;
 mod notice_call;
 mod notices;
@@ -15,5 +16,7 @@ mod releases;
 mod responder;
 mod retries;
 mod scenarios;
+mod secured;
+mod secured_faults;
 mod statistics;
 mod supervised;

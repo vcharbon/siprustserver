@@ -39,6 +39,10 @@ http-net-testkit = { path = "../http-net-testkit" }
 observe-testkit = { path = "../observe-testkit" }
 scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The handle a command names a key by.
+sip-message = { path = "../sip-message", features = ["media"] }
 # The reply reader beside a slow poll of its runtime, on real threads.
 shared-loop = { path = "../shared-loop", features = ["testkit"] }
+# The keys a scripted relay draws.
+srtp = { path = "../srtp" }
 tokio = { workspace = true, features = ["test-util"] }
