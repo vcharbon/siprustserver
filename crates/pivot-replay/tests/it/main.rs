@@ -17,6 +17,7 @@ mod plain_stop;
 mod secured_media;
 mod secured_paths;
 mod shape_media;
+mod signalled_alone;
 mod simulated_media;
 mod simulated_sides;
 mod two_sided;

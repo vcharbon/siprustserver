@@ -36,11 +36,12 @@ describe("the SRTP of a lane's ends", () => {
     ["both ends", "srtp = true", GCM, { caller: {}, called: { suites: ["AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"] } }],
     ["neither, said so", "srtp = false", "", undefined],
     ["neither", "", "", undefined]
-  ])("is in the block of a cell that plays media, and of no other: %s", (_, caller, called, srtp) => {
+  ])("is in the block of a cell, whether or not it plays media: %s", (_, caller, called, srtp) => {
     const lane = laneOf(caller, called)
     expect(laneBlockOf(lane, cellOf("media"))).toMatchObject({ media: "shape" })
     expect((laneBlockOf(lane, cellOf("media")) as { srtp?: unknown }).srtp).toEqual(srtp)
-    expect(laneBlockOf(lane, cellOf())).not.toHaveProperty("srtp")
+    expect(laneBlockOf(lane, cellOf())).not.toHaveProperty("media")
+    expect((laneBlockOf(lane, cellOf()) as { srtp?: unknown }).srtp).toEqual(srtp)
   })
 
   it("is that of a simulated lane too", () => {

@@ -29,7 +29,7 @@ pub(crate) fn both(suite: &str) -> serde_json::Value {
 }
 
 /// Every message the bundle at `out` recorded, as text.
-fn recorded(out: &Path) -> String {
+pub(crate) fn recorded(out: &Path) -> String {
     let files = std::fs::read_dir(out.join("recording")).expect("its recording");
     files.map(|file| std::fs::read_to_string(file.unwrap().path()).expect("a leg")).collect()
 }
@@ -82,7 +82,7 @@ fn a_called_party_of_rtp_offered_srtp_refuses_it_and_the_cell_says_why() {
 
 /// The media cell, its parties' descriptions those of a call of SRTP: its
 /// copy under `run`'s scratch directory.
-fn captured_secured(run: &str) -> PathBuf {
+pub(crate) fn captured_secured(run: &str) -> PathBuf {
     let case = scratch(&format!("{run}-case"));
     std::fs::create_dir_all(case.join("resources")).expect("its resources directory");
     let from = fixture("alice-calls-bob-with-media");
