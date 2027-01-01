@@ -78,7 +78,11 @@ async fn an_ended_call_whose_lock_is_held_delays_no_other_discharge() {
     take_over_departed(ctx, "w0");
     tokio::time::sleep(AT_ONCE).await;
 
-    assert_eq!(discharged(), [next.call_ref.clone()], "the next call is discharged at once");
+    assert_eq!(
+        discharged(),
+        std::slice::from_ref(&next.call_ref),
+        "the next call is discharged at once"
+    );
     drop(turn);
     tokio::time::sleep(AT_ONCE).await;
     assert_eq!(discharged(), [next.call_ref.clone(), held.call_ref.clone()], "one CDR each");

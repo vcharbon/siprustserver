@@ -44,7 +44,7 @@ async fn a_cell_is_told_each_outage_it_had_an_instant_of_and_how_its_party_stood
         "{PARTY} had no connection to {SYSTEM} from -500 ms on, closed by the other end: a \
          failure may come from it"
     );
-    assert_eq!(said, [outage.clone()]);
+    assert_eq!(said, std::slice::from_ref(&outage));
     assert_eq!(
         lines,
         [
