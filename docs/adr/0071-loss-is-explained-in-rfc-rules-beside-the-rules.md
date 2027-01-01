@@ -56,7 +56,8 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    held copy apart from a lost one, and chains a call's copies as the recording does, by
    record, ends and bytes; a delivered copy older than a transaction's lifetime (64·T1) is not
    in a later lost copy's chain. On a call run on one thread,
-   with no copy held or duplicated, the two providers state the lost messages' copies alike.
+   with no copy held or duplicated and each within 64·T1 of the one before, the two providers
+   state the lost messages' copies alike.
 5. **Rules stay batch.** A rule judges a call's whole stream after its traffic, an explanation
    reads the whole call's facts; an in-run judge (§7) reads them as they stand when it judges.
    An unsampled load call runs no rules.

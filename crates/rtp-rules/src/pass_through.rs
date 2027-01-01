@@ -87,7 +87,8 @@ pub(crate) struct PassThrough {
     hops: BTreeMap<(SocketAddr, SocketAddr), Forwarding>,
     /// Per address, each element port it is a party of and the latest
     /// instant it showed it: it sent to the port, or the port forwarded it
-    /// a copy.
+    /// a copy. Of two ports copying toward an address that sends nothing,
+    /// the first makes it a party, and the later is charged.
     parties: BTreeMap<SocketAddr, BTreeMap<SocketAddr, u64>>,
     /// Per RTP source and the port its copies leave by, the sequence
     /// numbers of the packets waiting that the element owes, each with how
@@ -323,9 +324,7 @@ impl PassThrough {
     /// Another port of the element that `party` is a party of, and `port`
     /// not, at `at_ms`: each showed since the latest pair of each port was
     /// stated, so a party of a port granted to an earlier session counts
-    /// for neither. Of two ports copying toward an address that sends
-    /// nothing, the first one's copy makes it a party, and the later is
-    /// charged.
+    /// for neither.
     fn party_elsewhere(
         &self,
         party: SocketAddr,

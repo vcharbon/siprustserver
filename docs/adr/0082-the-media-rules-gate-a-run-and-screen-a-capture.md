@@ -93,5 +93,5 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
 - A simulated party that breaks a rule on purpose waives it on that party, as a SIP fixture does.
 - A description's formats apply run-wide: a payload type bound by one session's `rtpmap` is read
   so in every flow. `a=ptime` is not read; the timestamp-against-time check covers a wrong one.
-- The checker reads no packet ahead, a record keeps no CSRC nor header extension, and a pair is
-  judged without its call: each limit is stated where the code meets it.
+- The checker reads no packet ahead. A record keeps no CSRC nor header extension, as no rule
+  reads one. A pair is judged without its call.

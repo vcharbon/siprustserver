@@ -22,7 +22,9 @@ type Interval = Option<u64>;
 
 /// One path's sources: its latest packet's source, sequence number and
 /// instant, that source's pace since it took the path, and the sources
-/// before it with their pace, the most recent last.
+/// before it with their pace, the most recent last. No packet is read
+/// ahead: a source that stops within one pace of another's return reads as
+/// interleaved with it.
 #[derive(Debug, Clone)]
 struct PathState {
     latest: (Ssrc, Seq),
@@ -44,9 +46,7 @@ impl Paths {
     /// still sends: two sources interleaved. The displaced one still sends
     /// when its latest packet is no further back than its pace, else the
     /// returning one's, past the `tolerance` and the millisecond instants
-    /// are rounded to; with neither pace known, it does. No packet is read
-    /// ahead: a source that stops within one pace of the other's return
-    /// reads as interleaved.
+    /// are rounded to; with neither pace known, it does.
     pub(crate) fn feed(
         &mut self,
         record: &MediaRecord,

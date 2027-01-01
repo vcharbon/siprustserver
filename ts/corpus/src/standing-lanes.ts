@@ -3,9 +3,7 @@
  * locked: its session states it in a record beside the locks, and whoever
  * takes one of its addresses asks the session to give it back, then waits
  * until what stood is down. What a session that died left standing on any lane
- * is ended by whoever next takes a lane or asks which stand. A session's run
- * holds the lane's locks from its first call to the end of its last; a job
- * from before its system stands until it is down.
+ * is ended by whoever next takes a lane or asks which stand.
  */
 import { SessionClient } from "@sip/session/session-client"
 import { Liveness } from "@sip/toolchain"
@@ -26,7 +24,7 @@ export const Standing = Schema.Struct({
   session: Schema.String,
   root: Schema.String,
   lane: Schema.String,
-  /** The names of the locks a run on the lane takes. */
+  /** The names of the locks a run on the lane takes: a session's from its first call to the end of its last, a job's from before its system stands until it is down. */
   locks: Schema.Array(Schema.String),
   since: Schema.String,
   /** The batch process first: it ends its calls, then itself, once its session died. The system next, where the session stood it. */
