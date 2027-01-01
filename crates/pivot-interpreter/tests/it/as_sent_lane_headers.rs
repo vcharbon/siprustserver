@@ -8,11 +8,12 @@ use sip_message::sniff;
 
 use super::as_sent_bench::{assert_ok, raw, sent, step, to_callee, Bench};
 
-/// The `cseq`-th INVITE of leg `leg`, sent by the step `step`, its To and its
-/// further rows as `to` and `rows` state them.
-fn invite(leg: &str, step: &str, cseq: u32, to: &str, rows: &str) -> Vec<u8> {
+/// The `cseq`-th INVITE of leg `leg`, sent by the step `step` to the
+/// `(Request-URI, To)` of `callee`, `rows` its further rows.
+fn invite(leg: &str, step: &str, cseq: u32, callee: (&str, &str), rows: &str) -> Vec<u8> {
+    let (uri, to) = callee;
     format!(
-        "INVITE sip:callee@${{leg:{leg}.remote-hostport}} SIP/2.0\r\n\
+        "INVITE {uri} SIP/2.0\r\n\
          Via: SIP/2.0/UDP ${{leg:{leg}.local-hostport}};branch=${{step:{step}.via-branch}}\r\n\
          Max-Forwards: 70\r\n\
          From: <sip:caller@pivot.invalid>;tag=${{leg:{leg}.local-tag}}\r\n\
@@ -37,10 +38,11 @@ async fn the_invite_sent_again_after_a_challenge_carries_the_headers_of_its_call
     let credentials = "Authorization: Digest username=\"caller\", realm=\"sip\", nonce=\"n1\", \
                        uri=\"sip:callee@pivot.invalid\", \
                        response=\"6629fae49393a05397450978507c4ef1\"\r\n";
-    let to = "<sip:callee@pivot.invalid>";
-    bench.resource("again.sip", &invite("A", "s4", 2, to, credentials));
-    bench.resource("within.sip", &invite("A", "s7", 3, "${step:s5.header.To}", ""));
-    bench.resource("beside.sip", &invite("B", "s10", 1, to, ""));
+    let callee = ("sip:callee@127.0.0.1:5193", "<sip:callee@pivot.invalid>");
+    let answered = ("${leg:A.remote-target}", "${step:s5.header.To}");
+    bench.resource("again.sip", &invite("A", "s4", 2, callee, credentials));
+    bench.resource("within.sip", &invite("A", "s7", 3, answered, ""));
+    bench.resource("beside.sip", &invite("B", "s10", 1, callee, ""));
     let system = async {
         let mut first = bench.sys.receive("INVITE").await;
         first
