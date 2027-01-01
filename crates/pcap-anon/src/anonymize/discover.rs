@@ -85,17 +85,18 @@ pub(super) fn discover<'a>(
             }
             let mut runs: Vec<String> = Vec::new();
             for u in h.uuis.iter().filter(|_| as_written) {
-                match u.digit_runs() {
-                    Some(found) => {
-                        if u.encoding == UuiEncoding::Hex && seen_uuis.insert(u.payload.clone()) {
+                match u.encoding {
+                    UuiEncoding::Hex => {
+                        if seen_uuis.insert(u.payload.clone()) {
                             uuis.push(u.payload.clone());
                         }
-                        runs.extend(found);
                     }
-                    None => {
+                    UuiEncoding::Unread => {
                         skipped_uuis.insert(u.payload.clone());
                     }
+                    UuiEncoding::Text | UuiEncoding::Base64 => {}
                 }
+                runs.extend(u.digit_runs());
             }
             for user in h
                 .numbers

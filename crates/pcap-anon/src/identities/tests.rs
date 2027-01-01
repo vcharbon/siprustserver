@@ -42,7 +42,7 @@ fn harvests_ruri_identity_headers_and_displays_in_wire_order() {
     assert_eq!(
         h.uuis,
         vec![
-            Uui { payload: "00ab".into(), encoding: UuiEncoding::Other },
+            Uui { payload: "00ab".into(), encoding: UuiEncoding::Hex },
             Uui { payload: "00ab12345678".into(), encoding: UuiEncoding::Hex }
         ],
         "the Refer-To's escaped header carries no encoding; the header form says hex"
@@ -52,8 +52,9 @@ fn harvests_ruri_identity_headers_and_displays_in_wire_order() {
 /// The User-to-User payload is harvested from the header form and from
 /// the escaped URI header of any URI (Contact, Refer-To, a vendor header;
 /// a Request-URI carries none, RFC 3261 §19.1.1), with its encoding read
-/// case-insensitively: `hex`, `ascii`/`text`, `base64`, or other (absent,
-/// unknown).
+/// case-insensitively: `hex`, `ascii`/`text`, `base64`, and hex digits under
+/// no stated encoding as hex. A base64 payload that decodes to no text is
+/// unread.
 #[test]
 fn user_to_user_payloads_are_harvested_from_headers_and_uri_headers() {
     let raw = b"INVITE sip:+15552345678@example.net SIP/2.0\r\n\
@@ -71,7 +72,7 @@ fn user_to_user_payloads_are_harvested_from_headers_and_uri_headers() {
             Call-ID: c1\r\nCSeq: 1 INVITE\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n";
     let h = harvest(raw, &BodyTypes::default());
     let uui = |payload: &str, encoding: UuiEncoding| Uui { payload: payload.into(), encoding };
-    use UuiEncoding::{Base64, Hex, Other, Text};
+    use UuiEncoding::{Hex, Text, Unread};
     assert_eq!(
         h.uuis,
         vec![
@@ -81,8 +82,8 @@ fn user_to_user_payloads_are_harvested_from_headers_and_uri_headers() {
             uui("0433", Hex),
             uui("abc", Text),
             uui("a1", Text),
-            uui("0434", Other),
-            uui("MDQ=", Base64)
+            uui("0434", Hex),
+            uui("MDQ=", Unread)
         ]
     );
     assert_eq!(

@@ -55,7 +55,7 @@ use haystack::{haystack, left_in_place};
 use crate::encoded::{self, Context};
 use crate::fake::address::Scope;
 use crate::identities::PHONE_WIDTH;
-use crate::identities::{self, BodyTypes};
+use crate::identities::{self, BodyTypes, Uui};
 use crate::model::Flows;
 use crate::passport;
 use crate::plan::{NumberClass, Plan, MIN_KEY_WIDTH};
@@ -215,7 +215,7 @@ fn needles(raw: &Flows, plan: &Plan, types: &BodyTypes) -> HashMap<String, bool>
             let h = identities::harvest(datagram, types);
             let claims = h.passports.iter().flat_map(|segment| passport::strings(segment));
             let payloads = h.uuis.iter().filter(|_| as_written);
-            let runs = payloads.flat_map(|u| u.digit_runs().unwrap_or_default());
+            let runs = payloads.flat_map(Uui::digit_runs);
             let inner: Vec<String> = claims.chain(runs).collect();
             let formats = h.format_numbers.iter().filter(|n| plan.is_phone(n));
             for user in h.numbers.iter().chain(&inner).chain(&h.digit_runs).chain(formats) {

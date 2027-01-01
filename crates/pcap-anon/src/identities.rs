@@ -11,7 +11,6 @@
 //! classification/`anonymous` policy belongs to the caller.
 
 use sip_message::header::{kind, HeaderName};
-use sip_message::parser::custom::structured_headers::split_top_level_commas;
 use sip_message::{sniff, SipMessage, SipStr};
 
 use crate::reading::Reading;
@@ -20,6 +19,7 @@ pub mod bodies;
 pub mod body_types;
 mod digits;
 
+pub use crate::uui::{Uui, UuiEncoding};
 pub use body_types::BodyTypes;
 
 pub use digits::PHONE_WIDTH;
@@ -58,63 +58,6 @@ pub struct Harvested {
     /// The names outside the numbers: every sip/sips URI host, and what
     /// `names::harvest` reads.
     pub names: names::Names,
-}
-
-/// One User-to-User payload and what its `encoding` parameter says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Uui {
-    pub payload: String,
-    pub encoding: UuiEncoding,
-}
-
-/// How a User-to-User payload is read: `hex` decodes to bytes; `ascii` or
-/// `text` is the bytes themselves; `base64` that decodes to text
-/// ([`crate::encoded`]) is that text; anything else (absent, an unknown
-/// token) is counted by the anonymizer, not guessed at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UuiEncoding {
-    Hex,
-    Text,
-    Base64,
-    Other,
-}
-
-impl Uui {
-    /// Every maximal digit run the payload carries as text: a hex payload's
-    /// decoded, a text payload's own, those of the text a base64 payload
-    /// decodes to. `None` when the payload does not read under its encoding.
-    pub fn digit_runs(&self) -> Option<Vec<String>> {
-        match self.encoding {
-            UuiEncoding::Hex => {
-                crate::uui::decode(&self.payload).map(|_| crate::uui::digit_runs(&self.payload))
-            }
-            UuiEncoding::Text => Some(crate::uui::text_digit_runs(&self.payload)),
-            UuiEncoding::Base64 => crate::encoded::Text::of(&self.payload)
-                .map(|t| crate::uui::text_digit_runs(&String::from_utf8_lossy(&t.text))),
-            UuiEncoding::Other => None,
-        }
-    }
-}
-
-/// The payload and encoding of a User-to-User value (`payload;encoding=hex;…`,
-/// the header form or the percent-decoded URI-header form).
-fn uui_of(value: &str) -> Option<Uui> {
-    let mut items = split_top_level_commas(value).into_iter().next()?.split(';');
-    let payload = items.next()?.trim();
-    if payload.is_empty() {
-        return None;
-    }
-    let encoding = items.find_map(|param| {
-        let (key, value) = param.trim().split_once('=')?;
-        key.trim().eq_ignore_ascii_case("encoding").then(|| value.trim().to_ascii_lowercase())
-    });
-    let encoding = match encoding.as_deref() {
-        Some("hex") => UuiEncoding::Hex,
-        Some("ascii" | "text") => UuiEncoding::Text,
-        Some("base64") => UuiEncoding::Base64,
-        _ => UuiEncoding::Other,
-    };
-    Some(Uui { payload: payload.to_string(), encoding })
 }
 
 /// Harvest one datagram. A datagram that is not UTF-8 — a display name
@@ -176,12 +119,14 @@ fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -
 /// its own kind so that entry boundaries follow that header's folding rule,
 /// and every other header (vendor `P-*`, unknown names, the route set) by a
 /// URI scan of its value; a vendor header's quoted strings are display
-/// names, masked like them, and its non-ASCII words free text.
+/// names, masked like them, and its non-ASCII words free text. A quoted
+/// User-to-User payload is no display name.
 fn harvest_headers(headers: &[sip_message::SipHeader], out: &mut Harvested) {
     names::harvest(headers, &mut out.names);
     for h in headers {
         if let HeaderName::Other(name) = HeaderName::of(&h.name) {
-            if !names::vocabulary_header(name.as_str()) {
+            let payload = name.as_str().eq_ignore_ascii_case("User-to-User");
+            if !payload && !names::vocabulary_header(name.as_str()) {
                 vendor(h.value.as_str(), out);
             }
         }
@@ -204,7 +149,7 @@ fn harvest_headers(headers: &[sip_message::SipHeader], out: &mut Harvested) {
                 }
             }
             _ if h.name.as_str().eq_ignore_ascii_case("User-to-User") => {
-                out.uuis.extend(uui_of(h.value.as_str()));
+                out.uuis.extend(Uui::all_of(h.value.as_str()));
             }
             // A Reason's or a Warning's text is protocol text, never read.
             HeaderName::Reason | HeaderName::Warning => {

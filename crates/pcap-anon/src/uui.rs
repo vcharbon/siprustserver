@@ -1,13 +1,132 @@
 //! The User-to-User payload (RFC 7433), in the `User-to-User` header or the
-//! escaped `?User-to-User=` URI header: an `encoding=hex` one as bytes, the
-//! ASCII digit runs a payload carries (a dial form behind a one-byte
-//! protocol discriminator, typically; an `ascii`/`text` payload is its own
-//! bytes), and the hex rewrite through a byte substitution that keeps the
-//! width — same-width fakes keep the hex the
-//! same length. A byte the substitution leaves keeps its own hex characters;
-//! a rewritten one takes the case the payload was written in. A hex payload
-//! that decodes to no text ([`is_text`]) is binary the anonymiser does not
-//! understand, redacted to zeros ([`redacted`]).
+//! escaped `?User-to-User=` URI header, and how the tool reads it
+//! ([`UuiEncoding`]): hex as bytes, text as its own, base64 as the text it
+//! decodes to. The ASCII digit runs a payload carries are numbers (a dial
+//! form behind a one-byte protocol discriminator, typically), and the hex
+//! rewrite goes through a byte substitution that keeps the width: same-width
+//! fakes keep the hex the same length. A byte the substitution leaves keeps
+//! its own hex characters; a rewritten one takes the case the payload was
+//! written in. A hex payload that decodes to no text ([`is_text`]) is binary
+//! the anonymiser does not understand, redacted to zeros ([`redacted`]).
+
+use std::ops::Range;
+
+use crate::rewrite::params;
+
+/// One User-to-User payload, its quotes left out, and how it is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uui {
+    pub payload: String,
+    pub encoding: UuiEncoding,
+}
+
+/// How a User-to-User payload is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UuiEncoding {
+    /// Pairs of hex digits: what `encoding=hex` states, and what a payload
+    /// that is nothing else is whatever it states. With no `encoding` the
+    /// package's default holds (RFC 7433 §4), hex for the ISDN package (RFC
+    /// 7434 §9), which a value naming no package is of.
+    Hex,
+    /// The bytes themselves, as `ascii` or `text` states.
+    Text,
+    /// The text a stated `base64` payload decodes to ([`crate::encoded`]).
+    Base64,
+    /// A payload the tool does not read.
+    Unread,
+}
+
+impl Uui {
+    /// Every payload of a User-to-User value (RFC 7433 §4.1: a comma-separated
+    /// list, each `payload;encoding=hex;…`, the payload a token or a quoted
+    /// string), in the header form or the percent-decoded URI-header form.
+    pub fn all_of(value: &str) -> Vec<Uui> {
+        elements(value.as_bytes())
+            .into_iter()
+            .map(|e| Uui::of(&value[e.payload], e.encoding.as_deref()))
+            .collect()
+    }
+
+    /// `payload` as read under the `encoding` it states, lowercase.
+    fn of(payload: &str, encoding: Option<&str>) -> Uui {
+        let encoding = match encoding {
+            Some("ascii" | "text") => UuiEncoding::Text,
+            Some("base64") if crate::encoded::Text::of(payload).is_some() => UuiEncoding::Base64,
+            _ if decode(payload).is_some() => UuiEncoding::Hex,
+            _ => UuiEncoding::Unread,
+        };
+        Uui { payload: payload.to_string(), encoding }
+    }
+
+    /// Every maximal digit run the payload carries as text; none for one the
+    /// tool does not read.
+    pub fn digit_runs(&self) -> Vec<String> {
+        match self.encoding {
+            UuiEncoding::Hex => digit_runs(&self.payload),
+            UuiEncoding::Text => text_digit_runs(&self.payload),
+            UuiEncoding::Base64 => crate::encoded::Text::of(&self.payload)
+                .map(|t| text_digit_runs_of(&t.text))
+                .unwrap_or_default(),
+            UuiEncoding::Unread => Vec::new(),
+        }
+    }
+}
+
+/// One element of a User-to-User value: where its payload stands, quotes
+/// left out, and the encoding it states, lowercase.
+struct Element {
+    payload: Range<usize>,
+    encoding: Option<String>,
+}
+
+/// The elements of a User-to-User `value`, an empty payload's left out.
+fn elements(value: &[u8]) -> Vec<Element> {
+    let mut out = Vec::new();
+    for entry in comma_entries(value) {
+        let text = &value[entry.clone()];
+        let read = params::spanned(text);
+        let encoding = read.value_of(text, "encoding").map(|at| {
+            let stated = String::from_utf8_lossy(&text[at]).to_ascii_lowercase();
+            stated.trim_matches('"').to_string()
+        });
+        let payload = unquoted(text, read.lead);
+        if !payload.is_empty() {
+            let payload = entry.start + payload.start..entry.start + payload.end;
+            out.push(Element { payload, encoding });
+        }
+    }
+    out
+}
+
+/// The stretches of `value` between the commas outside a quoted string.
+fn comma_entries(value: &[u8]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let (mut start, mut quoted, mut escaped) = (0, false, false);
+    for (i, b) in value.iter().enumerate() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b',' if !quoted => {
+                out.push(start..i);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(start..value.len());
+    out
+}
+
+/// `span` of `text` inside the quotes that open and close it, if they do.
+fn unquoted(text: &[u8], span: Range<usize>) -> Range<usize> {
+    let quotes = span.len() >= 2 && text[span.start] == b'"' && text[span.end - 1] == b'"';
+    if quotes {
+        span.start + 1..span.end - 1
+    } else {
+        span
+    }
+}
 
 /// The decoded payload; `None` unless the text is an even number of hex
 /// digits.

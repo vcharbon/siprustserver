@@ -8,7 +8,7 @@ use sip_message::header::{kind, HeaderValue, NameAddr, NameAddrHeader, Uri};
 use sip_message::parser::custom::structured_headers::split_top_level_commas;
 use sip_message::SipStr;
 
-use super::{names, uui_of, Harvested};
+use super::{names, Harvested, Uui};
 use crate::fake::address::ipv4_octets;
 
 /// Harvest every `sip:`/`sips:`/`tel:` URI a header value carries, wherever it
@@ -157,7 +157,7 @@ pub(super) fn push_uri(out: &mut Harvested, uri: &Uri) {
         let Some(value) = value else { continue };
         let decoded = sip_message::param_codec::decode_param(value);
         if name.eq_ignore_ascii_case("User-to-User") {
-            out.uuis.extend(uui_of(&decoded));
+            out.uuis.extend(Uui::all_of(&decoded));
             continue;
         }
         if name.eq_ignore_ascii_case("Replaces") {
