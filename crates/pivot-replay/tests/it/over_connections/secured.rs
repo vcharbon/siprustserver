@@ -97,9 +97,12 @@ fn step_of<'d>(document: &'d mut Value, id: &str) -> &'d mut Value {
     steps.iter_mut().find(|step| step["id"] == id).expect("a step")
 }
 
+/// Where the relay takes the media of both parties.
+const RELAY: &str = "127.0.105.5";
+
 /// A relay of 32 pairs on an address of its own beside the node.
 fn relay(ip: IpAddr) -> MediaRelay {
-    let config = RelayConfig::new(ip, 32_000, 32, Duration::from_secs(30)).expect("a relay");
+    let config = RelayConfig::new(ip, 30_000, 32, Duration::from_secs(30)).expect("a relay");
     let (relay, _) = media_relay::spawn(Arc::new(RealSignalingNetwork::new()), config);
     let notices = NoticeAddress::new("nowhere");
     MediaRelay::new(Arc::new(RelayAnchor::new(relay, ip, "secured")), notices)
@@ -115,7 +118,7 @@ fn parties_on_tls_hear_each_other_under_srtp_through_a_relay_that_reads_nothing(
     lane.parties.push(over_tls(&lane.places, BOB, true));
     let rt = runtime();
     let _node = rt.block_on(async {
-        let relay = relay("127.0.105.5".parse().expect("an address"));
+        let relay = relay(RELAY.parse().expect("an address"));
         lane.places.node_relaying(Sends::to_bob(Transport::Tls), relay).await
     });
 
@@ -143,6 +146,11 @@ fn parties_on_tls_hear_each_other_under_srtp_through_a_relay_that_reads_nothing(
     for (n, suite) in SUITES.into_iter().chain([SUITES[1]]).enumerate() {
         let out = &batch.ran.bundles[n];
         heard_under(out, suite);
+        for leg in ["A", "B"] {
+            let told = std::fs::read_to_string(out.join(format!("recording/{leg}.jsonl")));
+            let told = told.expect("its recording");
+            assert!(told.contains(&format!("c=IN IP4 {RELAY}")), "the relay's address: {told}");
+        }
         let keys = if n == SUITES.len() { 2 } else { 1 };
         for leg in media(out)["figures"]["legs"].as_array().expect("its legs") {
             assert_eq!(leg["heard_events"], json!([{ "digit": 1, "ended": true }]), "{leg}");

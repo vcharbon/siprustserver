@@ -567,6 +567,7 @@ Its limits:
 - Packets in clear are told from ones under a wrong key by their length alone (whole 10 ms frames of G.711, or one event). Neither is heard.
 - The system's former key is taken for 500 ms after a change, a provisional figure.
 - A cell that plays its signalling alone, and a drawn call that does not talk, state `RTP/AVP`.
+- What a stranger sends in clear to a party under SRTP is not heard and fails nothing, a system that forwards it included.
 - No drawn numbering leaps under SRTP unless `rates` states `leap`: a receiver reads no leap of half the sequence space or more (RFC 3711 §3.3.1).
 
 Every key:

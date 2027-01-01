@@ -277,6 +277,9 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
 
         const { dir, read } = yield* drawn(place, id, "from-customer", true)
         expect(read).toEqual(["done", 20, []])
+        const said = fs.readFileSync(path.join(dir, "fuzz", "message-log.jsonl"), "utf8")
+        for (const suite of ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM"]) expect(said).toMatch(new RegExp(`a=crypto:\\d+ ${suite} inline:`))
+        expect(said).toContain("RTP/SAVP")
         const heard = linesOf(path.join(dir, "fuzz", "audio.jsonl"))
         expect(heard.some(({ talked }) => talked === true)).toBe(true)
         expect(heard.flatMap(({ findings }) => findings)).toEqual([])
