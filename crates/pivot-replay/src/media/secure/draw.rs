@@ -1,8 +1,19 @@
 //! The keys a secured party draws: test keys, a function of what each is
 //! drawn from, so a rerun of a cell states the same ones.
 
+use std::num::NonZeroU16;
+
 use sha1::{Digest, Sha1};
-use srtp::{MasterKey, Suite};
+use srtp::{MasterKey, Protector, Suite};
+
+/// The sources of a context made to compare its key: it protects nothing.
+const NO_SOURCE: NonZeroU16 = NonZeroU16::MIN;
+
+/// Whether two keys are one, whatever the lifetime and the MKI stated with
+/// each.
+pub(super) fn is_same(one: MasterKey, other: &MasterKey) -> bool {
+    Protector::new(one, NO_SOURCE).holds(other)
+}
 
 /// The key of `suite` drawn from `from`: another `from` or suite gives
 /// another key.

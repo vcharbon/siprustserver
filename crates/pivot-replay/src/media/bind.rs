@@ -60,7 +60,7 @@ pub(super) async fn bound(
     srtp: Option<&Arc<Secured>>,
     configured: impl Fn(SocketAddr) -> PlayerConfig,
 ) -> Result<Bound, Failure> {
-    let beneath = srtp.map(Secured::beneath);
+    let beneath = srtp.map(|srtp| srtp.beneath(plan.ptime_ms()));
     let media = Binds { plane, beneath: beneath.as_ref() };
     let (rtp, rtcp, local) = pair(&media, plan, ip, from).await?;
     let mut next_port = local.port().saturating_add(2);

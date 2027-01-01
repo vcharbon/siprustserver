@@ -1,21 +1,40 @@
 //! The offers and answers of one leg (RFC 3264, RFC 6337 §2), followed by
-//! the messages that carry them: which offer a description answers. Pure.
+//! the messages that carry them: which offer a description answers, of which
+//! request and on which dialog. Pure.
 
 use pivot_interpreter::{Carrier, Dir};
 use sip_message::sniff;
 
-/// The latest request of a method one way of the leg, its description, and
+/// A dialog of the leg by its two tags, in an order that is the same for the
+/// requests of either side. The one an initial INVITE names has none of its
+/// callee.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct DialogId([String; 2]);
+
+impl DialogId {
+    fn of(wire: &[u8]) -> Self {
+        let mut tags = [sniff::from_tag(wire), sniff::to_tag(wire)];
+        tags.sort();
+        Self(tags)
+    }
+
+    /// Whether it is the one of an INVITE that makes dialogs.
+    pub(super) fn is_open(&self) -> bool {
+        self.0.iter().any(String::is_empty)
+    }
+}
+
+/// The latest request of a method one way of a dialog, its description, and
 /// whether that is an offer.
 struct Asked {
+    /// Its place among the requests of the leg.
+    place: u64,
     dir: Dir,
+    dialog: DialogId,
     method: String,
     cseq: Option<u32>,
     stated: Option<Vec<u8>>,
     offers: bool,
-    /// The place of its offer among the leg's.
-    nth: u64,
-    /// Whether a final response settled its offer: another is that one again.
-    settled: bool,
     /// Whether it had a final response.
     ended: bool,
 }
@@ -24,128 +43,166 @@ impl Asked {
     fn offer(&self) -> Option<&[u8]> {
         self.stated.as_deref().filter(|_| self.offers)
     }
+
+    fn answering(&self) -> Option<Answering<'_>> {
+        let dialog = Some(&self.dialog).filter(|dialog| !dialog.is_open());
+        Some(Answering { of: self.place, dialog, offer: self.offer()? })
+    }
 }
 
-/// The offer a response to an INVITE with none made (RFC 3261 §13.2.1).
+/// The offer a response to an INVITE with none made (RFC 3261 §13.2.1), its
+/// place that of the INVITE.
 struct Late {
+    place: u64,
+    made_by: Option<u64>,
     dir: Dir,
-    nth: u64,
+    dialog: DialogId,
     offer: Vec<u8>,
     answered: bool,
 }
 
+impl Late {
+    fn answering(&self) -> Answering<'_> {
+        Answering { of: self.place, dialog: Some(&self.dialog), offer: &self.offer }
+    }
+}
+
+/// An offer a description may answer: the place of the request it belongs to,
+/// and its dialog, `None` where the answer is what makes one.
+pub(super) struct Answering<'e> {
+    pub(super) of: u64,
+    pub(super) dialog: Option<&'e DialogId>,
+    pub(super) offer: &'e [u8],
+}
+
 /// What a message that crossed the leg did in its exchanges.
 pub(super) enum Told {
-    /// It made this offer.
     Offered(Vec<u8>),
-    /// Its description answers this offer, the leg's `nth`.
-    Answered { nth: u64, offer: Vec<u8>, answer: Vec<u8> },
-    /// It refuses the offer made in its direction's opposite (RFC 3261
-    /// §14.1), the leg's `nth`: the session stays as it was.
-    Refused { nth: u64 },
+    /// Its description answers this offer, of the request at the place `of`.
+    Answered {
+        of: u64,
+        offer: Vec<u8>,
+        answer: Vec<u8>,
+    },
+}
+
+/// What it did to a request that may change the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asks {
+    /// It is that request, at this place.
+    Made(u64),
+    /// It accepts it.
+    Accepted(u64),
+    /// It refuses it, the first final response to it.
+    Refused(u64),
+}
+
+/// A message that crossed the leg.
+pub(super) struct Crossed {
+    pub(super) dialog: DialogId,
+    pub(super) told: Option<Told>,
+    pub(super) asks: Option<Asks>,
+    /// The place of the INVITE that makes the dialog, where the message
+    /// answers it or the offer of a response to it.
+    pub(super) made_by: Option<u64>,
 }
 
 /// The exchanges of a leg so far. It has no `Debug`: descriptions hold keys.
 #[derive(Default)]
 pub(super) struct Exchange {
-    /// The offers made so far.
-    offers: u64,
+    /// The requests so far.
+    requests: u64,
+    /// The latest last.
     asked: Vec<Asked>,
-    late: Option<Late>,
+    late: Vec<Late>,
 }
 
 impl Exchange {
     /// The offer a description sent in `dir` in a `carrier` answers; `None`
     /// where it is an offer itself.
     pub(super) fn answered_by(&self, dir: Dir, carrier: Carrier<'_>) -> Option<&[u8]> {
-        self.answered(dir, carrier).map(|(_, offer)| offer)
+        self.answering(dir, carrier).map(|answering| answering.offer)
     }
 
-    /// [`answered_by`](Self::answered_by), the offer's place with it.
-    fn answered(&self, dir: Dir, carrier: Carrier<'_>) -> Option<(u64, &[u8])> {
-        let late = self.late.as_ref().filter(|late| late.dir != dir);
+    /// [`answered_by`](Self::answered_by), and what the offer belongs to: the
+    /// latest the carrier may answer, whichever dialog it is of.
+    pub(super) fn answering(&self, dir: Dir, carrier: Carrier<'_>) -> Option<Answering<'_>> {
+        let late = self.late.last().filter(|late| late.dir != dir);
         match carrier {
-            Carrier::Request("ACK") => late.map(|late| (late.nth, late.offer.as_slice())),
-            Carrier::Request("PRACK") => {
-                let late = late.filter(|late| !late.answered);
-                late.map(|late| (late.nth, late.offer.as_slice()))
-            }
+            Carrier::Request("ACK") => late.map(Late::answering),
+            Carrier::Request("PRACK") => late.filter(|late| !late.answered).map(Late::answering),
             Carrier::Request(_) => None,
             Carrier::Response(method) => {
-                let asked = self.asked.iter().find(|a| a.dir != dir && a.method == method)?;
-                Some((asked.nth, asked.offer()?))
+                let of = |a: &&Asked| a.dir != dir && a.method == method;
+                self.asked.iter().rev().find(of)?.answering()
             }
         }
     }
 
-    /// What `wire`, crossing the leg in `dir`, does; `None` for a message
-    /// with no description, a request sent again and a response to no request
-    /// of the leg's latest. A refusal's own description does nothing.
-    pub(super) fn crosses(&mut self, dir: Dir, wire: &[u8]) -> Option<Told> {
+    /// What `offer`, made to the side that sends in `dir`, belongs to: of two
+    /// of one text the one that still awaits its final response, else the
+    /// latest.
+    pub(super) fn of_offer(&self, dir: Dir, offer: &[u8]) -> Option<Answering<'_>> {
+        let is_it = |asked: &&Asked| asked.dir != dir && asked.offer() == Some(offer);
+        let asked = || self.asked.iter().rev().filter(is_it);
+        let asked = asked().find(|asked| !asked.ended).or_else(|| asked().next());
+        let late = self.late.iter().rev().find(|late| late.dir != dir && late.offer == offer);
+        asked.and_then(Asked::answering).or_else(|| late.map(Late::answering))
+    }
+
+    /// The late offer the side that sends in `dir` made in a response to an
+    /// INVITE, answered: another response to it repeats the session (RFC 3261
+    /// §13.2.1).
+    pub(super) fn repeated_by(&self, dir: Dir, carrier: Carrier<'_>) -> Option<Answering<'_>> {
+        let late = self.late.last().filter(|late| late.dir == dir && late.answered);
+        late.filter(|_| carrier == Carrier::Response("INVITE")).map(Late::answering)
+    }
+
+    /// What `wire`, crossing the leg in `dir`, does. Nothing is told of a
+    /// request sent again, of a response to no request of the leg's latest,
+    /// nor of the description in a refusal.
+    pub(super) fn crosses(&mut self, dir: Dir, wire: &[u8]) -> Option<Crossed> {
         let stated = sniff::session_description(wire).map(<[u8]>::to_vec);
         let (method, cseq) = (sniff::cseq_method_token(wire)?, sniff::cseq_number(wire));
-        match sniff::resp_status(wire) {
-            None => self.request(dir, method, cseq, stated),
-            Some(status) if status < 300 => {
-                if status >= 200 {
-                    self.ends(dir, &method, cseq);
-                }
-                self.response(dir, &method, cseq, stated?)
-            }
-            Some(_) => {
-                self.ends(dir, &method, cseq);
-                self.settled_by(dir, &method, cseq).map(|nth| Told::Refused { nth })
-            }
-        }
+        let dialog = DialogId::of(wire);
+        let Some(status) = sniff::resp_status(wire) else {
+            return self.request(dir, dialog, (method, cseq), stated);
+        };
+        let of = |a: &&mut Asked| {
+            let is_its = a.dialog == dialog || a.dialog.is_open();
+            is_its && a.dir != dir && a.method == method && a.cseq == cseq
+        };
+        let asked = self.asked.iter_mut().rev().find(of)?;
+        let (place, changes) = (asked.place, asked.offers || asked.method == "INVITE");
+        let is_first = status >= 200 && !std::mem::replace(&mut asked.ended, status >= 200);
+        let asks = match status {
+            200..300 => Some(Asks::Accepted(place)),
+            300.. if is_first => Some(Asks::Refused(place)),
+            _ => None,
+        };
+        let made_by = asked.dialog.is_open().then_some(place);
+        let offer = asked.offer().map(<[u8]>::to_vec);
+        let told = stated.filter(|_| status < 300).and_then(|stated| match offer {
+            Some(offer) => Some(Told::Answered { of: place, offer, answer: stated }),
+            None => self.offers_late(dir, &dialog, (place, made_by), stated),
+        });
+        Some(Crossed { dialog, told, asks: asks.filter(|_| changes), made_by })
     }
 
-    /// Whether an INVITE of either side awaits its final response.
-    pub(super) fn awaits_final(&self) -> bool {
-        self.asked.iter().any(|asked| asked.method == "INVITE" && !asked.ended)
-    }
-
-    /// The request of `method` and number `cseq` a final response sent in `dir`
-    /// answers has had one.
-    fn ends(&mut self, dir: Dir, method: &str, cseq: Option<u32>) {
-        let of = |a: &&mut Asked| a.dir != dir && a.method == method && a.cseq == cseq;
-        self.asked.iter_mut().filter(of).for_each(|asked| asked.ended = true);
-    }
-
-    /// Whether `wire`, crossing the leg in `dir`, is the 2xx that accepts the
-    /// offer of the leg's latest request of its method, a description in it or
-    /// none.
-    pub(super) fn accepts(&mut self, dir: Dir, wire: &[u8]) -> bool {
-        let accepted = sniff::resp_status(wire).is_some_and(|status| (200..300).contains(&status));
-        let method = sniff::cseq_method_token(wire).filter(|_| accepted);
-        let cseq = sniff::cseq_number(wire);
-        method.is_some_and(|method| self.settled_by(dir, &method, cseq).is_some())
-    }
-
-    /// The place of the offer the final response to `method` of number `cseq`,
-    /// sent in `dir`, is the first to.
-    fn settled_by(&mut self, dir: Dir, method: &str, cseq: Option<u32>) -> Option<u64> {
-        let of = |a: &&mut Asked| a.dir != dir && a.method == method && a.cseq == cseq;
-        let asked = self.asked.iter_mut().find(of).filter(|a| a.offer().is_some() && !a.settled);
-        asked.map(|asked| {
-            asked.settled = true;
-            asked.nth
-        })
-    }
-
-    /// The latest request the response to `method` of number `cseq`, sent in
-    /// `dir`, answers.
-    fn request_of(&self, dir: Dir, method: &str, cseq: Option<u32>) -> Option<&Asked> {
-        self.asked.iter().find(|a| a.dir != dir && a.method == method && a.cseq == cseq)
+    /// Whether the INVITE at `place` awaits its final response.
+    pub(super) fn is_pending(&self, place: u64) -> bool {
+        self.asked.iter().any(|asked| asked.place == place && !asked.ended)
     }
 
     fn request(
         &mut self,
         dir: Dir,
-        method: String,
-        cseq: Option<u32>,
+        dialog: DialogId,
+        (method, cseq): (String, Option<u32>),
         stated: Option<Vec<u8>>,
-    ) -> Option<Told> {
-        let latest = self.asked.iter().position(|a| a.dir == dir && a.method == method);
+    ) -> Option<Crossed> {
+        let of = |a: &Asked| a.dir == dir && a.method == method && a.dialog == dialog;
+        let latest = self.asked.iter().position(of);
         let again = |at| {
             let asked: &Asked = &self.asked[at];
             asked.cseq == cseq && asked.stated == stated
@@ -153,45 +210,79 @@ impl Exchange {
         if latest.is_some_and(again) {
             return None;
         }
-        let answers = self.answered(dir, Carrier::Request(&method));
-        let answers = answers.map(|(nth, offer)| (nth, offer.to_vec()));
-        let told = stated.clone().map(|stated| match answers {
-            Some((nth, offer)) => Told::Answered { nth, offer, answer: stated },
-            None => Told::Offered(stated),
-        });
+        let (told, made_by) = match stated.clone() {
+            Some(stated) => self.states(dir, &dialog, &method, stated),
+            None => (None, None),
+        };
         if method == "INVITE" {
-            self.late = None;
+            self.late.clear();
         }
-        if let (Some(Told::Answered { .. }), Some(late)) = (&told, &mut self.late) {
-            late.answered = true;
-        }
-        let offers = matches!(told, Some(Told::Offered(_)));
-        self.offers += u64::from(offers);
         if let Some(at) = latest {
-            self.asked.swap_remove(at);
+            self.asked.remove(at);
         }
-        let (nth, settled, ended) = (self.offers, false, false);
-        self.asked.push(Asked { dir, method, cseq, stated, offers, nth, settled, ended });
-        told
+        self.requests += 1;
+        let (place, offers) = (self.requests, matches!(told, Some(Told::Offered(_))));
+        let asks = (offers || method == "INVITE").then_some(Asks::Made(place));
+        let asked = Asked {
+            place,
+            dir,
+            dialog: dialog.clone(),
+            method,
+            cseq,
+            stated,
+            offers,
+            ended: false,
+        };
+        self.asked.push(asked);
+        Some(Crossed { dialog, told, asks, made_by })
     }
 
-    fn response(
+    /// The request of `method` states `stated`: the answer to the dialog's late
+    /// offer, with the INVITE that makes the dialog, or an offer.
+    fn states(
         &mut self,
         dir: Dir,
+        dialog: &DialogId,
         method: &str,
-        cseq: Option<u32>,
+        stated: Vec<u8>,
+    ) -> (Option<Told>, Option<u64>) {
+        let may_answer = |late: &&mut Late| match method {
+            "ACK" => true,
+            "PRACK" => !late.answered,
+            _ => false,
+        };
+        let its = |late: &&mut Late| late.dir != dir && late.dialog == *dialog;
+        match self.late.iter_mut().filter(its).find(may_answer) {
+            Some(late) => {
+                late.answered = true;
+                let offer = late.offer.clone();
+                let told = Told::Answered { of: late.place, offer, answer: stated };
+                (Some(told), late.made_by)
+            }
+            None => (Some(Told::Offered(stated)), None),
+        }
+    }
+
+    /// The response to the request at `place`, which made no offer, states
+    /// `stated`: an offer, but where it repeats one or one was answered.
+    fn offers_late(
+        &mut self,
+        dir: Dir,
+        dialog: &DialogId,
+        (place, made_by): (u64, Option<u64>),
         stated: Vec<u8>,
     ) -> Option<Told> {
-        let asked = self.request_of(dir, method, cseq)?;
-        if let Some(offer) = asked.offer() {
-            let (nth, offer) = (asked.nth, offer.to_vec());
-            return Some(Told::Answered { nth, offer, answer: stated });
+        let at = self.late.iter().position(|late| late.dir == dir && late.dialog == *dialog);
+        if let Some(late) = at.map(|at| &self.late[at]) {
+            if late.answered || late.offer == stated {
+                return None;
+            }
         }
-        if self.late.as_ref().is_some_and(|late| late.dir == dir && late.offer == stated) {
-            return None;
+        if let Some(at) = at {
+            self.late.remove(at);
         }
-        self.offers += 1;
-        self.late = Some(Late { dir, nth: self.offers, offer: stated.clone(), answered: false });
+        let (dialog, offer) = (dialog.clone(), stated.clone());
+        self.late.push(Late { place, made_by, dir, dialog, offer, answered: false });
         Some(Told::Offered(stated))
     }
 }

@@ -7,18 +7,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pivot_interpreter::{Carrier, Dir};
 use scenario_harness::{Describes, Turn};
 use sip_clock::Clock;
-use sip_message::sniff;
 use sip_net_testkit::Beneath;
+use srtp::sdes::SdesError;
 use srtp::MasterKey;
 
-use super::contexts::{Contexts, Moved};
-use super::description::covered;
-use super::description::{secured, Cover};
+use super::contexts::Contexts;
+use super::description::{covered, secured, Cover};
+use super::dialogs::{Dialogs, InForce, Session};
 use super::endpoint::SecureEndpoint;
-use super::exchange::{Exchange, Told};
-use super::served::Served;
+use super::exchange::{Answering, Asks, Crossed, DialogId, Exchange, Told};
+use super::frames::Frames;
 use super::taken::{fault_of, of_answer, of_offer, Settled, Stated};
-use super::writer::Writer;
+use super::writer::{Held, Offer, Writer};
 use super::{KeyFault, LegSrtp, SrtpFigures};
 
 /// The SRTP of a leg while the run goes on. It has no `Debug`: it holds keys.
@@ -27,23 +27,11 @@ pub(in crate::media) struct Secured {
     state: Mutex<State>,
 }
 
-/// Where each side last said it takes the leg's RTP, its keys settled.
-#[derive(Debug, Clone, Copy, Default)]
-struct Addresses {
-    far: Option<SocketAddr>,
-    /// The party's; `None` in it for the unspecified address, one it may move
-    /// to as to any other.
-    own: Option<Option<SocketAddr>>,
-}
-
 struct State {
     writer: Writer,
     exchange: Exchange,
+    dialogs: Dialogs,
     contexts: Contexts,
-    at: Addresses,
-    /// `at` as the latest offer found it.
-    at_before: Addresses,
-    served: Served,
     faults: Vec<KeyFault>,
 }
 
@@ -52,10 +40,8 @@ impl Secured {
         let state = State {
             writer: Writer::new(leg, srtp),
             exchange: Exchange::default(),
+            dialogs: Dialogs::default(),
             contexts: Contexts::default(),
-            at: Addresses::default(),
-            at_before: Addresses::default(),
-            served: Served::default(),
             faults: Vec::new(),
         };
         Arc::new(Self { clock, state: Mutex::new(state) })
@@ -65,8 +51,10 @@ impl Secured {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What stands beneath the record of each of the leg's sockets.
-    pub(in crate::media) fn beneath(self: &Arc<Self>) -> Beneath {
+    /// What stands beneath the record of each of the leg's sockets, whose
+    /// player sends a packet each `ptime_ms`.
+    pub(in crate::media) fn beneath(self: &Arc<Self>, ptime_ms: u16) -> Beneath {
+        self.state().contexts.plays(Frames::of(ptime_ms));
         let leg = self.clone();
         Arc::new(move |socket| Box::new(SecureEndpoint::new(leg.clone(), socket)))
     }
@@ -79,10 +67,7 @@ impl Secured {
 
     /// `own`, which the party sends in a `carrier`, with its keys.
     pub(in crate::media) fn described(&self, carrier: Carrier<'_>, own: &str) -> String {
-        let mut state = self.state();
-        let answered = state.exchange.answered_by(Dir::Out, carrier).map(<[u8]>::to_vec);
-        let turn = answered.as_deref().map_or(Turn::Offer, Turn::Answer);
-        state.keyed(own, turn)
+        self.state().described(carrier, own)
     }
 
     pub(super) fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, &'static str> {
@@ -117,102 +102,166 @@ impl Secured {
 }
 
 impl State {
-    fn keyed(&mut self, own: &str, turn: Turn<'_>) -> String {
-        match turn {
-            Turn::Offer => self.writer.offer(own),
-            Turn::Answer(offer) => {
-                let moved = Stated::of(offer).is_some_and(|offer| self.moved(&offer));
-                self.writer.answer(own, offer, moved)
-            }
+    fn described(&mut self, carrier: Carrier<'_>, own: &str) -> String {
+        let Self { writer, exchange, dialogs, contexts, .. } = self;
+        if let Some(answering) = exchange.answering(Dir::Out, carrier) {
+            return answered(writer, &answering, own, (dialogs, exchange, contexts));
+        }
+        let repeated = exchange.repeated_by(Dir::Out, carrier);
+        let session = repeated.and_then(|late| dialogs.answered_in(late.dialog, late.of));
+        match session.and_then(Session::in_force) {
+            Some(in_force) => writer.restated(own, in_force),
+            None => self.keyed(own, Turn::Offer),
         }
     }
 
-    /// Whether `far` takes the leg's RTP elsewhere than it did.
-    fn moved(&self, far: &Stated) -> bool {
-        matches!((self.at.far, far.rtp), (Some(before), Some(now)) if before != now)
+    fn keyed(&mut self, own: &str, turn: Turn<'_>) -> String {
+        let Self { writer, exchange, dialogs, contexts, .. } = self;
+        match turn {
+            Turn::Offer => writer.offer(own, &held(dialogs.in_use(), dialogs, exchange, contexts)),
+            Turn::Answer(offer) => match exchange.of_offer(Dir::Out, offer) {
+                Some(answering) => answered(writer, &answering, own, (dialogs, exchange, contexts)),
+                None => {
+                    let held = held(dialogs.in_use(), dialogs, exchange, contexts);
+                    let moved = has_moved(held.session, offer);
+                    writer.answer(own, Offer { of: None, text: offer, moved }, &held)
+                }
+            },
+        }
     }
 
     fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
-        let told = self.exchange.crosses(dir, wire);
-        let is_request = sniff::req_method(wire).is_some();
-        let answers_late = is_request && matches!(told, Some(Told::Answered { .. }));
-        self.settles(told, dir);
-        if self.exchange.accepts(dir, wire) || answers_late {
-            self.writer.accepted();
-            self.contexts.accepted();
-            self.at_before = self.at;
+        let Some(crossed) = self.exchange.crosses(dir, wire) else { return };
+        let Crossed { dialog, told, asks, made_by } = crossed;
+        if let Some(Asks::Made(place)) = asks {
+            self.dialogs.asked(place, &dialog);
         }
-        if !self.exchange.awaits_final() {
-            self.contexts.gives_up(now_ms);
+        match told {
+            Some(Told::Offered(offer)) if dir == Dir::In => self.takes(&offer),
+            Some(Told::Answered { of, offer, answer }) => {
+                self.settles(&dialog, (of, made_by), (&offer, &answer), dir);
+            }
+            Some(Told::Offered(_)) | None => {}
+        }
+        match asks {
+            Some(Asks::Accepted(place)) => {
+                self.dialogs.accepted(place, &dialog, made_by.is_some());
+            }
+            Some(Asks::Refused(place)) => self.dialogs.refused(place),
+            Some(Asks::Made(_)) | None => {}
+        }
+        if let Some(used) = self.dialogs.in_use().and_then(Session::in_force) {
+            self.contexts.serve(used, self.dialogs.heard(&self.exchange), now_ms);
         }
     }
 
-    /// The offer refused is undone, whatever an early answer settled (RFC 3264
-    /// §8).
-    fn undo(&mut self, nth: u64) {
-        self.served.undo(nth);
-        self.writer.refused();
-        self.contexts.undo();
-        self.at = self.at_before;
+    /// The system's `offer` is charged with what is wrong in it.
+    fn takes(&mut self, offer: &[u8]) {
+        let (writer, offer) = (&self.writer, Stated::of(offer));
+        let drew = |key: &MasterKey| writer.drew(key);
+        let fault = offer.and_then(|offer| fault_of(&offer, writer.suites(), drew));
+        self.fault(fault);
     }
 
-    fn settles(&mut self, told: Option<Told>, dir: Dir) {
-        if let Some(Told::Offered(_)) = &told {
-            self.contexts.offered();
-            self.at_before = self.at;
-        }
-        match (told, dir) {
-            (Some(Told::Offered(offer)), Dir::In) => {
-                let (writer, offer) = (&self.writer, Stated::of(&offer));
-                let drew = |key: &MasterKey| writer.drew(key);
-                self.fault(offer.and_then(|offer| fault_of(&offer, writer.suites(), drew)));
-            }
-            (Some(Told::Answered { nth, offer, answer }), Dir::In) => {
-                let (Some(own), Some(far)) = (Stated::of(&offer), Stated::of(&answer)) else {
-                    return;
-                };
-                match of_answer(&own, &far, |key| self.writer.drew(key)) {
-                    Some(Ok(settled)) => self.follow(&settled, (nth, &own, &far)),
-                    Some(Err(fault)) => self.fault(Some(fault)),
-                    None => {}
-                }
-            }
-            (Some(Told::Answered { nth, offer, answer }), Dir::Out) => {
-                let (Some(far), Some(own)) = (Stated::of(&offer), Stated::of(&answer)) else {
-                    return;
-                };
-                if let Some(settled) = of_offer(&far, &own, self.writer.suites()) {
-                    self.follow(&settled, (nth, &own, &far));
-                }
-            }
-            (Some(Told::Refused { nth }), _) => self.undo(nth),
-            (Some(Told::Offered(_)), Dir::Out) | (None, _) => {}
-        }
-    }
-
-    /// The leg's `nth` offer and its answer, the party's description `own` and
-    /// the system's `far`, settled on `settled`.
-    fn follow(&mut self, settled: &Settled, (nth, own, far): (u64, &Stated, &Stated)) {
-        let moved = Moved {
-            own: self.at.own.is_some_and(|before| before != own.rtp),
-            far: self.moved(far),
+    /// The `answer`, sent in `dir`, to the `offer` of the request at `of` is
+    /// what `dialog` has in force, but where the session is past it.
+    fn settles(
+        &mut self,
+        dialog: &DialogId,
+        (of, made_by): (u64, Option<u64>),
+        (offer, answer): (&[u8], &[u8]),
+        dir: Dir,
+    ) {
+        let Some(session) = self.dialogs.answered(dialog, of, made_by) else { return };
+        let (Some(offer), Some(answer)) = (Stated::of(offer), Stated::of(answer)) else { return };
+        let drew = |key: &MasterKey| self.writer.drew(key);
+        let (settled, own, far) = match dir {
+            Dir::In => (of_answer(&offer, &answer, drew), &offer, &answer),
+            Dir::Out => (of_offer(&offer, &answer, self.writer.suites()).map(Ok), &answer, &offer),
         };
-        if let Ok(key) = settled.far.key(settled.suite) {
-            if moved.far && self.served.had(nth, far.rtp, &key) {
-                let detail = "the system takes its audio elsewhere under a key it had before";
-                self.fault(Some(KeyFault::of("key-kept-on-move", detail)));
+        let followed = match settled {
+            Some(Ok(settled)) => {
+                follow(&mut self.contexts, &self.writer, session, of, (settled, own.rtp, far.rtp))
             }
-            self.served.add(nth, far.rtp, key);
-        }
-        self.at = Addresses { far: far.rtp.or(self.at.far), own: Some(own.rtp) };
-        if let Err(why) = self.contexts.follow(settled, moved) {
-            self.fault(Some(KeyFault::of("unreadable-key", why.to_string())));
+            Some(Err(fault)) => Err(fault),
+            None => return,
+        };
+        match followed {
+            Ok((in_force, fault)) => {
+                self.dialogs.settles(dialog, of, in_force);
+                self.fault(fault);
+            }
+            Err(fault) => self.fault(Some(fault)),
         }
     }
 
     fn fault(&mut self, fault: Option<KeyFault>) {
         self.faults.extend(fault.filter(|fault| !self.faults.contains(fault)));
     }
+}
+
+/// What the leg holds as a description is written in `session`.
+fn held<'h>(
+    session: Option<&'h Session>,
+    dialogs: &'h Dialogs,
+    exchange: &'h Exchange,
+    contexts: &'h Contexts,
+) -> Held<'h> {
+    let in_force = dialogs.heard(exchange).map(|held| held.own.params.as_str()).collect();
+    Held { session, in_force, contexts }
+}
+
+/// `own` as the party's answer to the offer `answering` is of.
+fn answered(
+    writer: &mut Writer,
+    answering: &Answering<'_>,
+    own: &str,
+    (dialogs, exchange, contexts): (&Dialogs, &Exchange, &Contexts),
+) -> String {
+    let Answering { of, dialog, offer } = *answering;
+    let held = held(dialogs.answered_in(dialog, of), dialogs, exchange, contexts);
+    let moved = has_moved(held.session, offer);
+    writer.answer(own, Offer { of: Some(of), text: offer, moved }, &held)
+}
+
+/// Whether the system takes its RTP elsewhere in its `offer` than in
+/// `session`.
+fn has_moved(session: Option<&Session>, offer: &[u8]) -> bool {
+    let before = session.and_then(Session::in_force).and_then(|held| held.far_at);
+    let now = Stated::of(offer).and_then(|offer| offer.rtp);
+    before.zip(now).is_some_and(|(before, now)| before != now)
+}
+
+/// What `session` has in force once the request at `of` settled on `settled`,
+/// each side's RTP taken at `own_at` and `far_at`, and the fault of a system
+/// that moved under a key it had there. A side that moves starts its counters
+/// anew, the party also where the system moves (RFC 4568 §7.1.4).
+fn follow(
+    contexts: &mut Contexts,
+    writer: &Writer,
+    session: &Session,
+    of: u64,
+    (settled, own_at, far_at): (Settled, Option<SocketAddr>, Option<SocketAddr>),
+) -> Result<(InForce, Option<KeyFault>), KeyFault> {
+    let Settled { suite, own, far } = settled;
+    let before = session.in_force();
+    let own_moved = before.is_some_and(|before| before.own_at != own_at);
+    let was_at = before.and_then(|before| before.far_at);
+    let far_moved = was_at.zip(far_at).is_some_and(|(was, is)| was != is);
+    let unreadable = |why: SdesError| KeyFault::of("unreadable-key", why.to_string());
+    let from = before.filter(|_| !far_moved);
+    let receiving = contexts.receiving((suite, &far), from.map(|before| before.receiving));
+    let receiving = receiving.map_err(unreadable)?;
+    let from = from.filter(|_| !own_moved).map(|before| before.sending);
+    let sending = contexts.sending((suite, &own), from).map_err(unreadable)?;
+    let kept = far_moved && session.had(of, far_at, receiving);
+    let detail = "the system takes its audio elsewhere under a key it had before";
+    let fault = kept.then(|| KeyFault::of("key-kept-on-move", detail));
+    let written = writer.stating(&own, suite);
+    let (text, draw) = written.map(|of| (of.text.clone(), of.draw)).unwrap_or_default();
+    let far_at = far_at.or(was_at);
+    let in_force = InForce { suite, own, far, text, draw, own_at, far_at, sending, receiving };
+    Ok((in_force, fault))
 }
 
 impl Describes for Secured {

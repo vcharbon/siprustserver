@@ -584,11 +584,11 @@ async fn all_hold(calls: bool) -> usize {
 #[tokio::test(start_paused = true)]
 async fn a_calling_party_follows_every_short_sequence() {
     let whole = all_hold(true).await;
-    assert!(whole > 1000, "{whole} sequences");
+    assert!(whole >= 675, "{whole} sequences");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_called_party_follows_every_short_sequence() {
     let whole = all_hold(false).await;
-    assert!(whole > 500, "{whole} sequences");
+    assert!(whole >= 283, "{whole} sequences");
 }

@@ -8,9 +8,11 @@ use rtp_trace::Seen;
 use rtp_wire::{demux, rtcp, Demux, RtpPacket};
 use scenario_harness::ListenerQuality;
 use srtp::sdes::SdesError;
-use srtp::{Protector, Refusal, Suite, Unprotector};
+use srtp::{MasterKey, Protector, Refusal, Suite, Unprotector};
 
-use super::taken::{Line, Settled};
+use super::dialogs::InForce;
+use super::frames::Frames;
+use super::taken::Line;
 
 /// The sources a context holds at most: those of a call's streams, its
 /// replaced ones among them.
@@ -20,17 +22,9 @@ const SOURCES: NonZeroU16 = NonZeroU16::MIN.saturating_add(63);
 /// delivers the same octets.
 const KEPT: usize = 64;
 
-/// The keys of the system's a leg holds at most, the one in force among them.
-const KEYS: usize = 4;
-
-/// How long a key the system gave up serves once no INVITE awaits its final
-/// response: what was on its way, and no more than a listener may miss.
+/// How long a key the system gave up serves: what was on its way, and no more
+/// than a listener may miss.
 const ON_ITS_WAY_MS: u64 = ListenerQuality::DEFAULT.fails_past.as_millis() as u64;
-
-/// The octets of 10 ms of G.711, all a player of the lane says or hears
-/// (RFC 3551 §4.5.14), and of an RFC 4733 event.
-pub(super) const G711_FRAME: usize = 80;
-const EVENT: usize = 4;
 
 /// The reasons the verdict reads, and that of a packet before the first
 /// exchange settled.
@@ -41,41 +35,23 @@ const BEFORE_KEY: &str = "before-key";
 
 /// A key of the system's.
 struct Receiving {
-    /// Its place among the keys followed.
-    nth: u64,
-    /// The suite and the line it was last stated in.
-    stated: (Suite, Line),
+    /// The line it was last stated in.
+    stated: Line,
     by: Unprotector,
     /// The instant it serves until, where the system gave it up.
     until_ms: Option<u64>,
 }
 
 impl Receiving {
-    /// The key as `stated` states it again: its MKI and its lifetime are those
-    /// of its latest description, its counters as they were.
-    fn restated(&mut self, stated: (Suite, Line)) {
-        let (suite, line) = &stated;
-        if line.key(*suite).is_ok_and(|key| self.by.restated(key).is_ok()) {
-            self.stated = stated;
+    /// The key as `line` states it: its MKI and its lifetime are those of its
+    /// latest description, its counters as they were.
+    fn restated(&mut self, suite: Suite, line: &Line) {
+        if self.stated.params != line.params
+            && line.key(suite).is_ok_and(|key| self.by.restated(key).is_ok())
+        {
+            self.stated = line.clone();
         }
     }
-}
-
-/// The keys in force as the latest offer was made, until it is accepted.
-#[derive(Default)]
-struct Before {
-    /// The party's own once the exchange replaced it, its counters with it.
-    sending: Option<Protector>,
-    /// The place of the system's among the keys followed, and how it was
-    /// stated; `None` before the first.
-    receiving: Option<(u64, (Suite, Line))>,
-}
-
-/// Which side takes its RTP elsewhere than it did.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Moved {
-    pub(super) own: bool,
-    pub(super) far: bool,
 }
 
 /// What the packets of a leg came to, by reason.
@@ -92,106 +68,103 @@ pub(super) struct Counts {
     pub(super) plain: Vec<Seen>,
 }
 
-/// The contexts of a leg. None before its first exchange settled.
+/// The contexts of a leg, one for each key that served on it: a key that comes
+/// back goes on from the packets it counted, since a context opened anew would
+/// spend its indices twice (RFC 3711 §9.1).
 #[derive(Default)]
 pub(super) struct Contexts {
-    sending: Option<Protector>,
-    /// What the exchange going on replaces.
-    before: Before,
-    /// The key in force first.
+    sending: Vec<Protector>,
+    /// The place of the one the party sends under, `None` before its first
+    /// exchange settled.
+    sends: Option<usize>,
     receiving: Vec<Receiving>,
     sent: VecDeque<(Vec<u8>, Vec<u8>)>,
+    frames: Frames,
     pub(super) counts: Counts,
 }
 
 impl Contexts {
-    /// The keys of `settled` are in force. One already in force keeps its
-    /// counters; the system's before serves until it is
-    /// [given up](Self::gives_up). A new key starts the session again where its
-    /// sender `moved`, the party's also where the system did (RFC 4568
-    /// §7.1.4), and else goes on in it.
-    pub(super) fn follow(&mut self, settled: &Settled, moved: Moved) -> Result<(), SdesError> {
-        let Settled { suite, own, far } = settled;
-        let (own_key, far_key) = (own.key(*suite)?, far.key(*suite)?);
-        if !self.sending.as_ref().is_some_and(|sending| sending.holds(&own_key)) {
-            let before = self.sending.as_ref().filter(|_| !(moved.own || moved.far));
-            let on = before.and_then(|before| before.rekeyed(own_key).ok());
-            let fresh = || Ok(Protector::new(own.key(*suite)?, SOURCES));
-            let replaced = self.sending.replace(on.map_or_else(fresh, Ok)?);
-            if self.before.receiving.is_some() && self.before.sending.is_none() {
-                self.before.sending = replaced;
-            }
-            self.sent.clear();
-            self.counts.own_keys += 1;
+    /// The leg's player puts `frames` in its packets.
+    pub(super) fn plays(&mut self, frames: Frames) {
+        self.frames = frames;
+    }
+
+    /// Whether the party sent, or was to send, under `key`.
+    pub(super) fn sent_under(&self, key: &MasterKey) -> bool {
+        self.sending.iter().any(|sending| sending.holds(key))
+    }
+
+    /// The place of the context of the party's key in `line`. A new one goes
+    /// on from that at `from`, the key it follows in one session, and else
+    /// starts one at a rollover counter of 0.
+    pub(super) fn sending(
+        &mut self,
+        (suite, line): (Suite, &Line),
+        from: Option<usize>,
+    ) -> Result<usize, SdesError> {
+        let key = line.key(suite)?;
+        if let Some(at) = self.sending.iter().position(|held| held.holds(&key)) {
+            return Ok(at);
         }
-        let stated = (*suite, far.clone());
-        let first = self.receiving.first_mut().filter(|first| first.by.holds(&far_key));
-        if let Some(first) = first {
-            first.restated(stated);
-            return Ok(());
+        let before = from.and_then(|at| self.sending.get(at));
+        let on = before.and_then(|before| before.rekeyed(key).ok());
+        let fresh = || Ok(Protector::new(line.key(suite)?, SOURCES));
+        self.sending.push(on.map_or_else(fresh, Ok)?);
+        self.counts.own_keys += 1;
+        Ok(self.sending.len() - 1)
+    }
+
+    /// [`sending`](Self::sending), of the system's key in `line`.
+    pub(super) fn receiving(
+        &mut self,
+        (suite, line): (Suite, &Line),
+        from: Option<usize>,
+    ) -> Result<usize, SdesError> {
+        let key = line.key(suite)?;
+        if let Some(at) = self.receiving.iter().position(|held| held.by.holds(&key)) {
+            return Ok(at);
         }
-        let held = self.receiving.iter().position(|held| held.by.holds(&far_key));
-        let mut key = match held {
-            Some(at) => self.receiving.remove(at),
-            None => {
-                let before = self.receiving.first().filter(|_| !moved.far);
-                let on = before.and_then(|before| before.by.rekeyed(far_key).ok());
-                let fresh = || Ok(Unprotector::new(far.key(*suite)?, SOURCES));
-                let (nth, by) = (self.counts.far_keys, on.map_or_else(fresh, Ok)?);
-                Receiving { nth, stated: stated.clone(), by, until_ms: None }
-            }
-        };
-        key.restated(stated);
-        self.receives(key);
+        let before = from.and_then(|at| self.receiving.get(at));
+        let on = before.and_then(|before| before.by.rekeyed(key).ok());
+        let fresh = || Ok(Unprotector::new(line.key(suite)?, SOURCES));
+        let by = on.map_or_else(fresh, Ok)?;
+        self.receiving.push(Receiving { stated: line.clone(), by, until_ms: None });
         self.counts.far_keys += 1;
-        Ok(())
+        Ok(self.receiving.len() - 1)
     }
 
-    /// `key` is the system's in force.
-    fn receives(&mut self, key: Receiving) {
-        self.receiving.insert(0, Receiving { until_ms: None, ..key });
-        self.receiving.truncate(KEYS);
-    }
-
-    /// No INVITE awaits its final response at `now_ms`: each key of the
-    /// system's but the one in force serves what is on its way
-    /// ([`ON_ITS_WAY_MS`]) and no more.
-    pub(super) fn gives_up(&mut self, now_ms: u64) {
-        let until_ms = now_ms.saturating_add(ON_ITS_WAY_MS);
-        for before in self.receiving.iter_mut().skip(1) {
-            before.until_ms.get_or_insert(until_ms);
-        }
-    }
-
-    /// An offer was made: its refusal restores the keys in force now.
-    pub(super) fn offered(&mut self) {
-        let receiving = self.receiving.first().map(|first| (first.nth, first.stated.clone()));
-        self.before = Before { sending: None, receiving };
-    }
-
-    /// The latest offer was accepted: nothing restores the keys before it.
-    pub(super) fn accepted(&mut self) {
-        self.before = Before::default();
-    }
-
-    /// The latest offer was refused: the keys before it are in force again,
-    /// each as it was stated, going on from the packets it counted.
-    pub(super) fn undo(&mut self) {
-        let Before { sending, receiving } = std::mem::take(&mut self.before);
-        if sending.is_some() {
-            self.sending = sending;
+    /// The party sends under the key `used` has in force from `now_ms` on, and
+    /// hears the system under those of `heard`, `used` among them, each with
+    /// the MKI and the lifetime it has there. Any other serves what is on its
+    /// way ([`ON_ITS_WAY_MS`]) and no more.
+    pub(super) fn serve<'d>(
+        &mut self,
+        used: &InForce,
+        heard: impl Iterator<Item = &'d InForce>,
+        now_ms: u64,
+    ) {
+        if self.sends.replace(used.sending) != Some(used.sending) {
             self.sent.clear();
         }
-        let Some((nth, stated)) = receiving else { return };
-        let Some(at) = self.receiving.iter().position(|held| held.nth == nth) else { return };
-        let mut held = self.receiving.remove(at);
-        held.restated(stated);
-        self.receives(held);
+        let given_up = now_ms.saturating_add(ON_ITS_WAY_MS);
+        let mut until: Vec<Option<u64>> =
+            self.receiving.iter().map(|held| held.until_ms.or(Some(given_up))).collect();
+        for of in heard {
+            if let (Some(until), Some(held)) =
+                (until.get_mut(of.receiving), self.receiving.get_mut(of.receiving))
+            {
+                *until = None;
+                held.restated(of.suite, &of.far);
+            }
+        }
+        for (held, until) in self.receiving.iter_mut().zip(until) {
+            held.until_ms = until;
+        }
     }
 
     /// The suite the party sends under.
     pub(super) fn suite(&self) -> Option<Suite> {
-        self.sending.as_ref().map(Protector::suite)
+        self.sending.get(self.sends?).map(Protector::suite)
     }
 
     /// `plain` as it leaves; why it does not, in the words its count has.
@@ -205,7 +178,8 @@ impl Contexts {
     }
 
     fn protected(&mut self, plain: &[u8]) -> Result<Vec<u8>, &'static str> {
-        let by = self.sending.as_mut().ok_or(BEFORE_KEY)?;
+        let sends = self.sends.and_then(|at| self.sending.get_mut(at));
+        let by = sends.ok_or(BEFORE_KEY)?;
         let rtcp = demux(plain) == Demux::Rtcp;
         let over = if rtcp { by.rtcp_overhead() } else { by.rtp_overhead() };
         let mut buffer = plain.to_vec();
@@ -258,7 +232,8 @@ impl Contexts {
                 }
             }
         }
-        let why = if looks_plain(wire, rtcp) { PLAIN } else { why.unwrap_or(BEFORE_KEY) };
+        let why =
+            if looks_plain(wire, rtcp, self.frames) { PLAIN } else { why.unwrap_or(BEFORE_KEY) };
         if why == PLAIN && !rtcp {
             self.counts.plain.push(Seen::of(wire));
         }
@@ -284,13 +259,12 @@ fn reason(refusal: Refusal) -> &'static str {
 }
 
 /// Whether `wire` was never protected. An RTP packet is told by its length:
-/// whole frames of G.711 or one event, which no tag leaves it. RTCP is told
+/// what the leg's player puts in one, its `frames`, or an event. RTCP is told
 /// by packets that fill it, which no trailer follows.
-fn looks_plain(wire: &[u8], rtcp: bool) -> bool {
+fn looks_plain(wire: &[u8], rtcp: bool, frames: Frames) -> bool {
     if rtcp {
         return rtcp::packets(wire).all(|packet| packet.is_ok());
     }
     let Ok(read) = RtpPacket::parse_opaque(wire) else { return false };
-    let len = read.payload().len();
-    len == EVENT || (len > 0 && len.is_multiple_of(G711_FRAME))
+    frames.are_clear(read.payload_type().get(), read.payload().len())
 }

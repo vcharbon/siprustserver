@@ -136,3 +136,57 @@ async fn a_repeated_answer_changes_no_key() {
     let (run, _) = end.ended().await;
     assert_eq!((srtp_of(&run).own_keys, srtp_of(&run).far_keys), (1, 1));
 }
+
+/// Before the 2xx the party moves, and the system refreshes its session with
+/// the very offer of its INVITE: the 2xx answers the INVITE still, and states
+/// the key in force.
+#[tokio::test(start_paused = true)]
+async fn an_offer_made_again_by_an_update_leaves_the_invite_s_answer_its_own() {
+    let end = End::under(&[SUITE]).await;
+    let offer = stated(&crypto("1", &key(SUITE, 7)));
+    let update = |cseq: u32, body: &str| {
+        message("UPDATE sip:x@192.0.2.10 SIP/2.0", &format!("{cseq} UPDATE"), true, body)
+    };
+    end.crosses(Dir::In, &invite(1, false, &offer));
+    let early = end.writes("", Turn::Answer(offer.as_bytes()));
+    end.crosses(Dir::Out, &answer(183, "1 INVITE", &early));
+    let moved = "192.0.2.10:40010";
+    let own = end.writes_at(moved, "", Turn::Offer);
+    end.crosses(Dir::Out, &update(1, &own));
+    end.crosses(Dir::In, &answer(200, "1 UPDATE", &offer));
+    end.crosses(Dir::In, &update(2, &offer));
+    let again = end.writes_at(moved, "", Turn::Answer(offer.as_bytes()));
+    end.crosses(Dir::Out, &answer(200, "2 UPDATE", &again));
+    let last = end.writes("", Turn::Answer(offer.as_bytes()));
+    assert!(read(&last).1[0].2 == read(&again).1[0].2, "the 2xx states another key");
+}
+
+/// Of a reliable 183 that offers, its PRACK answered, and a later exchange:
+/// the party's 2xx states the key in force (RFC 3261 §13.2.1).
+#[tokio::test(start_paused = true)]
+async fn a_2xx_after_a_late_offer_was_answered_states_the_key_in_force() {
+    let end = End::under(&[SUITE]).await;
+    end.crosses(Dir::In, &invite(1, false, ""));
+    let response = Carrier::Response("INVITE");
+    let own = sdp(PARTY, "0", "");
+    let early = end.carried(response, &own);
+    end.crosses(Dir::Out, &answer(183, "1 INVITE", &early));
+    let prack = message(
+        "PRACK sip:x@192.0.2.10 SIP/2.0",
+        "2 PRACK",
+        true,
+        &stated(&crypto("1", &key(SUITE, 7))),
+    );
+    end.crosses(Dir::In, &prack);
+    let offer = stated(&crypto("1", &key(SUITE, 8))).replace("30000", "30020");
+    let update = message("UPDATE sip:x@192.0.2.10 SIP/2.0", "3 UPDATE", true, &offer);
+    end.crosses(Dir::In, &update);
+    let second = end.carried(Carrier::Response("UPDATE"), &own);
+    end.crosses(Dir::Out, &answer(200, "3 UPDATE", &second));
+    let last = end.carried(response, &own);
+    end.crosses(Dir::Out, &answer(200, "1 INVITE", &last));
+    let key_in = |description: &str| read(description).1.remove(0).2;
+    assert!(key_in(&second) != key_in(&early), "the system moved");
+    assert!(key_in(&last) == key_in(&second), "the 2xx states another key");
+    assert_eq!(heard_under(end, 8).await, 30);
+}

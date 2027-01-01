@@ -10,9 +10,9 @@ use std::net::SocketAddr;
 use pivot_schema::bundle::Failure;
 use rtp_trace::{MediaTrace, Seen};
 use scenario_harness::ListenerQuality;
-use srtp::Suite;
 
-use super::contexts::{G711_FRAME, PLAIN, REPEATED, UNAUTHENTICATED};
+use super::contexts::{PLAIN, REPEATED, UNAUTHENTICATED};
+use super::frames::Frames;
 use super::{KeyFault, SrtpFigures};
 use crate::media::director::LegRun;
 use crate::media::sent_records::arrivals;
@@ -102,18 +102,20 @@ fn still_secured(
     let leg = &run.plan.leg;
     let own: HashSet<SocketAddr> = run.public().into_iter().map(|(at, _)| at).collect();
     let to_it = arrivals(trace, runs).filter(|record| own.contains(&record.to));
-    let packets = count(to_it.filter(|record| looks_protected(&record.seen)));
+    let packets = count(to_it.filter(|record| looks_protected(runs, run, &record.seen)));
     let loses = |failure: &Failure| matches!(failure, Failure::MediaLost { to_leg, .. } if to_leg.as_ref() == Some(leg));
     let fails = is_missed(run, packets, quality) || (packets > 0 && lost.iter().any(loses));
     fails.then(|| Failure::MediaStillSecured { leg: leg.clone(), packets })
 }
 
-/// Whether `seen` is whole frames of G.711 and the tag of a suite, a length
-/// no packet of a lane's player has in clear.
-fn looks_protected(seen: &Seen) -> bool {
-    let Some(len) = seen.rtp().map(|rtp| usize::from(rtp.payload_len)) else { return false };
-    let plain = |suite: Suite| len.checked_sub(suite.rtp_overhead()).filter(|plain| *plain > 0);
-    Suite::ALL.into_iter().filter_map(plain).any(|plain| plain.is_multiple_of(G711_FRAME))
+/// Whether `seen`, which reached `run`'s party, is audio and the tag of a
+/// suite: of a length no player of `runs` gives a packet in clear.
+fn looks_protected(runs: &[LegRun], run: &LegRun, seen: &Seen) -> bool {
+    let Some(rtp) = seen.rtp() else { return false };
+    let (pt, len) = (rtp.payload_type.get(), usize::from(rtp.payload_len));
+    let frames = |run: &LegRun| Frames::of(run.plan.ptime_ms());
+    let is_clear = runs.iter().map(frames).any(|frames| frames.are_clear(pt, len));
+    !is_clear && frames(run).are_protected(pt, len)
 }
 
 /// How many RTP packets the other parties of `runs` than `of`'s sent again:

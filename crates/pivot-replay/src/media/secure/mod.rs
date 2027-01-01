@@ -9,14 +9,15 @@ use srtp::Suite;
 
 mod contexts;
 mod description;
+mod dialogs;
 mod draw;
 mod endpoint;
 mod ends;
 mod exchange;
+mod frames;
 mod judged;
 mod leg;
 mod plain;
-mod served;
 mod taken;
 mod writer;
 
