@@ -734,6 +734,7 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   its certificate is for: the runner knows it as a peer of that name. The pin states no address to dial from,
   and the runner dials from the one it took the call at, or the first at the same IP on that transport: such a
   lane is refused where the two sides are at two IP addresses, or at two ports of one transport.
+  A party over TCP that does not listen is not reached by a pin: nothing names its connection.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
   method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where

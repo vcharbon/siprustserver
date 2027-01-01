@@ -123,12 +123,13 @@ export const unreached = (lane: LaneView.Hosted): ReadonlyArray<string> =>
   LaneView.partiesOf(lane).filter(({ listens, transport }) => transport === "tcp" && !listens).map(({ address }) =>
     `${address} is over TCP and does not listen: a system that opens a connection of its own for a request, as the BYE of the other party, does not reach it`)
 
-/** The one IP address of both sides of `lane`'s system, where its requests are checked to come from the side of whom they reach and a party on connections listens: on a connection the system opens, its port tells no side. */
+/** The one IP address of both sides of `lane`'s system, where its requests are checked to come from the side of whom they reach and a party on connections listens: on a connection the system opens, its port tells no side. A called end on connections that each dial pins needs that one address (`hostedRefusalOf`). */
 export const sharedOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
   const called = LaneView.calledSideApart(lane.chain)
   const isShared = called !== undefined && hostOf(called) === hostOf(lane.sip.ingress)
+  const advice = lane.sip.over?.called === undefined ? ". Give each side an address of its own" : ""
   return isShared && LaneView.partiesOf(lane).some(({ listens }) => listens) && !routesItself(lane)
-    ? [`${hostOf(called)} is the address of both sides of the system: a request it sends from the wrong side, on a connection it opens, is not told from one of the right side. Give each side an address of its own`]
+    ? [`${hostOf(called)} is the address of both sides of the system: a request it sends from the wrong side, on a connection it opens, is not told from one of the right side${advice}`]
     : []
 }
 

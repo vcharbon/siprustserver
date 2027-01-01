@@ -27,7 +27,8 @@ fn lane(net: u8, transport: &str, listens: bool) -> Lane {
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn calls_pinned_to_a_party_on_connections_reach_it_over_its_transport() {
-    for (net, transport, listens) in [(105, "tcp", true), (106, "tls", true), (107, "tls", false)] {
+    let rows = [(105, "tcp", true), (106, "tls", true), (107, "tls", false)];
+    for (net, transport, listens) in rows {
         let lane = lane(net, transport, listens);
         let rt = runtime();
         let _node = rt.block_on(lane.places.node_by_api_call(false));

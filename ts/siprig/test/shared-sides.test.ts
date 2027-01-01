@@ -18,6 +18,8 @@ const laneOf = (end: "caller" | "called", isPinned: boolean, callerSide = "127.0
 it("two sides on one address are said not told apart where the sides are checked and a party on connections listens", () => {
   const said = (lane: LaneView.Hosted) => LaneSuspicions.sharedOf(lane)
   expect(said(laneOf("caller", true, "127.0.0.3:5061"))).toEqual([expect.stringMatching(/^127\.0\.0\.3 is the address of both sides of the system/)])
+  expect(said(laneOf("caller", true, "127.0.0.3:5061"))).toEqual([expect.stringContaining("Give each side an address of its own")])
+  expect(said(laneOf("called", true, "127.0.0.3:5061"))).toEqual([expect.not.stringContaining("Give each side")])
   expect(said(laneOf("caller", true))).toEqual([])
   expect(said(laneOf("caller", false, "127.0.0.3:5061"))).toEqual([])
   expect(said(laneOf("caller", true, "127.0.0.3:5061", false))).toEqual([])

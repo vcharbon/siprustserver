@@ -144,18 +144,30 @@ async fn a_callee_never_connected_to_takes_its_calls_and_the_attempts_are_told()
     assert_as_over_udp(&ran, &plain);
 }
 
-/// The system reads where each call goes, and over what, from the call alone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "slow lane: real clock >= 1 s"]
-async fn drawn_calls_pinned_to_a_callee_on_tcp_end_as_over_udp() {
-    let mut places = Places::on(83);
-    places.trunks = Transport::Tcp;
+/// The system reads where each call goes, and over what, from the call alone: a callee over
+/// `over` on a node of its own at `net`, the same draw over UDP at the next.
+async fn assert_pinned_as_over_udp(net: u8, trunks: Transport, over: &str) {
+    let mut places = Places::on(net);
+    places.trunks = trunks;
     places.tls = connections_lab::node::free(&places.udp.ip().to_string());
     let _node = places.node_by_api_call(false).await;
-    let pinned = drawn_by("api-call-pin", &places, places.udp, "--party-transport bob=tcp");
-    let (ran, plain) = tokio::join!(pinned, drawn_over_udp(84));
+    let flags = format!("--party-transport bob={over}");
+    let pinned = drawn_by("api-call-pin", &places, places.udp, &flags);
+    let (ran, plain) = tokio::join!(pinned, drawn_over_udp(net + 1));
     let opened = ran.parties("opened");
     let bob = places.parties[1].to_string();
     assert!(!opened.is_empty() && opened.iter().all(|party| *party == bob), "{opened:?}");
     assert_as_over_udp(&ran, &plain);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn drawn_calls_pinned_to_a_callee_on_tcp_end_as_over_udp() {
+    assert_pinned_as_over_udp(83, Transport::Tcp, "tcp").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn drawn_calls_pinned_to_a_callee_on_tls_end_as_over_udp() {
+    assert_pinned_as_over_udp(85, Transport::Tls, "tls").await;
 }
