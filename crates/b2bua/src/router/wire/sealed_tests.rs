@@ -274,8 +274,8 @@ async fn a_key_that_is_not_of_the_side_it_leaves_on_never_leaves() {
 }
 
 /// A seed that would repeat a key that may not leave is handed over without
-/// it where it is a final, and a message on no leg of the call, ours or not,
-/// is stopped.
+/// it where it is a final; on no leg of the call any key is stopped, ours or
+/// not, a request leaving nothing in its place.
 #[tokio::test(start_paused = true)]
 async fn a_seed_and_a_message_on_no_leg_are_held_to_the_same() {
     let rig = Rig::new().await;
@@ -290,6 +290,12 @@ async fn a_seed_and_a_message_on_no_leg_are_held_to_the_same() {
     let seeded = crate::router::placed_seeds::seed(ctx, &rig.call, vec![seed]).await;
     assert_eq!((seeded, rig.stopped()), (Some(1), 1));
     let sent = ctx.txn.send_raw_on("c@h", rig.ok(&ours), src(), HomeId::FIRST).await;
-    assert_eq!((sent, rig.stopped()), (Err(HomeSendError::Closed), 2));
+    assert_eq!((sent, rig.stopped()), (Ok(()), 2));
+    for from in ["the seed", "the datagram"] {
+        let bare = rig.heard().await.map(|raw| String::from_utf8(raw).unwrap());
+        assert_eq!(bare, Some(rig.bare()), "{from}");
+    }
+    let sent = ctx.txn.send_raw_on("c@h", rig.info(&ours), src(), HomeId::FIRST).await;
+    assert_eq!((sent, rig.stopped()), (Err(HomeSendError::Closed), 3));
     assert_eq!(rig.heard().await, None);
 }

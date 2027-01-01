@@ -212,6 +212,7 @@ async fn a_message_that_would_relay_a_key_is_not_sent_and_the_call_ends() {
     scene.alice.receive("BYE").await.respond(200, "OK").await;
     scene.bob.receive("BYE").await.respond(200, "OK").await;
     assert_eq!(scene.b2bua.relay_counts().unwrap().keys_stopped, 1);
+    scene.h.advance(HOP).await;
     assert_eq!(anchored.sessions().await, 0, "the call's end released the session");
     anchored.finish().await;
 }
