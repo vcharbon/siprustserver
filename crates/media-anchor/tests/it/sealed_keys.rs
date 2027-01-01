@@ -84,6 +84,12 @@ impl Canary {
         Self { params, forms }
     }
 
+    /// Whether `text` holds the key as a description states it.
+    pub(crate) fn is_stated_in(&self, text: &[u8]) -> bool {
+        let stated = &self.forms[0];
+        text.windows(stated.len()).any(|seen| seen == stated)
+    }
+
     /// Asserts that `text`, named `place`, holds no form of the key.
     pub(crate) fn is_absent(&self, place: &str, text: &[u8]) {
         for form in &self.forms {

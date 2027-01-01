@@ -6,7 +6,7 @@
 use std::fmt::Write;
 use std::time::Duration;
 
-use b2bua::anchor::MediaSecurity;
+use b2bua::anchor::{AnchorCommand, AnchorPort, AnchorSideId, Answer, MediaSecurity};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
@@ -166,6 +166,8 @@ async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
     let (anchored, door) = secured("securing-keys-nowhere", both).await;
     let scene = &anchored.scene;
     let (hers, his) = (key(GCM_256, 0x10), key(GCM_256, 0x40));
+    let first_offer = Says::plain(0).under(&hers).sdp(false).into_bytes();
+    let first_answer = Says::plain(0).under(&his).sdp(true).into_bytes();
     let invite = scene.alice.invite(&scene.bob).with_sdp(&Says::plain(0).under(&hers).sdp(false));
     let mut call = invite.through(scene.b2bua.addr).send().await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -188,7 +190,13 @@ async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
 
-    let mut said = String::new();
+    let commands = anchored.commands();
+    let first_far = commands.iter().find(
+        |command| matches!(command, AnchorCommand::Far(far) if far.side == AnchorSideId::Caller),
+    );
+    let refused = anchored.anchor.send(first_far.expect("alice was stated")).await;
+    assert!(matches!(refused, Ok(Answer::Refused(_))), "under a key she no longer has");
+    let mut said = format!("{refused:?}");
     let session = anchored.session();
     write!(said, "{:?}", anchored.relay.query(session).await).unwrap();
     write!(said, "{:?}", anchored.relay.names().await).unwrap();
@@ -201,6 +209,7 @@ async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
     settle_until(|| !scene.b2bua.cdr_records().is_empty()).await;
     write!(said, "{:?}", anchored.relay.status().await).unwrap();
     write!(said, "{:?} {:?}", anchored.openings(), anchored.commands()).unwrap();
+    write!(said, "{}", scene.b2bua.metrics().prometheus_text()).unwrap();
     write!(said, "{:?} {:?}", scene.b2bua.cdr_records(), scene.b2bua.relay_counts()).unwrap();
 
     let granted = door.granted();
@@ -221,7 +230,8 @@ async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
         }
     }
     let given: Vec<u8> = to_alice.concat().into_iter().chain(to_bob.concat()).collect();
-    for key in &of_parties {
+    for (key, offered) in of_parties.iter().zip([&first_offer, &first_answer]) {
+        assert!(key.is_stated_in(offered), "where it is, it is seen");
         key.is_absent("a message given to either", &given);
     }
     let (of_alice, rest) = of_relay.split_at(Suite::ALL.len());
@@ -231,7 +241,8 @@ async fn no_key_of_a_call_is_in_anything_the_node_or_the_relay_says() {
             key.is_absent("a message given to the other", &others.concat());
         }
     }
-    let to_alice = String::from_utf8_lossy(&to_alice.concat()).into_owned();
-    assert!(to_alice.contains("a=crypto:1 AEAD_AES_256_GCM inline:"), "and she has hers");
-    anchored.finish().await;
+    for (keys, own) in [(of_alice, &to_alice[0]), (of_bob, &to_bob[0]), (renewed, &to_alice[1])] {
+        assert!(keys.iter().any(|key| key.is_stated_in(own)), "its party is given one");
+    }
+    anchored.finish_refusing(1).await;
 }
