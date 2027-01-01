@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer_harness::TransportKind;
+use media_harness::player::Codec;
 use pivot_interpreter::{Carrier, Dir};
 use pivot_schema::bundle::Failure;
 use rtp_player_core::Opening;
@@ -25,6 +26,7 @@ use super::*;
 use crate::media::director::{Director, LegRun};
 use crate::media::figures::tests::document;
 use crate::media::fold::tests::{answer, bye, fold, invite, sdp};
+use crate::media::plan::Played;
 use crate::media::report;
 use crate::spec::{MediaJudging, MediaReplay, SrtpSuite};
 
@@ -112,7 +114,22 @@ impl End {
         Self::opening(Some(srtp), Some(Opening { seq, timestamp: 0 })).await
     }
 
+    /// The party under `suites`, RTP where absent, its codec and packet time
+    /// those `played`.
+    pub(super) async fn playing(suites: Option<&[Suite]>, played: (Codec, u16)) -> Self {
+        let srtp = suites.map(|suites| LegSrtp { suites: suites.to_vec(), nonce: "cell-1".into() });
+        Self::bound(srtp, None, played).await
+    }
+
     async fn opening(srtp: Option<LegSrtp>, opening: Option<Opening>) -> Self {
+        Self::bound(srtp, opening, (Codec::Pcmu, 20)).await
+    }
+
+    async fn bound(
+        srtp: Option<LegSrtp>,
+        opening: Option<Opening>,
+        (codec, ptime_ms): (Codec, u16),
+    ) -> Self {
         let net = Arc::new(SimulatedSignalingNetwork::new(1));
         let clock = Clock::test_at(0);
         let (fake, wait) = (TransportKind::Fake, Duration::from_secs(1));
@@ -120,6 +137,7 @@ impl End {
         let mut plan = fold(0).plan().clone();
         plan.srtp = srtp;
         plan.opening = opening;
+        plan.plays[0] = Played { codec, ptime_ms, ..plan.plays[0].clone() };
         let ips = BTreeMap::from([("A".to_string(), at(PARTY).ip())]);
         let (base, none) = (at(PARTY).port(), BTreeMap::new());
         let director =

@@ -120,3 +120,19 @@ mod restated_tests;
 #[cfg(test)]
 #[path = "answered_again_tests.rs"]
 mod answered_again_tests;
+
+#[cfg(test)]
+#[path = "settled_tests.rs"]
+mod settled_tests;
+
+#[cfg(test)]
+#[path = "kept_key_tests.rs"]
+mod kept_key_tests;
+
+#[cfg(test)]
+#[path = "frames_tests.rs"]
+mod frames_tests;
+
+#[cfg(test)]
+#[path = "sequences_tests.rs"]
+mod sequences_tests;
