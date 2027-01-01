@@ -84,4 +84,11 @@ describe("the keys of an end", () => {
     expect(await said("srtp = true", "")).toEqual([])
     expect(await said("", "")).toEqual([])
   })
+
+  it("are said to be stated by nobody where its system carries no media", async () => {
+    const lane = laneOf("srtp = true", "")
+    const unread = { ...lane, chain: { ...lane.chain, media: false } }
+    const all = await Effect.runPromise(suspicionsOf(unread).pipe(Effect.provide(NodeServices.layer)))
+    expect(all.filter((one) => one.includes("SRTP"))).toEqual([expect.stringMatching(/^the SRTP of the caller .*carries no media/)])
+  })
 })
