@@ -5,6 +5,7 @@ use callfuzz::dims::{Draw, TABLE};
 use callfuzz::Requester;
 use scenario_harness::actor::{ActorSpec, Goal, SessionChange};
 use scenario_harness::Harness;
+use serde_json::{json, Value};
 
 use super::*;
 use crate::audio::{CALLEE, CALLER};
@@ -422,6 +423,42 @@ async fn a_call_no_party_talks_in_is_the_one_its_cell_states() {
         let goals = call.actors.iter().flat_map(|actor| &actor.goals);
         let mut byes = goals.filter(|goal| matches!(goal.step, GoalStep::Bye));
         assert!(byes.all(|bye| bye.delay <= generator::SHORT_TALK), "call {n}");
+    }
+    h.finish().await;
+}
+
+/// A callee that never answers the caller's PRACK leaves that one request
+/// unanswered: its failure is not the system's. A second of the call is, and so
+/// is the callee's own, another method's, one refused, and one of a call drawn
+/// otherwise.
+#[tokio::test(start_paused = true)]
+async fn the_request_a_draw_leaves_unanswered_is_excused_alone() {
+    let h = Harness::new("cells-unanswered");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let drawn_as = |filter: &str| {
+        let cells = Cells::new(&Filter::parse(filter).unwrap(), FuzzConfig::default()).unwrap();
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "unanswered");
+        cells.build(&env).expect("the call builds");
+        callfuzz::drawn().lock().unwrap().remove("unanswered").expect("the draw is kept")
+    };
+    let silent = drawn_as("end=prack-unanswered");
+    let other = drawn_as("end=caller-bye,1xx=reliable,xfer=none");
+    let request =
+        |method: &str| json!({ "kind": "dialog_request", "method": method, "code": null });
+    let left = |draw: &callfuzz::Drawn, failures: &[&Value]| {
+        callfuzz::join::unasked(&json!({ "failures": failures }), Some(draw)).len()
+    };
+    let prack = request("PRACK");
+    assert_eq!(left(&silent, &[&prack]), 0);
+    assert_eq!(left(&silent, &[&prack, &prack]), 1);
+    assert_eq!(left(&other, &[&prack]), 1);
+    let mut refused = prack.clone();
+    refused["code"] = json!(500);
+    let mut callee_s = prack;
+    callee_s["leg"] = json!("bob");
+    for failure in [refused, callee_s, request("INFO")] {
+        assert_eq!(left(&silent, &[&failure]), 1, "{failure}");
     }
     h.finish().await;
 }
