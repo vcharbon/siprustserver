@@ -194,7 +194,8 @@ impl Session {
             Ok(taken) => taken,
             Err(reason) => return refused(arrival, reason),
         };
-        arrival.counters.received.add(datagram.len());
+        let is_rtcp = kind == Demux::Rtcp;
+        arrival.counters.took(datagram.len(), is_rtcp);
         let Some(departure) = departure.as_mut() else {
             return refused(arrival, DropReason::NoDestination);
         };
@@ -207,7 +208,7 @@ impl Session {
         };
         if toward.outbound.is_none() {
             let len = carried.bytes(datagram, room).len();
-            departure.counters.sent.add(len);
+            departure.counters.sends(len, is_rtcp);
         }
         self.last_activity = self.last_activity.max(now);
         let leaving = Leaving::toward(place, toward.epoch, now);

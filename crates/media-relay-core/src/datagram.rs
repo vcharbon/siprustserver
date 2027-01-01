@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::answers::DropReason;
 use crate::config::RelayConfig;
 use crate::counters::SideCounters;
-use crate::ids::{Place, Side};
+use crate::ids::{Component, Place, Side};
 use crate::session::Session;
 
 impl Session {
@@ -29,7 +29,8 @@ impl Session {
         if let Err(reason) = arrival.admit(component, src, now, config) {
             return Some(Err(dropped(&mut arrival.counters, reason)));
         }
-        arrival.counters.received.add(len);
+        let is_rtcp = component == Component::Rtcp;
+        arrival.counters.took(len, is_rtcp);
         let Some(departure) = departure.as_mut() else {
             return Some(Err(dropped(&mut arrival.counters, DropReason::NoDestination)));
         };
@@ -37,7 +38,7 @@ impl Session {
             Ok(to) => to,
             Err(reason) => return Some(Err(dropped(&mut arrival.counters, reason))),
         };
-        departure.counters.sent.add(len);
+        departure.counters.sends(len, is_rtcp);
         self.last_activity = self.last_activity.max(now);
         Some(Ok((departure.ports.port(component), to)))
     }

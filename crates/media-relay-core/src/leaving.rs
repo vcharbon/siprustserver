@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use rtp_wire::Demux;
+
 use crate::answers::Unsealed;
 use crate::arrival::{copied, Carried};
 use crate::ids::{Place, SessionId, Side};
@@ -78,10 +80,10 @@ impl Session {
         };
         if let Some(state) = self.side_slot(side) {
             match sealed {
-                Ok(()) => state.counters.sent.add(room.len()),
+                Ok(kind) => state.counters.sends(room.len(), kind == Demux::Rtcp),
                 Err(why) => state.counters.unsealed.count(why),
             }
         }
-        sealed.map(|()| Carried::InRoom)
+        sealed.map(|_| Carried::InRoom)
     }
 }

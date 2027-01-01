@@ -11,7 +11,7 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub(crate) fn add(&mut self, len: usize) {
+    fn add(&mut self, len: usize) {
         self.packets = self.packets.saturating_add(1);
         self.bytes = self.bytes.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
     }
@@ -61,6 +61,24 @@ pub struct SideCounters {
     pub dropped_key_spent: u64,
     /// Datagrams decided toward the side and not sealed.
     pub unsealed: Unseals,
+}
+
+impl SideCounters {
+    /// The side took `len` bytes from its far party.
+    pub(crate) fn took(&mut self, len: usize, is_rtcp: bool) {
+        self.received.add(len);
+        if is_rtcp {
+            self.received_rtcp.add(len);
+        }
+    }
+
+    /// `len` bytes leave for the side's far party.
+    pub(crate) fn sends(&mut self, len: usize, is_rtcp: bool) {
+        self.sent.add(len);
+        if is_rtcp {
+            self.sent_rtcp.add(len);
+        }
+    }
 }
 
 /// The datagrams decided toward a secured side and not sent, by cause

@@ -60,8 +60,13 @@ impl Outbound {
         *self = Self::Speaking(tag, Box::new(Speaker { protector, sources: BTreeMap::new() }));
     }
 
-    /// Seals the datagram `room` holds, arrived at `arrived`.
-    pub(crate) fn seal(&mut self, room: &mut Vec<u8>, arrived: Duration) -> Result<(), Unsealed> {
+    /// Seals the datagram `room` holds, arrived at `arrived`, and answers what it
+    /// is.
+    pub(crate) fn seal(
+        &mut self,
+        room: &mut Vec<u8>,
+        arrived: Duration,
+    ) -> Result<Demux, Unsealed> {
         let Self::Speaking(_, speaker) = self else { return Err(Unsealed::Withdrawn) };
         let Speaker { protector, .. } = speaker.as_mut();
         let len = room.len();
@@ -78,7 +83,7 @@ impl Outbound {
         };
         let sealed = sealed.map(<[u8]>::len).map_err(unsealed)?;
         room.truncate(sealed);
-        Ok(())
+        Ok(kind)
     }
 }
 
