@@ -43,8 +43,10 @@ struct Served {
 /// What a dialog settled so far.
 #[derive(Clone, Default)]
 pub(super) struct Session {
-    /// The place of the request whose offer was answered last, 0 before any.
+    /// The place of the offer answered last, 0 before any, and that of the
+    /// request whose refusal undoes its exchange.
     settled: u64,
+    by: u64,
     in_force: Option<InForce>,
     served: Vec<Served>,
 }
@@ -54,8 +56,8 @@ impl Session {
         self.in_force.as_ref()
     }
 
-    /// Whether an offer later than that of the request at `of` was answered:
-    /// no answer to the earlier one changes the session any more.
+    /// Whether an offer later than the one at `of` was answered: no answer to
+    /// the earlier one changes the session any more.
     pub(super) fn is_past(&self, of: u64) -> bool {
         self.settled > of
     }
@@ -67,7 +69,7 @@ impl Session {
         self.served.iter().any(|served| served.receiving == receiving && !is_this(served))
     }
 
-    /// The offer of the request at `of` is answered, and settles on `in_force`.
+    /// The offer at `of` is answered, and settles on `in_force`.
     fn settles(&mut self, of: u64, in_force: InForce) {
         let served = Served { of, at: in_force.far_at, receiving: in_force.receiving };
         if !self.served.contains(&served) {
@@ -85,9 +87,9 @@ struct Dialog {
     session: Session,
 }
 
-/// A session as a request that may change it found it.
+/// A session as the first exchange of the request at `by` found it.
 struct Before {
-    place: u64,
+    by: u64,
     dialog: DialogId,
     session: Session,
 }
@@ -130,22 +132,15 @@ impl Dialogs {
         self.held.iter().filter(is_heard).filter_map(|(_, held)| held.session.in_force())
     }
 
-    /// The request at `place`, which may change the session, crosses on
-    /// `dialog`.
-    pub(super) fn asked(&mut self, place: u64, dialog: &DialogId) {
-        let session = self.session(dialog).cloned().unwrap_or_default();
-        self.before.push(Before { place, dialog: dialog.clone(), session });
-    }
-
-    /// The offer of the request at `of` is answered on `dialog`, which the
-    /// INVITE at `made_by` made where the answer is to that: the session the
-    /// answer changes. `None` where it changes none, being the INVITE's again
-    /// after a later exchange or after the 2xx (RFC 3261 §13.2.1, RFC 3311
-    /// §5.1).
+    /// The offer at `of`, which a refusal of the request at `by` undoes, is
+    /// answered on `dialog`, which the INVITE at `made_by` made where the
+    /// answer is to that: the session the answer changes. `None` where it
+    /// changes none, being the INVITE's again after a later exchange or after
+    /// the 2xx (RFC 3261 §13.2.1, RFC 3311 §5.1).
     pub(super) fn answered(
         &mut self,
         dialog: &DialogId,
-        of: u64,
+        (of, by): (u64, u64),
         made_by: Option<u64>,
     ) -> Option<&Session> {
         let held = self.held.entry(dialog.clone()).or_insert_with(|| Dialog {
@@ -157,7 +152,11 @@ impl Dialogs {
         if held.session.is_past(of) || is_repeated {
             return None;
         }
-        held.session.settled = of;
+        if !self.before.iter().any(|before| before.by == by && before.dialog == *dialog) {
+            let session = held.session.clone();
+            self.before.push(Before { by, dialog: dialog.clone(), session });
+        }
+        (held.session.settled, held.session.by) = (of, by);
         Some(&held.session)
     }
 
@@ -171,7 +170,7 @@ impl Dialogs {
     /// The request at `place` is accepted on `dialog`, which is the one in use
     /// from its first 2xx on where that INVITE `made` it.
     pub(super) fn accepted(&mut self, place: u64, dialog: &DialogId, made: bool) {
-        self.before.retain(|before| before.place != place);
+        self.before.retain(|before| before.by != place);
         let Some(held) = self.held.get_mut(dialog).filter(|_| made) else { return };
         let is_first = !std::mem::replace(&mut held.confirmed, true);
         if is_first && held.session.in_force.is_some() {
@@ -179,20 +178,17 @@ impl Dialogs {
         }
     }
 
-    /// The request at `place` is refused: its dialog's session is the one it
-    /// found, whatever an early answer settled (RFC 3264 §8), but for a later
-    /// exchange that was accepted meanwhile. The dialogs an INVITE made are
-    /// over.
+    /// The request at `place` is refused: what it settled last is undone (RFC
+    /// 3264 §8), and a session another request settled since stays. The
+    /// dialogs an INVITE made are over.
     pub(super) fn refused(&mut self, place: u64) {
-        let Some(at) = self.before.iter().position(|before| before.place == place) else { return };
+        self.held.retain(|_, held| held.made_by != place);
+        self.used = self.used.take().filter(|used| self.held.contains_key(used));
+        let is_its = |before: &Before| before.by == place;
+        let Some(at) = self.before.iter().position(is_its) else { return };
         let Before { dialog, session, .. } = self.before.remove(at);
-        if dialog.is_open() {
-            self.held.retain(|_, held| held.made_by != place);
-            self.used = self.used.take().filter(|used| self.held.contains_key(used));
-        } else if let Some(held) = self.held.get_mut(&dialog) {
-            if !held.session.is_past(place) {
-                held.session = session;
-            }
+        if let Some(held) = self.held.get_mut(&dialog).filter(|held| held.session.by == place) {
+            held.session = session;
         }
     }
 }

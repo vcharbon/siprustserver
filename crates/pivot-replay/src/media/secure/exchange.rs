@@ -27,7 +27,7 @@ impl DialogId {
 /// The latest request of a method one way of a dialog, its description, and
 /// whether that is an offer.
 struct Asked {
-    /// Its place among the requests of the leg.
+    /// Its place among the requests and the late offers of the leg.
     place: u64,
     dir: Dir,
     dialog: DialogId,
@@ -50,10 +50,12 @@ impl Asked {
     }
 }
 
-/// The offer a response to an INVITE with none made (RFC 3261 §13.2.1), its
-/// place that of the INVITE.
+/// The offer a response to an INVITE with none made (RFC 3261 §13.2.1).
 struct Late {
+    /// Its own place, later than that of an exchange the INVITE crossed.
     place: u64,
+    /// The place of the INVITE.
+    invite: u64,
     made_by: Option<u64>,
     dir: Dir,
     dialog: DialogId,
@@ -67,8 +69,7 @@ impl Late {
     }
 }
 
-/// An offer a description may answer: the place of the request it belongs to,
-/// and its dialog, `None` where the answer is what makes one.
+/// An offer a description may answer: its place, and its dialog, `None` where the answer is what makes one.
 pub(super) struct Answering<'e> {
     pub(super) of: u64,
     pub(super) dialog: Option<&'e DialogId>,
@@ -78,19 +79,19 @@ pub(super) struct Answering<'e> {
 /// What a message that crossed the leg did in its exchanges.
 pub(super) enum Told {
     Offered(Vec<u8>),
-    /// Its description answers this offer, of the request at the place `of`.
+    /// Its description answers this offer, at the place `of`, which a refusal
+    /// of the request at the place `by` undoes.
     Answered {
         of: u64,
+        by: u64,
         offer: Vec<u8>,
         answer: Vec<u8>,
     },
 }
 
-/// What it did to a request that may change the session.
+/// What it did to the request at a place, one that may change the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Asks {
-    /// It is that request, at this place.
-    Made(u64),
     /// It accepts it.
     Accepted(u64),
     /// It refuses it, the first final response to it.
@@ -110,8 +111,8 @@ pub(super) struct Crossed {
 /// The exchanges of a leg so far. It has no `Debug`: descriptions hold keys.
 #[derive(Default)]
 pub(super) struct Exchange {
-    /// The requests so far.
-    requests: u64,
+    /// The places taken so far, by a request or a late offer.
+    places: u64,
     /// The latest last.
     asked: Vec<Asked>,
     late: Vec<Late>,
@@ -183,7 +184,7 @@ impl Exchange {
         let made_by = asked.dialog.is_open().then_some(place);
         let offer = asked.offer().map(<[u8]>::to_vec);
         let told = stated.filter(|_| status < 300).and_then(|stated| match offer {
-            Some(offer) => Some(Told::Answered { of: place, offer, answer: stated }),
+            Some(offer) => Some(Told::Answered { of: place, offer, answer: stated, by: place }),
             None => self.offers_late(dir, &dialog, (place, made_by), stated),
         });
         Some(Crossed { dialog, told, asks: asks.filter(|_| changes), made_by })
@@ -220,9 +221,7 @@ impl Exchange {
         if let Some(at) = latest {
             self.asked.remove(at);
         }
-        self.requests += 1;
-        let (place, offers) = (self.requests, matches!(told, Some(Told::Offered(_))));
-        let asks = (offers || method == "INVITE").then_some(Asks::Made(place));
+        let (place, offers) = (self.next_place(), matches!(told, Some(Told::Offered(_))));
         let asked = Asked {
             place,
             dir,
@@ -234,7 +233,12 @@ impl Exchange {
             ended: false,
         };
         self.asked.push(asked);
-        Some(Crossed { dialog, told, asks, made_by })
+        Some(Crossed { dialog, told, asks: None, made_by })
+    }
+
+    fn next_place(&mut self) -> u64 {
+        self.places += 1;
+        self.places
     }
 
     /// The request of `method` states `stated`: the answer to the dialog's late
@@ -256,25 +260,32 @@ impl Exchange {
             Some(late) => {
                 late.answered = true;
                 let offer = late.offer.clone();
-                let told = Told::Answered { of: late.place, offer, answer: stated };
+                let told =
+                    Told::Answered { of: late.place, by: late.invite, offer, answer: stated };
                 (Some(told), late.made_by)
             }
             None => (Some(Told::Offered(stated)), None),
         }
     }
 
-    /// The response to the request at `place`, which made no offer, states
-    /// `stated`: an offer, but where it repeats one or one was answered.
+    /// The response to the INVITE at `invite`, which made no offer, states
+    /// `stated`: an offer, but where one was answered. One it repeats is made
+    /// as late as this response: only a reliable one makes it.
     fn offers_late(
         &mut self,
         dir: Dir,
         dialog: &DialogId,
-        (place, made_by): (u64, Option<u64>),
+        (invite, made_by): (u64, Option<u64>),
         stated: Vec<u8>,
     ) -> Option<Told> {
+        let place = self.next_place();
         let at = self.late.iter().position(|late| late.dir == dir && late.dialog == *dialog);
-        if let Some(late) = at.map(|at| &self.late[at]) {
-            if late.answered || late.offer == stated {
+        if let Some(late) = at.and_then(|at| self.late.get_mut(at)) {
+            if late.answered {
+                return None;
+            }
+            if late.offer == stated {
+                late.place = place;
                 return None;
             }
         }
@@ -282,7 +293,7 @@ impl Exchange {
             self.late.remove(at);
         }
         let (dialog, offer) = (dialog.clone(), stated.clone());
-        self.late.push(Late { place, made_by, dir, dialog, offer, answered: false });
+        self.late.push(Late { place, invite, made_by, dir, dialog, offer, answered: false });
         Some(Told::Offered(stated))
     }
 }

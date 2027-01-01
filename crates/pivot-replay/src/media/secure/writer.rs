@@ -28,7 +28,7 @@ pub(super) struct Written {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answers {
     Nothing,
-    /// The offer of the request at this place.
+    /// The offer at this place.
     Offer(u64),
     /// An offer that did not cross the leg.
     Unknown,
@@ -63,7 +63,7 @@ impl<'h> Held<'h> {
 /// An offer the party answers.
 #[derive(Clone, Copy)]
 pub(super) struct Offer<'o> {
-    /// The place of its request, `None` where none of the leg's made it.
+    /// Its place, `None` where it did not cross the leg.
     pub(super) of: Option<u64>,
     pub(super) text: &'o [u8],
     /// Whether the system takes its audio elsewhere in it than it did.

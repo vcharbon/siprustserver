@@ -271,3 +271,21 @@ async fn a_description_outside_the_exchanges_settles_nothing() {
         }
     }
 }
+
+/// The system's re-INVITE is answered early, its UPDATE changes the key again,
+/// and the party refuses the re-INVITE: the UPDATE stays.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_leaves_what_an_update_settled_after_the_early_answer() {
+    let end = End::under(&[SUITE]).await;
+    end.offers();
+    end.answered(1, &keyed(7, "30000"));
+    let own = sdp(PARTY, "0", "");
+    end.crosses(Dir::In, &invite(1, true, &keyed(8, "30000")));
+    let early = end.carried(Carrier::Response("INVITE"), &own);
+    end.crosses(Dir::Out, &answer(183, "1 INVITE", &early));
+    end.crosses(Dir::In, &update(2, &keyed(9, "30000")));
+    let last = end.carried(Carrier::Response("UPDATE"), &own);
+    end.crosses(Dir::Out, &answer(200, "2 UPDATE", &last));
+    end.crosses(Dir::Out, &answer(488, "1 INVITE", ""));
+    goes_on_under(end, 9).await;
+}

@@ -133,13 +133,10 @@ impl State {
     fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
         let Some(crossed) = self.exchange.crosses(dir, wire) else { return };
         let Crossed { dialog, told, asks, made_by } = crossed;
-        if let Some(Asks::Made(place)) = asks {
-            self.dialogs.asked(place, &dialog);
-        }
         match told {
             Some(Told::Offered(offer)) if dir == Dir::In => self.takes(&offer),
-            Some(Told::Answered { of, offer, answer }) => {
-                self.settles(&dialog, (of, made_by), (&offer, &answer), dir);
+            Some(Told::Answered { of, by, offer, answer }) => {
+                self.settles(&dialog, ((of, by), made_by), (&offer, &answer), dir);
             }
             Some(Told::Offered(_)) | None => {}
         }
@@ -148,7 +145,7 @@ impl State {
                 self.dialogs.accepted(place, &dialog, made_by.is_some());
             }
             Some(Asks::Refused(place)) => self.dialogs.refused(place),
-            Some(Asks::Made(_)) | None => {}
+            None => {}
         }
         if let Some(used) = self.dialogs.in_use().and_then(Session::in_force) {
             self.contexts.serve(used, self.dialogs.heard(&self.exchange), now_ms);
@@ -163,16 +160,16 @@ impl State {
         self.fault(fault);
     }
 
-    /// The `answer`, sent in `dir`, to the `offer` of the request at `of` is
-    /// what `dialog` has in force, but where the session is past it.
+    /// The `answer`, sent in `dir`, to the `offer` at `of`, of the request at
+    /// `by`, is what `dialog` has in force, but where the session is past it.
     fn settles(
         &mut self,
         dialog: &DialogId,
-        (of, made_by): (u64, Option<u64>),
+        ((of, by), made_by): ((u64, u64), Option<u64>),
         (offer, answer): (&[u8], &[u8]),
         dir: Dir,
     ) {
-        let Some(session) = self.dialogs.answered(dialog, of, made_by) else { return };
+        let Some(session) = self.dialogs.answered(dialog, (of, by), made_by) else { return };
         let (Some(offer), Some(answer)) = (Stated::of(offer), Stated::of(answer)) else { return };
         let drew = |key: &MasterKey| self.writer.drew(key);
         let (settled, own, far) = match dir {
@@ -232,7 +229,7 @@ fn has_moved(session: Option<&Session>, offer: &[u8]) -> bool {
     before.zip(now).is_some_and(|(before, now)| before != now)
 }
 
-/// What `session` has in force once the request at `of` settled on `settled`,
+/// What `session` has in force once the offer at `of` settled on `settled`,
 /// each side's RTP taken at `own_at` and `far_at`, and the fault of a system
 /// that moved under a key it had there. A side that moves starts its counters
 /// anew, the party also where the system moves (RFC 4568 §7.1.4).
