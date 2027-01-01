@@ -333,6 +333,7 @@ mod tests {
             "${step:a1.branch}",
             "${step:s7.via-branch}",
             "${step:s7.body-length}",
+            "${step:s7.lane-headers}",
             "${num:caller:private}",
             "${num:called-0-1:trunk-composed}",
         ] {

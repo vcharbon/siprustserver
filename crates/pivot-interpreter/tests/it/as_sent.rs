@@ -75,6 +75,54 @@ async fn a_raw_invite_opens_the_call_the_stack_acknowledges_and_ends() {
     bench.h.finish().await;
 }
 
+/// A raw INVITE that opens a call carries, where it reads them, the headers the
+/// lane adds to the one the stack composes: this call's own before the run's of
+/// the same name. Where the lane adds none, no byte stands in their place.
+#[tokio::test(start_paused = true)]
+async fn a_raw_invite_carries_the_headers_the_lane_adds_to_the_call_it_opens() {
+    let mut bench = Bench::new("lane-headers").await;
+    let invite = String::from_utf8(RAW_INVITE.to_vec()).expect("text");
+    let invite = invite.replace("Content-Type", "${step:s1.lane-headers}Content-Type");
+    bench.resource("invite.sip", invite.as_bytes());
+    let stamped = bench
+        .config
+        .clone()
+        .with_call_header("c1", "X-Route", "{\"to\":\"${bob}\"}")
+        .with_header("x-route", "run")
+        .with_header("X-Run", "7");
+    let plain = std::mem::replace(&mut bench.config, stamped);
+    let mut between = Vec::new();
+    for _ in 0..2 {
+        let system = async {
+            let mut uas = bench.sys.receive("INVITE").await;
+            uas.respond(486, "Busy Here").await;
+            uas.expect_ack().await;
+        };
+        let busy = json!({ "status": 486, "cseq-method": "INVITE" });
+        let flow = vec![
+            step("s1", "A", "send", ("trigger", 0), json!({ "method": "INVITE" })),
+            step("s2", "A", "expect", ("step:s1", 0), busy),
+        ];
+        let call =
+            json!({ "id": "c1", "caller_leg": "A", "attempts": [], "refused": { "step": "s2" } });
+        let extra = json!({ "calls": [call], "deviations": [raw("s1", "invite.sip")] });
+        let (outcome, ()) = tokio::join!(bench.run(&["A"], flow, extra), system);
+        assert_ok(&outcome);
+        let wire = sent(&outcome, "A", "s1").wire().to_vec();
+        assert_eq!(
+            sniff::content_length(&wire),
+            Some(sniff::body(&wire).expect("a body").len() as u64)
+        );
+        let text = String::from_utf8(wire).expect("text");
+        let (_, after) = text.split_once("X-Next: 1\r\n").expect("the row before");
+        let (rows, _) = after.split_once("Content-Type").expect("the row after");
+        between.push(rows.to_string());
+        bench.config = plain.clone();
+    }
+    assert_eq!(between, ["X-Route: {\"to\":\"${bob}\"}\r\nX-Run: 7\r\n", ""]);
+    bench.h.finish().await;
+}
+
 /// Bytes that are no SIP leave exactly as stored, draw nothing for the stated
 /// time, and teach the leg nothing: the OPTIONS behind them is its first. Over
 /// datagrams alone: on a stream such bytes have no end (RFC 3261 §18.3).
