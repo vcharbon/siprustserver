@@ -132,13 +132,19 @@ impl<P: Clone + Send + 'static> WaveSet<P> {
     /// Record one event of `counter` against `key`, `payload` becoming the
     /// episode's payload, and emit whatever line that makes due. An event
     /// landing on a key whose close is armed revives that episode silently.
-    /// Ignored once [`MAX_KEYS`] episodes are open.
-    pub fn record_with(self: &Arc<Self>, key: &str, counter: &'static str, n: u64, payload: P) {
+    /// A new key is ignored while [`MAX_KEYS`] episodes are open: `false` then.
+    pub fn record_with(
+        self: &Arc<Self>,
+        key: &str,
+        counter: &'static str,
+        n: u64,
+        payload: P,
+    ) -> bool {
         let mut payload = Some(payload);
         loop {
-            let Some(slot) = self.slot_for(key) else { return };
+            let Some(slot) = self.slot_for(key) else { return false };
             if self.record_into(key, &slot, counter, n, &mut payload) {
-                return;
+                return true;
             }
         }
     }
