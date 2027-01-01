@@ -135,3 +135,18 @@ fn verify_counts_a_payload_left_as_captured() {
         assert!(counted(&raw, &out, &report) > 0, "{line}");
     }
 }
+
+/// A quoted text payload is masked as the quoted string of any other header,
+/// and counted when it is not.
+#[test]
+fn a_quoted_text_payload_is_masked() {
+    let line = "User-to-User: \"Alicia Deskbox\";encoding=text";
+    let raw = probe(line);
+    let (mut out, report) = anonymised(&raw);
+    let text = wire(&out);
+    assert!(text.contains("User-to-User: \"Xxxxxx Xxxxxxx\";encoding=text\r\n"), "{text}");
+    assert_eq!(counted(&raw, &out, &report), 0, "{text}");
+    let left = text.replace(line_of(&text, "User-to-User"), line);
+    set_wire(&mut out.legs[0].msgs[0], left.as_bytes());
+    assert!(counted(&raw, &out, &report) > 0);
+}
