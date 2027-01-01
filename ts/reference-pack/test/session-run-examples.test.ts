@@ -84,12 +84,13 @@ describe.skipIf(skipping)("the examples of a run", () => {
         expect(fs.readdirSync(`${kept}/media`).filter((file) => file.endsWith(".wav"))).toHaveLength(4)
 
         expect(yield* asked(place, id, holding!), holding).toMatchObject({ _tag: "Done" })
-        const { heard: held, lasts }: { readonly heard: ReadonlyArray<Heard>; readonly lasts: number } = yield* valued(
+        const { heard: held, lasts, status }: { readonly heard: ReadonlyArray<Heard>; readonly lasts: number; readonly status: string } = yield* valued(
           place,
           id,
           "const [resumed] = paused.results",
-          "({ heard: resumed!.heard, lasts: resumed!.messages.at(-1)!.at })"
+          "({ heard: resumed!.heard, lasts: resumed!.messages.at(-1)!.at, status: resumed!.status })"
         )
+        expect(status).toBe("pass")
         for (const listener of ["A", "B"]) {
           const stretches = held.filter((one) => one.listener === listener)
           expect(stretches, listener).toHaveLength(2)
