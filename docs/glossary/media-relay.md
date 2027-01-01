@@ -579,8 +579,8 @@ rtpengine 26.3.1.5.
   can send from the relay's address and saw one cookie of a start can
   answer that request and, the counter being the only part that changes,
   the ones that follow. The relay answers a cookie it saw in
-  the last 60 s from its cache, whoever sends it, and does not apply the
-  request. So a cookie is sent again only for a retry of an equal command
+  the last 30 s from its cache, whoever sends it, and does not apply the
+  request; past that it may apply it again. So a cookie is sent again only for a retry of an equal command
   not settled, for 40 s from its first send; a session's cookies go when an
   opening or a renewal of it starts and ends, however it ends, and when its
   release is answered.

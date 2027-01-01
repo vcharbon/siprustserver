@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-/// How long the relay answers a cookie again from its cache of the reply,
-/// from its first request of the cookie (rtpengine 26.3.1.5): a retry under
-/// the cookie within it is answered, not applied again. A host holds
-/// [`Settings::retry_lifetime`] within it.
-pub const REPLY_CACHE: Duration = Duration::from_secs(60);
+/// How long at least the relay answers a cookie again from its cache of the
+/// reply (rtpengine 26.3.1.5, which turns the cache over at a request 30 s or
+/// more after the last turn and keeps the turn before): a retry under the
+/// cookie within it is answered, not applied again. Past it the retry may be
+/// applied as a new command.
+pub const REPLY_CACHE: Duration = Duration::from_secs(30);
 
 /// The relay and the bounds of the port that drives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,9 +58,10 @@ pub struct Settings {
     pub retry_max: usize,
     /// How long a command's cookie is held for its retries, from its first
     /// send: past the engine's give-up horizon at its default bounds
-    /// (`b2bua::anchor::RelayBounds::give_up_horizon`, 37 s), within
-    /// [`REPLY_CACHE`]. A retry after it is sent under a new cookie and
-    /// applied again, which a far address and a release bear.
+    /// (`b2bua::anchor::RelayBounds::give_up_horizon`, 37 s). It may be
+    /// longer than [`REPLY_CACHE`]: a retry whose reply the relay kept no more
+    /// is applied again, as one under a new cookie is, which a far address
+    /// and a release bear.
     pub retry_lifetime: Duration,
     /// The most sessions the port remembers granting and not releasing, so
     /// an opening of one again is not counted a grant, and a secured side is

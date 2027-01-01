@@ -5,14 +5,14 @@
 //! anew, as is a far address sent while an opening awaited its answer; an
 //! unsettled command past the retry table's lifetime is a new one, and the
 //! table holds no more than its bound. The default lifetime spans the
-//! engine's default give-up horizon, within the relay's reply cache.
+//! engine's default give-up horizon.
 
 use std::time::Duration;
 
 use b2bua::anchor::{
     AnchorCommand, AnchorPort, AnchorSideId, Answer, Direction, Far, Open, RelayBounds, Release,
 };
-use media_relay_rtpengine::{Settings, REPLY_CACHE};
+use media_relay_rtpengine::Settings;
 
 use crate::relay::{at, described, Bench, Received, BIND, CONTROL, MEDIA, OK, UNKNOWN};
 
@@ -163,9 +163,8 @@ async fn a_far_sent_while_an_opening_awaits_its_answer_is_sent_after_the_grant_u
 }
 
 #[test]
-fn the_default_cookie_lifetime_spans_the_engines_default_give_up_horizon_within_the_reply_cache() {
+fn the_default_cookie_lifetime_spans_the_engines_default_give_up_horizon() {
     let lifetime = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
     let lifetime = lifetime.retry_lifetime;
     assert!(lifetime >= RelayBounds::default().give_up_horizon(), "{lifetime:?}");
-    assert!(lifetime <= REPLY_CACHE, "{lifetime:?}");
 }
