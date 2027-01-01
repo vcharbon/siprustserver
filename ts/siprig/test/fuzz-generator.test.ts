@@ -20,6 +20,17 @@ describe("the words a run draws among", () => {
   })
 })
 
+describe("whether the audio of a run's calls is checked", () => {
+  it.each([
+    ["as the lane states", { audio: true }, undefined, true],
+    ["as the run asks, off on a lane that states it on", { audio: true }, false, false],
+    ["as the run asks, on on a lane that states it off", { audio: false }, true, true],
+    ["not where neither says", {}, undefined, false]
+  ])("%s", (_, lane, asked, checked) => {
+    expect(FuzzGenerator.isAudioChecked(lane, asked)).toBe(checked)
+  })
+})
+
 /** How a call is routed in the `--endpoint-config` document that a run on the lane of the file `lane` gives the generator. */
 const egressOn = (lane: string) =>
   Effect.gen(function*() {

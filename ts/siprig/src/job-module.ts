@@ -230,7 +230,7 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
           calls: options.calls ?? CALLS,
           cps: Math.min(options.cps ?? CPS, lane.kind === "simulated" ? Infinity : lane.sip.ceilings?.starts_per_second ?? Infinity),
           seed: String(seed),
-          audio: options.audio ?? false
+          audio: FuzzGenerator.isAudioChecked(fuzzed.fuzz, options.audio)
         }))
       }).pipe(Effect.provideContext(context)),
     job: (id) =>

@@ -21,7 +21,8 @@ export const MATCHES = ["to-user", "header", "call-id"] as const
 const DRAWN = {
   black_box: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: only calls that no compliant system may fail are drawn. For a system that is not the reference one.", default: false }),
   cells: Schema.optionalKey(Text).annotateKey({ description: "The calls the system can pass, in the words of a draw: `end!=keepalive-unanswered`. A run that states a value of the same dimension with `=` draws that one. Every call where absent." }),
-  rates: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "The share of the calls that a part of the draw takes, where it is not the generator's own: `refer=0`." })
+  rates: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "The share of the calls that a part of the draw takes, where it is not the generator's own: `refer=0`." }),
+  audio: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "true: the parties of the calls talk, and what each heard is judged. For a system that carries media. A run that asks for the audio or refuses it holds over this.", default: false })
 }
 
 /** The `[fuzz]` table of a lane on the simulated clock. */

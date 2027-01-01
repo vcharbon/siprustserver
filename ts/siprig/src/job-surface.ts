@@ -26,7 +26,7 @@ export interface FuzzOptions {
   readonly cps?: number
   /** The same seed draws the same calls. A new one by default, which the job's log states. */
   readonly seed?: number | string
-  /** The parties talk, and what each heard is judged. */
+  /** The parties talk, and what each heard is judged. By default as the lane's file says (`[fuzz]` `audio`), and not where it says nothing. */
   readonly audio?: boolean
 }
 
@@ -77,6 +77,8 @@ export interface JobInfo {
   readonly planned: number
   /** Whom it waits for. */
   readonly waitsFor?: string
+  /** Of a fuzz job: whether it is to judge what the parties of its calls hear. */
+  readonly audio?: boolean
   readonly page: string
   /** This job, read again once it is over. */
   ended(): Effect.Effect<JobInfo, JobUnread>

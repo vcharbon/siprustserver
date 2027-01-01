@@ -292,7 +292,7 @@ export const fuzzArgs = (id: number, request: FuzzRequest): ReadonlyArray<string
   String(request.cps),
   "--seed",
   request.seed,
-  ...(request.audio ? ["--audio"] : [])
+  request.audio ? "--audio" : "--no-audio"
 ]
 
 /** The row, then the process; a launch that made no process closes the row `failed`. */
