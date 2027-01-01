@@ -105,14 +105,9 @@ pub(super) async fn process(
     let mut passed = None;
     #[cfg_attr(not(feature = "media"), expect(unused_mut, reason = "no turn owes a renewal"))]
     let mut handled = if res.initial_invite {
+        let unrestored = res.unrestored_copy;
         let initial = super::initial_turn::arrived(
-            ctx,
-            &call_ref,
-            event,
-            res.unrestored_copy,
-            now_ms,
-            admitted,
-            &mut turn,
+            ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,
@@ -251,9 +246,7 @@ pub(super) async fn process(
             return false;
         }
         match ctx.config_of(&call) {
-            Err(Missing) if call.state == CallModelState::Active => {
-                Handled::Not(NotRun::Missing(Box::new(call)))
-            }
+            Err(Missing) if call.state == CallModelState::Active => NotRun::missing(call),
             _ if fired(event, &TimerType::LimiterRefresh) => {
                 let (result, past) = super::refresh::due(ctx, call, event, now_ms, &mut turn);
                 passed = past;
@@ -335,6 +328,13 @@ pub(super) enum NotRun {
     /// it again.
     #[cfg(feature = "media")]
     Unrenewed(Option<Box<Owing>>),
+}
+
+impl NotRun {
+    /// What became of a turn on `call`, which pins a generation not held.
+    fn missing(call: Call) -> Handled {
+        Handled::Not(Self::Missing(Box::new(call)))
+    }
 }
 
 /// Drain the notes of `turn`, which `handled` ended: a turn that ran keeps
