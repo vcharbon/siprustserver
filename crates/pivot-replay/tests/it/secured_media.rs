@@ -189,3 +189,27 @@ fn a_cell_is_judged_under_srtp_as_it_is_under_rtp() {
         }
     }
 }
+
+/// What a stranger sends in clear is never heard, and is not media the system
+/// left unsecured.
+#[test]
+fn a_stranger_in_clear_is_never_heard_and_fails_no_secured_cell() {
+    for heard in ["any", "nothing"] {
+        let play = serde_json::json!({ "socket": "stray", "expect": { "heard": heard } });
+        let streams = serde_json::json!({
+            "streams": [
+                talk("A", ("s7", 20), 1_000, 1, serde_json::json!({})),
+                talk("A", ("s7", 20), 1_000, 9, play),
+            ],
+            "legs": [{ "leg": "A", "sockets": [{ "name": "stray", "stranger": true }] }]
+        });
+        for judge in ["packets", "audio"] {
+            let run = format!("stranger-{heard}-{judge}");
+            let case = case(&run, &streams, None, 1_300);
+            let (failures, media) = played_over(Some(both(SUITES[1])), &run, &case, judge);
+            assert!(failures.is_empty(), "{heard}, by {judge}: {failures:?}");
+            let legs = media["figures"]["legs"].to_string();
+            assert!(legs.contains(r#""refused":{"plain":50}"#), "{legs}");
+        }
+    }
+}
