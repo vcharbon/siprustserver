@@ -69,7 +69,7 @@ pub(crate) struct Control {
     ledger: Ledger,
     routes: NoticeRoutes,
     outlet: NoticeOutlet,
-    /// The last number given to a bind or a holding.
+    /// The last number given to a holding.
     numbered: u64,
     unread: u64,
     overflowed: u64,
@@ -323,8 +323,9 @@ impl Control {
         Ok(Err(refused.map_or(AllocateFailure::Exhausted, AllocateFailure::Bind)))
     }
 
-    /// Bind both ports of `pair` on `runtime`, RTP first, or neither: an RTP port whose
-    /// RTCP port does not bind is unbound, what it received counted.
+    /// Bind both ports of `pair` on `runtime`, RTP first, or neither: an RTP
+    /// port whose RTCP port does not bind is unbound, what it received
+    /// counted.
     async fn bind_pair(
         &mut self,
         runtime: &Handle,
@@ -373,30 +374,26 @@ impl Control {
             let incarnation = self.number();
             self.held.insert(session, Held { incarnation, ports: Vec::new(), gone });
         }
-        let binds = [self.number(), self.number()];
         let [rtp, rtcp] = bound;
         let places =
             [Component::Rtp, Component::Rtcp].map(|component| Place { session, side, component });
         let [rtp_place, rtcp_place] = places;
-        let [rtp_bind, rtcp_bind] = binds;
-        let owned = |place: Place, bind, bound: &BoundPort| OwnedPort {
+        let owned = |place: Place, bound: &BoundPort| OwnedPort {
             place,
-            bind,
             port: ports.port(place.component),
             endpoint: bound.endpoint(),
         };
-        let owned = [owned(rtp_place, rtp_bind, &rtp), owned(rtcp_place, rtcp_bind, &rtcp)];
+        let owned = [owned(rtp_place, &rtp), owned(rtcp_place, &rtcp)];
         let Some(held) = self.held.get_mut(&session) else {
             return Ok(Err(AllocateFailure::Gone));
         };
         let opening = Opening { session, incarnation: held.incarnation, first, side, ports, owned };
         let opened = asked(&link, |reply| OwnerCommand::Open { opening, reply }).await?;
-        for (mut port, (place, bind)) in [rtp, rtcp].into_iter().zip(places.into_iter().zip(binds))
-        {
+        for (mut port, place) in [rtp, rtcp].into_iter().zip(places) {
             if opened {
                 let endpoint = port.endpoint();
                 let unanswered = self.ways_in.unanswered.clone();
-                let served = Served { owner: link.key, place, bind, endpoint, unanswered };
+                let served = Served { owner: link.key, place, endpoint, unanswered };
                 port.serve(&link.runtime, served);
             }
             held.ports.push(port);

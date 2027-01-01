@@ -24,8 +24,6 @@ use crate::room::DATAGRAMS_MAX;
 /// A port as its session's owner holds it.
 pub(crate) struct OwnedPort {
     pub(crate) place: Place,
-    /// The number of its bind, unique over the relay's life.
-    pub(crate) bind: u64,
     pub(crate) port: u16,
     pub(crate) endpoint: Arc<dyn UdpEndpoint>,
 }
@@ -165,17 +163,17 @@ impl Owner {
     ) -> Result<FarChange, ExpectFarError> {
         let now = Instant::now();
         let mut later = Vec::new();
-        for (place, bind, read) in self.waiting(session, |place| place.side == side) {
+        for (place, read) in self.waiting(session, |place| place.side == side) {
             if read.dated && read.arrived_at >= now {
-                later.push((place, bind, read));
+                later.push((place, read));
             } else {
-                self.decide_into(departures, place, bind, read);
+                self.decide_into(departures, place, read);
             }
         }
         let at = self.since_origin(now);
         let stated = self.step(session, |media| media.expect_far(session, side, far, at));
-        for (place, bind, read) in later {
-            self.decide_into(departures, place, bind, read);
+        for (place, read) in later {
+            self.decide_into(departures, place, read);
         }
         stated.unwrap_or(Err(ExpectFarError::NotHeld(session)))
     }
@@ -196,8 +194,8 @@ impl Owner {
     pub(crate) fn raise_due(&mut self, departures: &mut Vec<Departure>) {
         let now = self.since_origin(Instant::now());
         for session in self.media.due(now) {
-            for (place, bind, read) in self.waiting(session, |_| true) {
-                self.decide_into(departures, place, bind, read);
+            for (place, read) in self.waiting(session, |_| true) {
+                self.decide_into(departures, place, read);
             }
             let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
             let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
@@ -207,12 +205,12 @@ impl Owner {
         }
     }
 
-    /// Decide `read`, had at the port at `place` of the bind numbered `bind`,
-    /// as of the instant it arrived. One of a bind its session no longer
-    /// holds (released, or bound again since) is counted stale and reaches no
-    /// session.
-    pub(crate) fn datagram(&mut self, place: Place, bind: u64, read: Read) -> Decided {
-        let Some(hosted) = self.hosted.get(&place.session).filter(|h| h.holds(place, bind)) else {
+    /// Decide `read`, had at the port at `place`, as of the instant it
+    /// arrived. One of a session no longer held is counted stale. None
+    /// reaches a later holding of the session: the control task opens that
+    /// once the tasks of the ports before are over.
+    pub(crate) fn datagram(&mut self, place: Place, read: Read) -> Decided {
+        let Some(hosted) = self.hosted.get(&place.session) else {
             self.counts.stale_arrivals = self.counts.stale_arrivals.saturating_add(1);
             return Decided::Stale;
         };
@@ -232,7 +230,7 @@ impl Owner {
             self.unsent();
             return Decided::Dropped;
         };
-        Decided::Sent(Departure { place, bind, packet, from: out.endpoint.clone(), to })
+        Decided::Sent(Departure { place, packet, from: out.endpoint.clone(), to })
     }
 
     /// A send the network refused.
@@ -240,10 +238,10 @@ impl Owner {
         self.counts.send_errors = self.counts.send_errors.saturating_add(1);
     }
 
-    /// The port at `place`, of the bind numbered `bind`, receives no more, or
-    /// a step of it panicked: its session ends, unless it is over.
-    pub(crate) fn failed(&mut self, place: Place, bind: u64) {
-        if self.hosted.get(&place.session).is_some_and(|hosted| hosted.holds(place, bind)) {
+    /// The port at `place` receives no more, or a step of it panicked: its
+    /// session ends, unless it is over.
+    pub(crate) fn failed(&mut self, place: Place) {
+        if self.hosted.contains_key(&place.session) {
             self.end(place.session);
         }
     }
@@ -251,18 +249,14 @@ impl Owner {
     /// What waits unread at the ports of `session` that `of` picks, oldest
     /// first at each. A port that receives faster than it is read here gives
     /// no more than its room holds. A read that panics ends the session.
-    fn waiting(
-        &mut self,
-        session: SessionId,
-        of: impl Fn(Place) -> bool,
-    ) -> Vec<(Place, u64, Read)> {
+    fn waiting(&mut self, session: SessionId, of: impl Fn(Place) -> bool) -> Vec<(Place, Read)> {
         let mut waiting = Vec::new();
         let Some(hosted) = self.hosted.get(&session) else { return waiting };
         let read = contained(|| {
             for port in hosted.ports.iter().filter(|port| of(port.place)) {
                 let endpoint = port.endpoint.as_ref();
                 let packets = (0..DATAGRAMS_MAX).map_while(|_| endpoint.try_recv());
-                let read = |packet| (port.place, port.bind, Read::now(endpoint, packet));
+                let read = |packet| (port.place, Read::now(endpoint, packet));
                 waiting.extend(packets.map(read));
             }
         });
@@ -272,14 +266,8 @@ impl Owner {
         waiting
     }
 
-    fn decide_into(
-        &mut self,
-        departures: &mut Vec<Departure>,
-        place: Place,
-        bind: u64,
-        read: Read,
-    ) {
-        if let Decided::Sent(departure) = self.datagram(place, bind, read) {
+    fn decide_into(&mut self, departures: &mut Vec<Departure>, place: Place, read: Read) {
+        if let Decided::Sent(departure) = self.datagram(place, read) {
             departures.push(departure);
         }
     }
@@ -318,11 +306,5 @@ impl Owner {
     fn tell(&self, event: OwnerEvent) {
         let told = self.events.try_send(event);
         debug_assert!(!matches!(told, Err(mpsc::error::TrySendError::Full(_))), "room by design");
-    }
-}
-
-impl Hosted {
-    fn holds(&self, place: Place, bind: u64) -> bool {
-        self.ports.iter().any(|port| port.place == place && port.bind == bind)
     }
 }

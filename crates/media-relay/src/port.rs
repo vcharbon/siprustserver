@@ -25,8 +25,6 @@ const TURN_MAX: usize = 16;
 pub(crate) struct Served {
     pub(crate) owner: OwnerKey,
     pub(crate) place: Place,
-    /// The number of its bind, unique over the relay's life.
-    pub(crate) bind: u64,
     pub(crate) endpoint: Arc<dyn UdpEndpoint>,
     pub(crate) unanswered: Unanswered,
 }
@@ -51,11 +49,9 @@ impl Read {
     }
 }
 
-/// A datagram to send, which the port at `place`, of the bind numbered
-/// `bind`, received.
+/// A datagram to send, which the port at `place` received.
 pub(crate) struct Departure {
     pub(crate) place: Place,
-    pub(crate) bind: u64,
     pub(crate) packet: UdpPacket,
     pub(crate) from: Arc<dyn UdpEndpoint>,
     pub(crate) to: SocketAddr,
@@ -65,21 +61,21 @@ pub(crate) struct Departure {
 pub(crate) enum Decided {
     Sent(Departure),
     Dropped,
-    /// The port's bind is no longer its session's.
+    /// The port's session is no longer held.
     Stale,
 }
 
 /// Send `departure` at once or not at all ([`send_to`](UdpEndpoint::send_to)),
 /// for `owner`, who is told of a refusal and of a panic.
 pub(crate) async fn send(owner: OwnerKey, departure: Departure) {
-    let Departure { place, bind, packet, from, to } = departure;
+    let Departure { place, packet, from, to } = departure;
     match contained_task(async { from.send_to(&packet.raw, to).await }).await {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
             owner.with(|owner| owner.unsent());
         }
         Err(Panicked) => {
-            owner.with(|owner| owner.failed(place, bind));
+            owner.with(|owner| owner.failed(place));
         }
     }
 }
@@ -89,7 +85,7 @@ pub(crate) async fn send(owner: OwnerKey, departure: Departure) {
 /// or receives no more ends the port's session.
 pub(crate) async fn serve(port: Served, stop: oneshot::Receiver<()>) {
     if contained_task(read_on(&port, stop)).await != Ok(Over::Asked) {
-        port.owner.with(|owner| owner.failed(port.place, port.bind));
+        port.owner.with(|owner| owner.failed(port.place));
     }
 }
 
@@ -117,7 +113,7 @@ async fn read_on(port: &Served, mut stop: oneshot::Receiver<()>) -> Over {
         if port.unanswered.any() {
             tokio::task::yield_now().await;
         }
-        match port.owner.with(|owner| owner.datagram(port.place, port.bind, read)) {
+        match port.owner.with(|owner| owner.datagram(port.place, read)) {
             Some(Decided::Sent(departure)) => send(port.owner, departure).await,
             Some(Decided::Dropped) => {}
             Some(Decided::Stale) | None => return Over::Asked,
