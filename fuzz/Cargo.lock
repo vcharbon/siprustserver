@@ -1784,6 +1784,7 @@ dependencies = [
  "lock-poison",
  "metric-catalogue",
  "metric-values",
+ "observe",
  "shared-loop",
  "sip-clock",
  "sip-ids",
