@@ -47,7 +47,7 @@ pub struct SecuredSide {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offered_on: Vec<String>,
     /// The keys the side's party was given before `ours`, which are none of
-    /// its own either; [`FORMER_MAX`] at most.
+    /// its own either; `FORMER_MAX` at most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub former: Vec<KeyName>,
 }
