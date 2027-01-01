@@ -4,7 +4,7 @@
  * names, or of the workspace `SIPRIG_WORKSPACE` names, whose file says how
  * they run there (`[fuzz]`).
  *
- *   siprig-fuzz --lane <id> [--calls <n>] [--cps <n>] [--cells <words>] [--seed <seed>] [--audio] [--job <id>]
+ *   siprig-fuzz --lane <id> [--calls <n>] [--cps <n>] [--cells <words>] [--seed <seed>] [--audio | --no-audio] [--job <id>]
  *
  * With no `--job` the run makes its own row. The binaries are found as
  * `fuzz-generator.ts` states.
@@ -45,10 +45,11 @@ const command = Command.make("siprig-fuzz", {
   cps: Flag.float("cps").pipe(Flag.withDescription("Calls a second"), Flag.withDefault(5)),
   cells: Flag.string("cells").pipe(Flag.withDescription("The cells to draw among, in the words of a draw (every cell where none is named)"), Flag.withDefault("")),
   seed: Flag.string("seed").pipe(Flag.withDescription("The seed the calls are drawn from"), Flag.withDefault("1")),
-  audio: Flag.boolean("audio").pipe(Flag.withDescription("The parties talk, and what each heard is judged"), Flag.withDefault(false)),
+  audio: Flag.boolean("audio").pipe(Flag.withDescription("The parties talk, and what each heard is judged (as the lane's file says where neither this nor --no-audio is given)"), Flag.optional),
   job: Flag.integer("job").pipe(Flag.withDescription("The fuzz job row this run closes"), Flag.optional)
-}, ({ job, lane, ...ask }) =>
+}, ({ audio, job, lane, ...drawn }) =>
   Effect.gen(function*() {
+    const asked = Option.getOrUndefined(audio)
     const launched = Option.getOrUndefined(job)
     const prepared = Effect.gen(function*() {
       yield* Effect.mapError(apply(process.env), ({ reason }) => reason)
@@ -64,7 +65,7 @@ const command = Command.make("siprig-fuzz", {
     const client = SchemaState.guarded(Client.layer).pipe(Layer.provide(StoreBinding.layer))
     const body = Effect.gen(function*() {
       const jobs = yield* Jobs.Service
-      const id = yield* JobStart.runningAs(launched, "fuzz", { lane, ...ask })
+      const id = yield* JobStart.runningAs(launched, "fuzz", { lane, ...drawn, audio: asked })
       const calls = Effect.gen(function*() {
         const catalog = yield* catalogOf(pack, manifest, of(process.env)?.root)
         const found = LaneCatalog.find(catalog, lane)
@@ -72,6 +73,7 @@ const command = Command.make("siprig-fuzz", {
         const fuzzed = FuzzLane.fuzzedOf(found)
         if (Result.isFailure(fuzzed)) return yield* Effect.fail(saying(fuzzed.failure))
         const binaries = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed.success, FuzzGenerator.binariesOf(process.env, CHECKOUT), process.env["PATH"] ?? ""), saying)
+        const ask = { ...drawn, audio: FuzzGenerator.isAudioChecked(fuzzed.success.fuzz, asked) }
         const deployment = deploymentOf(catalog, {
           replay: replayBinaryOf(process.env, CHECKOUT),
           runner: runnerBinaryOf(process.env, process.env[BIN_DIR_VARIABLE], CHECKOUT)

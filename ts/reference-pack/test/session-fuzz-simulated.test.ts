@@ -69,6 +69,22 @@ describe.skipIf(!served || skipping)("a fuzz job on a simulated lane", () => {
           .toEqual([[1, expect.stringContaining("media-lost")], [1, expect.stringContaining("status_400")]])
       })))
 
+  it("judges their audio where the lane states it and the job does not say otherwise, and says where it did not", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        yield* stating(place, `[fuzz]\ngenerator = "places-calls.mjs"\naudio = true\n`)
+        const { id } = yield* opened(place)
+        const over = (options: string) =>
+          valued(
+            place,
+            id,
+            `const over = yield* (yield* job((yield* fuzz({ lane: "paused", calls: 2, seed: 1${options} })).id)).ended()`,
+            `[over.audio, (yield* over.failures()).some(({ line }) => line.includes("media-lost")), (yield* over.log()).includes("audio not checked")]`
+          )
+        expect(yield* over("")).toEqual([true, true, false])
+        expect(yield* over(", audio: false")).toEqual([false, false, true])
+      })))
+
   it("does not pass calls asked to talk whose audio the program did not write", () =>
     onReference((place) =>
       Effect.gen(function*() {

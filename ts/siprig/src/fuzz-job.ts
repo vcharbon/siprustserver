@@ -29,9 +29,13 @@ const say = (line: string) => Console.log(`${VERB}: ${line}`)
 
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-/** The ways the calls of a judged run failed, as the job's log and page show them. */
-export const linesOf = ({ failed, placed, signatures }: FuzzRun.Judged): ReadonlyArray<string> => [
-  failed === 0 ? `${counted(placed, "call", "calls")}, none failed` : `${failed} of ${counted(placed, "call", "calls")} failed, in ${counted(signatures.length, "way", "ways")}`,
+/** What a run that did not judge what the parties of its calls heard says beside its result. */
+export const SILENT = "audio not checked"
+
+/** The ways the calls of a judged run failed, as the job's log and page show them, and whether their audio was `checked`. */
+export const linesOf = ({ failed, placed, signatures }: FuzzRun.Judged, { checked }: { readonly checked: boolean }): ReadonlyArray<string> => [
+  (failed === 0 ? `${counted(placed, "call", "calls")}, none failed` : `${failed} of ${counted(placed, "call", "calls")} failed, in ${counted(signatures.length, "way", "ways")}`) +
+  (checked ? "" : `, ${SILENT}`),
   ...signatures.map(({ count, line, seed }) => `  ${counted(count, "call", "calls")}, first seed ${seed}: ${line}`)
 ]
 
@@ -72,7 +76,7 @@ export const run = Effect.fn("FuzzJob.run")(function*(
   const read = yield* FuzzGenerator.ran(binaries.reader, ["judge", dir])
   if (read.code !== 0) return yield* new FuzzGenerator.GeneratorFailed({ detail: `the calls are not judged: ${read.said.trim()}` })
   const judged = yield* FuzzRun.judged(dir)
-  yield* Effect.forEach(linesOf(judged), say)
+  yield* Effect.forEach(linesOf(judged, { checked: ask.audio }), say)
   if (judged.failed > 0) yield* say(`each way, with a call drawn: ${path.join(dir, "TRIAGE.md")}`)
   return (judged.failed === 0 && died === undefined ? 0 : 1) satisfies ExitCode as ExitCode
 })

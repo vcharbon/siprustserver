@@ -43,6 +43,7 @@ class JobView implements JobInfo {
   readonly planned: number
   readonly page: string
   declare readonly waitsFor?: string
+  declare readonly audio?: boolean
   readonly #row: Jobs.Row
   readonly #read: Read
 
@@ -53,6 +54,8 @@ class JobView implements JobInfo {
     this.planned = progress.total
     this.page = pageOf(job.id)
     if (job.waitingOn !== null) this.waitsFor = job.waitingOn
+    const { audio } = job.args
+    if (job.kind === "fuzz" && typeof audio === "boolean") this.audio = audio
     this.#row = job
     this.#read = read
   }
@@ -61,7 +64,7 @@ class JobView implements JobInfo {
   get line(): string {
     const units = this.kind === "fuzz" ? "calls" : this.kind === "campaign" ? "cases" : "units"
     const lane = this.#row.lane === null ? "" : ` on ${this.#row.lane}`
-    return `job ${this.id}, ${this.kind}${lane}: ${this.state}, ${this.over} of ${this.planned} ${units} over${this.waitsFor === undefined ? "" : `, waits for ${this.waitsFor}`}`
+    return `job ${this.id}, ${this.kind}${lane}: ${this.state}, ${this.over} of ${this.planned} ${units} over${this.waitsFor === undefined ? "" : `, waits for ${this.waitsFor}`}${this.audio === false ? `, ${FuzzJob.SILENT}` : ""}`
   }
 
   ended(): Effect.Effect<JobInfo, JobUnread> {
