@@ -30,13 +30,14 @@ come back before it. Relayed between the parties, it runs only where both suppor
    or the peer, since `uac` and `uas` change with each transaction. The two deadlines are of the leg,
    and compared: a node that takes the call over holds both at their instants (L6).
 4. **We offer without choosing the refresher.** We honour the peer's choice, and take the role when
-   it makes none. A bare 2xx leaves it to us, at our interval.
+   it makes none. A bare 2xx leaves it to us, at our interval. Asked an interval under the
+   side's floor by a peer without `timer`, we run the floor (RFC 4028 §8.1).
 5. **A refresh is an UPDATE without a body**, when the peer's last `Allow` lists it. Otherwise it is
    a re-INVITE with the description the peer holds, byte for byte; once the peer has refused a later
    offer, that description leaves under the version after it. Neither reaches the other party, and the
    media relay is told of neither. One due while another exchange is open on the dialog waits 10 s.
 6. **A peer's UPDATE without a body is answered here.** Any offer is relayed, and its 2xx refreshes
-   both legs.
+   both legs; 11 says what becomes of one that reaches nobody.
 7. **A refresh that reached nobody, or drew no answer, is sent again 10 s later until the expiry**
    (D1). One answered with a refusal is sent again three times at most, 10 s later or at its
    `Retry-After` if longer; at once when a 422 states a floor, or as a re-INVITE when the peer serves
@@ -56,6 +57,12 @@ come back before it. Relayed between the parties, it runs only where both suppor
     (§16.7): our node is not the one out of service. A 408 is no answer to a non-INVITE (RFC 4320
     §4.2). 500 ends neither the dialog nor its usage (RFC 5057 §5.1), where 480 and 481 end one. A
     PRACK draws no answer. On a leg without a running timer the request ends the call, as before.
+
+    **A refresh is answered here instead, 200, where its offer changes nothing**: its sender's leg
+    has a running timer too, the offer describes the media the away party holds, received where it
+    was, and the description its sender holds answers it as it stands. That description is the
+    answer, and the sender's session alone is refreshed. Each party thus keeps its own session, and
+    the away party's expiry, which nothing of the other's moves, is the one that ends the call.
 
 ## Departures from the RFCs
 
@@ -84,6 +91,13 @@ come back before it. Relayed between the parties, it runs only where both suppor
   one written to a connection that then broke is such a request.
 - **L9.** A 2xx to an INVITE already refused 422, from a proxy that forked it, is not acknowledged
   when the second INVITE fails.
+- **L10.** While a party is away, an offer that changes anything (a hold, a codec, an address, or one
+  the held description does not answer as it stands) and a re-INVITE without an offer draw 500 and
+  refresh nothing. A sender that only ever asks these is ended by its own expiry.
+- **L11.** A caller answered before the callee (`promote-pem-to-200`) draws 491 to a re-INVITE or an
+  offer until the callee answers: at a short interval her own expiry may end the call before.
+- **L12.** At equal intervals our re-INVITE to one party and the relayed one of the other fall due
+  together. Each period one draws 491, and its retry passes.
 
 ## Considered
 
