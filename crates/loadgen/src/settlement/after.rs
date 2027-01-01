@@ -13,6 +13,7 @@ use rfc_rules::loss::LossFacts;
 use scenario_harness::{AgentBinder, JudgeState, LossRefusal};
 
 use super::hold::{Fold, Write};
+use super::verdict::Beside;
 use crate::class::{CallOutcome, ResultClass};
 use crate::driver::{LossViews, LossViewsSlot, SettledSlot};
 use crate::loss_store::LossStore;
@@ -23,11 +24,12 @@ use crate::scenarios::ScenarioId;
 
 /// What the record states beside the call's wire facts: the case of its
 /// class, the messages its tally holds when the record is written, the RFC
-/// findings of a failed call's audit, and the acts drawn and never sent.
+/// findings of a failed call's audit, `None` for none, and the acts drawn
+/// and never sent.
 pub(super) struct Producing {
     pub(super) tally: Arc<CallTally>,
     pub(super) case: String,
-    pub(super) beside: Vec<sip_net_testkit::RfcFinding>,
+    pub(super) beside: Option<Beside>,
     pub(super) unsent: Vec<String>,
 }
 
@@ -87,10 +89,11 @@ pub(super) fn outcome_write(
         let messages = producing.tally.snapshot();
         let record = match (sink, &facts) {
             (Some(sink), Some(facts)) => {
+                let beside = producing.beside.map(Beside::standing).unwrap_or_default();
                 let produced = Produced {
                     case: &case,
                     messages: &messages,
-                    beside: &producing.beside,
+                    beside: &beside,
                     unsent: &producing.unsent,
                 };
                 crate::outcome::write_call(&sink, id, facts, &outcome, ended_at_ms, &produced)
