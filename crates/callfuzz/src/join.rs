@@ -51,8 +51,8 @@ pub struct Joined {
 
 /// Whether `record` ran its call to an ending the call accepts
 /// (`producer_verdict` `ok:<branch>`, or `degraded:<branch>` for one with a
-/// failed exchange) with no failure in it but the refused in-dialog requests
-/// its draw asked for ([`Drawn::refusals`]), its final inside the bound its
+/// failed exchange) with no failure in it but those its draw asked for
+/// ([`unasked`]), its final inside the bound its
 /// draw states, widened by what its faults `costs` ([`late_final`]).
 pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) -> bool {
     unasked(record, draw).is_empty()
@@ -64,17 +64,26 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
 
 /// The failures of `record` its draw did not ask for: all but the refused
 /// in-dialog requests [`Drawn::refusals`] names, each on the requester's
-/// side, of its method and code, and of its body when the refusal names one.
+/// side, of its method and code, and of its body when the refusal names one,
+/// and but the unanswered ones of [`Drawn::unanswered`], one failure an entry.
 pub fn unasked(record: &Value, draw: Option<&Drawn>) -> Vec<Value> {
-    let asked = |f: &Value| {
+    let Some(draw) = draw else {
+        return record["failures"].as_array().cloned().unwrap_or_default();
+    };
+    let mut unanswered = draw.unanswered.clone();
+    let mut asked = |f: &Value| {
         let text = |k: &str| f[k].as_str();
+        let caller = f["leg"].is_null();
+        let Some(method) = text("method").filter(|_| text("kind") == Some("dialog_request")) else {
+            return false;
+        };
+        if f["code"].is_null() {
+            let left = unanswered.iter().position(|(by, m)| by.is(caller) && *m == method);
+            return left.map(|one| unanswered.swap_remove(one)).is_some();
+        }
         let body = text("body").and_then(|hex| u64::from_str_radix(hex, 16).ok());
         let code = f["code"].as_u64().and_then(|c| u16::try_from(c).ok());
-        let refused = text("method").zip(code);
-        text("kind") == Some("dialog_request")
-            && refused.is_some_and(|(method, code)| {
-                draw.is_some_and(|d| d.refuses(f["leg"].is_null(), method, code, body))
-            })
+        code.is_some_and(|code| draw.refuses(caller, method, code, body))
     };
     let failures = record["failures"].as_array().into_iter().flatten();
     failures.filter(|f| !asked(f)).cloned().collect()
@@ -166,6 +175,7 @@ mod tests {
             call_id: call_id.into(),
             desc: format!("draw {seed:#x}"),
             refusals: vec![(Requester::Caller, "INVITE", 488, None)],
+            unanswered: Vec::new(),
             final_within: None,
         }
     }
