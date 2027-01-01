@@ -47,9 +47,9 @@ const command = Command.make("siprig-fuzz", {
   seed: Flag.string("seed").pipe(Flag.withDescription("The seed the calls are drawn from"), Flag.withDefault("1")),
   audio: Flag.boolean("audio").pipe(Flag.withDescription("The parties talk, and what each heard is judged (as the lane's file says where neither this nor --no-audio is given)"), Flag.optional),
   job: Flag.integer("job").pipe(Flag.withDescription("The fuzz job row this run closes"), Flag.optional)
-}, ({ audio, job, lane, ...drawn }) =>
+}, ({ audio: said, job, lane, ...drawn }) =>
   Effect.gen(function*() {
-    const asked = Option.getOrUndefined(audio)
+    const asked = Option.getOrUndefined(said)
     const launched = Option.getOrUndefined(job)
     const prepared = Effect.gen(function*() {
       yield* Effect.mapError(apply(process.env), ({ reason }) => reason)
@@ -65,20 +65,25 @@ const command = Command.make("siprig-fuzz", {
     const client = SchemaState.guarded(Client.layer).pipe(Layer.provide(StoreBinding.layer))
     const body = Effect.gen(function*() {
       const jobs = yield* Jobs.Service
-      const id = yield* JobStart.runningAs(launched, "fuzz", { lane, ...drawn, audio: asked })
-      const calls = Effect.gen(function*() {
+      const read = yield* Effect.result(Effect.gen(function*() {
         const catalog = yield* catalogOf(pack, manifest, of(process.env)?.root)
         const found = LaneCatalog.find(catalog, lane)
         if (found === undefined) return yield* Effect.fail(new Error(LaneCatalog.unloadedRefusal(catalog, lane) ?? `there is no lane ${lane} (lanes: ${LaneCatalog.ids(catalog).join(", ")})`))
         const fuzzed = FuzzLane.fuzzedOf(found)
         if (Result.isFailure(fuzzed)) return yield* Effect.fail(saying(fuzzed.failure))
-        const binaries = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed.success, FuzzGenerator.binariesOf(process.env, CHECKOUT), process.env["PATH"] ?? ""), saying)
-        const ask = { ...drawn, audio: FuzzGenerator.isAudioChecked(fuzzed.success.fuzz, asked) }
+        return { catalog, fuzzed: fuzzed.success }
+      }))
+      const audio = Result.isSuccess(read) ? FuzzGenerator.isAudioChecked(read.success.fuzzed.fuzz, asked) : asked ?? false
+      const ask = { ...drawn, audio }
+      const id = yield* JobStart.runningAs(launched, "fuzz", { lane, ...ask })
+      const calls = Effect.gen(function*() {
+        const { catalog, fuzzed } = yield* Effect.fromResult(read)
+        const binaries = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed, FuzzGenerator.binariesOf(process.env, CHECKOUT), process.env["PATH"] ?? ""), saying)
         const deployment = deploymentOf(catalog, {
           replay: replayBinaryOf(process.env, CHECKOUT),
           runner: runnerBinaryOf(process.env, process.env[BIN_DIR_VARIABLE], CHECKOUT)
         })
-        return yield* FuzzJob.run(jobs, id, fuzzed.success, ask, binaries, FuzzJob.directoryOf(Job.jobDir(sessions, id))).pipe(
+        return yield* FuzzJob.run(jobs, id, fuzzed, ask, binaries, FuzzJob.directoryOf(Job.jobDir(sessions, id))).pipe(
           Effect.provide(LaneHosting.layerWith(deployment))
         )
       }).pipe(Effect.catch((error) => Effect.as(refused(error), 2 as const)))

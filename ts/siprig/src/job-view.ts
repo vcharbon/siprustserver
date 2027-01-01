@@ -1,5 +1,5 @@
 /** A job as a session's code reads it: its row, its log, and once it is over what it found. */
-import { Job } from "@sip/corpus"
+import { Job, JobLines } from "@sip/corpus"
 import { CampaignRuns, Jobs } from "@sip/store"
 import { Detached } from "@sip/toolchain"
 import type * as Context from "effect/Context"
@@ -64,7 +64,7 @@ class JobView implements JobInfo {
   get line(): string {
     const units = this.kind === "fuzz" ? "calls" : this.kind === "campaign" ? "cases" : "units"
     const lane = this.#row.lane === null ? "" : ` on ${this.#row.lane}`
-    return `job ${this.id}, ${this.kind}${lane}: ${this.state}, ${this.over} of ${this.planned} ${units} over${this.waitsFor === undefined ? "" : `, waits for ${this.waitsFor}`}${this.audio === false ? `, ${FuzzJob.SILENT}` : ""}`
+    return `job ${this.id}, ${this.kind}${lane}: ${this.state}, ${this.over} of ${this.planned} ${units} over${this.waitsFor === undefined ? "" : `, waits for ${this.waitsFor}`}${this.audio === false ? `, ${JobLines.SILENT}` : ""}`
   }
 
   ended(): Effect.Effect<JobInfo, JobUnread> {

@@ -187,6 +187,9 @@ caller = "127.0.0.2:5171"
 transfer = "127.0.0.3:5171"
 ```
 
+**A `fuzz` job names `--audio` or `--no-audio` on the line of its command.** A command of the pack's own
+for that kind takes both.
+
 **TypeScript.** Run the typecheck of the pack. It names each of these:
 
 | Message | Edit |

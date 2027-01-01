@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { FUZZ_BINARIES, skipping } from "./base-route.ts"
+import { base, FUZZ_BINARIES, skipping } from "./base-route.ts"
 import { asked, onReference, opened, type Place, valued } from "./session-harness.ts"
 
 const DATABASE = await scratch("session_fuzz_simulated_test")
@@ -83,6 +83,19 @@ describe.skipIf(!served || skipping)("a fuzz job on a simulated lane", () => {
           )
         expect(yield* over("")).toEqual([true, true, false])
         expect(yield* over(", audio: false")).toEqual([false, false, true])
+        expect(yield* asked(place, id, "over")).toMatchObject({ value: expect.stringContaining("audio not checked") })
+      })))
+
+  it("judges their audio as the lane states in a run by hand that does not say otherwise, its job told so", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        yield* stating(place, `[fuzz]\ngenerator = "places-calls.mjs"\naudio = true\n`)
+        const { id } = yield* opened(place)
+        const last = yield* valued(place, id, `const { id: last } = yield* fuzz({ lane: "paused", calls: 1, seed: 1 })\nyield* (yield* job(last)).ended()`, "last")
+        const byHand = (...said: ReadonlyArray<string>) => base({ workspace: place.workspace, database: DATABASE }, "fuzz-cli.ts", "--lane", "paused", "--calls", "2", "--seed", "1", ...said).said
+        expect(byHand()).toContain("media-lost")
+        expect(byHand("--no-audio")).toContain("audio not checked")
+        expect(yield* valued(place, id, "", `[(yield* job(${last + 1})).audio, (yield* job(${last + 2})).audio]`)).toEqual([true, false])
       })))
 
   it("does not pass calls asked to talk whose audio the program did not write", () =>

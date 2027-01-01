@@ -77,7 +77,7 @@ export interface JobInfo {
   readonly planned: number
   /** Whom it waits for. */
   readonly waitsFor?: string
-  /** Of a fuzz job: whether what the parties of its calls heard is judged. */
+  /** Of a fuzz job: whether it is to judge what the parties of its calls hear. */
   readonly audio?: boolean
   readonly page: string
   /** This job, read again once it is over. */

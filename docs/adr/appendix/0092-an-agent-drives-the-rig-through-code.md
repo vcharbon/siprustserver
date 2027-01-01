@@ -112,7 +112,7 @@ campaign.start(nameOrFiles, { lanes? }): Effect<StartedJob, JobRefused>
 fuzz({ lane, cells?, calls?, cps?, seed?, audio? }): Effect<StartedJob, JobRefused>
 job(id): Effect<JobInfo, JobUnread>
 
-interface JobInfo { id: number; kind: string; over: number; planned: number; waitsFor?: string; page: string
+interface JobInfo { id: number; kind: string; over: number; planned: number; waitsFor?: string; audio?: boolean; page: string
   state: "queued" | "running" | "done" | "failed" | "stopped" | "died"
   ended(): Effect<JobInfo, JobUnread>;  log(lines?): Effect<string, JobUnread>
   result(): Effect<ReadonlyArray<RunResult>, JobUnread>       // of a campaign, one per lane

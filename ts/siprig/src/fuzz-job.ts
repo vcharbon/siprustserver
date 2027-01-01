@@ -8,7 +8,7 @@
 import { progressOf } from "@sip/campaign-runner/job"
 import type { ExitCode } from "@sip/campaign-runner/run"
 import { Connections } from "@sip/contracts"
-import { Locks } from "@sip/corpus"
+import { JobLines, Locks } from "@sip/corpus"
 import type { Jobs } from "@sip/store"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -29,13 +29,10 @@ const say = (line: string) => Console.log(`${VERB}: ${line}`)
 
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-/** What a run that did not judge what the parties of its calls heard says beside its result. */
-export const SILENT = "audio not checked"
-
 /** The ways the calls of a judged run failed, as the job's log and page show them, and whether their audio was `checked`. */
 export const linesOf = ({ failed, placed, signatures }: FuzzRun.Judged, { checked }: { readonly checked: boolean }): ReadonlyArray<string> => [
   (failed === 0 ? `${counted(placed, "call", "calls")}, none failed` : `${failed} of ${counted(placed, "call", "calls")} failed, in ${counted(signatures.length, "way", "ways")}`) +
-  (checked ? "" : `, ${SILENT}`),
+  (checked ? "" : `, ${JobLines.SILENT}`),
   ...signatures.map(({ count, line, seed }) => `  ${counted(count, "call", "calls")}, first seed ${seed}: ${line}`)
 ]
 
