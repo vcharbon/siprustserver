@@ -74,13 +74,33 @@ wait unread.
 
 ### 5. The order of a datagram's steps
 
-Port, authentication, source and learning, activity, forwarding. One rule says which addresses the
-relay sends to, for a source learned as for an address stated: never its own, the unspecified one, a
-multicast or broadcast one, or port 0. The one exception closes a side. A datagram refused at a step
-changes nothing a later one owns: none that fails its authentication may teach the relay a source or
-keep a session alive. The core takes the datagram's bytes for that step, which passes every datagram
-today. A datagram that leaves protected is protected after the verdict and before its send, by the
-same task, under keys its session holds.
+Port, the source of a side whose source is stated, authentication and the replay window, learning,
+activity, forwarding. One rule says which addresses the relay sends to, for a source learned as for
+an address stated: never its own, the unspecified one, a multicast or broadcast one, or port 0. The
+one exception closes a side. A datagram refused at a step changes nothing a later one owns. A wrong
+source is dropped before any cipher, so a flood from elsewhere costs a stated side a comparison; one
+from the stated address, or at a learned side, costs four tags a datagram at most.
+
+A datagram that leaves protected is sealed in the step that sends it, not in the one that decides
+it: what waits holds the plain bytes and the epoch of the side's keys, and is never sealed under the
+keys of another epoch. Each key of the relay's own opens one context, whatever is stated after. Under
+it a source keeps its index until the key goes. One that starts its numbers again under its SSRC goes
+on from the highest sent, in a header rewritten for that alone, once the next number confirms it and
+what it was has been silent 100 ms (provisional). Until then its datagrams are dropped, and none is
+held. Of two sources in turns under one SSRC, the first alone is sent.
+
+A party's key keeps its context for the session's life, 32 of them a side (provisional), so a
+recording is refused after any renewal or move. Stated limits:
+
+- A party that moves, keeps its key and starts its rollover counters again is not heard once it was
+  past its first rollover: RFC 4568 §7.1.4 has it change its key.
+- A loss of 2^15 packets of a source leaves it unheard until its counters start again under a new key.
+- A source that starts again fewer than 100 numbers behind where it was is refused until it passes
+  the highest sent.
+- A learned secured side has no window: it follows each newest authentic datagram. One who delivers
+  the party's datagrams before the party does receives what is sent to it, sealed, until the next.
+- Receiver reports cross as they are, so toward a renumbered source they name the numbers it left
+  under.
 
 ### 6. The relay knows neither SIP nor the B2BUA
 
