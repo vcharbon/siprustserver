@@ -154,6 +154,7 @@ impl Unprotector {
         session.check_mki(mki)?;
         session.budget.check()?;
         let source = sources.find(ssrc)?;
+        let highest = source.and_then(|received| received.rtp.highest());
         let (first, other) = match source {
             Some(received) => received.indices(seq)?,
             None => first_indices(seq, None),
@@ -168,8 +169,9 @@ impl Unprotector {
         opened?;
 
         session.budget.spend_rtp();
+        let newest = highest.is_none_or(|highest| index > highest);
         sources.take(ssrc).rtp.take(index);
-        Ok(Taken { len: plain_len, newest: true })
+        Ok(Taken { len: plain_len, newest })
     }
 
     /// Unprotects the SRTCP packet `packet` in place, and answers the RTCP
@@ -205,8 +207,9 @@ impl Unprotector {
         transform.open(&Located { ssrc, index, clear: Clear::Rtcp(header, *word) }, body, tag)?;
 
         session.budget.spend_rtcp();
+        let newest = window.highest().is_none_or(|highest| index > highest);
         sources.take(ssrc).rtcp.take(index);
-        Ok(Taken { len: plain_len, newest: true })
+        Ok(Taken { len: plain_len, newest })
     }
 }
 

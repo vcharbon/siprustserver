@@ -2,9 +2,9 @@
 //! and the SDES key parameters that carry a key (RFC 4568).
 //!
 //! - A [`Protector`] sends under one [`MasterKey`], an [`Unprotector`]
-//!   receives under one. Each takes its key by value: a key of this crate
-//!   opens one context, since two senders under one key spend each index
-//!   twice (RFC 3711 §9.1).
+//!   receives under one. The sender takes its key by value, so a key of this
+//!   crate opens one: two senders under one key spend each index twice
+//!   (RFC 3711 §9.1). A receiver may borrow it.
 //! - Both work in the caller's buffer. A packet of a source already known
 //!   allocates nothing, but for the first it is heard by under a new key.
 //! - A [`Refusal`] changes no state and leaves no plaintext: the caller's
@@ -13,6 +13,10 @@
 //!   (RFC 4568 §6.4). A receiver takes a source it first hears at counter 0,
 //!   or at 1 with a number under 2^15. One first heard later it refuses for
 //!   good, as [`Refusal::AuthenticationFailed`].
+//! - A receiver tells the counter from the packet's number alone: a loss of
+//!   2^15 packets of a source or more, 11 minutes at 50 a second, leaves it
+//!   guessed wrong, and the source refused until its counters start again under
+//!   a new key.
 //! - A new description of the session: under the same key, which
 //!   [`Protector::holds`] and [`Unprotector::holds`] tell, the context is kept,
 //!   and `restated` takes another MKI or lifetime; under another key, `rekeyed`
@@ -21,6 +25,10 @@
 //!   sends from another address or port (RFC 4568 §7.1.4). Its own key is the
 //!   one that MUST change. A peer that moved is given a new key of ours too: its
 //!   new endpoint may not hold our counters.
+//! - A peer that moved and repeats its key: a receiver may keep its context,
+//!   which refuses all it took before and, for good, a peer that started its
+//!   counters again; or open another with `new`, which hears that peer and takes
+//!   a recording of it once more.
 //! - What the caller owes: a master key of its own per direction and per
 //!   session, and random (RFC 3711 §9.1), given to one context. This crate sees
 //!   a key given twice only through `holds` and along one line of `rekeyed`.
