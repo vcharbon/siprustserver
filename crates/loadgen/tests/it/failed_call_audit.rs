@@ -94,7 +94,7 @@ impl ActorScenario for NeverEstablished {
         let bob = ActorSpec {
             role: "bob",
             agent: env.bob.clone(),
-            disposition: self.callee.clone(),
+            disposition: self.callee,
             media: MediaState::answer(ANSWER_SDP),
             goals: bob_goals,
             invite_targets: vec![],
