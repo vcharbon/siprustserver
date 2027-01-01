@@ -9,6 +9,8 @@ mod beside;
 mod callers;
 mod connections;
 mod connections_far_end;
+mod connections_not_accepted;
+mod connections_not_secured;
 mod connections_turned_away;
 mod gate;
 mod keys;

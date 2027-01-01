@@ -98,3 +98,37 @@ fn a_run_waits_for_a_party_disconnected_as_it_starts_and_the_gates_say_it_is() {
     assert!(not_open[0]["why"].as_str().is_some_and(|why| !why.is_empty()), "{gates}");
     assert_eq!(batch.told().get("notOpen"), None, "{}", batch.told());
 }
+
+/// Three cells of one run, one after another: the way is taken away once the first settled,
+/// and given back once the second has its verdict. The second could send nothing: it is the
+/// environment's, and says which end closed the connection it had none of.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn a_cell_whose_party_cannot_send_is_no_failure_of_the_system() {
+    let mut lane = Lane::from_tls("over-outage", 104, false);
+    let rt = runtime();
+    let _node = rt.block_on(lane.places.node(Sends::to_bob(Transport::Udp), false));
+    let way = rt.block_on(Way::to(lane.places.tls));
+    (lane.ingress, lane.called_side) = (way.at, None);
+    lane.parties[0]["outsides"] = json!([format!("{NAME}@{}", way.at)]);
+
+    let (batch, _) = lane.ran(&lane.calls(), Pace::OneSettledAtATime, &mut |line| {
+        if is_line_of(line, "settled", 0) {
+            way.is_open.send_replace(false);
+            std::thread::sleep(AWAY);
+        }
+        if is_line_of(line, "settled", 1) || is_line_of(line, "cell", 1) {
+            way.is_open.send_replace(true);
+            std::thread::sleep(AWAY);
+        }
+    });
+
+    assert_eq!(batch.ran.exits(), [0, 3, 0], "{:#?}\n{}", batch.ran.lines, batch.ran.stderr);
+    let cell = batch.ran.lines.iter().filter_map(|line| line.get("cell")).nth(1).expect("a line");
+    let said = cell["summary"].as_str().expect("its summary");
+    let who = format!("{} had no connection to {}", lane.at(ALICE), way.at);
+    assert!(said.contains(&who) && said.contains("INVITE"), "{said}");
+    assert!(said.contains("closed by the other end"), "{said}");
+    let met = std::fs::read_to_string(batch.ran.bundles[1].join("connections.jsonl"));
+    assert!(met.expect("its connections").contains("\"closed\""));
+}

@@ -491,6 +491,8 @@ mod counted;
 #[cfg(test)]
 mod kept;
 #[cfg(test)]
+mod outage;
+#[cfg(test)]
 mod tests {
     use super::*;
 
