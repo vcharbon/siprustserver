@@ -99,9 +99,11 @@ impl Beside for Talking {
         if call.id != CELL_ID {
             return Ok(None);
         }
-        let Some(drawn) = self.cells.audio_of(self.cells.coming(call.token)) else {
+        let number = self.cells.number_of(call.token);
+        let Some(drawn) = self.cells.audio_of(self.cells.seed_at(number)) else {
             return Ok(None);
         };
+        let drawn = drawn.numbered(number);
         if !call.binder.is_recording() {
             return Err("its audio is judged off its recording, and it is not recorded".into());
         }

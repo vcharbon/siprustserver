@@ -61,6 +61,8 @@ pub struct Drawn {
     pub(crate) moves: Option<Move>,
     /// The call's: what its parties' numbers, paths and voices are drawn from.
     pub(super) seed: u64,
+    /// The call's among those of its run, whose keys are then its own.
+    pub(super) number: u64,
     notes: Vec<Note>,
     lasts_ms: u64,
     change_gap: Gap,
@@ -259,11 +261,18 @@ impl Drawn {
             refers,
             moves,
             seed,
+            number: 0,
             notes,
             lasts_ms,
             change_gap: config.change_gap,
             last_ms,
         }
+    }
+
+    /// This, of the call `number` of its run: of two drawn from one seed, each
+    /// states keys of its own.
+    pub fn numbered(self, number: u64) -> Self {
+        Self { number, ..self }
     }
 
     /// The party that moves its audio, by its role, and whether the port it

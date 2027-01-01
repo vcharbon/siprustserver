@@ -28,3 +28,10 @@ async fn stated(drawn: Drawn, rtp_base: u16) -> String {
 async fn a_call_states_the_same_keys_from_any_port() {
     assert_eq!(stated(drawn(7, &[]), 40_000).await, stated(drawn(7, &[]), 40_100).await);
 }
+
+/// Each call of a run that replays one seed states keys of its own.
+#[tokio::test(start_paused = true)]
+async fn two_calls_of_one_seed_state_other_keys() {
+    let [one, other] = [1, 2].map(|number| stated(drawn(7, &[]).numbered(number), 40_000));
+    assert_ne!(one.await, other.await);
+}

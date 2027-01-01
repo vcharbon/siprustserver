@@ -180,7 +180,7 @@ impl Audio {
             plan.seed = Some(drawn.seed);
             plan.srtp = srtp.end(plan.leg == CALLEE).map(|end| LegSrtp {
                 suites: end.suites(),
-                nonce: format!("{:#x}/{rtp_base}", drawn.seed),
+                nonce: format!("{:#x}/{}", drawn.seed, drawn.number),
             });
         }
         let (booked, taping) = (BTreeMap::new(), !by.is_packets());

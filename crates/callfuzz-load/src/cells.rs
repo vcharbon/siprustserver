@@ -125,9 +125,14 @@ impl Cells {
         call_seed(self.config.run_seed, self.config.call_seed, &format!("cell-{nth}"))
     }
 
+    /// The number of the call `token`, not built yet, among the run's.
+    pub fn number_of(&self, token: &str) -> u64 {
+        self.placed.of(token, false)
+    }
+
     /// The seed the call `token`, not built yet, will draw from.
     pub fn coming(&self, token: &str) -> u64 {
-        self.seed_at(self.placed.of(token, false))
+        self.seed_at(self.number_of(token))
     }
 
     /// What the parties of the call of `seed` say, where it carries audio.
