@@ -240,3 +240,18 @@ async fn a_key_the_side_had_is_refused() {
     first_relay.close().await.unwrap();
     second_relay.close().await.unwrap();
 }
+
+/// Its session's id is this one's, as of two names with one hash.
+#[tokio::test(start_paused = true)]
+async fn a_name_whose_session_another_name_holds_is_refused_and_ends_nothing() {
+    let relay = relay();
+    let session = RelayAnchor::relay_session(CALL);
+    for side in [Side::A, Side::B] {
+        relay.open(session, "another", side).await.unwrap();
+    }
+    let refused = securing(&relay).open(&Open::new(CALL, PAIR)).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let names = relay.names().await.unwrap();
+    assert!(names.held.contains("another") && names.released == 0, "{names:?}");
+    relay.close().await.unwrap();
+}
