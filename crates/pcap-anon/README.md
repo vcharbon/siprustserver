@@ -83,15 +83,15 @@ The tool does not handle these. Read the output before it leaves your hands:
   `hex`, `ascii`, `text` and `base64`.** It stays in clear, and `--verify`
   does not search it. Where the run reports `UUI skipped` above 0, read those
   headers before you share the file.
-- **The SDP lines that set up the media.** In a `k=` line and in the
-  attributes listed as `MEDIA_ATTRIBUTES` in
-  [src/rewrite/fields.rs](src/rewrite/fields.rs), the addresses and the host
-  names become fakes, and so does a name the capture also shows elsewhere.
-  The rest stays in clear, and `--verify` does not report it: the media keys
-  (`k=`, `a=crypto`), the ICE credentials (`a=ice-ufrag`, `a=ice-pwd`), the
-  certificate fingerprint (`a=fingerprint`), the stream names (`a=msid`,
-  `a=mid`), the codec parameters (`a=fmtp`), and the SSRC with its CNAME
-  (`a=ssrc`), which can hold a user name or a phone number.
+- **The SDP lines that set up the media**: `k=` and the attributes listed as
+  `MEDIA_ATTRIBUTES` in [src/rewrite/fields.rs](src/rewrite/fields.rs). Only
+  the IP addresses in them become fakes, as elsewhere. These stay in clear,
+  and `--verify` does not report them: the media keys (`k=`, `a=crypto`), the
+  ICE credentials (`a=ice-ufrag`, `a=ice-pwd`), the certificate fingerprint
+  (`a=fingerprint`), the stream names (`a=msid`, `a=mid`), the codec
+  parameters (`a=fmtp`), the URL of an `a=extmap`, and the SSRC with its CNAME
+  (`a=ssrc`). Any of them can hold a name or a phone number. A host name stays
+  too, but elsewhere than in `a=extmap` `--verify` refuses the document for it.
 - A user part under four digits, such as a short code (`sip:118@...`).
 - An identity that a peer typed into protocol text, for example a name in a
   reason phrase.

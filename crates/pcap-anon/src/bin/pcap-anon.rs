@@ -52,10 +52,11 @@ peer can hold, the profile's too, for a document that leaves the network (--all-
 
 Left in clear: a User-to-User payload with no `encoding` parameter, or one the tool does not
 read. --verify does not search it. Where the run reports `UUI skipped` above 0, read those
-headers before the file is shared. So do the media keys, the ICE credentials, the certificate
-fingerprint and the CNAME of an SDP body (k=, a=crypto, a=ice-ufrag, a=ice-pwd, a=fingerprint,
-a=ssrc), which --verify does not report. The document also keeps each RTP stream's SSRC, packet
-counts and instants. The crate's README lists what else a shared capture shows.
+headers before the file is shared. Also left in clear, and not reported by --verify: the media
+keys, ICE credentials, certificate fingerprint, stream names and CNAME of an SDP body (k=,
+a=crypto, a=ice-ufrag, a=ice-pwd, a=fingerprint, a=msid, a=mid, a=ssrc). The document also keeps
+each RTP stream's SSRC, packet counts and instants. The crate's README lists what else a shared
+capture shows.
 
 A document already anonymised is refused: start again from the raw capture and its seed.
 `sipflow --to-pcap` turns the output back into a capture.";
