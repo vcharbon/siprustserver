@@ -1,15 +1,16 @@
 //! What a later exchange of a dialog settled stays in force past the
 //! INVITE's 2xx (RFC 3261 §13.2.1, RFC 3311 §5), and each dialog is held to
-//! its own exchanges alone.
+//! its own exchanges alone. A refusal undoes what its own request settled and
+//! nothing else (RFC 3264 §8).
 
 use std::time::Duration;
 
-use pivot_interpreter::Dir;
+use pivot_interpreter::{Carrier, Dir};
 use scenario_harness::Turn;
 use srtp::{Protector, Suite, Unprotector};
 
 use super::end_tests::*;
-use crate::media::fold::tests::{answer, invite, message};
+use crate::media::fold::tests::{answer, invite, message, sdp};
 
 const SUITE: Suite = Suite::AeadAes128Gcm;
 
@@ -144,4 +145,129 @@ async fn a_key_changed_in_an_early_dialog_is_given_up_at_once() {
     let (run, trace) = end.ended().await;
     assert_eq!(recorded_to(&trace, PARTY), 25, "heard for 500 ms");
     assert_eq!(named(&failures(&run, &trace)), ["media-not-secured"]);
+}
+
+/// The party's UPDATE crosses the system's re-INVITE with no offer, and is
+/// accepted before the party refuses that: its key stays.
+#[tokio::test(start_paused = true)]
+async fn a_refused_reinvite_with_no_offer_leaves_the_party_s_change() {
+    let end = End::under(&[SUITE]).await;
+    let first = read(&end.offers()).1;
+    end.answered(1, &keyed(7, "30000"));
+    let again = end.writes("a=ptime:20\r\n", Turn::Offer);
+    let second = read(&again).1;
+    end.crosses(Dir::Out, &update(2, &again));
+    end.crosses(Dir::In, &invite(1, true, ""));
+    end.crosses(Dir::In, &answer(200, "2 UPDATE", &keyed(7, "30000")));
+    end.crosses(Dir::Out, &answer(491, "1 INVITE", ""));
+    end.talks();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let said = end.taken();
+    let mut by = Unprotector::new(key_of(&first[0]), places()).rekeyed(key_of(&second[0])).unwrap();
+    let opened = said.iter().filter(|wire| by.unprotect_rtp(&mut wire.to_vec()).is_ok()).count();
+    assert!(said.len() >= 10, "{} packets", said.len());
+    assert_eq!(opened, said.len(), "under the party's second key");
+}
+
+/// The party's re-INVITE with no offer, still open once the system's UPDATE to
+/// its key 8 is settled; `is_first` where the UPDATE was sent before it.
+async fn crossed_by_an_update(is_first: bool) -> End {
+    let end = End::under(&[SUITE]).await;
+    end.offers();
+    end.answered(1, &keyed(7, "30000"));
+    let mut requests = [(Dir::Out, invite(2, true, "")), (Dir::In, update(1, &keyed(8, "30000")))];
+    if is_first {
+        requests.reverse();
+    }
+    requests.iter().for_each(|(dir, wire)| end.crosses(*dir, wire));
+    let own = end.carried(Carrier::Response("UPDATE"), &sdp(PARTY, "0", ""));
+    end.crosses(Dir::Out, &answer(200, "1 UPDATE", &own));
+    end
+}
+
+/// The party answers in a `method` the offer the re-INVITE's response made.
+fn answers_late(end: &End, method: &str) {
+    let own = end.carried(Carrier::Request(method), &sdp(PARTY, "0", ""));
+    let first = format!("{method} sip:x@192.0.2.1 SIP/2.0");
+    let cseq = if method == "ACK" { 2 } else { 3 };
+    end.crosses(Dir::Out, &message(&first, &format!("{cseq} {method}"), true, &own));
+}
+
+/// The system goes on under its key `byte`, and all of it is heard.
+async fn goes_on_under(end: End, byte: u8) {
+    let mut by = Protector::new(key(SUITE, byte), places());
+    end.sent((1..=100).map(|seq| protected(&mut by, &packet(0xB, seq)))).await;
+    let (run, trace) = end.ended().await;
+    assert_eq!(recorded_to(&trace, PARTY), 100, "heard, {:?}", srtp_of(&run));
+    assert_eq!(named(&failures(&run, &trace)), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_reinvite_with_no_offer_leaves_the_system_s_change() {
+    for is_first in [true, false] {
+        let end = crossed_by_an_update(is_first).await;
+        end.crosses(Dir::In, &answer(491, "2 INVITE", ""));
+        goes_on_under(end, 8).await;
+    }
+}
+
+/// An offer in the 200 is later than the exchange that came before it,
+/// though its INVITE is not; a 183 that is not reliable and states the same
+/// makes none (RFC 3261 §13.2.1).
+#[tokio::test(start_paused = true)]
+async fn a_late_offer_settles_after_the_exchange_its_invite_crossed() {
+    let end = crossed_by_an_update(false).await;
+    end.crosses(Dir::In, &answer(200, "2 INVITE", &keyed(9, "30000")));
+    answers_late(&end, "ACK");
+    goes_on_under(end, 9).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_offer_told_before_the_exchange_is_made_in_the_200() {
+    let end = End::under(&[SUITE]).await;
+    end.offers();
+    end.answered(1, &keyed(7, "30000"));
+    end.crosses(Dir::Out, &invite(2, true, ""));
+    end.crosses(Dir::In, &answer(183, "2 INVITE", &keyed(9, "30000")));
+    end.crosses(Dir::In, &update(1, &keyed(8, "30000")));
+    let own = end.carried(Carrier::Response("UPDATE"), &sdp(PARTY, "0", ""));
+    end.crosses(Dir::Out, &answer(200, "1 UPDATE", &own));
+    end.crosses(Dir::In, &answer(200, "2 INVITE", &keyed(9, "30000")));
+    answers_late(&end, "ACK");
+    goes_on_under(end, 9).await;
+}
+
+/// The re-INVITE refused after its late offer was answered gives back the
+/// session that exchange changed, not the one the INVITE found.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_undoes_the_late_offer_the_prack_answered() {
+    for is_first in [true, false] {
+        let end = crossed_by_an_update(is_first).await;
+        end.crosses(Dir::In, &answer(183, "2 INVITE", &keyed(9, "30000")));
+        answers_late(&end, "PRACK");
+        end.crosses(Dir::In, &answer(488, "2 INVITE", ""));
+        goes_on_under(end, 8).await;
+    }
+}
+
+/// What a message of no offer/answer exchange states is a capability (RFC
+/// 3261 §11.2, §13.2.1): RTP or another key in it changes nothing and fails
+/// nothing.
+#[tokio::test(start_paused = true)]
+async fn a_description_outside_the_exchanges_settles_nothing() {
+    for method in ["OPTIONS", "INFO"] {
+        for theirs in [sdp(SYSTEM, "0", ""), keyed(9, "30020")] {
+            let end = End::under(&[SUITE]).await;
+            end.offers();
+            end.answered(1, &keyed(7, "30000"));
+            let first = format!("{method} sip:x@192.0.2.1 SIP/2.0");
+            let (asked, told) = (format!("2 {method}"), format!("1 {method}"));
+            end.crosses(Dir::Out, &message(&first, &asked, true, ""));
+            end.crosses(Dir::In, &answer(200, &asked, &theirs));
+            end.crosses(Dir::In, &message(&first, &told, true, &theirs));
+            let own = end.carried(Carrier::Response(method), &sdp(PARTY, "0", ""));
+            end.crosses(Dir::Out, &answer(200, &told, &own));
+            goes_on_under(end, 7).await;
+        }
+    }
 }

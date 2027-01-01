@@ -58,6 +58,22 @@ enum Event {
     Offered { on: usize, far: Far, own: Own, accepted: bool },
     /// The party does, on the dialog in use.
     Offers { own: Own, accepted: bool },
+    /// A re-INVITE with no offer, of the party or of the system.
+    Unoffered { by_party: bool, then: Then },
+}
+
+/// What comes of a re-INVITE with no offer: an UPDATE of the other side is
+/// settled while it is open, and it is refused, or its 2xx offers and the ACK
+/// answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    /// The UPDATE was sent after it.
+    Refused,
+    /// The UPDATE was sent before it.
+    OvertakenAndRefused,
+    /// No UPDATE crossed it.
+    Accepted,
+    CrossedAndAccepted,
 }
 
 /// A description of either side: what tells its text, and its port.
@@ -151,6 +167,13 @@ impl Model {
                 Event::Offers { own: Own::Moved, accepted: false },
             ]);
         }
+        if self.accepted {
+            let refused = [Then::Refused, Then::OvertakenAndRefused];
+            let accepted = [Then::Accepted, Then::CrossedAndAccepted];
+            let then = || refused.into_iter().chain(accepted);
+            let of = |by_party| then().map(move |then| Event::Unoffered { by_party, then });
+            events.extend([true, false].into_iter().flat_map(of));
+        }
         events.extend((!self.accepted).then_some(Event::AskedAgain));
         events
     }
@@ -207,6 +230,9 @@ struct Call {
     /// The latest request number of either side.
     cseq: u32,
     invite: u32,
+    /// A re-INVITE with no offer on its way, its way and number: it crosses
+    /// the leg after the next request.
+    overtaken: Option<(Dir, u32)>,
     sending: BTreeMap<u8, Protector>,
     receiving: BTreeMap<String, Unprotector>,
     /// The party's key in force on each dialog.
@@ -241,6 +267,7 @@ impl Call {
             offer: String::new(),
             cseq: 0,
             invite: 0,
+            overtaken: None,
             sending: BTreeMap::new(),
             receiving: BTreeMap::new(),
             ours: [None, None],
@@ -359,24 +386,17 @@ impl Call {
     }
 
     /// The system's offer on `on` and the party's answer.
-    fn offered(&mut self, on: usize, far: Far, own: Own, accepted: bool) {
+    fn offered(&mut self, on: usize, (far, own): (Far, Own), by: (&str, bool), accepted: bool) {
         let mut dialog = self.model.dialogs[on].clone().expect("a dialog");
         let before = dialog.far;
         dialog.far = self.model.far(&dialog, far);
         dialog.own = self.model.text(dialog.own, own);
         let (offer, cseq) = (of_system(dialog.far), self.next_cseq());
-        let (method, is_early) = self.offering();
+        let (method, is_early) = by;
         let request = format!("{method} sip:a@192.0.2.10 SIP/2.0");
         self.crosses(Dir::In, &request, (cseq, method), Some(on), &offer);
-        let answer = self.leg.keyed(&of_party(dialog.own), Turn::Answer(offer.as_bytes()));
-        self.states_no_key_that_served(Some(on), &answer);
-        let params = read(&answer).1.remove(0).2;
-        let is_same = self.ours[on].as_ref() == Some(&params);
-        match far {
-            Far::Kept => assert!(is_same, "a session refreshed keeps its key"),
-            Far::Moved => assert!(!is_same, "the system moved and the party's key is the same"),
-            Far::Rekeyed | Far::Back => {}
-        }
+        self.overtakes(on);
+        let (answer, params) = self.answer_to(on, far, dialog.own, &offer);
         if is_early {
             self.crosses(Dir::Out, "SIP/2.0 183 Reason", (cseq, method), Some(on), &answer);
         }
@@ -393,11 +413,24 @@ impl Call {
         self.settles(on, dialog, before);
     }
 
-    /// The party's offer on the dialog in use and the system's answer.
-    fn offers(&mut self, own: Own, accepted: bool) {
-        let on = self.model.used;
-        let mut dialog = self.model.dialogs[on].clone().expect("a dialog");
-        dialog.own = self.model.text(dialog.own, own);
+    /// The party's answer of the text `own` to `offer`, which changes the
+    /// system's side by `far`, and the key in it.
+    fn answer_to(&self, on: usize, far: Far, own: Text, offer: &str) -> (String, String) {
+        let answer = self.leg.keyed(&of_party(own), Turn::Answer(offer.as_bytes()));
+        self.states_no_key_that_served(Some(on), &answer);
+        let params = read(&answer).1.remove(0).2;
+        let is_same = self.ours[on].as_ref() == Some(&params);
+        match far {
+            Far::Kept => assert!(is_same, "a session refreshed keeps its key"),
+            Far::Moved => assert!(!is_same, "the system moved and the party's key is the same"),
+            Far::Rekeyed | Far::Back => {}
+        }
+        (answer, params)
+    }
+
+    /// The party's offer on `on`, its side of `dialog` changed by `own`; the
+    /// system's answer, and the party's key it takes.
+    fn offer_of(&self, on: usize, dialog: &Dialog, own: Own) -> (String, String, String) {
         let offer = self.leg.keyed(&of_party(dialog.own), Turn::Offer);
         self.states_no_key_that_served(Some(on), &offer);
         let (answer, params) = Self::answering(dialog.far, &offer);
@@ -405,9 +438,19 @@ impl Call {
         if own != Own::Kept || self.is_only_one_of(on, dialog.own.0) {
             assert_eq!(is_same, own == Own::Kept, "{own:?}: one description, one key");
         }
-        let (cseq, (method, is_early)) = (self.next_cseq(), self.offering());
+        (offer, answer, params)
+    }
+
+    /// The party's offer on the dialog in use and the system's answer.
+    fn offers(&mut self, own: Own, (method, is_early): (&str, bool), accepted: bool) {
+        let on = self.model.used;
+        let mut dialog = self.model.dialogs[on].clone().expect("a dialog");
+        dialog.own = self.model.text(dialog.own, own);
+        let (offer, answer, params) = self.offer_of(on, &dialog, own);
+        let cseq = self.next_cseq();
         let request = format!("{method} sip:b@192.0.2.1 SIP/2.0");
         self.crosses(Dir::Out, &request, (cseq, method), Some(on), &offer);
+        self.overtakes(on);
         if is_early {
             self.crosses(Dir::In, "SIP/2.0 183 Reason", (cseq, method), Some(on), &answer);
         }
@@ -421,6 +464,55 @@ impl Call {
         self.crosses(Dir::In, "SIP/2.0 200 OK", (cseq, method), Some(on), &answer);
         self.has(on, params, dialog.own.0);
         let before = dialog.far;
+        self.settles(on, dialog, before);
+    }
+
+    /// The re-INVITE with no offer that was on its way crosses the leg.
+    fn overtakes(&mut self, on: usize) {
+        if let Some((dir, cseq)) = self.overtaken.take() {
+            let first = "INVITE sip:c@example.com SIP/2.0";
+            self.crosses(dir, first, (cseq, "INVITE"), Some(on), "");
+        }
+    }
+
+    /// A re-INVITE with no offer on the dialog in use, and what comes of it:
+    /// the system's offers change its key or its port, the party's its text
+    /// or its port.
+    fn unoffered(&mut self, by_party: bool, then: Then) {
+        let (on, cseq) = (self.model.used, self.next_cseq());
+        let (asks, answers) = if by_party { (Dir::Out, Dir::In) } else { (Dir::In, Dir::Out) };
+        let invite = (cseq, "INVITE");
+        self.overtaken = Some((asks, cseq));
+        if then != Then::OvertakenAndRefused {
+            self.overtakes(on);
+        }
+        if then != Then::Accepted {
+            let update = ("UPDATE", false);
+            match by_party {
+                true => self.offered(on, (Far::Moved, Own::Kept), update, true),
+                false => self.offers(Own::Reworded, update, true),
+            }
+        }
+        if matches!(then, Then::Refused | Then::OvertakenAndRefused) {
+            self.crosses(answers, "SIP/2.0 491 Reason", invite, Some(on), "");
+            return;
+        }
+        let mut dialog = self.model.dialogs[on].clone().expect("a dialog");
+        let before = dialog.far;
+        let accepts = "SIP/2.0 200 OK";
+        let (answer, params) = if by_party {
+            dialog.far = self.model.far(&dialog, Far::Rekeyed);
+            let offer = of_system(dialog.far);
+            self.crosses(answers, accepts, invite, Some(on), &offer);
+            self.answer_to(on, Far::Rekeyed, dialog.own, &offer)
+        } else {
+            dialog.own = self.model.text(dialog.own, Own::Moved);
+            let (offer, answer, params) = self.offer_of(on, &dialog, Own::Moved);
+            self.crosses(answers, accepts, invite, Some(on), &offer);
+            (answer, params)
+        };
+        self.crosses(asks, "ACK sip:c@example.com SIP/2.0", (cseq, "ACK"), Some(on), &answer);
+        self.has(on, params, dialog.own.0);
         self.settles(on, dialog, before);
     }
 
@@ -461,8 +553,11 @@ impl Call {
                 self.model.asked += 1;
                 self.asks();
             }
-            Event::Offered { on, far, own, accepted } => self.offered(on, far, own, accepted),
-            Event::Offers { own, accepted } => self.offers(own, accepted),
+            Event::Offered { on, far, own, accepted } => {
+                self.offered(on, (far, own), self.offering(), accepted);
+            }
+            Event::Offers { own, accepted } => self.offers(own, self.offering(), accepted),
+            Event::Unoffered { by_party, then } => self.unoffered(by_party, then),
         }
     }
 
