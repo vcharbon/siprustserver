@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::carried::Carried;
 use crate::heard::{Change, Outcome};
-use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
+use crate::out::{capture, ladder, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
 
@@ -104,7 +104,8 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
     }
 }
 
-/// The ends of each line of the ladder on the page of a run whose report holds
+/// The ends of each line of the ladder, one on the page and read back from its
+/// files (`callfuzz-out ladder`), of a run whose report holds
 /// `meta`, its one call refused by `target` and its called leg `bob` between
 /// `called_side` and `bob`: an INVITE each way, a party that is called and one
 /// that calls in.
@@ -129,8 +130,15 @@ fn ends(name: &str, meta: Value, [target, called_side, bob]: [&str; 3]) -> Vec<S
     put(&dir, LOAD_RESULT, &[json!({ "meta": meta })]);
     judge(&dir, None).unwrap();
     let triage = std::fs::read_to_string(dir.join(TRIAGE)).unwrap();
-    let ladder = triage.lines().filter(|line| line.trim_start().starts_with('+'));
-    ladder.map(|l| l.split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ")).collect()
+    let of = |lines: &[&str]| -> Vec<String> {
+        let ends = |l: &&str| l.split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ");
+        lines.iter().filter(|line| line.trim_start().starts_with('+')).map(ends).collect()
+    };
+    let on_the_page = of(&triage.lines().collect::<Vec<_>>());
+    let files = RunFiles::load(&dir).unwrap();
+    let read_back = ladder(&files.messages.iter().collect::<Vec<_>>(), files.verdict.run.system());
+    assert_eq!(of(&read_back.iter().map(String::as_str).collect::<Vec<_>>()), on_the_page);
+    on_the_page
 }
 
 /// The system reads `sut` at its target and at each other address its run

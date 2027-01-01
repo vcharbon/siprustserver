@@ -40,9 +40,11 @@ also leaves out the calls its system cannot pass: `cells = "end!=keepalive-unans
 no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The words are those of
 `--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
 all the same. The job binds the caller on the port before `called` and the transfer target on the port
-after, all on one IP address. Where the lane's system calls its called parties from another address than it is called
-at, the job states it (`--system-address`). A system that tells its peers by the source address of a request takes that
-caller for the called party: `caller` and `transfer` state an address of their own for each.
+after, all on one IP address. Where the lane's system calls its called parties from another address
+than it is called at, the job states it (`--system-address`), unless the lane names it by a host
+name; a connection the system opens from another port still reads as the party's leg in the ladder.
+A system that tells its peers by the source address of a request takes that caller for the called
+party: `caller` and `transfer` state an address of their own for each.
 Without `called`, both parties are at the ends of the lane, and each speaks what its end does, TCP and
 TLS included; a connection loses no message, so `lost-message` does nothing there, and the job says so. The job's
 directory is a run as below; its `endpoints.json` holds the addresses, which a call placed again reads.
