@@ -121,7 +121,8 @@ async fn an_opening_released_under_way_sends_no_second_request() {
     assert!(matches!(answer, Some(Ok(Answer::Released(_)))), "{answer:?}");
     bench.reply(&offer, &granted(AT_CALLEE, AVP, "")).await;
     let refused = Err(AnchorRefused("the session was released".to_owned()));
-    assert_eq!(asked.await.unwrap(), refused);
+    let answer = tokio::time::timeout(Duration::from_secs(5), asked).await;
+    assert_eq!(answer.expect("no second request is awaited").unwrap(), refused);
     let sent = bench.drained();
     assert!(sent.iter().all(|request| request.cookie() == offer.cookie()), "none after it");
     let replies = [granted(AT_CALLEE, AVP, ""), granted(AT_CALLER, SAVP, &lines(&ALL, 1))];
