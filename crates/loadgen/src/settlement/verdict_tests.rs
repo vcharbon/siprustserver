@@ -82,7 +82,8 @@ fn missing_ack(lane: &str, charged: &str) -> RfcFinding {
 fn only_a_finding_of_the_failure_that_still_holds_stands() {
     let (bob, charlie) = (missing_ack("bob", "sut"), missing_ack("charlie", "sut"));
     let moved = RfcFinding { offending: Some(9), ..bob.clone() };
-    assert_eq!(standing(vec![bob.clone()], &[charlie.clone(), moved]), [bob.clone()]);
+    let kept = standing(vec![bob.clone()], &[charlie.clone(), moved]);
+    assert_eq!(kept, std::slice::from_ref(&bob));
     for later in [charlie, missing_ack("bob", "bob")] {
         assert_eq!(standing(vec![bob.clone()], &[later]), []);
     }
