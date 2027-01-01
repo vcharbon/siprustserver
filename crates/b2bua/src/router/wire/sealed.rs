@@ -22,7 +22,7 @@ use crate::router::RouterCtx;
 /// The transaction layer as the router holds it: every method of the layer
 /// that sends or seeds is one of this type's, which stops a message that
 /// states a key, and every other is the layer's own. A stopped final leaves
-/// its [`stand_in`] in its place; any other stopped send answers as a closed
+/// another in its place; any other stopped send answers as a closed
 /// layer does.
 #[derive(Clone)]
 pub struct Wire {

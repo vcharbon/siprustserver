@@ -32,7 +32,7 @@ use crate::obligations::{Obligation, ObligationKind};
 /// direction is bounded by what the features let cross then
 /// (`FeatureActivations::media_before_answer`, both ways where they state
 /// none). A secured side whose party moved is not told where under the keys
-/// it has ([`super::renewal`]), and one not spoken to yet under them is told
+/// it has (`renewal`), and one not spoken to yet under them is told
 /// before the other. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {

@@ -30,7 +30,7 @@ use super::reclaim::discharge_as_own;
 use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
 #[cfg(feature = "media")]
-use super::renewed_turn::run_rules;
+use super::renewed_turn::{renewed, run_rules, Owing};
 use super::resolve::Resolution;
 use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
@@ -103,7 +103,8 @@ pub(super) async fn process(
 
     let mut probe_failed = false;
     let mut passed = None;
-    let handled = if res.initial_invite {
+    #[cfg_attr(not(feature = "media"), expect(unused_mut, reason = "no turn owes a renewal"))]
+    let mut handled = if res.initial_invite {
         let unrestored = res.unrestored_copy;
         let initial = super::initial_turn::arrived(
             ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
@@ -265,10 +266,15 @@ pub(super) async fn process(
                     now_ms,
                     owners: ctx.owners(&call_ref),
                 };
-                Box::pin(run_rules(ctx, &config, call, input, &mut turn)).await
+                run_rules(ctx, &config, call, input, &mut turn)
             }
         }
     };
+    #[cfg(feature = "media")]
+    if let Handled::Not(NotRun::Unrenewed(Some(owing))) = handled {
+        let taken = (event, &*res, matched_client_txn);
+        handled = Box::pin(renewed(ctx, *owing, taken, now_ms, &mut turn)).await;
+    }
     if super::commit::fenced(ctx, &call_ref) {
         return true;
     }
@@ -323,10 +329,11 @@ pub(super) enum NotRun {
     /// The live call pins a generation this node does not hold: no handler
     /// runs.
     Missing(Box<Call>),
-    /// The relay renewed no key for a party that moved: the turn is
-    /// discarded.
+    /// The turn is discarded, the relay having renewed no key for a party
+    /// that moved, or `Some` not having been asked yet: [`renewed`] then runs
+    /// it again.
     #[cfg(feature = "media")]
-    Unrenewed,
+    Unrenewed(Option<Box<Owing>>),
 }
 
 /// End `call_ref`, whose turn on `event` does not land for `why`.
@@ -347,7 +354,7 @@ async fn end_unrun(
             super::generation_missing::end_missing(ctx, call_ref, *call, in_hand, now_ms).await;
         }
         #[cfg(feature = "media")]
-        NotRun::Unrenewed => {
+        NotRun::Unrenewed(_) => {
             let (arrived, why) = ((event, source_leg_id), Unusable::KeysNotRenewed);
             super::tripped::end_unread(ctx, call_ref, arrived, why, now_ms, turn).await;
         }
@@ -357,7 +364,7 @@ async fn end_unrun(
 /// Run the rules of `input` on `call`: a worker built without the `media`
 /// feature renews no key.
 #[cfg(not(feature = "media"))]
-async fn run_rules(
+fn run_rules(
     ctx: &RouterCtx,
     config: &TurnConfig<'_>,
     call: Call,

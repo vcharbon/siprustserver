@@ -9,7 +9,7 @@
 //! the side, puts the new keys in the call the turn started from
 //! ([`renewed`]) and runs the turn again, so that every description the turn
 //! sends states them. Where the relay renews none, a leg to dial is refused
-//! ([`unrenewed`], [`dial_refused`]) and any other turn ends the call.
+//! ([`unrenewed`], `dial_refused`) and any other turn ends the call.
 //!
 //! Before the answer the forks of a callee share the keys his INVITE
 //! offered: his side moves from one to the other under them.
@@ -43,19 +43,42 @@ pub enum RenewalCause {
     Dialled,
 }
 
-/// The renewal `after`, what a turn made of `before`, owes before anything of
-/// it leaves: the callee side's, where the turn dialled a leg while the side
-/// had offered its keys to another, or is not secured as the route applied
-/// states; else the first side whose party receives at another address than
-/// the relay's key was told with. `None` for a call that owes none, that
-/// carries no anchor or that is ending.
-pub fn renewal_owed(before: &Call, after: &Call) -> Option<Renewal> {
+/// What of the call a turn starts from tells the renewal the turn owes.
+pub struct TurnStart {
+    dialled: usize,
+    callee: AnchorSide,
+    secured: bool,
+}
+
+impl TurnStart {
+    /// The start of a turn on `call`; `None` where it carries no anchor, so
+    /// its turns owe no renewal.
+    pub fn of(call: &Call) -> Option<Self> {
+        let anchor = anchor_of(call)?;
+        let secured = anchor.is_secured();
+        Some(Self { dialled: call.b_legs.len(), callee: anchor.callee, secured })
+    }
+
+    /// Whether a side is secured: any turn may owe a renewal. Else only one
+    /// that applies a route and dials it does.
+    pub fn is_secured(&self) -> bool {
+        self.secured
+    }
+}
+
+/// The renewal `after`, what a turn made of the call `before` was read off,
+/// owes before anything of it leaves: the callee side's, where the turn
+/// dialled a leg while the side had offered its keys to another, or is not
+/// secured as the route applied states; else the first side whose party
+/// receives at another address than the relay's key was told with. `None` for
+/// a call that owes none, that carries no anchor or that is ending.
+pub fn renewal_owed(before: &TurnStart, after: &Call) -> Option<Renewal> {
     let anchor = anchor_of(after)?;
     if after.state != CallModelState::Active {
         return None;
     }
-    if after.b_legs.len() > before.b_legs.len() {
-        let callee = anchor_of(before)?.callee;
+    if after.b_legs.len() > before.dialled {
+        let callee = &before.callee;
         let security = callee_security(after);
         let known = callee.secured.as_ref().is_some_and(|secured| !secured.offered_on.is_empty());
         if known || security.suites() != callee.security().suites() {
@@ -103,7 +126,7 @@ pub fn renewed(call: &mut Call, renewal: &Renewal, ours: Vec<OurKey>) {
 }
 
 /// `call` whose callee side the relay did not renew for a leg to dial: it
-/// holds no key to offer one, so every leg is refused ([`dial_refused`]).
+/// holds no key to offer one, so every leg is refused (`dial_refused`).
 pub fn unrenewed(call: &mut Call) {
     let Some(mut anchor) = anchor_of(call) else { return };
     anchor.dials_anew(Some(SecuredSide::granted(Vec::new())));

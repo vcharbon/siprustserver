@@ -55,7 +55,7 @@ pub use port::{
 pub use reach::offer_out_of_reach;
 pub(crate) use refreshed::{answering, refresh_answered};
 pub(crate) use renewal::dial_refused;
-pub use renewal::{renewal_owed, renewed, unrenewed, Renewal, RenewalCause};
+pub use renewal::{renewal_owed, renewed, unrenewed, Renewal, RenewalCause, TurnStart};
 pub(crate) use secured::in_the_clear;
 pub use secured::{KeysRefused, OurKey, PartyKey, SecuredSide, Spoken, ToldKeys};
 

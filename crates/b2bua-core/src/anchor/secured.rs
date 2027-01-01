@@ -83,7 +83,7 @@ pub enum KeysRefused {
     Answer(AnswerRefused),
     /// The answer states another address than its party is spoken to at:
     /// nothing answers an answer, so no new key of the relay's could reach
-    /// it ([`super::renewal`]).
+    /// it (`renewal`).
     MovedInAnswer,
     /// The answer of a fork that took another suite than the one the relay
     /// speaks to its callee under.
