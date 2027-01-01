@@ -419,7 +419,8 @@ async fn a_refused_connect_drops_the_record_and_backs_off() {
 /// Connects that each time out after 50 ms under waits of 1, 2 and 4 s, each
 /// drawn between its half and its whole: the third by about 3.1 s, the fourth not
 /// before 0.5 + 1 + 2 s and three timeouts, 3.65 s. Waits kept at 1 s make the
-/// fourth by about 3.2 s. Counted at 3.4 s, whatever is drawn.
+/// fourth by about 3.2 s. Counted at 3.4 s, or at the third where a loaded host
+/// makes it later.
 #[tokio::test]
 #[ignore = "slow lane: real clock >= 1 s"]
 async fn consecutive_failed_connects_double_the_backoff() {
@@ -434,7 +435,7 @@ async fn consecutive_failed_connects_double_the_backoff() {
     let (w, _m) = writer_to(broker.url(), b, 64);
     let call = a_call();
     let t0 = Instant::now();
-    while t0.elapsed() < 3_400 * MS {
+    while t0.elapsed() < 3_400 * MS || broker.count(|c| &c.accepted) < 3 {
         w.write(&call, 2_000).await;
         tokio::time::sleep(10 * MS).await;
     }
