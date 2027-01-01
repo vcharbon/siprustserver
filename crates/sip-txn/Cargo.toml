@@ -39,6 +39,8 @@ shared-loop = { path = "../shared-loop" }
 # The panic boundary of one turn of the owner loop (ADR-0051 §5).
 futures-util = "0.3"
 tracing.workspace = true
+# The bursts of a log line a peer draws, aggregated (no OTLP export tree).
+observe = { path = "../observe", default-features = false }
 # Identifiers are HMAC-SHA256 over a counter, keyed from the OS RNG (`rng.rs`).
 sip-ids = { path = "../sip-ids" }
 getrandom.workspace = true
