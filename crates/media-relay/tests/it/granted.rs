@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use media_relay::{AllocateFailure, ExpectFarFailure, RenewFailure, SideGrant, StatedKeys};
 use media_relay_core::{Direction, FarAddress, FarChange, SessionId, Side};
-use srtp::{sdes, MasterKey, Suite};
+use srtp::{sdes, Lifetime, MasterKey, Suite};
 
 use crate::keyring::{copy, party_key, SUITE};
 use crate::plain::{Costs, Plain};
@@ -146,6 +146,31 @@ async fn a_party_that_states_a_key_of_the_relays_is_refused() {
     }
     let report = scene.relay.query(SESSION).await.unwrap().unwrap();
     assert_eq!(report.side(Side::A).unwrap().stated, None);
+    scene.relay.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_of_the_relays_stated_with_a_lifetime_is_still_its_own() {
+    let scene = Plain::new(Costs::default());
+    let a = opened(&scene, Side::A, &[SUITE]).await;
+    let party = copy(&a.keys[0].key).with_lifetime(Lifetime::new(1 << 20).unwrap());
+    let keys = StatedKeys { party: Arc::new(party), ..stated(&a, 1) };
+    let refused = scene.relay.expect_secured_far(SESSION, Side::A, alice(), Some(keys), None).await;
+    assert_eq!(refused, Err(ExpectFarFailure::OwnKey));
+    scene.relay.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_granted_and_stated_prints_no_key() {
+    let scene = Plain::new(Costs::default());
+    let a = opened(&scene, Side::A, &Suite::ALL).await;
+    let keys = stated(&a, 1);
+    let printed = format!("{a:?} {:?} {keys:?} {:#?}", a.keys, scene.relay);
+    for key in a.keys.iter().map(|own| &own.key).chain([&keys.party]) {
+        let value = written(key);
+        let value = value.strip_prefix("inline:").unwrap_or(&value);
+        assert!(value.len() >= 40 && !printed.contains(value), "{printed}");
+    }
     scene.relay.close().await.unwrap();
 }
 
