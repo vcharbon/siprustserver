@@ -150,7 +150,10 @@ async fn a_scripted_message_with_no_connection_excuses_its_cell_and_a_close_does
     assert!(!of(None, 2_000, vec![timed_out()]), "the close's");
     assert!(!of(Some("s1"), 2_000, vec![late("s2"), timed_out()]), "a fault came first");
 
-    let just_before = |line| parties.had_none_for(&sent(3_990, line)).is_some();
+    let [lost] = &parties.fabric().log().losses()[..] else { panic!("one end") };
+    let again = lost.at_ms + lost.again_after_ms.expect("open again");
+    let just_before = u64::try_from(again - 10).expect("a time");
+    let just_before = |line| parties.had_none_for(&sent(just_before, line)).is_some();
     assert!(just_before(given_back), "it never left");
     assert!(!just_before(invite), "it waited a moment");
 }
