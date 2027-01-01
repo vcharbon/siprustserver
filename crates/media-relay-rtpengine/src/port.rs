@@ -393,6 +393,7 @@ impl AnchorPort for RtpenginePort {
         }
         self.forget(&open.session);
         let is_plain = [&open.caller, &open.callee].iter().all(|s| s.security.suites().is_none());
+        let _place = if is_plain { None } else { Some(self.place(&open.session)?) };
         let session = match is_plain {
             true => self.open_plain(&open.session, interfaces).await?,
             false => self.open_secured(open, interfaces).await?,

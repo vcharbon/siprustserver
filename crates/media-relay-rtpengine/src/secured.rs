@@ -138,7 +138,29 @@ fn statement(session: &Session, far: &Far) -> Result<(Request, Option<Party>), &
     Ok((request, party))
 }
 
+/// The place of a session being opened, among those the port remembers: its
+/// own once granted, and free when this is dropped before.
+pub(crate) struct Place<'a> {
+    port: &'a RtpenginePort,
+    session: &'a str,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.port.sessions(|sessions| sessions.give_back(self.session));
+    }
+}
+
 impl RtpenginePort {
+    /// A place for `session`, about to be opened with a secured side.
+    pub(crate) fn place<'a>(&'a self, session: &'a str) -> Result<Place<'a>, AnchorRefused> {
+        if self.sessions(|sessions| sessions.take_place(session)) {
+            Ok(Place { port: self, session })
+        } else {
+            refused("every session remembered is secured: none may be forgotten")
+        }
+    }
+
     pub(crate) fn sessions<T>(&self, act: impl FnOnce(&mut Sessions) -> T) -> T {
         act(&mut LOCKS.mutex(&self.sessions, "rtpengine_grants"))
     }
@@ -170,16 +192,14 @@ impl RtpenginePort {
     }
 
     /// The sides of `open`, one of them secured, the relay's interfaces
-    /// `interfaces`: granted as asked, or refused.
+    /// `interfaces`: granted as asked, or refused, the session having its
+    /// [`Place`].
     pub(crate) async fn open_secured(
         &self,
         open: &Open,
         interfaces: Option<[&str; 2]>,
     ) -> Result<Session, AnchorRefused> {
         let (caller, callee) = (&open.caller.security, &open.callee.security);
-        if !self.sessions(|sessions| sessions.has_room(&open.session)) {
-            return refused("every session remembered is secured: none may be forgotten");
-        }
         let suites = |side, other| names(&suites_for(side, [other], &[]));
         let (of_caller, of_callee) = (profile_of(caller), profile_of(callee));
         let nobody = secured::of_nobody(of_caller, Direction::SendRecv);

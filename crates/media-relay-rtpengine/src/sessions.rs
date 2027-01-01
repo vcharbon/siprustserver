@@ -2,9 +2,10 @@
 //! opening of one again is not a second grant, and a side secured by SDES is
 //! stated, renewed and checked by what was granted it. At most a bound of
 //! them: past it the oldest whose media was never secured is forgotten, and
-//! no opening with a secured side is granted where there is none.
+//! no opening with a secured side is asked of the relay where there is none:
+//! it takes its place first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use b2bua::anchor::{RelayKey, SideSecurity, SrtpSuite};
 use rtpengine_ng::{CryptoLine, Described, Profile, Side, Stream};
@@ -172,6 +173,8 @@ pub(crate) fn is_same(one: &MasterKey, other: &MasterKey) -> bool {
 pub(crate) struct Sessions {
     held: BTreeMap<String, (u64, Session)>,
     by_age: BTreeMap<u64, String>,
+    /// The places taken by openings with a secured side, not granted yet.
+    opening: BTreeSet<String>,
     granted: u64,
     max: usize,
 }
@@ -179,7 +182,13 @@ pub(crate) struct Sessions {
 impl Sessions {
     /// No session granted, at most `max` remembered, at least one.
     pub(crate) fn new(max: usize) -> Self {
-        Self { held: BTreeMap::new(), by_age: BTreeMap::new(), granted: 0, max: max.max(1) }
+        Self {
+            held: BTreeMap::new(),
+            by_age: BTreeMap::new(),
+            opening: BTreeSet::new(),
+            granted: 0,
+            max: max.max(1),
+        }
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Session> {
@@ -190,10 +199,31 @@ impl Sessions {
         self.held.get_mut(name).map(|(_, session)| session)
     }
 
-    /// Whether `name`, if granted now, would be remembered: a session may be
-    /// forgotten for it.
-    pub(crate) fn has_room(&self, name: &str) -> bool {
-        self.held.contains_key(name) || self.held.len() < self.max || self.forgettable().is_some()
+    /// Whether `name` has a place from now on, until it is granted or
+    /// [`give_back`](Self::give_back): an older session may be forgotten for
+    /// it.
+    pub(crate) fn take_place(&mut self, name: &str) -> bool {
+        let has = self.held.contains_key(name) || self.opening.contains(name) || self.make_room();
+        if has {
+            self.opening.insert(name.to_owned());
+        }
+        has
+    }
+
+    /// The opening of `name` ended: what place it took and was not granted is
+    /// free.
+    pub(crate) fn give_back(&mut self, name: &str) {
+        self.opening.remove(name);
+    }
+
+    /// Whether there is a place for one more, the oldest session that may be
+    /// forgotten going if there was none.
+    fn make_room(&mut self) -> bool {
+        if self.held.len().saturating_add(self.opening.len()) < self.max {
+            return true;
+        }
+        let oldest = self.forgettable().and_then(|age| self.by_age.remove(&age));
+        oldest.is_some_and(|oldest| self.held.remove(&oldest).is_some())
     }
 
     /// The secured sessions held: none is forgotten for another.
@@ -215,11 +245,8 @@ impl Sessions {
             *held = session;
             return false;
         }
-        if self.held.len() >= self.max {
-            let Some(oldest) = self.forgettable().and_then(|age| self.by_age.remove(&age)) else {
-                return true;
-            };
-            self.held.remove(&oldest);
+        if !self.opening.remove(name) && !self.make_room() {
+            return true;
         }
         self.granted = self.granted.wrapping_add(1);
         self.held.insert(name.to_owned(), (self.granted, session));
