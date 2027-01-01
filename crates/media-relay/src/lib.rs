@@ -69,8 +69,10 @@ mod ledger;
 mod notice;
 mod owner;
 mod room;
+mod sockets;
 
 pub use handle::{AllocateFailure, ExpectFarFailure, RelayClosed, RelayHandle, RelayStatus};
 pub use launch::{spawn, spawn_with_owners};
 pub use ledger::Names;
 pub use notice::RelayNotice;
+pub use sockets::MediaSockets;
