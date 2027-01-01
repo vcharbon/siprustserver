@@ -12,11 +12,12 @@ use crate::hosting::inside;
 use crate::port::{serve, Served};
 use crate::room;
 
-/// The receive buffer asked for a port's socket, of which Linux grants twice:
-/// provisional. It bounds how late an overloaded relay sends a datagram on:
-/// 25 of G.711 fit, half a second of one stream, where a thread stalled for
-/// 100 ms leaves five. Of 1,200 bytes, ten fit.
-pub(crate) const RECV_BUFFER_BYTES: usize = 12 * 1024;
+/// The receive buffer asked for a port's socket: provisional. Linux grants
+/// twice, 64 KiB, in bytes as the kernel charges them, not in datagrams: a
+/// small packet may cost 2 to 4 KiB on a network card, so 16 to 30 of one
+/// audio stream wait, some 0.3 to 0.6 s of G.711, and more on the loopback.
+/// It bounds how late an overloaded relay sends a datagram on.
+pub(crate) const RECV_BUFFER_BYTES: usize = 32 * 1024;
 
 /// A port held bound. Dropping it stops its task; the port is unbound once
 /// the task and every sender on its endpoint are gone.
