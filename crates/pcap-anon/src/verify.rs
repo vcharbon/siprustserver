@@ -23,9 +23,9 @@
 //! code's composed form (CC + short code) is no survivor. A hex UUI
 //! too short to decode into a number's width stays as written.
 //!
-//! A User-to-User payload the tool does not read ([`crate::uui::sites`]) is
-//! redacted whole: one that stands as the raw document holds it is counted,
-//! whatever it spells ([`unread_payloads`]).
+//! Every User-to-User payload ([`crate::uui::sites`]) is judged where it
+//! stands in the anonymised document alone: one that is neither redacted nor
+//! numbers the run wrote is counted (`payloads`).
 //!
 //! The display-name check reads the anonymised document alone: a display
 //! name that still carries a non-ASCII byte or a letter other than the masks
@@ -54,6 +54,7 @@ pub mod references;
 pub mod verdict;
 
 mod haystack;
+mod payloads;
 use haystack::{haystack, left_in_place};
 
 use crate::encoded::{self, Context};
@@ -173,18 +174,6 @@ fn left_in(
         i = end;
     }
     found
-}
-
-/// How many User-to-User payloads of `anonymised` the tool does not read
-/// stand as `raw` holds them.
-pub fn unread_payloads(raw: &Flows, anonymised: &Flows) -> usize {
-    let legs = anonymised.legs.iter().enumerate();
-    legs.flat_map(|(li, leg)| leg.msgs.iter().enumerate().map(move |(mi, msg)| (li, mi, msg)))
-        .map(|(li, mi, msg)| {
-            let before = raw.legs.get(li).and_then(|l| l.msgs.get(mi)).map(crate::model::wire);
-            crate::uui::sites::left_unread(&crate::model::wire(msg), before.as_deref())
-        })
-        .sum()
 }
 
 /// The distinct display names of `anonymised` that still spell something: a

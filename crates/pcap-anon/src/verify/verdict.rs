@@ -1,8 +1,8 @@
 //! The `--verify` verdict: every check over one anonymisation, counted —
 //! numbers of the raw document left in place ([`super::survivors`]), display
 //! names left unmasked ([`super::unmasked_displays`]), User-to-User payloads
-//! the tool does not read left as captured ([`super::unread_payloads`]), harvested names found
-//! again ([`super::names`]), tokens no fake explains ([`super::leaks`]),
+//! no fake explains (`super::payloads`), harvested names found again
+//! ([`super::names`]), tokens no fake explains ([`super::leaks`]),
 //! dialog identifiers merged ([`super::dialogs`], the Call-IDs the rewrite
 //! merged included), and bodies reframed, parts no longer named and message
 //! ids left in place ([`super::references`]). Any count refuses the output.
@@ -82,7 +82,7 @@ pub fn judge(
     Verdict {
         survivors: super::survivors(raw, anonymised, plan, scope),
         unmasked_displays: super::unmasked_displays(anonymised, scope),
-        unread_payloads: super::unread_payloads(raw, anonymised),
+        unread_payloads: super::payloads::unexplained(anonymised, &report.fakes),
         name_survivors: super::names::name_survivors(raw, anonymised, scope),
         leaks: super::leaks::leaks(anonymised, scope, &report.fakes, reading),
         merged_identifiers: super::dialogs::merged(raw, anonymised, reading)

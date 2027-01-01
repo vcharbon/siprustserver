@@ -1,13 +1,13 @@
 //! The User-to-User payload (RFC 7433), in the `User-to-User` header or the
 //! escaped `?User-to-User=` URI header, and how the tool reads it
 //! ([`UuiEncoding`]): hex as bytes, text as its own, base64 as the text it
-//! decodes to. The ASCII digit runs a payload carries are numbers (a dial
-//! form behind a one-byte protocol discriminator, typically), and the hex
+//! decodes to. A payload keeps what it says only where that is numbers alone,
+//! each one mapped ([`Uui::mapped`]), behind a protocol discriminator byte at
+//! most; any other is redacted whole where it stands ([`sites`]). The hex
 //! rewrite goes through a byte substitution that keeps the width: same-width
 //! fakes keep the hex the same length. A byte the substitution leaves keeps
 //! its own hex characters; a rewritten one takes the case the payload was
-//! written in. A payload the tool does not read, one that decodes to no text
-//! ([`is_text`]) among them, is redacted whole where it stands ([`sites`]).
+//! written in.
 
 use std::ops::Range;
 
@@ -17,19 +17,18 @@ use crate::rewrite::params;
 pub(crate) mod sites;
 
 /// One User-to-User payload, its quotes left out, and how it is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Uui {
     pub payload: String,
     pub encoding: UuiEncoding,
 }
 
 /// How a User-to-User payload is read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UuiEncoding {
-    /// Pairs of hex digits: what `encoding=hex` states, and what a payload
-    /// that is nothing else is whatever it states ([`is_unstated_hex`]). With no `encoding` the
-    /// package's default holds (RFC 7433 §4), hex for the ISDN package (RFC
-    /// 7434 §9), which a value naming no package is of.
+    /// Pairs of hex digits, whatever the payload states but text or base64.
+    /// With no `encoding` the package's default holds (RFC 7433 §4), hex for
+    /// the ISDN package (RFC 7434 §9), which a value naming no package is of.
     Hex,
     /// The bytes themselves, as `ascii` or `text` states.
     Text,
@@ -55,8 +54,7 @@ impl Uui {
         let encoding = match encoding {
             Some("ascii" | "text") => UuiEncoding::Text,
             Some("base64") if crate::encoded::Text::of(payload).is_some() => UuiEncoding::Base64,
-            Some("hex") if decode(payload).is_some() => UuiEncoding::Hex,
-            _ if is_unstated_hex(payload) => UuiEncoding::Hex,
+            _ if decode(payload).is_some() => UuiEncoding::Hex,
             _ => UuiEncoding::Unread,
         };
         Uui { payload: payload.to_string(), encoding }
@@ -74,14 +72,46 @@ impl Uui {
             UuiEncoding::Unread => Vec::new(),
         }
     }
+
+    /// The payload, as wide, with the numbers it says passed through
+    /// `digits`; `None` where it says anything else, or a number `digits`
+    /// leaves as it is, and is redacted.
+    pub fn mapped(&self, digits: impl Fn(&[u8]) -> Vec<u8>) -> Option<String> {
+        let rw = |said: &[u8]| {
+            let to = digits(said);
+            (to.len() == said.len() && numbers_alone(said) && every_number_differs(said, &to))
+                .then_some(to)
+        };
+        match self.encoding {
+            UuiEncoding::Hex => {
+                let to = rw(&decode(&self.payload)?)?;
+                rewrite(&self.payload, |_| to.clone())
+            }
+            UuiEncoding::Text => String::from_utf8(rw(self.payload.as_bytes())?).ok(),
+            UuiEncoding::Base64 => {
+                let text = crate::encoded::Text::of(&self.payload)?;
+                let to = text.encode(&rw(&text.text)?);
+                (to.len() == self.payload.len()).then_some(to)
+            }
+            UuiEncoding::Unread => None,
+        }
+    }
 }
 
-/// Whether a payload that states no hex is read as hex: pairs of hex digits,
-/// and where they are decimal digits alone, which spell a number as likely,
-/// only ones whose text carries a number of its own.
-fn is_unstated_hex(payload: &str) -> bool {
-    let number = || digit_runs(payload).iter().any(|run| run.len() >= MIN_KEY_WIDTH);
-    decode(payload).is_some() && (!payload.bytes().all(|b| b.is_ascii_digit()) || number())
+/// Whether a decoded payload says numbers and nothing else: text
+/// ([`is_text`]) without a letter, each of whose digit runs is wide enough to
+/// map. Narrower groups are a number written in pieces, which no key maps.
+fn numbers_alone(said: &[u8]) -> bool {
+    let runs = text_digit_runs_of(said);
+    is_text(said)
+        && !said.iter().any(u8::is_ascii_alphabetic)
+        && !runs.is_empty()
+        && runs.iter().all(|run| run.len() >= MIN_KEY_WIDTH)
+}
+
+/// Whether `to`, as wide as `said`, writes every digit run of it otherwise.
+fn every_number_differs(said: &[u8], to: &[u8]) -> bool {
+    text_digit_runs_of(said).iter().zip(text_digit_runs_of(to)).all(|(from, to)| *from != to)
 }
 
 /// One element of a User-to-User value: where its payload stands, quotes

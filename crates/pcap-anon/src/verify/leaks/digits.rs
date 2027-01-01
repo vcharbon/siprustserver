@@ -5,8 +5,8 @@
 //! sess-version), no part of an address literal (the address class reads
 //! those), and none the number pass wrote, inside a name the names pass
 //! wrote, or zeros only. A percent escape's hex digits belong to no run, and a
-//! User-to-User payload, its parameters left out, is the number check's, read
-//! decoded.
+//! User-to-User payload, its parameters left out, is judged whole by the
+//! payload check (`verify::payloads`).
 
 use std::collections::HashSet;
 

@@ -29,14 +29,14 @@ pub const PHONE_WIDTH: usize = 6;
 
 /// Every such run of `raw` — a datagram the parser refuses included, read
 /// whole — in wire order, outside the pieces that have a pass of their own:
-/// a User-to-User or PASSporT payload (`payloads`) where it stands whole in
-/// its own header, a display name (`displays`) where it stands as one —
+/// a User-to-User payload, a PASSporT one (`passports`) where it stands whole
+/// in its own header, a display name (`displays`) where it stands as one —
 /// quoted, or followed by optional whitespace and `<` — and nowhere else.
 pub(super) fn runs(
     msg: Option<&SipMessage>,
     raw: &[u8],
     types: &BodyTypes,
-    payloads: &[&[u8]],
+    passports: &[&[u8]],
     displays: &[&[u8]],
 ) -> Vec<String> {
     let mut skipped: Vec<Range<usize>> =
@@ -44,7 +44,7 @@ pub(super) fn runs(
     // Protocol text is never anonymised, so never read.
     skipped.extend(crate::rewrite::protocol_spans::protocol_spans(raw, types));
     skipped.extend(crate::uui::sites::payload_spans(raw));
-    let pieces = payloads.iter().map(|p| (p, false)).chain(displays.iter().map(|d| (d, true)));
+    let pieces = passports.iter().map(|p| (p, false)).chain(displays.iter().map(|d| (d, true)));
     for (piece, display) in pieces.filter(|(p, _)| !p.is_empty()) {
         let mut at = 0;
         while let Some(p) = raw[at..].windows(piece.len()).position(|w| w == *piece) {
@@ -54,7 +54,7 @@ pub(super) fn runs(
             let edge = |b: Option<&u8>| b.is_none_or(|b| !b.is_ascii_alphanumeric());
             let whole = edge(start.checked_sub(1).and_then(|i| raw.get(i))) && edge(raw.get(end));
             let own_site =
-                if display { display_form(raw, start, end) } else { payload_site(raw, start) };
+                if display { display_form(raw, start, end) } else { in_identity(raw, start) };
             if whole && own_site {
                 skipped.push(start..end);
             }
@@ -96,11 +96,9 @@ fn display_form(raw: &[u8], start: usize, end: usize) -> bool {
     quoted || bracket == Some(&b'<')
 }
 
-/// Whether `raw[at]` stands where a payload has its own pass: a
-/// User-to-User or `Identity` header, or an escaped `User-to-User` URI header.
-fn payload_site(raw: &[u8], at: usize) -> bool {
-    matches!(header_name(raw, at).as_deref(), Some("user-to-user" | "identity"))
-        || crate::rewrite::identifiers::param_name(raw, at).as_deref() == Some("user-to-user")
+/// Whether `raw[at]` stands in an `Identity` header.
+fn in_identity(raw: &[u8], at: usize) -> bool {
+    header_name(raw, at).as_deref() == Some("identity")
 }
 
 /// Whether `raw[at]` stands in the value of a `+sip.instance` parameter.

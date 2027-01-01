@@ -1,17 +1,19 @@
 //! Where the User-to-User payloads of a datagram stand, in the header and in
-//! the escaped `?User-to-User=` URI header, and the redaction of each one the
-//! tool does not read, in place: the width, the punctuation and the
-//! parameters stay, and the same characters elsewhere are untouched.
+//! the escaped `?User-to-User=` URI header of a URI of any scheme: the one
+//! scan the harvest, the rewrite and the leak check read, whether the
+//! datagram parses or not. A payload is rewritten where it stands, to what
+//! it may keep ([`Uui::mapped`]) or redacted whole; its width and the
+//! parameters beside it stay, and the same characters elsewhere are
+//! untouched.
 //!
-//! A payload is read when it decodes, under its encoding, to text
-//! ([`super::UuiEncoding`], [`super::is_text`]), and its digits and letters
-//! are written as such: the rewrite finds no number in one that spells them
-//! as percent escapes.
+//! In angle brackets a URI header value runs to the `>`, a `;` or a `,`
+//! written unescaped in it included; outside them those end it. A URI escaped
+//! inside another's header ends at its own escaped `&` or `>`.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::{decode, elements, is_text, Uui, UuiEncoding};
+use super::{elements, Uui, UuiEncoding};
 
 const NAME: &[u8] = b"user-to-user";
 
@@ -24,125 +26,113 @@ struct Spelt {
 }
 
 impl Spelt {
+    /// The byte the datagram spells at `at`, its percent escape decoded.
+    fn read(raw: &[u8], at: usize) -> Option<Spelt> {
+        let escape = raw.get(at + 1..at + 3).filter(|_| raw[at] == b'%');
+        let byte = escape
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        let plain = || raw.get(at).map(|&byte| Spelt { byte, at: at..at + 1 });
+        byte.map(|byte| Spelt { byte, at: at..at + 3 }).or_else(plain)
+    }
+
     fn escaped(&self) -> bool {
         self.at.len() > 1
     }
 }
 
-/// A payload the tool does not read, decoded, and its bytes once redacted.
-struct Unread {
-    payload: Vec<Spelt>,
-    redacted: Vec<u8>,
+/// One payload where it stands.
+pub(crate) struct Site {
+    /// The payload, its escapes decoded; one that writes a letter or a digit
+    /// as an escape is [`UuiEncoding::Unread`].
+    pub(crate) uui: Uui,
+    bytes: Vec<u8>,
+    spelt: Vec<Spelt>,
 }
 
-impl Unread {
-    fn is_redacted(&self) -> bool {
-        self.payload.iter().zip(&self.redacted).all(|(spelt, to)| spelt.byte == *to)
+impl Site {
+    /// The bytes of the datagram the payload stands on.
+    pub(crate) fn span(&self) -> Range<usize> {
+        let first = self.spelt.first().map_or(0, |s| s.at.start);
+        first..self.spelt.last().map_or(first, |s| s.at.end)
+    }
+
+    /// The payload, its escapes decoded.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Writes `to`, as wide as the payload, over it in `out`, each escaped
+    /// byte as an escape.
+    fn write(&self, to: &[u8], out: &mut [u8]) {
+        for (spelt, to) in self.spelt.iter().zip(to).filter(|(spelt, to)| spelt.byte != **to) {
+            if spelt.escaped() {
+                out[spelt.at.clone()].copy_from_slice(format!("%{to:02X}").as_bytes());
+            } else {
+                out[spelt.at.start] = *to;
+            }
+        }
     }
 }
 
-/// The bytes of the datagram `spelt` stands on.
-fn span_of(spelt: &[Spelt]) -> Range<usize> {
-    let first = spelt.first().map_or(0, |s| s.at.start);
-    first..spelt.last().map_or(first, |s| s.at.end)
+/// Every payload of `raw`, in order, none overlapping.
+pub(crate) fn sites(raw: &[u8]) -> Vec<Site> {
+    let of_value = |value: Vec<Spelt>| {
+        let text: Vec<u8> = value.iter().map(|s| s.byte).collect();
+        let site = |(payload, encoding): (Range<usize>, Option<String>)| {
+            let (bytes, spelt) = (text[payload.clone()].to_vec(), value[payload].to_vec());
+            let mut uui = Uui::of(&String::from_utf8_lossy(&bytes), encoding.as_deref());
+            if spelt.iter().any(|s| s.escaped() && s.byte.is_ascii_alphanumeric()) {
+                uui.encoding = UuiEncoding::Unread;
+            }
+            Site { uui, bytes, spelt }
+        };
+        let found = elements(&text).into_iter().map(|e| (e.payload, e.encoding));
+        found.map(site).collect::<Vec<_>>()
+    };
+    values(raw).into_iter().flat_map(of_value).collect()
 }
 
-/// `raw` with every payload the tool does not read redacted, its width kept.
-pub(crate) fn redact(raw: &[u8]) -> Vec<u8> {
-    let mut out = raw.to_vec();
-    for site in values(raw).into_iter().flat_map(|value| unread_in(&value)) {
-        write_redacted(&site, &mut out);
+/// The span of every payload of `raw`.
+pub(crate) fn payload_spans(raw: &[u8]) -> Vec<Range<usize>> {
+    sites(raw).iter().map(Site::span).collect()
+}
+
+/// `raw` rewritten by `pass`, a width-keeping rewrite, outside its payloads,
+/// and each payload to what it keeps under `digits`, the number mapping, or
+/// redacted. The pass reads the payloads redacted.
+pub(crate) fn rewrite(
+    raw: &[u8],
+    digits: impl Fn(&[u8]) -> Vec<u8>,
+    pass: impl Fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let sites = sites(raw);
+    if sites.is_empty() {
+        return pass(raw);
+    }
+    let mut masked = raw.to_vec();
+    sites.iter().for_each(|site| site.write(&redacted(site.bytes()), &mut masked));
+    let mut out = pass(&masked);
+    if out.len() != raw.len() {
+        return out;
+    }
+    for site in sites {
+        out[site.span()].copy_from_slice(&raw[site.span()]);
+        let mapped = site.uui.mapped(&digits).map(String::into_bytes);
+        site.write(&mapped.unwrap_or_else(|| redacted(site.bytes())), &mut out);
     }
     out
 }
 
-/// The span of every payload of `raw`, read or not: its digits are its own
-/// pass's, those of a parameter beside it a header value's like any other.
-pub(crate) fn payload_spans(raw: &[u8]) -> Vec<Range<usize>> {
-    let payloads = |value: Vec<Spelt>| {
-        let text: Vec<u8> = value.iter().map(|s| s.byte).collect();
-        let spans = elements(&text).into_iter().map(|e| span_of(&value[e.payload]));
-        spans.collect::<Vec<_>>()
-    };
-    values(raw).into_iter().flat_map(payloads).collect()
-}
-
-/// A correlation token, redacted as [`redact`] does in a datagram where it is
-/// a User-to-User value: where it holds one of the document's `unread`
-/// payloads whole.
-pub(crate) fn redact_token(value: &str, unread: &HashSet<Vec<u8>>) -> String {
-    if !Uui::all_of(value).iter().any(|u| unread.contains(u.payload.as_bytes())) {
-        return value.to_string();
-    }
-    let mut out = value.as_bytes().to_vec();
-    for site in unread_in(&plain(value.as_bytes(), 0..value.len())) {
-        write_redacted(&site, &mut out);
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Every payload of `raw` the tool does not read and that is not redacted,
-/// decoded.
-pub(crate) fn unread(raw: &[u8]) -> Vec<Vec<u8>> {
-    let sites = values(raw).into_iter().flat_map(|value| unread_in(&value));
-    sites
-        .filter(|site| !site.is_redacted())
-        .map(|site| site.payload.iter().map(|s| s.byte).collect())
-        .collect()
-}
-
-/// How many payloads of `out` the tool does not read stand as the raw
-/// datagram `raw` holds them, one a redaction would not change left out. In a
-/// datagram whose width changed, each does.
-pub(crate) fn left_unread(out: &[u8], raw: Option<&[u8]>) -> usize {
-    let raw = raw.filter(|raw| raw.len() == out.len());
-    let in_place = |span: Range<usize>| raw.is_none_or(|raw| raw[span.clone()] == out[span]);
-    let sites = values(out).into_iter().flat_map(|value| unread_in(&value));
-    sites.filter(|site| !site.is_redacted() && in_place(span_of(&site.payload))).count()
-}
-
-fn write_redacted(site: &Unread, out: &mut [u8]) {
-    for (spelt, to) in site.payload.iter().zip(&site.redacted) {
-        if spelt.byte == *to {
-            continue;
-        }
-        if spelt.escaped() {
-            out[spelt.at.clone()].copy_from_slice(format!("%{to:02X}").as_bytes());
-        } else {
-            out[spelt.at.start] = *to;
-        }
-    }
-}
-
-/// The payloads of one value the tool does not read.
-fn unread_in(value: &[Spelt]) -> Vec<Unread> {
-    let text: Vec<u8> = value.iter().map(|s| s.byte).collect();
-    elements(&text)
-        .into_iter()
-        .filter_map(|element| {
-            let payload = value[element.payload.clone()].to_vec();
-            let text = &text[element.payload];
-            let read = Uui::of(&String::from_utf8_lossy(text), element.encoding.as_deref());
-            (!is_read(&read, &payload)).then(|| Unread { payload, redacted: redacted(text) })
-        })
-        .collect()
-}
-
-fn is_read(uui: &Uui, payload: &[Spelt]) -> bool {
-    let escaped = |allowed: fn(u8) -> bool| payload.iter().any(|s| s.escaped() && !allowed(s.byte));
-    match uui.encoding {
-        UuiEncoding::Hex => {
-            decode(&uui.payload).is_some_and(|b| is_text(&b)) && !escaped(|_| false)
-        }
-        UuiEncoding::Text => !escaped(|b| !b.is_ascii_alphanumeric()),
-        UuiEncoding::Base64 => !escaped(|b| b == b'='),
-        UuiEncoding::Unread => false,
-    }
+/// Whether `value`, a correlation token, is a User-to-User value: it holds
+/// one of the document's `payloads` whole.
+pub(crate) fn is_value(value: &str, payloads: &HashSet<&str>) -> bool {
+    Uui::all_of(value).iter().any(|uui| payloads.contains(uui.payload.as_str()))
 }
 
 /// `payload` redacted: hex digits alone become zeros; in any other payload a
 /// digit becomes `0`, a letter and a byte of a non-ASCII character `x`.
-fn redacted(payload: &[u8]) -> Vec<u8> {
+pub(crate) fn redacted(payload: &[u8]) -> Vec<u8> {
     let hex = payload.iter().all(u8::is_ascii_hexdigit);
     let masked = |b: &u8| match b {
         _ if hex || b.is_ascii_digit() => b'0',
@@ -152,32 +142,33 @@ fn redacted(payload: &[u8]) -> Vec<u8> {
     payload.iter().map(masked).collect()
 }
 
-/// Every User-to-User value of `raw`: each header line of that name, its
-/// folded lines included, whichever part of the datagram it stands in, and
-/// each escaped URI header, decoded.
+/// Every User-to-User value of `raw`, decoded: each header line of that name,
+/// its folded lines included, whichever part of the datagram it stands in,
+/// and each escaped URI header.
 fn values(raw: &[u8]) -> Vec<Vec<Spelt>> {
     let mut out = Vec::new();
     let mut at = 0;
-    while at + NAME.len() < raw.len() {
-        let end = at + NAME.len();
-        if !raw[at..end].eq_ignore_ascii_case(NAME) {
+    while at < raw.len() {
+        let Some(found) = header_value(raw, at).or_else(|| uri_header_value(raw, at)) else {
             at += 1;
             continue;
-        }
-        match at.checked_sub(1).map(|before| raw[before]) {
-            None | Some(b'\n') => {
-                let blanks = raw[end..].iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
-                if raw.get(end + blanks) == Some(&b':') {
-                    let start = end + blanks + 1;
-                    out.push(plain(raw, start..header_end(raw, start)));
-                }
-            }
-            Some(b'?' | b'&') if raw[end] == b'=' => out.push(unescaped(raw, end + 1)),
-            _ => {}
-        }
-        at = end;
+        };
+        at = found.last().map_or(at, |last| last.at.end).max(at + NAME.len());
+        out.push(found);
     }
     out
+}
+
+/// The value of the header line that opens at `at`.
+fn header_value(raw: &[u8], at: usize) -> Option<Vec<Spelt>> {
+    let opens_line = at == 0 || raw[at - 1] == b'\n';
+    let named = raw.get(at..at + NAME.len()).filter(|_| opens_line)?;
+    let end = at + NAME.len();
+    let blanks = raw[end..].iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    let start = end + blanks + 1;
+    (named.eq_ignore_ascii_case(NAME) && raw.get(start - 1) == Some(&b':')).then(|| {
+        (start..header_end(raw, start)).map(|i| Spelt { byte: raw[i], at: i..i + 1 }).collect()
+    })
 }
 
 /// Where the header value that starts at `from` ends: the first line break
@@ -188,23 +179,52 @@ fn header_end(raw: &[u8], from: usize) -> usize {
     ends.next().unwrap_or(raw.len())
 }
 
-fn plain(raw: &[u8], within: Range<usize>) -> Vec<Spelt> {
-    within.map(|i| Spelt { byte: raw[i], at: i..i + 1 }).collect()
+/// The value of the URI header whose `?` or `&` stands at `at`, written as
+/// such or as an escape of a URI inside another's header.
+fn uri_header_value(raw: &[u8], at: usize) -> Option<Vec<Spelt>> {
+    if !matches!(raw[at], b'?' | b'&' | b'%') {
+        return None;
+    }
+    let opens = Spelt::read(raw, at).filter(|s| matches!(s.byte, b'?' | b'&'))?;
+    let mut i = opens.at.end;
+    let mut nested = opens.escaped();
+    for (k, wanted) in NAME.iter().chain(b"=").enumerate() {
+        let spelt = Spelt::read(raw, i).filter(|s| s.byte.to_ascii_lowercase() == *wanted)?;
+        nested |= k == NAME.len() && spelt.escaped();
+        i = spelt.at.end;
+    }
+    let line = raw[..at].iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1);
+    let bracket = raw[line..at].iter().rev().find(|b| matches!(b, b'<' | b'>'));
+    Some(uri_value(raw, i, bracket == Some(&b'<'), nested))
 }
 
 /// The URI header value that starts at `from`, decoded: up to the first byte
-/// that none holds unescaped (RFC 3261 §25.1, `hvalue`).
-fn unescaped(raw: &[u8], from: usize) -> Vec<Spelt> {
-    let mut out = Vec::new();
-    let mut i = from;
-    while i < raw.len() && !raw[i].is_ascii_whitespace() && !b"&<>\",;".contains(&raw[i]) {
-        let escape = raw.get(i + 1..i + 3).filter(|_| raw[i] == b'%');
-        let byte = escape
-            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
-            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
-        let width = if byte.is_some() { 3 } else { 1 };
-        out.push(Spelt { byte: byte.unwrap_or(raw[i]), at: i..i + width });
-        i += width;
+/// that ends it outside a string quoted unescaped (module doc). Outside
+/// brackets such a string opens the value or is none.
+fn uri_value(raw: &[u8], from: usize, bracketed: bool, nested: bool) -> Vec<Spelt> {
+    let mut out: Vec<Spelt> = Vec::new();
+    let mut quoted = false;
+    let closes = |i: usize| {
+        let rest = raw[i..].iter().take_while(|b| !matches!(b, b'\r' | b'\n'));
+        rest.skip(1).any(|b| *b == b'"')
+    };
+    while let Some(spelt) = Spelt::read(raw, out.last().map_or(from, |s| s.at.end)) {
+        let (at, escaped) = (spelt.at.start, spelt.escaped());
+        let quote = spelt.byte == b'"' && !escaped;
+        let ends = match spelt.byte {
+            b'\r' | b'\n' => !escaped,
+            _ if quoted => false,
+            b'&' | b'>' => !escaped || nested,
+            b'<' | b' ' | b'\t' => !escaped,
+            b',' | b';' => !escaped && !bracketed,
+            b'"' => quote && !bracketed && !(at == from && closes(at)),
+            _ => false,
+        };
+        if ends {
+            break;
+        }
+        quoted ^= quote && (quoted || closes(at));
+        out.push(spelt);
     }
     out
 }
@@ -214,7 +234,8 @@ mod tests {
     use super::*;
 
     fn redacted_text(raw: &str) -> String {
-        String::from_utf8(redact(raw.as_bytes())).expect("text")
+        let out = rewrite(raw.as_bytes(), <[u8]>::to_vec, <[u8]>::to_vec);
+        String::from_utf8(out).expect("text")
     }
 
     #[test]
@@ -227,6 +248,13 @@ mod tests {
             ("<sip:a@b?Subject=z&User-to-User=zed9>", "<sip:a@b?Subject=z&User-to-User=xxx0>"),
             ("sip:a@b?User-to-User=zed9;tag=zed9", "sip:a@b?User-to-User=xxx0;tag=zed9"),
             ("sip:a@b?User-to-User=%C3%A9%2", "sip:a@b?User-to-User=%78%78%0"),
+            ("<sip:a@b?User-to-User=zed9;x=zed9>;zed9", "<sip:a@b?User-to-User=xxx0;x=zed9>;zed9"),
+            ("<sip:a@b?User-to-User=\"z 9\">;zed9", "<sip:a@b?User-to-User=\"x 0\">;zed9"),
+            ("\"sip:a@b?User-to-User=zed9\" zed9", "\"sip:a@b?User-to-User=xxx0\" zed9"),
+            (
+                "<sip:a@b?X=%3Csip:c%3FUser-to-User%3Dzed9%26Y%3Dzed9%3E&Z=zed9>",
+                "<sip:a@b?X=%3Csip:c%3FUser-to-User%3Dxxx0%26Y%3Dzed9%3E&Z=zed9>",
+            ),
         ] {
             assert_eq!(redacted_text(raw), redacted, "{raw}");
         }
@@ -243,25 +271,28 @@ mod tests {
         assert_eq!(texts, ["04ab", "zed9", "%30a"]);
     }
 
+    /// A payload keeps what it says where every number of it is mapped, and
+    /// one number the mapping leaves redacts it whole.
     #[test]
-    fn a_payload_that_reads_is_untouched() {
-        for raw in [
-            "User-to-User: 0435353532;encoding=hex\r\n",
-            "User-to-User: zed9;encoding=text\r\n",
-            "User-to-User: NTU1MjAxMDEyMyBkZXNrYm94;encoding=base64\r\n",
-            "sip:a@b?User-to-User=NTU1MjAxMDEyMyBkZXNrYg%3D%3D%3Bencoding%3Dbase64",
+    fn a_payload_of_numbers_is_mapped_in_place() {
+        let digits =
+            |said: &[u8]| String::from_utf8_lossy(said).replace("5552", "0009").into_bytes();
+        for (raw, written) in [
+            ("User-to-User: 0435353532;encoding=hex", "User-to-User: 0430303039;encoding=hex"),
+            ("User-to-User: +5552|5552;encoding=text", "User-to-User: +0009|0009;encoding=text"),
+            (
+                "sip:a?User-to-User=%2B5552%3Bencoding%3Dtext",
+                "sip:a?User-to-User=%2B0009%3Bencoding%3Dtext",
+            ),
+            ("User-to-User: +5552|5553;encoding=text", "User-to-User: +0000|0000;encoding=text"),
+            ("User-to-User: 5552|12;encoding=text", "User-to-User: 0000|00;encoding=text"),
+            (
+                "User-to-User: KzU1NTI1NTUy;encoding=base64",
+                "User-to-User: KzAwMDkwMDA5;encoding=base64",
+            ),
         ] {
-            assert_eq!(redacted_text(raw), raw);
-            assert_eq!(left_unread(raw.as_bytes(), None), 0, "{raw}");
+            let out = rewrite(raw.as_bytes(), digits, <[u8]>::to_vec);
+            assert_eq!(String::from_utf8_lossy(&out), written, "{raw}");
         }
-    }
-
-    #[test]
-    fn a_payload_left_is_counted_until_it_is_redacted() {
-        let raw = b"User-to-User: zed9, zed8, ab\r\n";
-        assert_eq!(left_unread(raw, Some(raw)), 3);
-        assert_eq!(left_unread(b"User-to-User: zed9, xxx0, 00\r\n", Some(raw)), 1);
-        assert_eq!(left_unread(&redact(raw), Some(raw)), 0);
-        assert_eq!(unread(raw), [b"zed9".to_vec(), b"zed8".to_vec(), b"ab".to_vec()]);
     }
 }

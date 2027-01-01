@@ -41,8 +41,8 @@ pub struct Harvested {
     /// The JWS payload segment (base64url, verbatim) of every `Identity`
     /// header carrying a compact PASSporT (`header.payload.signature`).
     pub passports: Vec<String>,
-    /// Every User-to-User payload (RFC 7433), verbatim, from the header and
-    /// from the escaped `?User-to-User=` header of any harvested URI.
+    /// Every User-to-User payload (RFC 7433), its escapes decoded, wherever
+    /// one stands ([`crate::uui`]), in a datagram that does not parse too.
     pub uuis: Vec<Uui>,
     /// Every digit run no harvest above reads as a number and no protocol
     /// counter (`digits`): the number pass maps them too.
@@ -78,7 +78,8 @@ pub fn harvest(raw: &[u8], types: &BodyTypes) -> Harvested {
 /// [`harvest`] over a datagram's text, `wire` turning a display name read
 /// off that text back into the bytes the datagram carries.
 fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -> Harvested {
-    let mut out = Harvested::default();
+    let uuis = crate::uui::sites::sites(raw).into_iter().map(|site| site.uui).collect();
+    let mut out = Harvested { uuis, ..Harvested::default() };
     // The lenient reading: a datagram off the wire grammar still gives up its
     // identities, so a shape a gate refuses leaks none.
     let Ok(msg) = sip_message::read_stored(raw) else {
@@ -95,14 +96,9 @@ fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -
         .into_iter()
         .map(|d| std::str::from_utf8(&d).map_or_else(|_| d.clone(), &wire))
         .collect();
-    let payloads: Vec<&[u8]> = out
-        .uuis
-        .iter()
-        .map(|u| u.payload.as_bytes())
-        .chain(out.passports.iter().map(String::as_bytes))
-        .collect();
+    let passports: Vec<&[u8]> = out.passports.iter().map(String::as_bytes).collect();
     let displays: Vec<&[u8]> = out.displays.iter().map(Vec::as_slice).collect();
-    out.digit_runs = digits::runs(Some(&msg), raw, types, &payloads, &displays);
+    out.digit_runs = digits::runs(Some(&msg), raw, types, &passports, &displays);
     // A run a number above already starts with is that number's.
     let leading = |n: &String| {
         let n = n.strip_prefix('+').unwrap_or(n);
@@ -145,9 +141,6 @@ fn harvest_headers(headers: &[sip_message::SipHeader], out: &mut Harvested) {
                 if let Some(payload) = passport_payload(h.value.as_str()) {
                     out.passports.push(payload.to_string());
                 }
-            }
-            _ if h.name.as_str().eq_ignore_ascii_case("User-to-User") => {
-                out.uuis.extend(Uui::all_of(h.value.as_str()));
             }
             // A Reason's or a Warning's text is protocol text, never read.
             HeaderName::Reason | HeaderName::Warning => {

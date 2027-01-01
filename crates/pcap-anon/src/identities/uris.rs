@@ -8,7 +8,7 @@ use sip_message::header::{kind, HeaderValue, NameAddr, NameAddrHeader, Uri};
 use sip_message::parser::custom::structured_headers::split_top_level_commas;
 use sip_message::SipStr;
 
-use super::{names, Harvested, Uui};
+use super::{names, Harvested};
 use crate::fake::address::ipv4_octets;
 
 /// Harvest every `sip:`/`sips:`/`tel:` URI a header value carries, wherever it
@@ -132,8 +132,9 @@ fn unquoted(written: &str) -> &str {
 /// Harvest a URI: its user part ([`push_uri_number`]), its host or tel
 /// `phone-context` domain, every dotted node name a parameter value
 /// holds (a trunk group names a network), and its escaped headers decoded —
-/// a User-to-User payload, a `Replaces`
-/// dialog's Call-ID host, and every URI they hold, read as header values.
+/// a `Replaces` dialog's Call-ID host, and every URI they hold, read as
+/// header values; a User-to-User payload is read where it stands
+/// ([`crate::uui::sites`]).
 pub(super) fn push_uri(out: &mut Harvested, uri: &Uri) {
     push_uri_number(out, uri);
     match uri.scheme() {
@@ -157,7 +158,6 @@ pub(super) fn push_uri(out: &mut Harvested, uri: &Uri) {
         let Some(value) = value else { continue };
         let decoded = sip_message::param_codec::decode_param(value);
         if name.eq_ignore_ascii_case("User-to-User") {
-            out.uuis.extend(Uui::all_of(&decoded));
             continue;
         }
         if name.eq_ignore_ascii_case("Replaces") {
