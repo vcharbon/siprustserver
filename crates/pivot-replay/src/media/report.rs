@@ -37,6 +37,7 @@ use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
 use super::leaps;
 use super::said;
+use super::secure;
 use super::summary::{summary, MediaSummary};
 use super::voice::Voice;
 use crate::spec::{JudgedBy, MediaJudging, MediaReplay};
@@ -171,6 +172,7 @@ pub fn judge(
         .chain(expected::silent(&figures, runs, &peers, document, quality))
         .chain(leaps::leapt(trace, runs, &formats, quality))
         .chain(digits::misheard(&figures, runs, &peers, document))
+        .chain(runs.iter().flat_map(|run| secure::failures(run, quality)))
         .collect();
     let media = MediaReport {
         mode,

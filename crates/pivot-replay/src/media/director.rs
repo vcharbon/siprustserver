@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use media_harness::player::{Began, HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
-use pivot_interpreter::{Booking, Dir, LegTap};
+use pivot_interpreter::{Booking, Carrier, DescribesLegs, Dir, LegTap};
 use pivot_schema::media::Continues;
 use scenario_harness::Describes;
 use sip_clock::Clock;
@@ -40,7 +40,7 @@ use super::path::{self, Crossing, LegPath, Rebound};
 use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
 use super::script::script;
-use super::secure::SrtpFigures;
+use super::secure::{in_clear, LegSrtp, Secured, SrtpFigures};
 use super::sockets::{Begun, SocketRun};
 use super::voice::{self, Voice};
 use crate::Failure;
@@ -113,6 +113,8 @@ struct Leg {
     /// The sockets holding those ports, never read, gone with the leg.
     _spares: Vec<Box<dyn UdpEndpoint>>,
     voice: Voice,
+    /// `None` where its party's media is RTP.
+    srtp: Option<Arc<Secured>>,
     fold: Mutex<LegFold>,
     book: Mutex<Book>,
     /// The recording's instant each play started at, by stream.
@@ -293,8 +295,12 @@ impl Director {
             let ip = *ip_of.get(public_of).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
+            let secured = |srtp: &LegSrtp| Secured::new(&plan.leg, srtp.clone(), clock.clone());
+            let srtp = plan.srtp.as_ref().map(secured);
             let configured = |local| PlayerConfig { origin, ..config(&plan, None, local, taping) };
-            let own = bound(plane, &plan, (None, &crossing), (ip, next_port), configured).await?;
+            let from = (ip, next_port);
+            let own =
+                bound(plane, &plan, (None, &crossing), from, srtp.as_ref(), configured).await?;
             let local = own.local;
             next_port = own.next_port;
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
@@ -324,8 +330,9 @@ impl Director {
                 let configured =
                     |local| PlayerConfig { origin, ..config(&plan, name, local, taping) };
                 let crossed = if socket.stranger { &direct } else { &*crossing };
-                let further =
-                    bound(plane, &plan, (name, crossed), (ip, next_port), configured).await?;
+                let own = srtp.as_ref().filter(|_| !socket.stranger);
+                let from = (ip, next_port);
+                let further = bound(plane, &plan, (name, crossed), from, own, configured).await?;
                 next_port = further.next_port;
                 sockets.push(Socket::of(Some(socket.name.clone()), socket.stranger, further));
             }
@@ -334,6 +341,7 @@ impl Director {
             let leg = Leg {
                 at,
                 voice,
+                srtp,
                 local,
                 stated_ip: plan.path.private().unwrap_or(ip),
                 crossing,
@@ -352,8 +360,8 @@ impl Director {
 
     /// The booking at `addr` with each leg's descriptions at its endpoint's
     /// IP, or the private one its translator hides, its first stream at its endpoint's port and each further one at
-    /// the port held for it; it hands out no port the director does not
-    /// hold.
+    /// the port held for it, under the profile and with the keys of its
+    /// media; it hands out no port the director does not hold.
     pub fn booking(&self, addr: &str) -> Booking {
         let booking = Booking::new(addr, self.next_port);
         let booking = self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
@@ -369,7 +377,7 @@ impl Director {
                 None => booking,
             })
         });
-        booking.holding_only()
+        booking.holding_only().described_by(self.inner.clone())
     }
 
     /// Where the endpoint of `leg` sends and takes its media.
@@ -380,9 +388,8 @@ impl Director {
     /// What writes the profile and the keys of `leg`'s media into the
     /// descriptions its party sends; `None` where its media is RTP.
     pub fn describes(&self, leg: &str) -> Option<Arc<dyn Describes>> {
-        let leg = self.inner.legs.get(leg)?;
-        leg.fold().plan().srtp.as_ref()?;
-        Some(Arc::new(super::secure::AsWritten))
+        let secured = self.inner.legs.get(leg)?.srtp.clone()?;
+        Some(secured)
     }
 
     /// Where the endpoint of `leg` sends and takes media on its socket `name`.
@@ -452,10 +459,21 @@ impl Director {
                 further: runs_on,
                 rebound,
                 begun,
-                srtp: None,
+                srtp: leg.srtp.as_ref().map(|srtp| srtp.figures()),
             });
         }
         runs
+    }
+}
+
+/// What a cell's legs state of their media's profile and keys.
+impl DescribesLegs for Inner {
+    fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
+        match self.legs.get(leg).map(|leg| &leg.srtp) {
+            Some(Some(srtp)) => srtp.described(carrier, &sdp),
+            Some(None) => in_clear(&sdp),
+            None => sdp,
+        }
     }
 }
 
@@ -465,6 +483,9 @@ struct Tap(Arc<Inner>);
 impl LegTap for Tap {
     fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
         let Some(leg) = self.0.legs.get(leg) else { return };
+        if let Some(srtp) = &leg.srtp {
+            srtp.crosses(dir, wire);
+        }
         let mut fold = leg.fold();
         let now_ms = self.0.now_ms();
         let acts = fold.datagram(dir, wire, now_ms);

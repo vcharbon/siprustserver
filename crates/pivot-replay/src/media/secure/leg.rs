@@ -1,0 +1,172 @@
+//! The SRTP of one leg: what its messages settle, what its party states and
+//! the contexts all its sockets share.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use pivot_interpreter::{Carrier, Dir};
+use scenario_harness::{Describes, Turn};
+use sip_clock::Clock;
+use sip_net_testkit::Beneath;
+
+use super::contexts::Contexts;
+use super::description::covered;
+use super::description::{secured, Cover};
+use super::endpoint::SecureEndpoint;
+use super::exchange::{Exchange, Told};
+use super::taken::{of_answer, of_offer, refusal_of, Settled, Stated};
+use super::writer::Writer;
+use super::{KeyFault, LegSrtp, SrtpFigures};
+
+/// The SRTP of a leg while the run goes on. It has no `Debug`: it holds keys.
+pub(in crate::media) struct Secured {
+    clock: Clock,
+    state: Mutex<State>,
+}
+
+struct State {
+    writer: Writer,
+    exchange: Exchange,
+    contexts: Contexts,
+    /// Where the system last said it takes the leg's RTP, its keys settled.
+    far: Option<SocketAddr>,
+    faults: Vec<KeyFault>,
+}
+
+impl Secured {
+    pub(in crate::media) fn new(leg: &str, srtp: LegSrtp, clock: Clock) -> Arc<Self> {
+        let state = State {
+            writer: Writer::new(leg, srtp),
+            exchange: Exchange::default(),
+            contexts: Contexts::default(),
+            far: None,
+            faults: Vec::new(),
+        };
+        Arc::new(Self { clock, state: Mutex::new(state) })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What stands beneath the record of each of the leg's sockets.
+    pub(in crate::media) fn beneath(self: &Arc<Self>) -> Beneath {
+        let leg = self.clone();
+        Arc::new(move |socket| Box::new(SecureEndpoint::new(leg.clone(), socket)))
+    }
+
+    /// A message crosses the leg: the keys its exchange settles are in force.
+    pub(in crate::media) fn crosses(&self, dir: Dir, wire: &[u8]) {
+        let now_ms = self.now_ms();
+        self.state().crosses(dir, wire, now_ms);
+    }
+
+    /// `own`, which the party sends in a `carrier`, with its keys.
+    pub(in crate::media) fn described(&self, carrier: Carrier<'_>, own: &str) -> String {
+        let mut state = self.state();
+        let answered = state.exchange.answered_by(Dir::Out, carrier).map(<[u8]>::to_vec);
+        let turn = answered.as_deref().map_or(Turn::Offer, Turn::Answer);
+        state.keyed(own, turn)
+    }
+
+    pub(super) fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, &'static str> {
+        self.state().contexts.protect(plain)
+    }
+
+    pub(super) fn unprotect(&self, wire: &[u8]) -> Option<Vec<u8>> {
+        let now_ms = self.now_ms();
+        self.state().contexts.unprotect(wire, now_ms)
+    }
+
+    pub(in crate::media) fn figures(&self) -> SrtpFigures {
+        let state = self.state();
+        let counts = state.contexts.counts.clone();
+        SrtpFigures {
+            suite: state.contexts.suite().map(|suite| suite.name().to_string()),
+            own_keys: counts.own_keys,
+            far_keys: counts.far_keys,
+            protected: counts.protected,
+            unprotected: counts.unprotected,
+            refused: counts.refused,
+            refused_rtcp: counts.refused_rtcp,
+            unsent: counts.unsent,
+            faults: state.faults.clone(),
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.clock.now_ms()).unwrap_or(0)
+    }
+}
+
+impl State {
+    fn keyed(&mut self, own: &str, turn: Turn<'_>) -> String {
+        match turn {
+            Turn::Offer => self.writer.offer(own),
+            Turn::Answer(offer) => {
+                let moved = Stated::of(offer).is_some_and(|offer| self.moved(&offer));
+                self.writer.answer(own, offer, moved)
+            }
+        }
+    }
+
+    /// Whether `far` takes the leg's RTP elsewhere than it did.
+    fn moved(&self, far: &Stated) -> bool {
+        matches!((self.far, far.rtp), (Some(before), Some(now)) if before != now)
+    }
+
+    fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
+        match (self.exchange.crosses(dir, wire), dir) {
+            (Some(Told::Offered(offer)), Dir::In) => {
+                let refusal = Stated::of(&offer);
+                self.fault(refusal.and_then(|offer| refusal_of(&offer, self.writer.suites())));
+            }
+            (Some(Told::Answered { offer, answer }), Dir::In) => {
+                self.writer.answered();
+                let (Some(own), Some(far)) = (Stated::of(&offer), Stated::of(&answer)) else {
+                    return;
+                };
+                match of_answer(&own, &far) {
+                    Some(Ok(settled)) => self.follow(&settled, &far, now_ms),
+                    Some(Err(fault)) => self.fault(Some(fault)),
+                    None => {}
+                }
+            }
+            (Some(Told::Answered { offer, answer }), Dir::Out) => {
+                let (Some(far), Some(own)) = (Stated::of(&offer), Stated::of(&answer)) else {
+                    return;
+                };
+                if let Some(settled) = of_offer(&far, &own, self.writer.suites()) {
+                    self.follow(&settled, &far, now_ms);
+                }
+            }
+            (Some(Told::Refused), Dir::In) => self.writer.refused(),
+            (Some(Told::Offered(_) | Told::Refused), Dir::Out) | (None, _) => {}
+        }
+    }
+
+    fn follow(&mut self, settled: &Settled, far: &Stated, now_ms: u64) {
+        let moved = self.moved(far);
+        self.far = far.rtp.or(self.far);
+        if let Err(why) = self.contexts.follow(settled, moved, now_ms) {
+            self.fault(Some(KeyFault::of("unreadable-key", why.to_string())));
+        }
+    }
+
+    fn fault(&mut self, fault: Option<KeyFault>) {
+        self.faults.extend(fault.filter(|fault| !self.faults.contains(fault)));
+    }
+}
+
+impl Describes for Secured {
+    fn profiled(&self, own: &str) -> String {
+        covered(own, |_, transport| {
+            let transport = secured(transport)?.to_string();
+            Some(Cover { transport, cryptos: Vec::new(), refused: false })
+        })
+    }
+
+    fn keyed(&self, own: &str, turn: Turn<'_>) -> String {
+        self.state().keyed(own, turn)
+    }
+}

@@ -15,8 +15,11 @@ use crate::media::director::{Director, LegRun};
 use crate::media::keep;
 use crate::media::listeners::{self, RunClock};
 use crate::media::plane::MediaPlane;
+use crate::media::secure::LegSrtp;
 use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane, SrtpEnds};
 use crate::{Case, Failure};
+
+use super::sides;
 
 /// What a lane states of a cell's media.
 #[derive(Debug, Clone, Copy)]
@@ -51,8 +54,8 @@ impl MediaLane<'_> {
     }
 
     /// The shape-mode endpoints of `case`, one per leg, each on the IP of
-    /// the endpoint its leg's actor rides in `addrs`, bound on `plane` under
-    /// `clock`; none where the lane replays no media. Refused under the
+    /// the endpoint its leg's actor rides in `addrs`, its media SRTP where
+    /// that endpoint's end of the lane is, bound on `plane` under `clock`; none where the lane replays no media. Refused under the
     /// `verbatim` plane, where no description would name them.
     pub async fn endpoints(
         &self,
@@ -74,6 +77,12 @@ impl MediaLane<'_> {
         let document = &case.document;
         let endpoint_of: BTreeMap<&str, &str> =
             document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect();
+        let called_end = sides::called_end_of(document);
+        let end_of = |leg: &str| {
+            let leg = document.legs.iter().find(|l| l.id == leg)?;
+            let endpoint = endpoint_of.get(leg.actor.as_str())?;
+            self.srtp.end(called_end.contains(*endpoint))
+        };
         let ip_of = document
             .legs
             .iter()
@@ -82,7 +91,11 @@ impl MediaLane<'_> {
                 Some((leg.id.clone(), addrs.get(*endpoint)?.ip()))
             })
             .collect();
-        let plans = crate::media::plan::legs(document);
+        let mut plans = crate::media::plan::legs(document);
+        for plan in &mut plans {
+            plan.srtp = end_of(&plan.leg)
+                .map(|end| LegSrtp { suites: end.suites(), nonce: self.nonce.to_string() });
+        }
         let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
         let taping = !self.audio.level.is_none() || !self.judging.by.is_packets();
         Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await.map(Some)

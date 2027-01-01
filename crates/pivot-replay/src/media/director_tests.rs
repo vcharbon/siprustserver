@@ -74,6 +74,7 @@ async fn director_of(
     let own = Socket { name: None, stranger: false, local, then: Vec::new(), player: Some(player) };
     let leg = Leg {
         at: 0,
+        srtp: None,
         stated_ip: local.ip(),
         crossing: Arc::new(Crossing::new(&LegPath::default())),
         sockets: Mutex::new(vec![own]),
