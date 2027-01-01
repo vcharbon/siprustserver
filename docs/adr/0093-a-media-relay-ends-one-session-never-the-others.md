@@ -107,6 +107,19 @@ recording is refused after any renewal or move. Stated limits:
 A controller names sessions and states addresses. What a call is, and what a session's end does to
 it, is the controller's to decide.
 
+### 7. The relay draws its own keys
+
+The control task draws from the operating system a key for each suite a side is asked under, at its
+opening and at each renewal. It keeps what it granted for the session's life: an opening repeated is
+answered the same keys, and refused if it asks other suites, or comes under another name of the same
+id. A statement names a key of ours by its tag and gives its value, which is compared with the grant
+and never used: a controller that holds the keys of a relay started again, or of an earlier session
+of the name, is refused. So is a party that states a key of the relay's.
+
+A renewal is taken as a statement is: what waits at the side's ports is decided under the keys it
+was sent under, then what was decided and not sent toward the side is dropped and counted. Once it
+is answered, no datagram is handed to the network under a key the side had.
+
 ## Consequences
 
 - A relay on the unspecified IP cannot know its own addresses: its host states them, or it is refused.
@@ -114,6 +127,8 @@ it, is the controller's to decide.
 - A subnet's broadcast address is taken for a host's, the relay knowing no prefix.
 - What a socket still holds as its port is unbound is read and counted.
 - On a network that says no arrival, activity is dated by the read, late by the wait in the socket.
+- No datagram is too long for the cipher: a port's receive buffer, 64 KiB, is the bound.
+- Where neither side is secured no byte is read, so RTCP on a shared port is counted as RTP.
 - A session that is flooded loses its own media. The relay does not end it.
 - An owner that does not start, or that a panic outside a session's step ends, ends the relay at
   once: every session is told gone, the ports are unbound and the handles answer that it is closed.
