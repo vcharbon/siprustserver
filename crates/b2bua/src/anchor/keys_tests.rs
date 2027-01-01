@@ -1,7 +1,7 @@
 //! What a worker seals of the messages it receives, and how long it holds
 //! the keys they state.
 
-use b2bua_core::anchor::owe_session;
+use b2bua_core::anchor::{grant_session, owe_session, CallAnchor, PartyKey};
 use call::{Repeated, RetainedEmission};
 use sip_message::sdp_sealed::CryptoLine;
 use sip_message::SipParser;
@@ -161,6 +161,49 @@ fn the_parties_keys_are_held_while_the_record_names_them() {
     let _turn = worker.heard(&call.call_ref, Arc::default());
     worker.settle(&ended);
     assert_eq!(worker.held(), 0, "a call that ended takes no key");
+}
+
+/// A record that names more of the parties' keys than a session holds leaves
+/// out the oldest it does not speak under: a key in effect stays held, were it
+/// the first or the last of them.
+#[test]
+fn a_key_in_effect_is_held_past_the_bound_of_a_session() {
+    let worker = keys();
+    for in_effect in [79, 0] {
+        let mut call = answered("w0", "w1", &format!("bound-{in_effect}"));
+        let mut lines = Vec::new();
+        for message in 0..5u8 {
+            let octets = message * 16 + 1..=message * 16 + 16;
+            let stating: Vec<String> = octets.map(|n| offered(n.into(), &params(n))).collect();
+            let (sealed, stated) = sealed(&worker, &stating);
+            for line in &sealed {
+                call = keeping(call, line);
+            }
+            lines.extend(sealed);
+            let party = lines.get(in_effect).unwrap_or(&lines[lines.len() - 1]).key.unwrap();
+            speaking_under(&mut call, party);
+            let _turn = worker.heard(&call.call_ref, stated);
+            worker.settle(&call);
+        }
+        let session = session_name(&call);
+        let held = |line: &CryptoLine| {
+            let table = worker.table();
+            table.sessions[session].iter().any(|held| held.handle == line.key.unwrap())
+        };
+        assert!(held(&lines[in_effect]), "key {in_effect}, in effect, is not held");
+        assert_eq!(lines.iter().filter(|line| held(line)).count(), KEYS_A_SESSION);
+        assert!(lines[65..].iter().all(held), "the last message's keys are held");
+    }
+}
+
+/// `call`, whose caller speaks under `party`.
+fn speaking_under(call: &mut Call, party: KeyHandle) {
+    let at = "192.0.2.4:30000".parse().unwrap();
+    let mut anchor = CallAnchor::granted(at, at).with_keys(AnchorSideId::Caller, Vec::new());
+    let line = PartyKey { tag: 1, suite: SrtpSuite::AesCm128HmacSha1_80, handle: party };
+    anchor.caller.secured.as_mut().unwrap().in_use = Some(line);
+    owe_session(call, "pair-a");
+    grant_session(call, "pair-a", &anchor);
 }
 
 /// The caller's INVITE is no message the call repeats, and the record keeps
