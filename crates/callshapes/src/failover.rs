@@ -131,7 +131,9 @@ pub enum Then {
 }
 
 /// One call: a value of each dimension, and the final each destination
-/// refuses with where it does.
+/// refuses with where it does. Never one: a first destination that sends a
+/// `100` and nothing more (a proxy waits 3 minutes on it, RFC 3261 §16.6), a
+/// redirection or a challenge, a third destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub fails: Fails,

@@ -3,8 +3,8 @@
 //! Consumes the `sipflow --json` flow model (`sip-pcap`) and writes what a
 //! corpus keeps of a capture ([`auto`]): the anonymised flows document, the
 //! agent-readable callflow `source.txt` ([`text`], with the leg pairings
-//! [`propose`] offers), and a summary of the anonymisation. The crate's
-//! README states the plan, profile and reading files and the seed.
+//! [`propose`] offers), and a summary of the anonymisation. The plan file is
+//! [`plan`]'s, the profile [`profile`]'s, the seed [`seeds`]'s.
 //!
 //! The anonymiser ([`anonymize`]) rewrites every number under a
 //! numbering-plan equivalence config ([`plan`]) and every other identity —

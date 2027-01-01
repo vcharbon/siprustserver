@@ -1,8 +1,8 @@
 //! The identities a flows document holds, read by the tests from its
-//! messages, as the crate's README states what the anonymiser rewrites: a
-//! `sip:`/`sips:`/`tel:` user part of four digits or more, a user part that
-//! is a name (two characters or more, a letter among them), a host name that
-//! is no special-use name, and a public address that is no SUT address.
+//! messages: a `sip:`/`sips:`/`tel:` user part of four digits or more, a user
+//! part that is a name (two characters or more, a letter among them), a host
+//! name that is no special-use name, and a public address that is no SUT
+//! address.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

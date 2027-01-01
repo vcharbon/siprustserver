@@ -187,7 +187,7 @@ target/release/sipflow capture.pcap --list                    # one line for eac
 target/release/sipflow capture.pcap --sut 10.0.0.9 --rfc      # the RFC review
 ```
 
-See [docs/sipflow.md](docs/sipflow.md).
+`sipflow --help` has every flag and an example of each use.
 
 ### pcap-anon: a capture you can share
 

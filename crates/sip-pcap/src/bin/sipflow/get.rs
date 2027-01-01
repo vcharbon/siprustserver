@@ -17,14 +17,21 @@ use sip_pcap::callindex;
 use sip_pcap::doc::{LegJson, MsgJson, Payload, Summary};
 
 #[derive(ClapParser, Debug)]
-#[command(name = "sipflow index", about = "write the per-call index of a flows document")]
+#[command(
+    name = "sipflow index",
+    about = "write the per-call index of a flows document, <DOC>.idx, which `get` reads"
+)]
 struct IndexArgs {
     /// The flows document.
     doc: PathBuf,
 }
 
 #[derive(ClapParser, Debug)]
-#[command(name = "sipflow get", about = "one call of a flows document, from its per-call index")]
+#[command(
+    name = "sipflow get",
+    about = "one leg of a flows document, read through its index without loading the document; \
+             a missing or stale index is replaced by one scan, said on stderr"
+)]
 struct GetArgs {
     /// The flows document, or a directory holding exactly one `*.flows.json`.
     doc: PathBuf,

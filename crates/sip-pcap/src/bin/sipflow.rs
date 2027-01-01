@@ -18,22 +18,6 @@
 //! also chooses its own projection: named fields per match for a screening
 //! sweep, or the full model for extraction.
 //!
-//! Examples:
-//!   sipflow /tmp/sipcap --list
-//!   sipflow /tmp/sipcap --call-id 7f3a... --full
-//!   sipflow /tmp/sipcap --final-status none
-//!   sipflow /tmp/sipcap --ruri 15550100 --final-status 5xx
-//!   sipflow /tmp/sipcap --json > flows.json
-//!   sipflow /tmp/sipcap --query update-rejected.json
-//!   sipflow corpus/ --query-json '{"select":{"evidence_kind":"derived_call_id"},
-//!                                  "project":{"mode":"summary","fields":["as_socket"]}}'
-//!   sipflow /tmp/sipcap --call-id 7f3a... --sut 10.0.0.9 --rfc
-//!   sipflow /tmp/sipcap --sut auto --rfc --rfc-json review.json --rfc-doc review.flows.json
-//!   sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
-//!   sipflow --list-rules
-//!   sipflow index capture.flows.json
-//!   sipflow get capture-dir/ --call-id 7f3a... --cseq 2 --method BYE --raw
-//!
 //! `--rfc` reviews the SELECTED calls: the same rules the census runs, on the
 //! document the selection would emit, with every hit placed on a side by
 //! `--sut` — so the review answers "what did the platform break on these
@@ -60,6 +44,8 @@ use captures::expand_inputs;
 mod census;
 #[path = "sipflow/get.rs"]
 mod get;
+#[path = "sipflow/help.rs"]
+mod help;
 #[path = "sipflow/ladder.rs"]
 mod ladder;
 use ladder::{fmt_ts, print_ladder, print_list_line};
@@ -89,7 +75,9 @@ fn emit_json(doc: Result<FlowsDoc, String>) -> String {
 #[derive(ClapParser, Debug)]
 #[command(
     name = "sipflow",
-    about = "capture → SIP callflow extractor with B2BUA leg correlation (see module doc)"
+    about = "SIP calls out of a capture: the legs of a B2BUA call joined into one call, printed as \
+             ladders, reviewed under the RFC rules, or emitted as a flows document",
+    after_help = help::EXAMPLES
 )]
 struct Args {
     /// The reading every message's bytes are parsed under, wherever sipflow

@@ -46,12 +46,20 @@ pub struct FuzzFlags {
     pub fuzz_call_seed: Option<String>,
     /// The cells `fz_cell` draws among, in the words of a draw:
     /// `then=reinvite|hold,talk=short,end!=ack-withheld`. No call it places is
-    /// transferred.
+    /// transferred. The values of `end`: caller-bye, callee-bye,
+    /// cancel-before-1xx, cancel-crossing-1xx, cancel-after-1xx,
+    /// cancel-then-early-bye, cancel-crossing-final, cancel-after-final,
+    /// ack-withheld, bye-before-ack, prack-withheld, bye-crossing-ack,
+    /// keepalive-unanswered, prack-unanswered.
     #[arg(long, default_value = "")]
     pub fuzz_cells: String,
     /// The rate of one dimension of the draw, `<word>=<percent>`, repeatable;
     /// `all`, `audio` and `signalling` state those of a kind, a later word
-    /// its own.
+    /// its own. `lost-message=100` has every call lose the first copy of one
+    /// message, named in its draw (`lost-message:2xx@caller`, `:unsent` after it
+    /// where the call sends none): invite, 100, reliable-18x, prack, prack-200,
+    /// 2xx, ack-2xx, non-2xx, ack-non-2xx, cancel, bye or re-invite; 1,500 calls
+    /// lose each on each leg. Under any loss, this one or `--drop-rate`, `reattempt` is not drawn.
     #[arg(long)]
     pub fuzz_rate: Vec<String>,
     /// Keep only this of each call's draw, in the words the draw prints,
@@ -75,12 +83,24 @@ pub struct FuzzFlags {
     /// The refusals of its first destination the system tries the second one
     /// after, for `fz_failover`; it relays any other to the caller, and tries
     /// the second after a first one that answers nothing or rings too long.
+    /// A draw of `fz_failover` says how the first fails (`1st=`, `kept-<status>`
+    /// a refusal it relays), what it sent before (`before=`), what crosses the switch (`cross=`), what the second
+    /// does (`2nd=`) and what a party then asks of the answered call (`then=`, `by=`).
     #[arg(long, value_delimiter = ',', default_value = FAILOVER_ON)]
     pub fuzz_failover_on: Vec<u16>,
     /// The draw fair to a system under test you do not run: without what one
-    /// may fail while every RFC allows what it did (docs/testing/callfuzz.md).
-    /// A `--fuzz-rate` holds over it, and so does a `=` term of `--fuzz-cells`
-    /// on its dimension; a `!=` term leaves out more.
+    /// may fail while every RFC allows what it did. Left out:
+    /// `end=keepalive-unanswered` (no RFC asks for a ping of the dialog),
+    /// `end=prack-unanswered` (how the call then ends is the system's choice),
+    /// `copy` (timed off the system's transaction holds), `nat` (RFC 3581),
+    /// `origin-break` (a party breaks its `o=` line, which a system that relays
+    /// descriptions passes on) and the probes of the dialog (a system may
+    /// answer in the peer's place). A `--fuzz-rate` holds over it: `copy=5`,
+    /// `nat=20` or `origin-break=5` puts that one back. So does a `=` term of
+    /// `--fuzz-cells`: an `end=` that names every ending to draw, joined by
+    /// `|`; a `!=` term leaves out more. For the probes, in place of this flag:
+    /// `--fuzz-cells 'end!=keepalive-unanswered|prack-unanswered' --fuzz-rate
+    /// nat=0 --fuzz-rate origin-break=0`.
     #[arg(long)]
     pub fuzz_black_box: bool,
     /// The parties of a `fz_cell` call do not probe their dialog, for an
