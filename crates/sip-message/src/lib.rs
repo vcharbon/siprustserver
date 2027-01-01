@@ -38,6 +38,8 @@ mod cursor;
 pub use cursor::NoProgress;
 pub mod draft;
 pub mod error;
+#[cfg(feature = "media")]
+pub mod head_keys;
 pub mod header;
 pub mod header_table;
 pub mod method;

@@ -62,7 +62,7 @@ impl Leaving {
 
     /// The body without its session description, the media type and the lines
     /// describing what is left ([`without_description_in`]).
-    pub(super) fn without_description(self) -> Self {
+    pub(crate) fn without_description(self) -> Self {
         let (body, content_type, headers) =
             without_description_in(&self.body, self.content_type.as_ref(), self.headers);
         Self { body, content_type, headers }

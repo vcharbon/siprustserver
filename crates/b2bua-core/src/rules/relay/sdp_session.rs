@@ -215,7 +215,8 @@ pub fn continue_on_leg(
 /// [`continue_on_leg`] for a response, riding `rides`, that `author`'s peer
 /// gives in a dialog another's answer retired, relayed back into `dialog`: the
 /// session `dialog` carries continues, whichever dialog of `leg_id` it is. What
-/// a retired dialog says never moves the call's media relay, completes no
+/// a retired dialog says never moves the call's media relay
+/// (`anchor::anchor_from_retired`), completes no
 /// exchange of its author's leg, and is not what that leg's peer last described
 /// ([`LegSdpFacts::peer_described`]).
 pub fn continue_from_retired(
@@ -228,11 +229,16 @@ pub fn continue_from_retired(
     policy: &dyn SdpFormPolicy,
 ) -> Leaving {
     let Role { carried, answers } = role(rides, None);
+    let moved = crate::anchor::is_secured(call);
+    let wrote = author.leg().filter(|_| moved);
+    let wrote = wrote.and_then(|_| StatedSession::of(leaving.stated()?));
+    let stands = (carried, answers.part());
+    let leaving = crate::anchor::anchor_from_retired(call, leg_id, dialog, author, stands, leaving);
     let description =
         description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
     let authored_on = authored_on(rides);
-    let crossing =
-        Crossing { dialog: Some(dialog), author, authored_on, wrote: None, carried, answers };
+    let wrote = wrote.as_ref();
+    let crossing = Crossing { dialog: Some(dialog), author, authored_on, wrote, carried, answers };
     let from = author.leg();
     let described = from.and_then(|from| leg_ref(call, from)?.sdp_facts.peer_described.clone());
     let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);

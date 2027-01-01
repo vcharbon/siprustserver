@@ -321,7 +321,8 @@ fn start_callout(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
 /// Trace `eff`, a message of the sampled `call` going `out` to `dest`, raw
 /// (ADR-0026): a typed message as its image, the datagram the transaction
 /// layer sends, a retained one as the bytes it is, never a re-render; one
-/// that may not leave as stopped, not as sent (ADR-0095).
+/// that may not leave as stopped, and what leaves in its place as sent
+/// (ADR-0095).
 fn trace_out(
     out: &wire::Toward<'_>,
     call: &Call,
@@ -338,6 +339,9 @@ fn trace_out(
         crate::trace::emit::sip_out(call, now_ms, dest, image);
     } else {
         crate::trace::emit::sip_stopped(call, now_ms, dest, image);
+        if let Some(stand_in) = wire::stand_in(image) {
+            crate::trace::emit::sip_out(call, now_ms, dest, stand_in.image());
+        }
     }
 }
 

@@ -23,6 +23,11 @@ pub(in crate::router) fn may_leave(_: &Toward<'_>, _: &[u8]) -> bool {
     true
 }
 
+/// Nothing: every message leaves as it is.
+pub(in crate::router) fn stand_in(_: &[u8]) -> Option<sip_message::SipResponse> {
+    None
+}
+
 /// Hand the layer `seeds`, transactions of `call`, in the place of the
 /// unanswered server transaction `over`; how many went in, `None` from a
 /// layer that is closed.

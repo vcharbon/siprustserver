@@ -40,7 +40,7 @@ pub use call::features::{
 };
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::anchor_dialled_invite;
-pub(crate) use crossing::anchor_on_leg;
+pub(crate) use crossing::{anchor_from_retired, anchor_on_leg, is_secured};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
 pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewing};
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};

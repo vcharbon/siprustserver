@@ -6,7 +6,7 @@ use b2bua_sdk::caller_invite;
 use call::{Call, DialogId, Leg};
 use sip_message::sdp_sealed::without_keys;
 use sip_message::sdp_secure::{secure_description, StatedSecurity};
-use sip_message::{anchor_description, anchored_stream, Bytes};
+use sip_message::{anchor_description, anchored_stream, Bytes, DescriptionAt};
 
 use super::{
     anchor_of, facing, session_owed, set_anchor, AnchorSideId, CallAnchor, EarlyKey, PartyKey,
@@ -20,7 +20,8 @@ use crate::rules::relay::{description_in, Author, Carried, Leaving, Part, Unread
 /// `leg_id` of an anchored `call` inside its dialog `dialog`: that
 /// description moved onto the side facing `leg_id`, in the body's place for
 /// it ([`sip_message::DescriptionAt::restated`]), the author's side noting
-/// what a peer author states. A description outside any exchange, a body
+/// what a peer author states. A description outside any exchange is its own
+/// hop's: it stays behind where either side is secured ([`outside`]). A body
 /// holding none, a body the restatement refuses and a call carrying no
 /// anchor leave as they are.
 pub(crate) fn anchor_on_leg(
@@ -32,9 +33,10 @@ pub(crate) fn anchor_on_leg(
     leaving: Leaving,
 ) -> Leaving {
     let at = description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
-    let Some(at) = at.filter(|_| stands.0 != Carried::Outside) else {
-        return leaving;
-    };
+    let Some(at) = at else { return leaving };
+    if stands.0 == Carried::Outside {
+        return outside(call, leaving, &at);
+    }
     let early = match author {
         Author::Leg(from) => spoken_in(call, from, leg_id, dialog),
         Author::Stack => None,
@@ -42,6 +44,51 @@ pub(crate) fn anchor_on_leg(
     let to = (leg_id, dialog.map(|dialog| EarlyKey::new(leg_id, dialog.peer_tag.clone())));
     let body = spliced(leaving.body, &at, |sdp| anchored(call, to, author, early, stands, sdp));
     Leaving { body, ..leaving }
+}
+
+/// `leaving`, whose session description stands at `at` outside any offer and
+/// answer of `call`: without it where a side of the call's anchor is secured,
+/// whose party's keys and addresses it states or is shown (ADR-0095); without
+/// its author's keys on any other node that seals them; else as it is.
+fn outside(call: &Call, leaving: Leaving, at: &DescriptionAt) -> Leaving {
+    match anchor_of(call) {
+        Some(anchor) if anchor.is_secured() => leaving.without_description(),
+        Some(anchor) if anchor.keys_sealed => {
+            let body = spliced(leaving.body, at, without_keys);
+            Leaving { body, ..leaving }
+        }
+        _ => leaving,
+    }
+}
+
+/// Whether a side of `call`'s anchor is secured.
+pub(crate) fn is_secured(call: &Call) -> bool {
+    anchor_of(call).is_some_and(|anchor| anchor.is_secured())
+}
+
+/// `leaving`, what `author`'s peer says in a dialog the answer retired, as it
+/// leaves on `leg_id` inside her dialog `dialog`: where a side of `call` is
+/// secured, moved onto the relay as [`anchor_on_leg`] does, the anchor as it
+/// was before; without its author's keys on any other node that seals them;
+/// else as it is.
+pub(crate) fn anchor_from_retired(
+    call: &mut Call,
+    leg_id: &str,
+    dialog: &DialogId,
+    author: Author<'_>,
+    stands: (Carried, Part<'_>),
+    leaving: Leaving,
+) -> Leaving {
+    if is_secured(call) {
+        return super::previewing(call, |call| {
+            anchor_on_leg(call, leg_id, Some(dialog), author, stands, leaving)
+        });
+    }
+    let at = description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
+    match at {
+        Some(at) => outside(call, leaving, &at),
+        None => leaving,
+    }
 }
 
 /// The INVITE `effect` dials on `leg` of an anchored `call`, its

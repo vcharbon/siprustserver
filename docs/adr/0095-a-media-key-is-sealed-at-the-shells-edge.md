@@ -19,7 +19,8 @@ give one party's media to the other.
 1. **Sealed on arrival.** On a worker whose relay secures media (`AnchorPort::secures_media`), every
    key a message states is replaced as the message leaves the transaction layer, before it is
    traced or routed: by its handle, `sealed:<handle>`, or by why it is refused, `refused:<reason>`.
-   What states a key in any other form (`k=`, `a=key-mgmt`, a capability) is left out. The core, the
+   What states a key in any other form (`k=`, `a=key-mgmt`, a capability) is left out, and a key in a
+   header's text is blotted out (`head_keys.rs`). The core, the
    record, the trace, the log and the decision service see the sealed message only.
 2. **A handle is a keyed hash** of the key, under a secret of the worker's life, drawn from the operating system. It tells two keys
    apart and says nothing of either. A handle a peer writes itself is refused.
@@ -30,7 +31,8 @@ give one party's media to the other.
    back a key only if the relay granted it for the side the message leaves on. The record keeps the
    sealed form, so a repeated message is opened again, to the same bytes.
 5. **The last guard.** A message that states any other key, or one on no leg of a call, is not sent.
-   It is counted (`keys_stopped`), and its call ends.
+   It is counted (`keys_stopped`), and its call ends. A final leaves another in its place: itself
+   without its body, or a 500 where its head states the key.
 6. **The relay draws our keys**, one a suite for each secured side (`AnchorGrant::keys`); a grant that
    repeats one, or misses one, opens no call. A command names both keys of a side by handle, and the
    shell puts the keys beside them as it hands the command over (`Keys::put_in`).
@@ -38,7 +40,9 @@ give one party's media to the other.
    (`call::features::MediaSecurity`). An offer that would have it otherwise is refused 488, its reason
    phrase naming why. A description nothing can refuse (an answer, an offer in a 2xx, a reliable
    provisional or a PRACK) ends the call. An unreliable provisional does neither: its final decides,
-   and until then its side stays closed.
+   and until then its side stays closed. A description outside any offer and answer (a refusal's, an
+   OPTIONS's 200's, an INFO's) is its own hop's: where either side is secured the message crosses
+   without it.
 8. **Our key is renewed** (`AnchorPort::renew`) before it would serve a second address, since a relay
    counts its packets from zero at each, or a second party. So: when a secured party moves in an offer;
    when it is spoken to again after its side was closed; and when the call dials another leg, the side
@@ -73,7 +77,7 @@ and cross as they were written.
 
 - A message stopped by the last guard is traced as `sip.stopped`, and the CDR names the reason. A
   stopped request leaves a gap in its dialog's CSeq before the BYE, which the peer must take (RFC 3261
-  §12.2.2), and a stopped answer leaves its request to the sender's own timeout.
+  §12.2.2).
 - The bound on a message's size is judged on the sealed form, which is shorter than the opened one by
   under 20 bytes a key.
 - Every fork of a secured callee knows the keys his INVITE offered. Until one answers, the side moves

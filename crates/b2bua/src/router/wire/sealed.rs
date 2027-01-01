@@ -16,12 +16,14 @@ use sip_txn::{
 
 use crate::anchor::keys::{Facing, Keys};
 use crate::dispatch::HandlerFailure;
+use crate::router::wire::stand_in::stand_in;
 use crate::router::RouterCtx;
 
 /// The transaction layer as the router holds it: every method of the layer
 /// that sends or seeds is one of this type's, which stops a message that
-/// states a key, and every other is the layer's own. A stopped send answers
-/// as a closed layer does.
+/// states a key, and every other is the layer's own. A stopped final leaves
+/// its [`stand_in`] in its place; any other stopped send answers as a closed
+/// layer does.
 #[derive(Clone)]
 pub struct Wire {
     txn: TransactionLayer,
@@ -43,14 +45,23 @@ impl Wire {
         Self { txn, keys }
     }
 
-    /// Whether `image` may leave on no leg of a call: it states no key.
-    fn states_none(&self, image: &[u8]) -> bool {
-        let Some(keys) = &self.keys else { return true };
-        let none = matches!(keys.opened(image, None), Ok(None));
-        if !none {
-            keys.stop(None);
+    /// `image` as it leaves on no leg of a call, where it may state no key:
+    /// `Some(None)` as it is, `None` where nothing leaves.
+    fn opened(&self, image: &[u8]) -> Option<Option<Vec<u8>>> {
+        let Some(keys) = &self.keys else { return Some(None) };
+        if matches!(keys.opened(image, None), Ok(None)) {
+            return Some(None);
         }
-        none
+        keys.stop(None);
+        Some(Some(stand_in(image)?.image().to_vec()))
+    }
+
+    fn opened_request(&self, msg: SipRequest) -> Option<SipRequest> {
+        opened_as(msg, SipRequest::image, request, &mut |image| self.opened(image))
+    }
+
+    fn opened_response(&self, msg: SipResponse) -> Option<SipResponse> {
+        opened_as(msg, SipResponse::image, response, &mut |image| self.opened(image))
     }
 
     /// [`TransactionLayer::send_request`].
@@ -60,9 +71,7 @@ impl Wire {
         dest: SocketAddr,
         txn_type: TxnKind,
     ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
-        if !self.states_none(msg.image()) {
-            return Err(TransactionLayerClosed);
-        }
+        let msg = self.opened_request(msg).ok_or(TransactionLayerClosed)?;
         self.txn.send_request(msg, dest, txn_type).await
     }
 
@@ -74,9 +83,7 @@ impl Wire {
         txn_type: TxnKind,
         home: HomeId,
     ) -> Result<ClientTransactionHandle, HomeSendError> {
-        if !self.states_none(msg.image()) {
-            return Err(HomeSendError::Closed);
-        }
+        let msg = self.opened_request(msg).ok_or(HomeSendError::Closed)?;
         self.txn.send_request_on(msg, dest, txn_type, home).await
     }
 
@@ -86,9 +93,7 @@ impl Wire {
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        if !self.states_none(msg.image()) {
-            return Err(TransactionLayerClosed);
-        }
+        let msg = self.opened_response(msg).ok_or(TransactionLayerClosed)?;
         self.txn.send_response(msg, dest).await
     }
 
@@ -99,9 +104,7 @@ impl Wire {
         dest: SocketAddr,
         home: HomeId,
     ) -> Result<Bytes, HomeSendError> {
-        if !self.states_none(msg.image()) {
-            return Err(HomeSendError::Closed);
-        }
+        let msg = self.opened_response(msg).ok_or(HomeSendError::Closed)?;
         self.txn.send_response_on(msg, dest, home).await
     }
 
@@ -111,9 +114,7 @@ impl Wire {
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        if !self.states_none(msg.image()) {
-            return Err(TransactionLayerClosed);
-        }
+        let msg = self.opened_response(msg).ok_or(TransactionLayerClosed)?;
         self.txn.send_refusal_awaiting_ack(msg, dest).await
     }
 
@@ -124,9 +125,7 @@ impl Wire {
         dest: SocketAddr,
         home: HomeId,
     ) -> Result<Bytes, HomeSendError> {
-        if !self.states_none(msg.image()) {
-            return Err(HomeSendError::Closed);
-        }
+        let msg = self.opened_response(msg).ok_or(HomeSendError::Closed)?;
         self.txn.send_refusal_awaiting_ack_on(msg, dest, home).await
     }
 
@@ -136,9 +135,7 @@ impl Wire {
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        if !self.states_none(msg.image()) {
-            return Err(TransactionLayerClosed);
-        }
+        let msg = self.opened_response(msg).ok_or(TransactionLayerClosed)?;
         self.txn.send_stateless_response(msg, dest).await
     }
 
@@ -149,9 +146,7 @@ impl Wire {
         dest: SocketAddr,
         home: HomeId,
     ) -> Result<Bytes, HomeSendError> {
-        if !self.states_none(msg.image()) {
-            return Err(HomeSendError::Closed);
-        }
+        let msg = self.opened_response(msg).ok_or(HomeSendError::Closed)?;
         self.txn.send_stateless_response_on(msg, dest, home).await
     }
 
@@ -162,9 +157,7 @@ impl Wire {
         buf: Vec<u8>,
         dest: SocketAddr,
     ) -> Result<(), TransactionLayerClosed> {
-        if !self.states_none(&buf) {
-            return Err(TransactionLayerClosed);
-        }
+        let buf = self.opened(&buf).ok_or(TransactionLayerClosed)?.unwrap_or(buf);
         self.txn.send_raw(call_id, buf, dest).await
     }
 
@@ -176,9 +169,7 @@ impl Wire {
         dest: impl Into<NextHop>,
         home: HomeId,
     ) -> Result<(), HomeSendError> {
-        if !self.states_none(&buf) {
-            return Err(HomeSendError::Closed);
-        }
+        let buf = self.opened(&buf).ok_or(HomeSendError::Closed)?.unwrap_or(buf);
         self.txn.send_raw_on(call_id, buf, dest, home).await
     }
 
@@ -200,10 +191,8 @@ impl Wire {
     ) -> Result<usize, TransactionLayerClosed> {
         let mut seeds: Vec<HomedSeed> = seeds.into_iter().map(Into::into).collect();
         for seed in &mut seeds {
-            let mut check = |image: &[u8]| self.states_none(image).then_some(None);
-            if open_seed(&mut seed.txn, &mut check).is_none() {
-                return Err(TransactionLayerClosed);
-            }
+            open_seed(&mut seed.txn, &mut |image| self.opened(image))
+                .ok_or(TransactionLayerClosed)?;
         }
         self.txn.seed_over(call_ref, seeds, over).await
     }
@@ -241,8 +230,9 @@ pub(in crate::router) fn may_leave(out: &Toward<'_>, image: &[u8]) -> bool {
 }
 
 impl Toward<'_> {
-    /// `image` as it leaves, `Some(None)` as it is; `None`, the call ending,
-    /// where it states a key that may not leave on this leg.
+    /// `image` as it leaves, `Some(None)` as it is. Where it states a key that
+    /// may not leave on this leg the call ends, and its [`stand_in`] leaves,
+    /// if it has one.
     fn opened(&self, image: &[u8]) -> Option<Option<Vec<u8>>> {
         let Some(keys) = &self.ctx.txn.keys else { return Some(None) };
         match keys.opened(image, self.facing) {
@@ -250,7 +240,7 @@ impl Toward<'_> {
             Err(KeyMayNotLeave) => {
                 keys.stop(Some(&self.call.call_ref));
                 self.ctx.reaper.report(&self.call.call_ref, HandlerFailure::KeyMayNotLeave);
-                None
+                Some(Some(stand_in(image)?.image().to_vec()))
             }
         }
     }
@@ -274,8 +264,8 @@ impl Toward<'_> {
         self.ctx.txn.txn.send_request_on(msg, dest, txn_type, home).await
     }
 
-    /// The image sent, its keys sealed, where the layer sent it as it was
-    /// given.
+    /// The image handed over, its keys sealed, where the layer sent it, or
+    /// what stands for it, as it was given.
     pub(in crate::router) async fn send_response_on(
         &self,
         msg: SipResponse,
@@ -318,7 +308,7 @@ impl Toward<'_> {
 /// Hand the layer `seeds`, transactions of `call`, in the place of the
 /// unanswered server transaction `over`, each message they send opened for
 /// the leg it leaves on; how many went in, `None`, none of them in, from a
-/// layer that is closed and where one states a key that may not leave.
+/// layer that is closed and where nothing may leave for one of them.
 pub(in crate::router) async fn seed_over(
     ctx: &RouterCtx,
     call: &Call,
@@ -336,11 +326,11 @@ pub(in crate::router) async fn seed_over(
 }
 
 /// What opens an image: `Some(None)` where it leaves as it is, `None` where
-/// it may not leave.
+/// nothing leaves in its place.
 type Open<'a> = dyn FnMut(&[u8]) -> Option<Option<Vec<u8>>> + 'a;
 
-/// Every message `seed` sends, opened by `open`; `None` where one may not
-/// leave. The requests a server transaction is keyed by are never sent, and
+/// Every message `seed` sends, opened by `open`; `None` where nothing may
+/// leave for one. The requests a server transaction is keyed by are never sent, and
 /// stay sealed.
 fn open_seed(seed: &mut TxnSeed, open: &mut Open<'_>) -> Option<()> {
     let mut open_request = |held: &mut SipRequest| {

@@ -21,6 +21,23 @@ pub(crate) fn anchor_on_leg(
     leaving
 }
 
+/// None is: no side is secured without the feature.
+pub(crate) fn is_secured(_call: &Call) -> bool {
+    false
+}
+
+/// `leaving`, as handed.
+pub(crate) fn anchor_from_retired(
+    _call: &mut Call,
+    _leg_id: &str,
+    _dialog: &DialogId,
+    _author: Author<'_>,
+    _stands: (Carried, Part<'_>),
+    leaving: Leaving,
+) -> Leaving {
+    leaving
+}
+
 /// Leaves the dialled INVITE, its leg and the call as they are.
 pub(crate) fn anchor_dialled_invite(
     _call: &mut Call,

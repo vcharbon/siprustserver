@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use call::{Call, CallBodyCodec, CallModelState, MsgpackCodec};
 use observe::WaveSet;
 use sip_ids::SigningKey;
+use sip_message::head_keys::{head_states_key, without_head_keys};
 use sip_message::rebodied::{body_of, rebodied};
 use sip_message::sdp_sealed::{open_keys, seal_keys, KeyHandle, KeyMayNotLeave, RefusedKey};
 use sip_message::{read_stored, Bytes, SipMessage};
@@ -110,14 +111,19 @@ impl Keys {
         KeyHandle::new(self.secret.sign(&[KEY, keying.as_bytes()]), [a, b, c, d])
     }
 
-    /// Seal `message`, received as `datagram`: every key either states is
-    /// replaced by its handle, or by why it is refused. The keys taken, none
-    /// for a message that states none, which stays as it is.
+    /// Seal `message`, received as `datagram`: every key its body states is
+    /// replaced by its handle, or by why it is refused, and one its head
+    /// states is blotted out. The keys taken, none for a message whose body
+    /// states none.
     pub(crate) fn seal(
         &self,
         message: &mut Box<SipMessage>,
         datagram: &mut Bytes,
     ) -> Result<Option<Arc<StatedKeys>>, Unsealable> {
+        if let Some(image) = without_head_keys(message.image()) {
+            **message = read_stored(&image).map_err(|_| Unsealable)?;
+            *datagram = without_head_keys(datagram).unwrap_or(image).into();
+        }
         let mut stated = StatedKeys::default();
         let sealed = seal_keys(message.body(), |suite, params| {
             if stated.0.len() >= KEYS_A_MESSAGE {
@@ -256,12 +262,15 @@ impl Keys {
     /// `image`, a message leaving `facing` a side, with its keys in the place
     /// of their handles, its length restated; `None` where it states none.
     /// Refused where it states a key that is not one of this worker's own,
-    /// granted for that side: any at all where it faces none.
+    /// granted for that side: any at all where it faces none, or in its head.
     pub(crate) fn opened(
         &self,
         image: &[u8],
         facing: Option<Facing<'_>>,
     ) -> Result<Option<Vec<u8>>, KeyMayNotLeave> {
+        if head_states_key(image) {
+            return Err(KeyMayNotLeave);
+        }
         let Some(body) = body_of(image) else { return Ok(None) };
         let params = |suite: &str, handle: &KeyHandle| self.own_params(suite, handle, facing?);
         match open_keys(body, params)? {
