@@ -136,24 +136,27 @@ impl State {
         let told = self.exchange.crosses(dir, wire);
         let is_request = sniff::req_method(wire).is_some();
         let answers_late = is_request && matches!(told, Some(Told::Answered { .. }));
-        self.settles(told, dir, now_ms);
+        self.settles(told, dir);
         if self.exchange.accepts(dir, wire) || answers_late {
             self.writer.accepted();
             self.contexts.accepted();
             self.at_before = self.at;
         }
+        if !self.exchange.awaits_final() {
+            self.contexts.gives_up(now_ms);
+        }
     }
 
     /// The offer refused is undone, whatever an early answer settled (RFC 3264
     /// §8).
-    fn undo(&mut self, nth: u64, now_ms: u64) {
+    fn undo(&mut self, nth: u64) {
         self.served.undo(nth);
         self.writer.refused();
-        self.contexts.undo(now_ms);
+        self.contexts.undo();
         self.at = self.at_before;
     }
 
-    fn settles(&mut self, told: Option<Told>, dir: Dir, now_ms: u64) {
+    fn settles(&mut self, told: Option<Told>, dir: Dir) {
         if let Some(Told::Offered(_)) = &told {
             self.contexts.offered();
             self.at_before = self.at;
@@ -169,7 +172,7 @@ impl State {
                     return;
                 };
                 match of_answer(&own, &far, |key| self.writer.drew(key)) {
-                    Some(Ok(settled)) => self.follow(&settled, (nth, &own, &far), now_ms),
+                    Some(Ok(settled)) => self.follow(&settled, (nth, &own, &far)),
                     Some(Err(fault)) => self.fault(Some(fault)),
                     None => {}
                 }
@@ -179,17 +182,17 @@ impl State {
                     return;
                 };
                 if let Some(settled) = of_offer(&far, &own, self.writer.suites()) {
-                    self.follow(&settled, (nth, &own, &far), now_ms);
+                    self.follow(&settled, (nth, &own, &far));
                 }
             }
-            (Some(Told::Refused { nth }), _) => self.undo(nth, now_ms),
+            (Some(Told::Refused { nth }), _) => self.undo(nth),
             (Some(Told::Offered(_)), Dir::Out) | (None, _) => {}
         }
     }
 
     /// The leg's `nth` offer and its answer, the party's description `own` and
     /// the system's `far`, settled on `settled`.
-    fn follow(&mut self, settled: &Settled, (nth, own, far): (u64, &Stated, &Stated), now_ms: u64) {
+    fn follow(&mut self, settled: &Settled, (nth, own, far): (u64, &Stated, &Stated)) {
         let moved = Moved {
             own: self.at.own.is_some_and(|before| before != own.rtp),
             far: self.moved(far),
@@ -202,7 +205,7 @@ impl State {
             self.served.add(nth, far.rtp, key);
         }
         self.at = Addresses { far: far.rtp.or(self.at.far), own: Some(own.rtp) };
-        if let Err(why) = self.contexts.follow(settled, moved, now_ms) {
+        if let Err(why) = self.contexts.follow(settled, moved) {
             self.fault(Some(KeyFault::of("unreadable-key", why.to_string())));
         }
     }

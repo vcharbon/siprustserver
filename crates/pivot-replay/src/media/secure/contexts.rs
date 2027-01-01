@@ -10,7 +10,7 @@ use scenario_harness::ListenerQuality;
 use srtp::sdes::SdesError;
 use srtp::{Protector, Refusal, Suite, Unprotector};
 
-use super::taken::Settled;
+use super::taken::{Line, Settled};
 
 /// The sources a context holds at most: those of a call's streams, its
 /// replaced ones among them.
@@ -23,8 +23,8 @@ const KEPT: usize = 64;
 /// The keys of the system's a leg holds at most, the one in force among them.
 const KEYS: usize = 4;
 
-/// How long the system's key before serves once it gave another: what was on
-/// its way, and no more than a listener may miss.
+/// How long a key the system gave up serves once no INVITE awaits its final
+/// response: what was on its way, and no more than a listener may miss.
 const ON_ITS_WAY_MS: u64 = ListenerQuality::DEFAULT.fails_past.as_millis() as u64;
 
 /// The octets of 10 ms of G.711, all a player of the lane says or hears
@@ -42,9 +42,22 @@ const BEFORE_KEY: &str = "before-key";
 struct Receiving {
     /// Its place among the keys followed.
     nth: u64,
+    /// The suite and the line it was last stated in.
+    stated: (Suite, Line),
     by: Unprotector,
-    /// The instant it serves until, where the system gave another.
+    /// The instant it serves until, where the system gave it up.
     until_ms: Option<u64>,
+}
+
+impl Receiving {
+    /// The key as `stated` states it again: its MKI and its lifetime are those
+    /// of its latest description, its counters as they were.
+    fn restated(&mut self, stated: (Suite, Line)) {
+        let (suite, line) = &stated;
+        if line.key(*suite).is_ok_and(|key| self.by.restated(key).is_ok()) {
+            self.stated = stated;
+        }
+    }
 }
 
 /// The keys in force as the latest offer was made, until it is accepted.
@@ -52,9 +65,9 @@ struct Receiving {
 struct Before {
     /// The party's own once the exchange replaced it, its counters with it.
     sending: Option<Protector>,
-    /// The place of the system's among the keys followed; `None` before the
-    /// first.
-    receiving: Option<u64>,
+    /// The place of the system's among the keys followed, and how it was
+    /// stated; `None` before the first.
+    receiving: Option<(u64, (Suite, Line))>,
 }
 
 /// Which side takes its RTP elsewhere than it did.
@@ -91,17 +104,12 @@ pub(super) struct Contexts {
 }
 
 impl Contexts {
-    /// The keys of `settled` are in force from `now_ms`. One already in
-    /// force keeps its counters; the system's before serves what is on its
-    /// way ([`ON_ITS_WAY_MS`]). A new key starts the session again where its
+    /// The keys of `settled` are in force. One already in force keeps its
+    /// counters; the system's before serves until it is
+    /// [given up](Self::gives_up). A new key starts the session again where its
     /// sender `moved`, the party's also where the system did (RFC 4568
     /// §7.1.4), and else goes on in it.
-    pub(super) fn follow(
-        &mut self,
-        settled: &Settled,
-        moved: Moved,
-        now_ms: u64,
-    ) -> Result<(), SdesError> {
+    pub(super) fn follow(&mut self, settled: &Settled, moved: Moved) -> Result<(), SdesError> {
         let Settled { suite, own, far } = settled;
         let (own_key, far_key) = (own.key(*suite)?, far.key(*suite)?);
         if !self.sending.as_ref().is_some_and(|sending| sending.holds(&own_key)) {
@@ -115,39 +123,48 @@ impl Contexts {
             self.sent.clear();
             self.counts.own_keys += 1;
         }
-        if self.receiving.first().is_some_and(|first| first.by.holds(&far_key)) {
+        let stated = (*suite, far.clone());
+        let first = self.receiving.first_mut().filter(|first| first.by.holds(&far_key));
+        if let Some(first) = first {
+            first.restated(stated);
             return Ok(());
         }
         let held = self.receiving.iter().position(|held| held.by.holds(&far_key));
-        let (nth, by) = match held {
-            Some(at) => {
-                let held = self.receiving.remove(at);
-                (held.nth, held.by)
-            }
+        let mut key = match held {
+            Some(at) => self.receiving.remove(at),
             None => {
                 let before = self.receiving.first().filter(|_| !moved.far);
                 let on = before.and_then(|before| before.by.rekeyed(far_key).ok());
                 let fresh = || Ok(Unprotector::new(far.key(*suite)?, SOURCES));
-                (self.counts.far_keys, on.map_or_else(fresh, Ok)?)
+                let (nth, by) = (self.counts.far_keys, on.map_or_else(fresh, Ok)?);
+                Receiving { nth, stated: stated.clone(), by, until_ms: None }
             }
         };
-        self.receives(Receiving { nth, by, until_ms: None }, now_ms);
+        key.restated(stated);
+        self.receives(key);
         self.counts.far_keys += 1;
         Ok(())
     }
 
-    /// `key` is the system's in force from `now_ms`.
-    fn receives(&mut self, key: Receiving, now_ms: u64) {
-        if let Some(before) = self.receiving.first_mut() {
-            before.until_ms = Some(now_ms.saturating_add(ON_ITS_WAY_MS));
-        }
-        self.receiving.insert(0, key);
+    /// `key` is the system's in force.
+    fn receives(&mut self, key: Receiving) {
+        self.receiving.insert(0, Receiving { until_ms: None, ..key });
         self.receiving.truncate(KEYS);
+    }
+
+    /// No INVITE awaits its final response at `now_ms`: each key of the
+    /// system's but the one in force serves what is on its way
+    /// ([`ON_ITS_WAY_MS`]) and no more.
+    pub(super) fn gives_up(&mut self, now_ms: u64) {
+        let until_ms = now_ms.saturating_add(ON_ITS_WAY_MS);
+        for before in self.receiving.iter_mut().skip(1) {
+            before.until_ms.get_or_insert(until_ms);
+        }
     }
 
     /// An offer was made: its refusal restores the keys in force now.
     pub(super) fn offered(&mut self) {
-        let receiving = self.receiving.first().map(|first| first.nth);
+        let receiving = self.receiving.first().map(|first| (first.nth, first.stated.clone()));
         self.before = Before { sending: None, receiving };
     }
 
@@ -156,19 +173,19 @@ impl Contexts {
         self.before = Before::default();
     }
 
-    /// The latest offer was refused at `now_ms`: the keys before it are in
-    /// force again, each going on from the packets it counted.
-    pub(super) fn undo(&mut self, now_ms: u64) {
+    /// The latest offer was refused: the keys before it are in force again,
+    /// each as it was stated, going on from the packets it counted.
+    pub(super) fn undo(&mut self) {
         let Before { sending, receiving } = std::mem::take(&mut self.before);
         if sending.is_some() {
             self.sending = sending;
             self.sent.clear();
         }
-        let at = self.receiving.iter().position(|held| Some(held.nth) == receiving);
-        if let Some(at) = at.filter(|at| *at > 0) {
-            let held = self.receiving.remove(at);
-            self.receives(Receiving { until_ms: None, ..held }, now_ms);
-        }
+        let Some((nth, stated)) = receiving else { return };
+        let Some(at) = self.receiving.iter().position(|held| held.nth == nth) else { return };
+        let mut held = self.receiving.remove(at);
+        held.restated(stated);
+        self.receives(held);
     }
 
     /// The suite the party sends under.
