@@ -253,7 +253,7 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         const [passed, , notes] = yield* run(place, id, "from-customer")
         expect(passed).toBe(3)
         expect(notes).toEqual([
-          expect.stringMatching(new RegExp(`the connection of ${homes.customer} to ${cut.at} was lost, and opened again after \\d+ ms`)),
+          expect.stringMatching(new RegExp(`the connection of ${homes.customer} to ${cut.at} was closed by the other end, and opened again after \\d+ ms`)),
           expect.stringMatching(new RegExp(`tried once to connect to a party that does not listen`))
         ])
         expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
