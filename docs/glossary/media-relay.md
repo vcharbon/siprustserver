@@ -274,16 +274,20 @@ sent packets and bytes as the relay's report gives them. The release ends
 `not_held` when the relay held no session of that name, `refused`, or
 `given_up` when no send was answered within the retry bound or a planned
 exit's flush gave it up, an opening still awaited for its late answer
-included. `not_held` has one meaning, the relay's answer "no such
-session", and four causes: the relay let the session go; an earlier send
-of this release reached it and that answer was lost; the relay refused the
-call's opening, whose release the call still owes; the call's release left
-before a grant that landed past the opening's bound, whose own release
-then leaves a second record of the same incarnation, `released` with
-nothing carried. A consumer joins the records to the CDR on the
-incarnation and may find two. Releases are not openings: the releases
-counted may exceed `RelayCounts::sessions_opened`, by each opening refused
-and each late grant. The invariant is one record a release: each release
+included. An opening, or a renewal of a side's keys, missed at its bound is
+awaited on: it has a release of its own beside the call's when it lands
+granted, or, where its call released it, once it lands refused or is given
+up. That release leaves a second record of the same incarnation, whose end is the
+relay's answer to it: `released`, with what the session the relay made late
+carried, nothing for an opening's, or `not_held`. `not_held` has one meaning,
+the relay's answer "no such session", and four causes: the relay let the
+session go; an earlier send of this release, or the release before it,
+reached it; the relay refused the call's opening, whose release the call
+still owes; the call's release left before the opening landed. A consumer
+joins the records to the CDR on the incarnation and may find several.
+Releases are not openings: the releases counted may exceed
+`RelayCounts::sessions_opened`, by each opening refused and each opening
+or renewal missed. The invariant is one record a release: each release
 counted (`RelayCounts::releases`, every answer and given up) hands one
 record, counted once written or dropped (`RelayCounts::records`), so the
 two are equal once the buffer is empty and always after a planned exit's

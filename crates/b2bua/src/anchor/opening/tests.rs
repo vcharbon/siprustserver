@@ -231,8 +231,6 @@ async fn an_opening_whose_late_answer_never_lands_is_dropped_after_the_retry_bou
     assert!(rig.sent().is_empty(), "no grant landed, nothing to release");
 }
 
-/// The queue's admission comes before the relay is asked: an opening
-/// refused for a queue behind costs no wait and is counted apart.
 /// The relay may apply it still: given up, it is logged once by its session's
 /// name, which is released once more where its call released it, and no more.
 #[tokio::test(start_paused = true)]
@@ -250,7 +248,7 @@ async fn an_opening_given_up_is_logged_once_and_its_call_s_release_sent_once_mor
         settle().await;
         let sent = if is_released { vec![release(), release()] } else { Vec::new() };
         assert_eq!(rig.sent(), sent, "the call's release handed over: {is_released}");
-        let given_up = log.matching("an opening given up");
+        let given_up = log.matching("an opening or a renewal given up");
         let [line] = given_up.as_slice() else { panic!("logged once: {given_up:?}") };
         assert!(line.contains("session=a"), "{}", line.line());
         advance_settled(rig.bounds.retry).await;
@@ -258,6 +256,8 @@ async fn an_opening_given_up_is_logged_once_and_its_call_s_release_sent_once_mor
     }
 }
 
+/// The queue's admission comes before the relay is asked: an opening
+/// refused for a queue behind costs no wait and is counted apart.
 #[tokio::test(start_paused = true)]
 async fn an_opening_behind_a_queue_past_its_admission_bound_is_refused_at_once() {
     let rig =

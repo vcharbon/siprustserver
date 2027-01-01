@@ -97,8 +97,9 @@ pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 pub struct RelayCounts {
     /// Openings the relay granted, each a session opened for a new call.
     /// The releases may count more: an opening the relay refused still
-    /// owes its release, and a grant landing past its bound, never counted
-    /// here, is released beside the call's own release.
+    /// owes its release; and an opening or a renewal missed, never counted
+    /// here, has a release of its own beside the call's: when it lands
+    /// granted, or once refused or given up if its call released it.
     pub sessions_opened: u64,
     /// Releases the relay answered with a report of what the session
     /// carried.
@@ -639,8 +640,8 @@ impl LateOpen {
         self.queue.lock().counts.openings_given_up += 1;
         tracing::warn!(
             session = %self.name,
-            "an opening given up, the relay not answering it; the relay's timeouts take a session \
-             it makes later"
+            "an opening or a renewal given up, the relay not answering it; a session the relay \
+             makes of it once its call has released it ends by the relay's timeouts"
         );
     }
 
