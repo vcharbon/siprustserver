@@ -1,9 +1,9 @@
 /**
  * An SDK's `.d.ts` text, generated from the tooling's own sources
  * ({@link Sources}): the header, each exported type alias of the types file
- * expanded to plain literal and object types, each property under the doc
- * comment of its declaration, each surface file as written
- * (its imports of the sources dropped), then one declared value per member of
+ * expanded to plain literal and object types, a value of another alias by its
+ * name and each property under the doc comment of its declaration, each
+ * surface file as written (its imports of the sources dropped), then one declared value per member of
  * the values interface. The text declares everything it names, so it
  * typechecks a workspace's files with no source of the tooling and no other
  * declaration on the path; {@link generate} refuses a text that does not
@@ -69,48 +69,97 @@ const commentOf = (doc: string): string => {
   return lines.length === 1 ? `* ${doc} ` : `*\n${lines.map((line) => ` * ${line}`.trimEnd()).join("\n")}\n `
 }
 
+/** The name a key of a type literal states. */
+const keyOf = (name: ts.PropertyName | undefined): string | undefined =>
+  name !== undefined && (ts.isStringLiteral(name) || ts.isIdentifier(name)) ? name.text : undefined
+
+/** How the expansion of one alias is written. */
+interface Writing {
+  readonly checker: ts.TypeChecker
+  /** The other aliases of the file, each by its type: a value inside the expansion of one of them is written by its name. */
+  readonly named: ReadonlyMap<ts.Type, string>
+}
+
+/** `node`, a value of `type` inside an expansion: the alias of its type, of its elements' type, else the expansion written by {@link documented}. */
+const written = (writing: Writing, node: ts.TypeNode, type: ts.Type | undefined): ts.TypeNode => {
+  if (type === undefined) return documented(writing, node, [])
+  const { checker, named } = writing
+  const name = named.get(type)
+  if (name !== undefined) return ts.factory.createTypeReferenceNode(name)
+  if (ts.isParenthesizedTypeNode(node)) {
+    const inner = written(writing, node.type, type)
+    return ts.isTypeReferenceNode(inner) ? inner : ts.factory.updateParenthesizedType(node, inner)
+  }
+  if (ts.isTypeOperatorNode(node)) return ts.factory.updateTypeOperatorNode(node, written(writing, node.type, type))
+  if (ts.isArrayTypeNode(node) && checker.isArrayType(type)) {
+    return ts.factory.updateArrayTypeNode(node, written(writing, node.elementType, checker.getTypeArguments(type as ts.TypeReference)[0]))
+  }
+  const stated = checker.getNonNullableType(type)
+  const last = ts.isUnionTypeNode(node) ? node.types.at(-1) : undefined
+  if (ts.isUnionTypeNode(node) && stated !== type && last?.kind === ts.SyntaxKind.UndefinedKeyword) {
+    const rest = node.types.slice(0, -1)
+    const whole = named.get(stated)
+    if (whole !== undefined) return ts.factory.createUnionTypeNode([ts.factory.createTypeReferenceNode(whole), last])
+    if (rest.length === 1) return ts.factory.createUnionTypeNode([written(writing, rest[0]!, stated), last])
+  }
+  return documented(writing, node, [type])
+}
+
 /**
- * Puts on each property of `node`, the expansion of a value of one of `types`,
- * the doc comment of its symbol. A literal among several is the first of
- * `types`, in order, with its very properties.
+ * `node`, the expansion of a value of one of `types`, each property under the
+ * doc comment of its symbol. A literal among several is the first of `types`,
+ * in order, with its very properties.
  */
-const documented = (checker: ts.TypeChecker, node: ts.Node, types: ReadonlyArray<ts.Type>): void => {
+const documented = <N extends ts.Node>(writing: Writing, node: N, types: ReadonlyArray<ts.Type>): N => {
+  const { checker } = writing
   const left = types.flatMap((type) => heldBy(checker, type))
-  const visit = (at: ts.Node): void => {
-    ts.setCommentRange(at, NOWHERE)
-    if (!ts.isTypeLiteralNode(at)) return ts.forEachChild(at, visit)
-    const names = at.members.flatMap(({ name }) => (name === undefined ? [] : [ts.isStringLiteral(name) || ts.isIdentifier(name) ? name.text : name.getText()]))
+  const literal = (at: ts.TypeLiteralNode): ts.TypeLiteralNode => {
+    const names = at.members.flatMap(({ name }) => keyOf(name) ?? [])
     const found = left.findIndex((type) => {
       const properties = type.getProperties()
       return properties.length === names.length && properties.every(({ name }) => names.includes(name))
     })
     const [type] = found < 0 ? [] : left.splice(found, 1)
-    for (const member of at.members) {
-      ts.setCommentRange(member, NOWHERE)
-      const key = member.name
-      const property = key !== undefined && (ts.isStringLiteral(key) || ts.isIdentifier(key)) ? type?.getProperty(key.text) : undefined
-      if (key !== undefined) ts.setCommentRange(key, NOWHERE)
+    return ts.factory.updateTypeLiteralNode(at, ts.factory.createNodeArray(at.members.map((member) => {
+      if (ts.isIndexSignatureDeclaration(member)) {
+        return ts.factory.updateIndexSignature(member, member.modifiers, member.parameters, written(writing, member.type, type?.getStringIndexType()))
+      }
+      if (!ts.isPropertySignature(member) || member.type === undefined) return member
+      const key = keyOf(member.name)
+      const property = key === undefined ? undefined : type?.getProperty(key)
+      const value = property === undefined ? undefined : checker.getTypeOfSymbol(property)
+      const typed = ts.factory.updatePropertySignature(member, member.modifiers, member.name, member.questionToken, written(writing, member.type, value))
       const doc = property === undefined ? "" : ts.displayPartsToString(property.getDocumentationComment(checker))
-      if (doc !== "") ts.addSyntheticLeadingComment(member, ts.SyntaxKind.MultiLineCommentTrivia, commentOf(doc), true)
-      const value = property === undefined ? type?.getStringIndexType() : checker.getTypeOfSymbol(property)
-      ts.forEachChild(member, (child) => child === key ? undefined : documented(checker, child, value === undefined ? [] : [value]))
-    }
+      return doc === "" ? typed : ts.addSyntheticLeadingComment(typed, ts.SyntaxKind.MultiLineCommentTrivia, commentOf(doc), true)
+    })))
   }
-  visit(node)
+  const visit = (at: ts.Node): ts.Node => ts.isTypeLiteralNode(at) ? literal(at) : ts.visitEachChild(at, visit, undefined)
+  return visit(node) as N
 }
 
-/** Every exported alias of `file`, expanded, each property under its doc comment. */
+/** `node` and all it holds printed without the comments of the sources they come from. */
+const uncommented = (node: ts.Node): void => {
+  ts.setCommentRange(node, NOWHERE)
+  ts.forEachChild(node, uncommented)
+}
+
+/** Every exported alias of `file`, expanded. */
 const expandedTypes = (program: ts.Program, file: ts.SourceFile): ReadonlyArray<string> => {
   const checker = program.getTypeChecker()
   const printer = ts.createPrinter()
   const out: Array<string> = []
-  for (const statement of file.statements) {
-    if (!ts.isTypeAliasDeclaration(statement) || !isExported(statement)) continue
+  const aliases = file.statements.filter((statement) => ts.isTypeAliasDeclaration(statement)).filter(isExported)
+  const named = new Map<ts.Type, string>()
+  for (const { name } of aliases) {
+    const type = checker.getTypeAtLocation(name)
+    if ((type.isUnion() || (type.flags & ts.TypeFlags.Object) !== 0) && !named.has(type)) named.set(type, name.text)
+  }
+  for (const statement of aliases) {
     const type = checker.getTypeAtLocation(statement.name)
     const node = checker.typeToTypeNode(type, undefined, NODE_FLAGS)
     if (node === undefined) throw new Error(`${statement.name.text} has no expansion`)
-    documented(checker, node, [type])
-    const printed = printer.printNode(ts.EmitHint.Unspecified, node, file)
+    uncommented(node)
+    const printed = printer.printNode(ts.EmitHint.Unspecified, documented({ checker, named }, node, [type]), file)
     const comment = leadingComment(file.text, statement)
     out.push(`${comment === "" ? "" : `${comment}\n`}export type ${statement.name.text} = ${printed}\n`)
   }
