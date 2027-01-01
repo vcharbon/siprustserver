@@ -1,6 +1,6 @@
 use call::Call;
 
-use super::{exchange_opened, offer_refused, previewing};
+use super::{exchange_opened, offer_moves_nothing, offer_refused, previewing};
 use crate::anchor::tests::{addr, anchored};
 use crate::anchor::{anchor_of, anchor_on_leg, AnchorSideId, PartyAddress};
 use crate::rules::relay::{Author, Carried, Leaving};
@@ -87,6 +87,20 @@ fn a_refused_reoffer_leaves_the_session_as_it_was() {
     offer_refused(&mut call, &caller);
     cross(&mut call, CALLEE, Carried::Answering, BOB);
     assert_eq!(far(&call, AnchorSideId::Caller), Some(addr(ALICE)));
+}
+
+#[test]
+fn an_offer_that_states_its_partys_side_as_it_stands_moves_nothing() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    assert!(!offer_moves_nothing(&call, &caller), "no offer is held");
+    cross(&mut call, &caller, Carried::InDialog, ALICE);
+    assert!(offer_moves_nothing(&call, &caller));
+    assert!(!offer_moves_nothing(&call, CALLEE), "alice's offer is not bob's");
+    for moved in [ALICE_MOVED, "0.0.0.0:49170"] {
+        cross(&mut call, &caller, Carried::InDialog, moved);
+        assert!(!offer_moves_nothing(&call, &caller), "{moved}");
+    }
 }
 
 #[test]

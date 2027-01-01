@@ -145,7 +145,7 @@ pub use sdp_anchor::{
 /// Answers composed on a party's behalf out of its own earlier description (RFC 3264 §6).
 pub use sdp_answer::{
     answer_direction, answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
-    has_live_stream, reject_offer, BothWays, FormatPreference,
+    answers_as_it_stands, has_live_stream, reject_offer, BothWays, FormatPreference,
 };
 pub use sdp_bound::{DescriptionBound, PastDescription};
 pub use sdp_diff::sdp_media_equivalent;

@@ -149,6 +149,41 @@ async fn his_refresh_is_taken_while_she_is_away() {
     s.finish().await;
 }
 
+/// bob held the call, then offered what alice refused. Her refresh under his hold
+/// is answered with the hold, which she holds, under the version after the one
+/// she refused (RFC 3264 §8); one that would receive him again is for him.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_is_answered_with_the_session_she_holds_by_then() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-held").await;
+    let sdp = |of: &str, by: &str, version: u32, direction: &str| {
+        of.replace(&format!("{by} 1 1"), &format!("{by} 1 {version}")) + direction
+    };
+    let his = |version, direction: &str| sdp(ANSWER_SDP, "bob", version, direction);
+    let hers = |version, direction: &str| sdp(OFFER_SDP, "alice", version, direction);
+    let mut hold = call.his.request(InDialogMethod::Invite, Some(&his(2, "a=sendonly\r\n"))).await;
+    let mut held = s.alice.receive("INVITE").await;
+    held.respond(200, "OK").with_sdp(&hers(2, "a=recvonly\r\n")).await;
+    hold.expect(200).await;
+    call.his.ack(None).await;
+    s.alice.receive("ACK").await;
+    let mut moved = call.his.request(InDialogMethod::Invite, Some(&his(3, "a=inactive\r\n"))).await;
+    s.alice.receive("INVITE").await.respond(488, "Not Acceptable Here").await;
+    moved.expect(488).await;
+    s.alice.receive("ACK").await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    let refresh = hers(2, "a=recvonly\r\n");
+    let refresh = (InDialogMethod::Update, refresh.as_str());
+    is_refreshed_here(&mut call.hers, refresh, &his(4, "a=sendonly\r\n")).await;
+    s.until(&call, 340).await;
+    let resumed = hers(3, "a=sendrecv\r\n");
+    refreshes(&mut call.hers, (InDialogMethod::Update, Some(&resumed)), 500).await;
+    assert_eq!(s.leg_expires_at(&call, "a"), 300 + 568);
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
 /// What a refresh asks of bob while he is away is refused for now and leaves her
 /// session to its expiry: a hold, and a re-INVITE that leaves him the offer. The
 /// session she had, under a later version, is then taken.
@@ -157,21 +192,22 @@ async fn a_refresh_that_asks_something_of_him_is_refused_for_now() {
     let (s, mut call) = each_refreshes("own-timer-tls-her-hold").await;
     s.until(&call, 295).await;
     s.he_vanishes();
-    s.until(&call, 300).await;
     let offer = |version: u32| OFFER_SDP.replace("alice 1 1", &format!("alice 1 {version}"));
     let held = offer(2) + "a=sendonly\r\n";
-    for asked in [
-        (InDialogMethod::Invite, Some(held.as_str())),
-        (InDialogMethod::Update, Some(held.as_str())),
-        (InDialogMethod::Invite, None),
+    for (seconds, asked) in [
+        (300, (InDialogMethod::Invite, Some(held.as_str()))),
+        (340, (InDialogMethod::Update, Some(held.as_str()))),
+        (380, (InDialogMethod::Invite, None)),
     ] {
+        s.until(&call, seconds).await;
         let refused = refreshes(&mut call.hers, asked, 500).await;
         assert_eq!(states(&refused, HeaderName::RetryAfter), ["1"], "{asked:?}");
         assert_eq!(s.leg_expires_at(&call, "a"), 568, "{asked:?}");
     }
+    s.until(&call, 420).await;
     is_refreshed_here(&mut call.hers, (InDialogMethod::Invite, &offer(3)), ANSWER_SDP).await;
-    assert_eq!(s.leg_expires_at(&call, "a"), 300 + 568);
-    s.until(&call, 310).await;
+    assert_eq!(s.leg_expires_at(&call, "a"), 420 + 568);
+    s.until(&call, 460).await;
     s.nobody_hears().await;
     s.he_is_back();
     s.she_hangs_up(call).await;

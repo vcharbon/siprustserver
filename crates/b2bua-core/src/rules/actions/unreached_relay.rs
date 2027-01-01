@@ -29,8 +29,10 @@ pub(crate) fn relay_timed_out(ctx: &RuleContext) -> Option<(RecordHolder, Reques
 
 impl ActionExecutor<'_> {
     /// [`RuleAction::RefuseUnreached`](b2bua_sdk::model::RuleAction::RefuseUnreached):
-    /// the exchange is undone on both faces as a non-2xx final undoes it. A
-    /// re-INVITE whose originator already holds this stack's final draws none.
+    /// the exchange is undone on both faces as a non-2xx final undoes it, and a
+    /// refresh that changes nothing is then taken here
+    /// (`refresh_taken_here`). A re-INVITE whose originator already holds this
+    /// stack's final draws none.
     pub(super) fn refuse_unreached(
         &mut self,
         call: &mut Call,
@@ -40,6 +42,10 @@ impl ActionExecutor<'_> {
         let Some((holder, record)) = relay_timed_out(ctx) else { return };
         let leg_id = ctx.source_leg_id;
         let originator = super::settle::relay_originator(call, leg_id, holder.id());
+        let standing = !record.cancelled && !record.cancel_relayed;
+        let taken = standing
+            .then(|| self.refresh_to_take(call, &originator, (leg_id, &holder), &record))
+            .flatten();
         if matches!(record.method.as_str(), "INVITE" | "UPDATE") {
             crate::anchor::offer_refused(call, &originator);
         }
@@ -49,6 +55,9 @@ impl ActionExecutor<'_> {
         }
         if record.cancelled {
             return;
+        }
+        if let Some(taken) = taken {
+            return self.take_refresh(call, fx, &originator, &record, taken);
         }
         let answer = if record.cancel_relayed {
             stack_answer(&record, &record.method, 487, "Request Terminated")

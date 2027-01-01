@@ -230,7 +230,9 @@ pub enum RuleAction {
     /// Refuse for now the relayed request, an INVITE or not, whose transaction
     /// the current `Timeout` ended: its originator is answered 500 with
     /// `Retry-After`, or 487 where it had cancelled it, the offer it made is
-    /// refused, and its record closes. Nothing is sent toward the target. Draws
+    /// refused, and its record closes. An offer that changes nothing, from a
+    /// party this stack runs a session timer with, is answered 200 instead with
+    /// the description that party holds. Nothing is sent toward the target. Draws
     /// nothing on any other event, nor for a request no relay made.
     RefuseUnreached,
     /// Resolve locally, never relayed, the target's final to a relayed re-INVITE

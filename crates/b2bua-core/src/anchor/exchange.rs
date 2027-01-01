@@ -110,6 +110,21 @@ pub fn offer_refused(call: &mut Call, leg_id: &str) {
     drop_offer(call, |offer| offer.side == side);
 }
 
+/// Whether the offer held of `leg_id`'s party leaves its side where it stands,
+/// its address, direction and RTCP multiplexing: what a description moved onto
+/// the relay no longer shows. True on a call carrying no anchor; false where an
+/// anchored call holds no offer of that party, or one of no stream to anchor.
+pub fn offer_moves_nothing(call: &Call, leg_id: &str) -> bool {
+    let Some(anchor) = anchor_of(call) else { return true };
+    let standing = anchor.side(facing(call, leg_id));
+    let offer = anchor.offered.as_ref().filter(|o| o.side == facing(call, leg_id));
+    offer.and_then(|o| o.stated).is_some_and(|stated| {
+        stated.far.is_none_or(|far| standing.far == Some(far))
+            && stated.direction == standing.direction
+            && stated.rtcp_mux == standing.rtcp_mux
+    })
+}
+
 /// `call` with its held offer dropped where `refused` holds of it.
 fn drop_offer(call: &mut Call, refused: impl Fn(&HeldOffer) -> bool) {
     let Some(mut anchor) = anchor_of(call) else { return };

@@ -30,6 +30,8 @@
 //!   NOTIFY, in-dialog probes)
 //! - `session_refresh` — the refresh of a session this stack runs a timer on
 //!   (ADR-0094)
+//! - `refresh_taken_here` — the 200 to a refresh whose target no connection
+//!   reaches, in that target's place (ADR-0094)
 //! - `subscription` — this stack as the notifier of a dialog's subscriptions:
 //!   a NOTIFY refused once its subscription is terminated, and this stack's
 //!   requests queued behind its own unanswered NOTIFY
@@ -69,6 +71,7 @@ pub mod possibly_confirmed;
 mod prack;
 mod provisional_arrival;
 mod record_write;
+mod refresh_taken_here;
 mod reinvite_cancel;
 mod reinvite_retry;
 pub(crate) use reinvite_retry::offer_answered;

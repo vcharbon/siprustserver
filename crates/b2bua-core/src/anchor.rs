@@ -34,7 +34,7 @@ pub use call::features::{Crossing, MediaBeforeAnswer, MediaInterfaces, MediaSour
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
-pub use exchange::{exchange_opened, offer_refused, previewing};
+pub use exchange::{exchange_opened, offer_moves_nothing, offer_refused, previewing};
 pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};

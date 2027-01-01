@@ -123,7 +123,7 @@ pub use owned_origin::{
     next_owned_origin_on, own_dialled_invite, own_on_dialog, own_on_released_dialog,
     state_leg_origin, ORIGIN_EXT,
 };
-pub(crate) use refresh_offer::{held_by_peer, offered_again};
+pub(crate) use refresh_offer::{answered_again, changes_nothing, held_by_peer, offered_again};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, described_by_another,
     holds_anothers_other, in_dialog_session, next_origin_in_dialog, next_origin_on,

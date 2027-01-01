@@ -1,8 +1,9 @@
-//! What a re-INVITE that refreshes a session offers (RFC 4028 §7.4, ADR-0094):
-//! the description the peer holds, which changes nothing at either end.
+//! What refreshes a session without changing it (RFC 4028 §7.4, ADR-0094): the
+//! description the peer holds, offered again in this stack's re-INVITE or given
+//! in answer to an offer of the peer's that changes nothing ([`changes_nothing`]).
 
-use call::{Call, DialogId};
-use sip_message::Method;
+use call::{Call, DialogId, RequestRecord};
+use sip_message::{answers_as_it_stands, Method};
 
 use super::sdp_dialogs::dialog_session;
 use super::sdp_role::{role, Role};
@@ -41,16 +42,64 @@ pub(crate) fn offered_again(
     held: Vec<u8>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
+    let rides = Rides::Request { method: &Method::Invite, answers: None, from: None };
+    leaves_again(call, (leg_id, dialog), held, role(rides, None), policy)
+}
+
+/// [`offered_again`] in a 2xx to `asked`, the request relayed from `leg_id`'s
+/// `dialog`, whose offer `held` answers.
+pub(crate) fn answered_again(
+    call: &mut Call,
+    (leg_id, dialog): (&str, &DialogId),
+    asked: &RequestRecord,
+    held: Vec<u8>,
+    policy: &dyn SdpFormPolicy,
+) -> Vec<u8> {
+    let rides = Rides::RelayedResponse { record: asked, status: 200, answered_on: dialog };
+    leaves_again(call, (leg_id, dialog), held, role(rides, None), policy)
+}
+
+fn leaves_again(
+    call: &mut Call,
+    (leg_id, dialog): (&str, &DialogId),
+    held: Vec<u8>,
+    Role { carried, answers }: Role<'_>,
+    policy: &dyn SdpFormPolicy,
+) -> Vec<u8> {
     let state = dialog_session(call, leg_id, Some(dialog));
     let last = state.and_then(|state| state.sent_description.as_deref());
     if last.is_some_and(|last| last.bytes == held) {
         return held;
     }
-    let rides = Rides::Request { method: &Method::Invite, answers: None, from: None };
-    let Role { carried, answers } = role(rides, None);
     let author = Author::Stack;
     let crossing =
         Crossing { dialog: Some(dialog), author, authored_on: None, wrote: None, carried, answers };
     let description = description_in(&held, Some(&sdp()), &[]);
     continue_crossing(call, leg_id, crossing, held, description, policy)
+}
+
+/// Whether the offer `asked` relayed from one leg to `(leg_id, dialog)` changes
+/// nothing at either end: its streams left in their places, it describes the
+/// media the peer there holds ([`sip_message::sdp_media_equivalent`]), and
+/// `held`, what its sender holds, answers it as it stands
+/// ([`answers_as_it_stands`]).
+pub(crate) fn changes_nothing(
+    call: &Call,
+    (leg_id, dialog): (&str, &DialogId),
+    asked: &RequestRecord,
+    held: &[u8],
+    notes: &mut TurnNotes,
+) -> bool {
+    let in_place = asked
+        .offer_crossed
+        .as_deref()
+        .is_some_and(|crossed| crossed.order.iter().zip(0..).all(|(to, at)| *to == Some(at)));
+    let sent = asked.sent.as_ref().filter(|_| in_place);
+    let sent = sent.and_then(|sent| {
+        crate::stored_image::request_noted(&sent.image, call, "refresh taken here", notes)
+    });
+    let Some(offer) = sent.as_ref().and_then(|request| request.sdp()) else { return false };
+    held_by_peer(call, leg_id, dialog, notes)
+        .is_some_and(|theirs| sip_message::sdp_media_equivalent(offer, &theirs))
+        && answers_as_it_stands(offer, held)
 }

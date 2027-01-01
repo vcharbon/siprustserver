@@ -1,7 +1,7 @@
 //! The session timers the stack runs on its own account, hop by hop (RFC 4028,
 //! ADR-0094): a leg takes the timer its side of the route states
 //! ([`latch_caller`], [`latch_dialled`]), the messages of the call negotiate it
-//! ([`receive`], [`send`]), the rules `session-refresh*` refresh it where it is
+//! (`receive`, `send`), the rules `session-refresh*` refresh it where it is
 //! this stack's to refresh, and its expiry ends the call.
 //!
 //! A call that runs none ([`runs_own`]) passes through here unread: the parties'
