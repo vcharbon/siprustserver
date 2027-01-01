@@ -25,6 +25,7 @@ fn each_line_states_what_it_names() {
         ("k=uri:https://pc7/k", &["https://pc7/k"]),
         ("c=IN IP4 pc7/127", &["pc7/127"]),
         ("c=IN IP4 192.0.2.1/127", &[]),
+        ("c=IN IP4 pc7-192.0.2.1", &["pc7-192.0.2.1"]),
         ("c=IN IP6 2001:db8::a0", &[]),
         ("o=al b 1 1 IN IP4 pc7", &["pc7"]),
         ("a=candidate:1 1 UDP 1 pc7 9 typ relay raddr pc8 rport 9", &["pc7", "pc8"]),
@@ -53,6 +54,7 @@ fn a_format_names_what_no_codec_registers() {
         (" al", &["al"]),
         (" 15552010123", &["15552010123"]),
         (" n=%2B1-555-201-0123", &["%2B1-555-201-0123"]),
+        (" x=1;by=al;config=pc7", &["al"]),
         (" x=on;y=a;z=5,5,5,5,5,5", &[]),
     ] {
         let line = format!("a=fmtp:15552010124{value}");

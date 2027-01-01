@@ -385,11 +385,10 @@ pub(crate) fn scheme(token: &str) -> bool {
         .any(|scheme| scheme.eq_ignore_ascii_case(token))
 }
 
-/// Whether the host of a line is a name: it holds a letter and no address.
+/// Whether the host of a line is a name: it holds a letter and is no IPv6
+/// address.
 fn host_name(host: &[u8]) -> bool {
-    addresses::literals(host).is_empty()
-        && host.iter().any(|b| b.is_ascii_alphabetic() || *b >= 0x80)
-        && !host.contains(&b':')
+    host.iter().any(|b| b.is_ascii_alphabetic() || *b >= 0x80) && !host.contains(&b':')
 }
 
 /// Whether a media id or a group member names more than a stream of its
