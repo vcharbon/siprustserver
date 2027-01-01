@@ -79,14 +79,15 @@ const judgingOf = (byAudio: LaneView.Hosted["byAudio"]) => {
  * destination, and a cell asking for media plays it in shape mode, keeping
  * what its listeners heard at the run's `audio` level where that is not
  * `none` (`@sip/campaign-runner` `kept-audio.ts`), judged by audio where the
- * lane says so ({@link judgingOf}); on a lane whose target carries none,
+ * lane says so ({@link judgingOf}), and SRTP at the ends the lane says; on a lane whose target carries none,
  * descriptions ride as stored and no media is played.
  */
-export const mediaOf = (found: Pick<LaneView.View, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
+export const mediaOf = (found: Pick<LaneView.View, "chain" | "byAudio" | "srtp">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
   if (!found.chain.media) return {}
   if (!cell.planes.includes("media")) return { sdp: "rewrite" }
   const kept = audio === undefined || audio === "none" ? {} : { keep_audio: audio }
-  return { sdp: "rewrite", media: "shape", ...kept, ...judgingOf(found.byAudio) }
+  const secured = found.srtp === undefined ? {} : { srtp: found.srtp }
+  return { sdp: "rewrite", media: "shape", ...kept, ...judgingOf(found.byAudio), ...secured }
 }
 
 /** The block's `called_side` on a hosted lane whose element takes the called side at an address of its own; none on one of one address. */

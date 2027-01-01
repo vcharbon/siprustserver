@@ -12,11 +12,15 @@
  * certificates = "../certificates"      # ca.pem, customer.pem and customer.key, beside the lane file
  * name = "customer"                     # the party's own certificate is for it
  * system_name = "sbc.example"           # the system's certificate is for it
+ * srtp = true                           # the party's media is SRTP; RTP where absent
  * ```
  *
  * A party over TCP or TLS keeps one connection to the side of the system that
  * faces it, which every call of the lane is on. So its address is a fixed one,
  * and the calls are told apart at fixed called addresses (`[correlation]`).
+ *
+ * `srtp` stands beside any transport. Its keys are in the party's descriptions
+ * (SDES, RFC 4568); a list names the suites it offers and takes, in its order.
  */
 import * as Schema from "effect/Schema"
 import { isIP } from "node:net"
@@ -26,6 +30,9 @@ import { Text } from "./manifest-file.js"
 
 /** What an end's SIP goes over. */
 export const TRANSPORTS = ["udp", "tcp", "tls"] as const
+
+/** The suites of an end's SRTP, in the order one that names none offers them. */
+export const SUITES = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"] as const
 
 /** An end as a lane file states it. */
 export const End = Schema.Struct({
@@ -41,9 +48,32 @@ export const End = Schema.Struct({
   /** The name the parties' own certificate is for. */
   name: Schema.optionalKey(Text),
   /** The name the system's certificate is for. */
-  system_name: Schema.optionalKey(Text)
+  system_name: Schema.optionalKey(Text),
+  /** Whether its parties' media is SRTP, or the suites it is under. */
+  srtp: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.NonEmptyArray(Schema.Literals(SUITES))]))
 })
 export interface End extends Schema.Schema.Type<typeof End> {}
+
+/** The SRTP of one end (`pivot-replay` `SrtpEnd`): every suite where it names none. */
+export interface Secured {
+  readonly suites?: ReadonlyArray<(typeof SUITES)[number]>
+}
+
+/** The ends of a lane whose media is SRTP (`pivot-replay` `SrtpEnds`). */
+export interface SecuredEnds {
+  readonly caller?: Secured
+  readonly called?: Secured
+}
+
+/** The ends of `target` whose media is SRTP; `undefined` where neither's is. */
+export const securedOf = (target: { readonly caller?: End; readonly called?: End } | undefined): SecuredEnds | undefined => {
+  const of = (which: "caller" | "called"): SecuredEnds => {
+    const srtp = target?.[which]?.srtp
+    return srtp === undefined || srtp === false ? {} : { [which]: srtp === true ? {} : { suites: srtp } }
+  }
+  const ends = { ...of("caller"), ...of("called") }
+  return Object.keys(ends).length === 0 ? undefined : ends
+}
 
 /** How the parties of an end over TCP or TLS are connected to the system. */
 export interface Connection {

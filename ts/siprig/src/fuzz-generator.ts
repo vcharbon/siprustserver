@@ -7,7 +7,7 @@
  * generator ends its calls by BYE or CANCEL, and nothing goes on before the
  * last process of the group has.
  */
-import { LaneFuzz, LaneView } from "@sip/rig"
+import { type LaneEnd, LaneFuzz, LaneView } from "@sip/rig"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -110,11 +110,16 @@ const drawOf = (fuzz: LaneFuzz.Table, asked: string): ReadonlyArray<string> => {
 /** The file of a run's directory of what the parties of its calls heard, there where they were asked to talk. */
 export const AUDIO = "audio.jsonl"
 
+/** How the generator is told that the media of the party at `end` is SRTP. */
+const securedAt = (end: string, srtp: LaneEnd.Secured | undefined): ReadonlyArray<string> =>
+  srtp === undefined ? [] : ["--fuzz-srtp", srtp.suites === undefined ? end : `${end}=${srtp.suites.join(",")}`]
+
 const audioOf = ({ lane }: Fuzzed, dir: string): ReadonlyArray<string> => [
   "--fuzz-audio",
   dir,
   "--fuzz-audio-by",
-  lane.byAudio === undefined ? "packets" : "audio"
+  lane.byAudio === undefined ? "packets" : "audio",
+  ...(["caller", "called"] as const).flatMap((end) => securedAt(end, lane.srtp?.[end]))
 ]
 
 /** The file of a run's directory that says where the generator binds each party ({@link endpointsOf}), absolute: a call placed again reads it from another working directory. */
