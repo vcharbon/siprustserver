@@ -1,7 +1,8 @@
 /**
  * An SDK's `.d.ts` text, generated from the tooling's own sources
  * ({@link Sources}): the header, each exported type alias of the types file
- * expanded to plain literal and object types, each surface file as written
+ * expanded to plain literal and object types, each property under the doc
+ * comment of its declaration, each surface file as written
  * (its imports of the sources dropped), then one declared value per member of
  * the values interface. The text declares everything it names, so it
  * typechecks a workspace's files with no source of the tooling and no other
@@ -51,16 +52,64 @@ const isExported = (node: ts.Node): boolean =>
 /** The specifier a source file at `file` is imported by from a sibling. */
 const ownSpecifier = (file: string): string => `./${path.basename(file).replace(/\.ts$/, ".js")}`
 
-/** Every exported alias of `file`, expanded. */
+/** The types a value of `type` is one of or holds as an element, each with its own properties. */
+const heldBy = (checker: ts.TypeChecker, type: ts.Type): ReadonlyArray<ts.Type> => {
+  if (type.isUnion()) return type.types.flatMap((one) => heldBy(checker, one))
+  return checker.isArrayType(type) || checker.isTupleType(type)
+    ? checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => heldBy(checker, one))
+    : [type]
+}
+
+/** No text of a source file: a printed node takes its comments from none, as its own stands in another file. */
+const NOWHERE: ts.TextRange = { pos: -1, end: -1 }
+
+/** `doc` as the text between the delimiters of a comment. */
+const commentOf = (doc: string): string => {
+  const lines = doc.replaceAll("*/", "* /").split("\n")
+  return lines.length === 1 ? `* ${doc} ` : `*\n${lines.map((line) => ` * ${line}`.trimEnd()).join("\n")}\n `
+}
+
+/**
+ * Puts on each property of `node`, the expansion of a value of one of `types`,
+ * the doc comment of its symbol. A literal among several is the first of
+ * `types`, in order, with its very properties.
+ */
+const documented = (checker: ts.TypeChecker, node: ts.Node, types: ReadonlyArray<ts.Type>): void => {
+  const left = types.flatMap((type) => heldBy(checker, type))
+  const visit = (at: ts.Node): void => {
+    ts.setCommentRange(at, NOWHERE)
+    if (!ts.isTypeLiteralNode(at)) return ts.forEachChild(at, visit)
+    const names = at.members.flatMap(({ name }) => (name === undefined ? [] : [ts.isStringLiteral(name) || ts.isIdentifier(name) ? name.text : name.getText()]))
+    const found = left.findIndex((type) => {
+      const properties = type.getProperties()
+      return properties.length === names.length && properties.every(({ name }) => names.includes(name))
+    })
+    const [type] = found < 0 ? [] : left.splice(found, 1)
+    for (const member of at.members) {
+      ts.setCommentRange(member, NOWHERE)
+      const key = member.name
+      const property = key !== undefined && (ts.isStringLiteral(key) || ts.isIdentifier(key)) ? type?.getProperty(key.text) : undefined
+      if (key !== undefined) ts.setCommentRange(key, NOWHERE)
+      const doc = property === undefined ? "" : ts.displayPartsToString(property.getDocumentationComment(checker))
+      if (doc !== "") ts.addSyntheticLeadingComment(member, ts.SyntaxKind.MultiLineCommentTrivia, commentOf(doc), true)
+      const value = property === undefined ? type?.getStringIndexType() : checker.getTypeOfSymbol(property)
+      ts.forEachChild(member, (child) => child === key ? undefined : documented(checker, child, value === undefined ? [] : [value]))
+    }
+  }
+  visit(node)
+}
+
+/** Every exported alias of `file`, expanded, each property under its doc comment. */
 const expandedTypes = (program: ts.Program, file: ts.SourceFile): ReadonlyArray<string> => {
   const checker = program.getTypeChecker()
-  const printer = ts.createPrinter({ removeComments: true })
+  const printer = ts.createPrinter()
   const out: Array<string> = []
   for (const statement of file.statements) {
     if (!ts.isTypeAliasDeclaration(statement) || !isExported(statement)) continue
     const type = checker.getTypeAtLocation(statement.name)
     const node = checker.typeToTypeNode(type, undefined, NODE_FLAGS)
     if (node === undefined) throw new Error(`${statement.name.text} has no expansion`)
+    documented(checker, node, [type])
     const printed = printer.printNode(ts.EmitHint.Unspecified, node, file)
     const comment = leadingComment(file.text, statement)
     out.push(`${comment === "" ? "" : `${comment}\n`}export type ${statement.name.text} = ${printed}\n`)

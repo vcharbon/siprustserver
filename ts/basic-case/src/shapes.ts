@@ -24,7 +24,7 @@
  */
 import type { CaseMedia, Check, Msg } from "@sip/contracts"
 import { OperationStep } from "@sip/rig"
-import { type BasicCall, type BasicCase, DEFAULT_REJECT, type InviteReject, type Point, REJECTS } from "./case.js"
+import { type BasicCall, type BasicCase, DEFAULT_REJECT, HOLD_MS, type InviteReject, MEDIA_HOLD_MS, type Point, REJECTS, RING_MS } from "./case.js"
 import { CallFlow } from "./flow.js"
 import { ANSWER, OFFER, REWRITE } from "./media.js"
 import { streamsOf, type Talks } from "./streams.js"
@@ -37,13 +37,6 @@ const CAPABILITIES: ReadonlyArray<Msg.Header> = [
   { name: "Allow", value: "INVITE, ACK, CANCEL, BYE, OPTIONS" },
   { name: "Supported", value: "" }
 ]
-
-/** How long the callee rings before it answers, and how long the answered call is held, in ms. */
-const RING_MS = 40
-const HOLD_MS = 200
-
-/** How long an answered call asking for media is held where its case states no time, in ms: past the end of each party's stream (`streams.ts`). */
-export const MEDIA_HOLD_MS = 650
 
 /** How long the answered call of `c` is held, in ms. */
 const holdOf = (c: BasicCall): number => c.params?.holdsMs ?? (asksMedia(c) ? MEDIA_HOLD_MS : HOLD_MS)

@@ -3,7 +3,7 @@
   "description": "A container the system runs in: its name, as docker knows it.",
   "x-siprig": {},
   "properties": {
-    "name": { "type": "string", "minLength": 1 }
+    "name": { "type": "string", "minLength": 1, "description": "The container's name, as `docker ps` prints it." }
   },
   "required": ["name"],
   "additionalProperties": false

@@ -8,6 +8,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { posix } from "node:path"
 import * as Toml from "smol-toml"
+import { describing, type Field, ofSchema } from "./fields.js"
 
 /** Why a job does not open: the files at fault, and what is wrong with them. */
 export class Refusal extends Schema.TaggedError<Refusal>()("Rig.Refusal", {
@@ -63,24 +64,29 @@ export const Params = Schema.Record(Schema.String, ParamValue)
 /** A key or an array index of a schema issue's path (`["bugs"][1]["id"]`). */
 const PATH_SEGMENT = /\["([^"]*)"\]|\[(\d+)\]/g
 
-/** The path of a schema issue's `at` line as the file reads it: keys dotted, an array element by its index (`bugs[1].id`). */
-const pathOf = (at: string): string =>
-  [...at.matchAll(PATH_SEGMENT)]
-    .map((match, i) => (match[2] !== undefined ? `[${match[2]}]` : i === 0 ? match[1] : `.${match[1]}`))
-    .join("")
+/** The keys of a schema issue's `at` line, an array's index among them. */
+const keysOf = (at: string): ReadonlyArray<string | number> =>
+  [...at.matchAll(PATH_SEGMENT)].map(([, key, index]) => (index !== undefined ? Number(index) : key!))
+
+/** `keys` as the file reads them: dotted, an array element by its index (`bugs[1].id`). */
+const pathOf = (keys: ReadonlyArray<string | number>): string =>
+  keys.map((key, i) => (typeof key === "number" ? `[${key}]` : i === 0 ? key : `.${key}`)).join("")
 
 /**
- * One line from the schema's message: the key as its path in the file, then
- * what was wrong with it (`timeouts.open_s: Expected a value greater than or
- * equal to 0`, `bugs[1].id: Expected string`); a key the schema does not name
- * is "not a key of" `file`.
+ * One line from the schema's message: the key as its path in the file, what
+ * was wrong with it, and what `fields` say of it (`timeouts.open_s: Expected a
+ * value greater than or equal to 0. How long open may take.`); a key the
+ * schema does not name is "not a key of" `file`.
  */
-export const issueLine = (message: string, file = "this file"): string => {
+export const issueLine = (message: string, file = "this file", fields: () => ReadonlyArray<Field> = () => []): string => {
   const lines = message.split("\n").map((line) => line.trim()).filter((line) => line !== "")
   const at = lines.find((line) => line.startsWith("at "))
   const what = lines.find((line) => !line.startsWith("at ")) ?? message
   if (at === undefined) return what
-  return `${pathOf(at)}: ${what === "Expected no excess property" ? `not a key of ${file}` : what}`
+  const keys = keysOf(at)
+  if (what === "Expected no excess property") return `${pathOf(keys)}: not a key of ${file}`
+  const description = describing(fields(), keys.map((key) => (typeof key === "number" ? "[]" : key)))
+  return `${pathOf(keys)}: ${what}${description === undefined ? "" : `. ${description}`}`
 }
 
 /** `text` as TOML, or why it is not. */
@@ -92,10 +98,10 @@ export const tomlOf = (text: string): Result.Result<unknown, string> => {
   }
 }
 
-/** A decoder of `schema` refusing excess keys, its failure one {@link issueLine}. */
+/** A decoder of `schema` refusing excess keys, its failure one {@link issueLine} with what the schema says of the key. */
 export const decoderOf = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => {
   const decode = Schema.decodeUnknownResult(schema, { onExcessProperty: "error", errors: "first" })
-  return (raw: unknown): Result.Result<S["Type"], string> => Result.mapError(decode(raw), (issue) => issueLine(issue.message))
+  return (raw: unknown): Result.Result<S["Type"], string> => Result.mapError(decode(raw), ({ message }) => issueLine(message, undefined, () => ofSchema(schema)))
 }
 
 /**

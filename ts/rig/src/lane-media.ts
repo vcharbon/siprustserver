@@ -1,15 +1,7 @@
 /**
  * How a lane's shape-mode media is judged, the lane file's `[media]`
- * table (ADR-0060 appendix §11), on a hosted lane or a declared simulated one:
- *
- * - `judged_by`: `packets`, the default, matches each packet sent to one
- *   heard by its RTP numbering; `audio` holds the audio each listener played
- *   out to the audio each stream sent, so a system that re-originates or
- *   transcodes RTP is followed (`pivot-replay` `media/audio.rs`).
- * - `playout_depth_ms`: the depth of each listener's playout buffer under
- *   `audio`; the receiver's own depth where it is not stated.
- *
- * A lane whose target carries no media reads nothing of the table.
+ * table ({@link Table}), on a hosted lane or a declared simulated one. A lane
+ * whose target carries no media reads nothing of it.
  */
 import * as Schema from "effect/Schema"
 
@@ -19,8 +11,11 @@ export type JudgedBy = (typeof JUDGED_BY)[number]
 
 /** The `[media]` table as a lane file states it. */
 export const Table = Schema.Struct({
-  judged_by: Schema.optionalKey(Schema.Literals(JUDGED_BY)),
-  playout_depth_ms: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
+  judged_by: Schema.optionalKey(Schema.Literals(JUDGED_BY)).annotateKey({
+    description: "packets: each packet sent is matched to one heard by its RTP numbering; audio: the audio each listener played out is compared with the audio sent, which follows a system that re-originates or transcodes RTP. The short form of a lane takes audio.",
+    default: "packets"
+  }),
+  playout_depth_ms: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))).annotateKey({ description: "With audio: the depth, in ms, of each listener's playout buffer; the receiver's own where absent." })
 })
 export type Table = Schema.Schema.Type<typeof Table>
 

@@ -1,36 +1,51 @@
 /**
- * What a lane file leaves unsaid (ADR-0060 appendix §11): the plain form, a
- * system named by its address, and the default of every key a lane on the
- * real clock does not state.
+ * What a lane file leaves unsaid: its short form, a system named by its
+ * address ({@link PLAIN}), and the default of every key a lane on the real
+ * clock does not state.
  *
- * ```toml
- * system = "192.0.2.10:5060"            # or { caller_side = "…", called_side = "…" }
- * caller = "192.0.2.20"                 # the caller's host; the system's own where it is on loopback
- * called = "192.0.2.21:5060"            # or a list, the n-th called party at the n-th; a host alone: any port
- * managed = true                        # the rig starts and stops it; false where absent
- * ```
- *
- * An end whose SIP does not go over UDP is a table, `[caller]` or `[called]`,
- * its `at` what the string or the list would be (`lane-end.ts`).
- *
- * The plain form is read as the `[target]` and `[sip]` it stands for. Its
+ * The short form is read as the `[target]` and `[sip]` it stands for. Its
  * media is judged by audio, which follows a system that re-originates RTP, and
  * its calls run four at once, or one at a time where nothing tells them apart
  * at a fixed called address.
  * A key the file states is never overridden.
  */
+import * as Schema from "effect/Schema"
 import { isIPv6 } from "node:net"
-import { portOf } from "./host-port.js"
+import { HostPort, portOf } from "./host-port.js"
+import { End } from "./lane-end.js"
+import { Text } from "./manifest-file.js"
 
 type Table = Readonly<Record<string, unknown>>
 
 const isTable = (value: unknown): value is Table => typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** The system's budget for a backend request, read by no lane whose backend is `none`. */
-const HTTP_BUDGET = { new_call_ms: 2000, follow_up_ms: 2000, transit_ms: 1 }
+export const HTTP_BUDGET = { new_call_ms: 2000, follow_up_ms: 2000, transit_ms: 1 }
 
 /** A campaign's pace: one cell at a time, the only one that tells calls apart with no `[correlation]`. */
-const PACE = { concurrency: 1, starts_per_second: 5, timing_tolerance_ms: 250 }
+export const PACE = { concurrency: 1, starts_per_second: 5, timing_tolerance_ms: 250 }
+
+const { addresses: _addresses, host: _host, ...OF_AN_END } = End.fields
+
+/** An end in the short form, where its SIP does not go over UDP: {@link End}, its `at` in place of `host` and `addresses`. */
+const PlainEnd = Schema.Struct({
+  at: Schema.Union([Text, Schema.NonEmptyArray(HostPort)]).annotateKey({ description: "What the string or the list in its place would be: the party's address and port, a list of them, or a host alone." }),
+  ...OF_AN_END
+})
+
+/** The keys of the short form, which {@link filled} reads before the lane's schema sees the file. */
+export const PLAIN = {
+  system: Schema.optionalKey(Schema.Union([
+    HostPort,
+    Schema.Struct({
+      caller_side: Schema.optionalKey(HostPort).annotateKey({ description: "host:port where the system takes SIP from the callers; called_side where absent." }),
+      called_side: Schema.optionalKey(HostPort).annotateKey({ description: "host:port where it takes SIP from the called parties; caller_side where absent." })
+    })
+  ])).annotateKey({ description: "host:port where the system under test takes SIP, or one per side. With it a lane needs no [target] and no [sip]." }),
+  caller: Schema.optionalKey(Schema.Union([Text, PlainEnd])).annotateKey({ description: "With `system`: the host the callers bind at, each at a port the OS places; the system's own host where that is on loopback. A table where their SIP goes over TCP or TLS." }),
+  called: Schema.optionalKey(Schema.Union([Text, Schema.NonEmptyArray(HostPort), PlainEnd])).annotateKey({ description: "With `system`: where the called parties bind. host:port, or a list whose n-th is the n-th called party's: fixed, as a system that dials a configured address needs; a host alone: any port there, and the callers' host where absent. A table where their SIP goes over TCP or TLS." }),
+  managed: Schema.optionalKey(Schema.Boolean).annotateKey({ description: "With `system`: whether the rig starts the system for a run and stops it after.", default: false })
+}
 
 /** `stated` over `defaults`, key by key; as it is where it is no table. */
 const over = (defaults: Table, stated: unknown): unknown => (stated === undefined ? defaults : isTable(stated) ? { ...defaults, ...stated } : stated)

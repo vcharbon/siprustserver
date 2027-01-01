@@ -33,14 +33,11 @@ import * as Lines from "./collector-lines.js"
 import type * as CollectorRun from "./collector-run.js"
 import * as Context from "./context.js"
 import * as Executable from "./executable.js"
-import type * as Judge from "./judge.js"
+import * as Judge from "./judge.js"
 import type * as RigPath from "./rig-path.js"
 
 /** The step an executable judge runs as. */
 export const STEP = "judge"
-
-/** A judge's timeout where its manifest states none, in seconds. */
-export const DEFAULT_JUDGE_S = 120
 
 /** What a module judge's default export is called with. */
 export interface Input {
@@ -70,7 +67,7 @@ export interface Request {
 const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message.split("\n")[0]! : String(cause))
 
 /** `judge`'s timeout in milliseconds. */
-const timeoutMsOf = (judge: Judge.Judge): number => (judge.timeouts?.judge_s ?? DEFAULT_JUDGE_S) * 1000
+const timeoutMsOf = (judge: Judge.Judge): number => (judge.timeouts?.judge_s ?? Judge.DEFAULT_JUDGE_S) * 1000
 
 const layoutOf = (dir: string) => ({
   context: path.join(dir, "context.json"),

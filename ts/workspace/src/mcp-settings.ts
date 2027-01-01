@@ -24,13 +24,13 @@ const durationOf = (time: string): Duration.Duration => {
   return Duration.fromInputUnsafe(`${Number(count)} ${UNITS[unit as keyof typeof UNITS]}`)
 }
 
+/** The times and the file a table that leaves them out stands for; the file is relative to the workspace. */
+const DEFAULTS = { lane_idle: "4h", session_idle: "8h", token_file: ".siprig/mcp-token" } as const
+
 export const Section = Schema.Struct({
-  /** How long a session keeps a lane that no run uses. Default: 4h. */
-  lane_idle: Schema.optionalKey(Time),
-  /** How long a session stays with no call and nothing running. Default: 8h. */
-  session_idle: Schema.optionalKey(Time),
-  /** The file of the token, relative to the workspace or absolute. Default: `.siprig/mcp-token`. */
-  token_file: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty()))
+  lane_idle: Schema.optionalKey(Time).annotateKey({ description: "How long a session keeps a lane that no run uses, such as 90s, 45m, 4h or 1d.", default: DEFAULTS.lane_idle }),
+  session_idle: Schema.optionalKey(Time).annotateKey({ description: "How long a session stays with no call and nothing running.", default: DEFAULTS.session_idle }),
+  token_file: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())).annotateKey({ description: "The file of the token, relative to the workspace or absolute, made when the site starts.", default: DEFAULTS.token_file })
 })
 
 export interface Settings {
@@ -43,7 +43,7 @@ export interface Settings {
 const tableOf = decoderOf(Schema.Struct({ mcp: Schema.optionalKey(Section) }))
 
 /** The file of the token where the table names none, relative to the workspace. */
-export const TOKEN_FILE = ".siprig/mcp-token"
+export const TOKEN_FILE = DEFAULTS.token_file
 
 /** The configuration file's `text` with an `[mcp]` table: its commented one where it holds one, else one at its end. */
 export const turnedOn = (text: string): string => {
@@ -66,8 +66,8 @@ export const of = Effect.fn("McpSettings.of")(function*(layout: Layout.Base) {
   )
   if (mcp === undefined) return undefined
   return {
-    laneIdle: durationOf(mcp.lane_idle ?? "4h"),
-    sessionIdle: durationOf(mcp.session_idle ?? "8h"),
+    laneIdle: durationOf(mcp.lane_idle ?? DEFAULTS.lane_idle),
+    sessionIdle: durationOf(mcp.session_idle ?? DEFAULTS.session_idle),
     tokenFile: path.resolve(layout.root, mcp.token_file ?? TOKEN_FILE)
   } satisfies Settings
 })

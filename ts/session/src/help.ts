@@ -44,12 +44,26 @@ const importLines = (imports: ReadonlyArray<ModuleText>): ReadonlyArray<string> 
     ""
   ]
 
-const overview = (served: ReadonlyArray<Served>, imports: ReadonlyArray<ModuleText>): string =>
+const formatLines = (formats: ReadonlyArray<ModuleText>): ReadonlyArray<string> =>
+  formats.length === 0 ? [] : [
+    "Files of the workspace and of its pack. help(\"<name>\") gives what one may state, each key with its description:",
+    ...formats.map(({ name, summary }) => `  ${name}: ${firstSentence(summary)}`),
+    ""
+  ]
+
+/** What `help` gives by name beside the functions. */
+export interface Texts {
+  readonly imports: ReadonlyArray<ModuleText>
+  readonly formats: ReadonlyArray<ModuleText>
+}
+
+const overview = (served: ReadonlyArray<Served>, { formats, imports }: Texts): string =>
   [
     LANGUAGE,
     "",
     ...served.flatMap((one) => [...moduleLines(one), ""]),
     ...importLines(imports),
+    ...formatLines(formats),
     `help(name) gives a function's declaration. examples(topic) gives code: ${topicsOf(served).join(", ")}. Both take several names: print(help("wait", "output")).`
   ].join("\n")
 
@@ -85,22 +99,23 @@ const toldOf = (name: "help" | "examples", about: ReadonlyArray<string>, text: s
   text
 })
 
-/** The name `about` has among the functions and the modules to import, and its declaration; `about` is a function or a name. */
-const declaredText = (served: ReadonlyArray<Served>, imports: ReadonlyArray<ModuleText>, about: unknown): readonly [name: string, text: string] => {
-  const imported = imports.find(({ name }) => name === about)
-  if (imported !== undefined) return [imported.name, `${imported.summary}\n\n${imported.declarations()}`]
+/** The name `about` has among the functions, the modules to import and the files, and its declaration; `about` is a function or a name. */
+const declaredText = (served: ReadonlyArray<Served>, { formats, imports }: Texts, about: unknown): readonly [name: string, text: string] => {
+  const texts = [...imports, ...formats]
+  const named = texts.find(({ name }) => name === about)
+  if (named !== undefined) return [named.name, `${named.summary}\n\n${named.declarations()}`]
   for (const { functions, text } of served) {
     const member = withGroups(text.members).find((one) => one.name === about || (typeof about !== "string" && valueAt(functions, one.name) === about))
     if (member !== undefined) return [member.name, declarationOf(member, text)]
   }
-  const names = [...served.flatMap(({ text }) => flat(text.members).map((member) => member.name)), ...imports.map(({ name }) => name)]
+  const names = [...served.flatMap(({ text }) => flat(text.members).map((member) => member.name)), ...texts.map(({ name }) => name)]
   return [String(about), `The session offers no such function. It has ${names.join(", ")}.`]
 }
 
-/** What `help(...about)` tells: of each function or module to import, or of the session where it names none. */
-export const helpText = (served: ReadonlyArray<Served>, imports: ReadonlyArray<ModuleText>, about: ReadonlyArray<unknown>): Told => {
-  if (about.length === 0) return toldOf("help", [], overview(served, imports))
-  const found = about.map((one) => declaredText(served, imports, one))
+/** What `help(...about)` tells: of each function, module to import or file, or of the session where it names none. */
+export const helpText = (served: ReadonlyArray<Served>, texts: Texts, about: ReadonlyArray<unknown>): Told => {
+  if (about.length === 0) return toldOf("help", [], overview(served, texts))
+  const found = about.map((one) => declaredText(served, texts, one))
   return toldOf("help", found.map(([name]) => name), found.map(([, text]) => text).join("\n\n"))
 }
 

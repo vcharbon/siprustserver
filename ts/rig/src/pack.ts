@@ -1,6 +1,6 @@
 /**
- * The pack manifest, `pack.toml` at a pack's root (`pack.v1`, ADR-0060
- * appendix §16): one product's name and wrapper, what its image adds, its
+ * The pack manifest, `pack.toml` at a pack's root (`pack.v1`,
+ * ADR-0060): one product's name and wrapper, what its image adds, its
  * provisioning, its case sources, the campaigns it declares, its deployment module and default lanes,
  * the modules others import from it by name,
  * the lane lists of the ready delta classifier, the component name its code
@@ -18,22 +18,17 @@ export const SCHEMA = "pack.v1"
 export const FILE = "pack.toml"
 
 const Image = Schema.Struct({
-  /** OS packages the pack's image adds to the base image. */
-  packages: Schema.optionalKey(Schema.Array(Text)),
-  /** The directory of the product binaries the image carries, the replay one included when it registers. */
-  binaries: Schema.optionalKey(RelativePath),
-  /** An executable of the pack's tree the image's build runs once, the tree and the packages in place. */
-  setup: Schema.optionalKey(RelativePath)
+  packages: Schema.optionalKey(Schema.Array(Text)).annotateKey({ description: "Debian packages the pack's image adds to the base image." }),
+  binaries: Schema.optionalKey(RelativePath).annotateKey({ description: "The directory of the product's binaries the image carries, each link followed: build output, which the checkout may ignore." }),
+  setup: Schema.optionalKey(RelativePath).annotateKey({ description: "An executable of the pack the image's build runs once as root, the packages and the pack's files in place." })
 })
 
 const Provision = Schema.Struct({
-  /** The command run once per job before any batch; empty, no provisioning. */
-  run: Schema.String
+  run: Schema.String.annotateKey({ description: "The command run once per job before any batch; empty, no provisioning." })
 })
 
 const Cases = Schema.Struct({
-  /** Modules whose default export is the compiled cells they yield (`case-source.ts`). */
-  sources: Schema.Array(RelativePath)
+  sources: Schema.Array(RelativePath).annotateKey({ description: "Modules whose default export is the list of compiled cells they yield, and whose `checks` export, if any, holds a check in code by case." })
 })
 
 /**
@@ -44,11 +39,9 @@ const Cases = Schema.Struct({
  * they are no path the manifest holds to exist.
  */
 const Campaign = Schema.Struct({
-  /** Its name on the page; absent, the campaign's own name. */
-  title: Schema.optionalKey(Text),
-  sources: Schema.NonEmptyArray(RelativePath),
-  /** The lanes a run takes where it names none; absent, every lane. */
-  lanes: Schema.optionalKey(Schema.NonEmptyArray(Name))
+  title: Schema.optionalKey(Text).annotateKey({ description: "Its name on the page; its own name where absent." }),
+  sources: Schema.NonEmptyArray(RelativePath).annotateKey({ description: "The case sources a run of it reads." }),
+  lanes: Schema.optionalKey(Schema.NonEmptyArray(Name)).annotateKey({ description: "The lanes a run takes where it names none; every lane where absent." })
 })
 
 /** A module of a package, as an import names it: `<package>/<path>`. */
@@ -57,52 +50,38 @@ const ModuleName = Text.check(
 )
 
 const Modules = Schema.Struct({
-  /** The module filling the pipeline and corpus seams. */
-  deployment: Schema.optionalKey(RelativePath),
-  /** The directory of the default lane and part files. */
-  lanes: Schema.optionalKey(RelativePath),
-  /** The module of an agent's session (`@sip/session` `SessionModule`): the pack's own functions, their help and examples. */
-  session: Schema.optionalKey(RelativePath),
-  /**
-   * The modules that a session's code and the case files of a workspace import
-   * by name, each as it resolves from the pack: one of its own where its
-   * `package.json` exports it, or one of a package it depends on.
-   */
-  imports: Schema.optionalKey(Schema.Array(ModuleName))
+  deployment: Schema.optionalKey(RelativePath).annotateKey({ description: "The module that fills the seams of the pipeline and the corpus." }),
+  lanes: Schema.optionalKey(RelativePath).annotateKey({ description: "The directory of the default lanes and parts, which a run naming no workspace reads." }),
+  session: Schema.optionalKey(RelativePath).annotateKey({ description: "The module of an agent's session: the pack's own functions, their help and examples." }),
+  imports: Schema.optionalKey(Schema.Array(ModuleName)).annotateKey({
+    description: "The modules that a session's code and the case files of a workspace import by name, each `<package>/<path>` as it resolves from the pack: one its own package.json exports, or one of a package it depends on."
+  })
 })
 
 const Deltas = Schema.Struct({
-  /**
-   * The directory of the lane lists (`<name>.json`, ADR-0062 item 4) of the
-   * base's ready classifier over the generic delta rows, which a lane's
-   * `[differences] delta_list` names.
-   */
-  lists: RelativePath
+  lists: RelativePath.annotateKey({ description: "The directory of the lane lists, <name>.json each, that a lane's `[differences] delta_list` names (ADR-0062)." })
 })
 
 /** The paths of the pack's tree whose content decides a step's output: a change under one re-runs the step. */
 const Decides = Schema.Struct({
-  extraction: Schema.optionalKey(Schema.Array(RelativePath)),
-  cut: Schema.optionalKey(Schema.Array(RelativePath))
+  extraction: Schema.optionalKey(Schema.Array(RelativePath)).annotateKey({ description: "Files and directories that decide what an extraction gives." }),
+  cut: Schema.optionalKey(Schema.Array(RelativePath)).annotateKey({ description: "Files and directories that decide what a cut gives." })
 })
 
 export const Pack = Schema.Struct({
-  schema: Schema.Literal(SCHEMA),
-  name: Name,
-  /** What every page shows beside the rig's name. */
-  title: Text,
-  /** The command a user types. */
-  wrapper: Name,
-  /** The component a run records the pack's code under; default its `name`. */
-  component: Schema.optionalKey(Name),
-  image: Schema.optionalKey(Image),
-  provision: Schema.optionalKey(Provision),
-  cases: Schema.optionalKey(Cases),
-  campaign: Schema.optionalKey(Schema.Record(Schema.String, Campaign)),
-  modules: Schema.optionalKey(Modules),
-  deltas: Schema.optionalKey(Deltas),
-  decides: Schema.optionalKey(Decides)
-})
+  schema: Schema.Literal(SCHEMA).annotateKey({ description: "The version of this format." }),
+  name: Name.annotateKey({ description: "The pack in one word." }),
+  title: Text.annotateKey({ description: "What every page shows beside the rig's name." }),
+  wrapper: Name.annotateKey({ description: "The command a user types, which the image's build writes." }),
+  component: Schema.optionalKey(Name).annotateKey({ description: "The component a run records the pack's code under; its `name` where absent." }),
+  image: Schema.optionalKey(Image).annotateKey({ description: "What the pack's image adds to the base image." }),
+  provision: Schema.optionalKey(Provision).annotateKey({ description: "What prepares the lab for a job." }),
+  cases: Schema.optionalKey(Cases).annotateKey({ description: "Where the pack's cases are." }),
+  campaign: Schema.optionalKey(Schema.Record(Schema.String, Campaign)).annotateKey({ description: "[campaign.<name>]: a campaign with its own page and run history." }),
+  modules: Schema.optionalKey(Modules).annotateKey({ description: "The modules and files the rig takes from the pack, by paths from this one." }),
+  deltas: Schema.optionalKey(Deltas).annotateKey({ description: "What classifies the differences of a lane's cells from their reference." }),
+  decides: Schema.optionalKey(Decides).annotateKey({ description: "The paths whose content decides a step's output: a change under one runs the step again." })
+}).annotate({ description: "What one product adds to the rig, at the root of its pack." })
 export interface Pack extends Schema.Schema.Type<typeof Pack> {}
 
 /** The component a run records the pack's code under. */

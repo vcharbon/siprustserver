@@ -76,8 +76,22 @@ const walk = (node: Node, defs: Node, at: ReadonlyArray<string>, open: ReadonlyS
     ...entriesOf(read["patternProperties"]).flatMap(([, child]) => below(child, CHOSEN)),
     ...(isNode(read["additionalProperties"]) ? below(read["additionalProperties"], CHOSEN) : []),
     ...(isNode(read["items"]) ? below(read["items"], ELEMENT) : []),
-    ...branchesOf(read).flatMap((branch) => walk(branch, defs, at, opened))
+    ...eitherOf(branchesOf(read).map((branch) => walk(branch, defs, at, opened)))
   ]
+}
+
+/** The keys of a value in one of several forms, each once: of the types it has in them, required where each form that is a table requires it. */
+const eitherOf = (forms: ReadonlyArray<ReadonlyArray<Field>>): ReadonlyArray<Field> => {
+  const tables = forms.filter((form) => form.length > 0).map((form) => new Map(form.map((field) => [keyOf(field.path), field])))
+  const keys = new Set(tables.flatMap((table) => [...table.keys()]))
+  return [...keys].map((key) => {
+    const found = tables.flatMap((table) => table.get(key) ?? [])
+    return {
+      ...found[0]!,
+      type: [...new Set(found.map(({ type }) => type))].join(" | "),
+      required: found.length === tables.length && found.every(({ required }) => required)
+    }
+  })
 }
 
 /** `path` as a file's reader writes it: keys dotted, an element of a list as `[]`. */
@@ -108,11 +122,29 @@ export const describing = (fields: ReadonlyArray<Field>, path: ReadonlyArray<str
   return undefined
 }
 
-/** `fields` for a reader: each key with its type and its default, its description under it. */
-export const textOf = (fields: ReadonlyArray<Field>): string =>
-  fields.map((field) => {
-    const stated = field.required ? ", required" : field.default === undefined ? "" : `, default ${JSON.stringify(field.default)}`
-    return `${keyOf(field.path)}: ${field.type}${stated}${field.description === undefined ? "" : `\n  ${field.description}`}`
-  }).join("\n")
+const lineOf = (field: Field, key: string): string => {
+  const stated = field.required ? ", required" : field.default === undefined ? "" : `, default ${JSON.stringify(field.default)}`
+  return `${key}: ${field.type}${stated}${field.description === undefined ? "" : `\n  ${field.description}`}`
+}
+
+/** `fields` for a reader: each key with its type and its default, its description under it. A table with the keys of an earlier one names that one in their place. */
+export const textOf = (fields: ReadonlyArray<Field>): string => {
+  const tables = new Map<string, string>()
+  const told: Array<string> = []
+  let position = 0
+  while (position < fields.length) {
+    const field = fields[position]!
+    const key = keyOf(field.path)
+    const { length } = field.path
+    const end = fields.findIndex(({ path }, i) => i > position && !(path.length > length && field.path.every((one, j) => one === path[j])))
+    const below = fields.slice(position + 1, end < 0 ? fields.length : end)
+    const keys = below.map((one) => lineOf(one, keyOf(one.path.slice(length)))).join("\n")
+    const same = below.length === 0 ? undefined : tables.get(keys)
+    told.push(lineOf(field, key), ...(same === undefined ? [] : [`  Its keys are those of ${same}.`]))
+    if (below.length > 0 && same === undefined) tables.set(keys, key)
+    position += same === undefined ? 1 : below.length + 1
+  }
+  return told.join("\n")
+}
 
 export * as Fields from "./fields.js"
