@@ -210,6 +210,21 @@ fn a_raw_datagram_reads_its_own_message_and_holds_any_byte_and_a_literal_dollar(
     assert_eq!(raw_findings("clean", datagram), []);
 }
 
+/// Each header of the lane's brings its line end, so one more after them is the
+/// empty line that ends the header block: the rows below it would be body.
+#[test]
+fn a_line_end_after_the_lane_s_headers_is_refused() {
+    for (name, end) in [("crlf", "\r\n"), ("lf", "\n")] {
+        let datagram = format!(
+            "INVITE sip:a SIP/2.0\r\nCSeq: 1 INVITE\r\n${{step:s1.lane-headers}}{end}l: 0\r\n\r\n"
+        );
+        let found = raw_findings(name, datagram.as_bytes());
+        let [(rule, message)] = found.as_slice() else { panic!("{name}: {found:?}") };
+        assert_eq!(rule, "accessor/lane-headers-line-end", "{name}");
+        assert!(message.contains("${step:s1.lane-headers}"), "{name}: {message}");
+    }
+}
+
 #[test]
 fn a_raw_datagram_that_is_not_beside_its_document_is_refused() {
     let mut document = super::lint::base();
