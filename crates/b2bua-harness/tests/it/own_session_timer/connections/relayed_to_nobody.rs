@@ -8,6 +8,7 @@ use std::time::Duration;
 use b2bua_harness::settle_until;
 use call::features::SessionTimers;
 use call::{TerminationCause, TimeoutKind};
+use scenario_harness::agent::InDialogRequest;
 use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
@@ -34,6 +35,18 @@ async fn draws(
     status: u16,
 ) -> SipResponse {
     hers.request(method, sdp).await.expect(status).await
+}
+
+/// `from`'s REFER to a third party, in the dialog.
+fn refer_by(from: &mut Dialog) -> InDialogRequest<'_> {
+    from.send_request(InDialogMethod::Refer).with_header("Refer-To", "<sip:5550199@192.0.2.9>")
+}
+
+/// `from`'s NOTIFY of the REFER it took, in `state`, carrying `frag`.
+fn notify<'a>(from: &'a mut Dialog, (state, frag): (&str, &str)) -> InDialogRequest<'a> {
+    let notify = from.send_request(InDialogMethod::Notify).with_header("Event", "refer");
+    let notify = notify.with_header("Subscription-State", state);
+    notify.with_body("message/sipfrag;version=2.0", frag.as_bytes().to_vec())
 }
 
 /// The call ended on the request that drew no answer: alice is hung up on.
@@ -103,6 +116,64 @@ async fn a_hold_cancelled_while_its_party_is_dialled_is_answered_487() {
     hold.expect(487).await;
     s.nobody_hears().await;
     s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
+/// bob is away while alice reports on the REFER he sent and refers him in turn:
+/// each is answered 500 with a `Retry-After`, where silence would leave her to her
+/// Timer F, and the call stands.
+#[tokio::test(start_paused = true)]
+async fn a_request_of_a_subscription_to_a_party_that_is_away_is_refused_for_now() {
+    let s = Scene::new("own-timer-tls-relay-subscription").await;
+    let mut call = s.up(&[]).await;
+    let mut asked = refer_by(&mut call.his).send().await;
+    s.alice.receive("REFER").await.respond(202, "Accepted").await;
+    asked.expect(202).await;
+    let trying = ("active;expires=60", "SIP/2.0 100 Trying\r\n");
+    let mut notified = notify(&mut call.hers, trying).send().await;
+    s.bob.receive("NOTIFY").await.respond(200, "OK").await;
+    notified.expect(200).await;
+    s.until(&call, 100).await;
+    s.he_vanishes();
+    let done = ("terminated;reason=noresource", "SIP/2.0 200 OK\r\n");
+    let mut told = vec![notify(&mut call.hers, done).send().await.expect(500).await];
+    told.push(refer_by(&mut call.hers).send().await.expect(500).await);
+    for refused in &told {
+        assert_eq!(states(refused, HeaderName::RetryAfter), ["1"], "{refused:?}");
+    }
+    s.until(&call, 140).await;
+    s.nobody_hears().await;
+    assert_eq!(s.expires_at(&call), 568);
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
+/// bob rings reliably for alice's re-INVITE and is gone when she acknowledges it:
+/// her PRACK draws nothing, and the call stands.
+#[tokio::test(start_paused = true)]
+async fn a_prack_to_a_party_that_is_away_draws_nothing() {
+    let s = Scene::new("own-timer-tls-relay-prack").await;
+    let mut call = s.up(&[]).await;
+    s.until(&call, 100).await;
+    let hold = call.hers.send_request(InDialogMethod::Invite).with_sdp(&hold_at(2));
+    let mut hold = hold.with_header("Supported", "100rel").send().await;
+    let mut held = s.bob.receive("INVITE").await;
+    held.respond(183, "Session Progress").reliable(1).await;
+    let rack = {
+        let ringing = hold.expect(183).await;
+        let rseq = states(&ringing, HeaderName::RSeq).concat();
+        format!("{rseq} {} INVITE", ringing.cseq().seq())
+    };
+    s.he_vanishes();
+    let prack = call.hers.send_request(InDialogMethod::Prack).with_rack(&rack);
+    let _unanswered = prack.send().await;
+    s.h.advance(Duration::from_secs(3)).await;
+    s.nobody_hears().await;
+    s.he_is_back();
+    held.respond(200, "OK").with_sdp(HELD).await;
+    let invite_cseq = hold.expect(200).await.cseq().seq();
+    call.hers.ack_for(invite_cseq, None).await;
+    s.bob.receive("ACK").await;
     s.she_hangs_up(call).await;
 }
 
