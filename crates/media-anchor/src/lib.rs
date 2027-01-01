@@ -71,6 +71,13 @@ use media_relay::{AllocateFailure, GrantedKey, RelayClosed, RelayHandle};
 use media_relay_core::{SessionId, Side};
 use srtp::Suite;
 
+/// The names of interface a port takes.
+#[derive(Debug)]
+enum Interfaces {
+    Named(BTreeSet<String>),
+    Every,
+}
+
 /// A relay driven as a media port, its sides in the clear and on no interface of
 /// a name, unless it is made to serve more: what it does not serve it refuses.
 /// Clones share the relay and the counters.
@@ -80,7 +87,7 @@ pub struct RelayAnchor {
     ip: IpAddr,
     pair: Arc<str>,
     secures: bool,
-    interfaces: Arc<BTreeSet<String>>,
+    interfaces: Arc<Interfaces>,
     counters: Arc<Counters>,
 }
 
@@ -88,7 +95,8 @@ impl RelayAnchor {
     /// A port on `relay`, the relay pair named `pair`, whose ports are on
     /// `ip`. Every port on one relay is given its one pair name.
     pub fn new(relay: RelayHandle, ip: IpAddr, pair: impl Into<Arc<str>>) -> Self {
-        let (interfaces, counters) = (Arc::default(), Arc::default());
+        let interfaces = Arc::new(Interfaces::Named(BTreeSet::new()));
+        let counters = Arc::default();
         Self { relay, ip, pair: pair.into(), secures: false, interfaces, counters }
     }
 
@@ -101,7 +109,14 @@ impl RelayAnchor {
     /// This port, a side named one of `interfaces` being served on the one
     /// address it has.
     pub fn serving<I: Into<String>>(self, interfaces: impl IntoIterator<Item = I>) -> Self {
-        Self { interfaces: Arc::new(interfaces.into_iter().map(Into::into).collect()), ..self }
+        let named = interfaces.into_iter().map(Into::into).collect();
+        Self { interfaces: Arc::new(Interfaces::Named(named)), ..self }
+    }
+
+    /// This port, a side of any interface being served on the one address it has:
+    /// a simulated relay's, whose host tells no interface from another.
+    pub fn serving_every_interface(self) -> Self {
+        Self { interfaces: Arc::new(Interfaces::Every), ..self }
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -143,7 +158,10 @@ impl RelayAnchor {
     }
 
     fn serves(&self, interface: &str) -> bool {
-        self.interfaces.contains(interface)
+        match &*self.interfaces {
+            Interfaces::Named(served) => served.contains(interface),
+            Interfaces::Every => true,
+        }
     }
 
     fn suites(&self, security: &SideSecurity) -> Result<Vec<Suite>, AnchorRefused> {

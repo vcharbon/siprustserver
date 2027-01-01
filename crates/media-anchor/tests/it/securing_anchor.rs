@@ -108,6 +108,8 @@ async fn what_the_relay_does_not_serve_is_refused_and_opens_nothing() {
     let mut open = Open::new(CALL, PAIR);
     open.caller.interface = Some("inner".into());
     inside.open(&open).await.expect("the interface is served");
+    let every = plain.clone().serving_every_interface();
+    every.open(&open).await.expect("as any other, where the host says so");
     let renew = Renew { session: CALL.to_owned(), side: CALLER, security: every_suite() };
     assert!(plain.renew(&renew).await.is_err(), "nor is a side secured later");
     relay.close().await.unwrap();
