@@ -4,7 +4,8 @@
 //! on. A talking call ends on a BYE from each leg (RFC 3261 §15), a ringing one
 //! on the caller's CANCEL, the 487 it draws and its ACK (§9.1, §17.1.1.3). What
 //! the 10 s of a hang-up leave open is named in the line. The batch's `calls`
-//! lines tell each such call ringing, up and over.
+//! lines tell each such call ringing, up and over. A batch whose input ends
+//! while a call is held ends that call from each leg too.
 
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
