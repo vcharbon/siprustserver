@@ -153,6 +153,7 @@ fn own_timer_scripts() -> [Script; 3] {
                 Step::AliceAcks,
                 Step::Sends("a", Method::Invite),
                 Step::ReachesNobody("b-1", Method::Invite),
+                Step::AliceAcks,
                 Step::Sends("a", Method::Info),
                 Step::ReachesNobody("b-1", Method::Info),
                 Step::Sends("a", Method::Bye),
