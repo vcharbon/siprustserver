@@ -58,7 +58,6 @@ impl UdpEndpoint for FailsToAccept {
         self.0.counters()
     }
 
-    #[expect(clippy::field_reassign_with_default, reason = "its other fields are private")]
     fn stream_counters(&self) -> Option<StreamCounters> {
         let mut counted = StreamCounters::default();
         counted.accept_errors = ATTEMPTS;
