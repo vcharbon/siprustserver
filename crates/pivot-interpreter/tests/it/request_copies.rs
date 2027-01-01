@@ -194,12 +194,12 @@ async fn a_cancel_the_system_forgets_is_sent_again() {
     bench.h.finish().await;
 }
 
-/// Alice's BYE, answered by `system`, its flow over at the first 200 and the document
+/// Alice's BYE, answered by `system`, its flow over at the first `status` and the document
 /// stating 5 s of silence from there.
-async fn bye_then_silence(name: &str, system: impl AsyncFnOnce(&Agent)) -> Outcome {
+async fn bye_then_silence(name: &str, status: u16, system: impl AsyncFnOnce(&Agent)) -> Outcome {
     let bench = Bench::over_datagrams(name, WHY).await;
     let mut flow = call_then(&bench, json!({ "method": "BYE" }));
-    flow.push(awaits("s5", "step:asked", 200, "BYE"));
+    flow.push(awaits("s5", "step:asked", status, "BYE"));
     let system = async {
         takes_the_call(&bench.sys).await;
         system(&bench.sys).await;
@@ -218,12 +218,12 @@ fn assert_silence_broken(outcome: &Outcome) {
 
 #[tokio::test(start_paused = true)]
 async fn the_answer_a_copy_draws_breaks_no_silence_and_one_more_does() {
-    let drawn = bye_then_silence("drawn-in-the-silence", async |sys| {
+    let drawn = bye_then_silence("drawn-in-the-silence", 200, async |sys| {
         let mut bye = next(sys, "BYE").await;
         answers_across_a_copy(sys, &mut bye, 500).await;
     });
     assert_ok(&drawn.await);
-    let one_more = bye_then_silence("one-too-many-in-the-silence", async |sys| {
+    let one_more = bye_then_silence("one-too-many-in-the-silence", 200, async |sys| {
         let mut bye = next(sys, "BYE").await;
         answers_across_a_copy(sys, &mut bye, 500).await;
         bye.respond(200, "OK").await;
@@ -235,7 +235,7 @@ async fn the_answer_a_copy_draws_breaks_no_silence_and_one_more_does() {
 /// neither.
 #[tokio::test(start_paused = true)]
 async fn an_answer_sent_again_long_after_the_last_copy_breaks_the_silence() {
-    let outcome = bye_then_silence("repeated-late-in-the-silence", async |sys| {
+    let outcome = bye_then_silence("repeated-late-in-the-silence", 200, async |sys| {
         next(sys, "BYE").await;
         let mut copy = next(sys, "BYE").await;
         copy.respond(200, "OK").await;
@@ -243,6 +243,35 @@ async fn an_answer_sent_again_long_after_the_last_copy_breaks_the_silence() {
         copy.respond(200, "OK").await;
     });
     assert_silence_broken(&outcome.await);
+}
+
+/// A provisional sent again 2 s after the last copy, which the system forgot, answers none.
+#[tokio::test(start_paused = true)]
+async fn a_provisional_sent_again_long_after_the_last_copy_breaks_the_silence() {
+    let outcome = bye_then_silence("provisional-late-in-the-silence", 183, async |sys| {
+        let mut bye = next(sys, "BYE").await;
+        bye.respond(183, "Session Progress").await;
+        next(sys, "BYE").await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        bye.respond(183, "Session Progress").await;
+    });
+    assert_silence_broken(&outcome.await);
+}
+
+/// A system that takes a request and its copies late answers each of them at once.
+#[tokio::test(start_paused = true)]
+async fn the_copies_a_system_takes_late_draw_their_answers_from_its_first() {
+    let outcome = bye_then_silence("taken-late-in-the-silence", 183, async |sys| {
+        let mut bye = next(sys, "BYE").await;
+        for _ in 0..2 {
+            next(sys, "BYE").await;
+        }
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        for _ in 0..3 {
+            bye.respond(183, "Session Progress").await;
+        }
+    });
+    assert_ok(&outcome.await);
 }
 
 /// A flow that ends on alice's BYE still sends it again while the system holds the call.
