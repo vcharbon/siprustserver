@@ -22,7 +22,8 @@ pub struct Run {
     /// name ending in `_ms` a bound in milliseconds, one ending in `_copies`
     /// a count of datagrams; empty on a clean run.
     pub faults: BTreeMap<String, u64>,
-    /// The system under test's address, the ladder's `sut`.
+    /// The address the system under test takes the calls at, `sut` in the
+    /// ladder as each it calls a party from is.
     pub sut: Option<String>,
     pub asked: u64,
     pub placed: u64,

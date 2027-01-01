@@ -170,6 +170,12 @@ few seconds at most, its trains and PRACK holds shorter than `fz_cell`'s: two se
 Start with `TRIAGE.md`: a row per failure mode, one call's ladder for each, the words of the draw
 that tell its calls from the passing ones, and the command that places the call again.
 
+A ladder reads `sut` at the `target` of the run, and at any other address that the system calls a party
+from: one that sends an INVITE outside a dialog on a leg the target has no part in, and takes none. Such a
+leg reads `bob -> bob` where the log does not tell: its INVITE is not there, the INVITE of the call
+never reached the target, or the INVITE went on through a hop that the log also holds. A proxy that the
+log does not hold as a hop, between the system and a called party, reads `sut` too.
+
 One failure may not be the element's, `prack-after-invite-failure`: when a reliable provisional
 and the failure arrive together, an element whose transaction layer ACKs first may still send its
 PRACK.
