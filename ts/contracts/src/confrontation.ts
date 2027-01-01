@@ -56,7 +56,10 @@ export const ConfrontationRecord = Schema.Struct({
     description: "The message it was seen on: `initial-invite`, `request:<M>`, `request:<M>:in-dialog` or " +
       "`response:<status>:<M>`; empty where none is pinned."
   }),
-  captured: Schema.Array(Schema.String).annotate({ description: "What the capture shows; empty where it shows nothing." }),
+  captured: Schema.Array(Schema.String).annotate({
+    description: "What the capture shows; empty where it shows nothing. A `shape` row repeats its shape here and " +
+      "leaves `replayed` empty, but for `retransmission` (each side's count) and `trying-omitted`."
+  }),
   replayed: Schema.Array(Schema.String).annotate({ description: "What the system sent in the run; empty where it sent nothing." }),
   inbound: Schema.Boolean.annotate({
     description: "On a header: whether the capture shows it arriving at the system too, in which case the system " +

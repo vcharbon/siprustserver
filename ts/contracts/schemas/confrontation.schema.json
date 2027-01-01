@@ -49,7 +49,7 @@
       "items": {
         "type": "string"
       },
-      "description": "What the capture shows; empty where it shows nothing."
+      "description": "What the capture shows; empty where it shows nothing. A `shape` row repeats its shape here and leaves `replayed` empty, but for `retransmission` (each side's count) and `trying-omitted`."
     },
     "replayed": {
       "type": "array",
