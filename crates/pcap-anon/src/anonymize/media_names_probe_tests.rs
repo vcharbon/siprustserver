@@ -196,6 +196,26 @@ fn an_ordinary_media_line_keeps_every_byte() {
     assert_eq!(counted(&raw, &out, &report), 0, "{}", wire(&out));
 }
 
+/// A name as short as one octet of a fingerprint never rewrites a key where
+/// its characters stand in one, and a key that holds it is no survivor.
+#[test]
+fn a_key_stays_as_captured_whatever_a_name_spells() {
+    let keys = [
+        "k=clear:a0",
+        "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:bWFkZS11cC1tYXN0ZXIta2V5/a0+|2^20",
+        "a=ice-ufrag:a0",
+        "a=ice-pwd:madeUpIcePasswordOf24/a0",
+        "a=fingerprint:sha-256 0A:1B:A0:3D",
+    ];
+    let raw = description(&[&["a=x-note:a0"][..], &keys[..]].concat());
+    let (out, report) = anonymised(&raw);
+    let text = wire(&out);
+    let lines = media_lines(&text);
+    assert_ne!(lines[0], "a=x-note:a0");
+    assert_eq!(lines[1..], keys);
+    assert_eq!(counted(&raw, &out, &report), 0, "{text}");
+}
+
 #[test]
 fn verify_counts_a_media_line_left_as_captured() {
     for probe in PROBES {
