@@ -231,6 +231,8 @@ struct Runner<'a, 'p> {
     abandoned: Option<Abandoned>,
     /// When the run was told to hang up; `None` while nobody told it.
     hung_up: Option<Instant>,
+    /// Whether the script ended on an inject nobody attends any more.
+    unattended: bool,
     /// Legs whose close emission was refused. A close that cannot compose or
     /// send says so ONCE: retrying it every settle turn would bury the cause
     /// under a thousand copies of itself.
@@ -352,6 +354,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             late_datagram_reported: false,
             abandoned: None,
             hung_up: None,
+            unattended: false,
             close_refused: std::collections::BTreeSet::new(),
             byes_sent: std::collections::BTreeSet::new(),
             timer_h_reported: std::collections::BTreeSet::new(),

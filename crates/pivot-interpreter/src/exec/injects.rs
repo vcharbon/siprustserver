@@ -120,7 +120,8 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// The injector's answer for `node`: performed, the node completes and
     /// what waits on it opens; refused, the run fails by name and its script
-    /// ends. `false` once the run stopped.
+    /// ends, its call closed from every leg where nobody attends the injector
+    /// any more. `false` once the run stopped.
     pub(super) fn injected(&mut self, (node, answer): Answer) -> bool {
         let Some(handed) = self.injections.handed.remove(&node) else { return true };
         match answer {
@@ -135,6 +136,8 @@ impl<'a, 'p> Runner<'a, 'p> {
                     action: handed.action,
                     reason,
                 });
+                self.unattended =
+                    self.lane.injector.as_ref().is_some_and(|injector| !injector.attended());
                 self.end_script(None, Some(&node));
                 false
             }

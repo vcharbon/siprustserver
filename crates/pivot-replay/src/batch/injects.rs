@@ -5,9 +5,10 @@
 //! same id, run-spec and node, and the cell's run resumes on it. Each ask has
 //! an id of its own, so an answer meant for an earlier ask never resolves a
 //! later one of the same run-spec and node. Stdin closing answers every inject
-//! still asked, and every later one, refused ([`CLOSED`]). An inject stays
-//! asked only while the run that asked it lasts: an answer after that run
-//! ended routes nowhere.
+//! still asked, and every later one, refused ([`CLOSED`]), the call ended from
+//! every leg ([`Injector::attended`]): the input of a harness that dies ends
+//! before its death is seen (`stop`). An inject stays asked only while the run
+//! that asked it lasts: an answer after that run ended routes nowhere.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -195,6 +196,10 @@ impl Injector for CellInjector {
 
     fn within(&self) -> Duration {
         INJECT_WITHIN
+    }
+
+    fn attended(&self) -> bool {
+        !self.injects.asked.lock().unwrap_or_else(|p| p.into_inner()).closed
     }
 }
 

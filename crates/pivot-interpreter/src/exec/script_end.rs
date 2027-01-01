@@ -56,9 +56,10 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.abandoned.is_none() {
             return BTreeMap::new();
         }
-        let teardown = match self.hung_up {
-            Some(_) => Teardown::EachLeg,
-            None => Teardown::Opener,
+        let teardown = if self.hung_up.is_some() || self.unattended {
+            Teardown::EachLeg
+        } else {
+            Teardown::Opener
         };
         let own = |leg: &str| self.stacks.get(leg).map(|stack| stack.call_id().to_string());
         close::obligations(&self.instance.recording(), own, teardown)

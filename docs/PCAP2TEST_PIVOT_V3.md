@@ -1077,7 +1077,9 @@ where it stands and closes the same way, with three differences. Every leg ends 
 the one that answered included, and one whose INVITE arrives after the order refuses it 480. The
 run has 10 s for it, whatever the document's budget. The steps that never ran are a
 `flow-incomplete`. A run told after its last step keeps the verdict its flow earned: that it was
-stopped is said by its outcome (`Outcome::hung_up`), never by the verdict.
+stopped is said by its outcome (`Outcome::hung_up`), never by the verdict. A script ended by an
+inject nobody is left to answer (`Injector::attended`) closes from every leg too, in the settle
+budget, and fails by the inject's name.
 
 What the interpreter never does: read `calls` beyond leg sequencing and per-call directive
 placement, read `case.annotations`, `case.requires` or `observed`, choose a matching strictness,
