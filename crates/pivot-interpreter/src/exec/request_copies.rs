@@ -35,9 +35,9 @@ pub(super) struct SentRequest {
     copies: u32,
     /// The responses come again that a copy drew.
     drawn: u32,
-    /// Until when a copy may still draw one: T1 past the first final, after which no copy
-    /// leaves. `None` before that final.
-    draws_until: Option<Instant>,
+    /// Until when a copy may still draw one: T1 past the later of the last copy sent and the
+    /// last response that was new, the final once it came.
+    draws_until: Instant,
     /// The distinct responses taken.
     answers: Vec<Vec<u8>>,
 }
@@ -57,14 +57,12 @@ impl SentRequest {
             timer_e => *timer_e = None,
         }
         let now = Instant::now();
-        if status >= 200 {
-            self.draws_until.get_or_insert(now + ms(T1));
-        }
         if !self.answers.iter().any(|taken| taken == bytes) {
             self.answers.push(bytes.to_vec());
+            self.draws_until = now + ms(T1);
             return false;
         }
-        let drawn = self.drawn < self.copies && self.draws_until.is_none_or(|until| now <= until);
+        let drawn = self.drawn < self.copies && now <= self.draws_until;
         self.drawn += u32::from(drawn);
         drawn
     }
@@ -102,7 +100,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             timer_e: armed.map(|(ladder, wait)| (ladder, Instant::now() + wait)),
             copies: 0,
             drawn: 0,
-            draws_until: None,
+            draws_until: Instant::now(),
             answers: Vec::new(),
         });
     }
@@ -125,6 +123,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             let n = ladder.rung();
             sent.timer_e = ladder.advance().map(|wait| (ladder, at + wait));
             sent.copies += 1;
+            sent.draws_until = now + ms(T1);
             let (step, leg, wire) = (sent.step.clone(), sent.leg.clone(), sent.wire.clone());
             if let Err(e) = sent.agent.try_send_datagram(&wire, sent.dst).await {
                 let detail = format!("copy {n} of a request no final answers: {e}");

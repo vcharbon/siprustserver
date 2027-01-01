@@ -444,8 +444,9 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   of the step, counted on no ladder, never holding the flow nor the settle. The verdict's
   `request_copies` states how many left before the final, step by step, and gates nothing: a
   system that forgets a request is seen there. A response one of them draws again, until T1 past
-  the first final, is no arrival, in a stated silence included. A captured document sends the
-  copies it states and no other. An INVITE, and what the generic close sends, go once.
+  the later of the last copy and the last new response, is no arrival, in a stated silence
+  included. A captured document sends the copies it states and no other. An INVITE, and what the
+  generic close sends, go once.
 - `retransmit_intervals_ms` states a captured ladder's own pacing; absent, the class's RFC pacing
   applies.
 - A peer that re-ACKs each repeated final on a fresh branch mints distinct datagrams: each ACK is
