@@ -7,7 +7,13 @@ use media_relay_core::{SessionId, Side};
 use sip_clock::testkit::advance_settled;
 use tokio::time::Instant;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain, FIRST_PORT, PTIME};
+
+on_both!(
+    a_flooded_session_neither_loses_nor_delays_another_sessions_media,
+    a_bind_that_takes_its_time_delays_no_sessions_media
+);
 
 const FLOODED: SessionId = SessionId(1);
 const QUIET: SessionId = SessionId(2);
@@ -20,9 +26,8 @@ const MS: Duration = Duration::from_millis(1);
 /// The relay sends one datagram a millisecond at most, and Alice alone sends
 /// it three: her surplus is hers to lose. Carol's stream crosses whole, each
 /// datagram within a packet time.
-#[tokio::test(start_paused = true)]
-async fn a_flooded_session_neither_loses_nor_delays_another_sessions_media() {
-    let scene = Plain::new(Costs { send: MS, ..Costs::default() });
+async fn a_flooded_session_neither_loses_nor_delays_another_sessions_media(media: Media) {
+    let scene = Plain::new(Costs { media, send: MS, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let _bob = scene.party(BOB).await;
     let carol = scene.party(CAROL).await;
@@ -53,10 +58,9 @@ async fn a_flooded_session_neither_loses_nor_delays_another_sessions_media() {
     scene.relay.close().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_bind_that_takes_its_time_delays_no_sessions_media() {
+async fn a_bind_that_takes_its_time_delays_no_sessions_media(media: Media) {
     let slow = FIRST_PORT + 4;
-    let scene = Plain::new(Costs { bind: Some((slow, 500 * MS)), ..Costs::default() });
+    let scene = Plain::new(Costs { media, bind: Some((slow, 500 * MS)), ..Costs::default() });
     let carol = scene.party(CAROL).await;
     let dave = scene.party(DAVE).await;
     let (quiet, _) = scene.call(QUIET, "quiet", [CAROL, DAVE]).await;

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A media relay on a SignalingNetwork (ADR-0093): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each on a thread of its own, hold the media state of their sessions. One task a port receives a datagram, has the owner's core decide it and sends it, then reads the next, so an overloaded relay leaves its backlog in the sockets. A panic or a port that receives no more ends one session. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same tasks run on the simulated fabric under a paused clock and on real UDP, through `MediaSockets`."
+description = "A media relay on a SignalingNetwork (ADR-0093): a control task binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses), unbinds it at release and answers the commands; media owners, one or several, each on a thread of its own, hold the media state of their sessions. One task a port receives a datagram, has the owner's core decide it and sends it, then reads the next, so an overloaded relay leaves its backlog in the sockets. A panic or a port that receives no more ends one session. A side may be secured (SRTP, RFC 3711): the relay draws its keys at the opening and at a renewal, and judges a statement by them. Notices leave on a bounded channel, each with its session's name and the notice address last stated for it. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same tasks run on the simulated fabric under a paused clock and on real UDP, through `MediaSockets`."
 
 [package.metadata.purity]
 tier = "shell"
@@ -20,6 +20,8 @@ workspace = true
 testkit = []
 
 [dependencies]
+# A side's keys are the operating system's random.
+getrandom = { workspace = true }
 media-relay-core = { path = "../media-relay-core" }
 # An owner's own runtime is read by the process's watchdog.
 poll-watchdog = { path = "../poll-watchdog" }
@@ -29,6 +31,7 @@ shared-loop = { path = "../shared-loop" }
 srtp = { path = "../srtp" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }

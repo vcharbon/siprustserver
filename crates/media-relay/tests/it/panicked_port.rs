@@ -5,7 +5,10 @@ use media_relay::AllocateFailure;
 use media_relay_core::{Notice, SessionId, Side};
 use sip_clock::testkit::advance_settled;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain, FIRST_PORT, PAIRS, PTIME};
+
+on_both!(a_read_that_panics_ends_its_session_alone);
 
 const DOOMED: SessionId = SessionId(1);
 const OTHER: SessionId = SessionId(2);
@@ -40,10 +43,9 @@ async fn a_bind_that_panics_ends_its_session_and_the_next_sides_take_other_pairs
     scene.relay.close().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_read_that_panics_ends_its_session_alone() {
+async fn a_read_that_panics_ends_its_session_alone(media: Media) {
     let panics_reading = Some(FIRST_PORT);
-    let mut scene = Plain::new(Costs { panics_reading, ..Costs::default() });
+    let mut scene = Plain::new(Costs { media, panics_reading, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let carol = scene.party(CAROL).await;
     let dave = scene.party(DAVE).await;

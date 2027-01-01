@@ -7,6 +7,14 @@ use media_relay_core::{FarAddress, SessionId, Side};
 use sip_clock::testkit::{advance_settled, settle};
 
 use crate::by_hand::{Hands, Ways};
+use crate::keyring::{numbered, on_both, Media};
+
+on_both!(
+    a_busy_port_holds_its_owners_other_ports_back_by_a_bounded_turn,
+    a_port_is_read_no_faster_than_its_datagrams_are_sent,
+    a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn,
+    what_a_release_leaves_unsent_is_counted
+);
 
 const BUSY: SessionId = SessionId(1);
 const QUIET: SessionId = SessionId(2);
@@ -18,9 +26,8 @@ const MS: Duration = Duration::from_millis(1);
 /// The most of one port's datagrams that go before another port's.
 const TURN_AT_MOST: usize = 32;
 
-#[tokio::test(start_paused = true)]
-async fn a_busy_port_holds_its_owners_other_ports_back_by_a_bounded_turn() {
-    let hands = Hands::new(Ways::default());
+async fn a_busy_port_holds_its_owners_other_ports_back_by_a_bounded_turn(media: Media) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
     let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
     advance_settled(MS).await;
@@ -37,11 +44,31 @@ async fn a_busy_port_holds_its_owners_other_ports_back_by_a_bounded_turn() {
     hands.relay.close().await.unwrap();
 }
 
+/// Datagrams no key authenticates, which the relay reads and drops.
+#[tokio::test(start_paused = true)]
+async fn forgeries_hold_the_other_ports_back_by_no_more_than_a_turn() {
+    let hands = Hands::new(Ways { media: Media::Secured, ..Ways::default() });
+    let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
+    let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
+    advance_settled(MS).await;
+    for number in 0..1000 {
+        hands.put_bytes(busy.rtp, ALICE, numbered(number, 182));
+    }
+    hands.put(quiet.rtp, CAROL, 1000);
+    advance_settled(MS).await;
+
+    let before = hands.read_from().iter().position(|port| *port == quiet.rtp).unwrap();
+    assert!(before <= TURN_AT_MOST, "{before} forgeries were read first");
+    assert_eq!(hands.sent().iter().map(|sent| sent.number).collect::<Vec<_>>(), [1000]);
+    let report = hands.relay.query(BUSY).await.unwrap().unwrap();
+    assert_eq!(report.side(Side::A).unwrap().counters.dropped_not_authentic, 1000);
+    hands.relay.close().await.unwrap();
+}
+
 /// A relay that sends one datagram a millisecond has read one at a time: the
 /// other ninety-nine wait where they arrived.
-#[tokio::test(start_paused = true)]
-async fn a_port_is_read_no_faster_than_its_datagrams_are_sent() {
-    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+async fn a_port_is_read_no_faster_than_its_datagrams_are_sent(media: Media) {
+    let hands = Hands::new(Ways { media, send: MS, ..Ways::default() });
     let (a, _) = hands.call(BUSY, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..100 {
@@ -57,9 +84,8 @@ async fn a_port_is_read_no_faster_than_its_datagrams_are_sent() {
 }
 
 /// The backlog a statement takes leaves in its port's turns, in its order.
-#[tokio::test(start_paused = true)]
-async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn() {
-    let hands = Hands::new(Ways::default());
+async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn(media: Media) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (busy, _) = hands.call(BUSY, [ALICE, BOB]).await;
     let (quiet, _) = hands.call(QUIET, [CAROL, DAVE]).await;
     advance_settled(MS).await;
@@ -68,7 +94,7 @@ async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn
     }
     hands.put(quiet.rtp, CAROL, 1000);
     let moved = FarAddress::new("192.0.2.11:49170".parse().unwrap());
-    hands.relay.expect_far(BUSY, Side::A, moved).await.unwrap();
+    hands.state(BUSY, Side::A, moved).await.unwrap();
     advance_settled(MS).await;
 
     let numbers: Vec<u32> = hands.sent().iter().map(|sent| sent.number).collect();
@@ -81,16 +107,15 @@ async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn
 
 /// Ten datagrams are decided as the statement is taken, and leave one a
 /// millisecond: the release sends the one on its way, and counts the others.
-#[tokio::test(start_paused = true)]
-async fn what_a_release_leaves_unsent_is_counted() {
-    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+async fn what_a_release_leaves_unsent_is_counted(media: Media) {
+    let hands = Hands::new(Ways { media, send: MS, ..Ways::default() });
     let (a, _) = hands.call(BUSY, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..10 {
         hands.put(a.rtp, ALICE, number);
     }
     let same = FarAddress::new(ALICE.parse().unwrap());
-    hands.relay.expect_far(BUSY, Side::A, same).await.unwrap();
+    hands.state(BUSY, Side::A, same).await.unwrap();
     settle().await;
     hands.relay.release(BUSY).await.unwrap();
 

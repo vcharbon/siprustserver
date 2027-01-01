@@ -8,7 +8,13 @@ use media_relay_core::{FarAddress, SessionId, Side, Source};
 use sip_clock::testkit::advance_settled;
 use tokio::time::Instant;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain, PTIME};
+
+on_both!(
+    a_backlog_older_than_a_statement_teaches_nothing,
+    activity_is_dated_by_the_arrival_and_not_by_the_wait
+);
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -23,19 +29,18 @@ const HOP: Duration = MS;
 
 /// Twenty datagrams wait at side B when Bob is stated elsewhere: their source
 /// ranks nearer the new address than the one he sends from.
-#[tokio::test(start_paused = true)]
-async fn a_backlog_older_than_a_statement_teaches_nothing() {
-    let scene = Plain::new(Costs { send: MS, ..Costs::default() });
+async fn a_backlog_older_than_a_statement_teaches_nothing(media: Media) {
+    let scene = Plain::new(Costs { media, send: MS, ..Costs::default() });
     let _alice = scene.party(ALICE).await;
     let before = scene.party(BOB).await;
-    let after = scene.party(BOB_TRANSLATED).await;
+    let after = scene.party_behind(BOB_TRANSLATED, BOB_MOVED).await;
     let (_, b) = scene.call(SESSION, "moved", [ALICE, BOB]).await;
     for number in 0..20 {
         before.send(number, at(b.rtp)).await;
     }
     advance_settled(5 * MS).await;
     let moved = FarAddress::new(BOB_MOVED.parse().unwrap()).with_source(Source::Learned);
-    scene.relay.expect_far(SESSION, Side::B, moved).await.unwrap();
+    scene.state(SESSION, Side::B, moved).await.unwrap();
     advance_settled(100 * MS).await;
     for number in 20..220 {
         after.send(number, at(b.rtp)).await;
@@ -49,10 +54,9 @@ async fn a_backlog_older_than_a_statement_teaches_nothing() {
     scene.relay.close().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn activity_is_dated_by_the_arrival_and_not_by_the_wait() {
+async fn activity_is_dated_by_the_arrival_and_not_by_the_wait(media: Media) {
     let origin = Instant::now();
-    let scene = Plain::new(Costs { send: MS, ..Costs::default() });
+    let scene = Plain::new(Costs { media, send: MS, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let bob = scene.party(BOB).await;
     let (a, _) = scene.call(SESSION, "backlog", [ALICE, BOB]).await;

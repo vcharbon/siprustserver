@@ -11,6 +11,15 @@ use media_relay_core::{Direction, FarAddress, RelayConfig, SessionId, Side};
 use sip_clock::testkit::{advance_settled, settle};
 
 use crate::by_hand::{learned, Hands, Ways};
+use crate::keyring::{on_both, Media};
+
+on_both!(
+    statements_in_a_row_leave_no_more_than_a_socket_holds,
+    nothing_leaves_for_the_address_a_side_is_moved_from,
+    nothing_leaves_for_a_side_once_closed,
+    a_statement_that_leaves_a_side_where_it_is_drops_nothing,
+    a_datagram_in_hand_goes_to_where_the_side_is_moved
+);
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -31,9 +40,8 @@ fn closed() -> FarAddress {
 
 /// Twenty statements that change nothing, sixty datagrams before each, at a
 /// relay that sends none meanwhile.
-#[tokio::test(start_paused = true)]
-async fn statements_in_a_row_leave_no_more_than_a_socket_holds() {
-    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+async fn statements_in_a_row_leave_no_more_than_a_socket_holds(media: Media) {
+    let hands = Hands::new(Ways { media, send: MS, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     let mut put = 0;
@@ -42,7 +50,7 @@ async fn statements_in_a_row_leave_no_more_than_a_socket_holds() {
             hands.put(a.rtp, ALICE, put);
             put += 1;
         }
-        hands.relay.expect_far(SESSION, Side::A, stated(ALICE)).await.unwrap();
+        hands.state(SESSION, Side::A, stated(ALICE)).await.unwrap();
         settle().await;
     }
     let at_once = hands.sent().len();
@@ -63,15 +71,15 @@ async fn statements_in_a_row_leave_no_more_than_a_socket_holds() {
 /// changes nothing, and Bob's side is then stated as `bob`: what leaves for
 /// him after that answer, in all and to where he was, and what is counted
 /// not sent.
-async fn after_bob_is_stated(bob: FarAddress) -> (usize, usize, u64) {
-    let hands = Hands::new(Ways::default());
+async fn after_bob_is_stated(media: Media, bob: FarAddress) -> (usize, usize, u64) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..60 {
         hands.put(a.rtp, ALICE, number);
     }
-    hands.relay.expect_far(SESSION, Side::A, stated(ALICE)).await.unwrap();
-    hands.relay.expect_far(SESSION, Side::B, bob).await.unwrap();
+    hands.state(SESSION, Side::A, stated(ALICE)).await.unwrap();
+    hands.state(SESSION, Side::B, bob).await.unwrap();
     let before = hands.sent().len();
     assert!(before < 60, "some wait still");
     advance_settled(5 * MS).await;
@@ -85,25 +93,22 @@ async fn after_bob_is_stated(bob: FarAddress) -> (usize, usize, u64) {
     (sent.len() - before, old, unsent)
 }
 
-#[tokio::test(start_paused = true)]
-async fn nothing_leaves_for_the_address_a_side_is_moved_from() {
-    let (_, old, unsent) = after_bob_is_stated(learned(BOB_MOVED)).await;
+async fn nothing_leaves_for_the_address_a_side_is_moved_from(media: Media) {
+    let (_, old, unsent) = after_bob_is_stated(media, learned(BOB_MOVED)).await;
     assert_eq!(old, 0);
     assert!(unsent > 0);
 }
 
-#[tokio::test(start_paused = true)]
-async fn nothing_leaves_for_a_side_once_closed() {
-    let (after, _, unsent) = after_bob_is_stated(closed()).await;
+async fn nothing_leaves_for_a_side_once_closed(media: Media) {
+    let (after, _, unsent) = after_bob_is_stated(media, closed()).await;
     assert_eq!(after, 0);
     assert!(unsent > 0);
 }
 
 /// Bob's source is stated where it was learned: what changes is who he hears,
 /// not where he is.
-#[tokio::test(start_paused = true)]
-async fn a_statement_that_leaves_a_side_where_it_is_drops_nothing() {
-    let (after, old, unsent) = after_bob_is_stated(stated(BOB)).await;
+async fn a_statement_that_leaves_a_side_where_it_is_drops_nothing(media: Media) {
+    let (after, old, unsent) = after_bob_is_stated(media, stated(BOB)).await;
     assert!(after > 0);
     assert_eq!((old, unsent), (after, 0));
 }
@@ -111,15 +116,14 @@ async fn a_statement_that_leaves_a_side_where_it_is_drops_nothing() {
 /// The first of Alice's datagrams is read and not decided as Bob's side is
 /// stated elsewhere, a command being unanswered: it goes where he is then, as
 /// those behind it.
-#[tokio::test(start_paused = true)]
-async fn a_datagram_in_hand_goes_to_where_the_side_is_moved() {
-    let hands = Hands::new(Ways::default());
+async fn a_datagram_in_hand_goes_to_where_the_side_is_moved(media: Media) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..3 {
         hands.put(a.rtp, ALICE, number);
     }
-    hands.relay.expect_far(SESSION, Side::B, learned(BOB_MOVED)).await.unwrap();
+    hands.state(SESSION, Side::B, learned(BOB_MOVED)).await.unwrap();
     advance_settled(MS).await;
     let sent = hands.sent().into_iter().map(|sent| (sent.number, sent.to)).collect::<Vec<_>>();
     let moved: SocketAddr = BOB_MOVED.parse().unwrap();

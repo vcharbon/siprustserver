@@ -322,9 +322,9 @@ async fn answered<T>(
 
 /// Side A of session 1 allocated by `control`, run by hand.
 async fn side_a(control: &mut Control) -> PortPair {
-    let allocate =
-        |reply| Command::Allocate { session: SessionId(1), name: None, side: Side::A, reply };
-    answered(control, allocate).await.unwrap()
+    let (session, side, suites) = (SessionId(1), Side::A, Vec::new());
+    let allocate = |reply| Command::Allocate { session, name: None, side, suites, reply };
+    answered(control, allocate).await.unwrap().ports
 }
 
 /// The owner ends session 1 on a port that receives no more, and tells it

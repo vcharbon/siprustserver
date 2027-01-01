@@ -6,7 +6,10 @@ use media_relay::ExpectFarFailure;
 use media_relay_core::{ExpectFarError, FarAddress, Notice, Release, SessionId, Side};
 use sip_clock::testkit::advance_settled;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain, PAIRS, PTIME};
+
+on_both!(a_panic_on_one_sessions_datagram_ends_that_session_alone);
 
 const DOOMED: SessionId = SessionId(1);
 const OTHER: SessionId = SessionId(2);
@@ -15,10 +18,9 @@ const BOB: &str = "198.51.100.20:5004";
 const CAROL: &str = "192.0.2.30:49170";
 const DAVE: &str = "198.51.100.40:5004";
 
-#[tokio::test(start_paused = true)]
-async fn a_panic_on_one_sessions_datagram_ends_that_session_alone() {
+async fn a_panic_on_one_sessions_datagram_ends_that_session_alone(media: Media) {
     let panics_toward = Some(BOB.parse().unwrap());
-    let mut scene = Plain::new(Costs { panics_toward, ..Costs::default() });
+    let mut scene = Plain::new(Costs { media, panics_toward, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let carol = scene.party(CAROL).await;
     let dave = scene.party(DAVE).await;
@@ -44,7 +46,7 @@ async fn a_panic_on_one_sessions_datagram_ends_that_session_alone() {
         assert!(scene.is_free(port).await, "port {port} is free on the network");
     }
     let far = FarAddress::new(ALICE.parse().unwrap());
-    let late = scene.relay.expect_far(DOOMED, Side::A, far).await;
+    let late = scene.state(DOOMED, Side::A, far).await;
     assert_eq!(late, Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(DOOMED))));
     assert_eq!(scene.relay.release(DOOMED).await.unwrap(), Release::NotHeld);
     let counters = scene.relay.status().await.unwrap().counters;

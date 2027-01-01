@@ -7,7 +7,13 @@ use std::time::Duration;
 
 use media_relay_core::{Notice, PortPair, Release, SessionId, Side};
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Party, Plain};
+
+on_both!(
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    sessions_over_several_owners_carry_their_own_media_whole
+);
 
 const SESSIONS: u32 = 16;
 const DATAGRAMS: u32 = 100;
@@ -49,10 +55,9 @@ impl Talk {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sessions_over_several_owners_carry_their_own_media_whole() {
+async fn sessions_over_several_owners_carry_their_own_media_whole(media: Media) {
     let panics_toward = Some(callee(DOOMED).parse().unwrap());
-    let costs = Costs { panics_toward, ..Costs::default() };
+    let costs = Costs { media, panics_toward, ..Costs::default() };
     let mut scene = Plain::over(costs, PAIRS, NonZeroUsize::new(4).unwrap());
     let mut talks = Vec::new();
     for session in 0..SESSIONS {

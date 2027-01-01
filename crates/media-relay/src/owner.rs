@@ -67,6 +67,13 @@ pub(crate) enum OwnerCommand {
         statement: Statement,
         reply: oneshot::Sender<Result<FarChange, ExpectFarError>>,
     },
+    /// Nothing leaves under the keys the side had once this is answered.
+    Secure {
+        session: SessionId,
+        side: Side,
+        security: SideSecurity,
+        reply: oneshot::Sender<Result<(), ExpectFarError>>,
+    },
     /// Nothing of the session leaves once this is answered.
     Close {
         session: SessionId,
@@ -224,6 +231,18 @@ impl Owner {
                 media.expect_secured_far(session, side, far, keys, now)
             }
         })
+    }
+
+    /// Have `side` of `session` cross as `security` says from now on
+    /// ([`changed`](Self::changed)).
+    pub(crate) fn secure(
+        &mut self,
+        session: SessionId,
+        side: Side,
+        security: SideSecurity,
+    ) -> Result<(), ExpectFarError> {
+        let secured = self.step(session, |media| media.secure(session, side, security));
+        secured.unwrap_or(Err(ExpectFarError::NotHeld(session)))
     }
 
     /// `change` made to `side` of `session`. What waited at the side's ports

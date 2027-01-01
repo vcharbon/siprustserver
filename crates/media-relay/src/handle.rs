@@ -9,8 +9,10 @@ use media_relay_core::{
     SessionReport, Side,
 };
 use sip_net::BindError;
+use srtp::Suite;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::grants::{GrantedKey, SideGrant, StatedKeys, StatedSecurity};
 use crate::ledger::Names;
 
 /// One command to the control task, with the channel its answer goes back on.
@@ -19,14 +21,23 @@ pub(crate) enum Command {
         session: SessionId,
         name: Option<Arc<str>>,
         side: Side,
-        reply: oneshot::Sender<Result<PortPair, AllocateFailure>>,
+        /// None: in the clear.
+        suites: Vec<Suite>,
+        reply: oneshot::Sender<Result<SideGrant, AllocateFailure>>,
+    },
+    Renew {
+        session: SessionId,
+        side: Side,
+        suites: Vec<Suite>,
+        reply: oneshot::Sender<Result<Vec<GrantedKey>, RenewFailure>>,
     },
     ExpectFar {
         session: SessionId,
         side: Side,
         far: FarAddress,
+        security: StatedSecurity,
         notices: Option<Arc<str>>,
-        reply: oneshot::Sender<Result<FarChange, ExpectFarError>>,
+        reply: oneshot::Sender<Result<FarChange, ExpectFarFailure>>,
     },
     Release {
         session: SessionId,
@@ -87,6 +98,12 @@ pub(crate) struct Asked {
 #[error("the relay is closed")]
 pub struct RelayClosed;
 
+/// The operating system gave no random bytes, or the session's names for keys
+/// are used up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no key can be drawn for the side")]
+pub struct NoKey;
+
 /// Why a side was not allocated.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AllocateFailure {
@@ -105,13 +122,45 @@ pub enum AllocateFailure {
     /// that ceased to receive; the relay holds nothing for it.
     #[error("the session ended while the side was allocated")]
     Gone,
+    /// The side is held, secured otherwise than it is asked; it stays as it is.
+    #[error("the side is held, secured otherwise")]
+    HeldOtherwise,
+    /// The session is held under another name; it stays as it is.
+    #[error("the session is held under another name")]
+    OtherName,
+    #[error(transparent)]
+    NoKey(#[from] NoKey),
     #[error(transparent)]
     Closed(#[from] RelayClosed),
 }
 
-/// Why a statement of a side's far address was not applied.
+/// Why a side's keys were not renewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RenewFailure {
+    #[error("the session or its side is not held")]
+    NotHeld,
+    /// The side keeps the keys it had.
+    #[error(transparent)]
+    NoKey(#[from] NoKey),
+    #[error(transparent)]
+    Closed(#[from] RelayClosed),
+}
+
+/// Why a statement of a side's far address was not applied. The side keeps what
+/// it had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ExpectFarFailure {
+    /// The side is secured and the statement of one in the clear, or the reverse.
+    #[error("side {0:?} is not secured as the statement says")]
+    SecuredOtherwise(Side),
+    /// The key of ours the statement gives is not the one the side was granted
+    /// under this tag since its keys were last drawn.
+    #[error("the key tagged {0} is none the side was granted")]
+    NotGranted(u32),
+    /// The party's key is one the relay drew for the session: under it, the
+    /// party's indices would be ours.
+    #[error("the party's key is one of the relay's")]
+    OwnKey,
     /// The core refused it; the side keeps the address it had.
     #[error(transparent)]
     Refused(#[from] ExpectFarError),
@@ -174,7 +223,9 @@ impl RelayHandle {
         session: SessionId,
         side: Side,
     ) -> Result<PortPair, AllocateFailure> {
-        self.ask(|reply| Command::Allocate { session, name: None, side, reply }).await?
+        let suites = Vec::new();
+        let command = |reply| Command::Allocate { session, name: None, side, suites, reply };
+        Ok(self.ask(command).await??.ports)
     }
 
     /// [`allocate`](Self::allocate) `side` of `session`, the session named
@@ -185,23 +236,51 @@ impl RelayHandle {
         name: &str,
         side: Side,
     ) -> Result<PortPair, AllocateFailure> {
-        let name = Some(Arc::from(name));
-        self.ask(|reply| Command::Allocate { session, name, side, reply }).await?
+        Ok(self.open_secured(session, name, side, &[]).await?.ports)
     }
 
-    /// State the far address of `side` of `session` at the relay's clock's
-    /// instant: the source it hears, or on a learned side the sources its
-    /// window admits from then on ([`media_relay_core::MediaSessions::expect_far`]),
-    /// and where it sends. One the relay does not send to is refused.
+    /// [`open`](Self::open) `side` of `session`, secured (RFC 3711) under a key
+    /// drawn for it for each of `suites`, in that order; with none, in the clear.
+    /// A side already allocated answers the same grant again, or is refused where
+    /// it is not secured under those suites; nothing of it changes either way.
+    pub async fn open_secured(
+        &self,
+        session: SessionId,
+        name: &str,
+        side: Side,
+        suites: &[Suite],
+    ) -> Result<SideGrant, AllocateFailure> {
+        let (name, suites) = (Some(Arc::from(name)), suites.to_vec());
+        self.ask(|reply| Command::Allocate { session, name, side, suites, reply }).await?
+    }
+
+    /// Have `side` of `session` cross secured under new keys, one for each of
+    /// `suites`, or with none in the clear. When this answers, nothing leaves
+    /// under a key the side had, what was decided and not sent included; the side
+    /// hears no one and is sent nothing until it is stated again. The other side
+    /// keeps its keys and its far address.
+    pub async fn renew(
+        &self,
+        session: SessionId,
+        side: Side,
+        suites: &[Suite],
+    ) -> Result<Vec<GrantedKey>, RenewFailure> {
+        let suites = suites.to_vec();
+        self.ask(|reply| Command::Renew { session, side, suites, reply }).await?
+    }
+
+    /// State the far address of `side` of `session`, a side in the clear, at the
+    /// relay's clock's instant: the source it hears, or on a learned side the
+    /// sources its window admits from then on
+    /// ([`media_relay_core::MediaSessions::expect_far`]), and where it sends. One
+    /// the relay does not send to is refused.
     pub async fn expect_far(
         &self,
         session: SessionId,
         side: Side,
         far: FarAddress,
     ) -> Result<FarChange, ExpectFarFailure> {
-        Ok(self
-            .ask(|reply| Command::ExpectFar { session, side, far, notices: None, reply })
-            .await??)
+        self.state(session, side, far, StatedSecurity::Plain, None).await
     }
 
     /// [`expect_far`](Self::expect_far), the session's notices going to
@@ -215,8 +294,36 @@ impl RelayHandle {
         far: FarAddress,
         notices: Option<&str>,
     ) -> Result<FarChange, ExpectFarFailure> {
+        self.state(session, side, far, StatedSecurity::Plain, notices).await
+    }
+
+    /// [`expect_far_notifying`](Self::expect_far_notifying) of a secured side,
+    /// its party spoken to and heard under `keys`
+    /// ([`media_relay_core::MediaSessions::expect_secured_far`]); `None` where
+    /// `far` closes the side. Ours is compared with the key granted under its
+    /// tag, and never used.
+    pub async fn expect_secured_far(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        keys: Option<StatedKeys>,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        self.state(session, side, far, StatedSecurity::Secured(keys), notices).await
+    }
+
+    async fn state(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        security: StatedSecurity,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
         let notices = notices.map(Arc::from);
-        Ok(self.ask(|reply| Command::ExpectFar { session, side, far, notices, reply }).await??)
+        self.ask(|reply| Command::ExpectFar { session, side, far, security, notices, reply })
+            .await?
     }
 
     /// Release `session`: its ports are unbound when this answers.

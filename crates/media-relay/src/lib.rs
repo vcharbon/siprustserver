@@ -26,6 +26,13 @@
 //! its far address, under the address before. On any runtime, no datagram of a
 //! session leaves once its release is answered.
 //!
+//! A side may be opened secured ([`RelayHandle::open_secured`]): the relay draws
+//! its keys, one for each suite asked, grants them, and ends SRTP and SRTCP there
+//! (RFC 3711). A statement of the side names the one in use and gives its party's;
+//! a renewal draws others. A datagram is opened as it is decided and sealed as it
+//! is sent: one that waits in between is in the clear, and is not sent if its
+//! side's keys changed meanwhile.
+//!
 //! An owner sleeps until its sessions' next inactivity deadline, decides what
 //! waits at the ports of each session due, and has each notice handed out on
 //! the channel [`spawn`] returns. A notice is due when the relay forwarded no
@@ -65,6 +72,7 @@
 mod bound;
 mod contained;
 mod control;
+mod grants;
 mod handle;
 mod hosting;
 mod launch;
@@ -76,7 +84,10 @@ mod port;
 mod room;
 mod sockets;
 
-pub use handle::{AllocateFailure, ExpectFarFailure, RelayClosed, RelayHandle, RelayStatus};
+pub use grants::{GrantedKey, SideGrant, StatedKeys};
+pub use handle::{
+    AllocateFailure, ExpectFarFailure, NoKey, RelayClosed, RelayHandle, RelayStatus, RenewFailure,
+};
 pub use launch::{spawn, spawn_with_owners};
 pub use ledger::Names;
 pub use notice::RelayNotice;

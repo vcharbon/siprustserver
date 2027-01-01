@@ -8,16 +8,20 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use media_relay_core::{
-    Component, Directory, ExpectFarError, Notice, Place, PortPair, RelayCounters, Release,
-    SessionId, Side, SideSecurity,
+    Component, Directory, ExpectFarError, FarAddress, FarChange, Notice, Place, PortPair,
+    RelayCounters, Release, SessionId, Side,
 };
 use sip_net::{BindError, SignalingNetwork};
+use srtp::Suite;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::bound::BoundPort;
 use crate::contained::{contained_task, Panicked};
-use crate::handle::{AllocateFailure, Asked, Command, RelayStatus, Unanswered};
+use crate::grants::{Drawn, GrantedKey, Grants, SideGrant, StatedSecurity};
+use crate::handle::{
+    AllocateFailure, Asked, Command, ExpectFarFailure, RelayStatus, RenewFailure, Unanswered,
+};
 use crate::hosting::OwnerKey;
 use crate::ledger::Ledger;
 use crate::notice::{GoneRoom, NoticeOutlet, NoticeRoutes, NoticesUnread, RelayNotice};
@@ -41,11 +45,12 @@ pub(crate) enum Ending {
     OwnerGone,
 }
 
-/// A session held: the number of its holding, its bound ports, and the room
-/// for the notice that it is gone.
+/// A session held: the number of its holding, its bound ports, the keys drawn
+/// for its sides, and the room for the notice that it is gone.
 struct Held {
     incarnation: u64,
     ports: Vec<BoundPort>,
+    grants: Grants,
     gone: GoneRoom,
 }
 
@@ -132,21 +137,18 @@ impl Control {
     /// as one not held.
     pub(crate) async fn command(&mut self, command: Command) -> Result<(), Ending> {
         match command {
-            Command::Allocate { session, name, side, reply } => {
-                let allocated = self.allocate(session, side).await?;
+            Command::Allocate { session, name, side, suites, reply } => {
+                let allocated = self.allocate(session, side, &suites).await?;
                 if let (Ok(_), Some(name)) = (&allocated, name) {
                     self.ledger.opened(session, name);
                 }
                 let _ = reply.send(allocated);
             }
-            Command::ExpectFar { session, side, far, notices, reply } => {
-                let statement = Statement { far, keys: None };
-                let stated = if self.held.contains_key(&session) {
-                    let ask = |reply| OwnerCommand::ExpectFar { session, side, statement, reply };
-                    self.ask(session, ask).await?
-                } else {
-                    Err(ExpectFarError::NotHeld(session))
-                };
+            Command::Renew { session, side, suites, reply } => {
+                let _ = reply.send(self.renew(session, side, &suites).await?);
+            }
+            Command::ExpectFar { session, side, far, security, notices, reply } => {
+                let stated = self.state(session, side, far, security).await?;
                 if let (Ok(_), Some(to)) = (&stated, notices) {
                     self.routes.stated(session, to);
                 }
@@ -190,6 +192,52 @@ impl Control {
             }
         }
         Ok(())
+    }
+
+    /// State `side` of `session` at `far`, the statement judged by the keys the
+    /// side was granted.
+    async fn state(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        security: StatedSecurity,
+    ) -> Result<Result<FarChange, ExpectFarFailure>, Ending> {
+        let Some(held) = self.held.get(&session) else {
+            return Ok(Err(ExpectFarError::NotHeld(session).into()));
+        };
+        if let Err(refused) = held.grants.judge(side, &security) {
+            return Ok(Err(refused));
+        }
+        let keys = match security {
+            StatedSecurity::Secured(Some(keys)) => Some((keys.tag, keys.party)),
+            StatedSecurity::Plain | StatedSecurity::Secured(None) => None,
+        };
+        let statement = Statement { far, keys };
+        let ask = |reply| OwnerCommand::ExpectFar { session, side, statement, reply };
+        Ok(self.ask(session, ask).await?.map_err(ExpectFarFailure::from))
+    }
+
+    /// Draw the keys of `side` of `session` anew, and have its owner take them
+    /// before they are granted.
+    async fn renew(
+        &mut self,
+        session: SessionId,
+        side: Side,
+        suites: &[Suite],
+    ) -> Result<Result<Vec<GrantedKey>, RenewFailure>, Ending> {
+        let Some(held) = self.held.get(&session) else { return Ok(Err(RenewFailure::NotHeld)) };
+        let Drawn { granted, security } = match Drawn::of(suites, held.grants.tagged()) {
+            Ok(drawn) => drawn,
+            Err(none) => return Ok(Err(none.into())),
+        };
+        let ask = |reply| OwnerCommand::Secure { session, side, security, reply };
+        let secured = self.ask(session, ask).await?;
+        let (Ok(()), Some(held)) = (secured, self.held.get_mut(&session)) else {
+            return Ok(Err(RenewFailure::NotHeld));
+        };
+        held.grants.grant(side, granted.clone());
+        Ok(Ok(granted))
     }
 
     /// What an owner tells of a session, unless that holding of it is over.
@@ -281,10 +329,16 @@ impl Control {
         &mut self,
         session: SessionId,
         side: Side,
-    ) -> Result<Result<PortPair, AllocateFailure>, Ending> {
-        if let Some(ports) = self.directory.ports_of(session, side) {
-            return Ok(Ok(ports));
+        suites: &[Suite],
+    ) -> Result<Result<SideGrant, AllocateFailure>, Ending> {
+        let grants = self.held.get(&session).map(|held| &held.grants);
+        if let (Some(ports), Some(grants)) = (self.directory.ports_of(session, side), grants) {
+            return Ok(Ok(SideGrant { ports, keys: grants.of(side).to_vec() }));
         }
+        let mut drawn = match Drawn::of(suites, grants.map_or(0, Grants::tagged)) {
+            Ok(drawn) => Some(drawn),
+            Err(none) => return Ok(Err(none.into())),
+        };
         let room = if self.held.contains_key(&session) {
             None
         } else {
@@ -300,7 +354,10 @@ impl Control {
                 break;
             };
             match self.bind_pair(&runtime, pair).await {
-                Ok(Ok(bound)) => return self.open(session, side, room, bound).await,
+                Ok(Ok(bound)) => {
+                    let Some(drawn) = drawn.take() else { break };
+                    return self.open(session, (side, drawn), room, bound).await;
+                }
                 Ok(Err(error)) => {
                     self.directory.set_aside_next();
                     let port_taken = error.is_addr_in_use();
@@ -354,17 +411,17 @@ impl Control {
     }
 
     /// Give `side` of `session` the pair the directory hands out next, bound
-    /// as `bound`, `room` being that of a session not held yet; its owner
+    /// as `bound`, and the keys `drawn` for it, `room` being that of a session not held yet; its owner
     /// holds the side before a datagram of it is read. A side its owner does
     /// not take is of a session that ended: what the owner tells of it frees
     /// it.
     async fn open(
         &mut self,
         session: SessionId,
-        side: Side,
+        (side, drawn): (Side, Drawn),
         room: Option<GoneRoom>,
         bound: [BoundPort; 2],
-    ) -> Result<Result<PortPair, AllocateFailure>, Ending> {
+    ) -> Result<Result<SideGrant, AllocateFailure>, Ending> {
         let link = self.owner_of(session)?.clone();
         let Ok(ports) = self.directory.allocate(session, side) else {
             return Ok(Err(AllocateFailure::Exhausted));
@@ -372,7 +429,8 @@ impl Control {
         let first = room.is_some();
         if let Some(gone) = room {
             let incarnation = self.number();
-            self.held.insert(session, Held { incarnation, ports: Vec::new(), gone });
+            let held = Held { incarnation, ports: Vec::new(), grants: Grants::default(), gone };
+            self.held.insert(session, held);
         }
         let [rtp, rtcp] = bound;
         let places =
@@ -387,15 +445,8 @@ impl Control {
         let Some(held) = self.held.get_mut(&session) else {
             return Ok(Err(AllocateFailure::Gone));
         };
-        let opening = Opening {
-            session,
-            incarnation: held.incarnation,
-            first,
-            side,
-            ports,
-            security: SideSecurity::Plain,
-            owned,
-        };
+        let (incarnation, Drawn { granted: keys, security }) = (held.incarnation, drawn);
+        let opening = Opening { session, incarnation, first, side, ports, security, owned };
         let opened = asked(&link, |reply| OwnerCommand::Open { opening, reply }).await?;
         for (mut port, place) in [rtp, rtcp].into_iter().zip(places) {
             if opened {
@@ -406,7 +457,11 @@ impl Control {
             }
             held.ports.push(port);
         }
-        Ok(if opened { Ok(ports) } else { Err(AllocateFailure::Gone) })
+        if !opened {
+            return Ok(Err(AllocateFailure::Gone));
+        }
+        held.grants.grant(side, keys.clone());
+        Ok(Ok(SideGrant { ports, keys }))
     }
 
     fn number(&mut self) -> u64 {

@@ -72,6 +72,9 @@ fn apply(owner: &mut Owner, command: OwnerCommand) {
         OwnerCommand::ExpectFar { session, side, statement, reply } => {
             let _ = reply.send(owner.expect_far(session, side, statement));
         }
+        OwnerCommand::Secure { session, side, security, reply } => {
+            let _ = reply.send(owner.secure(session, side, security));
+        }
         OwnerCommand::Close { session, reply } => {
             let _ = reply.send(owner.close(session));
         }

@@ -5,7 +5,10 @@ use std::time::Duration;
 use media_relay_core::{Release, SessionId, Side};
 use sip_clock::testkit::advance_settled;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain};
+
+on_both!(a_burst_of_large_datagrams_finds_a_room_bounded_in_bytes);
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -17,9 +20,8 @@ const SENT: u32 = 1000;
 /// More than a port may hold.
 const HELD_MAX: u64 = 512 * 1024;
 
-#[tokio::test(start_paused = true)]
-async fn a_burst_of_large_datagrams_finds_a_room_bounded_in_bytes() {
-    let scene = Plain::new(Costs { send: MS, ..Costs::default() });
+async fn a_burst_of_large_datagrams_finds_a_room_bounded_in_bytes(media: Media) {
+    let scene = Plain::new(Costs { media, send: MS, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let _bob = scene.party(BOB).await;
     let (a, _) = scene.call(SESSION, "large", [ALICE, BOB]).await;

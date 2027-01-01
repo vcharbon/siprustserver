@@ -12,7 +12,20 @@ use media_relay_core::{FarAddress, Notice, SessionId, Side};
 use sip_clock::testkit::advance_settled;
 
 use crate::by_hand::{learned, Hands, Ways};
+use crate::keyring::{on_both, Media};
 use crate::plain::INACTIVITY;
+
+on_both!(
+    a_statement_queued_before_an_arrival_acts_before_it,
+    a_statement_queued_before_an_arrival_left_unread_acts_before_it,
+    an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing,
+    a_datagram_in_hand_goes_before_the_statement_and_those_behind_it,
+    a_backlog_deeper_than_a_socket_is_older_than_the_statement,
+    the_same_address_stated_again_leaves_a_stream_in_order,
+    the_same_address_stated_again_leaves_a_dated_stream_in_order,
+    a_datagram_in_hand_counts_before_the_notice_due,
+    a_datagram_that_waits_at_its_port_counts_before_the_notice_due
+);
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -34,13 +47,12 @@ async fn queued_before<T>(command: impl Future<Output = T>, then: impl FnOnce())
     command.await
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_statement_queued_before_an_arrival_acts_before_it() {
-    let hands = Hands::new(Ways { dated: true, ..Ways::default() });
+async fn a_statement_queued_before_an_arrival_acts_before_it(media: Media) {
+    let hands = Hands::new(Ways { media, dated: true, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
-    queued_before(hands.relay.expect_far(SESSION, Side::A, moved), || {
+    queued_before(hands.state(SESSION, Side::A, moved), || {
         hands.put(a.rtp, ALICE_MOVED, 7);
     })
     .await
@@ -56,14 +68,13 @@ async fn a_statement_queued_before_an_arrival_acts_before_it() {
 
 /// So it does when the datagram is at the port still, its port's task not
 /// having read it, as the statement is taken.
-#[tokio::test(start_paused = true)]
-async fn a_statement_queued_before_an_arrival_left_unread_acts_before_it() {
+async fn a_statement_queued_before_an_arrival_left_unread_acts_before_it(media: Media) {
     let port = crate::plain::FIRST_PORT;
-    let hands = Hands::new(Ways { dated: true, unawaited: Some(port), ..Ways::default() });
+    let hands = Hands::new(Ways { media, dated: true, unawaited: Some(port), ..Ways::default() });
     hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
-    queued_before(hands.relay.expect_far(SESSION, Side::A, moved), || {
+    queued_before(hands.state(SESSION, Side::A, moved), || {
         hands.put(port, ALICE_MOVED, 7);
     })
     .await
@@ -78,15 +89,14 @@ async fn a_statement_queued_before_an_arrival_left_unread_acts_before_it() {
 
 /// The ports date nothing, as sockets do: what waits there when Bob is stated
 /// elsewhere came from where he was, and goes to Alice.
-#[tokio::test(start_paused = true)]
-async fn an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing() {
-    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+async fn an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing(media: Media) {
+    let hands = Hands::new(Ways { media, send: MS, ..Ways::default() });
     let (_, b) = hands.call(SESSION, [ALICE, BOB]).await;
     for number in 0..20 {
         hands.put(b.rtp, BOB, number);
     }
     advance_settled(5 * MS).await;
-    hands.relay.expect_far(SESSION, Side::B, learned(BOB_MOVED)).await.unwrap();
+    hands.state(SESSION, Side::B, learned(BOB_MOVED)).await.unwrap();
     advance_settled(100 * MS).await;
     for number in 20..30 {
         hands.put(b.rtp, BOB_TRANSLATED, number);
@@ -104,16 +114,15 @@ async fn an_undated_backlog_is_taken_before_the_statement_and_teaches_it_nothing
 
 /// Alice's first datagram is read and not decided as the statement is taken,
 /// a command being unanswered; the next two wait behind it.
-#[tokio::test(start_paused = true)]
-async fn a_datagram_in_hand_goes_before_the_statement_and_those_behind_it() {
-    let hands = Hands::new(Ways::default());
+async fn a_datagram_in_hand_goes_before_the_statement_and_those_behind_it(media: Media) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..3 {
         hands.put(a.rtp, ALICE, number);
     }
     let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
-    hands.relay.expect_far(SESSION, Side::A, moved).await.unwrap();
+    hands.state(SESSION, Side::A, moved).await.unwrap();
     advance_settled(MS).await;
 
     let report = hands.relay.query(SESSION).await.unwrap().unwrap();
@@ -126,16 +135,15 @@ async fn a_datagram_in_hand_goes_before_the_statement_and_those_behind_it() {
 
 /// On a network whose ports hold more than a socket does: all that waited is
 /// older, and what is past a socket's hold is counted, not sent.
-#[tokio::test(start_paused = true)]
-async fn a_backlog_deeper_than_a_socket_is_older_than_the_statement() {
-    let hands = Hands::new(Ways::default());
+async fn a_backlog_deeper_than_a_socket_is_older_than_the_statement(media: Media) {
+    let hands = Hands::new(Ways { media, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..300 {
         hands.put(a.rtp, ALICE, number);
     }
     let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
-    hands.relay.expect_far(SESSION, Side::A, moved).await.unwrap();
+    hands.state(SESSION, Side::A, moved).await.unwrap();
     advance_settled(MS).await;
 
     let report = hands.relay.query(SESSION).await.unwrap().unwrap();
@@ -147,15 +155,15 @@ async fn a_backlog_deeper_than_a_socket_is_older_than_the_statement() {
     hands.relay.close().await.unwrap();
 }
 
-async fn the_same_address_again(dated: bool) {
-    let hands = Hands::new(Ways { dated, ..Ways::default() });
+async fn the_same_address_again(media: Media, dated: bool) {
+    let hands = Hands::new(Ways { media, dated, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(MS).await;
     for number in 0..50 {
         hands.put(a.rtp, ALICE, number);
     }
     let same = FarAddress::new(ALICE.parse().unwrap());
-    hands.relay.expect_far(SESSION, Side::A, same).await.unwrap();
+    hands.state(SESSION, Side::A, same).await.unwrap();
     for number in 50..100 {
         hands.put(a.rtp, ALICE, number);
     }
@@ -165,21 +173,18 @@ async fn the_same_address_again(dated: bool) {
     hands.relay.close().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_same_address_stated_again_leaves_a_stream_in_order() {
-    the_same_address_again(false).await;
+async fn the_same_address_stated_again_leaves_a_stream_in_order(media: Media) {
+    the_same_address_again(media, false).await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_same_address_stated_again_leaves_a_dated_stream_in_order() {
-    the_same_address_again(true).await;
+async fn the_same_address_stated_again_leaves_a_dated_stream_in_order(media: Media) {
+    the_same_address_again(media, true).await;
 }
 
 /// The datagram is read as the notice falls due and, a command being
 /// unanswered, not decided yet.
-#[tokio::test(start_paused = true)]
-async fn a_datagram_in_hand_counts_before_the_notice_due() {
-    let mut hands = Hands::new(Ways::default());
+async fn a_datagram_in_hand_counts_before_the_notice_due(media: Media) {
+    let mut hands = Hands::new(Ways { media, ..Ways::default() });
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     advance_settled(INACTIVITY - MS).await;
     hands.put(a.rtp, ALICE, 7);
@@ -198,10 +203,9 @@ async fn a_datagram_in_hand_counts_before_the_notice_due() {
 
 /// The port gives nothing to who awaits it, so the datagram is there, unread,
 /// when the notice falls due.
-#[tokio::test(start_paused = true)]
-async fn a_datagram_that_waits_at_its_port_counts_before_the_notice_due() {
+async fn a_datagram_that_waits_at_its_port_counts_before_the_notice_due(media: Media) {
     let port = crate::plain::FIRST_PORT;
-    let ways = Ways { dated: true, unawaited: Some(port), ..Ways::default() };
+    let ways = Ways { media, dated: true, unawaited: Some(port), ..Ways::default() };
     let mut hands = Hands::new(ways);
     let (a, _) = hands.call(SESSION, [ALICE, BOB]).await;
     assert_eq!(a.rtp, port);

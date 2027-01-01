@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use media_relay::{RelayHandle, RelayNotice};
-use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
+use media_relay::{ExpectFarFailure, RelayHandle, RelayNotice};
+use media_relay_core::{FarAddress, FarChange, PortPair, RelayConfig, SessionId, Side};
 use sip_net::{
     BindError, BindErrorReason, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -20,6 +20,8 @@ use sip_net::{
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
+
+use crate::keyring::{number_of, numbered, Keyring, Media};
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const FIRST_PORT: u16 = 30000;
@@ -31,6 +33,8 @@ pub const PTIME: Duration = Duration::from_millis(20);
 /// What the relay's network costs it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Costs {
+    /// How the sides of its sessions cross.
+    pub media: Media,
     /// What each send takes.
     pub send: Duration,
     /// A port whose bind takes a time of its own.
@@ -144,6 +148,7 @@ pub struct Plain {
     pub net: Arc<dyn SignalingNetwork>,
     pub relay: RelayHandle,
     pub notices: Receiver<RelayNotice>,
+    pub keys: Keyring,
     /// The binds the relay asked for.
     pub binds: Arc<AtomicU64>,
 }
@@ -160,7 +165,7 @@ impl Plain {
         let binds = Arc::new(AtomicU64::new(0));
         let costly = Arc::new(Costly { inner: net.clone(), costs, binds: binds.clone() });
         let (relay, notices) = media_relay::spawn_with_owners(costly, config, owners);
-        Self { net, relay, notices, binds }
+        Self { net, relay, notices, keys: Keyring::new(costs.media), binds }
     }
 
     /// Both sides of `session` opened under `name`, side A facing `a_party`
@@ -171,25 +176,43 @@ impl Plain {
         name: &str,
         [a_party, b_party]: [&str; 2],
     ) -> (PortPair, PortPair) {
-        let a = self.relay.open(session, name, Side::A).await.unwrap();
-        let b = self.relay.open(session, name, Side::B).await.unwrap();
+        let a = self.keys.open(&self.relay, session, name, Side::A).await;
+        let b = self.keys.open(&self.relay, session, name, Side::B).await;
         for (side, party) in [(Side::A, a_party), (Side::B, b_party)] {
             let far = FarAddress::new(party.parse().unwrap());
-            self.relay.expect_far(session, side, far).await.unwrap();
+            self.state(session, side, far).await.unwrap();
         }
         (a, b)
     }
 
+    /// State `side` of `session` at `far`, with its keys where it is secured.
+    pub async fn state(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        self.keys.state(&self.relay, session, side, far).await
+    }
+
     /// The party at `addr`, hearing from now on.
     pub async fn party(&self, addr: &str) -> Party {
+        self.party_behind(addr, addr).await
+    }
+
+    /// The party stated at `stated`, heard from and hearing at `addr`.
+    pub async fn party_behind(&self, addr: &str, stated: &str) -> Party {
         let opts = BindUdpOpts::new(addr.parse().unwrap(), 1 << 14);
-        let endpoint: Arc<dyn UdpEndpoint> = Arc::from(self.net.bind_udp(opts).await.unwrap());
+        let bound = self.net.bind_udp(opts).await.unwrap();
+        let endpoint: Arc<dyn UdpEndpoint> = match self.keys.party(stated) {
+            Some(media) => Arc::new(media.secure(bound)),
+            None => Arc::from(bound),
+        };
         let heard: Arc<Mutex<Vec<(u32, Instant)>>> = Arc::default();
         let (hears, keeps) = (endpoint.clone(), heard.clone());
         tokio::spawn(async move {
             while let Some(packet) = hears.recv().await {
-                let number = u32::from_be_bytes(packet.raw[..4].try_into().unwrap());
-                keeps.lock().unwrap().push((number, Instant::now()));
+                keeps.lock().unwrap().push((number_of(&packet.raw), Instant::now()));
             }
         });
         Party { endpoint, heard }
@@ -219,9 +242,7 @@ impl Party {
 
     /// [`send`](Self::send) of a datagram of `len` bytes.
     pub async fn send_sized(&self, number: u32, len: usize, to: SocketAddr) {
-        let mut datagram = vec![0x80; len];
-        datagram[..4].copy_from_slice(&number.to_be_bytes());
-        self.endpoint.send_to(&datagram, to).await.unwrap();
+        self.endpoint.send_to(&numbered(number, len), to).await.unwrap();
     }
 
     /// The numbers heard so far, in the order they arrived.

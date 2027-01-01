@@ -7,7 +7,10 @@ use media_relay_core::{Release, SessionId, Side};
 use sip_clock::testkit::advance_settled;
 use sip_net::BindUdpOpts;
 
+use crate::keyring::{on_both, Media};
 use crate::plain::{at, Costs, Plain, FIRST_PORT};
+
+on_both!(the_surplus_of_a_flood_and_what_a_release_leaves_unread_are_counted);
 
 const SESSION: SessionId = SessionId(1);
 const ALICE: &str = "192.0.2.10:49170";
@@ -17,9 +20,8 @@ const MS: Duration = Duration::from_millis(1);
 /// Three datagrams a millisecond on a relay that sends one: at the release,
 /// after 2 s, some were forwarded, some found the port's room full and some
 /// wait in it.
-#[tokio::test(start_paused = true)]
-async fn the_surplus_of_a_flood_and_what_a_release_leaves_unread_are_counted() {
-    let scene = Plain::new(Costs { send: MS, ..Costs::default() });
+async fn the_surplus_of_a_flood_and_what_a_release_leaves_unread_are_counted(media: Media) {
+    let scene = Plain::new(Costs { media, send: MS, ..Costs::default() });
     let alice = scene.party(ALICE).await;
     let bob = scene.party(BOB).await;
     let (a, _) = scene.call(SESSION, "flooded", [ALICE, BOB]).await;

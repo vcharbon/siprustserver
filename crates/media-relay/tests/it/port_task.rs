@@ -7,7 +7,14 @@ use std::time::Duration;
 use media_relay_core::{Notice, SessionId};
 
 use crate::by_hand::{Hands, Ways};
+use crate::keyring::{on_both, Media};
 use crate::plain::FIRST_PORT;
+
+on_both!(a_port_task_that_panics_leaves_its_owners_other_ports_served);
+on_both!(
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    so_it_does_on_an_owner_of_its_own_thread
+);
 
 const DOOMED: SessionId = SessionId(1);
 const OTHER: SessionId = SessionId(2);
@@ -17,8 +24,8 @@ const CAROL: &str = "192.0.2.30:49170";
 const DAVE: &str = "198.51.100.40:5004";
 
 /// One port of an owner panics; those of another session carry on.
-async fn a_port_panics_beside_others() {
-    let mut hands = Hands::new(Ways { panics_dating: Some(FIRST_PORT), ..Ways::default() });
+async fn a_port_panics_beside_others(media: Media) {
+    let mut hands = Hands::new(Ways { media, panics_dating: Some(FIRST_PORT), ..Ways::default() });
     let (a, _) = hands.call(DOOMED, [ALICE, BOB]).await;
     let (other_a, other_b) = hands.call(OTHER, [CAROL, DAVE]).await;
     hands.put(a.rtp, ALICE, 0);
@@ -40,12 +47,10 @@ async fn a_port_panics_beside_others() {
     hands.relay.close().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_port_task_that_panics_leaves_its_owners_other_ports_served() {
-    a_port_panics_beside_others().await;
+async fn a_port_task_that_panics_leaves_its_owners_other_ports_served(media: Media) {
+    a_port_panics_beside_others(media).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn so_it_does_on_an_owner_of_its_own_thread() {
-    a_port_panics_beside_others().await;
+async fn so_it_does_on_an_owner_of_its_own_thread(media: Media) {
+    a_port_panics_beside_others(media).await;
 }
