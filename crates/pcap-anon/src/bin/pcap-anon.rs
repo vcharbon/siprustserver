@@ -50,6 +50,10 @@ Which addresses become fakes: the public ones, but for the profile's (the defaul
 peer can hold, the profile's too, for a document that leaves the network (--all-addresses); none
 (--keep-addresses).
 
+Left in clear: a User-to-User payload with no `encoding` parameter, or one the tool does not
+read. --verify does not search it. Where the run reports `UUI skipped` above 0, read those
+headers before the file is shared. The crate's README lists what else a shared capture shows.
+
 A document already anonymised is refused: start again from the raw capture and its seed.
 `sipflow --to-pcap` turns the output back into a capture.";
 

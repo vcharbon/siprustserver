@@ -203,7 +203,9 @@ pub struct Step {
     pub overlap: Option<String>,
     /// `send` only: a lane event that must have occurred before the message
     /// goes out, an open token from the lane's event registry
-    /// (`decision-request-in-flight`). Each occurrence releases one send.
+    /// (`decision-request-in-flight`: the system under test sent a request to
+    /// its decision backend and has no answer to it yet). Each occurrence
+    /// releases one send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaits: Option<String>,
     /// The message itself, under the three-tier model.

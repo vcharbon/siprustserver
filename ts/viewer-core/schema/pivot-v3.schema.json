@@ -889,7 +889,7 @@
           ]
         },
         "at_most": {
-          "description": "Upper bound. `at_most: 0` and `exactly: 0` are how a document states an\nabsence.",
+          "description": "Upper bound. `at_most: 0` and `exactly: 0` are how a document states an\nabsence. That proves something only where the system under test could\nreach this actor: a lane that never routes to it passes whatever the\nsystem does.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2595,7 +2595,7 @@
           "type": "boolean"
         },
         "awaits": {
-          "description": "`send` only: a lane event that must have occurred before the message\ngoes out, an open token from the lane's event registry\n(`decision-request-in-flight`). Each occurrence releases one send.",
+          "description": "`send` only: a lane event that must have occurred before the message\ngoes out, an open token from the lane's event registry\n(`decision-request-in-flight`: the system under test sent a request to\nits decision backend and has no answer to it yet). Each occurrence\nreleases one send.",
           "type": [
             "string",
             "null"

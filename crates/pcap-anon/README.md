@@ -61,10 +61,20 @@ Kept on purpose:
   control values;
 - the special-use host names (`invalid`, `test`, `example`, `localhost`), the
   documentation addresses and one-character names;
-- the private addresses, unless `--all-addresses`, and what the profile keeps.
+- the private addresses, unless `--all-addresses`, and what the profile keeps;
+  every address, under `--keep-addresses`;
+- the country code of a number, the trunk id of a dial form the plan names, and
+  the first digits of a number the plan does not recognise;
+- the dates: the capture instants and the `Date` header;
+- the length and the punctuation of a display name.
 
 Not handled, so read the output before it leaves your hands:
 
+- **A User-to-User payload with no `encoding` parameter, or one other than
+  `hex`, `ascii`, `text` and `base64`.** It stays in clear, and `--verify`
+  does not search it. Where the run reports `UUI skipped` above 0, read those
+  headers before you share the file.
+- A user part under four digits, such as a short code (`sip:118@...`).
 - An identity that a peer typed into protocol text, for example a name in a
   reason phrase.
 - A value that is hex-encoded outside a User-to-User payload, and the

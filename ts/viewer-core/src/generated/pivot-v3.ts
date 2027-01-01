@@ -544,7 +544,9 @@ export interface CountBound {
   at_least?: number | null
   /**
    * Upper bound. `at_most: 0` and `exactly: 0` are how a document states an
-   * absence.
+   * absence. That proves something only where the system under test could
+   * reach this actor: a lane that never routes to it passes whatever the
+   * system does.
    */
   at_most?: number | null
   /**
@@ -1096,7 +1098,9 @@ export interface Step {
   /**
    * `send` only: a lane event that must have occurred before the message
    * goes out, an open token from the lane's event registry
-   * (`decision-request-in-flight`). Each occurrence releases one send.
+   * (`decision-request-in-flight`: the system under test sent a request to
+   * its decision backend and has no answer to it yet). Each occurrence
+   * releases one send.
    */
   awaits?: string | null
   /**

@@ -1,7 +1,6 @@
 //! The text `sipflow --help` prints past its flags.
 
-/// What `--help` says past the flags: how a review's hit reads
-/// per use.
+/// What `--help` says past the flags: how to read a review's hit.
 pub const EXAMPLES: &str = "\
 A hit of --rfc, under its ladder (`rfc #<call> …` with --list):
   <rule> emitter=<ip:port> role=<topology> side=platform|peer taker=<ip:port> cseq=<cseq>

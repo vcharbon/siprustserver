@@ -66,6 +66,7 @@ impl Background {
     }
 
     /// The settle-time counter check: every stated bound, over every policy.
+    /// It is read whether or not the run settled in its budget.
     pub fn settle_failures(&self) -> Vec<Failure> {
         let mut out = Vec::new();
         for (index, policy) in self.policies.iter().enumerate() {

@@ -186,10 +186,10 @@ impl<'p> Cursor<'p> {
     /// captured one by that latency then delivers it to a leg waiting for
     /// something else.
     ///
-    /// A cross-leg anchor carrying a REAL dwell is a duration the document does
-    /// hold, and no walk past it: two dwells measured from
-    /// two anchors are both the document's and their order stands. So the zero
-    /// and the absent timer are part of the test, not decoration.
+    /// A cross-leg anchor carrying a REAL dwell is a duration the document
+    /// holds, so no step is walked past it: two dwells measured from two
+    /// anchors are both the document's, and their order stands. The zero and
+    /// the absent timer are therefore part of the test.
     ///
     /// It arms only where the leg can TELL IT APART: an EXPECT already armed
     /// here with this discriminator would let the earlier step's datagram settle
