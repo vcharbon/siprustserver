@@ -143,12 +143,11 @@ impl std::fmt::Display for Failure {
                 )
             }
             Failure::MediaSilent { from_leg, streams, missed_ms, fails_past_ms } => {
-                let streams: Vec<String> = streams.iter().map(usize::to_string).collect();
                 write!(
                     f,
                     "streams {} from leg {from_leg}, one after another: {missed_ms} ms missed, \
                      most of each, past the {fails_past_ms} ms a listener's loss fails at",
-                    streams.join(", ")
+                    listed(streams)
                 )
             }
             Failure::MediaNotSecured {
@@ -178,10 +177,7 @@ impl std::fmt::Display for Failure {
                 "stream {stream} of leg {from_leg} came out of the run with {} where a stream an \
                  endpoint was to play has one: judged, not played for a stated reason, or ended \
                  before it was due",
-                match outcomes {
-                    0 => "no outcome".to_string(),
-                    n => format!("{n} outcomes"),
-                }
+                outcomes_in_words(*outcomes)
             ),
             Failure::MediaHeard { stream, from_leg, to_leg, heard_ms, fails_past_ms } => write!(
                 f,
@@ -201,14 +197,32 @@ impl std::fmt::Display for Failure {
             Failure::MediaEventLost { stream, from_leg, event, digit, heard } => write!(
                 f,
                 "event {event} of stream {stream} from leg {from_leg}, digit {digit}, {}",
-                match heard {
-                    None => "was not heard".to_string(),
-                    Some(other) => format!("was heard as digit {other}"),
-                }
+                heard_in_words(heard.as_ref())
             ),
             Failure::MediaEventExtra { leg, digit } => {
                 write!(f, "leg {leg} heard the digit {digit}, which no one sent it")
             }
         }
+    }
+}
+
+/// The indexes of `streams`, in their order.
+fn listed(streams: &[usize]) -> String {
+    streams.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// How many outcomes a stream has.
+fn outcomes_in_words(outcomes: u64) -> String {
+    match outcomes {
+        0 => "no outcome".to_string(),
+        n => format!("{n} outcomes"),
+    }
+}
+
+/// What a digit was `heard` as.
+fn heard_in_words(heard: Option<&impl std::fmt::Display>) -> String {
+    match heard {
+        None => "was not heard".to_string(),
+        Some(other) => format!("was heard as digit {other}"),
     }
 }
