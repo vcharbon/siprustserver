@@ -71,7 +71,8 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
 
 /// Hold the accessors of every raw resource, read under `base_dir`, to the
 /// rules of a stated line: the message reads its own branch anywhere, and its
-/// body's length and the lane's headers in its header block alone.
+/// body's length and the lane's headers in its header block alone, no line end
+/// after those.
 pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path) {
     for deviation in index.pivot.deviations.iter().filter(|d| d.kind == RAW_MESSAGE) {
         let (Some(reference), Some(step)) = (&deviation.reference, deviation.step.as_deref())
@@ -94,7 +95,8 @@ pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path)
         let place = index.place_of(step).unwrap_or(Place::AFTER_EVERYTHING);
         let (head, body) = as_sent::head_and_body(&stored);
         for (part, in_head) in [(head, true), (body, false)] {
-            for piece in as_sent::pieces(part) {
+            let mut pieces = as_sent::pieces(part).into_iter().peekable();
+            while let Some(piece) = pieces.next() {
                 let accessor = match piece {
                     Piece::Bytes(_) => continue,
                     Piece::Accessor(Ok(accessor)) => accessor,
@@ -110,6 +112,17 @@ pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path)
                 });
                 if !own {
                     resolve(index, report, &path, place, &accessor);
+                }
+                let adds_rows =
+                    matches!(&accessor, Accessor::Step { field: StepField::LaneHeaders, .. });
+                let line_ends = matches!(pieces.peek(), Some(Piece::Bytes([b'\r' | b'\n', ..])));
+                if own && adds_rows && line_ends {
+                    report.error(
+                        "accessor/lane-headers-line-end",
+                        &path,
+                        format!("the line end after {accessor} ends the header block there: each header the lane adds brings its own"),
+                        "write it at the start of the line of another header",
+                    );
                 }
             }
         }
