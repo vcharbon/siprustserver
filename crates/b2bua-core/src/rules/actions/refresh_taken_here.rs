@@ -49,9 +49,10 @@ impl ActionExecutor<'_> {
         relay::changes_nothing(call, far, record, &held, notes).then_some(Taken { dialog, held })
     }
 
-    /// Answer `record` on `originator` with `taken`, no less than a relayed 2xx
-    /// states (RFC 3261 §12.1.1, §13.2.1). A re-INVITE's is repeated until its
-    /// ACK (§13.3.1.4), which goes no further: nothing of it reached the target.
+    /// Answer `record` on `originator` with `taken`, under this face's Contact
+    /// and, on a re-INVITE, the capabilities the call declares for it. That 2xx
+    /// is repeated until its ACK (RFC 3261 §13.3.1.4), which goes no further:
+    /// nothing of the exchange reached the target.
     pub(super) fn take_refresh(
         &mut self,
         call: &mut Call,
@@ -66,7 +67,7 @@ impl ActionExecutor<'_> {
         let mut stated = Vec::new();
         if record.is_invite() {
             let sent = capabilities::SentMessage::response(200, "INVITE", false);
-            let caps = capabilities::relaying_for_leg(call, originator, sent, &stated);
+            let caps = capabilities::for_leg(call, originator, sent);
             relay::stamp_advertisement(&mut stated, &[], &caps);
         }
         let contact = relay::leg_contact(call, originator);

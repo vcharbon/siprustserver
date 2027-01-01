@@ -184,6 +184,59 @@ async fn a_refresh_is_answered_with_the_session_she_holds_by_then() {
     s.she_hangs_up(call).await;
 }
 
+/// The offer she repeats receives alone, and the description she holds, bob's offer
+/// that she so answered, would receive too: no answer to hers (RFC 3264 §6.1), so
+/// the refresh is refused for now.
+#[tokio::test(start_paused = true)]
+async fn a_held_description_her_offer_does_not_admit_is_no_answer() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-unfit").await;
+    let again = ANSWER_SDP.replace("bob 1 1", "bob 1 2") + "a=sendrecv\r\n";
+    let receives = OFFER_SDP.replace("alice 1 1", "alice 1 2") + "a=recvonly\r\n";
+    let mut asked = call.his.request(InDialogMethod::Update, Some(&again)).await;
+    s.alice.receive("UPDATE").await.respond(200, "OK").with_sdp(&receives).await;
+    asked.expect(200).await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    refreshes(&mut call.hers, (InDialogMethod::Update, Some(&receives)), 500).await;
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
+/// Her side runs no timer: her unchanged offer refreshes nothing of hers, and bob is
+/// the only one to answer it.
+#[tokio::test(start_paused = true)]
+async fn a_party_without_a_timer_is_answered_nothing_here() {
+    let s = Scene::new("own-timer-tls-her-refresh-untimed").await;
+    let mut call = s.up(HE_REFRESHES).await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    refreshes(&mut call.hers, (InDialogMethod::Invite, Some(OFFER_SDP)), 500).await;
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
+/// Her ACK is lost: the 2xx given here is repeated until one comes (RFC 3261
+/// §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn the_2xx_of_a_refresh_taken_here_is_repeated_until_her_ack() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-unacked").await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    let offer = call.hers.send_request(InDialogMethod::Invite).with_sdp(OFFER_SDP);
+    let mut offer = offer.send().await;
+    for _ in 0..2 {
+        assert_eq!(offer.expect(200).await.sdp(), Some(ANSWER_SDP.as_bytes()));
+    }
+    call.hers.ack(None).await;
+    s.until(&call, 330).await;
+    s.nobody_hears().await;
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
 /// What a refresh asks of bob while he is away is refused for now and leaves her
 /// session to its expiry: a hold, and a re-INVITE that leaves him the offer. The
 /// session she had, under a later version, is then taken.
