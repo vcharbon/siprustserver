@@ -5,7 +5,7 @@ Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "Medi
 **Media relay**:
 What forwards a call's media datagrams between the call's two far parties.
 It interprets no byte of a datagram, so any codec, SRTP and RTCP (RFC 3550)
-pass alike. `media-relay-core` holds its state, sans-IO: commands, datagrams
+pass alike. Its ports' buffers are sized for audio (ADR-0093 §3). `media-relay-core` holds its state, sans-IO: commands, datagrams
 and time come in as arguments, decisions go out as values. `media-relay`
 binds its ports on a `SignalingNetwork`, in one control task, and carries the
 datagrams in its **media owners**, one or several, each on one thread with the
