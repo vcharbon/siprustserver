@@ -73,6 +73,25 @@ async fn an_offer_refused_in_a_dialog_is_counted_once_on_its_side() {
     secured.finish().await;
 }
 
+/// An offer no suite serves that crosses the other party's draws 491: what
+/// refused it was not its keys.
+#[tokio::test(start_paused = true)]
+async fn an_offer_refused_for_another_reason_than_its_keys_is_not_counted() {
+    let secured = Secured::new("secured-counted-crossing", secured_caller()).await;
+    let scene = &secured.anchored.scene;
+    let hers = key(GCM_256, 0x10);
+    let (mut alices, mut bobs) = answered(&secured, Some(&hers), None).await;
+    let mut his = bobs.reinvite(Some(&Says::plain(1).sdp(true))).await;
+    let mut asked = scene.alice.receive("INVITE").await;
+    alices.reinvite(Some(&Says::plain(1).sdp(false))).await.expect(491).await;
+    asked.respond(488, "Not Acceptable Here").await;
+    scene.alice.receive("ACK").await;
+    his.expect(488).await;
+    assert_eq!(refusals(&counts(&secured).keys_refused), []);
+    scene.hangup(&mut alices).await;
+    secured.finish().await;
+}
+
 /// An answer nothing refuses, whose call ends.
 #[tokio::test(start_paused = true)]
 async fn an_answer_that_ends_the_call_is_counted_on_its_side() {
