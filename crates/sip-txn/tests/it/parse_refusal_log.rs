@@ -2,6 +2,8 @@
 //! from one peer is one line that names the peer, its transport and the rule
 //! the message broke, and no byte the peer chose; the burst's end totals it.
 
+use std::net::SocketAddr;
+
 use crate::common;
 use common::*;
 use observe_testkit::{test_buffer, CapturedEvent, TestLogHandle};
@@ -61,4 +63,27 @@ async fn a_second_peer_is_named_during_the_burst_of_the_first() {
     let lines = dropped(&log);
     assert_eq!(lines.len(), 2, "a line for each peer: {lines:?}");
     assert!(lines[0].contains(PEER) && lines[1].contains(OTHER), "{lines:?}");
+}
+
+/// Past the bursts told one by one, the messages of every further peer are one burst
+/// together, whose end totals them.
+#[tokio::test(start_paused = true)]
+async fn the_peers_past_those_told_apart_are_one_line_together() {
+    const MORE: usize = 3;
+    let (_guard, log) = test_buffer();
+    let stack = Stack::build(TRANSIT, 64, 1024).await;
+    for i in 0..observe::MAX_KEYS + MORE {
+        let at = SocketAddr::from(([192, 0, 2, i as u8], 5060));
+        let peer = stack.net.bind_udp(BindUdpOpts::new(at, 16)).await.expect("binds");
+        peer.send_to(&bye_of_an_unreadable_via("z9hG4bK@"), addr(B2BUA)).await.expect("sends");
+    }
+    elapse_ms(2 * TRANSIT + 1).await;
+    let lines = dropped(&log);
+    assert_eq!(lines.len(), observe::MAX_KEYS + 1, "{:?}", lines.last());
+
+    elapse_ms(QUIET_MS).await;
+    let of_the_rest = |line: &&CapturedEvent| line.contains("of a peer past those told apart");
+    let rest = dropped(&log).iter().filter(of_the_rest).cloned().collect::<Vec<_>>();
+    assert_eq!(rest.len(), 2, "its start and its end: {rest:?}");
+    assert!(rest[1].contains(&format!("dropped={MORE}")), "{}", rest[1].line());
 }
