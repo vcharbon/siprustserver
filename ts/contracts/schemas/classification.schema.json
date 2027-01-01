@@ -17,7 +17,7 @@
         "record",
         "enforce"
       ],
-      "description": "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass, `record` only writes it down."
+      "description": "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass; `record` writes it down and leaves the cell to the verdict, the RFC audit and the deployment's gates, which may fail it on a header or a body row."
     },
     "records": {
       "type": "integer",
@@ -37,11 +37,11 @@
     },
     "unlisted": {
       "type": "integer",
-      "description": "Those a rule names and no list of the lane classes; they fail an enforcing run."
+      "description": "Those a rule names and no list of the lane classes; `mode` says what they do to the cell."
     },
     "unknown": {
       "type": "integer",
-      "description": "Those no rule names; they fail an enforcing run."
+      "description": "Those no rule names; `mode` says what they do to the cell."
     },
     "compared": {
       "type": "integer",

@@ -34,7 +34,7 @@
     },
     "signature": {
       "type": "string",
-      "description": "What differs without its values: the key to group on, the same in every capture and run. `header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or `shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, `status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` (an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or `retransmission:<M>:2xx`."
+      "description": "What differs without its values: the key to group on, the same in every capture and run. `header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or `shape:<what>[:<scope>]`, <scope> being the row's `scope` and <what> one of `extra-message:<M>`, `missing-message:<M>`, `status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` (an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or `retransmission:<M>:2xx`."
     },
     "name": {
       "type": "string",
@@ -85,7 +85,7 @@
         "unlisted",
         "unknown"
       ],
-      "description": "What the lane's rules make of the difference. Three pass: `accepted`, a rule names it and the lane accepts it for good; `known-bug`, a rule names it and the lane tolerates it against a ticket; `declared`, the system declares the header change in its header-delta file. Two fail an enforcing run: `unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule names it."
+      "description": "What the lane's rules make of the difference. Three pass: `accepted`, a rule names it and the lane accepts it for good; `known-bug`, a rule names it and the lane tolerates it against a ticket; `declared`, the system declares the header change in its header-delta file. Two do not: `unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule names it. Either fails an enforcing run; on a header or a body, it also fails the cell of any run where the deployment gates them."
     },
     "rule": {
       "type": "string",
@@ -116,5 +116,5 @@
     "ticket"
   ],
   "additionalProperties": false,
-  "description": "One difference between what the system sent in the run and what the capture shows at the same step, one JSON object per line of `confrontation.ndjson`. Every key is on every line, so `jq 'select(.class==\"unknown\") | .signature'` misses none."
+  "description": "One difference between what the system sent in the run and what the capture shows at the same step, one JSON object per line of `confrontation.ndjson`. Every key is on every line, so `jq 'select(.class==\"unknown\") | .signature'` misses none. A header is compared item by item, addresses and access networks as parsed, any other item as written: a difference of case or spacing inside one is a difference too, for a rule to name, never for a wider comparison to hide."
 }

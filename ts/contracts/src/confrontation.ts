@@ -19,15 +19,17 @@ import { STRICT } from "./strict.js"
 export const RecordClass = Schema.Literals(["accepted", "known-bug", "declared", "unlisted", "unknown"]).annotate({
   description: "What the lane's rules make of the difference. Three pass: `accepted`, a rule names it and the lane " +
     "accepts it for good; `known-bug`, a rule names it and the lane tolerates it against a ticket; " +
-    "`declared`, the system declares the header change in its header-delta file. Two fail an enforcing " +
-    "run: `unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule " +
-    "names it."
+    "`declared`, the system declares the header change in its header-delta file. Two do not: " +
+    "`unlisted`, a rule names it and no list of the lane classes that rule; `unknown`, no rule names " +
+    "it. Either fails an enforcing run; on a header or a body, it also fails the cell of any run where " +
+    "the deployment gates them."
 })
 export type RecordClass = typeof RecordClass.Type
 
 export const ConfrontMode = Schema.Literals(["record", "enforce"]).annotate({
-  description: "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass, " +
-    "`record` only writes it down."
+  description: "Whether the classification decides the cell: `enforce` fails a cell whose summary does not pass; " +
+    "`record` writes it down and leaves the cell to the verdict, the RFC audit and the deployment's " +
+    "gates, which may fail it on a header or a body row."
 })
 export type ConfrontMode = typeof ConfrontMode.Type
 
@@ -46,7 +48,8 @@ export const ConfrontationRecord = Schema.Struct({
   signature: Schema.String.annotate({
     description: "What differs without its values: the key to group on, the same in every capture and run. " +
       "`header:<name>:<scope>`, `body:<media type>:<scope>`, `body:sdp:<section>:<line>:<scope>` or " +
-      "`shape:<what>`, where <what> is `extra-message:<M>`, `missing-message:<M>`, " +
+      "`shape:<what>[:<scope>]`, <scope> being the row's `scope` and <what> one of `extra-message:<M>`, " +
+      "`missing-message:<M>`, " +
       "`status-substitution:<a>-><b>`, `method-substitution:<a>-><b>`, `serviced-stray:<M>:<action>` " +
       "(an unscripted request the leg answered: `auto-reacted`, or `cseq-skip` / `cseq-backwards` where its " +
       "CSeq is wrong), `trying-omitted`, `repeated-request:<M>:<copies>` or " +
@@ -78,7 +81,9 @@ export const ConfrontationRecord = Schema.Struct({
 }).annotate({
   description: "One difference between what the system sent in the run and what the capture shows at the same " +
     "step, one JSON object per line of `confrontation.ndjson`. Every key is on every line, so `jq " +
-    "'select(.class==\"unknown\") | .signature'` misses none."
+    "'select(.class==\"unknown\") | .signature'` misses none. A header is compared item by item, addresses and " +
+    "access networks as parsed, any other item as written: a difference of case or spacing inside one is a " +
+    "difference too, for a rule to name, never for a wider comparison to hide."
 })
 export interface ConfrontationRecord extends Schema.Schema.Type<typeof ConfrontationRecord> {}
 
@@ -93,9 +98,9 @@ export const ClassificationSummary = Schema.Struct({
     description: "Those the system declares in its header-delta file; absent on a summary older than the class."
   })),
   unlisted: Schema.Int.annotate({
-    description: "Those a rule names and no list of the lane classes; they fail an enforcing run."
+    description: "Those a rule names and no list of the lane classes; `mode` says what they do to the cell."
   }),
-  unknown: Schema.Int.annotate({ description: "Those no rule names; they fail an enforcing run." }),
+  unknown: Schema.Int.annotate({ description: "Those no rule names; `mode` says what they do to the cell." }),
   compared: Schema.Int.annotate({
     description: "Messages received from the system and compared with the captured one of their step."
   }),

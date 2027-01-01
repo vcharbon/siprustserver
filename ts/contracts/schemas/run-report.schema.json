@@ -95,7 +95,7 @@
                 },
                 "dirty": {
                   "type": "boolean",
-                  "description": "True where its tree differed from that commit."
+                  "description": "True where its tree differed from that commit; absent where it did not, or where that was not recorded."
                 }
               },
               "required": [
@@ -435,7 +435,7 @@
                     },
                     "dirty": {
                       "type": "boolean",
-                      "description": "True where its tree differed from that commit."
+                      "description": "True where its tree differed from that commit; absent where it did not, or where that was not recorded."
                     }
                   },
                   "required": [

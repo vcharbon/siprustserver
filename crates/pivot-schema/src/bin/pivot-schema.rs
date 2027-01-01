@@ -33,10 +33,14 @@ struct Cli {
 enum Command {
     /// Print a format's JSON Schema on stdout: every field and what it means.
     ///
-    /// A key a file does not hold means "none", and nothing else. Beside the
-    /// files below, a cell that did not run holds `skipped.json` alone, which
-    /// says why, and one that did not pass holds `stderr.txt`, what the
-    /// interpreter printed.
+    /// In the formats from `pivot` to `rfc`, a key a file does not hold means
+    /// "none", and nothing else; the last four say what an absent key means.
+    ///
+    /// A cell holds other files. `verifications.json`: each check of the cell and
+    /// what it answered, where `pending` is no failure (a check answered once the
+    /// cell had landed keeps it, on a cell that passed too). `error.txt`: why the
+    /// cell reached no verdict. `stderr.txt`: what the interpreter of a cell that
+    /// did not pass printed. `skipped.json`, alone: why the cell did not run.
     Schema {
         #[arg(value_enum)]
         which: Contract,
@@ -121,10 +125,13 @@ fn derived<T: schemars::JsonSchema>() -> Result<String, String> {
     canonical::format(&schemars::schema_for!(T)).map_err(|e| e.to_string())
 }
 
-/// The schema `ts/contracts` publishes as `file`, read off this checkout.
-fn published(file: &str) -> Result<String, String> {
-    let path = rule_copies::repo_root().join("ts/contracts/schemas").join(file);
-    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+/// A schema `ts/contracts` publishes, built into this binary: an installed one
+/// has no checkout to read it from. The library embeds none, since products
+/// build it from contexts that hold no `ts/`.
+macro_rules! published {
+    ($file:literal) => {
+        Ok(include_str!(concat!("../../../../ts/contracts/schemas/", $file)).to_string())
+    };
 }
 
 fn main() -> ExitCode {
@@ -148,10 +155,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 Contract::Timing => derived::<RunTiming>(),
                 Contract::Recording => derived::<RecordedMessage>(),
                 Contract::Rfc => derived::<RunRfcAudit>(),
-                Contract::Confrontation => published("confrontation.schema.json"),
-                Contract::Classification => published("classification.schema.json"),
-                Contract::CompareReport => published("compare-report.schema.json"),
-                Contract::RunReport => published("run-report.schema.json"),
+                Contract::Confrontation => published!("confrontation.schema.json"),
+                Contract::Classification => published!("classification.schema.json"),
+                Contract::CompareReport => published!("compare-report.schema.json"),
+                Contract::RunReport => published!("run-report.schema.json"),
             };
             print!("{}", schema?);
             Ok(())

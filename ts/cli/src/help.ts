@@ -22,6 +22,6 @@ export const meaning = (schema: Schema.Top): string => Schema.resolveAnnotations
 /** Where a run's files are, and what prints their formats. */
 export const RUN_FILES = wrapped(
   "A run's files are in run<id>/ under the capture's directory of the session tree: campaign.json, whose " +
-    "`passed` is each cell's pass, and one directory per cell. `pivot-schema schema --help` lists the files of a " +
-    "cell, `pivot-schema schema <format>` says what each field of one means."
+    "`passed` is each cell's pass, and one directory per cell. `pivot-schema schema --help` says what the files of a " +
+    "cell are, `pivot-schema schema <format>` says what each field of one means."
 )

@@ -126,10 +126,9 @@ pub enum Failure {
         arrived: Arrived,
     },
     /// An `expect` of the `100` to an INVITE the leg sent met that
-    /// transaction's final first. The system broke no rule: an INVITE server
-    /// transaction sends 100 only when its TU does not answer within 200 ms
-    /// (RFC 3261 §17.2.1). The step is retired and the final goes on to the
-    /// step behind it.
+    /// transaction's final first. Up to 200 in `after_ms`, the system broke no
+    /// rule; past it, the system owed a 100 and sent none (RFC 3261 §17.2.1).
+    /// The step is retired and the final goes on to the step behind it.
     TryingOmitted {
         /// The `expect` of the 100.
         step: String,
@@ -393,9 +392,11 @@ pub enum Failure {
         leg: String,
         /// The copies the document states.
         declared: u32,
-        /// The copies owed in this run: the document's on a `send`, what the
-        /// RFC's timers put in the time the message had where the system paced
-        /// them.
+        /// The copies owed in this run; 0 for a message a connection carries
+        /// once. On a `send`, the document's; of an ACK, one per copy of the
+        /// final it answers. On an `expect`, what the RFC's timers put in the
+        /// time the message had; of an ACK to a final the run sent, one per
+        /// copy of it sent after that ACK; the document's where neither holds.
         expected: u32,
         /// The copies the run saw.
         observed: u32,

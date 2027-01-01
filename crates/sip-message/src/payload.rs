@@ -132,6 +132,7 @@ pub struct PartLayout {
     pub headers: Vec<PartHeader>,
     /// Offset of the part's CONTENT (after its blank line) into the body.
     pub offset: usize,
+    /// Length of that content in bytes.
     pub len: usize,
 }
 
@@ -156,7 +157,9 @@ impl From<&Part> for PartLayout {
 /// with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PartHeader {
+    /// The name, in the part's own spelling.
     pub name: String,
+    /// The value, as written.
     pub value: String,
 }
 

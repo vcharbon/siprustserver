@@ -132,7 +132,9 @@ export const handler = (facts: CliFacts, sweeps: boolean) => (input: Input) =>
 
 /** How the command's answer reads, and its exit codes. */
 export const READING = [
-  wrapped("Only the calls both sides ran are compared, each at the latest run of its side. Each takes one class:"),
+  wrapped("Only the calls both sides ran are compared, each at the latest run of its side, and each takes one class."),
+  "",
+  "CLASSES OF A CALL",
   wrapped(meaning(CompareReport.MoveClass)),
   "",
   wrapped(

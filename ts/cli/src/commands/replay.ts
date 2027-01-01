@@ -546,9 +546,11 @@ const main = Effect.fn("Replay.main")(function*(facts: CliFacts, input: Input) {
 const READING = [
   wrapped(
     "One line closes each capture. `cells`, `failed` and `skipped` (the document blocks the lane) count calls; the " +
-      "others count differences from the capture, summed over those calls, by class. On a lane that only records " +
-      "them, `unlisted` and `unknown` stand beside `failed=0`: read them all the same. The class:"
+      "others count differences from the capture, summed over those calls, by class. `unlisted` and " +
+      "`unknown` can stand beside `failed=0`: read them all the same."
   ),
+  "",
+  "CLASSES OF A DIFFERENCE",
   wrapped(meaning(Confrontation.RecordClass)),
   "",
   RUN_FILES,
@@ -556,7 +558,8 @@ const READING = [
   "EXIT",
   "  0    every capture ran to its end, whatever its calls came to: read `failed`, not the exit",
   "  1    a capture ended in an error (under --known, with --strict alone), the system still held a",
-  "       call when its batch ended, or a batch process died",
+  "       call when its batch ended, a batch process died, or a collector of the job left the lab",
+  "       changed",
   "  2    refused before any call, saying why",
   `  ${INTERRUPTED_EXIT}  stopped before its last call`
 ].join("\n")

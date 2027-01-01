@@ -103,7 +103,7 @@ export interface KnownBug extends Schema.Schema.Type<typeof KnownBug> {}
 export const CellComponent = Schema.Struct({
   name: Schema.String.annotate({ description: "The repository, as the deployment calls it." }),
   sha: Schema.NullOr(Schema.String).annotate({ description: "Its commit; null where not recorded." }),
-  dirty: Schema.optionalKey(Schema.Boolean.annotate({ description: "True where its tree differed from that commit." }))
+  dirty: Schema.optionalKey(Schema.Boolean.annotate({ description: "True where its tree differed from that commit; absent where it did not, or where that was not recorded." }))
 }).annotate({ description: "One repository of the code the run was on." })
 export interface CellComponent extends Schema.Schema.Type<typeof CellComponent> {}
 
