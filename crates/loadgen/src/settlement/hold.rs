@@ -110,8 +110,8 @@ pub(crate) async fn hold(
             Box::pin(take_unread(caller, callees)).await;
             return (Tail(None), Held::Tails { _tails: held });
         }
-        (true, ..) => (quiesce, cut.clone()),
-        (false, true, false) => (Duration::ZERO, RunStop::new()),
+        (true, ..) => (quiesce, Some(cut.clone())),
+        (false, true, false) => (Duration::ZERO, None),
     };
     let tail = release((tails, cut), net, caller, callees, quiesce).await;
     (tail, Held::Permit { _permit: permit })
@@ -130,13 +130,13 @@ async fn take_unread(caller: &Agent, callees: &[(&str, Agent)]) {
 /// and `tails` read-locked meanwhile (the driver's drain write-locks it):
 /// every exchange of its endpoints awaiting the SUT runs to its end, its
 /// teardown CANCEL or BYE retransmitted until its final (RFC 3261 §17.1.2),
-/// a 2xx until its ACK, while its caller ACKs the non-2xx final of an INVITE
-/// it gave up on (§17.1.1.3) and, for `quiesce`, its callee legs answer what
-/// the SUT still sends them;
-/// then, or once `cut` is raised, it runs what the returned [`Tail`] is
-/// handed.
+/// a 2xx until its ACK, while for `quiesce` its callee legs answer what the
+/// SUT still sends them; then it runs what the returned [`Tail`] is handed.
+/// A failed call has a `cut`, which ends its release once raised, and its
+/// caller ACKs meanwhile the non-2xx final of an INVITE it gave up on
+/// (§17.1.1.3).
 async fn release(
-    (tails, cut): (Arc<RwLock<()>>, RunStop),
+    (tails, cut): (Arc<RwLock<()>>, Option<RunStop>),
     net: Arc<MuxNetwork>,
     caller: &Agent,
     callees: &[(&str, Agent)],
@@ -155,13 +155,18 @@ async fn release(
             }
         };
         let settled = async { tokio::join!(net.peer_settled(), answer) };
-        let over = async {
-            tokio::select! {
-                _ = settled => {}
-                () = cut.stopped() => {}
+        match cut {
+            Some(cut) => {
+                let over = async {
+                    tokio::select! {
+                        _ = settled => {}
+                        () = cut.stopped() => {}
+                    }
+                };
+                caller.sight_while(over).await;
             }
-        };
-        caller.sight_while(over).await;
+            None => drop(settled.await),
+        }
         if let Ok(then) = then.await {
             then();
         }

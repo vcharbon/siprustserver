@@ -33,10 +33,11 @@
 //!    when a final is awaited, or the failed call's audit found something, or
 //!    it was answered: its record states whether the teardown BYE released
 //!    the dialog, so it reads that BYE's final, retransmitted until answered
-//!    (RFC 3261 §17.1.2). The write settles the call's final outcome, which
-//!    the fold reads, and leaves the message sample of a failed call that ran
-//!    unrecorded. The reading, last, frees the call's loss-fact store: no
-//!    reader of it runs after.
+//!    (RFC 3261 §17.1.2). A stopped run cuts a failed call's release short
+//!    of its own bound, and the record reads what stands then. The write
+//!    settles the call's final outcome, which the fold reads, and leaves the
+//!    message sample of a failed call that ran unrecorded. The reading, last,
+//!    frees the call's loss-fact store: no reader of it runs after.
 //! 6. **Round trips, in-flight decrement, release, free.** The call's task
 //!    ends here, giving up its permit, or the `tails` read lock of a call
 //!    settled in place. A held call's release outlives it: it holds the

@@ -289,8 +289,8 @@ deviation hook.
   is audited too: its surviving findings are reported beside its class and
   never change it, and the waivers its audit used count as used. A finding
   of its failure is reported only if it still stands once the call's
-  release is over: an ACK owed at the failure arrives during it. What the
-  release alone draws is not reported.
+  release is over, or cut by the run's stop: an ACK owed at the failure
+  arrives during it. What the release alone draws is not reported.
   Capture-derived waivers are lowered
   `.conditional()` (a divergent branch may legitimately never trip the
   waived rule), so the unused-waiver gate stays meaningful for hand-written
