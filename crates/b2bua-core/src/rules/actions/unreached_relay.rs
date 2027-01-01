@@ -42,8 +42,8 @@ impl ActionExecutor<'_> {
         let Some((holder, record)) = relay_timed_out(ctx) else { return };
         let leg_id = ctx.source_leg_id;
         let originator = super::settle::relay_originator(call, leg_id, holder.id());
-        let standing = !record.cancelled && !record.cancel_relayed;
-        let taken = standing
+        let wanted = !record.cancelled && !record.cancel_relayed;
+        let taken = wanted
             .then(|| self.refresh_to_take(call, &originator, (leg_id, &holder), &record))
             .flatten();
         if matches!(record.method.as_str(), "INVITE" | "UPDATE") {

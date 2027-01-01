@@ -3,6 +3,8 @@
 //! description its sender holds, and refreshes its sender's session alone: the
 //! party that is away is the one whose expiry ends the call.
 
+use std::time::Duration;
+
 use call::features::SessionTimers;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::Dialog;
@@ -213,6 +215,25 @@ async fn a_party_without_a_timer_is_answered_nothing_here() {
     s.he_vanishes();
     s.until(&call, 300).await;
     refreshes(&mut call.hers, (InDialogMethod::Invite, Some(OFFER_SDP)), 500).await;
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}
+
+/// She cancels her refresh while the stack still dials bob: it ends with 487 (RFC
+/// 3261 §9.2) and refreshes nothing.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_she_cancelled_is_not_taken() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-cancelled").await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.net.streams().set_dial(at(BOB), Dial::Unanswered);
+    s.until(&call, 300).await;
+    let mut refresh = call.hers.reinvite(Some(OFFER_SDP)).await;
+    s.h.advance(Duration::from_millis(100)).await;
+    refresh.cancel().await.expect(200).await;
+    s.h.advance(Duration::from_secs(2)).await;
+    refresh.expect(487).await;
+    assert_eq!(s.leg_expires_at(&call, "a"), 568);
     s.he_is_back();
     s.she_hangs_up(call).await;
 }
