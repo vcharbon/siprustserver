@@ -408,6 +408,8 @@ impl AsyncWrite for Noted {
 }
 
 #[cfg(test)]
+mod kept;
+#[cfg(test)]
 mod tests {
     use super::*;
 

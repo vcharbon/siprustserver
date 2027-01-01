@@ -127,6 +127,9 @@ pub(crate) enum Pace {
     /// As [`Pace::OneSettledAtATime`], each cell told to hang up as it
     /// settled, which ends its window there.
     OneHungUpAsItSettled,
+    /// Each cell a run of its own: the batch's gates are asked as it ended, the next fed
+    /// once they answer.
+    ARunEach,
 }
 
 /// What writes the cells' run-spec paths on a batch's stdin, closing it once
@@ -156,6 +159,16 @@ impl Feeder<'_> {
         writeln!(self.stdin.as_mut().expect("stdin open"), "{order}").expect("a hangup line");
     }
 
+    /// The batch's gates asked, where `line` is the last cell's `cell` line and another is
+    /// to come.
+    fn ask_gates(&mut self, line: &serde_json::Value) {
+        if line.get("cell").is_none() || self.fed == self.paths.len() {
+            return;
+        }
+        let order = serde_json::json!({ "gates": { "ask": self.fed } });
+        writeln!(self.stdin.as_mut().expect("stdin open"), "{order}").expect("a gates line");
+    }
+
     /// `line` read: stdin closed once it is the last cell's `cell` line.
     fn read(&mut self, line: &serde_json::Value) {
         if line.get("cell").is_some() {
@@ -172,6 +185,7 @@ impl Feeder<'_> {
         let of = |key: &str| line.get(key).and_then(|l| l["spec"].as_str());
         match pace {
             Pace::AllAtOnce => false,
+            Pace::ARunEach => line.get("gates").is_some(),
             Pace::OneSettledAtATime | Pace::OneHungUpAsItSettled => {
                 of("settled").or_else(|| of("cell")).is_some_and(|spec| Some(spec) == last)
             }
@@ -222,6 +236,9 @@ pub(crate) fn fed(
         on_line(&line);
         if pace == Pace::OneHungUpAsItSettled {
             feeder.hang_up(&line);
+        }
+        if pace == Pace::ARunEach {
+            feeder.ask_gates(&line);
         }
         if feeder.frees(pace, &line) {
             feeder.feed(1);

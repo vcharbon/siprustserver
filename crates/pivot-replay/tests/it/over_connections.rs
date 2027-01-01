@@ -17,6 +17,7 @@ use crate::plain_batch::{each_calls_the_other, fixture, scratch};
 use cut::{Ack, Cut};
 
 mod cut;
+mod disconnected;
 mod lost_ack;
 
 const CELLS: usize = 3;

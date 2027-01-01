@@ -1,0 +1,100 @@
+//! A run that starts while a party's connection is down: it waits for it, and the batch says
+//! at its gates which connections are not open.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use connections_lab::node::free;
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+use super::*;
+
+/// How long the system is away between two runs.
+const AWAY: Duration = Duration::from_secs(3);
+
+/// The way to the node, which the test takes away and gives back.
+struct Way {
+    at: SocketAddr,
+    is_open: watch::Sender<bool>,
+}
+
+impl Way {
+    async fn to(node: SocketAddr) -> Self {
+        let at = free(&node.ip().to_string());
+        let (is_open, opened) = watch::channel(true);
+        let listener = TcpListener::bind(at).await.expect("bound");
+        tokio::spawn(carried(at, Some(listener), node, opened));
+        Self { at, is_open }
+    }
+}
+
+/// Carries each connection to `at` on to `node` while the way is open; nobody is at `at`
+/// while it is not.
+async fn carried(
+    at: SocketAddr,
+    mut listener: Option<TcpListener>,
+    node: SocketAddr,
+    mut is_open: watch::Receiver<bool>,
+) {
+    loop {
+        let open = match listener.take() {
+            Some(bound) => bound,
+            None => TcpListener::bind(at).await.expect("bound again"),
+        };
+        let mut lines = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                taken = open.accept() => {
+                    let (mut party, _) = taken.expect("the party connects");
+                    lines.spawn(async move {
+                        let mut node = TcpStream::connect(node).await.expect("the node listens");
+                        let _ = copy_bidirectional(&mut party, &mut node).await;
+                    });
+                }
+                _ = is_open.wait_for(|open| !open) => break,
+            }
+        }
+        drop((open, lines));
+        if is_open.wait_for(|open| *open).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn a_run_waits_for_a_party_disconnected_as_it_starts_and_the_gates_say_it_is() {
+    let mut lane = Lane::from_tls("over-disconnected", 101, false);
+    let rt = runtime();
+    let _node = rt.block_on(lane.places.node(Sends::to_bob(Transport::Udp), false));
+    let way = rt.block_on(Way::to(lane.places.tls));
+    (lane.ingress, lane.called_side) = (way.at, None);
+    lane.parties[0]["outsides"] = json!([format!("{NAME}@{}", way.at)]);
+
+    let cells = lane.calls();
+    let (batch, exit) = lane.ran(&cells[..2], Pace::ARunEach, &mut |line| {
+        if is_line_of(line, "cell", 0) {
+            way.is_open.send_replace(false);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        if line.get("gates").is_some() {
+            let is_open = way.is_open.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(AWAY);
+                is_open.send_replace(true);
+            });
+        }
+    });
+
+    assert_eq!(batch.ran.exits(), [0, 0], "{:#?}\n{}", batch.ran.lines, batch.ran.stderr);
+    assert_eq!(exit, Some(0), "{}", batch.ran.stderr);
+    let gates = batch.ran.lines.iter().find_map(|line| line.get("gates")).expect("gates");
+    let not_open = gates["connections"]["notOpen"].as_array().expect("those not open");
+    assert_eq!(not_open.len(), 1, "{gates}");
+    assert_eq!(not_open[0]["party"], lane.at(ALICE).to_string());
+    assert_eq!(not_open[0]["to"], way.at.to_string());
+    assert!(not_open[0]["why"].as_str().is_some_and(|why| !why.is_empty()), "{gates}");
+    assert_eq!(batch.told().get("notOpen"), None, "{}", batch.told());
+}
