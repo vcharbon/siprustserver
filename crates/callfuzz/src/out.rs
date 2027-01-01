@@ -92,4 +92,6 @@ pub(crate) use order::{by_call, by_call_id};
 pub(crate) use writer::shell_word;
 
 #[cfg(test)]
+mod system_tests;
+#[cfg(test)]
 mod tests;
