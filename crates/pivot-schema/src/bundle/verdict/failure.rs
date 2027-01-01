@@ -95,6 +95,10 @@ pub enum Failure {
     /// A datagram arrived during the settle window of a flow that had COMPLETED:
     /// the document scripted nothing more, and something came anyway.
     DatagramAfterFlow { leg: String, arrived: Arrived },
+    /// A copy arrived on a leg over TCP or TLS of a message it carries once (RFC 3261
+    /// §17.1.1.2, §17.1.2.2, §17.2.1), one no step claims: a claimed one's copy is a
+    /// [`Failure::RetransmitCountMismatch`].
+    CopyOverConnection { leg: String, arrived: Arrived },
     /// A non-2xx final a scripted leg sent to an INVITE drew no ACK inside
     /// Timer H (RFC 3261 §17.2.1): the system owed one on the INVITE's branch
     /// (§17.1.1.3) and its transaction never completed.
@@ -296,6 +300,9 @@ impl std::fmt::Display for Failure {
             }
             Failure::DatagramAfterFlow { leg, arrived } => {
                 write!(f, "leg {leg}: {arrived} arrived after the flow completed")
+            }
+            Failure::CopyOverConnection { leg, arrived } => {
+                write!(f, "leg {leg}: {arrived} was sent again over a connection, which carries it once")
             }
             Failure::FinalUnacknowledged { leg, status, cseq } => write!(
                 f,

@@ -8,6 +8,7 @@ use sip_retransmit::Schedule;
 use tokio::time::Instant;
 
 use super::{PendingRepeat, Runner};
+use crate::gate::Inbound;
 use crate::plan::CompiledStep;
 use crate::retransmit::DrawnAck;
 use crate::scope::Finding;
@@ -61,9 +62,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.draw_ack(&ack).await
     }
 
-    /// Book a send step's declared retransmission ladder (§6.9): `count` more
-    /// copies of the same bytes, each at the instant `schedule` paces it, counting
-    /// from the copy just sent; none where the leg carries the message once. The loop emits them; nothing here waits.
+    /// Book a send step's declared retransmission ladder (§6.9): `count` more copies of the
+    /// same bytes, each at the instant `schedule` paces it, counting from the copy just sent,
+    /// or none where `schedule` has no rung. The loop emits them; nothing here waits.
     ///
     /// The peer stays RFC-compliant while it does it — the copies are identical,
     /// and the intervals are the RFC's own — and each one is recorded pointing
@@ -134,6 +135,17 @@ impl<'a, 'p> Runner<'a, 'p> {
                 Some(&format!("retransmission {} of {}", due.n, due.count)),
             );
             self.repeats.note(&due.leg, &due.wire, self.now_us());
+        }
+    }
+
+    /// Count a copy of `bytes` the transaction layer absorbs on `leg`: on the ladder of the
+    /// step that claimed the message, else, where the leg carries it once, as the system's
+    /// fault by name.
+    pub(super) fn count_absorbed(&mut self, leg: &str, inbound: &Inbound, bytes: &[u8]) {
+        let claimed = self.repeats.note(leg, bytes, self.now_us());
+        if claimed.is_none() && self.repeats.sent_once(leg, bytes) {
+            let (leg, arrived) = (leg.to_string(), inbound.arrived());
+            self.instance.fail(Failure::CopyOverConnection { leg, arrived });
         }
     }
 

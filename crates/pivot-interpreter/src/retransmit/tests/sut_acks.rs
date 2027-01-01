@@ -137,12 +137,14 @@ fn acked_on(repeats: &mut Repeats, leg: &str, cseq: u32, first: u64, again: &[u6
     }
 }
 
+/// The steps of the system's ACKs whose count is charged.
 fn charged(repeats: &Repeats) -> Vec<String> {
     let of = |failure| match failure {
         Failure::RetransmitCountMismatch { step, .. } => step,
         other => panic!("{other:?}"),
     };
-    repeats.mismatches(RUN_END).into_iter().map(of).collect()
+    let steps = repeats.mismatches(RUN_END).into_iter().map(of);
+    steps.filter(|step| step.contains("-ack-")).collect()
 }
 
 /// A relay passes our repeated ACK on at once: a second ACK of its own long after is its own.

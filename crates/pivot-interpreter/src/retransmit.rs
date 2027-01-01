@@ -727,11 +727,13 @@ impl Repeats {
     /// - the capture's own re-ACKs beyond our copies, up to the count the
     ///   document declares ([`Repeats::reproduced_captured_reacks`]);
     /// - the re-ACKs of our own it relayed from another leg
-    ///   ([`Repeats::relayed_our_reacks`]).
+    ///   ([`Repeats::relaying_our_reacks`]).
     ///
     /// Nothing is forgiven of a message its leg carries once.
     pub fn mismatches(&self, run_end_us: u64) -> Vec<Failure> {
+        let relaying = self.relaying_our_reacks(run_end_us);
         (0..self.ladders.len())
+            .filter(|i| !relaying.contains(i))
             .filter_map(|i| {
                 let ladder = &self.ladders[i];
                 if !ladder.counts() {
@@ -764,7 +766,6 @@ impl Repeats {
             || ladder.copies_of_its_own_transaction(owed, run_end_us, &drawing)
             || self.acked_crossing_copies(ladder, owed)
             || self.reproduced_captured_reacks(ladder, owed)
-            || self.relayed_our_reacks(ladder, owed + self.crossing_copies(ladder))
     }
 }
 

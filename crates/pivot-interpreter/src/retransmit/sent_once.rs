@@ -25,7 +25,7 @@ impl Repeats {
     }
 
     /// Whether `leg` carries `raw` once: no copy of it is sent, and none is owed.
-    pub(super) fn sent_once(&self, leg: &str, raw: &[u8]) -> bool {
+    pub fn sent_once(&self, leg: &str, raw: &[u8]) -> bool {
         self.connected.contains(leg) && goes_once(raw)
     }
 

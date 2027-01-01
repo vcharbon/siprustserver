@@ -31,7 +31,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         if sighting.owner == Owner::TxnDuplicate {
             let leg =
                 self.leg_carrying(actor, &inbound).unwrap_or_else(|| "unattributed".to_string());
-            self.repeats.note(&leg, &bytes, self.now_us());
+            self.count_absorbed(&leg, &inbound, &bytes);
             self.record_arrival(
                 &leg,
                 bytes,
