@@ -146,6 +146,37 @@ async fn a_provisional_slows_the_copies_and_what_they_draw_again_is_no_finding()
     bench.h.finish().await;
 }
 
+/// A CANCEL is a request of its own (RFC 3261 §9.1): its copies go until its own final.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_the_system_forgets_is_sent_again() {
+    let bench = Bench::over_datagrams("cancel-forgotten", WHY).await;
+    let answer = |status: u16, method: &str| json!({ "status": status, "cseq-method": method });
+    let ack = json!({ "cseq": 1, "method": "ACK" });
+    let mut ack = step("s6", "A", "send", ("step:s5", 0), ack);
+    ack["auto"] = json!(true);
+    let flow = vec![
+        step("s1", "A", "send", ("trigger", 0), to_callee("INVITE", &bench.sys)),
+        step("s2", "A", "expect", ("step:s1", 0), answer(180, "INVITE")),
+        step("asked", "A", "send", ("step:s2", 0), json!({ "method": "CANCEL" })),
+        step("s4", "A", "expect", ("step:asked", 0), answer(200, "CANCEL")),
+        step("s5", "A", "expect", ("step:s4", 0), answer(487, "INVITE")),
+        ack,
+    ];
+    let system = async {
+        let mut invited = bench.sys.receive("INVITE").await;
+        invited.respond(180, "Ringing").await;
+        bench.sys.drop_to_raw_wire();
+        next(&bench.sys, "CANCEL").await;
+        next(&bench.sys, "CANCEL").await.respond(200, "OK").await;
+        invited.respond(487, "Request Terminated").await;
+    };
+    let (outcome, ()) = tokio::join!(bench.run(&["A"], flow, json!({})), system);
+
+    assert_ok(&outcome);
+    assert_eq!(sendings(&outcome, "asked"), [0, 500]);
+    bench.h.finish().await;
+}
+
 /// Alice's BYE, a copy of it sent, is answered again on that copy once the flow is over,
 /// in the silence the document states: `answers` finals in all.
 async fn answered_in_the_silence(name: &str, answers: usize) -> Outcome {
