@@ -74,8 +74,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// The lane's per-call directives (§4.3) on the message `step` sends. They
-    /// reach exactly one step, the INVITE that opens the call's caller leg:
-    /// every other send carries the run-wide headers alone.
+    /// reach exactly one composed message, the INVITE that opens the call's
+    /// caller leg: every other carries the run-wide headers alone.
     pub(super) fn call_headers(&self, step: &str) -> BTreeMap<String, String> {
         let call = self.instance.plan().call_dialled_by(step);
         let headers = call.and_then(|call| self.instance.config().headers_for_call(call));
