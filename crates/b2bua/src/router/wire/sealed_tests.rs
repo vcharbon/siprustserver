@@ -131,6 +131,15 @@ impl Rig {
         .into_bytes()
     }
 
+    /// [`ok`](Self::ok) without its description.
+    fn bare(&self) -> String {
+        let ok = String::from_utf8(self.ok("")).unwrap();
+        let (head, _) = ok.split_once("\r\n\r\n").unwrap();
+        let kept = head.lines().filter(|line| !line.starts_with("Content-"));
+        let kept: String = kept.map(|line| format!("{line}\r\n")).collect();
+        format!("{kept}Content-Length: 0\r\n\r\n")
+    }
+
     /// An INFO to alice in her dialog, its body stating `line`.
     fn info(&self, line: &str) -> Vec<u8> {
         format!(
@@ -215,7 +224,8 @@ async fn a_stored_final_is_repeated_with_its_key() {
 
 /// By every way out, a message toward alice that states her own key, one
 /// granted for the other side, one of ours under another suite, a refused
-/// one, or one that is not sealed is not sent, and the call ends.
+/// one, or one that is not sealed is not sent, and the call ends; a final
+/// leaves without its description first.
 #[tokio::test(start_paused = true)]
 async fn a_key_that_is_not_of_the_side_it_leaves_on_never_leaves() {
     type Line = fn(&Rig) -> String;
@@ -248,6 +258,11 @@ async fn a_key_that_is_not_of_the_side_it_leaves_on_never_leaves() {
                 _ => (typed(&rig.info(&line)), OutboundTxnMode::Raw),
             };
             rig.emit(body, mode).await;
+            if matches!(way, "response" | "datagram") {
+                let bare = rig.heard().await.map(|raw| String::from_utf8(raw).unwrap());
+                let bare = bare.unwrap_or_else(|| panic!("{row}, {way}: no final"));
+                assert_eq!(bare, rig.bare(), "{row}, {way}");
+            }
             let next = rig.heard().await.map(|raw| String::from_utf8(raw).unwrap());
             let next = next.unwrap_or_else(|| panic!("{row}, {way}: the call goes on"));
             assert!(next.starts_with("BYE "), "{row}, {way}: {next}");
@@ -258,8 +273,9 @@ async fn a_key_that_is_not_of_the_side_it_leaves_on_never_leaves() {
     }
 }
 
-/// A seed that would repeat a key that may not leave is not handed over, and
-/// neither is a message on no leg of the call, ours or not.
+/// A seed that would repeat a key that may not leave is handed over without
+/// it where it is a final, and a message on no leg of the call, ours or not,
+/// is stopped.
 #[tokio::test(start_paused = true)]
 async fn a_seed_and_a_message_on_no_leg_are_held_to_the_same() {
     let rig = Rig::new().await;
@@ -272,7 +288,7 @@ async fn a_seed_and_a_message_on_no_leg_are_held_to_the_same() {
         TxnSeed::ServerNonInviteAnswered { response, dest: src(), leg_id: None, bound_ms: 1_000 };
     let ctx = rig.core.router_ctx();
     let seeded = crate::router::placed_seeds::seed(ctx, &rig.call, vec![seed]).await;
-    assert_eq!((seeded, rig.stopped()), (None, 1));
+    assert_eq!((seeded, rig.stopped()), (Some(1), 1));
     let sent = ctx.txn.send_raw_on("c@h", rig.ok(&ours), src(), HomeId::FIRST).await;
     assert_eq!((sent, rig.stopped()), (Err(HomeSendError::Closed), 2));
     assert_eq!(rig.heard().await, None);

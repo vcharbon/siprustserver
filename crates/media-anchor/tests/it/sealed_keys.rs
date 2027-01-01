@@ -187,8 +187,8 @@ async fn a_key_is_nowhere_but_on_its_own_wire() {
 }
 
 /// A key bob states where no description is, in the text of his answer to an
-/// INFO, does not reach alice: the answer is not relayed, and the call ends on
-/// both sides.
+/// INFO, does not reach alice: she is answered without it, and the call ends
+/// on both sides.
 #[tokio::test(start_paused = true)]
 async fn a_message_that_would_relay_a_key_is_not_sent_and_the_call_ends() {
     let anchored = secured("anchored-stopped-key").await;
@@ -206,9 +206,11 @@ async fn a_message_that_would_relay_a_key_is_not_sent_and_the_call_ends() {
     let text = format!("a=crypto:1 AEAD_AES_256_GCM {}\r\n", his.params);
     let mut asked = scene.bob.receive("INFO").await;
     asked.respond(200, "OK").with_body("text/plain", text.into_bytes()).await;
+    let answered = info.expect(200).await;
+    his.is_absent("the answer", answered.image());
+    assert_eq!(answered.body().as_ref(), b"");
     scene.alice.receive("BYE").await.respond(200, "OK").await;
     scene.bob.receive("BYE").await.respond(200, "OK").await;
-    assert!(info.try_expect(200).await.is_err(), "the answer that states the key is not sent");
     assert_eq!(scene.b2bua.relay_counts().unwrap().keys_stopped, 1);
     assert_eq!(anchored.sessions().await, 0, "the call's end released the session");
     anchored.finish().await;

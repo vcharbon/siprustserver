@@ -51,6 +51,7 @@ mod secured_exchanges;
 mod secured_forks;
 mod secured_key_changes;
 mod secured_local_answers;
+mod secured_outside;
 mod secured_refresh;
 mod secured_refusals;
 mod secured_renewal_property;
