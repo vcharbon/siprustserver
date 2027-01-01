@@ -47,6 +47,10 @@ pub struct Harvested {
     /// Every digit run no harvest above reads as a number and no protocol
     /// counter (`digits`): the number pass maps them too.
     pub digit_runs: Vec<String>,
+    /// Every digit run that is a whole SDP format parameter
+    /// ([`crate::rewrite::media_names::format_number`]): a number where the
+    /// plan reads a phone number in it, a codec's own otherwise.
+    pub format_numbers: Vec<String>,
     /// Number-bearing user-parts as written with visual separators
     /// (`+28-61-21-21-21`, RFC 3966 §5.1.1) or escapes (`%2B%328…`, RFC
     /// 3261 §19.1.2); `numbers` holds them plain.

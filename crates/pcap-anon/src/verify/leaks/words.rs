@@ -4,7 +4,7 @@
 //! `P-Access-Network-Info` behind its access type and the quoted strings of a
 //! vendor header — in the message head, a sipfrag body and a MIME part's
 //! entity headers alike — the value of every SDP attribute the media stack
-//! does not define, the data of a control document, the words of letters of
+//! does not define and every name one it defines holds, the data of a control document, the words of letters of
 //! a digit-run part its row's vocabulary does not list, the whole content of
 //! a part the anonymiser does not understand, and every byte of a multipart
 //! body outside its parts and its delimiter lines; a URI among them is
@@ -16,7 +16,8 @@ use sip_message::header::HeaderName;
 use sip_message::sdp_text::attributes;
 use sip_message::{sipfrag, SipHeader, SipStr};
 
-use crate::identities::bodies::{is_control, understood};
+use crate::fake::names::keeps_host;
+use crate::identities::bodies::{is_control, media_names, understood, MediaName};
 use crate::identities::body_types::BodyReading;
 use crate::identities::BodyTypes;
 use crate::reading::Reading;
@@ -76,7 +77,9 @@ pub(super) fn free_text(raw: &[u8], reading: &Reading, types: &BodyTypes) -> Vec
 fn part_text(media: &str, content: &[u8], types: &BodyTypes, out: &mut Vec<String>) {
     if media == "application/sdp" {
         for attr in attributes(content) {
-            if !MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str()) {
+            if MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str()) {
+                out.extend(media_names(&attr).into_iter().filter_map(named_text));
+            } else {
                 out.extend(attr.value.filter(|v| !is_uri(v)));
             }
         }
@@ -90,6 +93,16 @@ fn part_text(media: &str, content: &[u8], types: &BodyTypes, out: &mut Vec<Strin
         let words = content.split(|b| !b.is_ascii_alphabetic()).filter(|w| !w.is_empty());
         let words = words.map(|w| String::from_utf8_lossy(w).into_owned());
         out.extend(words.filter(|w| !types.lists(media, w)));
+    }
+}
+
+/// The text a name of a media line is judged by: none for a URI and for a
+/// host the anonymiser keeps.
+fn named_text(name: MediaName) -> Option<String> {
+    match name {
+        MediaName::Uri(_) => None,
+        MediaName::Host(host) => (!keeps_host(&host)).then_some(host),
+        MediaName::Word(word) => Some(word),
     }
 }
 

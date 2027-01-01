@@ -1,8 +1,9 @@
 //! Where protocol text stands in a datagram: each status line's reason
 //! phrase (a response's and a sipfrag's), each quoted text of a Reason or a
-//! Warning header, and each control-protocol attribute value of a control
+//! Warning header, each control-protocol attribute value of a control
 //! document part ([`is_control`]) that reads as an XML document
-//! ([`control_document`]). Protocol text is never anonymised and
+//! ([`control_document`]), and each line of a session description that
+//! states a key ([`media_names::is_key`]). Protocol text is never anonymised and
 //! never read by the leak checks, whatever it holds: it is kept verbatim
 //! because of where it sits. A warn-agent is a field, not text, and maps.
 
@@ -10,6 +11,7 @@ use std::ops::Range;
 
 use sip_message::sniff::header_row_spans;
 
+use super::media_names;
 use crate::identities::bodies::{control_document, is_control};
 use crate::identities::BodyTypes;
 
@@ -28,6 +30,9 @@ pub fn protocol_spans(raw: &[u8], types: &BodyTypes) -> Vec<Range<usize>> {
         }
     }
     let parts = crate::identities::body_parts(raw);
+    for part in parts.iter().filter(|p| p.media_type == "application/sdp") {
+        out.extend(key_lines(raw, part.start..part.end));
+    }
     for part in parts.into_iter().filter(|p| is_control(&p.media_type, types)) {
         let content = &raw[part.start..part.end];
         let Some(doc) = std::str::from_utf8(content).ok().filter(|_| control_document(content))
@@ -39,6 +44,20 @@ pub fn protocol_spans(raw: &[u8], types: &BodyTypes) -> Vec<Range<usize>> {
     }
     out.sort_by_key(|r| r.start);
     out.dedup_by(|later, earlier| later.start < earlier.end);
+    out
+}
+
+/// Every key line of the description `raw[body]`, its line break left out.
+fn key_lines(raw: &[u8], body: Range<usize>) -> Vec<Range<usize>> {
+    let mut at = body.start;
+    let mut out = Vec::new();
+    for line in raw[body].split(|b| *b == b'\n') {
+        let stated = line.strip_suffix(b"\r").unwrap_or(line);
+        if media_names::is_key(stated) {
+            out.push(at..at + stated.len());
+        }
+        at += line.len() + 1;
+    }
     out
 }
 

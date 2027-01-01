@@ -146,7 +146,7 @@ fn counters_named_by_field_are_exempt_and_identities_beside_them_are_not() {
 #[test]
 fn an_origin_s_version_stays_its_session_id_maps_a_phone_number_and_its_username_maps() {
     let subs = digits(&[(b"3401", b"0919"), (b"62345678", b"00091267")])
-        .mapping_phones_in_origin(&std::collections::HashSet::from([b"62345678".to_vec()]));
+        .mapping_phones_in_sdp(&std::collections::HashSet::from([b"62345678".to_vec()]));
     let keep = Some((b"1".as_slice(), b"ACK".as_slice()));
     for origin in [
         "o=- 1789719543401 1789719543401 IN IP4 h",

@@ -11,7 +11,8 @@
 //!   `retry-after` or `id` (an event subscription's) parameter;
 //! - an SDP line of the media stack (`v=`, `c=`, `t=`, `r=`, `z=`, `m=`,
 //!   `b=`, `k=`) and an attribute the media stack defines ([`MEDIA_ATTRIBUTES`]),
-//!   whole; the `o=` sess-id and sess-version ([`super::origin_field`]);
+//!   whole but what it names ([`super::media_names`]); the `o=` sess-id and
+//!   sess-version ([`super::origin_field`]);
 //! - anywhere, the port of a hostport (RFC 3261 §25.1: a host name with a
 //!   letter, an IPv4 address or a bracketed IPv6 reference, then `:port`)
 //!   where a host stands: opening the text (a socket), behind a userinfo, a
@@ -67,6 +68,7 @@ pub(crate) const MEDIA_ATTRIBUTES: &[&str] = &[
     "max-message-size",
     "mid",
     "msid",
+    "msid-semantic",
     "group",
     "silencesupp",
     "imageattr",
@@ -95,7 +97,9 @@ pub(crate) fn is_counter(input: &[u8], start: usize, end: usize) -> bool {
     let line = line_at(input, start);
     if line.len() >= 2 && line[0].is_ascii_lowercase() && line[1] == b'=' {
         // An origin's session id and version are counters whatever they spell.
-        return sdp_counter(line)
+        let at = start - (line.as_ptr() as usize - input.as_ptr() as usize);
+        return (sdp_counter(line)
+            && !super::media_names::named(line).iter().any(|name| name.contains(&at)))
             || (line[0] == b'o' && super::origin_field(input, start, end).is_some());
     }
     header_name(input, start).is_some_and(|name| COUNTER_HEADERS.contains(&name.as_str()))

@@ -349,8 +349,6 @@ pub fn anonymize_in(
         .collect();
     // No name's fake writes a number key as a whole digit run.
     let number_keys: HashSet<Vec<u8>> = number_fakes.keys().cloned().collect();
-    // The phone numbers (a CC-scoped national number) and their composed
-    // runs: an `o=` session id one of them spells whole maps.
     let mut phones: HashSet<Vec<u8>> = entries
         .iter()
         .filter(|e| e.class.starts_with("cc "))
@@ -364,7 +362,7 @@ pub fn anonymize_in(
     phones.extend(composed_phones);
     let raw_subs = DigitSubs::anchored(raw_pairs, weak_pairs, anchors)
         .standing_alone(&payloads)
-        .mapping_phones_in_origin(&phones);
+        .mapping_phones_in_sdp(&phones);
     let name_pass =
         names::NamePass::new(names, seed, scope, &number_keys, |name| raw_subs.apply(name, None));
 

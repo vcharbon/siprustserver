@@ -11,9 +11,9 @@
 use std::ops::Range;
 
 use bytes::Bytes;
-use sip_message::header::MediaType;
+use sip_message::header::{host_of, MediaType};
 use sip_message::multipart::{Multipart, MultipartRefusal, Part, SingleField};
-use sip_message::sdp_text::{attributes, text_fields};
+use sip_message::sdp_text::{attributes, text_fields, Attribute};
 use sip_message::{sipfrag, sniff, HeaderName, SipHeader, SipMessage, SipStr};
 
 use super::body_types::{BodyReading, BodyTypes};
@@ -272,8 +272,9 @@ fn mime_field(name: &str, understood: bool) -> bool {
 
 /// The free-form fields of an SDP part — the origin username, the session
 /// name and information as text, the URI's host, an email's local part and
-/// domain, a phone field as text — and the value of every attribute the
-/// media stack does not define ([`MEDIA_ATTRIBUTES`]).
+/// domain, a phone field as text — and of its attributes, the value of each
+/// the media stack does not define ([`MEDIA_ATTRIBUTES`]) and what each other
+/// names ([`media_names`]).
 fn sdp(bytes: &[u8], out: &mut Harvested) {
     for field in text_fields(bytes) {
         let value = field.value.trim();
@@ -300,11 +301,81 @@ fn sdp(bytes: &[u8], out: &mut Harvested) {
         }
     }
     for attr in attributes(bytes) {
-        let media = MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str());
-        if let Some(value) = attr.value.filter(|_| !media) {
+        if MEDIA_ATTRIBUTES.contains(&attr.name.to_ascii_lowercase().as_str()) {
+            media_line(&attr, out);
+        } else if let Some(value) = attr.value {
             datum(value.trim(), None, out);
         }
     }
+}
+
+/// What a line of the media stack names, and the digit runs of its format
+/// parameters.
+fn media_line(attr: &Attribute, out: &mut Harvested) {
+    for name in media_names(attr) {
+        match name {
+            MediaName::Uri(uri) => datum(&uri, None, out),
+            MediaName::Host(host) => out.names.hosts.push(host),
+            MediaName::Word(word) => out.names.texts.push(word),
+        }
+    }
+    let line = attribute_line(attr);
+    let runs = crate::rewrite::fields::digit_runs(&line).into_iter();
+    let numbers =
+        runs.filter(|run| crate::rewrite::media_names::format_number(&line, run.start, run.end));
+    out.format_numbers.extend(numbers.map(|run| String::from_utf8_lossy(&line[run]).into_owned()));
+}
+
+/// One part of a name a line of the media stack holds.
+pub(crate) enum MediaName {
+    /// A whole value that is a URI.
+    Uri(String),
+    /// A host name or an address.
+    Host(String),
+    /// A user part, an opaque id, or a number written with separators.
+    Word(String),
+}
+
+/// The parts of every name `attr`, an attribute of the media stack, holds
+/// ([`crate::rewrite::media_names::named`]): of `user@host` both sides, a
+/// port left out. An address standing alone is the address pass's, and
+/// digits narrower than a number name no one.
+pub(crate) fn media_names(attr: &Attribute) -> Vec<MediaName> {
+    let line = attribute_line(attr);
+    let named = crate::rewrite::media_names::named(&line).into_iter();
+    named.flat_map(|span| parts_of_name(&String::from_utf8_lossy(&line[span]))).collect()
+}
+
+fn attribute_line(attr: &Attribute) -> Vec<u8> {
+    format!("a={}:{}", attr.name, attr.value.as_deref().unwrap_or_default()).into_bytes()
+}
+
+fn parts_of_name(value: &str) -> Vec<MediaName> {
+    if is_uri(value) {
+        return vec![MediaName::Uri(value.to_string())];
+    }
+    match value.rsplit_once('@') {
+        Some((user, host)) => word(user, crate::plan::MIN_KEY_WIDTH)
+            .into_iter()
+            .chain([MediaName::Host(host_of(host).to_string())])
+            .collect(),
+        None if super::names::dotted_name(value) => vec![MediaName::Host(value.to_string())],
+        None => word(value, super::PHONE_WIDTH).into_iter().collect(),
+    }
+}
+
+/// `value` as a word, its `+` left out where it is a number: of digits, at
+/// least `width` of them and no address among them.
+fn word(value: &str, width: usize) -> Option<MediaName> {
+    let literals = crate::rewrite::addresses::literals(value.as_bytes());
+    let outside = |i: usize| !literals.iter().any(|&(start, end)| start <= i && i < end);
+    let letter = |(i, b): (usize, u8)| outside(i) && (b.is_ascii_alphabetic() || b >= 0x80);
+    if value.bytes().enumerate().any(letter) {
+        return Some(MediaName::Word(value.to_string()));
+    }
+    let digits = value.bytes().filter(u8::is_ascii_digit).count();
+    (literals.is_empty() && digits >= width)
+        .then(|| MediaName::Word(value.trim_start_matches('+').to_string()))
 }
 
 /// The data of a control document ([`crate::xml`]); a control-protocol
@@ -328,11 +399,7 @@ fn datum(value: &str, delimited: Option<&str>, out: &mut Harvested) {
     if value.is_empty() || urn || crate::fake::names::vocabulary(value) {
         return;
     }
-    let uri = value.contains("://")
-        || ["sip:", "sips:", "tel:", "cid:", "mid:"]
-            .iter()
-            .any(|s| value.get(..s.len()).is_some_and(|v| v.eq_ignore_ascii_case(s)));
-    if uri {
+    if is_uri(value) {
         super::scan_uris(&SipStr::owned(value), out);
         super::names::network_hosts(value, &mut out.names);
         super::names::message_ids(value, &mut out.names);
@@ -348,6 +415,14 @@ fn datum(value: &str, delimited: Option<&str>, out: &mut Harvested) {
     if value.bytes().any(|b| b.is_ascii_alphabetic() || b >= 0x80) {
         out.names.texts.push(delimited.unwrap_or(value).to_string());
     }
+}
+
+/// Whether a datum is a URI whose hosts, numbers or message ids are read.
+fn is_uri(value: &str) -> bool {
+    value.contains("://")
+        || ["sip:", "sips:", "tel:", "cid:", "mid:"]
+            .iter()
+            .any(|s| value.get(..s.len()).is_some_and(|v| v.eq_ignore_ascii_case(s)))
 }
 
 /// Every run of four digits or more in `bytes`.
