@@ -84,8 +84,8 @@ struct Cookies {
 /// The relay refuses it for a session it does not hold (`Unknown call-id`,
 /// answered [`Answer::NotHeld`]) and never creates one. A release is a
 /// `delete` at once, of the call whatever its tags: an `offer` applied past
-/// the release makes one without the caller's, so a session's name is given
-/// to one opening alone. A `delete` warned that the call is
+/// the release makes one without the caller's, so a session's name is one
+/// call's alone, whose owners may each open it. A `delete` warned that the call is
 /// not found is answered [`Answer::NotHeld`]. A `delete` reply's SSRC table
 /// is passed over, and its statistics too when they hold more values than
 /// the reader reads: such a release is answered with no report, counted,

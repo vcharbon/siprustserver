@@ -101,6 +101,8 @@ async fn anchored_retry(name: &str, step: u32) {
     challenged_then_retried(&anchored.scene, &mut ledger, step).await;
     assert_eq!(ledger.judged, 2, "both INVITEs judged");
     assert_eq!(anchored.sessions_allocated(), 2, "each call allocated a relay session");
+    let [first, retry] = [0, 1].map(|n| anchored.openings()[n].session.clone());
+    assert_ne!(first, retry, "a session's name is one call's alone");
     assert_eq!(anchored.sessions().await, 0, "both relay sessions released");
     let alice = anchored.scene.alice.addr();
     match step {
