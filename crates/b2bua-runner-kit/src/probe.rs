@@ -17,10 +17,11 @@ use std::time::Duration;
 use b2bua::loops::WorkerLoops;
 use b2bua::repl::{Awake, ReadinessState};
 use b2bua::B2buaCore;
-use probe_http::{AdminRoutes, AdminServer, LiveFn, ProbeRoutes, ProbeServer, ProbeState, ReadyFn};
+use probe_http::{AdminRoutes, LiveFn, ProbeRoutes, ProbeState, ReadyFn};
 
 use crate::{RunnerBase, WorkerMetrics};
 pub use listeners::ProbeListeners;
+pub use probe_http::{AdminServer, ProbeServer};
 
 impl RunnerBase {
     /// Readiness/metrics probe server (shared `probe-http`). The `/ready` state
