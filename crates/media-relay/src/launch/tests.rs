@@ -1,8 +1,7 @@
-//! The order of the relay's tasks inside one instant, what an aborted control
-//! task leaves, and what an owner that does not start, or dies, costs. Each
-//! order scenario queues its commands and puts its datagrams at their ports
-//! with no task of the relay run in between, so the verdict does not rest on
-//! how the runtime drains them.
+//! The order of the relay's tasks inside one instant, and what an aborted
+//! control task leaves. Each order scenario queues its commands and puts its
+//! datagrams at their ports with no task of the relay run in between, so the
+//! verdict does not rest on how the runtime drains them.
 
 use std::collections::BTreeMap;
 use std::future::{poll_fn, Future};

@@ -78,3 +78,23 @@ async fn a_statement_on_a_busy_port_holds_the_other_ports_back_by_a_bounded_turn
     assert_eq!(busy, (0..1000).collect::<Vec<u32>>());
     hands.relay.close().await.unwrap();
 }
+
+/// Ten datagrams are decided as the statement is taken, and leave one a
+/// millisecond: the release sends the one on its way, and counts the others.
+#[tokio::test(start_paused = true)]
+async fn what_a_release_leaves_unsent_is_counted() {
+    let hands = Hands::new(Ways { send: MS, ..Ways::default() });
+    let (a, _) = hands.call(BUSY, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    for number in 0..10 {
+        hands.put(a.rtp, ALICE, number);
+    }
+    let same = FarAddress::new(ALICE.parse().unwrap());
+    hands.relay.expect_far(BUSY, Side::A, same).await.unwrap();
+    settle().await;
+    hands.relay.release(BUSY).await.unwrap();
+
+    let status = hands.relay.status().await.unwrap();
+    assert_eq!((hands.sent().len(), status.send_errors, status.stale_arrivals), (1, 9, 0));
+    hands.relay.close().await.unwrap();
+}

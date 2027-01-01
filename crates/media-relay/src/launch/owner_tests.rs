@@ -76,3 +76,49 @@ async fn an_owner_of_its_own_thread_is_read_by_the_processes_watchdog() {
     assert_ne!(thread, schedstat::own_tid().unwrap());
     assert!(Watchdog::process().registered_threads().contains(&thread));
 }
+
+/// An owner on a thread of its own ends, by a panic when `panics`: the relay
+/// ends, each session is told gone and the host's ports are free.
+async fn an_owners_own_thread_dies(panics: bool, last: u8) {
+    let ip = IpAddr::V4(Ipv4Addr::new(127, 78, 0, last));
+    let config = RelayConfig::new(ip, FIRST_PORT, 4, Duration::from_secs(30)).unwrap();
+    let mut kills = Vec::new();
+    let start = |task: OwnerRun| {
+        let (kill, killed) = tokio::sync::oneshot::channel::<()>();
+        kills.push(kill);
+        hosting::start(async move {
+            tokio::select! {
+                () = task => {}
+                _ = killed => assert!(!panics, "made to panic"),
+            }
+        })
+    };
+    let net = Arc::new(crate::MediaSockets);
+    let Launched { control, handle, mut notices } = launch(net.clone(), config, TWO, start);
+    tokio::spawn(control.run());
+    for id in [0, 1] {
+        handle.open(SessionId(id), &format!("call-{id}"), Side::A).await.unwrap();
+    }
+    kills.remove(1).send(()).unwrap();
+
+    for id in [0, 1] {
+        let gone = tokio::time::timeout(Duration::from_secs(3), notices.recv()).await.unwrap();
+        assert_eq!(gone.unwrap().notice, Notice::Gone { session: SessionId(id) });
+    }
+    assert!(notices.recv().await.is_none(), "the relay is over");
+    assert_eq!(handle.status().await, Err(RelayClosed));
+    for port in FIRST_PORT..FIRST_PORT + 4 {
+        let rebind = net.bind_udp(BindUdpOpts::new(SocketAddr::new(ip, port), 8)).await;
+        assert!(rebind.is_ok(), "port {port} is free on the host");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_whose_own_thread_ends_ends_the_relay() {
+    an_owners_own_thread_dies(false, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_that_panics_on_its_own_thread_ends_the_relay() {
+    an_owners_own_thread_dies(true, 2).await;
+}
