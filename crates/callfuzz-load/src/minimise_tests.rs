@@ -1,7 +1,7 @@
 //! A failing call reduced, its system one of a known fault: the cause named is
 //! that fault's.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -281,4 +281,40 @@ fn a_call_whose_audio_was_not_written_does_not_pass() {
     std::fs::remove_dir_all(&dir).unwrap();
     let Err(Refused::Io(why)) = replayed else { panic!("{replayed:?}") };
     assert!(why.contains("audio.jsonl"), "{why}");
+}
+
+/// A generator that holds the command of each run it is asked for.
+struct Heard(RefCell<Vec<Vec<String>>>);
+
+impl Generator for Heard {
+    fn program(&self) -> &Path {
+        Path::new(GENERATOR)
+    }
+
+    fn run(&self, args: &[String], dir: &Path) -> Result<(), Refused> {
+        self.0.borrow_mut().push(args.to_vec());
+        Simulated(Fault::RefusesVideo).run(args, dir)
+    }
+}
+
+/// A call placed again, and each step of its reduction, states the addresses
+/// of the system its run did, and the generator takes them.
+#[test]
+fn a_call_placed_again_states_the_addresses_of_the_system() {
+    let flags = "--fuzz-rate video=100 --fuzz-only video --system-address 127.0.0.1:5061";
+    let dir = run("addresses", Fault::RefusesVideo, PLAIN, flags);
+    let first = RunFiles::load(&dir).unwrap().findings.swap_remove(0);
+    let seed = parse_seed(first.seed.as_deref().unwrap()).unwrap();
+    let heard = Heard(RefCell::default());
+    let options = Options::default();
+    rerun::replay(&heard, &dir, seed, &options, &mut |_| ()).unwrap();
+    rerun::minimise(&heard, &dir, seed, &options, &mut |_| ()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let commands = heard.0.into_inner();
+    assert!(commands.len() > 2, "{commands:?}");
+    for command in commands {
+        let stated: Vec<&[String]> =
+            command.windows(2).filter(|pair| pair[0] == "--system-address").collect();
+        assert_eq!(stated, [["--system-address", "127.0.0.1:5061"]]);
+    }
 }

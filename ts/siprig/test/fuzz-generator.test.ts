@@ -44,6 +44,38 @@ describe("how a drawn call reaches the called party", () => {
   })
 })
 
+/** The addresses of its system beside the one it is called at that a run on the real-clock lane of the text `lane` states to the generator. */
+const systemAddressesOn = (lane: string): ReadonlyArray<string> => {
+  const view = Result.getOrThrow(Result.flatMap(Lane.parse("lab.toml", lane), (read) =>
+    LaneView.hostedOf({ id: "lab", file: "lab.toml", lane: read, parts: new Map(), operations: new Map(), capabilities: new Set() }, "simulated")))
+  const args = FuzzGenerator.argsOf(Result.getOrThrow(FuzzLane.fuzzedOf(view)), { cells: "", calls: 1, cps: 1, seed: "1", audio: false }, "run")
+  return args.flatMap((arg, at) => args[at - 1] === "--system-address" ? [arg] : [])
+}
+
+describe("the addresses of the system that a run states", () => {
+  const ENDS = `caller = "192.0.2.1"\ncalled = "192.0.2.9:5060"\n[fuzz]\nmatch = "to-user"\n`
+  const sides = (caller: string, called: string) => systemAddressesOn(`system = { caller_side = "${caller}", called_side = "${called}" }\n${ENDS}`)
+
+  it("the one it calls the called parties from, where that is another than it is called at", () => {
+    expect(sides("192.0.2.5:5060", "192.0.2.6:5060")).toEqual(["192.0.2.6:5060"])
+    expect(sides("[2001:db8::5]:5060", "[2001:db8::6]:5060")).toEqual(["[2001:db8::6]:5060"])
+    expect(sides("192.0.2.5:5060", "192.0.2.5:5060")).toEqual([])
+  })
+
+  it("none that no datagram comes from: port 0, a name", () => {
+    expect(sides("192.0.2.5:5060", "192.0.2.6:0")).toEqual([])
+    expect(sides("192.0.2.5:5060", "system.example:5060")).toEqual([])
+  })
+
+  it("on a chain, the side that faces the called parties alone", () => {
+    const element = (name: string, caller: string, called: string) =>
+      `[[target.chain]]\nname = "${name}"\ncaller_side = "${caller}"\ncalled_side = "${called}"\nmedia = false\ncall_id = "replaced"\n`
+    const chain = element("first", "192.0.2.5:5060", "192.0.2.6:5060") + element("last", "192.0.2.7:5060", "192.0.2.8:5060")
+    const ends = `[target.caller]\nhost = "192.0.2.1"\n[target.called]\naddresses = ["192.0.2.9:5060"]\n[fuzz]\nmatch = "to-user"\n`
+    expect(systemAddressesOn(chain + ends)).toEqual(["192.0.2.8:5060"])
+  })
+})
+
 it("a call placed again from another directory finds the addresses of its run", () => {
   const argument = FuzzGenerator.endpointsFile("runs/one")
   expect(path.isAbsolute(argument)).toBe(true)
