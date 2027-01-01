@@ -1,4 +1,4 @@
-//! **Deviations** (`PCAP2TEST_PIVOT_V3.md` §11): the non-compliance an emission
+//! **Deviations**: the non-compliance an emission
 //! must reproduce.
 //!
 //! Every violation lives in one block, so what breaks the rules is greppable;
@@ -29,7 +29,7 @@ pub enum Effect {
     MalformedHeader { header: String, preserve: Vec<String> },
     /// The stored message rides EXACTLY as the document holds it: every stated
     /// header, in the stated order, under the stated casing. The tier-1 lines
-    /// the document never stores are still the stack's (§8).
+    /// the document never stores are still the stack's.
     Verbatim { preserve: Vec<String> },
     /// The stored header order survives emission — the same guarantee
     /// [`Effect::Verbatim`] makes about order, asked for on its own.

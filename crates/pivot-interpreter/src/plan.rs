@@ -1,5 +1,4 @@
-//! Document → **immutable plan** (`PCAP2TEST_PIVOT_V3.md` §14, "compile once,
-//! run many").
+//! Document → **immutable plan** (compile once, run many).
 //!
 //! Compilation resolves every reference the document makes — leg, actor,
 //! endpoint, identity, step id, delay anchor, `after`, deviation target,
@@ -68,9 +67,9 @@ pub enum PlanError {
     /// A reference points forward: what it names has not run when it is read.
     ForwardReference { site: String, reference: String },
     /// An `rfc_violations` entry's `relays` carries on no scripted party's
-    /// entry the way §11.1 states: `reason` says which condition failed.
+    /// entry of the same rule: `reason` says which condition failed.
     ViolationRelays { site: String, relays: String, reason: String },
-    /// A reference crosses an `alt` branch boundary (§6.5).
+    /// A reference crosses an `alt` branch boundary.
     CrossBranchReference { site: String, reference: String },
     /// A `${…}` that is not an accessor.
     MalformedAccessor { site: String, text: String, detail: String },
@@ -261,7 +260,7 @@ impl std::fmt::Display for PlanError {
             PlanError::RecordsClaim { detail } => write!(f, "postconditions: {detail}"),
             PlanError::EarlyDialogOnRequestSend { step, early } => write!(
                 f,
-                "send {step:?} rides early dialog {early:?}; §6.1 names a fork on a response \
+                "send {step:?} rides early dialog {early:?}; a fork is named on a response \
                  that answers under it, or on the PRACK or UPDATE that runs inside it, and this \
                  request is neither"
             ),
@@ -427,7 +426,7 @@ impl Plan {
         self.call_of_leg.get(leg).map(String::as_str)
     }
 
-    /// The step that dials `call` (§4.3): the INVITE that opens its caller leg.
+    /// The step that dials `call`: the INVITE that opens its caller leg.
     pub fn dial_of_call(&self, call: &str) -> Option<&str> {
         self.dial_of_call.get(call).map(String::as_str)
     }
@@ -595,7 +594,7 @@ impl Compiler {
         (legs, actors, endpoints, actor_of_leg, forms)
     }
 
-    /// `calls` is read for leg membership ONLY (§14): which call a leg belongs
+    /// `calls` is read for leg membership ONLY: which call a leg belongs
     /// to, so a run instance can substitute per call. `cause` and `relay18x`
     /// are never read.
     fn calls(
@@ -631,7 +630,7 @@ impl Compiler {
         call_of_leg
     }
 
-    /// Call id → the step that DIALS it (§4.3): the first INVITE this vantage
+    /// Call id → the step that DIALS it: the first INVITE this vantage
     /// SENDS on the call's caller leg.
     ///
     /// It is where a per-call lane directive belongs, and only the first one:
@@ -889,7 +888,7 @@ impl Compiler {
         }
     }
 
-    /// `alt` discriminability and `unordered` shape (§6.5): the structural
+    /// `alt` discriminability and `unordered` shape: the structural
     /// guarantees the commit-and-never-backtrack rule rests on.
     fn check_blocks(&mut self) {
         let nodes = self.document.flow.clone();
@@ -1018,8 +1017,8 @@ impl Compiler {
     }
 
     /// A declared race holds only where the interpreter can run it: two steps on
-    /// ONE leg, neighbours in that leg's order, armed together on its frontier
-    /// (§6.1). A race across legs is nothing — legs already run independently —
+    /// ONE leg, neighbours in that leg's order, armed together on its frontier.
+    /// A race across legs is nothing — legs already run independently —
     /// and a race over a gap would skip the steps inside it, whose order the
     /// document does state.
     fn overlap_holds(&mut self, step: &CompiledStep, overlap: &str) {
@@ -1137,7 +1136,7 @@ impl Compiler {
         }
     }
 
-    /// Postcondition checks (§10) hold the same shape rules as an inline one.
+    /// Postcondition checks hold the same shape rules as an inline one.
     fn check_postconditions(&mut self) {
         let Some(post) = self.document.postconditions.clone() else { return };
         let records = post.call_records().unwrap_or_else(|why| {
@@ -1217,7 +1216,7 @@ impl Compiler {
         None
     }
 
-    /// Every `${…}` the document carries, wherever it carries it (§8.1): header
+    /// Every `${…}` the document carries, wherever it carries it: header
     /// names and values, `headers-present`, tier-2 refs, body refs and content
     /// types, check fields and values, an `inject`'s action and target, and a
     /// `cseq-override`'s relative value.
@@ -1405,8 +1404,8 @@ fn requires_100rel(msg: &MsgSpec) -> bool {
         .any(|tokens| tokens.contains("100rel"))
 }
 
-/// A check's `op`/`value` agreement and, for `regex`, that the pattern compiles
-/// (§9). Shared by the inline and postcondition sites.
+/// A check's `op`/`value` agreement and, for `regex`, that the pattern compiles.
+/// Shared by the inline and postcondition sites.
 pub fn check_shape(site: &str, check: &Check) -> Result<(), PlanError> {
     match (check.op, &check.value) {
         (CheckOp::Eq | CheckOp::Regex, None) => Err(PlanError::CheckValueMismatch {

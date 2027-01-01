@@ -21,11 +21,11 @@ pub enum StackError {
     /// acknowledge: RFC 3262 §7.2 builds `RAck` out of one, and there is none.
     NoReliableProvisional { leg: String },
     /// An early-dialog request on a leg ringing SEVERAL forks, naming none of
-    /// them. Picking one would be the inference §14 forbids.
+    /// them. Picking one would be an inference, and the run infers nothing.
     EarlyDialogAmbiguous { leg: String, method: String, dialogs: usize },
     /// An early-dialog request naming a fork this leg has not rung.
     EarlyDialogUnknown { leg: String, method: String, early: String },
-    /// A `cseq-override` (§11) on the ACK to a non-2xx final. That ACK is
+    /// A `cseq-override` on the ACK to a non-2xx final. That ACK is
     /// composed by the INVITE client transaction it rides (RFC 3261 §17.1.1.3),
     /// so its number is not the core's to state.
     CseqOverrideOnAbsorbedAck { leg: String },

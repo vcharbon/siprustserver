@@ -1,4 +1,4 @@
-//! Where the `inject` nodes stand (§6.6): open once their `after` holds,
+//! Where the `inject` nodes stand: open once their `after` holds,
 //! complete once the lane's injector performed them.
 
 use pivot_schema::flow::Inject;

@@ -1,14 +1,14 @@
-//! The **scheduler** (`PCAP2TEST_PIVOT_V3.md` §6, §14 item 2): which steps the
+//! The **scheduler**: which steps the
 //! run is on right now.
 //!
 //! Two ordering rules, and no third. Same-leg order is LIST order; cross-leg and
 //! cross-call order is `after`. List order binds within one transaction and
 //! between a send and what it provokes; it never binds where nothing could
-//! establish it — a relay standing behind a send (§6.7b) and an answer to a
-//! transaction this leg has already opened (§6.7c) arm beside the step in
-//! front of them, and the answers a CANCEL this leg received draws (§6.7e) and
+//! establish it — a relay standing behind a send and an answer to a
+//! transaction this leg has already opened arm beside the step in
+//! front of them, and the answers a CANCEL this leg received draws and
 //! the ACK a final this leg took is owed and the answer to a non-INVITE
-//! request it took (§6.7h) go out past it. Everything
+//! request it took go out past it. Everything
 //! else here is what the three nondeterminism
 //! constructs mean at run time:
 //!
@@ -151,7 +151,7 @@ impl<'p> Cursor<'p> {
     /// Whether an item's steps declare a race with one already armed on this leg.
     ///
     /// `overlap` is symmetric — "this step and the named one may arrive in
-    /// either order" (§6.1) — so either side may carry the field and the reading
+    /// either order" — so either side may carry the field and the reading
     /// is the same. A race outlives a member that settled first: a step naming
     /// a completed one races whatever that one raced ([`Self::races_of`]).
     fn races_with(&self, frontier: &[String], armed: &[String]) -> bool {
@@ -176,18 +176,18 @@ impl<'p> Cursor<'p> {
 
     /// Whether every step of an item is an arrival some OTHER leg has already
     /// caused: an `expect` measured at a SYNTHETIC ZERO from a completed step on
-    /// another leg (§6.8).
+    /// another leg.
     ///
     /// That shape is a relay, and the zero is the tell: a hop's latency belongs
     /// to whichever system replays the capture, so the document states none of
-    /// it (§6.7a). The message may therefore already be on the wire, and
+    /// it. The message may therefore already be on the wire, and
     /// ordering it behind a SEND this leg has not made yet orders an arrival
     /// behind a decision that cannot cause it — any system quicker than the
     /// captured one by that latency then delivers it to a leg waiting for
     /// something else.
     ///
     /// A cross-leg anchor carrying a REAL dwell is a duration the document does
-    /// hold, and §6.7a's closing rule stands for it: two dwells measured from
+    /// hold, and no walk past it: two dwells measured from
     /// two anchors are both the document's and their order stands. So the zero
     /// and the absent timer are part of the test, not decoration.
     ///
@@ -245,8 +245,8 @@ impl<'p> Cursor<'p> {
     /// any number of them: once this leg is waiting on an arrival of its own,
     /// list order is what says which of the two comes first, and it binds.
     /// What a transaction says comes now arms past a blocked item instead
-    /// (`transaction.rs`: §6.7c, §6.7e, §6.7h); for §6.7h, a send of the leg
-    /// still ahead of it keeps its place.
+    /// (`transaction.rs`); a send of the leg still ahead of an owed ACK or
+    /// answer keeps its place.
     pub fn frontier(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for (leg, item_indices) in &self.plan.program().by_leg {
@@ -274,15 +274,11 @@ impl<'p> Cursor<'p> {
                     let owed_now =
                         is_message && !send_ahead && self.owed_for_what_the_leg_took(&frontier);
                     send_ahead |= sends_here;
-                    // The answers a CANCEL this leg received draws go out at
-                    // their own dwell, whatever stands in front (§6.7e).
                     if is_message && self.answers_received_cancel(&frontier) {
                         armed.extend(frontier.iter().cloned());
                         out.extend(frontier);
                         continue;
                     }
-                    // An answer to a transaction this leg already opened may be
-                    // on the wire now, whatever stands in front of it (§6.7c).
                     if is_message && self.answers_open_transaction(&frontier, &armed) {
                         armed.extend(frontier.iter().cloned());
                         out.extend(frontier);
@@ -302,9 +298,6 @@ impl<'p> Cursor<'p> {
                     if !awaited && self.all_sends(&frontier) {
                         continue;
                     }
-                    // A block is never walked past (§6.7b). A step of the leg's
-                    // own is: nothing behind it arms but an answer to a
-                    // transaction already open, which its place cannot order.
                     if !is_message {
                         break;
                     }
@@ -421,12 +414,11 @@ impl<'p> Cursor<'p> {
     /// Completing a step inside an uncommitted `alt` commits the alt first: the
     /// commit IS the first discriminating message.
     ///
-    /// Only an EXPECT releases a tolerated absence behind it (§6.5: "released
+    /// Only an EXPECT releases a tolerated absence behind it ("released
     /// when a later step on the same leg MATCHES first"). A send is emitted, not
     /// matched: the runner controls when it sends, and letting it overtake an
     /// optional expect would discard a message still in flight. The release
-    /// stops at the leg's first PENDING step that is not a tolerated absence
-    /// (§6.5).
+    /// stops at the leg's first PENDING step that is not a tolerated absence.
     pub fn complete(&mut self, step: &str) -> Vec<String> {
         self.commit(step);
         let Some(compiled) = self.plan.step(step) else { return Vec::new() };
@@ -479,7 +471,8 @@ impl<'p> Cursor<'p> {
     /// leg moves past it. Refused on anything but a pending required expect of
     /// a message item — an `optional` is released, and a block member (`alt`
     /// branch, `unordered` member) keeps the block's own all-or-none rule, as
-    /// §6.7c never arms one beside another transaction's answer.
+    /// [`Self::answers_open_transaction`] never arms one beside another
+    /// transaction's answer.
     pub fn retire(&mut self, step: &str) -> bool {
         let retirable = self.plan.step(step).is_some_and(|s| {
             s.is_expect()

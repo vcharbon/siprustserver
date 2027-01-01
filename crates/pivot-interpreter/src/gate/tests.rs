@@ -481,7 +481,6 @@ fn a_frozen_list_header_holds_across_whitespace_and_row_layout() {
     assert!(holds(frozen(&["INVITE,ACK,BYE"]), &carrying(&["INVITE, ACK", "BYE"])));
     // Order is the value: a reordered list is a difference.
     assert!(!holds(frozen(&["INVITE,ACK,BYE"]), &carrying(&["ACK, INVITE, BYE"])));
-    // §6.4's residue: our stack advertising MORE is still a finding.
     assert!(!holds(frozen(&["INVITE,ACK"]), &carrying(&["INVITE, ACK, OPTIONS"])));
     assert!(!holds(frozen(&["INVITE, ACK", "BYE"]), &carrying(&["INVITE,ACK,BYE,OPTIONS"])));
 }

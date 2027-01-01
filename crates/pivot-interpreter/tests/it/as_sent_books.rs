@@ -1,5 +1,4 @@
-//! What a message stated as it is sent leaves alone (`PCAP2TEST_PIVOT_V3.md`
-//! §8.1, §11): the exchange of every other message, the dialog and the INVITE
+//! What a message stated as it is sent leaves alone: the exchange of every other message, the dialog and the INVITE
 //! its leg already has, and the values a later one reads.
 //!
 //! The system side is a scripted agent. Each breach is the scripted party's

@@ -1,6 +1,6 @@
 //! Carried across: a scripted party's stated violation that the system under
 //! test repeats on its other leg because it relayed the party's session
-//! description unchanged (`PCAP2TEST_PIVOT_V3.md` §11.1). One concern: reading
+//! description unchanged. One concern: reading
 //! off the run whether the system under test's finding is the party's own.
 //!
 //! The system under test's finding is the party's where every one holds:

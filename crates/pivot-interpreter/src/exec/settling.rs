@@ -19,7 +19,8 @@ use crate::resolve::Resolver;
 use crate::settle::{self, Sut};
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// One datagram arriving during the settle window.
+    /// One datagram arriving during the settle window. The stack learns what its
+    /// leg takes here as mid-flow: a request it never took is one it cannot answer.
     ///
     /// Absorption and `background` behave exactly as they do mid-flow — a
     /// provable repeat is absorbed and noted, a policy's traffic is answered —
@@ -111,11 +112,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.record_arrival(&leg, bytes, None, Some(OWED_FINAL_ACK), repeat);
             return;
         }
-        // A leg whose script ENDED still has a UA behind it, answering out of
-        // the same dialog state the flow used. So the stack learns what its leg
-        // takes here too, past the same absorbed final `deliver` never learns
-        // — a request it never took is one it cannot answer (§11.2), whether
-        // the generic close or this window answers it.
         if let Some(stack) = self.stacks.get_mut(&leg) {
             match &message {
                 SipMessage::Request(r) => stack.learn_request(r),
@@ -191,7 +187,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         floor
     }
 
-    /// The settle phase (§10). Failing to settle is always run failure.
+    /// The settle phase. Failing to settle is always run failure.
     ///
     /// The sockets KEEP BEING PUMPED here, and everything that arrives is
     /// recorded: the settle window is exactly where a teardown the system owes
@@ -242,8 +238,6 @@ impl<'a, 'p> Runner<'a, 'p> {
                 self.instance.fail(failure);
                 return None;
             }
-            // A script a declared divergence ENDED is a flow that is over by
-            // ruling (§11.2), and what is still open on it is the close's.
             let flow_done = self.instance.cursor().is_done() || self.abandoned.is_some();
             let owed = self.close_obligations();
             // A non-2xx INVITE final a leg sent is a server transaction the
@@ -321,11 +315,6 @@ impl<'a, 'p> Runner<'a, 'p> {
                 }
             }
         }
-        // A `background` count is a fact about the PERIOD the run covered (§5.1),
-        // and the period is over whether or not the system settled. So the
-        // counters are read either way: a run that ran out of budget still says
-        // what its endpoints heard, and an absence counter still catches the
-        // traffic that should never have reached them.
         for failure in self.instance.background().settle_failures() {
             self.instance.fail(failure);
         }
@@ -345,7 +334,7 @@ impl<'a, 'p> Runner<'a, 'p> {
 }
 
 /// What the generic close still holds open, in its own words: the settle's own
-/// vocabulary for a scripted dialog that is not terminal yet (§10).
+/// vocabulary for a scripted dialog that is not terminal yet.
 fn close_reasons(owed: &BTreeMap<String, Owed>) -> Vec<String> {
     owed.iter().map(|(leg, owed)| format!("the generic close: leg {leg} {owed}")).collect()
 }

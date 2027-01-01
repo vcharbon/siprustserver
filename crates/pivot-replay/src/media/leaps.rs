@@ -1,4 +1,4 @@
-//! Clean numbering (§12.2): what the system sends a leg that states it never
+//! Clean numbering: what the system sends a leg that states it never
 //! leaps under one SSRC, whatever addresses it comes from and goes to. Time
 //! that went by between two packets, or did not, where the party that sent them
 //! sent them as far apart is no leap of the system's. Pure.

@@ -150,7 +150,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// Record `inbound` as an arrival no step of `leg` waits on, and answer
-    /// what it obliges the leg to (§11.2): the failure stands, and every armed
+    /// what it obliges the leg to: the failure stands, and every armed
     /// expect is as satisfiable as it was.
     pub(super) async fn take_unexpected(
         &mut self,

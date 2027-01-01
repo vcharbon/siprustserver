@@ -1,6 +1,6 @@
 //! The **executor**: a plan instance driven over the scenario harness.
 //!
-//! The whole job (`PCAP2TEST_PIVOT_V3.md` §14) and nothing beside it: bind the
+//! The whole job and nothing beside it: bind the
 //! endpoints the lane supplies, sequence the flow through
 //! [`Cursor`](crate::cursor::Cursor), emit what a `send` states through [`LegStack`], gate an
 //! `expect` through [`gate`](crate::gate), answer `background` without moving the cursor, record
@@ -16,7 +16,7 @@
 //! Everything that surfaces is matched, answered by a `background` policy, or
 //! recorded as the failure it is: no absorb-set, no window, no tolerance list.
 //!
-//! **A failure does not by itself end the run** (§11.2). What ends the SCRIPT is
+//! **A failure does not by itself end the run**. What ends the SCRIPT is
 //! a failure the run cannot go on past — a required expect that timed out, or an
 //! arrival that left an armed expect unsatisfiable ([`crate::progress`]) — and
 //! then [`crate::close`] terminates what the scripted legs still hold and the
@@ -87,10 +87,10 @@ pub struct Lane<'a> {
     pub base_dir: PathBuf,
     /// How a tier-2 position becomes a URI on this lane.
     pub composer: &'a dyn UriComposer,
-    /// The events the lane observes off the wire, for a send that awaits one
-    /// (§6.7g); `None` on a lane that reports none.
+    /// The events the lane observes off the wire, for a send that awaits one;
+    /// `None` on a lane that reports none.
     pub events: Option<crate::events::LaneEvents>,
-    /// What performs an `inject` node's action (§6.6); `None` on a lane that
+    /// What performs an `inject` node's action; `None` on a lane that
     /// performs none, where an `inject` fails the run as `injector-missing`.
     pub injector: Option<std::sync::Arc<dyn crate::injector::Injector>>,
     /// How the run reads what its parties exchanged, off its recording: the
@@ -213,20 +213,19 @@ struct Runner<'a, 'p> {
     finals: BTreeMap<String, Vec<SipResponse>>,
     /// The ANSWERED forks the document names, minted before the run speaks.
     early: EarlyDialogs,
-    /// The OBSERVED forks this run has learned, bound on consumption (§6.1).
+    /// The OBSERVED forks this run has learned, bound on consumption.
     learned: LearnedForks,
     /// The §17.2 receive view, and the two views it separates. It runs HERE so
     /// an absorbed repeat is recorded before it is dropped.
     absorption: Absorption,
-    /// Each step's declared `retransmits` ladder, against what the run saw
-    /// (§6.9).
+    /// Each step's declared `retransmits` ladder, against what the run saw.
     repeats: Repeats,
-    /// The ACK ladders the wire draws rather than a timer paces (§6.3).
+    /// The ACK ladders the wire draws rather than a timer paces.
     drawn: DrawnAcks,
     /// Whether the settle window has already reported a late arrival.
     late_datagram_reported: bool,
-    /// Where the first failure the run cannot go on past ended the script
-    /// (§11.2), and what the generic close then emitted. `None` on every run
+    /// Where the first failure the run cannot go on past ended the script,
+    /// and what the generic close then emitted. `None` on every run
     /// that followed its flow.
     abandoned: Option<Abandoned>,
     /// When the run was told to hang up; `None` while nobody told it.
@@ -244,7 +243,7 @@ struct Runner<'a, 'p> {
     /// `(leg, CSeq)` of every INVITE a leg sent whose Timer B the settle has
     /// already reported expired in Calling, stated once likewise.
     timer_b_reported: std::collections::BTreeSet<(String, u32)>,
-    /// What the as-sent deviations put on the wire (§11).
+    /// What the as-sent deviations put on the wire.
     stated: as_sent::Stated,
     /// Until when the document has nothing arrive (`postconditions.silent_ms`),
     /// from the end of a flow that succeeded.
@@ -252,13 +251,13 @@ struct Runner<'a, 'p> {
     /// The ladder rungs still owed, each with the instant it is due. A ladder
     /// is a peer's own transaction timer and gates nothing: it waits BESIDE the
     /// loop, never inside it, so every other leg keeps its own clock while a
-    /// ladder runs (§6.9).
+    /// ladder runs.
     pending_repeats: Vec<PendingRepeat>,
     /// The one datagram a step is holding out on, and when it gives up. At most
     /// one at a time: the hold arbitrates a single instant, and a second hold
     /// would be a queue.
     held: Option<Held>,
-    /// The injects the lane's injector is performing (§6.6).
+    /// The injects the lane's injector is performing.
     injections: injects::Injections,
     /// The recorded request each recorded MSCML response answered, read off
     /// the document's order once: what a replayed response answers live.

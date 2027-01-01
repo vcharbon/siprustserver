@@ -9,7 +9,7 @@ use crate::gate::{self, GateVerdict, Inbound};
 use crate::plan::CompiledStep;
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// The fork gate for `step`, under whichever §6.1 reading the plan gave its
+    /// The fork gate for `step`, under whichever reading the plan gave its
     /// id: an ANSWERED fork gates on the tag this run minted, an OBSERVED one
     /// on what the leg has learned so far, or on any To-tag for a final to an
     /// INVITE the leg sent ([`Self::settles_a_sent_invite`]). Pure either way —
@@ -42,7 +42,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 .is_some_and(|stack| stack.sent_invite_cseqs().any(|cseq| cseq == inbound.cseq))
     }
 
-    /// The To-tag of the fork a step names, under whichever §6.1 reading the
+    /// The To-tag of the fork a step names, under whichever reading the
     /// plan gave its id: the tag this run MINTED for an ANSWERED fork, the tag
     /// the leg LEARNED for an OBSERVED one — absent there until an arrival
     /// taught it.
@@ -187,7 +187,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// Publish the stack's dialog facts into the state accessors read — the
-    /// leg's own, and each fork's where the leg is ringing several (§8.1).
+    /// leg's own, and each fork's where the leg is ringing several.
     pub(super) fn sync_leg_state(&mut self, leg: &str) {
         let Some(stack) = self.stacks.get(leg) else { return };
         let forks: Vec<(String, u32)> = self
@@ -222,7 +222,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// Publish the two `host:port` each leg speaks between, its own bound one
-    /// and the system's (`local-hostport`, `remote-hostport`, §8.1).
+    /// and the system's (`local-hostport`, `remote-hostport`).
     pub(super) fn state_bound_addresses(&mut self) {
         let legs: Vec<String> =
             self.instance.plan().document().legs.iter().map(|l| l.id.clone()).collect();

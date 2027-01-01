@@ -24,6 +24,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// `held_seq` names an arrival already in the recording — a datagram
     /// released back into the flow after a hold-out — so a deferral never
     /// doubles a message in the bundle nor restates the instant it landed.
+    ///
+    /// A datagram of no leg, and a gating check a matched message breaks, fail
+    /// the run and stop nothing: what comes after is still composable.
     pub(super) async fn deliver(
         &mut self,
         actor: &str,
@@ -37,9 +40,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             Ok(leg) => leg,
             Err(detail) => {
                 self.record_arrival("unattributed", bytes, None, Some(&detail), repeat);
-                // A datagram belonging to no leg of this flow stops nothing: it
-                // is the failure it is, and every armed expect is as satisfiable
-                // as it was (§11.2).
                 self.instance.fail(Failure::UnexpectedDatagram {
                     leg: format!("(actor {actor})"),
                     arrived: inbound.arrived(),
@@ -98,9 +98,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         // A charge that retires the 100 a final stood in for offers the final
         // again, to the frontier that retirement opened (`progress`).
         let (step, tolerated) = loop {
-            // The leg's live expects, budget open or not: what a datagram may match
-            // is the frontier, and a budget that has not opened yet withholds
-            // nothing (§6.8).
             let gated: Vec<CompiledStep> = self
                 .instance
                 .cursor()
@@ -122,8 +119,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             // takes a datagram whose HEADER SET diverges (`gate::body_content_holds`)
             // — the step names each difference and fails, rather than refusing the
             // message and abandoning the call several steps past the cause.
-            // A late CANCEL's other final answers the step as its own status would
-            // (§6.7d): read off this leg's wire, beside the structural gate.
             let ladder = if inbound.status.is_some()
                 && Method::from_wire(&inbound.cseq_method) == Method::Cancel
             {
@@ -195,8 +190,6 @@ impl<'a, 'p> Runner<'a, 'p> {
                 self.instance.recording().renote(&leg, seq, note);
             }
         }
-        // The step now owns these bytes: every later copy of them on this leg is
-        // a repeat of THIS message, which is the unit §6.9 counts.
         self.repeats.claim(
             &step.id,
             &leg,
@@ -206,9 +199,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             &bytes,
             self.now_us(),
         );
-        // An OBSERVED fork binds on CONSUMPTION: the step took this arrival, so
-        // its id now names the dialog under the To-tag it carried — for every
-        // later step naming the id, and for `${early:….tag}` (§6.1).
         if let Some(early) = &step.early {
             if self.early.tag(&leg, early).is_none() && self.learned.tag(&leg, early).is_none() {
                 if let Some(tag) = inbound.to_tag.clone() {
@@ -219,9 +209,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
         self.instance.record_step(&step.id, outcome_of(&inbound));
         self.instance.leg_mut(&leg).mscml.bind(&inbound, &step.id);
-        // Every header the step declared is READ, and each one that did not hold
-        // is recorded by name (§9.1) — the frozen values the match was scoped
-        // out of, and the ones it took the datagram in spite of.
         let findings = {
             let resolver = Resolver::new(self.instance.state(), &self.instance.config().identities);
             gate::header_findings(&step, &inbound, &resolver)
@@ -242,9 +229,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
             None => {}
         }
-        // A finding is a fact about the verdict, never about the flow: the
-        // message matched, so what comes after it is still composable and the
-        // run goes on (§11.2) — gating fails the run, not the script.
         self.run_checks(&step, &inbound);
         self.complete(&step);
         if self.unscripted_final_ack(&leg, &step.id, &message) {
@@ -263,7 +247,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// step the datagram was never for (`progress`).
     ///
     /// [`Charged::Ended`] when the arrival leaves the leg nothing it can still
-    /// be satisfied by: the script is ended here (§11.2) and the run goes on to
+    /// be satisfied by: the script is ended here and the run goes on to
     /// its close. [`Charged::Reoffered`] when the final retired the 100 it
     /// stood in for: no refusal is stated, and the final is the step behind's.
     async fn charge_unmatched(
@@ -372,8 +356,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
             self.settle_blocks(now);
         }
-        // The run goes on unless this arrival left the leg with nothing it
-        // can still be satisfied by (§11.2).
         if !ends {
             return Charged::GoesOn;
         }

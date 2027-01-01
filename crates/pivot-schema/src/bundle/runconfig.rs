@@ -76,7 +76,10 @@ pub enum CheckDisposition {
     Informative,
 }
 
-/// One run's lane-compiled configuration.
+/// One run's lane-compiled configuration: what the driver lowers a document's
+/// `calls` into, since the interpreter never reads them to steer a run. A route
+/// plan states branch 0's chain alone; a joined branch is dialled by whatever
+/// joined it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RunConfig {

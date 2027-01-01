@@ -81,7 +81,7 @@ has no bind. Its only statement of where media flows is its own signalling.
    verdict and every kind counted, instants in microseconds after the group's `t0_us`. A capture fact, not enrichment: a
    transformed document keeps it. No event code, duration or end bit: a record keeps no
    payload. A case's pivot reads its `media`
-   off this section (`PCAP2TEST_PIVOT_V3.md` §12).
+   off this section.
 8. **Anonymisation.** Every text field of the section is classified: a stream's addresses
    are rewritten by the anonymiser's text rewrite, the one the messages' bytes go through,
    so each still names the address its description states; the kinds are vocabulary. SSRCs,

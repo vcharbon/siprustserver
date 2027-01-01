@@ -42,13 +42,13 @@ use std::sync::Arc;
 const IDLE_PORT: u16 = 5090;
 
 /// Where this lane's media booking starts handing out RTP ports: the first
-/// active `m=` line of the first leg to offer takes exactly this one (§8.3
-/// `m=port`), which is what lets a rung name the port it expects on the wire.
+/// active `m=` line of the first leg to offer takes exactly this one
+/// (`m=port`), which is what lets a rung name the port it expects on the wire.
 const LANE_RTP_BASE: u16 = 40000;
 
 /// This ladder's lane: the upstream demo B2BUA on a paused clock. Its own name,
 /// not a deployment's — a document's `origin_lane` is compared against it, and
-/// two lanes sharing a token would silently stop downgrading (§9.1).
+/// two lanes sharing a token would silently stop downgrading.
 const DEMO_LANE: &str = "upstream-demo";
 
 use b2bua::limiter::http::HttpCallLimiter;
@@ -143,7 +143,7 @@ fn ruri_user(r: &pivot_schema::msg::Ref, composer: &DemoComposer) -> Option<Stri
     after_scheme.rsplit_once('@').map(|(user, _)| user.to_string())
 }
 
-/// The lane's number allocation for one document (§4.3, the driver's job): every
+/// The lane's number allocation for one document (the driver's job): every
 /// tier-2 POSITION the document names, bound to a number, plus every identity
 /// bound in each dial form it declares.
 ///
@@ -204,11 +204,11 @@ fn lane_numbers(plan: &Plan) -> (BTreeMap<String, String>, IdentityBindings) {
     (numbers, bindings)
 }
 
-/// What this lane egresses ONE attempt under (§4.3): the Request-URI user part
+/// What this lane egresses ONE attempt under: the Request-URI user part
 /// the system dials its callee at, the socket it dials, and the ring timer it
 /// arms before giving up.
 struct Egress {
-    /// The call this attempt belongs to: a directive is per CALL (§4.3).
+    /// The call this attempt belongs to: a directive is per CALL.
     call: String,
     identity: String,
     user: String,
@@ -218,7 +218,7 @@ struct Egress {
     no_answer_ms: Option<i64>,
 }
 
-/// The lane's egress for every attempt the document declares (§4.3).
+/// The lane's egress for every attempt the document declares.
 ///
 /// Position 0 of a branch is a RELAY: the caller dialled that callee and this
 /// lane's decision hands the user part straight through, so it reads the
@@ -342,24 +342,24 @@ struct Admission {
 /// sit from the dwells the document declares.
 ///
 /// The first two are properties of the SCENE, not of the case: `case.requires`
-/// is an informative capability token the interpreter never reads (§3.2), and
+/// is an informative capability token the interpreter never reads, and
 /// neither `calls` nor `flow` has a field for either. The rung states them, the
-/// driver lowers them into the decision backend's own vocabulary (§4.3), and the
+/// driver lowers them into the decision backend's own vocabulary, and the
 /// interpreter learns of neither.
 ///
-/// The tolerance is different in kind: it is a RUN-configuration knob (§9.2) the
+/// The tolerance is different in kind: it is a RUN-configuration knob the
 /// interpreter reads directly, and the driver reads it too — a dwell this lane
 /// cannot arm exactly is armed at the nearest value it can, and the difference
 /// has to fit the same window the run will judge the arrival by.
 #[derive(Clone, Default)]
 struct LaneDirectives {
     admission: Option<Admission>,
-    /// What performs the document's `inject` nodes (§6.6); none by default.
+    /// What performs the document's `inject` nodes; none by default.
     injector: Option<Arc<dyn pivot_interpreter::Injector>>,
     /// Activate the decision's REFER arm — the platform terminates a REFER
     /// (202 / 400 + `/call/refer`) rather than relaying it to the peer leg.
     local_refer: bool,
-    /// The ± window this run states around a timer-anchored dwell (§9.2).
+    /// The ± window this run states around a timer-anchored dwell.
     timing_tolerance_ms: u64,
     /// The defects this lane declares its system is known to produce.
     known_bugs: Vec<pivot_schema::known_bug::KnownBug>,
@@ -459,8 +459,8 @@ fn fixture(name: &str) -> Case {
     read_case(&base_dir.join(name), base_dir)
 }
 
-/// A case DIRECTORY (`<case-id>/scenario.json` plus `resources/`), which is the
-/// layout `PCAP2TEST_PIVOT_V3.md` §1 states. `PIVOT_CASE_DIRS` points the
+/// A case DIRECTORY (`<case-id>/scenario.json` plus `resources/`), the layout
+/// of every case on disk. `PIVOT_CASE_DIRS` points the
 /// external-case rungs at a library outside this crate, and each rung asks for
 /// its case by a descriptive name the library provides (a directory, or a link
 /// to one); the rung SKIPS LOUDLY when it is unset rather than passing on an
@@ -549,8 +549,8 @@ async fn replay_case(
 /// locally processed REFER.
 ///
 /// The whole run sequence — compile, arm the bundle writer, drive, commit — is
-/// `pivot_interpreter::replay`'s. What this driver assembles is lane knowledge
-/// (§4.3): numbers, bindings, egress directives, agents, the run config. The
+/// `pivot_interpreter::replay`'s. What this driver assembles is lane knowledge:
+/// numbers, bindings, egress directives, agents, the run config. The
 /// plan compiled here serves only that assembly; the entry point compiles its
 /// own from the same document.
 async fn replay_directed(
@@ -598,18 +598,12 @@ async fn replay_directed(
         ("uas1".to_string(), scene.bob.clone()),
     ]);
     agents.extend(extra_agents);
-    // §4.3 is the DRIVER's: bind each callee identity to the Request-URI
-    // userpart this lane's system will egress its leg under, and — where the
-    // call states a hunt — hand the system the route list that walks it.
     let egress = lane_egress(&plan, &composer, &identities, &agents);
     // EACH call's own egress directive — a hunt where its chain states one, a
     // single destination otherwise — carrying whatever the rung armed. Nothing
     // armed and no hunt: the lane states nothing at all, so the system's own
     // defaults decide, which is what most documents replay against.
     //
-    // Per CALL, never per run: a document with two calls dials two callees, and
-    // one directive serving both would deliver the second call to the first
-    // one's endpoint (§4.3).
     let mut per_call: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for call in &plan.document().calls {
         let directive = if directives.armed() {
@@ -647,9 +641,6 @@ async fn replay_directed(
         .fold(config, |config, hop| config.with_claim_number(&hop.identity, &hop.user));
     let config =
         directives.known_bugs.iter().fold(config, |config, bug| config.with_known_bug(*bug));
-    // A hunt is a lane DIRECTIVE on the call's OWN outbound INVITE (§4.3): the
-    // ordered attempt chain, in the decision backend's own plan vocabulary,
-    // stamped on the dial that opens that call and on nothing else.
     let config = per_call.iter().fold(config, |config, (call, value)| {
         config.with_call_header(call, "X-Api-Call", value.to_string())
     });

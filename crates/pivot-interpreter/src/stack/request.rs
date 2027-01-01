@@ -15,7 +15,7 @@ impl LegStack {
     /// Compose the dialog-opening request of an originating leg. The R-URI,
     /// From and To are the lane's tier-2 values; everything else is tier 1.
     ///
-    /// `cseq` is a `cseq-override` (§11): it BECOMES the leg's sequence number,
+    /// `cseq` is a `cseq-override`: it BECOMES the leg's sequence number,
     /// because RFC 3261 §12.2.1.1 numbers every later request from the dialog's
     /// own counter and the transaction this request opens is identified by what
     /// went out.
@@ -66,7 +66,7 @@ impl LegStack {
         Ok(request)
     }
 
-    /// Compose an in-dialog request. `cseq` is a `cseq-override` (§11) and
+    /// Compose an in-dialog request. `cseq` is a `cseq-override` and
     /// becomes the dialog's sequence number, as it does on a dialog-opening
     /// request. With no dialog a 2xx opened, it rides the leg's only early
     /// dialog, still ringing or, for any method but INVITE, ended by a non-2xx
@@ -146,8 +146,8 @@ impl LegStack {
     /// confirmation it rides an EARLY dialog, taking that fork's remote tag,
     /// remote target and route set: `early` names which, and a leg ringing one
     /// fork needs no name. Several forks and no name is a refusal — which
-    /// dialog an UPDATE rides decides which endpoint it reaches, and §14 has the
-    /// tool infer nothing.
+    /// dialog an UPDATE rides decides which endpoint it reaches, and the
+    /// run infers nothing.
     pub fn update(
         &mut self,
         early: Option<&str>,
@@ -258,9 +258,9 @@ impl LegStack {
     /// the BODY on the 2xx arm alone, which is where a delayed offer's answer
     /// travels (RFC 3261 §13.2.1). A non-2xx ACK is absorbed by the INVITE
     /// transaction and reaches no TU that could read one, so the document may
-    /// not store one there (§6.3) and this arm carries none.
+    /// not store one there and this arm carries none.
     ///
-    /// `cseq` is a `cseq-override` (§11) and changes ONLY the number the wire
+    /// `cseq` is a `cseq-override` and changes ONLY the number the wire
     /// carries: the INVITE this ACK acknowledges is still found by the
     /// response's own CSeq, and is still the transaction the emission rides.
     /// The 2xx arm alone honours it — a non-2xx ACK is composed by the INVITE

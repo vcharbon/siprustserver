@@ -23,7 +23,7 @@ fn ladder_of(raw: &str) -> Result<Schedule, String> {
 }
 
 /// A captured platform's ladder is not the RFC's, and where the document
-/// measured it the document wins (§6.9).
+/// measured it the document wins.
 #[test]
 fn a_measured_ladder_paces_by_the_documents_own_gaps() {
     let ladder = schedule_of(INVITE.as_bytes(), &[408, 17_480])
@@ -458,7 +458,7 @@ fn any_response_closes_an_invite_request() {
 }
 
 /// A CSeq number is unique only within a dialog, so a fork's other early
-/// dialog — same Call-ID, same CSeq, another To-tag — closes nothing (§6.5).
+/// dialog — same Call-ID, same CSeq, another To-tag — closes nothing.
 #[test]
 fn another_early_dialogs_answer_closes_nothing() {
     let ok = b"SIP/2.0 200 OK\r\nContact: <sip:fixture@192.0.2.98>\r\nCall-ID: c1\r\nTo: <sip:b@h>;tag=fork1\r\n\

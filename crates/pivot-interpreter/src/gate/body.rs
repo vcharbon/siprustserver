@@ -1,5 +1,5 @@
-//! What an expect states about the body it takes (`PCAP2TEST_PIVOT_V3.md`
-//! §8.3): the presence and container type an asserted expect gates its MATCH
+//! What an expect states about the body it takes:
+//! the presence and container type an asserted expect gates its MATCH
 //! on, and the body TYPE every expect holds the arrival to.
 //!
 //! The TYPE is the body's presence, its bare media type (`type/subtype`,

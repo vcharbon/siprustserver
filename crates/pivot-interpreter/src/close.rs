@@ -1,4 +1,4 @@
-//! The **generic close** (`PCAP2TEST_PIVOT_V3.md` §11.2): what a scripted
+//! The **generic close**: what a scripted
 //! endpoint owes when its SCRIPT ends before its CALL does.
 //!
 //! A run that cannot go on ends its script, not its call. The flow stops where
@@ -13,7 +13,7 @@
 //! **What the platform owes, the platform sends.** A leg that ANSWERED an INVITE
 //! never starts the teardown: the far side closes such a dialog and this end
 //! answers what arrives. A platform that then tears nothing down leaves the call
-//! up, and the settle contract (§10) says so — which is a finding about the
+//! up, and the settle contract says so — which is a finding about the
 //! system, not something a scripted peer papers over.
 //!
 //! **A run told to hang up closes from every leg** ([`Teardown::EachLeg`]): the
@@ -134,7 +134,7 @@ impl std::fmt::Display for Owed {
 
 /// What every leg the run recorded still owes. `own` names the Call-ID of the
 /// call a leg holds, its only one where absent. On any other, which a deviation
-/// stated beside it (§11), the leg owes no act of a dialog, only the answer or
+/// stated beside it, the leg owes no act of a dialog, only the answer or
 /// the ACK a transaction draws. `teardown` tells who ends the call held.
 pub fn obligations(
     recording: &Recording,

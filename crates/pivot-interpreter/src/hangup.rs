@@ -1,5 +1,5 @@
 //! What tells a run, from outside it, to stop its script where it stands and
-//! end its calls (§11.2).
+//! end its calls.
 
 use std::sync::Arc;
 use std::time::Duration;

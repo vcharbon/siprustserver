@@ -194,8 +194,7 @@ pub struct LegFigures {
     pub rtcp_sent: u64,
     #[serde(default)]
     pub rtcp_heard: u64,
-    /// The datagrams the system sent it that its path's translator kept out
-    /// (§12.3).
+    /// The datagrams the system sent it that its path's translator kept out.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub kept_out: u64,
     /// The RTP packets the system sent each stranger's socket of the leg that

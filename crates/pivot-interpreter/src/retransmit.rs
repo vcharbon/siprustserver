@@ -1,4 +1,4 @@
-//! The `retransmits` COUNT (`PCAP2TEST_PIVOT_V3.md` §6.9): the repeats of one
+//! The `retransmits` COUNT: the repeats of one
 //! message, beyond the first, that a `send` step emits and an `expect` step
 //! tolerates and counts.
 //!
@@ -6,16 +6,16 @@
 //! repeats, as a count. Four things follow, and this module is all of them:
 //!
 //! - **Pacing.** The document states HOW MANY repeats a step carries and,
-//!   where the capture measured them, the gaps between them (§6.9). Where it
+//!   where the capture measured them, the gaps between them. Where it
 //!   states none, a scripted peer paces its ladder the way RFC 3261 does —
 //!   Timer A for an INVITE (§17.1.1.2), Timer E for another request
 //!   (§17.1.2.2), §13.3.1.4 for a 2xx, §17.2.1 for another INVITE final, RFC
 //!   3262 §3 for a reliable provisional — on the one [`sip_retransmit::Schedule`]
 //!   the SUT rides (ADR-0032), so the oracle and the thing it confronts cannot
 //!   disagree about a schedule. A message with no ladder of its own is REFUSED
-//!   by name rather than paced by a default nobody wrote down (§14).
+//!   by name rather than paced by a default nobody wrote down.
 //! - **Drawing.** One ladder is neither paced nor refused: an auto ACK step's
-//!   count is DRAWN by the wire (§6.3). The UAC core sends one ACK per 2xx it
+//!   count is DRAWN by the wire. The UAC core sends one ACK per 2xx it
 //!   receives (RFC 3261 §13.2.2.4), so the count is measured against the
 //!   repeats of the final that transaction drew, and [`DrawnAcks`] holds the
 //!   pairing on [`scenario_harness::absorption`]'s own key.
@@ -144,7 +144,7 @@ struct StepLadder {
     /// peer's own and holds by construction, `Expect` is the SUT's.
     side: LadderSide,
     declared: u32,
-    /// The document's own gaps for this step (§6.9); empty where it stated none.
+    /// The document's own gaps for this step; empty where it stated none.
     intervals_ms: Vec<u64>,
     observed: u32,
     claimed: Vec<u8>,
@@ -155,7 +155,7 @@ struct StepLadder {
     closer: Closer,
     /// The dialog `claimed` belongs to. A CSeq number is unique only WITHIN a
     /// dialog, so a leg carrying two calls — or a fork's two early dialogs
-    /// (§6.5) — would otherwise let one closer end every ladder that shares its
+    /// — would otherwise let one closer end every ladder that shares its
     /// number. The tag is `None` where the claimed datagram states none: a
     /// dialog-forming request precedes every tag its responses carry.
     call_id: Option<String>,
@@ -409,7 +409,7 @@ impl StepLadder {
     }
 }
 
-/// Every step's retransmission ladder, declared against observed (§6.9).
+/// Every step's retransmission ladder, declared against observed.
 ///
 /// A step CLAIMS the datagram it emitted or matched; every later datagram on
 /// that leg that is the same message ([`sniff::same_message`]) is a repeat of
@@ -602,7 +602,7 @@ impl Repeats {
     }
 
     /// How many repeats ladder `i`'s emitter OWED, or `None` where nothing
-    /// states a number — §6.9's regimes, which differ in WHO paced the
+    /// states a number. The regimes differ in WHO paced the
     /// ladder and therefore in who says how long it is:
     ///
     /// | ladder | paced by | owes |
@@ -676,7 +676,7 @@ impl Repeats {
         })
     }
 
-    /// Every ladder the run counted, for the verdict (§6.9's counts, exposed) —
+    /// Every ladder the run counted, for the verdict —
     /// with the ladder's facts beside them: the document's own gaps, the dwell
     /// the closer ended it in, and, for the EXPECT side alone, the rungs an
     /// RFC-paced ladder of this message's class puts inside the window it had.

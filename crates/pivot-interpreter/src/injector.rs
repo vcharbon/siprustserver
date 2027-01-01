@@ -1,4 +1,4 @@
-//! The lane's injector (`PCAP2TEST_PIVOT_V3.md` §6.6): what performs an
+//! The lane's injector: what performs an
 //! `inject` node's action. The interpreter never executes an action; it hands
 //! the node to the injector once the node's `after` and `delay` hold, keeps
 //! the call running while it waits, and marks the node done on the answer, so

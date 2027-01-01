@@ -17,9 +17,12 @@ import { format, formatLine } from "./canonical.js"
 import { STRICT } from "./strict.js"
 
 /**
- * How a confronted difference classifies against a lane's rule lists, and for
- * a header row the lane's system declares in its header-delta file,
- * `declared`: visible, and passing.
+ * How a confronted difference classifies on a lane. `accepted`: a rule names it
+ * and the lists accept it forever. `known-bug`: a rule names it and this lane
+ * tolerates it against a ticket. `declared`: a header row the lane's system
+ * declares in its header-delta file. These three pass. `unlisted`: a rule names
+ * it and no list classes it. `unknown`: no rule names it. Both fail an
+ * enforcing run.
  */
 export const RecordClass = Schema.Literals(["accepted", "known-bug", "declared", "unlisted", "unknown"])
 export type RecordClass = typeof RecordClass.Type

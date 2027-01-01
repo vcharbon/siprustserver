@@ -1,4 +1,4 @@
-//! What an authored case expects of its media (§12.2), judged: how much of
+//! What an authored case expects of its media, judged: how much of
 //! each stream its listener heard against what it may hear, the streams that
 //! never played, and what reached a stranger; its digits are in `digits`, the
 //! numbering of what a leg hears in `leaps`. Each judges what a listener

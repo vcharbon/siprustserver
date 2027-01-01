@@ -62,8 +62,7 @@ Call-ID. The cost is that those rows never judge the proxy under test's own send
 `sip_pcap::rfc::relay` pairs a hit of a `RELAYABLE` rule with the same rule's hit on another leg
 of the call group, inside the copy's transaction, and names its origin. A live view is one
 bind's, so the live adapter pairs nothing across legs. The pairing's consumer is the replay
-document: `ts/pipeline` states the pair as a `sut` entry that `relays` the party's
-(`docs/PCAP2TEST_PIVOT_V3.md` §11.1).
+document: `ts/pipeline` states the pair as a `sut` entry that `relays` the party's.
 
 ### 4. The repeat mark answers each vantage's question
 

@@ -1,4 +1,4 @@
-//! Lane events (`PCAP2TEST_PIVOT_V3.md` §6.7g): what the lane observes off the
+//! Lane events: what the lane observes off the
 //! SIP wire, reported to the run so a `send` can wait on it.
 //!
 //! The tokens are the lane's: the run knows only which ones the lane reports

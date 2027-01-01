@@ -1,4 +1,4 @@
-//! The §5.1 arbitration between an armed expect and a `background` policy for one datagram.
+//! The arbitration between an armed expect and a `background` policy for one datagram.
 
 use tokio::time::Instant;
 
@@ -32,7 +32,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     ///
     /// Arbitration, never tolerance: the relaxed reading stands unless something
     /// ELSE on this leg could be the datagram's owner. Only a `background`
-    /// policy can be — a policy answers a METHOD outside the flow (§5.1) and
+    /// policy can be — a policy answers a METHOD outside the flow and
     /// never a response — and the one thing on the wire that tells the two
     /// readings apart is whether the datagram carries any of the vocabulary the
     /// step froze ([`gate::declared_headers_carried`]). Nothing contests a

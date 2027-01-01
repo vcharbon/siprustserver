@@ -12,7 +12,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// Whether the FLOW is waiting for this datagram on `leg`: a frontier
     /// expect whose budget has opened and whose discriminator it satisfies.
     ///
-    /// A `background` policy answers traffic OUTSIDE the flow (§5.1), and a step
+    /// A `background` policy answers traffic OUTSIDE the flow, and a step
     /// whose window is open is the flow. Both halves are load-bearing on a
     /// policy-answered method the system also RELAYS: the relayed request is
     /// call behaviour a scripted expect owns, while the same method arriving

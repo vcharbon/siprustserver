@@ -1,6 +1,6 @@
 //! The ACK a final the leg took is owed, and the answer to a non-INVITE
 //! request the leg took, sent past an earlier expect of the leg that never
-//! matches (§6.7h).
+//! matches.
 
 use super::*;
 

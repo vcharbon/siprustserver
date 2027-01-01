@@ -2,6 +2,9 @@
 //! composed message whose tier-1 lines the document states or leaves out, and
 //! `raw-message`, a datagram the document holds whole. What one may ask is
 //! judged here alone, for lint and the interpreter's plan both.
+//!
+//! Each goes out as one datagram. Over a stream, a `Content-Length` other than
+//! the body's moves where the peer reads the next message: unsupported.
 
 use sip_message::{sniff, HeaderName};
 

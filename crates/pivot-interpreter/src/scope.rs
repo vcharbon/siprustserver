@@ -1,4 +1,4 @@
-//! **Lane scoping** as the check sites apply it (`PCAP2TEST_PIVOT_V3.md` §9.1).
+//! **Lane scoping** as the check sites apply it.
 //!
 //! [`Scope::disposition`] holds the whole decision — the lane's configuration
 //! bound against the document's `origin_lane` — so a check site asks one

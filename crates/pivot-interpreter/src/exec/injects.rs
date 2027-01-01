@@ -1,4 +1,4 @@
-//! The run's `inject` nodes (§6.6): each handed to the lane's injector once its
+//! The run's `inject` nodes: each handed to the lane's injector once its
 //! `after` and dwell hold, its answer awaited beside the flow, so the call's
 //! legs keep their own traffic while the lane performs the action.
 

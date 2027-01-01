@@ -1,4 +1,4 @@
-//! The one **check vocabulary** (`PCAP2TEST_PIVOT_V3.md` §9), evaluated over a
+//! The one **check vocabulary**, evaluated over a
 //! matched message or over a deployment observable.
 //!
 //! `{ field, op, value }` where `op` is `eq`, `regex`, `exists` or `absent` and

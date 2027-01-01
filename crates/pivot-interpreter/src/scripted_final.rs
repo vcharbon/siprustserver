@@ -144,7 +144,7 @@ pub fn scripts_reject_ack(
 /// `took` took or was retired by: a pending (`!complete`) ACK `send` on the leg
 /// behind that step, before the next step sending an INVITE. An ACK in an
 /// `alt` branch that never runs stays pending, so it counts as scripted.
-/// `stray` is a final to an INVITE stated beside the leg's own (§11): its ACK
+/// `stray` is a final to an INVITE stated beside the leg's own: its ACK
 /// comes before the next final the leg takes, which the ACK behind is of.
 pub fn scripts_final_ack(
     steps: &[&CompiledStep],

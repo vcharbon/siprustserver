@@ -11,7 +11,7 @@ impl LegStack {
     ///
     /// **Which dialog it answers under.** A request already carrying a To-tag
     /// names its dialog and the response repeats it (RFC 3261 §12.1.1);
-    /// otherwise `early_tag` — the fork the step rides (§6.1) — answers, and a
+    /// otherwise `early_tag` — the fork the step rides — answers, and a
     /// leg with no fork answers under its own tag. A 2xx INVITE final under a
     /// fork's tag is the dialog that CONFIRMED, so the leg adopts it: the
     /// requests that follow ride the dialog that was answered, not the one the

@@ -321,7 +321,7 @@ fn an_answer_arms_beside_an_armed_alt() {
 /// Retiring a 100 hands its INVITE's final on only where an expect of that
 /// same transaction arms behind it. A CANCEL the leg has still to send stands
 /// between the 100 and the INVITE's 487, and a retired expect holds that 487
-/// back (§6.7c), so nothing of the transaction would take the final.
+/// back, so nothing of the transaction would take the final.
 #[test]
 fn retiring_a_100_arms_its_transaction_only_where_an_answer_of_it_stands_next() {
     let p = plan(&format!(
@@ -350,7 +350,7 @@ fn retiring_a_100_arms_its_transaction_only_where_an_answer_of_it_stands_next() 
 }
 
 /// RFC 3261 §13.2.2.4: the 2xx the leg took owes its ACK whatever arrival the
-/// leg still awaits on another transaction (§6.7h). The send behind the ACK
+/// leg still awaits on another transaction. The send behind the ACK
 /// keeps its place.
 #[test]
 fn the_ack_a_taken_2xx_owes_arms_past_an_unmatched_expect_in_front() {
@@ -405,7 +405,7 @@ fn answered_callee_awaiting_info() -> String {
 }
 
 /// RFC 3261 §17.2.2: a request the leg took is answered by its server
-/// transaction whatever arrival the leg still awaits on another (§6.7h): the
+/// transaction whatever arrival the leg still awaits on another: the
 /// 200 to the BYE arms past the INFO that never came.
 #[test]
 fn the_answer_to_a_request_the_leg_took_arms_past_an_unmatched_expect_in_front() {

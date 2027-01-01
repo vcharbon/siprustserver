@@ -1,4 +1,4 @@
-//! **Claiming** an inbound initial INVITE (`PCAP2TEST_PIVOT_V3.md` §5): which
+//! **Claiming** an inbound initial INVITE: which
 //! of the legs sharing one socket the arriving dialog belongs to.
 //!
 //! `claim` carries `by` and nothing else — which attempt an actor plays is

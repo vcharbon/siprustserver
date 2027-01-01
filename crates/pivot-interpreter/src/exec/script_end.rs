@@ -10,7 +10,7 @@ use crate::close::{self, Owed, Teardown};
 use crate::stack::reason_for;
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// A run that CANNOT GO ON ends its SCRIPT (§11.2).
+    /// A run that CANNOT GO ON ends its SCRIPT.
     ///
     /// The failure is untouched: raised with its site and its evidence, the
     /// datagram recorded verbatim, whatever this does. What it marks is only
@@ -32,14 +32,14 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// State the abandonment in the verdict: where the script stopped, what it
-    /// never ran, and what the close emitted in its place (§11.2).
+    /// never ran, and what the close emitted in its place.
     pub(super) fn state_abandonment(&mut self) {
         let Some(mut abandoned) = self.abandoned.take() else { return };
         abandoned.pending = self.instance.cursor().pending();
         self.instance.note_abandoned(abandoned);
     }
 
-    /// What every scripted leg still holds open (§10, §11.2) — the close's own
+    /// What every scripted leg still holds open — the close's own
     /// half of the settle condition, and the work of its next turn. Empty on a
     /// run whose script was not abandoned, and on one whose dialogs are all
     /// terminal. An INVITE awaiting its final is the settle floor's to hold
@@ -67,7 +67,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             .collect()
     }
 
-    /// One turn of the generic close (§11.2): every scripted leg that owes an
+    /// One turn of the generic close: every scripted leg that owes an
     /// emission puts exactly one on the wire.
     ///
     /// One per leg per turn deliberately — the obligation is re-read off the

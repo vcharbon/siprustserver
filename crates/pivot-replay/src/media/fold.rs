@@ -11,7 +11,7 @@
 //!   stated no address on the leg yet waits for one, and the wait is noted.
 //! - A later stream replaces what is left of the one before, under a new
 //!   SSRC (RFC 3550 §8), whichever of the leg's sockets each leaves from; one
-//!   that plays beside the others (§12.2) replaces only its own socket's.
+//!   that plays beside the others replaces only its own socket's.
 //! - A stranger's stream is no party's: it goes to the address the system
 //!   stated whatever the leg negotiated.
 //! - The endpoint obeys what the leg negotiated (RFC 3264 §5.1, §6.1): a

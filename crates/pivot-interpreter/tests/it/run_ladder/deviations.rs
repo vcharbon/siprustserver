@@ -37,14 +37,14 @@ async fn a_deviation_this_interpreter_cannot_emit_stops_the_run_before_the_wire(
     scene.finish().await;
 }
 
-/// Rung five, the EMISSION-PATH rung: the three deviation kinds §11 defines for
+/// Rung five, the EMISSION-PATH rung: the three deviation kinds for
 /// what an emission LOOKS like, in one call.
 ///
 /// - `verbatim-emission` on the opening INVITE: the stored block rides as the
 ///   document holds it — two `Accept` rows in order, `user-agent` and
 ///   `supported` in the lower case the document spells them, and a trailing
 ///   header that stays trailing. The tier-1 lines around it are still the
-///   stack's, because the document stores none of them (§8).
+///   stack's, because the document stores none of them.
 /// - `raw-order` on the re-INVITE: the same guarantee over the stored block,
 ///   asked for on its own, with a duplicate header opening and closing it.
 /// - `cseq-override` on the BYE, in its relative form: the re-INVITE's CSeq

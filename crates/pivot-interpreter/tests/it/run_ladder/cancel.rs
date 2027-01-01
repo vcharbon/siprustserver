@@ -126,7 +126,7 @@ fn invite_finals(legs: &BTreeMap<String, Vec<RecordedMessage>>) -> Vec<String> {
 /// The generic close's act ends a ladder as a scripted send does: leg B never
 /// answers the SUT's INVITE before its script is abandoned (it waits on an
 /// INFO that never comes), and the final the close composes for that INVITE
-/// (`PCAP2TEST_PIVOT_V3.md` §11.2: a request taken and never answered) is what
+/// (a request taken and never answered) is what
 /// closes the INVITE's Timer A ladder.
 #[tokio::test(start_paused = true)]
 async fn the_generic_close_ends_the_ladder_of_the_request_it_answers() {
@@ -250,7 +250,7 @@ fn cancelled_reinvite(scripts_ack: bool) -> Case {
     Case { document, base_dir }
 }
 
-/// The one failure a CANCEL no step scripts leaves: its own refusal (§6.7e).
+/// The one failure a CANCEL no step scripts leaves: its own refusal.
 fn assert_only_the_cancel_refused(failures: &[Failure], ladder: &[RecordedMessage]) {
     let refused = |f: &Failure| matches!(f, Failure::UnexpectedDatagram { arrived, .. } if format!("{arrived:?}").contains("CANCEL"));
     assert!(

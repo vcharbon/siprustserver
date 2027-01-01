@@ -1,4 +1,4 @@
-//! `${leg:<id>.local-hostport}` (`PCAP2TEST_PIVOT_V3.md` §8.1) is the address the
+//! `${leg:<id>.local-hostport}` is the address the
 //! leg's endpoint is bound at on the run, not the one the document states.
 
 use std::collections::BTreeMap;

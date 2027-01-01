@@ -1,4 +1,4 @@
-//! What CANCELS a scripted party's RFC finding (`PCAP2TEST_PIVOT_V3.md` §11.1):
+//! What CANCELS a scripted party's RFC finding:
 //! the document's own statement of the same violation, against the same party,
 //! on the same transaction. One concern: reading those statements off the
 //! document and matching a finding's offending datagram to one through the

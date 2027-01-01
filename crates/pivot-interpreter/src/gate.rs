@@ -1,5 +1,5 @@
 //! What an `expect` **gates on**, and what it does with a datagram that does
-//! not match (`PCAP2TEST_PIVOT_V3.md` §14 item 4).
+//! not match.
 //!
 //! Gating is structural and nothing else: op, leg alignment, the discriminator
 //! (`method`, or `status` plus `cseq-method`), and the budget. Then `check`
@@ -92,7 +92,7 @@ pub fn discriminates(step: &CompiledStep, inbound: &Inbound) -> GateVerdict {
     }
 }
 
-/// Whether the datagram rides the ANSWERED fork the step names (§6.1), under
+/// Whether the datagram rides the ANSWERED fork the step names, under
 /// both `check` modes as the discriminator is.
 ///
 /// A forking callee's early dialogs differ only by the To-tag it minted
@@ -123,7 +123,7 @@ pub fn rides_early_dialog(
     }
 }
 
-/// Whether the datagram rides the OBSERVED fork the step names (§6.1) — the
+/// Whether the datagram rides the OBSERVED fork the step names — the
 /// reading of `early` where the PEER minted the To-tag and the run learns it.
 ///
 /// Pure, exactly as [`rides_early_dialog`] is: it answers against the CURRENT
@@ -173,7 +173,7 @@ pub(crate) fn settles_the_invite(step: &CompiledStep) -> bool {
     }
 }
 
-/// The WHOLE content an asserted expect states, headers included (§6.4). Under
+/// The WHOLE content an asserted expect states, headers included. Under
 /// `record` the stored content is the recorded value and is matched against
 /// nothing — which is a document decision, never a lane's — and only its body
 /// type is held, after the match ([`body_type_finding`]).
@@ -183,8 +183,8 @@ pub(crate) fn settles_the_invite(step: &CompiledStep) -> bool {
 /// this gate before falling back to [`body_content_holds`]. What every declared
 /// header found is [`header_findings`], under either reading.
 ///
-/// `scope` is what makes an `assert` expect scopable at HEADER granularity
-/// (§9.1): a frozen header whose class does not gate here is left out of the
+/// `scope` is what makes an `assert` expect scopable at HEADER granularity:
+/// a frozen header whose class does not gate here is left out of the
 /// preference too, because a header this lane does not read is no evidence
 /// about which step the datagram belongs to.
 pub fn content_holds(
@@ -241,7 +241,7 @@ pub fn body_content_holds(
 ///
 /// `Finding::class` is what each one costs: an unclassified header gates and
 /// fails the run, one whose vocabulary this lane does not read is recorded
-/// informative (§9.1), and an existence check carries no class because
+/// informative, and an existence check carries no class because
 /// existence is not a vocabulary. A clock stamp is reported like any other —
 /// it leaves the MATCH, not the verdict.
 pub fn header_findings(
@@ -379,7 +379,7 @@ fn header_holds(
 ///
 /// Folded and not per-row, because the fold is the value: a row-wise pass would
 /// accept the message's rows as a SUPERSET of the step's, and a capability set
-/// our stack added is §6.4's finding, not an equivalence.
+/// our stack added is a finding, not an equivalence.
 fn folded_rows_hold(
     want: &Header,
     declared: &[Header],
@@ -400,7 +400,7 @@ fn folded_rows_hold(
     header_forms_equivalent(&want.name, present, &frozen)
 }
 
-/// The value a frozen header states, with its `${…}` substituted (§8.1) — the
+/// The value a frozen header states, with its `${…}` substituted — the
 /// same resolution a `send` gives the same text, so one token cannot mean two
 /// things on the two sides of a relay.
 ///

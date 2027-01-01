@@ -1,5 +1,5 @@
-//! Talks each too short to fail alone and gone one after another (the
-//! `media-silent` of `PCAP2TEST_PIVOT_V3.md` §12.2), in the cells of
+//! Talks each too short to fail alone and gone one after another
+//! (`media-silent`), in the cells of
 //! [`media_timeline`](crate::media_timeline): what counts as one silence,
 //! and how long it is.
 

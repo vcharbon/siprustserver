@@ -1,4 +1,4 @@
-//! **Background traffic** (`PCAP2TEST_PIVOT_V3.md` §5.1): the messages an actor
+//! **Background traffic**: the messages an actor
 //! answers outside the flow.
 //!
 //! A message matching a policy NEVER touches the flow cursor. It is answered per

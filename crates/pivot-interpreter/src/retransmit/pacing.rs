@@ -11,14 +11,14 @@ use sip_retransmit::{Class, Schedule};
 /// give-up a class's schedule carries, which is what a SUT SENDS to.
 const ENVELOPE: Duration = Duration::from_millis(32_000);
 /// The rung [`rungs_within`] stops counting at. The envelope is 64·T1 = 32 s
-/// (§6.9) and the slowest ladder inside it caps at T2, so no ladder anyone
+/// and the slowest ladder inside it caps at T2, so no ladder anyone
 /// counts reaches here; it bounds the walk, it does not shape it.
 const MAX_RUNGS: u32 = 64;
 
 /// The schedule a scripted `send` step paces its ladder by, or why it has
 /// none.
 ///
-/// The document's own gaps where it states them (§6.9), one per rung: a
+/// The document's own gaps where it states them, one per rung: a
 /// captured platform's ladder need not be the RFC's — an implementation may
 /// configure any T1 (RFC 3261 §17.1.1.1) — and a fraction of T1 of error is
 /// enough to put a reliable provisional's rung on the far side of the PRACK
@@ -29,11 +29,11 @@ const MAX_RUNGS: u32 = 64;
 ///
 /// Otherwise the RFC's own schedule for the class the datagram rides
 /// ([`class_of`]). A class that rides no timer of its own is REFUSED by name
-/// rather than paced by a default nobody wrote down (§14): an ACK is re-sent
+/// rather than paced by a default nobody wrote down: an ACK is re-sent
 /// once per 2xx received, an unreliable provisional at the transaction user's
 /// discretion, a non-INVITE final only on a repeat of its request — except on
 /// an auto ACK step, whose count [`super::DrawnAcks`] draws from the wire instead of
-/// pacing (§6.3). A document that stated the gaps has answered the objection,
+/// pacing. A document that stated the gaps has answered the objection,
 /// whatever the class.
 pub fn schedule_of(wire: &[u8], measured: &[u64]) -> Result<Schedule, String> {
     if !measured.is_empty() {

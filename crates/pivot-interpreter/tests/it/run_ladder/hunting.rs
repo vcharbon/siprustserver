@@ -89,7 +89,7 @@ async fn rung_three_a_reroute_draft_hunts_past_a_busy_destination() {
 /// answers, the ring timer the lane armed from the document's own
 /// `no_answer_ms` fires, the system CANCELs that attempt and hunts on.
 ///
-/// The dwell is the DOCUMENT's (§4.1): the driver hands its `no_answer_ms` to the
+/// The dwell is the DOCUMENT's: the driver hands its `no_answer_ms` to the
 /// route as stated and nothing else picks it, and it runs from the attempt's
 /// first 18x. On a paused runtime the callee simply stays silent, so the only
 /// thing that can end the ring is the system's own timer.
@@ -161,7 +161,7 @@ async fn rung_three_a_no_answer_draft_rings_out_and_hunts_on() {
 }
 
 /// Rung three, the SUB-SECOND ring: a `no_answer_ms` the route decision arms
-/// to the millisecond, replayed under a stated timing tolerance (§9.2).
+/// to the millisecond, replayed under a stated timing tolerance.
 ///
 /// A captured platform states its ring where its timer actually fired —
 /// 15 139 ms here, not a round 15 000 — and the route decision carries it as

@@ -5,7 +5,7 @@ use super::*;
 
 /// Rung three, over an authored case LIBRARY outside this crate: a draft, its
 /// own `resources/`, and nothing about it rewritten. **The lane-scoping
-/// exemplar** (§9.1) and the `rfc_violations` one (§11.1).
+/// exemplar** and the `rfc_violations` one.
 ///
 /// A draft's SIP choreography — fifteen steps over two legs, a CANCEL crossing
 /// the answer, an order-free teardown pair — runs to completion against a real
@@ -242,10 +242,6 @@ async fn rung_three_an_info_intake_transfer_finds_no_intake_on_this_lane() {
     };
     assert_eq!(leg, "A", "the INFO was relayed to the caller");
     assert!(matches!(arrived, Arrived::Request { method, .. } if method == "INFO"), "{arrived}");
-    // The relay stopped nothing: the run went on recording what arrived until
-    // the 200 to the INFO that never comes ran out its budget — which is what
-    // ends the script (§11.2), so the finding is the WHOLE gap and not its first
-    // packet.
     assert!(
         outcome
             .verdict
@@ -280,10 +276,10 @@ async fn rung_three_an_info_intake_transfer_finds_no_intake_on_this_lane() {
 ///
 /// The draft's transferor REFERs with a deliberately unclosed name-addr
 /// (`malformed-header` deviation d1) whose number is `${num:transferee:e164}` —
-/// a registry identity NO attempt dials, so it exists only because §4.3 binds
+/// a registry identity NO attempt dials, so it exists only because the lane binds
 /// every declared identity. The draft asserts 400, which is an answer only a
 /// platform that terminates the REFER can give: the rung ARMS local REFER
-/// processing on this lane (§4.3 — the document states the flow, the runner
+/// processing on this lane (the document states the flow, the runner
 /// states the scene), because a platform that relays REFER on would hand the
 /// header to the caller instead of answering it.
 #[tokio::test(start_paused = true)]

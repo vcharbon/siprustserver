@@ -1,4 +1,4 @@
-//! The lane's number allocation (`PCAP2TEST_PIVOT_V3.md` §4.3): every tier-2
+//! The lane's number allocation: every tier-2
 //! POSITION the document names bound to a number, plus every identity bound in
 //! each dial form it declares.
 //!

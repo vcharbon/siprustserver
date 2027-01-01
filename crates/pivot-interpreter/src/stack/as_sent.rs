@@ -1,5 +1,5 @@
 //! What a leg learns from a message it sent as the document states it, read
-//! back off the wire (`PCAP2TEST_PIVOT_V3.md` §11).
+//! back off the wire.
 
 use sip_message::generators::StackDialog;
 use sip_message::{HeaderName, Method, SipMessage, SipRequest, SipResponse};

@@ -1,4 +1,4 @@
-//! The retransmission ladders a run paces, draws and counts (§6.3, §6.9).
+//! The retransmission ladders a run paces, draws and counts.
 
 use pivot_schema::bundle::{Dir, Failure};
 use scenario_harness::absorption::{ack_key_of_ack, ack_key_of_final, AckKey};
@@ -14,7 +14,7 @@ use crate::retransmit::DrawnAck;
 use crate::scope::Finding;
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// Emit one more copy of an ACK that a repeat of its final drew (§6.3): the
+    /// Emit one more copy of an ACK that a repeat of its final drew: the
     /// SAME datagram on the SAME client transaction, since RFC 3261 §13.2.2.4
     /// owes one ACK per 2xx received and every one of them answers the INVITE
     /// the first 2xx armed.
@@ -62,7 +62,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.draw_ack(&ack).await
     }
 
-    /// Book a send step's declared retransmission ladder (§6.9): `count` more copies of the
+    /// Book a send step's declared retransmission ladder: `count` more copies of the
     /// same bytes, each at the instant `schedule` paces it, counting from the copy just sent,
     /// or none where `schedule` has no rung. The loop emits them; nothing here waits.
     ///
@@ -149,12 +149,10 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
     }
 
-    /// The ladders the run counted (§6.9), into the verdict — and a ladder that
+    /// The ladders the run counted, into the verdict — and a ladder that
     /// is not the one its emitter owed is a failure, on every lane: a
     /// retransmission count is a protocol fact, never a lane's vocabulary.
     pub(super) fn reconcile_retransmits(&mut self) {
-        // The run's own end bounds a ladder nothing closed (§6.9): it ran until
-        // the run stopped, and that is the window its rungs are owed inside.
         let run_end_us = self.now_us();
         let notes = self.repeats.notes(run_end_us);
         for failure in self.repeats.mismatches(run_end_us) {
@@ -164,12 +162,12 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 }
 
-/// The dialog an auto ACK step's DRAWN ladder is keyed on (§6.3), or `None`
+/// The dialog an auto ACK step's DRAWN ladder is keyed on, or `None`
 /// wherever no copy is drawn.
 ///
 /// Three conditions: only an ACK is drawn (every other message has an RFC
 /// ladder to ride), only an `auto` step's is (the stack owns the ACK), and only
-/// one the document MARKS with `cseq` (§6.3 — a copy answers a repeat of one
+/// one the document MARKS with `cseq` (a copy answers a repeat of one
 /// transaction's final).
 pub(super) fn drawn_key(step: &CompiledStep, message: &SipMessage) -> Option<AckKey> {
     if !step.auto || step.msg.cseq.is_none() {

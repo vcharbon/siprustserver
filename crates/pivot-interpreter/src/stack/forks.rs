@@ -20,7 +20,7 @@ impl LegStack {
     /// composed on what that dialog held. An INVITE never rides an ended one:
     /// after a non-2xx final it offers a new call, not a re-INVITE (§12.3,
     /// §14). None and several are refusals: which dialog a request rides
-    /// decides which endpoint it reaches, and §14 has the tool infer nothing.
+    /// decides which endpoint it reaches, and the run infers nothing.
     pub(super) fn early_tag_for(
         &self,
         early: Option<&str>,

@@ -1,6 +1,10 @@
 //! What an authored case states of its media and no capture does: where a
 //! stream leaves from, which numbering it carries, what of it must be heard,
 //! and the sockets and expectations of a leg.
+//!
+//! Limits: one codec a leg, so no case changes payload type in mid call; a
+//! telephone event is cut where the stream after it goes on in its numbering;
+//! judged by packets, two sockets saying one SSRC at once are not told apart.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

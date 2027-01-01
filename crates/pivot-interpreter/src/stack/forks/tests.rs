@@ -180,7 +180,7 @@ fn a_caller_opens_one_early_dialog_per_fork_that_rings_it() {
     assert_eq!(uac.early_rseq("B-early-f2"), Some(7001));
 }
 
-// ── the in-dialog drive (§6.1) ──────────────────────────────────────────
+// ── the in-dialog drive ──────────────────────────────────────────
 
 /// A UAS ringing two forks, each under its own tag and RSeq.
 fn forking(leg: &str) -> (LegStack, SipRequest) {
@@ -275,7 +275,7 @@ fn a_caller_s_update_on_its_one_early_dialog_needs_no_name() {
     assert_eq!(update.cseq().seq(), 2, "the caller's INVITE was its CSeq 1");
 }
 
-/// §14: the tool infers nothing. A leg ringing two forks and an UPDATE
+/// The tool infers nothing. A leg ringing two forks and an UPDATE
 /// naming neither is a refusal — which fork it rides decides who receives
 /// it — and so is a fork the leg never rang.
 #[test]

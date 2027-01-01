@@ -388,7 +388,7 @@ pub fn lint_gate(text: &str, base_dir: &Path, strict: bool) -> Result<(), Failur
 }
 
 /// The compiled run configuration a lane hands the interpreter: the lane's own
-/// facts (name, clock, ingress) plus the spec's §4.3 overlay, verbatim.
+/// facts (name, clock, ingress) plus the spec's overlay, verbatim.
 pub fn run_config(
     lane_name: &str,
     clock: ClockMode,

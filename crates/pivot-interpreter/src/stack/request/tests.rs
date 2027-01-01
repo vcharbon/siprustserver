@@ -82,7 +82,7 @@ fn established(leg: &str) -> LegStack {
     uas
 }
 
-/// §6.1: an in-dialog request rides the dialog the leg ALREADY owns. A
+/// An in-dialog request rides the dialog the leg ALREADY owns. A
 /// re-INVITE, an UPDATE and an INFO are one dialog's traffic, not three, so
 /// none of them mints a second Call-ID or a second pair of tags.
 #[test]
@@ -126,7 +126,7 @@ fn a_leg_continues_its_own_cseq_space_whatever_the_peer_numbers() {
     assert_eq!(third.cseq().seq(), 3, "the peer's numbering is not this side's");
 }
 
-/// A `cseq-override` (§11) BECOMES the leg's sequence number: RFC 3261
+/// A `cseq-override` BECOMES the leg's sequence number: RFC 3261
 /// §12.2.1.1 numbers every later request from the dialog's own counter, so
 /// a jump the document states carries forward instead of being undone by
 /// the next request.
@@ -341,7 +341,7 @@ fn the_ack_to_a_re_invite_s_2xx_carries_the_re_invite_s_cseq() {
     assert_eq!(ack.method(), Method::Ack);
 }
 
-/// A `cseq-override` (§11) on the ACK to a 2xx puts the captured number on
+/// A `cseq-override` on the ACK to a 2xx puts the captured number on
 /// the wire while the ACK still acknowledges the INVITE the response
 /// answered: the transaction is found by the RESPONSE's CSeq, so the leg
 /// owes no ACK afterwards and its own counter has not moved.

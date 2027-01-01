@@ -135,7 +135,7 @@ fn ids(steps: &[String]) -> Vec<&str> {
     steps.iter().map(String::as_str).collect()
 }
 
-/// Two transactions armed together (§6.7c): the INVITE's 600 and the
+/// Two transactions armed together: the INVITE's 600 and the
 /// PRACK's 481. A 200 to the PRACK is charged to the PRACK's expect — the
 /// transaction it rides — whatever stands first on the leg; that expect is
 /// retired, the INVITE's is untouched, and the run goes on.

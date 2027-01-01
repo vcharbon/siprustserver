@@ -1,4 +1,4 @@
-//! The lane's injector (§6.6): an `inject` node is handed over once its `after`
+//! The lane's injector: an `inject` node is handed over once its `after`
 //! and `delay` hold, the call stays up while the lane performs it, and what is
 //! ordered `after` it waits for the answer. A refusal or a silence fails the
 //! run by name, and the close still ends the call.
@@ -183,7 +183,7 @@ async fn an_inject_is_handed_over_after_its_dwell_with_its_target() {
     call_ended(scene).await;
 }
 
-/// **A refused inject fails the run in the lane's words** (§11.2): the script
+/// **A refused inject fails the run in the lane's words**: the script
 /// ends at `i1`, and the close ends the call the script had established.
 #[tokio::test(start_paused = true)]
 async fn a_refused_inject_fails_the_run_by_name_and_the_close_ends_the_call() {

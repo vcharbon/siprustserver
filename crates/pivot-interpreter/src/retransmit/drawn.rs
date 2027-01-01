@@ -1,4 +1,4 @@
-//! The ACKs a repeat of a final draws (§6.3), held per dialog.
+//! The ACKs a repeat of a final draws, held per dialog.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -19,7 +19,7 @@ pub struct DrawnAck {
     pub declared: bool,
 }
 
-/// The ACK ladders the WIRE draws (§6.3): one ACK per repeat of the 2xx the
+/// The ACK ladders the WIRE draws: one ACK per repeat of the 2xx the
 /// step's transaction drew, keyed on the dialog
 /// [`scenario_harness::absorption`]'s own core keys its ACK cache by.
 ///

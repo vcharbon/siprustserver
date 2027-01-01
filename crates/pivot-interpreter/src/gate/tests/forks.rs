@@ -1,5 +1,4 @@
-//! The fork gate: which early dialog a datagram rides, minted or observed
-//! (`PCAP2TEST_PIVOT_V3.md` §6.1).
+//! The fork gate: which early dialog a datagram rides, minted or observed.
 
 use super::*;
 

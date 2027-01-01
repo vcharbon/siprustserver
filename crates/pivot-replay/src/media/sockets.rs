@@ -1,4 +1,4 @@
-//! The sockets a leg's party holds beside its own (§12.2), as they came out
+//! The sockets a leg's party holds beside its own, as they came out
 //! of the run, and what the figures ask of them all: where the party hears,
 //! which socket a stream left from, and one tape over the sockets it hears
 //! on. A stranger's socket is no party's: what reaches it, its party never
