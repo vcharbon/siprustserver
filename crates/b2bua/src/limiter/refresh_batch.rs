@@ -4,31 +4,30 @@
 //! the call's turn goes on: no call waits on a refresh. One sender
 //! ([`RefreshBatch::run`]) sends, one tick after a key fell due (the
 //! configured tick, shortened to fit the lease: [`LimiterLease`]), every key
-//! due, [`RefreshBatchConfig::max`] keys per request, one request at a time,
-//! under the client's refresh budget, each carrying the set its call last
-//! learnt it holds. Each call's answer that changes or concerns the call
-//! ([`RefreshAnswered`]: every outcome but `Extended`, and an `Extended` one
-//! stating another set than the one sent) is handed back to the call, which
-//! applies it on its own turn.
+//! due, [`RefreshBatchConfig::max`] keys and a bounded body per request, one
+//! request at a time, under the client's refresh budget, each carrying the set
+//! its call last learnt it holds. Each call's answer that changes or concerns
+//! the call ([`RefreshAnswered`]: every outcome but `Extended`, and an
+//! `Extended` one stating another set than the one sent) is handed back to the
+//! call, which applies it on its own turn.
 //!
 //! A key marked again while due keeps its place and its expiry, and takes the
 //! latest held set, unless that mark carries none: a set the batch holds for
 //! the key, waiting or in flight, is never replaced by an empty one. A
-//! request with no usable answer puts its keys
-//! back, and the next round waits the batch's backoff: a tick, or longer once
-//! the doubling from `BACKOFF_INITIAL` passes it, up to `BACKOFF_MAX`;
-//! an answered request ends it. The limiter is one endpoint, so the backoff
-//! is the batch's, not the entry's. Bounds: an entry due for one lease from
-//! its first mark is given up (the call's own refresh marks it again every
-//! period), the lease being the limiter's as the worker last learnt it
-//! ([`LimiterLease`]); a mark onto a full batch gives up the oldest entry
-//! waiting, and the release of a call forgets its entry, so an ended call's set is never
-//! refreshed after its release was queued; all three are counted. An entry is
-//! a key, its call and its held set. The batch is not replicated:
-//! a worker that dies loses it, a call a peer materialises marks itself, and
-//! the peer that reads the worker gone marks its other calls with no set
-//! (`router::survivor_refresh`): such a refresh only extends, and its answer
-//! is handed to no call.
+//! request with no usable answer puts its keys back: they wait behind the
+//! others and leave in smaller requests, behind a backoff of a tick or more
+//! (`limiter::send_order`). The limiter is one endpoint, so the backoff is the
+//! batch's, not the entry's. A call it refuses alone is given up after a few
+//! tries. Bounds: an entry due for one lease from its first mark is given up
+//! (the call's own refresh marks it again every period), the lease being the
+//! limiter's as the worker last learnt it ([`LimiterLease`]); a mark onto a
+//! full batch gives up the oldest entry waiting, and the release of a call
+//! forgets its entry, so an ended call's set is never refreshed after its
+//! release was queued; each is counted. An entry is a key, its call and its
+//! held set. The batch is not replicated: a worker that dies loses it, a call a
+//! peer materialises marks itself, and the peer that reads the worker gone
+//! marks its other calls with no set (`router::survivor_refresh`): such a
+//! refresh only extends, and its answer is handed to no call.
 //!
 //! `RefreshBatch::hold` and `RefreshBatch::resume` are the seam the
 //! worker's circuit breaker drives: while held nothing is sent, entries are
@@ -46,20 +45,16 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::config::B2buaConfig;
+use crate::limiter::body_bytes::refresh_bytes;
 use crate::limiter::lease::LimiterLease;
 use crate::limiter::release_queue::lease_changed;
+use crate::limiter::send_order::{Next, SendOrder};
 use crate::limiter::{
     CallLimiter, LimiterHeld, RefreshAnswer, RefreshCall, RefreshOutcome, RefreshReply,
 };
 use crate::metrics::{B2buaMetrics, LimiterTask, RefreshGiveUp};
 use b2bua_sdk::event::CallEvent;
 use shared_loop::AbortOnDrop;
-
-/// The backoff after the first unanswered request (a tick when shorter).
-const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
-
-/// The longest wait between two rounds while the limiter keeps failing.
-const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 /// The batch's pace and bounds.
 #[derive(Clone)]
@@ -168,32 +163,46 @@ struct Entry {
 
 impl Entry {
     /// The entry's place in [`Due::order`].
-    fn place(&self) -> (Instant, u64) {
+    fn place(&self) -> Place {
         (self.first_marked_at, self.seq)
     }
 }
 
-#[derive(Default)]
+/// A key's first mark, then the mark that placed its entry.
+type Place = (Instant, u64);
+
 struct Due {
     by_key: HashMap<String, Entry>,
     /// Keys by first mark, then by mark: the first expires first, and is the
     /// oldest.
-    order: BTreeMap<(Instant, u64), String>,
+    order: BTreeMap<Place, String>,
+    /// What the next request carries.
+    sends: SendOrder<Place>,
     next_seq: u64,
     /// The entries of the request in flight, by key. A failed request puts
     /// back those still here; a forget removes its key from here too.
     in_flight: HashMap<String, Entry>,
     /// A breaker holds the batch: nothing is sent.
     held: bool,
-    /// The batch resumed: the next round leaves without waiting.
+    /// The batch resumed, or its sender restarted: the next round leaves
+    /// without waiting.
     send_now: bool,
-    /// Consecutive unanswered requests.
-    failures: u32,
-    /// The next round waits until this instant (set by an unanswered request).
-    retry_at: Option<Instant>,
 }
 
 impl Due {
+    /// Nothing due, requests of at most `max` keys.
+    fn new(max: usize) -> Self {
+        Self {
+            by_key: HashMap::new(),
+            order: BTreeMap::new(),
+            sends: SendOrder::new(max),
+            next_seq: 0,
+            in_flight: HashMap::new(),
+            held: false,
+            send_now: false,
+        }
+    }
+
     fn len(&self) -> usize {
         self.by_key.len() + self.in_flight.len()
     }
@@ -235,12 +244,13 @@ impl RefreshBatch {
         metrics: B2buaMetrics,
         answers: impl Fn(RefreshAnswered) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        let due = Mutex::new(Due::new(config.max));
         Arc::new(Self {
             limiter,
             config,
             metrics,
             answers: Box::new(answers),
-            due: Mutex::new(Due::default()),
+            due,
             wake: Notify::new(),
             resumed: Notify::new(),
         })
@@ -268,11 +278,12 @@ impl RefreshBatch {
             return;
         }
         while due.len() >= self.config.cap {
-            let Some((_, oldest)) = due.order.pop_first() else {
+            let Some((place, oldest)) = due.order.pop_first() else {
                 // Every entry is in flight: this mark is the one given up.
                 self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Cap);
                 return;
             };
+            due.sends.remove(&place);
             due.by_key.remove(&oldest);
             self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Cap);
         }
@@ -282,6 +293,7 @@ impl RefreshBatch {
         let first_marked_at = due.in_flight.get(key).map_or(now, |e| e.first_marked_at);
         let entry =
             Entry { call_ref: call_ref.to_string(), held: held.clone(), seq, first_marked_at };
+        due.sends.add(entry.place());
         due.insert(key.to_string(), entry);
         self.publish(&due);
         drop(due);
@@ -293,7 +305,11 @@ impl RefreshBatch {
     /// it back.
     pub(crate) fn forget(&self, key: &str) {
         let mut due = self.lock();
-        let waiting = due.by_key.remove(key).map(|entry| due.order.remove(&entry.place()));
+        let waiting = due.by_key.remove(key);
+        if let Some(entry) = &waiting {
+            due.order.remove(&entry.place());
+            due.sends.remove(&entry.place());
+        }
         let in_flight = due.in_flight.remove(key);
         if waiting.is_some() || in_flight.is_some() {
             self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Released);
@@ -321,8 +337,8 @@ impl RefreshBatch {
             let mut due = self.lock();
             due.held = false;
             due.send_now = true;
-            due.failures = 0;
-            due.retry_at = None;
+            let Due { order, sends, .. } = &mut *due;
+            sends.limiter_is_back(|place| order.contains_key(place));
         }
         self.wake.notify_one();
         self.resumed.notify_one();
@@ -330,13 +346,15 @@ impl RefreshBatch {
 
     /// The supervised sender, until the task is aborted with the worker. A
     /// sender that panics is logged, counted and started again; what it was
-    /// sending is put back, and leaves one tick later.
+    /// sending is put back, as behind no answer, and the other keys due leave at
+    /// once.
     pub async fn run(self: Arc<Self>) {
         loop {
             let mut sender = AbortOnDrop(observe::spawn_keeping_node(self.clone().send()));
             match (&mut sender.0).await {
                 Err(e) if e.is_panic() => {
-                    self.put_back();
+                    self.unanswered();
+                    self.lock().send_now = true;
                     self.metrics.limiter().count_task_restart(LimiterTask::RefreshSender);
                     tracing::error!(
                         due = self.due(),
@@ -348,19 +366,19 @@ impl RefreshBatch {
         }
     }
 
-    /// Wait for a key due, collect for one tick or the backoff (cut short by
-    /// a resume), then send every key due; a request with no usable answer
-    /// ends the round and backs off, and its keys wait for the next.
+    /// Wait for a key that may leave (a mark, a resume, the end of a backoff; a
+    /// change of the lease moves the first entry's deadline), collect for one
+    /// tick (cut short by a resume, and none behind a backoff), then send every
+    /// key that may leave; a request with no usable answer backs off, and its
+    /// keys wait for a later round ([`SendOrder`]). A refused request's keys go
+    /// again in the same round, but a key refused alone.
     async fn send(self: Arc<Self>) {
         let mut lease = self.config.lease.changes();
         loop {
-            while !self.sendable() {
-                // Nothing to send: wait for a key, a resume, the first
-                // entry's deadline or a change of the lease that moves it.
-                let deadline = self.first_deadline();
+            while let Some(until) = self.unsendable() {
                 tokio::select! {
                     _ = self.wake.notified() => {}
-                    _ = sleep_until(deadline) => {}
+                    _ = sleep_until(until) => {}
                     _ = lease_changed(&mut lease) => {}
                 }
             }
@@ -369,21 +387,21 @@ impl RefreshBatch {
             while let Some(calls) = self.take() {
                 match self.limiter.refresh(&calls).await {
                     RefreshAnswer::Answered(replies) => self.settle(&calls, replies),
-                    RefreshAnswer::Unavailable => {
-                        self.put_back();
-                        self.back_off();
-                        break;
-                    }
+                    RefreshAnswer::Unavailable => self.unanswered(),
+                    RefreshAnswer::Refused => self.refused(),
                 }
             }
         }
     }
 
-    /// Wait one tick, or until the backoff ends, or less when the batch
-    /// resumes.
+    /// Wait one tick, or not at all behind a backoff that ended, or less when
+    /// the batch resumes.
     async fn wait_round(&self) {
-        let until =
-            self.lock().retry_at.unwrap_or_else(|| sip_clock::deadline::from_now(self.tick()));
+        let tick = sip_clock::deadline::from_now(self.tick());
+        let until = match self.lock().sends.next() {
+            Next::At(ended) => ended,
+            Next::Now | Next::Never => tick,
+        };
         let resumed = async {
             while !self.lock().send_now {
                 self.resumed.notified().await;
@@ -395,20 +413,34 @@ impl RefreshBatch {
         }
     }
 
-    /// One more unanswered request: no round before the next backoff step,
-    /// and never before a tick.
-    fn back_off(&self) {
+    /// The request in flight got no answer: its keys wait behind a backoff, a
+    /// tick at least.
+    fn unanswered(&self) {
+        let tick = self.tick();
         let mut due = self.lock();
-        due.failures = due.failures.saturating_add(1);
-        let wait = backoff(due.failures).max(self.tick());
-        due.retry_at = Some(sip_clock::deadline::from_now(wait));
+        due.sends.unanswered(tick);
+        self.put_back(&mut due);
     }
 
-    /// When the first entry waiting is given up under the current lease.
-    fn first_deadline(&self) -> Option<Instant> {
-        let due = self.lock();
-        let kept = self.config.lease.current();
-        due.order.first_key_value().map(|((first_marked_at, _), _)| *first_marked_at + kept)
+    /// The limiter refused the request in flight: its keys wait again, but one
+    /// it refuses alone for the last time, given up.
+    fn refused(&self) {
+        let tick = self.tick();
+        let mut due = self.lock();
+        if due.sends.refused(tick).is_some() {
+            self.give_up_refused(&mut due);
+        } else {
+            self.put_back(&mut due);
+        }
+    }
+
+    /// Give up the request in flight, a key the limiter refuses alone.
+    fn give_up_refused(&self, due: &mut Due) {
+        for _ in std::mem::take(&mut due.in_flight) {
+            self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::Refused);
+            tracing::warn!("the limiter refuses this call's refresh; it is given up");
+        }
+        self.publish(due);
     }
 
     /// The tick under the current lease.
@@ -416,27 +448,45 @@ impl RefreshBatch {
         self.config.lease.refresh_tick(self.config.tick)
     }
 
-    /// Whether a key is due and the batch not held.
-    fn sendable(&self) -> bool {
+    /// `None` when a key may leave now; else until when none does, without a
+    /// wake: the end of a backoff, unless the batch is held, or the first
+    /// entry's deadline, forever without one.
+    fn unsendable(&self) -> Option<Option<Instant>> {
         let mut due = self.lock();
-        self.expire(&mut due, Instant::now());
-        !due.held && !due.by_key.is_empty()
+        let now = Instant::now();
+        self.expire(&mut due, now);
+        let kept = self.config.lease.current();
+        let deadline = due.order.first_key_value().map(|((marked, _), _)| *marked + kept);
+        if due.held {
+            return Some(deadline);
+        }
+        match due.sends.next() {
+            Next::Now => None,
+            Next::At(at) if at <= now => None,
+            Next::At(at) => Some(Some(deadline.map_or(at, |deadline| at.min(deadline)))),
+            Next::Never => Some(deadline),
+        }
     }
 
-    /// Up to [`RefreshBatchConfig::max`] keys due, oldest first, moved in
-    /// flight; `None` when nothing is due or the batch is held.
+    /// The keys one request carries ([`SendOrder`]), moved in flight; `None`
+    /// when none may leave or the batch is held.
     fn take(&self) -> Option<Vec<RefreshCall>> {
         let mut due = self.lock();
         self.expire(&mut due, Instant::now());
-        if due.held || due.by_key.is_empty() {
+        if due.held {
             return None;
         }
-        let mut calls = Vec::new();
-        while calls.len() < self.config.max {
-            let Some((_, key)) = due.order.pop_first() else { break };
-            let Some(entry) = due.by_key.remove(&key) else { continue };
+        let Due { by_key, order, sends, in_flight, .. } = &mut *due;
+        let places = sends.take(|place| {
+            let key = order.get(place)?;
+            by_key.get(key).map(|entry| refresh_bytes(key, &entry.held))
+        })?;
+        let mut calls = Vec::with_capacity(places.len());
+        for place in places {
+            let Some(key) = order.remove(&place) else { continue };
+            let Some(entry) = by_key.remove(&key) else { continue };
             calls.push(RefreshCall { key: key.clone(), held: entry.held.clone() });
-            due.in_flight.insert(key, entry);
+            in_flight.insert(key, entry);
         }
         Some(calls)
     }
@@ -451,8 +501,7 @@ impl RefreshBatch {
         let mut handed = Vec::new();
         {
             let mut due = self.lock();
-            due.failures = 0;
-            due.retry_at = None;
+            due.sends.answered();
             for (call, RefreshReply { outcome, held }) in calls.iter().zip(replies) {
                 let entry = due.in_flight.remove(&call.key);
                 self.metrics.limiter().count_refresh_answer(outcome);
@@ -480,9 +529,10 @@ impl RefreshBatch {
     }
 
     /// Put the request in flight back: each key not forgotten waits at its
-    /// own place, unless the call marked it again meanwhile.
-    fn put_back(&self) {
-        let mut due = self.lock();
+    /// own place, unless the call marked it again meanwhile. Under the lock the
+    /// failure was told to [`SendOrder`] in: a resume between the two would find
+    /// the keys nowhere.
+    fn put_back(&self, due: &mut Due) {
         let in_flight = std::mem::take(&mut due.in_flight);
         let mut kept = 0;
         for (key, entry) in in_flight {
@@ -493,7 +543,7 @@ impl RefreshBatch {
             kept += 1;
         }
         self.metrics.limiter().count_refresh_retries(kept);
-        self.publish(&due);
+        self.publish(due);
     }
 
     /// Give up every entry due for one lease.
@@ -504,7 +554,8 @@ impl RefreshBatch {
             if first.key().0 + kept > now {
                 break;
             }
-            let key = first.remove();
+            let (place, key) = first.remove_entry();
+            due.sends.remove(&place);
             if due.by_key.remove(&key).is_some() {
                 self.metrics.limiter().count_refresh_given_up(RefreshGiveUp::LeaseExpired);
                 expired = true;
@@ -528,12 +579,7 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-/// The wait after `failures` consecutive unanswered requests, before the
-/// tick floor.
-fn backoff(failures: u32) -> Duration {
-    let doublings = failures.saturating_sub(1).min(16);
-    BACKOFF_INITIAL.saturating_mul(1 << doublings).min(BACKOFF_MAX)
-}
-
+#[cfg(test)]
+mod resumed_tests;
 #[cfg(test)]
 mod tests;

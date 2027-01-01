@@ -130,7 +130,7 @@ struct Tally {
     dropped_full: AtomicU64,
     dropped_refused: AtomicU64,
     dropped_exit: AtomicU64,
-    restarts: AtomicU64,
+    restarts: Arc<AtomicU64>,
     /// Records handed to the buffer and not yet counted, with [`CLOSED`]
     /// once the exit's bound passed.
     pending: AtomicU64,
@@ -149,7 +149,7 @@ impl Tally {
             dropped_full: AtomicU64::new(0),
             dropped_refused: AtomicU64::new(0),
             dropped_exit: AtomicU64::new(0),
-            restarts: AtomicU64::new(0),
+            restarts: Arc::default(),
             pending: AtomicU64::new(0),
             settled: Notify::new(),
             warned: AtomicBool::new(false),
@@ -297,6 +297,11 @@ impl Recorder {
         if self.tx.try_send(record).is_err() && self.tally.settle_one() {
             self.tally.dropped(&self.tally.dropped_full, "the record buffer is full");
         }
+    }
+
+    /// The count of the writer's restarts, for the queue to count its own on.
+    pub(crate) fn restarts(&self) -> Arc<AtomicU64> {
+        self.tally.restarts.clone()
     }
 
     /// What the buffer counted so far.

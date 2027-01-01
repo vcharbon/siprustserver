@@ -534,7 +534,9 @@ async fn after_a_fenced_body_ends_its_call_runs_no_further_item() {
     let gate = park(&d, "c").await;
     let in_flight = d.in_flight();
     let stuck = in_flight.body_of("c").expect("the parked body is in flight");
-    in_flight.fence(stuck);
+    assert!(in_flight.fence(stuck).is_some(), "fenced off");
+    let another = tokio::spawn(async {}).id();
+    assert!(in_flight.fence(another).is_none(), "the first fence holds");
     let _ = d.offer("c", record(&order, "behind"), DispatchClass::OtherRequest);
     gate.notify_one();
     settle().await;

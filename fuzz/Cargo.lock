@@ -1790,6 +1790,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "call",
+ "futures-util",
  "getrandom 0.4.3",
  "load-shed",
  "lock-poison",

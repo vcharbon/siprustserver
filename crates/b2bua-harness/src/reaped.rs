@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use b2bua::metrics::shell::shell_faults;
 use b2bua::metrics::B2buaMetrics;
+use b2bua::node::panics::PanicsProbe;
 use tokio::time::Instant;
 
 use crate::{settle_until, B2buaSut};
@@ -46,6 +47,9 @@ impl ShellFaults {
         assert_eq!(met, 0, "shell defect: {met} poisoned lock(s) recovered or task(s) restarted");
     }
 }
+
+/// What one worker counts, and what panicked under it.
+pub(crate) type Counted = (B2buaMetrics, PanicsProbe);
 
 impl B2buaSut {
     /// [`is_released`](Self::is_released) and the timer service holds
@@ -93,10 +97,25 @@ impl B2buaSut {
             && self.live.now().unborn_calls() == 0
     }
 
-    /// Declare that this test makes a turn of the SUT panic on purpose: the
-    /// calls-reaped oracle no longer asserts check 11.
+    /// Declare that this test makes a turn of the SUT, or a task its calls share,
+    /// panic on purpose: the calls-reaped oracle no longer asserts check 11.
     pub fn expect_handler_panics(&self) {
         self.shell.panics_declared.store(true, Ordering::Relaxed);
+    }
+
+    /// What panicked and was contained, on every incarnation of the worker and on
+    /// its backup.
+    fn contained_panics(&self) -> u64 {
+        let backup = self
+            .backup
+            .as_ref()
+            .map_or(0, |(worker, under)| worker.contained_panics_total() + under());
+        self.metrics.contained_panics_total() + self.live.panics() + backup
+    }
+
+    /// The metrics of the backup of a SUT that has one, under a replay.
+    pub fn backup_metrics(&self) -> Option<&B2buaMetrics> {
+        self.backup.as_ref().map(|(worker, _)| worker)
     }
 
     /// Declare that this test injects a store, lock or task fault on purpose:
@@ -166,10 +185,17 @@ impl B2buaSut {
             "timer leak: {live} live timer(s), {} tombstone(s) left queued",
             queue.saturating_sub(live)
         );
-        // 8. the store's sweep corrected nothing, and no lock was poisoned nor
-        //    a supervised task restarted: each is a defect unless declared.
+        self.assert_nothing_contained();
+    }
+
+    /// Checks 8 and 11 of [`assert_fully_reaped`](Self::assert_fully_reaped): the
+    /// store's sweep corrected nothing, no lock was poisoned nor a supervised
+    /// task restarted, and nothing panicked, unless the test declared it. They
+    /// hold to the end of the run.
+    #[track_caller]
+    pub(crate) fn assert_nothing_contained(&self) {
         self.shell.assert_none(&self.metrics);
-        let panics = self.metrics.handler_panics_total();
+        let panics = self.contained_panics();
         assert!(
             panics == 0 || self.shell.panics_declared.load(Ordering::Relaxed),
             "handler defect: {panics} turn(s) of the SUT panicked"

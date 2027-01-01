@@ -668,9 +668,9 @@ async fn churn_during_reclaim_keeps_state_consistent() {
                     0,
                 );
                 let cr = call.call_ref.clone();
-                let _g = state.lock(&cr).await;
+                let guard = state.lock(&cr).await;
                 state.create_placed(call.clone());
-                state.update(call);
+                state.update(&guard, call);
                 state.remove(&cr);
             }
         }));

@@ -271,8 +271,8 @@ async fn taken_over(n: &Node, copy: &Enveloped) {
     let r = &copy.call.call_ref;
     n.store.put_call(PartitionRole::Backup, "w0", r, body, &[], ttl, 1, 0, &opts).await.unwrap();
     let ctx = n.core.router_ctx();
-    let _guard = ctx.state.lock(r).await;
-    let served = materialise(ctx, r, Origin::Takeover).await;
+    let guard = ctx.state.lock(r).await;
+    let served = materialise(ctx, &guard, Origin::Takeover).await;
     assert!(matches!(served, Materialised::Served { .. }), "taken over: {served:?}");
 }
 
@@ -283,7 +283,7 @@ fn authors(n: &Node, call_ref: &str) {
     let mut call = ctx.state.peek(call_ref).expect("the live copy");
     let written = call.callback_context.as_ref().map_or(0, String::len);
     call.callback_context = Some("w".repeat(written + 1));
-    ctx.state.update(call);
+    ctx.state.update(&ctx.state.held(&call.call_ref), call);
 }
 
 /// The notice of the primary's applied `write` of `call_ref`, offered and its

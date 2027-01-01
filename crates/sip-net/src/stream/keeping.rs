@@ -13,9 +13,6 @@ use tokio::time::{sleep, Instant};
 use super::endpoint::Shared;
 use super::secure::PeerName;
 
-/// The longest wait before any attempt but one after nobody answered.
-const PAUSE_MAX: Duration = Duration::from_secs(60);
-
 /// What a connection lasts for its peer to be sound.
 const LASTED: Duration = Duration::from_secs(60);
 
@@ -39,11 +36,11 @@ pub(super) async fn keep(shared: Arc<Shared>, mut kept: watch::Receiver<Arc<[Pee
 /// Opens a connection to `name`, waits for its end, and begins again. Nobody answers a
 /// machine the network does not lead its own address to: it tries often, for the day it does.
 async fn hold(shared: Arc<Shared>, name: PeerName) {
-    let first = shared.limits.reopened_within;
+    let (first, at_most) = (shared.limits.reopened_within, shared.limits.reopened_at_most);
     let mut longest = first;
     loop {
         let from = Instant::now();
-        let mut most = PAUSE_MAX;
+        let mut most = at_most;
         if let Some(connection) = shared.connected_to(&name) {
             connection.outbox.until_gone().await;
             if connection.outbox.is_unanswered() {
@@ -55,7 +52,7 @@ async fn hold(shared: Arc<Shared>, name: PeerName) {
         }
         longest = longest.min(most);
         sleep(drawn(longest)).await;
-        longest = longest.saturating_mul(2).min(PAUSE_MAX);
+        longest = longest.saturating_mul(2).min(at_most);
     }
 }
 

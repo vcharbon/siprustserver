@@ -43,10 +43,12 @@ pub struct CheckNote {
     pub passed: bool,
 }
 
-use layer_harness::{NetworkTag, Recorder, RunContext, TransportKind};
+use layer_harness::{NetworkTag, Recorder, RunContext, Stamped, TransportKind};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
-use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignalingNetwork};
+use sip_net_testkit::{
+    with_all_contracts, ScopedAuditOptions, SignalingNetworkEvent, SimulatedSignalingNetwork,
+};
 
 use rfc_rules::loss::Explanation;
 
@@ -58,7 +60,9 @@ use crate::dialogs::{
 };
 
 mod judge_state;
+mod sides;
 pub use judge_state::JudgeState;
+pub use sides::SystemSides;
 
 /// A refusal one of a load call's UAs gave a request its lane's losses
 /// explain, which the system under test may relay to another side of the
@@ -104,6 +108,7 @@ pub struct AgentBinder {
     /// read of a request reaching the SUT ahead of its UA's own final, once
     /// [`judge_losses`](Self::judge_losses) set them.
     losses: std::sync::Mutex<Option<(Arc<dyn LaneLosses>, AheadOfFinal)>>,
+    sides: std::sync::OnceLock<SystemSides>,
 }
 
 impl AgentBinder {
@@ -174,6 +179,7 @@ impl AgentBinder {
                 recv_timeout,
                 judges: Default::default(),
                 losses: Default::default(),
+                sides: Default::default(),
             };
         }
         // Recording path: wrap the raw network in the recorder + the default RFC
@@ -199,7 +205,23 @@ impl AgentBinder {
             recv_timeout,
             judges: Default::default(),
             losses: Default::default(),
+            sides: Default::default(),
         }
+    }
+
+    /// Let the RFC audit read the system at the addresses `sides` gives, whatever port a
+    /// connection of its own comes from. The first stated holds.
+    pub fn audit_at_sides(&self, sides: SystemSides) {
+        let _ = self.sides.set(sides);
+    }
+
+    /// This call's recording as the RFC audit reads it; `None` when it was not sampled.
+    fn audited(&self) -> Option<Vec<Stamped<SignalingNetworkEvent>>> {
+        let events = self.recording.as_ref()?.channel().snapshot();
+        Some(match self.sides.get() {
+            Some(sides) => sides::at_one_address(events, sides),
+            None => events,
+        })
     }
 
     /// Re-seed the shared branch/tag/Call-ID counter — MANDATORY against a real,
@@ -396,8 +418,7 @@ impl AgentBinder {
         let (verdicts, _) = surviving_verdicts(&self.judges(), &states);
         let clock = self.recorder.as_ref().map(Recorder::clock);
         let mut findings = as_findings(verdicts, clock.as_ref());
-        if let Some(rec) = &self.recording {
-            let events = rec.channel().snapshot();
+        if let Some(events) = self.audited() {
             findings.extend(apply_waivers_findings(&events, &states, &Attribution::SubLane));
         }
         let used = states.iter().map(|s| s.used.get()).collect();
@@ -441,8 +462,7 @@ impl AgentBinder {
     pub fn rfc_audit(
         &self,
     ) -> Option<(Vec<sip_net_testkit::RfcFinding>, Vec<sip_net_testkit::RecordedSipEntry>)> {
-        self.recording.as_ref().map(|rec| {
-            let events = rec.channel().snapshot();
+        self.audited().map(|events| {
             (
                 sip_net_testkit::evaluate_rfc_findings(&events),
                 sip_net_testkit::audit_wire_entries(&events),

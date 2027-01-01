@@ -1,7 +1,11 @@
 //! The store-side seam the drain reads through: a live body and the per-ref
 //! metadata the [`Frame::Data`](repl_net::frame::Frame::Data) carrying it states.
 
+use std::any::Any;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+
+use futures_util::FutureExt;
 
 use crate::store::PartitionRole;
 
@@ -22,6 +26,9 @@ pub struct RefMeta {
     /// The call incarnation the body is of (`PutOpts::incarnation`); the
     /// `(p,b)` vector orders versions of this incarnation only.
     pub incarnation: Option<String>,
+    /// The caller is answered in the record the body carries
+    /// (`PutOpts::answered`).
+    pub answered: bool,
     /// This node's clock minus the clock the body's instants were written on
     /// (ADR-0055 §9): set by the apply of a peer's write, `None` on a body
     /// written here, whose instants are in this node's frame.
@@ -88,4 +95,14 @@ pub trait BodySource: Send + Sync {
     fn scan_refs_backed_by(&self, _primary: &str, _backup: &str) -> Vec<String> {
         Vec::new()
     }
+}
+
+/// [`BodySource::read_entry`], a panic of it contained to the entry (ADR-0051 §5).
+pub(in crate::repl) async fn read_behind_a_boundary(
+    source: &dyn BodySource,
+    role: PartitionRole,
+    primary: &str,
+    call_ref: &str,
+) -> Result<Option<(Arc<[u8]>, RefMeta)>, Box<dyn Any + Send>> {
+    AssertUnwindSafe(source.read_entry(role, primary, call_ref)).catch_unwind().await
 }

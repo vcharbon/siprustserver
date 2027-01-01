@@ -23,7 +23,7 @@ async fn a_live_call_the_panicked_park_did_not_place_is_not_parked() {
     let call = answered("w0", "w1", "live");
     let n = holding(&call).await;
     let ctx = n.core.router_ctx();
-    let taken = Taken { _guard: ctx.state.lock(&call.call_ref).await, absent: false };
+    let taken = Taken { guard: ctx.state.try_lock(&call.call_ref).expect("free"), absent: false };
     assert!(park_again(ctx, &call.call_ref, Some(taken)), "its queue takes the park");
     assert!(!ctx.state.is_parked(&call.call_ref));
 }
@@ -61,7 +61,8 @@ async fn a_record_written_before_the_second_park_stands() {
         let n = node("w0").await;
         let ctx = n.core.router_ctx();
         ctx.state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, 1)));
-        let taken = Taken { _guard: ctx.state.lock(&call.call_ref).await, absent: true };
+        let taken =
+            Taken { guard: ctx.state.try_lock(&call.call_ref).expect("free"), absent: true };
         call.state = state;
         call.callback_context = Some("written meanwhile".into());
         let written = Enveloped::new(call.clone(), Some(CallTopology::new("w0", "w1", 1, b)));

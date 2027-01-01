@@ -33,10 +33,6 @@ use crate::metrics::B2buaMetrics;
 use crate::store::{CallStore, PartitionRole, PutOpts};
 use topology::{Peer, SimulatedMembership};
 
-// Extra wiring for the end-to-end MATERIALISATION gate: a full `B2buaCore`
-// reclaimer (router + reclaim pipeline) over a real SIP endpoint + real repl TCP,
-// reclaiming VALID encoded `Call` bodies. The stream gates above stop at "body
-// landed in the store"; this reaches "call live + routable + keepalive re-armed".
 use call::{TimerKey, TimerType};
 
 const BAK: PartitionRole = PartitionRole::Backup;
@@ -78,6 +74,7 @@ fn reclaim_body(primary: &str, backup: &str, cid: &str, clock: &Clock) -> (Strin
     (call.call_ref.clone(), body)
 }
 
+mod large_record_bench;
 mod reclaimer;
 use reclaimer::spawn_reclaimer_core;
 

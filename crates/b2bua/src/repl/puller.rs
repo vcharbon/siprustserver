@@ -120,6 +120,7 @@ mod connect_now;
 mod connecting;
 mod held_meetings;
 mod kept_addr;
+mod record;
 mod status;
 mod wiring;
 use apply::{ApplyMode, ApplyOutcome};
@@ -128,6 +129,7 @@ pub use config::{PullerConfig, DEFAULT_BOOTSTRAP_HARD_TIMEOUT_MS};
 use connect_now::Asks;
 pub use connect_now::{Attempt, ConnectNow};
 pub(crate) use kept_addr::KeptAddr;
+use record::Record;
 pub use status::{PullerStatus, ROUTER_AGE_BOUND};
 
 /// What ended a single `run_once` connection attempt — drives the supervisor's
@@ -555,37 +557,29 @@ impl Puller {
                         (true, false) => ApplyMode::Bootstrap,
                         (false, _) => ApplyMode::Forward,
                     };
-                    let write = apply::written(op, &body, &incarnation);
-                    let refused = incarnation.clone();
-                    let outcome = self
-                        .apply_to_store(
-                            op,
-                            partition,
-                            &call_ref,
-                            call_gen,
-                            call_bgen,
-                            body_ttl_ms,
-                            origin_now_ms,
-                            &indexes,
-                            body,
-                            DeleteStated { answered, discharged },
-                            incarnation,
-                            mode,
-                        )
-                        .await;
-                    // A replica refused at this backup's ceiling: the primary is
-                    // told, and the call has no backup for life (ADR-0055 §3).
+                    let record = Record {
+                        op,
+                        partition,
+                        call_ref,
+                        version: (call_gen, call_bgen),
+                        body_ttl_ms,
+                        origin_now_ms,
+                        indexes,
+                        body,
+                        stated: DeleteStated { answered, discharged },
+                        incarnation,
+                    };
+                    let outcome = self.take_record(&record, mode, bootstrapped).await;
+                    let Record { call_ref, incarnation, .. } = &record;
                     if outcome == ApplyOutcome::Shed
-                        && !self.refuse(conn.as_ref(), at, &call_ref, refused.as_deref()).await
+                        && !self.refuse(conn.as_ref(), at, call_ref, incarnation.as_deref()).await
                     {
                         break self.ended(connected_at);
                     }
                     if !bootstrapped {
                         applied_in_bootstrap += 1;
-                        self.note_carried(pass, at, &call_ref);
+                        self.note_carried(pass, at, call_ref);
                     }
-                    self.report_applied(mode, outcome, op, &call_ref, (call_gen, call_bgen)).await;
-                    self.signal(mode, outcome, bootstrapped, &call_ref, write, origin_now_ms);
                     // Pre-bootstrap frames share `at = W`; only the post-bootstrap
                     // tail advances W.
                     if bootstrapped {
@@ -690,5 +684,9 @@ impl Puller {
     }
 }
 
+#[cfg(test)]
+mod panicked_record_tests;
+#[cfg(test)]
+mod record_cost_tests;
 #[cfg(test)]
 mod tests;

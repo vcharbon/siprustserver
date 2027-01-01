@@ -92,6 +92,7 @@
 
 mod buffers;
 pub mod catalogue;
+pub mod connections;
 mod correlation;
 mod datagram;
 mod demux;
@@ -101,6 +102,7 @@ mod late_answer;
 mod late_final;
 mod late_request;
 mod loss;
+pub mod nofile;
 mod registry;
 mod retransmit;
 mod routing;
@@ -114,6 +116,7 @@ mod tally;
 mod taps;
 mod tee;
 pub mod timers;
+mod turned_away;
 
 pub use correlation::Correlation;
 pub use datagram::Datagram;
@@ -143,9 +146,10 @@ use taps::Taps;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use scenario_harness::SystemSides;
 use sip_clock::Clock;
 use sip_net::queue::PacketQueue;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
@@ -310,6 +314,9 @@ pub(crate) struct MuxSocket {
     pub(crate) clock: Clock,
     /// What the mux does with a request that reaches no known dialog.
     pub(crate) strays: Arc<Strays>,
+    /// The runtime that drives the endpoint: a connection a call opens is every call's, and
+    /// lives there.
+    pub(crate) runtime: tokio::runtime::Handle,
     _dispatcher: JoinHandle<()>,
 }
 
@@ -331,6 +338,8 @@ pub struct MuxCore {
     bind_seq: AtomicU64,
     /// What every socket does with a request that reaches no known dialog.
     strays: Arc<Strays>,
+    /// Where the system takes SIP from each party on connections; unset over UDP alone.
+    sides: OnceLock<SystemSides>,
     _reaper: JoinHandle<()>,
 }
 
@@ -418,6 +427,7 @@ impl MuxCore {
                     stats: stats.clone(),
                     clock,
                     strays: strays.clone(),
+                    runtime: tokio::runtime::Handle::current(),
                     _dispatcher: dispatcher,
                 }
             });
@@ -440,6 +450,7 @@ impl MuxCore {
             call_seq: AtomicU64::new(0),
             bind_seq: AtomicU64::new(0),
             strays,
+            sides: OnceLock::new(),
             _reaper: reaper,
         }))
     }

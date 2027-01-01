@@ -1,7 +1,7 @@
 //! A replicated flush reaches its call as a turn of the call's own queue, and
 //! so does the write a catch-up with the call's backup draws. The
-//! reconcile of a reverse flush and the meeting of a refused flush need the
-//! per-call lock, which a call's own turn holds across its decision round trip:
+//! reconcile of a reverse flush, the meeting of a refused flush and that write need
+//! the per-call lock, which a call's own turn holds across its decision round trip:
 //! the router loop only queues them, so it never waits on a third party for
 //! them (ADR-0033 decision 5), and a message queued for the call before the
 //! flush is served first (ADR-0010 X2).
@@ -17,7 +17,7 @@ use super::reclaim::{
     announce_caught_up, meet_refused_flush, reconcile_reverse_flush, refused_flush_may_meet,
     FlushDirection,
 };
-use super::release::{release_call, ReleaseKind};
+use super::release::release_orphan;
 use super::RouterCtx;
 use b2bua_sdk::event::CallEvent;
 
@@ -102,10 +102,13 @@ pub(super) async fn flush_turn(ctx: &Arc<RouterCtx>, event: &CallEvent) {
         REFUSED_FORWARD => {
             meet_refused_flush(ctx, FlushDirection::Forward, call_ref, body, origin_now_ms).await
         }
-        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref),
+        CAUGHT_UP => {
+            let guard = ctx.state.lock(call_ref).await;
+            announce_caught_up(ctx, &guard);
+        }
         _ => {}
     }
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
-        release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+        release_orphan(ctx, call_ref).await;
     }
 }

@@ -37,6 +37,7 @@
 //!   difference in how a SUT paces is a FINDING; where the project accepts it,
 //!   that is a tolerance and it lives in the rule registry, never in here.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use pivot_schema::bundle::{Failure, LadderSide, RetransmitNote};
@@ -44,11 +45,13 @@ use sip_message::sniff;
 use sip_retransmit::Schedule;
 
 mod drawn;
+mod more_acks;
 mod pacing;
+mod sent_once;
 
 pub use drawn::{DrawnAck, DrawnAcks};
-pub use pacing::schedule_of;
-use pacing::{pacing_of, rungs_within};
+use more_acks::Reack;
+use pacing::{pacing_of, rungs_within, schedule_of};
 
 /// The two hops between the ladder the emitter RAN and the one this side
 /// measured: `claimed_us` is when our side received the head and `closed_us`
@@ -175,6 +178,8 @@ struct StepLadder {
     /// its class's, or [`Schedule::once`] where the class rides no timer of its
     /// own and its repeats are drawn.
     pacing: Schedule,
+    /// Whether the leg carries the message once ([`sent_once`]): a copy is owed by nobody.
+    sent_once: bool,
     /// When each counted repeat crossed this vantage, in order.
     repeats_us: Vec<u64>,
 }
@@ -202,11 +207,9 @@ impl StepLadder {
     /// own side — its From tag is the 2xx's To tag, the tag the SUT holds the
     /// dialog under.
     fn ended_by_emitters_bye(&self, bye: &[u8]) -> bool {
-        let two_xx =
-            sip_message::sniff::resp_status(&self.claimed).is_some_and(|s| (200..300).contains(&s));
         self.side == LadderSide::Expect
             && self.closer == Closer::Ack
-            && two_xx
+            && self.is_2xx()
             && self.call_id == sip_message::sniff::call_id(bye)
             && self.to_tag.as_deref() == Some(sip_message::sniff::from_tag(bye).as_str())
     }
@@ -240,9 +243,17 @@ impl StepLadder {
     /// not (§17.1.1.2), so the count is
     /// whatever the final's own ladder turned out to be — a number the document
     /// cannot state, because it is our side's emission and not the capture's.
+    ///
+    /// And so does every EXPECT of a message its leg carries once: a copy is a fault.
     fn counts(&self) -> bool {
         self.declared > 0
-            || (self.side == LadderSide::Expect && (self.paced() || self.draws_its_count()))
+            || (self.side == LadderSide::Expect
+                && (self.paced() || self.draws_its_count() || self.sent_once))
+    }
+
+    /// Whether the claimed datagram is a 2xx.
+    fn is_2xx(&self) -> bool {
+        sniff::resp_status(&self.claimed).is_some_and(|status| (200..300).contains(&status))
     }
 
     /// Whether this ladder's count is DRAWN by the wire rather than paced: an
@@ -413,6 +424,9 @@ pub struct Repeats {
     /// not: each may draw one copy of a CANCEL the system sent for that
     /// INVITE ([`StepLadder::copies_of_its_own_transaction`]).
     provisionals: Vec<SentProvisional>,
+    /// The legs over connections ([`sent_once`]).
+    connected: BTreeSet<String>,
+    reacks: Vec<Reack>,
 }
 
 /// A provisional to an INVITE our side sent, and when.
@@ -473,6 +487,7 @@ impl Repeats {
             }
         }
         self.ladders.retain(|l| l.step != step);
+        let sent_once = self.sent_once(leg, raw);
         self.ladders.push(StepLadder {
             step: step.to_string(),
             leg: leg.to_string(),
@@ -491,7 +506,8 @@ impl Repeats {
             closed_by_emitters_bye: false,
             acked_us: None,
             cancel_final_us: None,
-            pacing: pacing_of(raw),
+            pacing: if sent_once { Schedule::once() } else { pacing_of(raw) },
+            sent_once,
             repeats_us: Vec::new(),
         });
     }
@@ -579,22 +595,21 @@ impl Repeats {
         }
     }
 
-    /// Whether a step's declared ladder has room for another repeat — what the
-    /// note a recording carries says, not a tolerance rule: an over-count is
-    /// counted and reported, never silently dropped.
-    #[cfg(test)]
+    /// How many repeats of `step`'s message the document states, 0 where it
+    /// states none.
     pub fn declared_for(&self, step: &str) -> u32 {
         self.ladders.iter().find(|l| l.step == step).map_or(0, |l| l.declared)
     }
 
     /// How many repeats ladder `i`'s emitter OWED, or `None` where nothing
-    /// states a number — §6.9's four regimes, which differ in WHO paced the
+    /// states a number — §6.9's regimes, which differ in WHO paced the
     /// ladder and therefore in who says how long it is:
     ///
     /// | ladder | paced by | owes |
     /// |---|---|---|
+    /// | a message its leg carries once ([`sent_once`]) | nobody | none |
     /// | a scripted send | the document | `declared` — it is an instruction |
-    /// | an auto ACK send | the wire (§13.2.2.4, §17.1.1.2) | one per repeat of its final |
+    /// | an auto ACK send, declared | the wire (§13.2.2.4, §17.1.1.2) | one per repeat of its final |
     /// | an expect of an ACK to our 2xx | the wire (§13.2.2.4) | one per copy we sent after its first ACK |
     /// | an expect of another ACK | the SUT | `declared`, or nothing where none is stated |
     /// | an expect of a paced class | the SUT, on the RFC's ladder | the rungs inside its window |
@@ -609,6 +624,7 @@ impl Repeats {
     fn owed(&self, i: usize, run_end_us: u64) -> Option<u32> {
         let ladder = &self.ladders[i];
         match ladder.side {
+            _ if ladder.sent_once => Some(0),
             _ if ladder.draws_its_count() => match ladder.side {
                 LadderSide::Send => {
                     Some(self.paired_final(ladder).map_or(ladder.declared, |f| f.observed))
@@ -632,33 +648,6 @@ impl Repeats {
     /// ACKs the SUT owes.
     fn paired_sent_final(&self, ack: &StepLadder) -> Option<&StepLadder> {
         self.paired_final(ack).filter(|f| f.side == LadderSide::Send)
-    }
-
-    /// Whether the SUT's ACK ladder `ack` re-ACKed the copies of our 2xx that
-    /// crossed its first ACK: one more ACK than [`StepLadder::copies_past`]
-    /// owes per copy we sent inside [`TWO_HOPS`] before that ACK reached us,
-    /// which may have reached the SUT before or after its ACK left.
-    fn acked_crossing_copies(&self, ack: &StepLadder, owed: u32) -> bool {
-        if ack.side != LadderSide::Expect || !ack.draws_its_count() || ack.observed <= owed {
-            return false;
-        }
-        let Some(sent) = self.paired_sent_final(ack) else { return false };
-        let from_us = ack.claimed_us.saturating_sub(TWO_HOPS.as_micros() as u64);
-        let crossing = sent.repeats_us.iter().filter(|&&at| at > from_us && at <= ack.claimed_us);
-        ack.observed <= owed + crossing.count() as u32
-    }
-
-    /// Whether the SUT's ACK ladder `ack` to our 2xx re-ACKed past what our
-    /// copies owe only as often as the capture declares: a relaying system
-    /// repeats byte-identically the re-ACK its other leg took (RFC 3261
-    /// §13.2.2.4 there), the capture's own repeat reproduced. A shortfall
-    /// against what our copies owe is never forgiven this way.
-    fn reproduced_captured_reacks(&self, ack: &StepLadder, owed: u32) -> bool {
-        ack.side == LadderSide::Expect
-            && ack.draws_its_count()
-            && self.paired_sent_final(ack).is_some()
-            && ack.observed > owed
-            && ack.observed <= ack.declared
     }
 
     /// When our side sent each provisional to the INVITE the CANCEL ladder
@@ -707,7 +696,7 @@ impl Repeats {
                 observed: l.observed,
                 intervals_ms: l.intervals_ms.clone(),
                 dwell_us: l.dwell().map(|d| d.as_micros() as u64),
-                rfc_rungs: (l.side == LadderSide::Expect && l.paced())
+                rfc_rungs: (l.side == LadderSide::Expect && (l.paced() || l.sent_once))
                     .then(|| l.window(run_end_us))
                     .flatten()
                     .map(|window| rungs_within(&l.pacing, window)),
@@ -736,9 +725,15 @@ impl Repeats {
     /// - the re-ACK of a 2xx copy that crossed the SUT's first ACK
     ///   ([`Repeats::acked_crossing_copies`]);
     /// - the capture's own re-ACKs beyond our copies, up to the count the
-    ///   document declares ([`Repeats::reproduced_captured_reacks`]).
+    ///   document declares ([`Repeats::reproduced_captured_reacks`]);
+    /// - the re-ACKs of our own it relayed from another leg
+    ///   ([`Repeats::relaying_our_reacks`]).
+    ///
+    /// Nothing is forgiven of a message its leg carries once.
     pub fn mismatches(&self, run_end_us: u64) -> Vec<Failure> {
+        let relaying = self.relaying_our_reacks(run_end_us);
         (0..self.ladders.len())
+            .filter(|i| !relaying.contains(i))
             .filter_map(|i| {
                 let ladder = &self.ladders[i];
                 if !ladder.counts() {
@@ -746,16 +741,7 @@ impl Repeats {
                 }
                 let expected = self.owed(i, run_end_us)?;
                 if ladder.observed == expected
-                    || ladder.raced_the_closer(expected)
-                    || ladder.missed_only_late_rungs(expected)
-                    || ladder.ran_on_past_its_bye(expected, run_end_us)
-                    || ladder.copies_of_its_own_transaction(
-                        expected,
-                        run_end_us,
-                        &self.provisionals_drawing(ladder),
-                    )
-                    || self.acked_crossing_copies(ladder, expected)
-                    || self.reproduced_captured_reacks(ladder, expected)
+                    || (!ladder.sent_once && self.forgiven(ladder, expected, run_end_us))
                 {
                     return None;
                 }
@@ -768,6 +754,18 @@ impl Repeats {
                 })
             })
             .collect()
+    }
+
+    /// Whether what `ladder` saw beside the `owed` copies is what
+    /// [`mismatches`](Self::mismatches) forgives.
+    fn forgiven(&self, ladder: &StepLadder, owed: u32, run_end_us: u64) -> bool {
+        let drawing = self.provisionals_drawing(ladder);
+        ladder.raced_the_closer(owed)
+            || ladder.missed_only_late_rungs(owed)
+            || ladder.ran_on_past_its_bye(owed, run_end_us)
+            || ladder.copies_of_its_own_transaction(owed, run_end_us, &drawing)
+            || self.acked_crossing_copies(ladder, owed)
+            || self.reproduced_captured_reacks(ladder, owed)
     }
 }
 

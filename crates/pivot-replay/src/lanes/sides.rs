@@ -1,11 +1,10 @@
 //! The two sides of a hosted lane's system that takes SIP from each side at an
 //! address of its own: the caller's side at the lane's ingress, the called
-//! side at its `called_side`. The called endpoints of a case are those an
-//! attempt of one of its calls lands on and no call places from, as the base
-//! binds them at the lane's called end (`@sip/campaign-runner` `cases.ts`
-//! `calledOf`); every other endpoint is at the caller's end. Each leg an actor
-//! of a called endpoint rides is a leg the system dialled, and sends its own
-//! requests to the called side.
+//! side at its `called_side`. An endpoint sits at one end for the whole case,
+//! whoever dials it: the called end where a call dials it before it places
+//! any, in the order of the document's calls, else the caller's. Each leg an
+//! actor of an endpoint at the called end rides sends its own requests to the
+//! called side.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -29,10 +28,7 @@ pub struct Sides {
 impl Sides {
     /// The sides of `document`'s run on a system at `caller` and `called`.
     /// Refused where either side is the unspecified address, which names no
-    /// side a datagram comes from, and where a call dials an endpoint that
-    /// also places a call: that endpoint sits at the caller's end, so the
-    /// system's leg to it would cross from the called side to an endpoint of
-    /// the caller's.
+    /// side a datagram comes from.
     pub fn of(
         document: &PivotV3,
         caller: SocketAddr,
@@ -44,17 +40,7 @@ impl Sides {
                  unspecified: each side names the address its datagrams come from"
             )));
         }
-        let (dialled, callers) = dials_of(document);
-        let placing: Vec<&str> =
-            dialled.iter().filter(|e| callers.contains(e.as_str())).map(String::as_str).collect();
-        if !placing.is_empty() {
-            return Err(Failure::Refused(format!(
-                "the system takes SIP on each side at an address of its own, and the case dials \
-                 {}, which also place(s) a call and so sit(s) at the caller's end",
-                placing.join(", ")
-            )));
-        }
-        Ok(Sides { caller, called, called_endpoints: dialled.into_iter().collect() })
+        Ok(Sides { caller, called, called_endpoints: called_end_of(document) })
     }
 
     /// Leg id → the called side, for every leg of `document` an actor of a
@@ -84,26 +70,21 @@ impl Sides {
     }
 }
 
-/// The endpoints `document`'s calls dial, once each in the order dialled, and
-/// those its calls place from.
-fn dials_of(document: &PivotV3) -> (Vec<String>, BTreeSet<String>) {
+/// The endpoints a call of `document` dials before they place any.
+fn called_end_of(document: &PivotV3) -> BTreeSet<String> {
     let endpoint_of_leg = |leg_id: &str| {
         let leg = document.legs.iter().find(|l| l.id == leg_id)?;
         document.actors.iter().find(|a| a.id == leg.actor).map(|a| a.endpoint.clone())
     };
-    let callers: BTreeSet<String> =
-        document.calls.iter().filter_map(|call| endpoint_of_leg(&call.caller_leg)).collect();
-    let mut dialled: Vec<String> = Vec::new();
+    let mut callers = BTreeSet::new();
+    let mut called = BTreeSet::new();
     for call in &document.calls {
-        for attempt in &call.attempts {
-            if let Some(endpoint) = endpoint_of_leg(&attempt.leg) {
-                if !dialled.contains(&endpoint) {
-                    dialled.push(endpoint);
-                }
-            }
-        }
+        let caller = endpoint_of_leg(&call.caller_leg);
+        callers.extend(caller.filter(|endpoint| !called.contains(endpoint)));
+        let dialled = call.attempts.iter().filter_map(|attempt| endpoint_of_leg(&attempt.leg));
+        called.extend(dialled.filter(|endpoint| !callers.contains(endpoint)));
     }
-    (dialled, callers)
+    called
 }
 
 #[cfg(test)]

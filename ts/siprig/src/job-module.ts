@@ -27,7 +27,7 @@ import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { FlowExample } from "./flow-example.ts"
 import { FuzzGenerator } from "./fuzz-generator.ts"
-import { FuzzLane } from "./fuzz-lane.ts"
+import { type Fuzzed, FuzzLane } from "./fuzz-lane.ts"
 import type { Reader } from "./fuzz-failures.ts"
 import { JobRefused, JobUnread } from "./job-errors.ts"
 import type { CampaignInfo, FuzzError, FuzzOptions, Jobs } from "./job-surface.ts"
@@ -51,7 +51,7 @@ export interface JobPack<L extends LaneView.View, R> {
   readonly unnamed: Effect.Effect<string, string, R>
   /** The lanes, by id or short form, of a campaign that names none. */
   readonly lanesOf: (catalog: LaneCatalog.Catalog<L>) => Effect.Effect<ReadonlyArray<string>, never, R>
-  /** The generator of the drawn calls, and what reads them. */
+  /** The generator of the drawn calls on a lane that names no program of its own, and what reads them. */
   readonly binaries: FuzzGenerator.Binaries
   /** The session tree. */
   readonly sessions: string
@@ -67,6 +67,10 @@ const CPS = 5
 const SEEDS = 1_000_000_000
 
 const BUILD = "Build callfuzz and callfuzz-load."
+
+/** What to do where the program that draws the calls of `fuzzed` does not run. */
+const repairOf = (fuzzed: Fuzzed): string =>
+  fuzzed.placedBy === "program" ? `Correct that program, or generator in the table [fuzz] of ${fuzzed.lane.file ?? fuzzed.lane.id}, then start the job again.` : BUILD
 
 const CORRECT = "Correct it, then start the job again."
 
@@ -214,15 +218,17 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
       Effect.gen(function*() {
         const wrong = wrongOption(options)
         if (wrong !== undefined) return yield* refuse(wrong)
-        const { fuzz, lane } = yield* fuzzedIn(yield* catalogued, options.lane)
-        const undrawn = yield* Effect.mapError(FuzzGenerator.refusalOf(pack.binaries.generator, fuzz, options.cells ?? ""), ({ message }) => refuse(message, BUILD))
+        const fuzzed = yield* fuzzedIn(yield* catalogued, options.lane)
+        const { lane } = fuzzed
+        const { generator } = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed, pack.binaries, process.env["PATH"] ?? ""), ({ detail, next }) => refuse(detail, next))
+        const undrawn = yield* Effect.mapError(FuzzGenerator.refusalOf(generator, fuzzed, options.cells ?? ""), ({ message }) => refuse(message, repairOf(fuzzed)))
         if (undrawn !== undefined) return yield* refuse(`no call is drawn from these \`cells\`: ${undrawn}`)
         const seed = options.seed ?? (yield* Random.nextIntBetween(1, SEEDS))
         return yield* started("fuzz")(JobStart.fuzz(pack.sessions, {
           lane: lane.id,
           cells: options.cells ?? "",
           calls: options.calls ?? CALLS,
-          cps: Math.min(options.cps ?? CPS, lane.sip.ceilings?.starts_per_second ?? Infinity),
+          cps: Math.min(options.cps ?? CPS, lane.kind === "simulated" ? Infinity : lane.sip.ceilings?.starts_per_second ?? Infinity),
           seed: String(seed),
           audio: options.audio ?? false
         }))
@@ -266,7 +272,7 @@ const functionsOf = Effect.fn("JobModule.functionsOf")(function*<L extends LaneV
 
 /** What the examples of a pack's jobs name. */
 export interface Named {
-  /** A lane that says where its system sends the drawn calls; no example fuzzes where absent. */
+  /** A lane whose file says how drawn calls run on it; no example fuzzes where absent. */
   readonly fuzzed?: string
   /** What a campaign start names, and its lane. */
   readonly campaign: { readonly files: ReadonlyArray<string>; readonly lane: string } | { readonly name: string; readonly lane: string }

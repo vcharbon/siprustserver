@@ -41,7 +41,7 @@
  *
  * The simulated lane has no batch process: its cell builds its backend in-process.
  */
-import { Batch } from "@sip/contracts"
+import { Batch, Connections } from "@sip/contracts"
 import type { BatchHost, CallState, ContextsReport, InjectAsk, Injector } from "@sip/corpus/replay/batch-protocol"
 import type { LaneView } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
@@ -275,6 +275,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       dirty: string | undefined
       contexts: ContextsReport | undefined
       gates: ReadonlyArray<Batch.Gate>
+      connections?: Connections.Told | undefined
       malformed?: true
     }
     | undefined
@@ -427,7 +428,8 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       endLine = {
         dirty: parsed.end.dirty ?? undefined,
         contexts: parsed.end.contexts ?? undefined,
-        gates: parsed.end.gates ?? []
+        gates: parsed.end.gates ?? [],
+        connections: parsed.end.connections
       }
       ended?.(endLine.dirty)
     } else if (parsed.gates !== undefined) {
@@ -625,6 +627,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     end,
     contexts: () => endLine?.contexts,
     endGates: () => endLine?.gates ?? [],
+    connections: () => endLine?.connections,
     gates,
     hangup,
     kill,

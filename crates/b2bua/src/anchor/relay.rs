@@ -351,6 +351,12 @@ impl WorkerRelay {
         RelayCounts { notices_dropped, keys_stopped, ..self.queue.counts() }
     }
 
+    /// The restarts [`counts`](Self::counts) states, read past the worker's own
+    /// life.
+    pub(crate) fn restarts(&self) -> Arc<AtomicU64> {
+        self.queue.restarts()
+    }
+
     /// A session found gone, learnt from `source`, came to `outcome` at the
     /// router's gate.
     pub(crate) fn count_gone(&self, source: GoneSource, outcome: GoneOutcome) {

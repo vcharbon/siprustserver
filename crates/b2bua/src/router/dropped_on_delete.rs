@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use super::release::{release_call, ReleaseKind};
+use super::release::{release_call, release_orphan, ReleaseKind};
 use super::RouterCtx;
 use b2bua_sdk::event::CallEvent;
 
@@ -44,19 +44,19 @@ pub(super) async fn offer(ctx: &Arc<RouterCtx>, call_ref: String, incarnation: O
 /// delete named ([`offer`]). Read under the per-call lock, held across the
 /// release.
 pub(super) async fn drop_turn(ctx: &Arc<RouterCtx>, call_ref: &str, payload: &serde_json::Value) {
-    let _guard = ctx.state.lock(call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
     let Some(live) = ctx.state.peek(call_ref) else {
         // Released between the notice and its turn: this turn's queue is all
         // that is left of the call here.
-        drop(_guard);
-        release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+        drop(guard);
+        release_orphan(ctx, call_ref).await;
         return;
     };
     if ctx.state.is_takeover(call_ref) {
         return;
     }
     if payload.as_str().is_none_or(|deleted| deleted == live.incarnation()) {
-        release_call(ctx, call_ref, ReleaseKind::DischargedByBackup).await;
+        release_call(ctx, &guard, ReleaseKind::DischargedByBackup).await;
     }
 }
 

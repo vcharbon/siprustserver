@@ -24,10 +24,11 @@ use pivot_interpreter::DialogIdentity;
 use serde::Deserialize;
 
 use crate::batch::gates::Gate;
-use crate::batch::{BackendDouble, Ended, Host, Placed, Registered};
+use crate::batch::{default_work_dir, BackendDouble, Ended, Host, Placed, Registered};
 use crate::hosted::{self, HostedLane};
 use crate::lanes::correlated::CorrelationSpec;
 use crate::lanes::multiplexed::Multiplexed;
+use crate::lanes::parties::PartySpec;
 use crate::plain::{CLEANUP, DOMAIN, GATES};
 use crate::plain_hosted::PlainHosted;
 use crate::spec::{LaneSpec, RunSpec};
@@ -68,6 +69,13 @@ pub struct BatchSpec {
     /// cell binds every endpoint on a socket of its own.
     #[serde(default)]
     pub correlation: Option<CorrelationSpec>,
+    /// The lane's parties on TCP or TLS, on a lane stating a correlation. The
+    /// batch's end states their connections, under `connections`.
+    #[serde(default)]
+    pub parties: Vec<PartySpec>,
+    /// Where the batch writes what it keeps of its own.
+    #[serde(default)]
+    pub work_dir: Option<PathBuf>,
 }
 
 /// The `metrics_reap_ms` a batch-spec stating none waits.
@@ -119,6 +127,7 @@ pub struct PlainBatch {
     metrics: Option<SocketAddr>,
     reap_within: Duration,
     multiplexed: Option<Multiplexed>,
+    work_dir: PathBuf,
     /// What [`HELD`] read when the last ask of the gates read it, in its
     /// order: the calls the cells placed since did not leave.
     held_before: Mutex<[u64; HELD.len()]>,
@@ -129,6 +138,18 @@ impl PlainBatch {
     /// `cleanup` line pending until it does.
     pub fn reads_gauges(&self) -> bool {
         self.metrics.is_some()
+    }
+
+    /// What the batch's end states beside its gates: its parties' connections,
+    /// where it has any on some.
+    fn report(&self) -> serde_json::Value {
+        match self.multiplexed.as_ref().and_then(|on_it| on_it.told(&self.work_dir)) {
+            None => serde_json::json!({}),
+            Some(Ok(told)) => serde_json::json!({ "connections": told }),
+            Some(Err(why)) => {
+                serde_json::json!({ "connections": { "unwritten": why.to_string() } })
+            }
+        }
     }
 
     /// What the last ask left held, `read` in its place for the next.
@@ -151,16 +172,24 @@ impl Registered for PlainBatch {
         &GATES
     }
 
-    async fn stand(spec: &BatchSpec, _seed: u64) -> Result<(PlainBatch, Unserved), Failure> {
+    async fn stand(spec: &BatchSpec, seed: u64) -> Result<(PlainBatch, Unserved), Failure> {
         let metrics =
             spec.metrics.as_deref().map(|stated| socket_of("metrics", stated)).transpose()?;
         let reap_within = Duration::from_millis(spec.metrics_reap_ms);
         let multiplexed = match &spec.correlation {
-            Some(correlation) => Some(Multiplexed::stand(correlation, hosted::PENDING).await?),
-            None => None,
+            Some(correlation) => {
+                Some(Multiplexed::stand(correlation, &spec.parties, hosted::PENDING).await?)
+            }
+            None if spec.parties.is_empty() => None,
+            None => return Err(Failure::Refused(
+                "parties: the cells of a party share its connection, and the batch-spec states \
+                     no correlation to tell them apart by"
+                    .into(),
+            )),
         };
         let held_before = Mutex::default();
-        Ok((PlainBatch { metrics, reap_within, multiplexed, held_before }, Unserved))
+        let work_dir = spec.work_dir.clone().unwrap_or_else(|| default_work_dir(seed));
+        Ok((PlainBatch { metrics, reap_within, multiplexed, work_dir, held_before }, Unserved))
     }
 
     fn cell(host: &Host<PlainBatch>, path: &Path, ordinal: u64) -> Result<RunSummary, Failure> {
@@ -216,13 +245,14 @@ impl Registered for PlainBatch {
     async fn end(host: &Host<PlainBatch>, placed: &[Placed]) -> Ended<serde_json::Value> {
         if let Some(multiplexed) = &host.multiplexed {
             multiplexed.logged().await;
+            multiplexed.run_ended().await;
         }
         let Some(metrics) = host.metrics else {
             return Ended {
                 gates: Vec::new(),
                 charged: Vec::new(),
                 settled: Vec::new(),
-                report: serde_json::json!({}),
+                report: host.report(),
             };
         };
         host.waiting.step(format!(
@@ -258,7 +288,7 @@ impl Registered for PlainBatch {
             gates: vec![gate],
             charged,
             settled: vec![(CLEANUP, standing)],
-            report: serde_json::json!({}),
+            report: host.report(),
         }
     }
 }

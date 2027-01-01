@@ -28,7 +28,7 @@ use crate::repl::ReadinessState;
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
-use crate::store::StoreFaultPoint;
+use crate::store::{StoreFaultPoint, TurnGuard};
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
@@ -38,7 +38,7 @@ pub(super) enum Turn {
     /// which keeps its per-call ephemera.
     Consumed,
     /// A final went on the wire and no call is here; the caller tears down
-    /// the per-call ephemera this dispatch created (`ReleaseKind::Orphan`: no
+    /// the per-call ephemera this dispatch created (`release_orphan`: no
     /// store mutation, so no delete is propagated), which nothing else would.
     Shed,
     /// Admitted (or created-then-rejected): the handler result to commit.
@@ -56,13 +56,14 @@ pub(super) enum Turn {
 /// runs [`initial_invite_turn`].
 pub(super) async fn arrived(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     event: &CallEvent,
     unrestored: bool,
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
+    let call_ref = guard.call_ref();
     let CallEvent::Sip { message, src, datagram, home, caller, .. } = event else {
         return Turn::Consumed;
     };
@@ -78,7 +79,7 @@ pub(super) async fn arrived(
     }
     let from = (*src, *home, Sender::of_event(event));
     let arrived = (datagram, caller.as_deref());
-    initial_invite_turn(ctx, call_ref, req, from, arrived, now_ms, admitted, turn).await
+    initial_invite_turn(ctx, guard, req, from, arrived, now_ms, admitted, turn).await
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
@@ -115,7 +116,7 @@ pub(super) async fn arrived(
 #[allow(clippy::too_many_arguments)]
 async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     req: &sip_message::SipRequest,
     (src, home, sender): (SocketAddr, u8, Sender<'_>),
     (datagram, caller): (&sip_message::Bytes, Option<&call::AuthenticatedPeer>),
@@ -123,6 +124,7 @@ async fn initial_invite_turn(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
+    let call_ref = guard.call_ref();
     // ADR-0023
     let class = class_of(req);
     let cseq = req.cseq().seq();
@@ -166,12 +168,7 @@ async fn initial_invite_turn(
     // the admission ladder.
     let resident = ctx.state.contains(call_ref);
     if copy {
-        let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
-        if let Ok(mut merged) = merged {
-            ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
-            answer(ctx, merged, req, (src, home)).await;
-        }
-        ctx.metrics.new_calls().refuse_copy();
+        refuse_merged(ctx, call_ref, req, (src, home), &mut turn.ids).await;
         return if resident { Turn::Consumed } else { Turn::Shed };
     }
     // A new request on the identity of a call still here: one call per
@@ -276,7 +273,7 @@ async fn initial_invite_turn(
     let backed = ctx.state.admit_backup(call_ref, topology.as_ref());
     ctx.state.create(call.clone(), topology);
     if backed {
-        ctx.state.flush(&call);
+        ctx.state.flush(guard, &call);
     }
     if consults && !trying_behind_the_creation_write(ctx, call_ref, req).await {
         return Turn::Consumed;
@@ -318,7 +315,7 @@ async fn initial_invite_turn(
             &setup_cancelled,
         );
         arm_the_fallback_100(ctx, req).await;
-        let consult = consult_writing_its_cancel(ctx, call_ref, &call, &caller, consult).await;
+        let consult = consult_writing_its_cancel(ctx, guard, &call, &caller, consult).await;
         match consult {
             Consulted::Applied(result) => *result,
             // The caller CANCELed during the round trip: the txn layer already
@@ -374,6 +371,22 @@ async fn initial_invite_turn(
         Ok(result) => Turn::Result(Box::new(result)),
         Err(tripped) => Turn::Tripped(tripped),
     }
+}
+
+/// Refuse `req`, a copy of the INVITE of `call_ref`, 482.
+async fn refuse_merged(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    req: &sip_message::SipRequest,
+    (src, home): (SocketAddr, u8),
+    ids: &mut sip_ids::TurnIds,
+) {
+    let merged = build_merged_482(ids, req, &ctx.config.minted_final_advertisement);
+    if let Ok(mut merged) = merged {
+        ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
+        answer(ctx, merged, req, (src, home)).await;
+    }
+    ctx.metrics.new_calls().refuse_copy();
 }
 
 /// Queue the caller's 100 for her INVITE `invite` behind the creation write of

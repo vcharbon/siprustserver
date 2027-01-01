@@ -443,7 +443,7 @@ fn wait_for_lines<P: Registered>(host: &Arc<Host<P>>, received: &Arc<AtomicUsize
     });
 }
 
-mod cell;
+pub(crate) mod cell;
 mod end;
 pub mod gates;
 mod injects;

@@ -111,7 +111,7 @@ async fn a_copy_admitted_before_its_record_came_is_the_parked_calls_at_its_turn(
     s.retransmit().await;
     assert_eq!(ctx.unborn.count(), 1, "admitted as a new call, its turn waiting");
     s.record_arrives().await;
-    let parked = materialise(ctx, call_ref, Origin::Park).await;
+    let parked = materialise(ctx, &ahead, Origin::Park).await;
     assert!(matches!(parked, Materialised::Parked(_)), "{parked:?}");
     drop(ahead);
     s.reclaim().await;

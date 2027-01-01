@@ -24,7 +24,9 @@ async fn discharged(call: call::Call) -> (String, Vec<String>) {
     let ctx = node.core.router_ctx().clone();
     let (call_ref, name) = (call.call_ref.clone(), session_name(&call).to_string());
     ctx.state.create(call, None);
-    assert!(discharge_stuck(&ctx, &call_ref, 0).await, "the call is discharged");
+    let stuck = tokio::spawn(std::future::pending::<()>());
+    let fenced = ctx.dispatcher.in_flight().fence(stuck.id()).expect("the first fence");
+    assert!(discharge_stuck(&ctx, &call_ref, fenced, 0).await, "the call is discharged");
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     (name, relay.released())
 }

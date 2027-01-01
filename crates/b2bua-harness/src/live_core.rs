@@ -1,17 +1,18 @@
 //! The worker a SUT runs now: its one core, or under a replay that restarts
 //! the worker ([`crate::pair`]) the last one started.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use b2bua::limiter::LimiterWorker;
+use b2bua::node::panics::PanicsProbe;
 use b2bua::B2buaCore;
 
 use crate::failure_view::LiveCalls;
 
 /// The live core, shared with what restarts it. A core replaced here is
-/// dropped, as a dead process's memory goes.
+/// dropped, as a dead process's memory goes, but for the count of its panics.
 #[derive(Clone)]
-pub(crate) struct LiveCore(Arc<RwLock<Arc<B2buaCore>>>, LiveLimiter);
+pub(crate) struct LiveCore(Arc<RwLock<Arc<B2buaCore>>>, LiveLimiter, Arc<Mutex<Vec<PanicsProbe>>>);
 
 /// The live core's handle on its call limiter, which keeps no worker alive.
 #[derive(Clone)]
@@ -26,7 +27,7 @@ impl LiveLimiter {
 impl LiveCore {
     pub(crate) fn new(core: B2buaCore) -> Self {
         let limiter = LiveLimiter(Arc::new(RwLock::new(core.limiter().clone())));
-        Self(Arc::new(RwLock::new(Arc::new(core))), limiter)
+        Self(Arc::new(RwLock::new(Arc::new(core))), limiter, Arc::default())
     }
 
     pub(crate) fn now(&self) -> Arc<B2buaCore> {
@@ -54,7 +55,16 @@ impl LiveCore {
         })
     }
 
+    /// What [`B2buaCore::panics_probe`] reads, on every core so far.
+    pub(crate) fn panics(&self) -> u64 {
+        let replaced = self.2.lock().expect("the cores replaced");
+        let before: u64 = replaced.iter().map(|panics| panics()).sum();
+        before + self.now().panics_probe()()
+    }
+
     pub(crate) fn replace(&self, next: B2buaCore) {
+        let gone = self.now().panics_probe();
+        self.2.lock().expect("the cores replaced").push(gone);
         *self.1 .0.write().expect("the live limiter") = next.limiter().clone();
         *self.0.write().expect("the live core") = Arc::new(next);
     }

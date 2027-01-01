@@ -605,12 +605,17 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
     const left: Array<string> = []
     const ran = Effect.tap(replayed(pack, hosting, lane, found, placed, context, left), (batch) => {
       const box = LaneUse.said(batch.box)
-      return Effect.andThen(context.ended ?? Effect.void, box === undefined ? Effect.void : Console.log(`[replay] ${found.id}: ${box}`))
+      const said = [...(box === undefined ? [] : [box]), ...batch.connections]
+      return Effect.andThen(context.ended ?? Effect.void, Effect.forEach(said, (line) => Console.log(`[replay] ${found.id}: ${line}`)))
     })
     return Effect.flatMap(ran, (batch) =>
       Effect.map(
         judgeAll(pack, hosting, lane, found, placed, batch, context, CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell")),
-        (results) => ({ results, ...dirtyOf(batch, stepsLeftChangedOf(left)) } satisfies LaneOutcome<C>)
+        (results) => ({
+          results,
+          ...dirtyOf(batch, stepsLeftChangedOf(left)),
+          ...(batch.connections.length === 0 ? {} : { connections: batch.connections })
+        } satisfies LaneOutcome<C>)
       ))
   })
 

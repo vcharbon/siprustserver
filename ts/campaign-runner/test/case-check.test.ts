@@ -80,6 +80,7 @@ const judged = (one: Cell, code = 0, findings: ReadonlyArray<object> = []) =>
         judged: true,
         contexts: undefined,
         box: [],
+      connections: [],
         interrupted: 0,
         hosted: true,
         collected: [],

@@ -107,6 +107,15 @@
       "leg": "A"
     },
     {
+      "arrived": {
+        "cseq": 4,
+        "kind": "request",
+        "method": "OPTIONS"
+      },
+      "failure": "copy-over-connection",
+      "leg": "B"
+    },
+    {
       "cseq": 2,
       "failure": "final-unacknowledged",
       "leg": "B",

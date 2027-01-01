@@ -1,9 +1,8 @@
 //! Two cells bearing one key take it in turn: the second waits until the first
 //! released it, and longer where a late leg of the first may still come.
 
-use super::{
-    info_in_dialog_of, last_sent, run, run_scripted, spec_of, Cell, Pace, System, WINDOW_MS,
-};
+use super::{info_in_dialog_of, last_sent, run, run_scripted, Cell, Pace, System, WINDOW_MS};
+use crate::fed_batch::spec_of;
 
 /// The exit code of a run told to hang up.
 const HUNG_UP: i64 = 5;

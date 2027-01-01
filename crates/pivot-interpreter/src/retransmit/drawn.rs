@@ -15,16 +15,18 @@ pub struct DrawnAck {
     pub leg: String,
     pub wire: Vec<u8>,
     pub dst: SocketAddr,
+    /// Whether the document states copies of it.
+    pub declared: bool,
 }
 
 /// The ACK ladders the WIRE draws (§6.3): one ACK per repeat of the 2xx the
 /// step's transaction drew, keyed on the dialog
 /// [`scenario_harness::absorption`]'s own core keys its ACK cache by.
 ///
-/// A repeat that arrives while the ACK is still HELD is not lost — the core
-/// owes an ACK for every 2xx it received, so the copies pile up and go out with
-/// the ACK when the hold ends. A repeat that arrives after it copies the
-/// datagram already sent.
+/// A repeat that arrives after the ACK copies the datagram already sent. One
+/// that arrives while the ACK is still HELD is owed a copy when the hold ends,
+/// where the document states copies: with none stated, one held ACK answers all
+/// that came before it, as the caller it models does.
 #[derive(Debug, Default)]
 pub struct DrawnAcks {
     /// Repeats of a final sighted before its ACK went out.
@@ -40,9 +42,10 @@ impl DrawnAcks {
 
     /// Note the ACK `step` put on the wire for `key`, and answer with the
     /// number of CATCH-UP copies it owes: one per repeat of the final that
-    /// arrived while the step was held.
+    /// arrived while the step was held, none where it states no copies.
     pub fn sent(&mut self, key: AckKey, ack: DrawnAck) -> u32 {
         let owed = self.owed.remove(&key).unwrap_or(0);
+        let owed = if ack.declared { owed } else { 0 };
         self.sent.insert(key, ack);
         owed
     }

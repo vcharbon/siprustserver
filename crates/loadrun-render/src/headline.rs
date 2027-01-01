@@ -32,7 +32,7 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
     } else {
         "running"
     };
-    let rows = [
+    let mut rows = vec![
         (
             "elapsed",
             format!(
@@ -112,6 +112,27 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
             ),
         ),
     ];
+    if c.connections_refused > 0 {
+        let refused = flagged("refused by a party that does not listen", c.connections_refused);
+        rows.push(("connections", refused));
+    }
+    if c.connections_turned_away > 0 {
+        let own = flagged("turned away by a limit of the generator", c.connections_turned_away);
+        rows.push(("generator's connections", own));
+    }
+    if c.connections_unsecured > 0 {
+        let unsecured = flagged("the SUT opened and did not secure", c.connections_unsecured);
+        rows.push(("handshakes", unsecured));
+    }
+    if c.connections_slow > 0 {
+        let slow = flagged("not secured in time, either side being slow", c.connections_slow);
+        rows.push(("slow handshakes", slow));
+    }
+    if c.accept_failures > 0 {
+        let failed =
+            flagged("attempts to take a connection, no descriptor left", c.accept_failures);
+        rows.push(("generator's descriptors", failed));
+    }
     out.push_str("<h2>Headline</h2><table>");
     for (label, value) in rows {
         let _ = write!(out, "<tr><th>{label}</th><td>{value}</td></tr>");

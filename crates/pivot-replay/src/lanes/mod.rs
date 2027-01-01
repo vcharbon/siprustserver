@@ -7,14 +7,19 @@
 //! came from. `seed` is where a cell's ids come from on any lane.
 //! `correlated` and `multiplexed` hold a lane whose cells share its fixed
 //! called addresses: the keys a cell holds, and the batch's one multiplexer
-//! that binds it there in turn. `call_state` tells how a cell's calls stand
+//! that binds it there in turn. `parties` holds those of its parties on TCP
+//! and TLS, `outages` what a cell is told of their connections, `cut_off`
+//! whether the system saw nothing of it. `call_state` tells how a cell's calls stand
 //! while it runs.
 
 pub mod bind;
 pub mod call_state;
 pub mod correlated;
+pub mod cut_off;
 pub mod media;
 pub mod multiplexed;
+pub mod outages;
+pub mod parties;
 pub mod preflight;
 pub mod seed;
 pub mod sides;

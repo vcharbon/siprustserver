@@ -76,11 +76,10 @@ milliseconds, and nothing on the site writes a case.
     loads them in the session, which reads a changed file again. `run` says when the standing
     lane differs from its file. A campaign of the workspace (`[campaign.<name>]` in `rig.toml`) runs its case
     files, and `campaign.start` takes one by name or the files themselves.
-15. **Fuzzing stays a program.** `fuzz` starts `callfuzz-loadgen` as a job of its own kind on a
-    lane and reads its output: the failures by signature, a ladder, a replay of one seed, a
-    reduction. A lane states where its system sends the generator's calls, and one that does not
-    refuses the job. A replay or a reduction holds the lane as a run does. A failure worth
-    keeping is written as a case.
+15. **Fuzzing stays a program.** `fuzz` starts `callfuzz-loadgen`, or the program a simulated lane
+    names, as a job of its own kind and reads its output: the failures by signature, a ladder, a
+    replay of one seed, a reduction. A lane that does not state `[fuzz]` refuses the job. A replay
+    or a reduction holds the lane as a run does. A failure worth keeping is written as a case.
 16. **A pack adds to the session.** `[modules]` in `pack.toml` names its `session` module
     (functions, shapes, help, examples), and in `imports` those that a session and a
     case file import by name.

@@ -130,9 +130,10 @@ impl Puller {
             .await;
     }
 
-    /// Refuse the replica of call `incarnation` on `call_ref` at this backup's
-    /// ceiling and tell the primary, whose write at `at` it was (ADR-0037 item
-    /// 4). `false` when the frame could not be sent.
+    /// Refuse the replica of call `incarnation` on `call_ref`, one past this
+    /// backup's ceiling (ADR-0037 item 4) or whose record's handling panicked,
+    /// and tell the primary, whose write at `at` it was. `false` when the frame
+    /// could not be sent.
     pub(super) async fn refuse(
         &self,
         conn: &dyn ReplicationConnection,

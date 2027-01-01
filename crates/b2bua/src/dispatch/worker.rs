@@ -77,6 +77,10 @@ pub enum HandlerFailure {
 /// call reaper installs the only production hook (its strike ladder).
 pub type FailureHook = Arc<dyn Fn(&str, HandlerFailure) + Send + Sync>;
 
+/// Proof that the body a stuck poll holds is fenced off
+/// ([`InFlight::fence`]): its turn lands nothing any more.
+pub struct Fenced(());
+
 /// The handler body each call has in flight (FIFO: at most one), by call,
 /// the tasks doing call work beside them, whether the dispatcher halted, and
 /// the body a poll watchdog read stuck. Clone-cheap.
@@ -119,9 +123,10 @@ impl InFlight {
     /// Fence off `task`, a body a poll watchdog read stuck: from now on a
     /// turn running on it lands nothing ([`fenced_here`](Self::fenced_here)),
     /// and its call's worker runs no further item of the call. The first
-    /// fence holds: the process exits on it.
-    pub fn fence(&self, task: tokio::task::Id) {
-        let _ = self.fenced.set(task);
+    /// fence holds, as the process exits on it: `None` when another body is
+    /// the one fenced off.
+    pub fn fence(&self, task: tokio::task::Id) -> Option<Fenced> {
+        (*self.fenced.get_or_init(|| task) == task).then_some(Fenced(()))
     }
 
     /// Whether `task` is the fenced-off body.

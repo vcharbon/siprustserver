@@ -30,6 +30,8 @@ socket2 = { workspace = true, features = ["all"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The corrupt frame's cost is measured at the allocator.
+alloc-counter = { path = "../alloc-counter" }
 proptest = { workspace = true }
 # The no-panic lane's runner and binary mutations (ADR-0051 §8).
 wire-mutations = { path = "../wire-mutations" }

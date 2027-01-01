@@ -60,7 +60,8 @@ impl B2buaCore {
     /// within `within`: best effort before the process exits. The body is
     /// fenced off first, so a turn of it that goes on lands nothing; a body
     /// that is no longer the call's in-flight one ended its turn, and the
-    /// call is left as it stands.
+    /// call is left as it stands, as it is when another body was fenced off
+    /// before.
     pub async fn discharge_stuck(
         &self,
         call_ref: &str,
@@ -68,7 +69,7 @@ impl B2buaCore {
         within: Duration,
     ) -> StuckDischarge {
         let in_flight = self.ctx.dispatcher.in_flight();
-        in_flight.fence(task);
+        let Some(fenced) = in_flight.fence(task) else { return StuckDischarge::NotEnded };
         if in_flight.body_of(call_ref) != Some(task) {
             return StuckDischarge::TurnOver;
         }
@@ -76,7 +77,8 @@ impl B2buaCore {
         let holder = self.copy_holder(call_ref);
         let ctx = self.ctx.clone();
         let now_ms = ctx.clock.now_ms();
-        let discharge = self.node.scope(crate::router::discharge_stuck(&ctx, call_ref, now_ms));
+        let discharge = crate::router::discharge_stuck(&ctx, call_ref, fenced, now_ms);
+        let discharge = self.node.scope(discharge);
         match tokio::time::timeout_at(deadline, discharge).await {
             Err(_) => return StuckDischarge::TimedOut,
             Ok(false) if self.ctx.state.contains(call_ref) => return StuckDischarge::NotEnded,

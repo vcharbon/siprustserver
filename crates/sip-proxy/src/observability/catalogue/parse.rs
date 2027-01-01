@@ -1,5 +1,6 @@
 //! The families of the datagrams the SIP parser refused or panicked on, and
-//! of those whose handling panicked.
+//! of those whose handling panicked, with the turns that panicked under the
+//! proxy's own requests.
 
 use metric_catalogue::{Family, Labels};
 
@@ -13,6 +14,12 @@ pub const HANDLING_PANICS: Family = Family::counter(
     "sip_proxy_handling_panics_total",
     Labels::None,
     "Panics of the recv shard while it routed, answered or relayed a message, or told the sender of one it panicked on, each message lost alone, the shard serving on; each one is a proxy defect, expected 0.",
+);
+
+pub const TXN_TURN_PANICS: Family = Family::counter(
+    "sip_proxy_txn_turn_panics_total",
+    Labels::None,
+    "Turns of the transaction layers under the health probe and the dead notifier that panicked, each costing its own request alone; each one is a proxy defect, expected 0.",
 );
 
 pub const PARSE_ERRORS: Family = Family::counter(

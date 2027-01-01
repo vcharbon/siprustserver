@@ -53,8 +53,8 @@ async fn a_reclaimed_ending_body_that_owes_a_message_is_served() {
         let mut ending = call_in("w1", "w0", cid, CallModelState::Terminating, &n.clock);
         owe(&mut ending);
         put(&n.store, PRI, "w1", &ending).await;
-        let _guard = ctx.state.lock(&ending.call_ref).await;
-        let taken = materialise(ctx, &ending.call_ref, Origin::Reclaim).await;
+        let guard = ctx.state.lock(&ending.call_ref).await;
+        let taken = materialise(ctx, &guard, Origin::Reclaim).await;
         assert!(matches!(taken, Materialised::Served { .. }), "{cid} is served");
         assert!(n.cdr.snapshot().is_empty(), "{cid} is not over");
     }
@@ -90,9 +90,9 @@ async fn a_reclaimed_ending_body_owing_answers_is_discharged_off_the_wire() {
     let r = ending.call_ref.clone();
     put(&n.store, PRI, "w1", &ending).await;
 
-    let _guard = ctx.state.lock(&r).await;
+    let guard = ctx.state.lock(&r).await;
     assert!(matches!(
-        materialise(ctx, &r, Origin::Reclaim).await,
+        materialise(ctx, &guard, Origin::Reclaim).await,
         Materialised::Refused(Reason::Terminated)
     ));
     let mut heard = Vec::new();

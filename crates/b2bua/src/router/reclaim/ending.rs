@@ -14,7 +14,7 @@ use super::super::materialise::relayed_server_key;
 use super::super::off_wire::{self, Actions};
 use super::super::owed_final;
 use super::super::RouterCtx;
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 /// Discharge the other owner's ended body met here off the wire
 /// ([`off_wire::Ending::Met`]), from `before`, the live record, so its edge
@@ -41,12 +41,13 @@ use crate::store::Enveloped;
 /// copy is.
 pub(super) async fn discharge_met_ending(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     before: &Call,
     terminal: Enveloped,
     now_ms: i64,
 ) {
     let Enveloped { call: terminal, topology } = terminal;
+    let call_ref = guard.call_ref();
     if ctx.state.is_parked(call_ref) {
         owed_final::deliver(ctx, &terminal).await;
     }
@@ -63,10 +64,10 @@ pub(super) async fn discharge_met_ending(
         list: rounds_answered(ours),
         owners: ctx.owners(call_ref),
     };
-    ctx.state.update_enveloped(Enveloped::new(before.clone(), topology));
+    ctx.state.update_enveloped(guard, Enveloped::new(before.clone(), topology));
     let ending = off_wire::Ending::Met { before, body, actions };
     let label = &"the discharge of the other copy's ending";
-    off_wire::end(ctx, call_ref, ending, off_wire::Caller::Leave, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, off_wire::Caller::Leave, now_ms, label).await;
 }
 
 /// The actions answering the record's re-INVITE relays `rounds` — `(leg,

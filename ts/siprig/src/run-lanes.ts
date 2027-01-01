@@ -11,6 +11,7 @@ import * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import { catalogLane, pacingOf } from "@sip/campaign-runner/lanes"
 import type { CampaignPack } from "@sip/campaign-runner/pack"
 import { type LaneHosting as Hosting, replayLane } from "@sip/campaign-runner/replay"
+import type { LaneOutcome } from "@sip/campaign-runner/run"
 import { Collectors, LaneHosting, LaneUse, Locks, type Roots, Session, StandingLanes } from "@sip/corpus"
 import { laneOf } from "@sip/lab-host/lane-hosting"
 import { LaneCatalog, type LaneView } from "@sip/rig"
@@ -112,6 +113,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
     readonly turn: Semaphore.Semaphore
     readonly runs: Set<Running>
     stand?: Standing<L> | undefined
+    /** The stand a run has told the suspicions of. */
+    told?: Standing<L> | undefined
     /** Those its batch process keeps for calls that failed. */
     readonly numbers: RunNumbers
     /** Why the lane went down since its last run. */
@@ -257,6 +260,8 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
 
     const hosted = (cells: ReadonlyArray<C>, box: Effect.Success<typeof takes>) => Effect.gen(function*() {
       const stand = keeper.stand ?? (yield* standing(keeper, found as Extract<L, { readonly kind: "hosted" }>, catalog, hosting))
+      if (keeper.told !== stand) notes.push(...(stand.sut?.suspicions ?? []).map((one) => `warning: ${one}`))
+      keeper.told = stand
       const { note, open } = yield* openBefore(stand, waits)
       if (note !== undefined) notes.push(note)
       return { stand, open, box, lent: stand.lend(cells.length, follow.hears) }
@@ -277,7 +282,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       const hangUp = ready === undefined
         ? undefined
         : yield* Effect.forkChild(Effect.andThen(stop.wait, ready.stand.host.hangup()))
-      const outcome = yield* replayLane(campaign, hosting, id, cells, {
+      const outcome: LaneOutcome<C> = yield* replayLane(campaign, hosting, id, cells, {
         catalog,
         root: directory,
         bundles: path.join(directory, "bundles"),
@@ -293,6 +298,7 @@ export const make = Effect.fn("RunLanes.make")(function*<C extends Cell, L exten
       }).pipe(Effect.mapError(unready(id)))
       if (hangUp !== undefined) yield* Fiber.interrupt(hangUp)
       if (outcome.dirty !== undefined) notes.push(outcome.dirty)
+      notes.push(...(outcome.connections ?? []))
       notes.push(...follow.notes())
       yield* KeptAudio.prune(placed.audio, campaign.own, outcome.results.map(claimed))
       const landed = new Map([...skipped, ...outcome.results.map((result) => [result.cell.id, result] as const)])

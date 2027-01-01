@@ -25,9 +25,9 @@ fn nested_body(depth: usize) -> Arc<[u8]> {
 
 #[tokio::test]
 async fn a_forward_body_nested_past_the_bound_is_counted() {
-    let (p, _, _, _) = backup_puller(crate::capacity::BackupCeilings::default());
-    forward_at(&p, (1, 0), nested_body(4)).await;
-    assert_eq!(p.metrics.repl_body_undecodable_total(), 0, "a body within the bound decodes");
-    forward_at(&p, (2, 0), nested_body(call::codec::MAX_DEPTH)).await;
-    assert_eq!(p.metrics.repl_body_undecodable_total(), 1, "the refused body is counted");
+    for (depth, refused) in [(4, 0), (call::codec::MAX_DEPTH, 1)] {
+        let (p, _, _, _) = backup_puller(crate::capacity::BackupCeilings::default());
+        forward_at(&p, (1, 0), nested_body(depth)).await;
+        assert_eq!(p.metrics.repl_body_undecodable_total(), refused, "nested {depth} deeper");
+    }
 }

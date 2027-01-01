@@ -93,8 +93,8 @@ impl SharedRouting {
     /// health through `control` and load payloads into `observer`; it latches
     /// the first view the shards and the probe routes read, stamps the reach
     /// the fitness reads, and keeps the advertisement the shards' supervision
-    /// answer states. Its misses are
-    /// counted per peer (`sip_proxy_peer_failures_total`).
+    /// answer states. Its misses are counted per peer
+    /// (`sip_proxy_peer_failures_total`).
     pub fn health_probe(
         &self,
         endpoint: Box<dyn UdpEndpoint>,
@@ -135,7 +135,9 @@ impl SharedRouting {
             Some(key) => probe.with_signing_key(key.clone()),
             None => probe,
         };
-        let notifier = key.map(|key| DeadNotifier::new(notice, parser, registry, key, id_gen));
+        let notifier = key.map(|key| {
+            DeadNotifier::new(notice, parser, registry, key, id_gen).with_metrics(&self.metrics)
+        });
         if notifier.is_none() {
             tracing::warn!(
                 "PROXY_CLUSTER_KEY unset: no dead verdict is told to the workers, and no probe rides a worker's keepalive lane"
@@ -180,3 +182,5 @@ impl SharedRouting {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_panics_tests;

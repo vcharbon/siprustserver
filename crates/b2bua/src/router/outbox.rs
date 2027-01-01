@@ -36,6 +36,7 @@ use crate::metrics::B2buaMetrics;
 use crate::poison::{locked, OUTBOX};
 use crate::repl::{Changelog, Reach, SyncLevel, WritePath};
 use crate::store::HoldTarget;
+use crate::store::TurnGuard;
 use crate::turn_probe::Released;
 
 /// What an entry does once released, told why it was. An entry does not
@@ -267,9 +268,10 @@ impl Outboxes {
         self.thaw.as_ref().and_then(|fence| fence.backup_gen(call_ref))
     }
 
-    /// Resolves once `call_ref` has nothing queued: at most the cap after its
-    /// last entry was queued.
-    pub(crate) async fn drained(&self, call_ref: &str) {
+    /// Resolves once the call `guard` holds has nothing queued: at most the cap
+    /// after its last entry was queued.
+    pub(crate) async fn drained(&self, guard: &TurnGuard) {
+        let call_ref = guard.call_ref();
         loop_waits::entered(loop_waits::OUTBOX_DRAIN, call_ref);
         let Some(outbox) = self.calls().get(call_ref).cloned() else { return };
         let mut done = outbox.done.subscribe();

@@ -31,6 +31,12 @@ use super::owner::Owner;
 pub(super) struct Reliable(Arc<[bool]>);
 
 impl Reliable {
+    /// One home, receiving datagrams.
+    #[cfg(test)]
+    pub(super) fn datagrams() -> Self {
+        Self(Arc::new([false]))
+    }
+
     pub(super) fn of(homes: &Homes) -> Self {
         Self(homes.iter().map(Served::is_over_streams).collect())
     }

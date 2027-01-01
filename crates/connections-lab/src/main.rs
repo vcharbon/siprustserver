@@ -1,19 +1,25 @@
 //! `connections-lab proxy`, `connections-lab worker`: the lab's two processes, their
 //! settings in the environment ([`connections_lab::settings`] and the stock runners').
 //! `connections-lab certificates <dir> <name>...`: the certificates they read.
+//! `connections-lab node --dir <dir> --inside <ip:port> --trunk <ip:port> ...`: one node of
+//! two homes ([`connections_lab::node`]), which prints `serving` once it takes calls.
 
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+use std::mem::ManuallyDrop;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use b2bua_runner_kit::{env_or, split_host_port, ConfigCheck, RunnerEnv};
 use clap::Parser;
+use connections_lab::node::{Callee, Places, Sends};
 use connections_lab::{certificates, proxy, settings, worker};
 use sip_clock::Clock;
+use sip_message::Transport;
 use sip_proxy_runner::config::ProxyConfig;
 
 #[derive(Parser)]
@@ -22,6 +28,33 @@ enum Verb {
     Proxy,
     Worker,
     Certificates { dir: PathBuf, names: Vec<String> },
+    Node(Node),
+}
+
+/// A node between a party on the trunk, `alice`, and one inside, `bob`: it sends each the
+/// calls of the other.
+#[derive(clap::Args)]
+struct Node {
+    /// The certificates: `node.example`'s, and the authority that vouches for `alice`.
+    #[arg(long)]
+    dir: PathBuf,
+    /// Its home over UDP.
+    #[arg(long)]
+    inside: SocketAddr,
+    /// Its home over TLS, or over TCP with `--plain`.
+    #[arg(long)]
+    trunk: SocketAddr,
+    #[arg(long)]
+    plain: bool,
+    /// Its home over TCP for `bob`, who is on UDP where this is absent.
+    #[arg(long)]
+    peers: Option<SocketAddr>,
+    #[arg(long)]
+    alice: SocketAddr,
+    #[arg(long)]
+    bob: SocketAddr,
+    #[arg(long)]
+    metrics: SocketAddr,
 }
 
 fn stated(variable: &str) -> Option<String> {
@@ -42,6 +75,10 @@ fn main() -> ExitCode {
         Verb::Worker => b2bua_runner_kit::runtime::block_on(
             "connections-lab-worker",
             logged("connections-lab-worker", serve_worker()),
+        ),
+        Verb::Node(node) => b2bua_runner_kit::runtime::block_on(
+            "connections-lab-node",
+            logged("connections-lab-node", serve_node(node)),
         ),
         Verb::Certificates { dir, names } => {
             match clock().and_then(|clock| certificates::write(&dir, &names, &clock)) {
@@ -93,5 +130,26 @@ async fn serve_worker() -> Result<ExitCode, String> {
     let _probe =
         base.spawn_probe_server(&core, Some(Arc::new(jemalloc_stats::prometheus_text)), None).await;
     base.spawn_gauge_sampler(&core);
+    Ok(base.run_until_shutdown(&core).await)
+}
+
+async fn serve_node(stated: Node) -> Result<ExitCode, String> {
+    let trunks = if stated.plain { Transport::Tcp } else { Transport::Tls };
+    let inside = if stated.peers.is_some() { Transport::Tcp } else { Transport::Udp };
+    let places = ManuallyDrop::new(Places {
+        dir: stated.dir,
+        udp: stated.inside,
+        tls: stated.trunk,
+        trunks,
+        peers: stated.peers,
+        parties: [stated.alice, stated.bob, stated.bob],
+        probes: [stated.metrics, stated.metrics],
+    });
+    let sends = Sends {
+        from_udp: Callee { party: "alice", over: trunks },
+        from_tls: Callee { party: "bob", over: inside },
+    };
+    let (base, core) = places.node(sends, false).await;
+    println!("serving");
     Ok(base.run_until_shutdown(&core).await)
 }

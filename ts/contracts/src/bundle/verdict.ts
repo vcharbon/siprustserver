@@ -93,6 +93,11 @@ export const DatagramAfterFlow = failure("datagram-after-flow", {
   leg: Schema.String,
   arrived: Arrived
 })
+/** A copy arrived over TCP or TLS of a message a connection carries once (RFC 3261 §17.1.1.2, §17.1.2.2, §17.2.1), one no step claims. */
+export const CopyOverConnection = failure("copy-over-connection", {
+  leg: Schema.String,
+  arrived: Arrived
+})
 /** A non-2xx final a scripted leg sent to an INVITE drew no ACK inside Timer H (RFC 3261 §17.2.1). */
 export const FinalUnacknowledged = failure("final-unacknowledged", {
   leg: Schema.String,
@@ -350,6 +355,7 @@ export const Failure = Schema.Union([
   TryingOmitted,
   UnexpectedDatagram,
   DatagramAfterFlow,
+  CopyOverConnection,
   FinalUnacknowledged,
   InviteUnanswered,
   CheckFailed,

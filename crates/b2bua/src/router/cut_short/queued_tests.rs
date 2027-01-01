@@ -42,7 +42,7 @@ async fn a_release_that_panics_each_time_still_drops_the_call() {
     let (node, call_ref, _serving) = queued(vec![panics(), panics()]).await;
     let ctx = node.core.router_ctx().clone();
     let guard = ctx.state.lock(&call_ref).await;
-    release_from_record(&ctx, &call_ref, 0).await;
+    release_from_record(&ctx, &guard, 0).await;
     drop(guard);
     assert!(!ctx.state.contains(&call_ref), "the call left");
     assert_eq!(node.cdr.snapshot().len(), 1, "with its CDR");

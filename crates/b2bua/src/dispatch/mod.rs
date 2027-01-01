@@ -35,7 +35,7 @@ use std::time::Duration;
 
 pub use class::{DispatchClass, Owed, PermitPool, QueueThreshold, Room, Row};
 pub use queue::{CallQueue, Discard, Discarded, Limits, Offer, Outcome, PastBound};
-pub use worker::{DispatchBody, FailureHook, HandlerFailure, InFlight, Runnable};
+pub use worker::{DispatchBody, FailureHook, Fenced, HandlerFailure, InFlight, Runnable};
 
 use crate::metrics::{B2buaMetrics, RemovalClass};
 use crate::poison::{locked, DISPATCH_QUEUE, DISPATCH_SLOTS};

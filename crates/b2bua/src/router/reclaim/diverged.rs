@@ -30,7 +30,7 @@ use super::super::RouterCtx;
 use super::meeting::resync_timers;
 use super::FlushDirection;
 use crate::owners::Owners;
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 /// The reason the CDR event and the termination of a call ended on two
 /// diverged copies carry.
@@ -45,7 +45,7 @@ const DIVERGED: &str = "diverged";
 pub(super) async fn end_diverged(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: Enveloped,
     now_ms: i64,
@@ -63,7 +63,7 @@ pub(super) async fn end_diverged(
     } else {
         union_of(live.clone(), &incoming.call, &live.call, by).merge_exempt(&incoming)
     };
-    end_from(ctx, call_ref, &live.call, union, now_ms).await;
+    end_from(ctx, guard, &live.call, union, now_ms).await;
 }
 
 /// The other owner's ending copy `ending`, which diverged from the `live`
@@ -76,7 +76,7 @@ pub(super) async fn end_diverged(
 /// Returns whether a teardown ran here.
 pub(super) async fn end_over_an_ending(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     ending: &Enveloped,
     now_ms: i64,
@@ -84,7 +84,7 @@ pub(super) async fn end_over_an_ending(
     if !only_here_to_end(&live.call, &ending.call, &ctx.relay_owner) {
         return false;
     }
-    end_over(ctx, call_ref, live, ending, now_ms).await;
+    end_over(ctx, guard, live, ending, now_ms).await;
     true
 }
 
@@ -92,7 +92,7 @@ pub(super) async fn end_over_an_ending(
 /// ending copy `ending`.
 pub(super) async fn end_over(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     ending: &Enveloped,
     now_ms: i64,
@@ -100,21 +100,22 @@ pub(super) async fn end_over(
     let by = &ctx.relay_owner;
     let mut union = union_of(ending.clone(), &live.call, &live.call, by).merge_exempt(live);
     union.call.state = CallModelState::Terminating;
-    end_from(ctx, call_ref, &live.call, union, now_ms).await;
+    end_from(ctx, guard, &live.call, union, now_ms).await;
 }
 
 /// Install `union` as the live copy and end the call from it.
 async fn end_from(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Call,
     mut union: Enveloped,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     resync_timers(ctx, call_ref, live, &mut union.call, now_ms).await;
-    ctx.state.update_enveloped(union.clone());
+    ctx.state.update_enveloped(guard, union.clone());
     let owners = ctx.owners_of(&union);
-    end_cleanly(ctx, call_ref, &union.call, owners, now_ms).await;
+    end_cleanly(ctx, guard, &union.call, owners, now_ms).await;
 }
 
 /// Whether `live` holds what `ending` cannot end: an early or confirmed
@@ -271,7 +272,7 @@ fn rank(state: &DialogState) -> u8 {
 /// answered if she still waits on this node.
 async fn end_cleanly(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     call: &Call,
     owners: Owners,
     now_ms: i64,
@@ -292,5 +293,5 @@ async fn end_cleanly(
     let actions = off_wire::Actions { topic: DIVERGED, list, owners };
     let ending = off_wire::Ending::Actions { before: call, actions };
     let label = &"the clean end of two diverged copies";
-    off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, off_wire::Caller::Answer, now_ms, label).await;
 }

@@ -176,7 +176,9 @@ holds), or, `Active`, awaits the answer to a request it sent off its turn, whose
 with the peer (ADR-0039 decision 5), takes the call lock and materialises the call as a takeover
 at once: its timers re-arm at their
 replicated deadlines, its INVITE transactions are rebuilt, the self-release watch is
-armed. A call already live here is left as it is. A call with nothing in flight is
+armed. A call whose lock another task holds waits for it in its own subtask, and the
+sweep goes on with the next call (`router/departure/held_locks_tests.rs`). A call already
+live here is left as it is. A call with nothing in flight is
 not touched: it stays reactive, for the reason ADR-0014 D1 removed the eager takeover
 (re-arming every quiet dialog at once is a stale-CSeq storm). A ringing call so taken
 over ends at its replicated no-answer deadline, as the dead node would have ended it,

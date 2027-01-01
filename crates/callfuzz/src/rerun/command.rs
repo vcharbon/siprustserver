@@ -5,12 +5,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::program::is_generator;
 use crate::draws::DRAWS;
 use crate::out::{seed_text, shell_word, LOAD_RESULT, MESSAGE_LOG};
 use crate::Stretch;
-
-/// The load generator whose calls the fuzzer draws.
-pub const GENERATOR: &str = "callfuzz-loadgen";
 
 /// The flags of the run's own output, its calls and their pace, each with
 /// whether it takes a value: a replay states its own, or none.
@@ -25,12 +23,15 @@ const OWN: [(&str, bool); 15] = [
     ("--report-interval-secs", true),
     ("--background-record-every", true),
     ("--linger-s", true),
-    ("--fuzz-audio", true),
+    (TALKS, true),
     ("--fuzz-call-seed", true),
     ("--scenario", true),
     ("--cps", true),
     ("--duration", true),
 ];
+
+/// The flag that has the parties of a run's calls talk.
+pub(super) const TALKS: &str = "--fuzz-audio";
 
 /// The network faults a run states by a flag of their word, each of which a
 /// replay takes away by a rate of 0.
@@ -69,6 +70,12 @@ pub(super) struct Again<'a> {
 }
 
 impl Recorded {
+    #[cfg(test)]
+    pub(super) fn started_by(argv: &[&str]) -> Self {
+        let argv = argv.iter().map(|word| word.to_string()).collect();
+        Recorded { argv, target: "192.0.2.5:5060".into(), cps: 1.0 }
+    }
+
     /// The command of the run under `dir`, from its `load-result.json`.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let path = dir.join(LOAD_RESULT);
@@ -115,30 +122,47 @@ impl Recorded {
         })
     }
 
-    /// Whether the run's calls have seeds: the [`GENERATOR`] placed them.
-    fn fuzzed(&self) -> bool {
-        Path::new(&self.argv[0]).file_stem().is_some_and(|name| name == GENERATOR)
+    /// The program the command starts with, as typed.
+    pub(super) fn word(&self) -> &str {
+        &self.argv[0]
+    }
+
+    /// The program of the run where that hosts the system under test itself:
+    /// it runs on a lane, `--lane`, and calls no address.
+    pub(super) fn host(&self) -> Option<&str> {
+        self.values("lane").next().map(|_| self.word())
+    }
+
+    /// Why the run's calls have no seed, by its command: it is not of the
+    /// [`GENERATOR`](super::GENERATOR), whose mix may be in its profile alone,
+    /// states no flag of the fuzzer's and places no shape of its.
+    pub(super) fn seeded(&self) -> Result<(), String> {
+        let flag = |arg: &String| arg.starts_with("--fuzz-");
+        let drawn = self.values("scenario").any(|spec| shape_of(spec).starts_with("fz_"));
+        let word = self.word();
+        if is_generator(word) || drawn || self.argv[1..].iter().any(flag) {
+            return Ok(());
+        }
+        Err(format!("{word} drew no call from a seed: its command states no --fuzz- flag"))
     }
 
     /// The `callfuzz-out replay` of a call of the run, by the reader beside
-    /// the generator the command names: a template of the call's `{seed}` and
-    /// the run's `{dir}` ([`crate::out::Commands`]). None where no seed drew
-    /// the calls.
+    /// the generator the command names, or this one where another program
+    /// placed the calls: a template of the call's `{seed}` and the run's
+    /// `{dir}` ([`crate::out::Commands`]). None where no seed drew the calls.
     pub fn replay(&self) -> Option<String> {
-        let reader = Path::new(&self.argv[0]).with_file_name("callfuzz-out");
-        let reader = shell_word(&reader.display().to_string());
-        self.fuzzed().then(|| format!("{reader} replay {{dir}} {{seed}}"))
+        let reader = match is_generator(self.word()) {
+            true => Path::new(self.word()).with_file_name(READER).display().to_string(),
+            false => reader(),
+        };
+        let replay = format!("{} replay {{dir}} {{seed}}", shell_word(&reader));
+        self.seeded().ok().map(|()| replay)
     }
 
     /// The arguments that place `call` alone, everything it writes under
     /// `dir`: the run's own but the flags of [`OWN`].
     pub(super) fn again(&self, call: &Again<'_>, dir: &Path) -> Result<Vec<String>, String> {
-        if !self.fuzzed() {
-            return Err(format!(
-                "{} drew no call from a seed: only {GENERATOR} does",
-                self.argv[0]
-            ));
-        }
+        self.seeded()?;
         let (mut kept, mut mix, mut talks) = (Vec::new(), None, false);
         let restated = [
             ("--fuzz-only", !call.only.is_empty()),
@@ -162,7 +186,7 @@ impl Recorded {
                 continue;
             };
             let value = stated.or_else(|| valued.then(|| args.next().cloned()).flatten());
-            talks |= flag == "--fuzz-audio";
+            talks |= flag == TALKS;
             let of_shape = |spec: &String| shape_of(spec) == call.shape;
             mix = mix.or(value.filter(|spec| flag == "--scenario" && of_shape(spec)));
         }
@@ -184,7 +208,7 @@ impl Recorded {
         kept.extend(own.into_iter().flat_map(|(flag, value)| [flag.to_string(), value]));
         kept.push("--message-records-whole".to_string());
         if talks {
-            kept.extend(["--fuzz-audio".to_string(), dir.display().to_string()]);
+            kept.extend([TALKS.to_string(), dir.display().to_string()]);
         }
         kept.extend(call.rates.iter().flat_map(|rate| {
             if takes_a_fault_away(rate) {
@@ -201,6 +225,17 @@ impl Recorded {
         kept.extend(stretch.flat_map(|by| ["--fuzz-stretch".to_string(), by.to_string()]));
         Ok(kept)
     }
+}
+
+/// The reader's name.
+const READER: &str = "callfuzz-out";
+
+/// The reader as this process was started, or its bare name where this process
+/// is another program.
+pub(super) fn reader() -> String {
+    let own = std::env::args().next();
+    let is_reader = |own: &String| Path::new(own).file_stem().is_some_and(|name| name == READER);
+    own.filter(is_reader).unwrap_or_else(|| READER.into())
 }
 
 /// The shape an entry of the mix places, `<shape>[=<weight>][,<token>]...`.

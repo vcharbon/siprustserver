@@ -98,6 +98,10 @@ pub enum RefreshAnswer {
     /// errored, a bad body): it may have landed. The caller sends the calls
     /// again; a refresh is idempotent per call.
     Unavailable,
+    /// The limiter answered this request with an error, or with an answer that
+    /// cannot be read: it may be one call's doing. The caller sends the calls
+    /// again in smaller requests.
+    Refused,
 }
 
 /// The honest outcome of one release request.
@@ -108,6 +112,9 @@ pub enum ReleaseAnswer {
     /// The request left and no usable answer came back: it may have landed.
     /// The caller sends the keys again; a release is idempotent per key.
     Unavailable,
+    /// The limiter answered this request with an error: it may be one key's
+    /// doing. The caller sends the keys again in smaller requests.
+    Refused,
 }
 
 /// The admit budget of a limiter answering without a wire (a no-op, a

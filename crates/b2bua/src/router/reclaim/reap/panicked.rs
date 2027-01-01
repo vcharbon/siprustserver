@@ -12,7 +12,7 @@ use futures_util::FutureExt;
 use super::super::super::commit::Steps;
 use super::super::super::cut_short::{release_held, stored};
 use super::super::super::RouterCtx;
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 /// `step` of the reap of `call_ref`'s body behind a boundary: `None` when it
 /// panicked, counted.
@@ -42,10 +42,15 @@ pub(super) async fn caught_twice<T>(
 
 /// Release the evicted `body`, whose ordinary end panicked under its call's
 /// lock at `now_ms` ([`stored::release_stored`]).
-pub(super) async fn release(ctx: &Arc<RouterCtx>, body: &Enveloped, now_ms: i64) {
+pub(super) async fn release(
+    ctx: &Arc<RouterCtx>,
+    guard: &TurnGuard,
+    body: &Enveloped,
+    now_ms: i64,
+) {
     let mut steps = Steps::default();
     let written = stored::cdr_written(ctx, &body.call);
-    stored::release_stored(ctx, body, written, now_ms, &mut steps).await;
+    stored::release_stored(ctx, guard, body, written, now_ms, &mut steps).await;
     close(ctx, &body.call.call_ref, &steps);
 }
 

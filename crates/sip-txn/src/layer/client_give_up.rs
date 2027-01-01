@@ -11,18 +11,18 @@ use crate::timers::{ms, T1, T2, TIMER_B, TIMER_F};
 
 use super::lifetime::Hold;
 use super::owner::Owner;
-use super::txn::{Timer, TxnRef, TxnState};
+use super::txn::{Timer, Transaction, TxnRef, TxnState};
 
 impl Owner {
     pub(super) fn fire_timeout(&mut self, branch: &str) {
         let Some(event) = self.timeout_event(branch) else { return };
         let reported = self.clients.get(branch).is_some_and(|t| t.dead_hop_reported);
-        self.give_up(branch);
         if !reported {
             // Critical: the give-up fires once, so nothing re-fires — a dropped
             // Timeout would strand the leg until the 1 h GlobalDuration.
             self.emit_critical(event);
         }
+        self.give_up(branch);
     }
 
     /// Arm the first-response deadline of `invite`, on `branch`, whose first
@@ -45,7 +45,8 @@ impl Owner {
     /// branch still unanswered is reported dead to the TU, once, and the
     /// transaction keeps Timer A to Timer B, where it gives up unreported. A
     /// branch a `100 Trying` alone answered is reported alive
-    /// ([`TransactionEvent::HopAlive`]).
+    /// ([`TransactionEvent::HopAlive`]). The dead hop's report is critical, as
+    /// the deadline fires once.
     pub(super) fn fire_first_response(&mut self, branch: &str) {
         let Some(t) = self.clients.get(branch).filter(|t| {
             t.kind == TxnKind::Invite
@@ -71,11 +72,10 @@ impl Owner {
             return;
         }
         let Some(event) = self.timeout_event(branch) else { return };
+        self.emit_critical(event);
         if let Some(t) = self.clients.get_mut(branch) {
             t.dead_hop_reported = true;
         }
-        // Critical: the deadline fires once, like the give-up it reports.
-        self.emit_critical(event);
     }
 
     /// The `Timeout` the active client txn at `branch` reports, `None` once it
@@ -83,8 +83,13 @@ impl Owner {
     fn timeout_event(&self, branch: &str) -> Option<TransactionEvent> {
         let t =
             self.clients.get(branch).filter(|t| t.state.is_active() && !t.lifetime.gave_up())?;
-        Some(TransactionEvent::Timeout {
-            branch: branch.to_string(),
+        Some(self.timeout_of(t))
+    }
+
+    /// The `Timeout` of the client transaction `t`.
+    pub(super) fn timeout_of(&self, t: &Transaction) -> TransactionEvent {
+        TransactionEvent::Timeout {
+            branch: t.branch().to_string(),
             call_ref: t.call_ref.clone(),
             leg_id: t.leg_id.clone(),
             incarnation_mark: t.incarnation_mark.clone(),
@@ -96,7 +101,7 @@ impl Owner {
             destination: t.destination,
             peer: t.peer.as_ref().map(|peer| peer.name.clone()),
             kind: t.timeout_kind,
-        })
+        }
     }
 
     /// End the client txn at `branch` on its give-up. A non-INVITE is deleted.

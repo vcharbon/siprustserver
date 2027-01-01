@@ -140,12 +140,19 @@ pub enum ReleaseGiveUp {
     Cap,
     /// Still queued when a planned exit's flush reached its bound.
     Shutdown,
+    /// Refused by the limiter each time it was sent alone; the lease frees the
+    /// call.
+    Refused,
 }
 
 impl ReleaseGiveUp {
     /// Every reason, in declaration order.
-    pub const ALL: [ReleaseGiveUp; 3] =
-        [ReleaseGiveUp::LeaseExpired, ReleaseGiveUp::Cap, ReleaseGiveUp::Shutdown];
+    pub const ALL: [ReleaseGiveUp; 4] = [
+        ReleaseGiveUp::LeaseExpired,
+        ReleaseGiveUp::Cap,
+        ReleaseGiveUp::Shutdown,
+        ReleaseGiveUp::Refused,
+    ];
 
     /// The `reason` label value.
     pub const fn label(self) -> &'static str {
@@ -153,6 +160,7 @@ impl ReleaseGiveUp {
             ReleaseGiveUp::LeaseExpired => "lease_expired",
             ReleaseGiveUp::Cap => "cap",
             ReleaseGiveUp::Shutdown => "shutdown",
+            ReleaseGiveUp::Refused => "refused",
         }
     }
 }
@@ -166,12 +174,19 @@ pub enum RefreshGiveUp {
     Cap,
     /// The call's release was queued.
     Released,
+    /// Refused by the limiter each time it was sent alone; the call's own
+    /// refresh marks it again.
+    Refused,
 }
 
 impl RefreshGiveUp {
     /// Every reason, in declaration order.
-    pub const ALL: [RefreshGiveUp; 3] =
-        [RefreshGiveUp::LeaseExpired, RefreshGiveUp::Cap, RefreshGiveUp::Released];
+    pub const ALL: [RefreshGiveUp; 4] = [
+        RefreshGiveUp::LeaseExpired,
+        RefreshGiveUp::Cap,
+        RefreshGiveUp::Released,
+        RefreshGiveUp::Refused,
+    ];
 
     /// The `reason` label value.
     pub const fn label(self) -> &'static str {
@@ -179,6 +194,7 @@ impl RefreshGiveUp {
             RefreshGiveUp::LeaseExpired => "lease_expired",
             RefreshGiveUp::Cap => "cap",
             RefreshGiveUp::Released => "released",
+            RefreshGiveUp::Refused => "refused",
         }
     }
 }
@@ -212,17 +228,22 @@ impl RefreshDiscard {
 pub enum LimiterTask {
     ReleaseSender,
     RefreshSender,
+    /// The pass that keeps a gone primary's calls counted: it goes on past a
+    /// body that panics.
+    SurvivorRefresh,
 }
 
 impl LimiterTask {
     /// Every task, in declaration order.
-    pub const ALL: [LimiterTask; 2] = [LimiterTask::ReleaseSender, LimiterTask::RefreshSender];
+    pub const ALL: [LimiterTask; 3] =
+        [LimiterTask::ReleaseSender, LimiterTask::RefreshSender, LimiterTask::SurvivorRefresh];
 
     /// The `task` label value.
     pub const fn label(self) -> &'static str {
         match self {
             LimiterTask::ReleaseSender => "release_sender",
             LimiterTask::RefreshSender => "refresh_sender",
+            LimiterTask::SurvivorRefresh => "survivor_refresh",
         }
     }
 }
@@ -248,10 +269,10 @@ pub struct LimiterCounters {
     refresh_discarded: [AtomicU64; 2],
     refresh_keys_sent: AtomicU64,
     refresh_retries: AtomicU64,
-    refresh_given_up: [AtomicU64; 3],
+    refresh_given_up: [AtomicU64; 4],
     refresh_due: AtomicU64,
     release_retries: AtomicU64,
-    release_given_up: [AtomicU64; 3],
+    release_given_up: [AtomicU64; 4],
     release_queue_depth: AtomicU64,
     release_flushes: [AtomicU64; 3],
     release_flush_ms: AtomicU64,

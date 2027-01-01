@@ -119,7 +119,7 @@ fn both_resident(last: u8) -> (CallState, String, String) {
     s.create_placed(two);
     let rewrite = if last == 1 { &r1 } else { &r2 };
     let again = s.peek(rewrite).expect("resident");
-    s.update(again);
+    s.update(&s.held(&again.call_ref), again);
     (s, r1, r2)
 }
 

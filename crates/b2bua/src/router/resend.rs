@@ -66,8 +66,8 @@ pub(super) async fn resend_turn(
     call_ref: &str,
     only: Option<Vec<OffTurnRequest>>,
 ) {
-    let _guard = ctx.state.lock(call_ref).await;
-    super::reclaim::meet_ahead(ctx, call_ref).await;
+    let guard = ctx.state.lock(call_ref).await;
+    super::reclaim::meet_ahead(ctx, &guard).await;
     let Some(mut call) = ctx.state.peek(call_ref) else { return };
     let passed = count_own(&ctx.config, &mut call);
     let Some(result) = resend::fold(call, only.as_deref()) else { return };
@@ -79,9 +79,9 @@ pub(super) async fn resend_turn(
     );
     let now_ms = ctx.clock.now_ms();
     let turn = &"the re-send of the requests the call awaits";
-    commit_turn(ctx, call_ref, result, now_ms, turn, None, None).await;
+    commit_turn(ctx, &guard, result, now_ms, turn, None, None).await;
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
-    super::runaway::end_past(ctx, call_ref, passed, now_ms, &mut turn).await;
+    super::runaway::end_past(ctx, &guard, passed, now_ms, &mut turn).await;
 }
 
 #[cfg(test)]

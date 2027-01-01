@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::PoisonError;
 
 use sip_message::header::{self, Via};
-use sip_message::SipStr;
+use sip_message::{SipStr, Transport};
 
 use super::Agent;
 use crate::carrier::transport_of;
@@ -38,6 +38,11 @@ impl Agent {
         named.unwrap_or_else(|| self.addr.to_string())
     }
 
+    /// What carries this UA's messages, as its Via states it.
+    pub fn transport(&self) -> Transport {
+        transport_of(&*self.ep)
+    }
+
     pub(super) fn branch(&self) -> String {
         format!("z9hG4bK-{}-{}", self.name, self.ids.next())
     }
@@ -46,7 +51,7 @@ impl Agent {
     }
     /// The Via naming `at`, over the transport this UA's endpoint carries.
     pub(super) fn via_at(&self, at: SocketAddr) -> Via {
-        Via::over(transport_of(&*self.ep), SipStr::owned(&at.ip().to_string()), at.port())
+        Via::over(self.transport(), SipStr::owned(&at.ip().to_string()), at.port())
     }
     pub(super) fn via(&self) -> Via {
         let branch = SipStr::owned(&self.branch());
@@ -72,11 +77,11 @@ impl Agent {
     /// The URI its Contact under `form` names: the remote target its dialog
     /// peers address (RFC 3261 §12.1).
     pub fn contact_uri_in(&self, form: &ContactForm) -> String {
-        form.contact(&self.name, self.addr, transport_of(&*self.ep)).uri().to_string()
+        form.contact(&self.name, self.addr, self.transport()).uri().to_string()
     }
 
     pub(super) fn contact(&self) -> header::Contact {
         let form = self.contact_form.lock().unwrap_or_else(PoisonError::into_inner);
-        form.contact(&self.name, self.addr, transport_of(&*self.ep))
+        form.contact(&self.name, self.addr, self.transport())
     }
 }

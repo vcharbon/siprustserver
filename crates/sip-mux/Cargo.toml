@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The SIP datagram multiplexer of the test tools: a few fixed endpoints shared by many concurrent calls, each datagram handed to its call by its Call-ID, then by the correlation key a new leg carries, else counted as an orphan; the keys and Call-IDs of an ended call held back, the late finals and retransmissions it draws answered. A SignalingNetwork per call, over real UDP or the simulated network under a paused clock. Test support: no production binary links it."
+description = "The SIP datagram multiplexer of the test tools: a few fixed endpoints shared by many concurrent calls, each datagram handed to its call by its Call-ID, then by the correlation key a new leg carries, else counted as an orphan; the keys and Call-IDs of an ended call held back, the late finals and retransmissions it draws answered. A SignalingNetwork per call, over real sockets or the simulated network under a paused clock, each endpoint over UDP, or over the TCP or TLS connections its party keeps to the system. Test support: no production binary links it."
 
 [package.metadata.ha]
 side = "aware"
@@ -19,10 +19,16 @@ metric-values = { path = "../metric-values" }
 regex = { workspace = true }
 rfc-rules = { path = "../rfc-rules" }
 scenario-harness = { path = "../scenario-harness" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The process's limit of open files, raised.
+rustix = { version = "1", features = ["process"] }
 sip-clock = { path = "../sip-clock" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# What secures the connections of a party over TLS.
+sip-tls = { path = "../sip-tls" }
 tokio = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 

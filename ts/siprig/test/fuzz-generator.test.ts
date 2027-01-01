@@ -7,6 +7,7 @@ import * as Result from "effect/Result"
 import * as path from "node:path"
 import { describe, expect, it } from "vitest"
 import { FuzzGenerator } from "../src/fuzz-generator.ts"
+import { FuzzLane } from "../src/fuzz-lane.ts"
 
 describe("the words a run draws among", () => {
   it.each([
@@ -28,9 +29,9 @@ const egressOn = (lane: string) =>
     const parts = new Map(Object.entries(read.parts ?? {}).map(([kind, name]) => [kind, { kind, name, file: `${name}.toml`, value: {} }]))
     const view = yield* Effect.fromResult(LaneView.hostedOf({ id: "lab", file, lane: read, parts, operations: new Map(), capabilities: new Set() }, "simulated"))
     const dir = yield* fs.makeTempDirectoryScoped()
-    const fuzz = yield* Effect.fromNullishOr(read.fuzz)
-    yield* FuzzGenerator.prepared(view, fuzz, dir)
-    const args = FuzzGenerator.argsOf(view, fuzz, { cells: "", calls: 1, cps: 1, seed: "1", audio: false }, dir)
+    const fuzzed = yield* Effect.fromResult(FuzzLane.fuzzedOf(view))
+    yield* FuzzGenerator.prepared(fuzzed, dir)
+    const args = FuzzGenerator.argsOf(fuzzed, { cells: "", calls: 1, cps: 1, seed: "1", audio: false }, dir)
     return JSON.parse(yield* fs.readFileString(args[args.indexOf("--endpoint-config") + 1]!)).egress
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise)
 

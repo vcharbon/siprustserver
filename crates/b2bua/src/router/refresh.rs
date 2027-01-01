@@ -15,6 +15,7 @@ use super::RouterCtx;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::limiter::refresh_turn::{apply_answer, on_refresh_due};
 use crate::rule_chain::enforced;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// The turn of the refresh `event` finds due.
@@ -35,6 +36,7 @@ pub(super) fn due(
 /// call as it was but for its window's counts, landed here.
 pub(super) async fn answered(
     ctx: &Arc<RouterCtx>,
+    guard: &TurnGuard,
     mut call: Call,
     event: &CallEvent,
     answer: &RefreshAnswered,
@@ -49,6 +51,7 @@ pub(super) async fn answered(
             passed,
         ));
     }
-    super::runaway::land_counts(ctx, before, passed, now_ms, turn).await;
+    ctx.state.update_quiet(before);
+    super::runaway::end_past(ctx, guard, passed, now_ms, turn).await;
     None
 }

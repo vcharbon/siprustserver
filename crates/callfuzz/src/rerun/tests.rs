@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::command::{typed, without, Again};
 use super::minimise::{held_of, needs_of, words_of};
-use super::place::{answered, Placed};
+use super::place::{answered, unanswered, Placed};
 use super::reduce::Left;
 use super::*;
 use crate::out::{Datagram, Finding, Message, LOAD_RESULT};
@@ -140,13 +140,19 @@ fn a_replay_takes_the_loss_of_the_mix_away() {
     assert!(lossy.contains("--scenario fz_cell=1,drop=0.05,retransmit"), "{lossy}");
 }
 
-/// Its finding names the reader beside the generator; a run no fuzzer drew,
-/// or that states no command, has no replay.
+/// Its finding names the reader beside the generator, and by its bare name where
+/// another program drew the calls; the mix of a run of the generator may be in
+/// its profile alone. A run of another program whose command states nothing of
+/// the fuzzer, or that states no command, has no replay.
 #[test]
-fn only_a_run_of_the_fuzzer_states_a_replay() {
+fn only_a_run_drawn_from_a_seed_states_a_replay() {
     let run = recorded("fuzzed", &RUN).unwrap();
     let replay = "./target/release/callfuzz-out replay {dir} {seed}";
     assert_eq!(run.replay().as_deref(), Some(replay));
+    let hosted = recorded("hosted", &["places-calls", "--lane", "paused", "--scenario=fz_cell=1"]);
+    assert_eq!(hosted.unwrap().replay().as_deref(), Some("callfuzz-out replay {dir} {seed}"));
+    let profiled = ["./target/release/callfuzz-loadgen", "--load-profile", "mix.json"];
+    assert_eq!(recorded("profiled", &profiled).unwrap().replay().as_deref(), Some(replay));
     let plain = recorded("plain", &["loadgen", "--cps", "5"]).unwrap();
     assert_eq!(plain.replay(), None);
     let call = Again {
@@ -283,6 +289,17 @@ fn a_caller_nothing_came_back_to_was_not_answered() {
     assert!(!answered(&messages));
     messages.push(message(sut, alice));
     assert!(answered(&messages));
+}
+
+/// Where nothing answers, what to do is said of the system at the address the
+/// run called, or of the program that hosts it.
+#[test]
+fn a_silent_system_is_looked_for_where_it_runs() {
+    let said = |argv: &[&str]| unanswered(&Recorded::started_by(argv), Path::new("r"));
+    assert!(said(&RUN).starts_with("nobody answers at 192.0.2.5:5060: start the system"));
+    let hosted = said(&["places-calls", "--lane", "paused", "--fuzz-seed", "1"]);
+    assert!(hosted.starts_with("the system that places-calls hosts answers nothing"), "{hosted}");
+    assert!(hosted.ends_with("r/loadgen.log"), "{hosted}");
 }
 
 #[test]

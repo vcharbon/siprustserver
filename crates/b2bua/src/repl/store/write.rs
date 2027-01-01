@@ -68,6 +68,7 @@ impl ReplicatingCallStore {
             body_ttl_ms: ttl_ms,
             indexes: indexes.to_vec(),
             incarnation: opts.incarnation.clone(),
+            answered: opts.answered,
             skew_offset_ms,
         };
         // A Forward flush carries the backup ordinal as `opts.peer`.

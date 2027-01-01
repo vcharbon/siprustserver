@@ -58,6 +58,7 @@
 //! The queue is not replicated: a worker that crashes loses it
 //! ([`CommandQueue::stop`]).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -262,6 +263,8 @@ pub(crate) struct CommandQueue {
     /// Where the media record of each release settled goes, when the host
     /// keeps them.
     records: Option<Recorder>,
+    /// [`RelayCounts::restarts`], the media record writer's among them.
+    restarts: Arc<AtomicU64>,
     /// Set by a test: the dispatcher panics at its next turn.
     #[cfg(test)]
     dispatch_panics: std::sync::atomic::AtomicBool,
@@ -298,6 +301,7 @@ impl CommandQueue {
             abandoned: watch::Sender::new(0),
             refusals: crate::lifecycle::backend_waves("media-relay"),
             gone,
+            restarts: records.as_ref().map(Recorder::restarts).unwrap_or_default(),
             records,
             #[cfg(test)]
             dispatch_panics: std::sync::atomic::AtomicBool::new(false),
@@ -407,16 +411,25 @@ impl CommandQueue {
 
     /// What the queue and its record buffer counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
-        let counts = self.lock().counts;
+        let restarts = self.restarts.load(Ordering::Relaxed);
+        let counts = RelayCounts { restarts, ..self.lock().counts };
         let Some(records) = self.records.as_ref().map(Recorder::counts) else { return counts };
         RelayCounts {
-            restarts: counts.restarts + records.restarts,
             records_written: records.written,
             records_dropped_full: records.dropped_full,
             records_dropped_refused: records.dropped_refused,
             records_dropped_exit: records.dropped_exit,
             ..counts
         }
+    }
+
+    /// [`RelayCounts::restarts`], read past the queue's own life.
+    pub(crate) fn restarts(&self) -> Arc<AtomicU64> {
+        self.restarts.clone()
+    }
+
+    fn count_restart(&self) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Wait until every media record handed is written or dropped, or until
@@ -444,7 +457,7 @@ impl CommandQueue {
 
     /// The worker's notice drain panicked: counted, logged, started again.
     pub(crate) fn notice_reader_restarted(&self) {
-        self.lock().counts.restarts += 1;
+        self.count_restart();
         tracing::error!("relay notice drain panicked; restarting it");
     }
 

@@ -4,6 +4,7 @@
 //! retransmit ladders and Timer B/F produce events, not
 //! removal, and live in `layer::client` / `layer::server`.
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Duration;
 
 use sip_clock::{deadline, delay_queue};
@@ -127,6 +128,7 @@ impl Owner {
         let lifetime = Lifetime::Active { backstop: deadline::from_now(ms(budget)) };
         let mut txn = Transaction::new(head, lifetime);
         finish(&mut txn);
+        self.done.opened |= matches!(txn.id, TxnId::Server(_));
         let cleanup = Timer::Cleanup(txn.id.clone());
         txn.cleanup_key =
             Some(delay_queue::insert_at(&mut self.timers, cleanup, txn.lifetime.deadline()));
@@ -184,7 +186,8 @@ impl Owner {
     /// The safety net: remove, through [`expire`](Self::expire), every
     /// transaction still resident more than one sweep interval past its
     /// deadline, each counted once in `sweep_reaped`. One count is one
-    /// transaction whose cleanup timer was missing from the wheel.
+    /// transaction whose cleanup timer was missing from the wheel. A panic of one
+    /// goes on once the others were removed.
     pub(super) fn reap_overdue(&mut self) {
         let now = Instant::now();
         let overdue: Vec<TxnId> = self
@@ -194,10 +197,15 @@ impl Owner {
             .filter(|t| deadline::after(t.lifetime.deadline(), SWEEP_SLACK) <= now)
             .map(|t| t.id.clone())
             .collect();
+        let mut panicked = None;
         for id in &overdue {
             tracing::warn!(?id, "transaction past its lifetime deadline; reaped by the sweep");
-            self.expire(id.as_ref());
+            let reaped = catch_unwind(AssertUnwindSafe(|| self.expire(id.as_ref())));
+            panicked = panicked.or(reaped.err());
             self.metrics.sweep_reaped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(panic) = panicked {
+            resume_unwind(panic);
         }
     }
 }

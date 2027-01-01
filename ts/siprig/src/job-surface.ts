@@ -16,13 +16,13 @@ export interface StartedJob {
 }
 
 export interface FuzzOptions {
-  /** A lane whose file states `[fuzz]`: where its system sends the calls. One that does not refuses the job and says what to add. */
+  /** A lane whose file states `[fuzz]`: on the real clock where its system sends the calls, on the simulated clock the program that hosts the system and places them. One that does not refuses the job and says what to add. */
   readonly lane: string
   /** What to draw among, in the words a failure's `draw` starts with: `"end=caller-bye|callee-bye,talk=short,1xx!=reliable"`. By default every call that the lane's file says its system can pass (`[fuzz]`). */
   readonly cells?: string
   /** 100 by default. */
   readonly calls?: number
-  /** Calls started in a second, 5 by default. */
+  /** Calls started in a second, 5 by default. It paces nothing on the simulated clock. */
   readonly cps?: number
   /** The same seed draws the same calls. A new one by default, which the job's log states. */
   readonly seed?: number | string

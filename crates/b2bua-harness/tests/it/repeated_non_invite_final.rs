@@ -37,10 +37,13 @@ async fn slow_first_answer(name: &str, method: &'static str) -> B2buaScene {
     B2buaScene::on_harness(h, route).await
 }
 
-/// The first final lands, bob answers the copy of his request, and that
-/// answer lands.
-async fn both_answers_land(s: &B2buaScene) {
+/// The first final lands.
+async fn the_first_answer_lands(s: &B2buaScene) {
     s.h.advance(LANDED).await;
+}
+
+/// Bob answers the copy of his request, and that answer lands.
+async fn the_second_answer_lands(s: &B2buaScene) {
     s.bob.drain_tu().await;
     s.h.advance(LANDED).await;
 }
@@ -58,6 +61,7 @@ fn answers(s: &B2buaScene, from: SocketAddr, to: SocketAddr, method: &str) -> us
 /// gets one.
 #[tokio::test(start_paused = true)]
 async fn a_repeated_final_costs_a_live_call_nothing() {
+    b2bua_harness::one_worker("the transaction that absorbs the second final is the process's");
     let s = slow_first_answer("repeated-final-live", "INFO").await;
     let mut dialog = s.establish().await;
     let call_ref = call::derive_call_ref("w0", dialog.call_id(), dialog.local_tag());
@@ -70,7 +74,8 @@ async fn a_repeated_final_costs_a_live_call_nothing() {
     let mut info = dialog.request(InDialogMethod::Info, None).await;
     s.bob.receive("INFO").await.respond(200, "OK").await;
     info.expect(200).await;
-    both_answers_land(&s).await;
+    the_first_answer_lands(&s).await;
+    the_second_answer_lands(&s).await;
 
     let (bob, b2bua, alice) = (s.bob.addr(), s.b2bua.addr, s.alice.addr());
     assert_eq!(answers(&s, bob, b2bua, "INFO"), 2, "bob answered both copies");
@@ -87,13 +92,14 @@ async fn a_repeated_final_costs_a_live_call_nothing() {
 async fn a_repeated_final_past_the_call_opens_no_turn() {
     let s = slow_first_answer("repeated-final-ended", "BYE").await;
     let mut dialog = s.establish().await;
-    let turns = s.b2bua.metrics().creations_total();
 
     s.hangup(&mut dialog).await;
-    both_answers_land(&s).await;
+    the_first_answer_lands(&s).await;
+    assert_eq!(s.b2bua.active_calls(), 0, "the call is gone");
+    let turns = s.b2bua.metrics().creations_total();
+    the_second_answer_lands(&s).await;
 
     assert_eq!(answers(&s, s.bob.addr(), s.b2bua.addr, "BYE"), 2, "bob answered both copies");
-    assert_eq!(s.b2bua.active_calls(), 0, "the call is gone");
     assert_eq!(s.b2bua.metrics().creations_total(), turns, "no queue opened for the ended call");
     assert_eq!(s.b2bua.metrics().unroutable_dropped_total(), 0);
     s.finish().await;

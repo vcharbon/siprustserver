@@ -6,6 +6,7 @@ use repl_net::frame::{Frame, Partition, Watermark};
 use repl_net::transport::ReplicationConnection;
 
 use super::{ReplServer, Unsent};
+use crate::repl::changelog::read_behind_a_boundary;
 use crate::store::PartitionRole;
 
 /// The most bodies one bootstrap `send_batch` carries.
@@ -120,10 +121,15 @@ impl ReplServer {
     }
 
     /// The bootstrap frame of `key`, a `Put` at the scan's `W`, stamped at
-    /// send time in the frame of the body's instants as `drain_since` stamps
-    /// it; `None` when its body vanished.
+    /// send time in the frame of the body's instants as `drain` stamps
+    /// it; `None` when its body vanished, and when its read panicked.
     async fn bootstrap_frame(&self, key: &str, scan: &Scan<'_>) -> Option<Frame> {
-        let (body, meta) = self.source.read_entry(scan.role, scan.primary, key).await?;
+        let read = read_behind_a_boundary(&*self.source, scan.role, scan.primary, key).await;
+        let Ok(entry) = read else {
+            self.lose_entry(scan.caller, scan.partition, key, scan.w);
+            return None;
+        };
+        let (body, meta) = entry?;
         Some(Frame::Data {
             at: scan.w,
             op: repl_net::frame::Op::Put,
@@ -135,7 +141,7 @@ impl ReplServer {
             origin_now_ms: meta.origin_now_ms(self.changelog.now_ms()),
             indexes: meta.indexes,
             body: Some(body),
-            answered: false,
+            answered: meta.answered,
             incarnation: meta.incarnation,
             discharged: false,
         })

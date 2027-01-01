@@ -8,6 +8,7 @@ use std::sync::Arc;
 use e2e_model::RateEventKind;
 use sip_clock::Clock;
 
+use crate::mux::connections::ConnectionLog;
 use crate::outcome::OutcomeSink;
 use crate::{
     Canaries, LiveReport, LoadRunIndex, LoadRunMeta, MuxCore, Progress, RateHandle, Reporter,
@@ -19,6 +20,8 @@ pub(super) struct RunView {
     pub(super) core: Arc<MuxCore>,
     pub(super) rate: RateHandle,
     pub(super) outcomes: Arc<OutcomeSink>,
+    /// What the parties' connections went through; `None` over UDP alone.
+    pub(super) connections: Option<Arc<ConnectionLog>>,
     pub(super) clock: Clock,
     /// The run's settings; each index stamps its own time and `finished`.
     pub(super) meta: LoadRunMeta,
@@ -28,12 +31,36 @@ impl RunView {
     /// The run's index as of now.
     pub(super) fn index(&self, finished: bool) -> LoadRunIndex {
         let meta = LoadRunMeta { finished_ms: self.clock.now_ms(), finished, ..self.meta.clone() };
-        let mut idx = self.reporter.build_index(meta, mux_canaries(&self.core));
+        let canaries = Canaries {
+            connections_refused: self.refused_connections(),
+            connections_turned_away: self.core.turned_away(),
+            connections_unsecured: self.unsecured_connections(),
+            connections_slow: self.slow_connections(),
+            accept_failures: self.core.accept_failures(),
+            ..mux_canaries(&self.core)
+        };
+        let mut idx = self.reporter.build_index(meta, canaries);
         self.complete(&mut idx.progress);
         let (events, dropped) = self.rate.events_since(self.reporter.started_at());
         idx.rate_events = events;
         idx.rate_events_dropped = dropped;
         idx
+    }
+
+    /// How many times the system connected to a party that does not listen.
+    pub(super) fn refused_connections(&self) -> u64 {
+        self.connections.as_ref().map_or(0, |log| log.refused())
+    }
+
+    /// How many connections the system opened were not secured in time.
+    pub(super) fn slow_connections(&self) -> u64 {
+        self.connections.as_ref().map_or(0, |log| log.slow())
+    }
+
+    /// How many connections the system opened were not secured, for no limit of this side.
+    pub(super) fn unsecured_connections(&self) -> u64 {
+        let of = |log: &Arc<ConnectionLog>| log.unsecured().values().sum();
+        self.connections.as_ref().map_or(0, of)
     }
 
     /// The headline figures as of now.

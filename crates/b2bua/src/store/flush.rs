@@ -43,6 +43,7 @@ impl CallState {
             return Ok(());
         };
         opts.incarnation = Some(call.incarnation().to_string());
+        opts.answered = call::helpers::caller_answered(call);
         opts.read_bak_gen = read_bak_gen;
         let keys = call_index_keys(call);
         repl.write_put(role, &primary, call_ref, body, &keys, ttl_ms, call_gen, call_bgen, &opts)?;

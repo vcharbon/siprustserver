@@ -38,5 +38,7 @@ tikv-jemallocator = "0.7"
 jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
+callfuzz = { path = "../callfuzz" }
+callfuzz-load = { path = "../callfuzz-load" }
 loadgen = { path = "../loadgen" }
 serde_json = { workspace = true }

@@ -235,11 +235,11 @@ fn end_its_call(ctx: &Arc<RouterCtx>, event: CallEvent, call_ref: String, res: R
             return;
         }
         let ctx = &task_ctx;
-        let _guard = ctx.state.lock(&call_ref).await;
+        let guard = ctx.state.lock(&call_ref).await;
         if !taken_by(ctx, &event, &call_ref, &res) {
             return;
         }
-        let writing = AssertUnwindSafe(settle_held(ctx, &call_ref, &event, LOST));
+        let writing = AssertUnwindSafe(settle_held(ctx, &guard, &event, LOST));
         if writing.catch_unwind().await.is_err() {
             panicked_too(ctx);
         }

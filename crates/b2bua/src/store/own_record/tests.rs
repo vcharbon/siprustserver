@@ -18,7 +18,7 @@ fn primary(b: i64) -> (CallState, Arc<ReplicatingCallStore>, Call) {
     let state = CallState::new("w0", B2buaMetrics::new()).with_replication(repl.clone());
     let call = answered("w0", "w1", "read");
     state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, b)));
-    state.flush(&call);
+    state.flush(&state.held(&call.call_ref), &call);
     (state, repl, call)
 }
 
@@ -42,7 +42,8 @@ fn a_write_the_backup_made_since_the_read_stands() {
     let (state, repl, call) = primary(1);
     backup_writes(&repl, &call, (1, 2));
     let head = repl.changelog().head();
-    let refused = state.write_unless_backup_wrote(call.clone(), None);
+    let held = state.try_lock(&call.call_ref).expect("free");
+    let refused = state.write_unless_backup_wrote(&held, call.clone(), None);
     assert!(matches!(refused, Err(StoreError::BackupWroteSince)), "{refused:?}");
     assert_eq!(stored_vector(&state, &call), (1, 2), "the backup's write");
     let live = state.topology(&call.call_ref).expect("live");
@@ -54,7 +55,9 @@ fn a_write_the_backup_made_since_the_read_stands() {
 fn a_record_the_backup_left_alone_is_written_at_the_next_version() {
     let (state, repl, call) = primary(1);
     let head = repl.changelog().head();
-    assert!(state.write_unless_backup_wrote(call.clone(), None).expect("written"), "logged");
+    let held = state.try_lock(&call.call_ref).expect("free");
+    let written = state.write_unless_backup_wrote(&held, call.clone(), None);
+    assert!(written.expect("written"), "logged");
     assert_eq!(stored_vector(&state, &call), (2, 1));
     let live = state.topology(&call.call_ref).expect("live");
     assert_eq!((live.vector(), live.stamp()), ((2, 1), (1, 1)), "the call itself is unchanged");

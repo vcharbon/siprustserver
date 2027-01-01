@@ -19,7 +19,7 @@ use super::materialise::unsent_seeds;
 use super::off_wire;
 use super::placed_seeds;
 use super::RouterCtx;
-use crate::store::{Enveloped, MaterialiseOrigin};
+use crate::store::{Enveloped, MaterialiseOrigin, TurnGuard};
 
 /// Why this node met an ended body it holds no live copy of.
 #[derive(Clone, Copy, Debug)]
@@ -102,45 +102,70 @@ pub(super) fn disposition(cause: Cause, body: &Call) -> Disposition {
     Disposition { owed_final, unsent, turnless_release, discharge }
 }
 
-/// What [`pay`] did.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Paid {
-    pub(super) discharged: bool,
-    pub(super) released: bool,
-}
-
-/// Pay `body` of `call_ref` what it is owed for `cause` at `now_ms`
-/// ([`disposition`]): the owed final first, then the rest of what this node may
-/// not have sent, the turn-less release and the discharge. A discharge needs
-/// the per-call lock held. Boxed: a body met ended is rare, and the turns that
-/// may meet one stay small.
+/// Pay `body`, of the call `guard` holds, what it is owed for `cause` at
+/// `now_ms` ([`disposition`]): the owed final first, then the rest of what this
+/// node may not have sent, the turn-less release and the discharge; whether it
+/// was discharged. Boxed: a body met ended is rare, and the turns that may meet
+/// one stay small.
 pub(super) fn pay<'a>(
     ctx: &'a Arc<RouterCtx>,
-    call_ref: &'a str,
+    guard: &'a TurnGuard,
     cause: Cause,
     body: Enveloped,
     now_ms: i64,
-) -> Pin<Box<dyn Future<Output = Paid> + Send + 'a>> {
+) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
     Box::pin(async move {
         let owed = disposition(cause, &body.call);
-        if owed.owed_final {
-            super::owed_final::deliver(ctx, &body.call).await;
-        }
-        if owed.unsent {
-            let seeds = unsent_seeds(&body.call, &ctx.relay_owner.ordinal, now_ms);
-            let _ = placed_seeds::seed(ctx, &body.call, seeds).await;
-        }
-        let released = owed.turnless_release && super::owed_limiter_key::release(ctx, &body.call);
-        if owed.turnless_release {
-            crate::anchor::release_owed(ctx, &body.call);
-        }
-        let discharge = owed.discharge.and_then(|how| discharge(ctx, call_ref, body, now_ms, how));
+        pay_undischarged(ctx, &owed, &body.call, now_ms).await;
+        let discharge = owed.discharge.and_then(|how| discharge(ctx, guard, body, now_ms, how));
         let discharged = discharge.is_some();
         if let Some(commit) = discharge {
             commit.await;
         }
-        Paid { discharged, released }
+        discharged
     })
+}
+
+/// Pay `body`, whose primary was read dead, `still` as the verdict holds, what
+/// it is owed at `now_ms` with no lock taken: its discharge is the departure's.
+/// Whether its limiter key was released.
+pub(super) async fn pay_read_dead(
+    ctx: &Arc<RouterCtx>,
+    body: &Call,
+    still: bool,
+    now_ms: i64,
+) -> bool {
+    let owed = disposition(Cause::ReadDead { still }, body);
+    Box::pin(pay_undischarged(ctx, &owed, body, now_ms)).await
+}
+
+/// Pay the evicted `body` what it is owed at `now_ms` with no lock taken: its
+/// discharge is its primary's.
+pub(super) async fn pay_evicted(ctx: &Arc<RouterCtx>, body: &Call, now_ms: i64) {
+    let owed = disposition(Cause::Evicted, body);
+    Box::pin(pay_undischarged(ctx, &owed, body, now_ms)).await;
+}
+
+/// Pay `body` what it is `owed` at `now_ms` but its discharge; whether its
+/// limiter key was released.
+async fn pay_undischarged(
+    ctx: &Arc<RouterCtx>,
+    owed: &Disposition,
+    body: &Call,
+    now_ms: i64,
+) -> bool {
+    if owed.owed_final {
+        super::owed_final::deliver(ctx, body).await;
+    }
+    if owed.unsent {
+        let seeds = unsent_seeds(body, &ctx.relay_owner.ordinal, now_ms);
+        let _ = placed_seeds::seed(ctx, body, seeds).await;
+    }
+    let released = owed.turnless_release && super::owed_limiter_key::release(ctx, body);
+    if owed.turnless_release {
+        crate::anchor::release_owed(ctx, body);
+    }
+    released
 }
 
 /// The discharge of `body` off the wire ([`off_wire::Ending::Reached`]),
@@ -148,7 +173,7 @@ pub(super) fn pay<'a>(
 /// reaches the peer; `None` when the call is already resident.
 fn discharge<'a>(
     ctx: &'a Arc<RouterCtx>,
-    call_ref: &'a str,
+    guard: &'a TurnGuard,
     body: Enveloped,
     now_ms: i64,
     how: Discharge,
@@ -158,7 +183,7 @@ fn discharge<'a>(
     }
     let ending = off_wire::Ending::Reached { body: body.call, forced: how == Discharge::Forced };
     let label = &"the discharge of a body met ended";
-    Some(off_wire::end(ctx, call_ref, ending, off_wire::Caller::Leave, now_ms, label))
+    Some(off_wire::end(ctx, guard, ending, off_wire::Caller::Leave, now_ms, label))
 }
 
 #[cfg(test)]

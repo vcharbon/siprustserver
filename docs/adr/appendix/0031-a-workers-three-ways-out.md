@@ -532,7 +532,8 @@ self-releases the moment its transactions clear, so honouring a delete under it 
 answered call recorded nowhere.
 
 The authority publishes its answer by **flushing** it, taken or refused, **or by its
-`Delete` stating it**. A refusal decides which body the Element keeps, never what its sender
+`Delete` stating it**. Either way the frame states it (`Frame::Data.answered`), so
+a write costs the stream its bytes and no decode of them. A refusal decides which body the Element keeps, never what its sender
 saw — and two live owners of one call refuse each other's counters for as long as both serve
 it, so an authority that answered through the reverse fold may land no further `Put`. The
 changelog keeps one entry per call, so the last flush written within one drain of the delete

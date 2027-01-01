@@ -38,7 +38,7 @@ impl CommandQueue {
         if !state.backing_off(now) {
             state.back_off(now);
         }
-        state.counts.restarts += 1;
+        self.count_restart();
         self.settled_if_empty(&state);
         let given_up = state.take_given_up();
         drop(state);
@@ -113,7 +113,7 @@ impl CommandQueue {
             }
         };
         if panicked {
-            state.counts.restarts += 1;
+            self.count_restart();
         }
         self.settled_if_empty(&state);
         let given_up = state.take_given_up();

@@ -16,7 +16,7 @@ use crate::store::{CallStore, PartitionRole, PutOpts};
 
 /// A call `primary` owns and `w1` backs up, in `state`, counted on one id
 /// when `counted`.
-fn call_of(primary: &str, cid: &str, state: CallModelState, counted: bool) -> Call {
+pub(super) fn call_of(primary: &str, cid: &str, state: CallModelState, counted: bool) -> Call {
     let config = B2buaConfig { self_ordinal: primary.into(), ..Default::default() };
     let mut call = build_initial_call(
         &invite(primary, "w1", cid),

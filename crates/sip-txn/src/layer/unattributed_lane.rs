@@ -94,6 +94,7 @@ impl Owner {
         match lane {
             Lane::Events | Lane::Keepalive => self.emit_critical(event),
             Lane::Unattributed => {
+                self.done.handed_up = true;
                 self.deferred_unattributed
                     .push_back(Queued::counted(event, self.on_stream.as_ref()));
                 self.flush_deferred_unattributed();
@@ -135,6 +136,7 @@ impl Owner {
             Some(queued) => match tx.try_send(queued) {
                 Ok(()) => {
                     self.event_ages.handled.entered(Output::Unattributed);
+                    self.done.handed_up = true;
                     return true;
                 }
                 Err(refused) => matches!(refused, mpsc::error::TrySendError::Full(_)),

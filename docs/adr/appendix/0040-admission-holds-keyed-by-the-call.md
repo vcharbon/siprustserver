@@ -243,9 +243,21 @@ call on what it holds until its next change.
 the worker's release queue and goes on, so the call's CDR is written and
 the call removed in its last turn whatever the limiter does. The queue
 sends at once, every waiting key in one request, under a release budget
-longer than the admit's (2 s). A failed send keeps its keys, and the next
-send waits a backoff that doubles with each consecutive failure: one
-limiter, one backoff, so the waiting keys stay one batch. An entry is the
+longer than the admit's (2 s). A request carries at most 1000 keys and a
+twentieth of the body the limiter reads. One with no usable answer may be one
+key's doing or the limiter's. Its keys wait behind every other that waits
+then, and go again an eighth of them a request, never mixed again with others:
+a key that draws no answer is alone within a few requests. The next requests
+carry an eighth too, eight times more at each answer, so an outage breaks up
+few keys. Behind no answer (silence, a closed connection, a panic of the
+sender, 408, 429, 502, 503, 504) the next send waits a backoff of 200 ms to
+5 s that doubles with each consecutive failure and ends with an answer; the
+keys left unanswered back off apart from the ones never sent, so a key that
+never draws an answer costs a later one a release budget at most, once a
+backoff. No count of unanswered sends gives a key up. Behind an error (any
+other status but 200, an answer the worker cannot read) several keys go again
+at once, and the key refused alone three times is given up, counted
+(`reason=refused`). An entry is the
 key and its lease expiry, nothing of the call: about 200 bytes with an
 80-byte key, so one lease of calls ending at 500/s holds about 12 MB. An
 entry that has waited one lease is given up, since the limiter has let
@@ -331,11 +343,13 @@ refreshes are all past due, leave in `ceil(calls / max)` requests. A key
 marked again while due is sent once with its latest held set. A request with
 no usable answer keeps its keys, and the next round waits a backoff that
 doubles from 200 ms with each consecutive unanswered request, never
-below a tick nor above 5 s; an answer or the breaker's close ends it.
+below a tick nor above 5 s; an answer or the breaker's close ends it. A
+request is bounded in bytes, and a refused one halved, as a release is
+(decision 9); a call given up so is marked again by its own next refresh.
 An entry is given up one lease (decision 12)
 after its first mark, at the release queue's cap (the oldest), or when
 its call's release is queued, so an ended call's set is never
-refreshed after its release; all three are counted. The batch is not
+refreshed after its release; each is counted. The batch is not
 replicated. Each answer but an `Extended` one stating the set the
 refresh carried goes back to its call as an internal event and is
 applied on the call's own turn, to the resident call only (none is
@@ -462,14 +476,14 @@ cells that prove re-registration run the deployed relation.
   `b2bua_limiter_refresh_answers_discarded_total{reason=call_gone|stale}`,
   `b2bua_limiter_refresh_keys_sent_total` (over the refresh requests, the mean
   batch size), `b2bua_limiter_refresh_retries_total`,
-  `b2bua_limiter_refresh_given_up_total{reason=lease_expired|cap|released}`,
+  `b2bua_limiter_refresh_given_up_total{reason=lease_expired|cap|released|refused}`,
   the gauge `b2bua_limiter_refresh_due`;
   `b2bua_limiter_release_retries_total`,
-  `b2bua_limiter_release_given_up_total{reason=lease_expired|cap|shutdown}`,
+  `b2bua_limiter_release_given_up_total{reason=lease_expired|cap|shutdown|refused}`,
   the gauge `b2bua_limiter_release_queue_depth`,
   `b2bua_limiter_release_flushes_total{outcome=empty|sent|given_up}` and
   `b2bua_limiter_release_flush_seconds_total` (a planned exit's flush);
-  `b2bua_limiter_task_restarts_total{task=release_sender|refresh_sender|breaker_probe}`;
+  `b2bua_limiter_task_restarts_total{task=release_sender|refresh_sender|survivor_refresh}`;
   the gauge `b2bua_limiter_breaker_open` and
   `b2bua_limiter_breaker_transitions_total{to=open|closed}`; the gauges
   `b2bua_limiter_lease_seconds` and `b2bua_limiter_refresh_period_seconds`,

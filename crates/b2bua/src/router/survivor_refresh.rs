@@ -11,17 +11,21 @@
 //! unseen here stays released. With no peer departed and no dead verdict
 //! standing, a pass reads no replica metadata.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
 use call::CallModelState;
+use futures_util::FutureExt;
 use tokio::time::Instant;
 
 use super::dead_verdict::peer_read_dead;
 use super::departure::peer_departed;
 use super::RouterCtx;
 use crate::limiter::LimiterHeld;
+use crate::metrics::LimiterTask;
 use crate::store::PartitionRole;
+use crate::turn_probe::SharedStep;
 use shared_loop::AbortOnDrop;
 
 /// How many bodies the pass reads between two pauses.
@@ -31,7 +35,7 @@ const CHUNK: usize = 256;
 /// refresh tick), each starting one period after the previous one started
 /// (at once when that pass ran longer), the period read anew before each
 /// (the learnt lease moves it), until the task is aborted with the worker. A
-/// pass that panics is logged, and the next runs as scheduled.
+/// pass that panics is logged and counted, and the next runs as scheduled.
 pub(crate) async fn run(ctx: Arc<RouterCtx>) {
     let mut started = Instant::now();
     loop {
@@ -41,6 +45,7 @@ pub(crate) async fn run(ctx: Arc<RouterCtx>) {
         let mut running = AbortOnDrop(observe::spawn_keeping_node(pass(ctx.clone(), period)));
         if let Err(e) = (&mut running.0).await {
             if e.is_panic() {
+                panicked(&ctx);
                 tracing::error!(
                     node = observe::node(),
                     "the survivor's limiter refresh pass panicked; it runs again next period"
@@ -52,7 +57,8 @@ pub(crate) async fn run(ctx: Arc<RouterCtx>) {
 
 /// Mark due the set of every counted Active call of a departed or read-dead
 /// primary that has no copy resident here, the marks spread over a quarter of
-/// `period`: a dead peer's whole partition never lands on the batch at once.
+/// `period`: a dead peer's whole partition never lands on the batch at once. A
+/// body that panics is logged and counted, and those behind it are marked.
 async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
     if !any_peer_gone(&ctx) {
         return;
@@ -72,9 +78,21 @@ async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
             tokio::time::sleep(pause).await;
         }
         for call_ref in chunk {
-            refresh_unless_resident(&ctx, call_ref).await;
+            let marking = AssertUnwindSafe(refresh_unless_resident(&ctx, call_ref));
+            if marking.catch_unwind().await.is_err() {
+                panicked(&ctx);
+                tracing::error!(
+                    node = observe::node(),
+                    call_ref,
+                    "marking a gone primary's call for its limiter refresh panicked; the pass goes on"
+                );
+            }
         }
     }
+}
+
+fn panicked(ctx: &RouterCtx) {
+    ctx.metrics.limiter().count_task_restart(LimiterTask::SurvivorRefresh);
 }
 
 /// Whether some peer may read departed or dead here, read without a lock on
@@ -90,6 +108,7 @@ async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
     if ctx.state.contains(call_ref) {
         return;
     }
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Refresh(call_ref));
     let Ok((body, _)) = ctx.state.peek_replica(call_ref).await else { return };
     let limiter = &body.call.limiter;
     if body.call.state == CallModelState::Active && limiter.counted() {
@@ -99,5 +118,7 @@ async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
 
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

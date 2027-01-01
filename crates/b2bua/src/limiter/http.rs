@@ -12,7 +12,9 @@
 //! live here**: every request is one attempt, never retried, under its
 //! budget, and a timeout *or* any transport error (a target name that does
 //! not resolve included) *or* the breaker open *or* a non-200 status maps to
-//! `Unavailable`. An admit runs on a call's turn under the fail-open budget;
+//! `Unavailable`; a refresh or a release answered by an error the request may
+//! have caused maps to `Refused` (`Unanswered`). An admit runs on a call's
+//! turn under the fail-open budget;
 //! a refresh runs off every call, in the worker's refresh batch, and a
 //! release off every call, in the worker's release queue, over a client of
 //! its own when given one, each under its own longer budget, since no call
@@ -24,7 +26,8 @@
 //! [`CallLimiter::report_to`]; a lease is learnt only from a body judged
 //! valid. A 200 whose body cannot be read (unknown shape, no lease or one
 //! below `MIN_LEASE_MS`, a contradiction, a refresh answer not naming one
-//! outcome per call) is a bad answer: handled as no answer. Every request,
+//! outcome per call) is a bad answer: handled as no answer, a refresh's as a
+//! refusal. Every request,
 //! with the call keys it names, and every request with no usable answer is
 //! reported by its cause ([`LimiterFailure`]) and counted in the fail-open
 //! episode under it; one that never left (the open breaker, no in-flight
@@ -39,6 +42,7 @@ use call_limiter_wire::{
     self as wire, AdmitAnswer, AdmitEntry, AdmitRequest, AdmitResponse, HealthResponse, HeldSet,
     RefreshRequest, RefreshResponse, ReleaseRequest,
 };
+use http_net::failures::FailureCause;
 use http_net::{
     AttemptError, BackendClient, BreakerConfig, ClientSettings, HttpRequest, HttpResponse,
     HttpTransport, ResolvedTarget,
@@ -83,6 +87,29 @@ pub struct HttpCallLimiter {
     timeout: Duration,
     refresh_timeout: Duration,
     release_timeout: Duration,
+}
+
+/// What a request with no 200 answer says of the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// The limiter cannot serve now: silent, unreachable, or answering so
+    /// (RFC 9110 §15.5.9, §15.6.3 to §15.6.5, RFC 6585 §4).
+    Unavailable,
+    /// The limiter answered this request with another error, or with an answer
+    /// past the client's bound: a request naming other calls may be served.
+    Refused,
+}
+
+impl Unanswered {
+    fn of(answer: &Result<HttpResponse, AttemptError>) -> Self {
+        match answer {
+            Ok(resp) if !matches!(resp.status, 408 | 429 | 502..=504) => Unanswered::Refused,
+            Err(AttemptError::Transport(e)) if e.cause == FailureCause::BodyTooLarge => {
+                Unanswered::Refused
+            }
+            _ => Unanswered::Unavailable,
+        }
+    }
 }
 
 /// The limiter's client and every request of one client goes through it,
@@ -135,7 +162,7 @@ impl Endpoint {
     }
 
     /// Send `req` for `op`, naming `keys` call keys, under `budget`, once:
-    /// the 200 answer, or `None` after counting why none came back. One that
+    /// the 200 answer, or what the lack of one says, counted by its cause. One that
     /// never left — kept by the open breaker, or refused an in-flight slot
     /// for its whole budget — is no request: it is counted as a failure only.
     async fn call(
@@ -145,20 +172,21 @@ impl Endpoint {
         req: HttpRequest,
         keys: usize,
         budget: Duration,
-    ) -> Option<HttpResponse> {
+    ) -> Result<HttpResponse, Unanswered> {
         let answer = client.attempt(req, budget).await;
         if !matches!(answer, Err(AttemptError::BreakerOpen | AttemptError::Saturated)) {
             self.sent(op, keys);
         }
+        let unanswered = Unanswered::of(&answer);
         let cause = match answer {
-            Ok(resp) if resp.status == 200 => return Some(resp),
+            Ok(resp) if resp.status == 200 => return Ok(resp),
             Ok(_) => LimiterFailure::Status,
             Err(AttemptError::Timeout | AttemptError::Saturated) => LimiterFailure::Timeout,
             Err(AttemptError::Transport(_)) => LimiterFailure::Transport,
             Err(AttemptError::BreakerOpen) => LimiterFailure::BreakerOpen,
         };
         self.failed(op, cause);
-        None
+        Err(unanswered)
     }
 
     /// One probe of the breaker's: a health request, its answer reported
@@ -268,8 +296,8 @@ impl HttpCallLimiter {
     }
 
     /// One request of `op`, asked by `asker`, whose body serializes `body`,
-    /// naming `keys` call keys, under `budget`; `None` when the limiter is unavailable (a
-    /// timeout, a transport error, the breaker open, a non-200 answer).
+    /// naming `keys` call keys, under `budget`; what the lack of a 200 answer
+    /// says otherwise.
     async fn post<T: serde::Serialize>(
         &self,
         op: LimiterOp,
@@ -278,8 +306,8 @@ impl HttpCallLimiter {
         body: &T,
         keys: usize,
         budget: Duration,
-    ) -> Option<HttpResponse> {
-        let bytes = serde_json::to_vec(body).ok()?;
+    ) -> Result<HttpResponse, Unanswered> {
+        let bytes = serde_json::to_vec(body).map_err(|_| Unanswered::Refused)?;
         let client = match (op, &self.releases) {
             (LimiterOp::Release, Some(releases)) => releases,
             _ => &self.endpoint.client,
@@ -290,7 +318,7 @@ impl HttpCallLimiter {
         // The episode ends once the limiter stops failing, so a limiter
         // answering every other request stays one episode.
         self.endpoint.answered();
-        Some(resp)
+        Ok(resp)
     }
 }
 
@@ -330,8 +358,7 @@ impl CallLimiter for HttpCallLimiter {
             entries: to_wire(entries),
             release_on_refusal,
         };
-        let Some(resp) =
-            self.post(LimiterOp::Admit, key, "/v1/admit", &body, 1, self.timeout).await
+        let Ok(resp) = self.post(LimiterOp::Admit, key, "/v1/admit", &body, 1, self.timeout).await
         else {
             return AdmitOutcome::Unavailable;
         };
@@ -365,8 +392,9 @@ impl CallLimiter for HttpCallLimiter {
             )
             .await
         {
-            Some(_) => ReleaseAnswer::Released,
-            None => ReleaseAnswer::Unavailable,
+            Ok(_) => ReleaseAnswer::Released,
+            Err(Unanswered::Unavailable) => ReleaseAnswer::Unavailable,
+            Err(Unanswered::Refused) => ReleaseAnswer::Refused,
         }
     }
 
@@ -381,7 +409,7 @@ impl CallLimiter for HttpCallLimiter {
                 })
                 .collect(),
         };
-        let Some(resp) = self
+        let answer = self
             .post(
                 LimiterOp::Refresh,
                 REFRESH_ASKER,
@@ -390,9 +418,11 @@ impl CallLimiter for HttpCallLimiter {
                 calls.len(),
                 self.refresh_timeout,
             )
-            .await
-        else {
-            return RefreshAnswer::Unavailable;
+            .await;
+        let resp = match answer {
+            Ok(resp) => resp,
+            Err(Unanswered::Unavailable) => return RefreshAnswer::Unavailable,
+            Err(Unanswered::Refused) => return RefreshAnswer::Refused,
         };
         match read_refresh(&resp.body, calls.len()) {
             Some((outcomes, lease_ms)) => {
@@ -401,7 +431,7 @@ impl CallLimiter for HttpCallLimiter {
             }
             None => {
                 self.endpoint.failed(LimiterOp::Refresh, LimiterFailure::BadAnswer);
-                RefreshAnswer::Unavailable
+                RefreshAnswer::Refused
             }
         }
     }

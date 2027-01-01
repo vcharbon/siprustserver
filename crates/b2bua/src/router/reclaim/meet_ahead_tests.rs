@@ -42,7 +42,7 @@ async fn every_turn_of_a_call_reclaimed_alone_meets_the_next_write_first() {
         let call_ref = reclaimed_with_a_write_unmet(&n).await;
         let ctx = n.core.router_ctx();
         match turn {
-            "event" => meet_ahead(ctx, &call_ref).await,
+            "event" => meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await,
             "re-send" => crate::router::resend::resend_turn(ctx, &call_ref, None).await,
             _ => {
                 let timeout = ctx.config.call_control_timeout();
@@ -64,13 +64,15 @@ async fn a_write_that_gave_way_has_the_next_turn_meet_the_backups() {
     let call_ref = reclaimed_with_a_write_unmet(&n).await;
     let ctx = n.core.router_ctx();
     ctx.thaw.as_ref().expect("a fence").recheck_passed(&call_ref);
-    meet_ahead(ctx, &call_ref).await;
+    meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await;
     assert_eq!(n.metrics.repl_met_ahead_total(), 0, "no turn reads the store any more");
 
     let live = ctx.state.peek(&call_ref).expect("live");
-    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    let held = ctx.state.lock(&call_ref).await;
+    assert!(write_or_meet(ctx, &held, live, None).is_err(), "the backup's write is the record");
+    drop(held);
     assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "the live copy as the turn read it");
-    meet_ahead(ctx, &call_ref).await;
+    meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }
 
@@ -85,7 +87,9 @@ async fn a_write_that_gave_way_asks_for_the_meeting() {
     assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "nothing else asks for it");
     let ctx = n.core.router_ctx();
     let live = ctx.state.peek(&call_ref).expect("live");
-    assert!(write_or_meet(ctx, live, None).is_err(), "the backup's write is the record");
+    let held = ctx.state.lock(&call_ref).await;
+    assert!(write_or_meet(ctx, &held, live, None).is_err(), "the backup's write is the record");
+    drop(held);
     sip_clock::testkit::settle().await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }
@@ -98,12 +102,23 @@ async fn a_writing_turn_ends_the_check_and_a_quiet_one_does_not() {
         let n = node("w0").await;
         let call_ref = reclaimed_with_a_write_unmet(&n).await;
         let ctx = n.core.router_ctx();
-        meet_ahead(ctx, &call_ref).await;
+        meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await;
         let live = ctx.state.peek(&call_ref).expect("live");
         let mut result = HandlerResult::new(live);
         result.effects.quiet = quiet;
         let now_ms = ctx.clock.now_ms();
-        assert!(commit_turn(ctx, &call_ref, result, now_ms, &"a turn", None, None).await);
+        assert!(
+            commit_turn(
+                ctx,
+                &ctx.state.lock(&call_ref).await,
+                result,
+                now_ms,
+                &"a turn",
+                None,
+                None
+            )
+            .await
+        );
         let fence = ctx.thaw.as_ref().expect("a fence");
         assert_eq!(fence.rechecks(&call_ref), quiet.is_some(), "{quiet:?}");
     }
@@ -126,6 +141,6 @@ async fn a_meeting_held_at_the_gate_runs_ahead_of_the_next_turn() {
         assert!(admit(ctx, &mut gate, ReplCommand::ReclaimCall(of.into())).is_none(), "held");
     }
     assert!(!fence.rechecks("not-live"));
-    meet_ahead(ctx, &call_ref).await;
+    meet_ahead(ctx, &ctx.state.lock(&call_ref).await).await;
     assert_eq!(live_versions(&n, &call_ref).0 .1, 3, "the copies met");
 }

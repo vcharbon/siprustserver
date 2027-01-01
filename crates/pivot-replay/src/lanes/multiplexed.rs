@@ -1,8 +1,8 @@
 //! The batch's one multiplexer on a lane stating a correlation
 //! (`crate::lanes::correlated`): stood on the batch's runtime over the
-//! lane's fixed called addresses, it binds each cell's endpoints at them
-//! with the cell's keys, every other endpoint on a socket of its own. A
-//! request of any method bearing a running cell's key reaches that cell,
+//! lane's fixed called addresses, and those of its parties on connections,
+//! it binds each cell's endpoints at them with the cell's keys, every other
+//! endpoint on a socket of its own. A request of any method bearing a running cell's key reaches that cell,
 //! which judges it by its own rules; a request that reaches no cell is
 //! refused as a UA knowing no such call refuses it (`sip_mux`'s
 //! `route_by_key` and `refuse_uncorrelated`), and each datagram that
@@ -12,6 +12,11 @@
 //! (another cell holds it, or it cools after a cell that did not end clean)
 //! waits, before its run starts, until a cell releases its keys or the
 //! cooling ends, then binds again on a fresh network.
+//!
+//! An endpoint bound here places calls and is dialled on its one socket, or
+//! its party's one connection (`crate::lanes::parties`). Behind a system that
+//! keeps the Call-ID, a limit: where both ends of a call are at one address,
+//! the leg back is an arrival that reaches no cell, and the cell fails.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -22,11 +27,12 @@ use pivot_interpreter::HangUp;
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
 use sip_mux::{CallRouting, Correlation, EndpointSpec, MuxCore, MuxNetwork, Role};
-use sip_net::{BindErrorReason, RealSignalingNetwork};
+use sip_net::{BindErrorReason, RealSignalingNetwork, SignalingNetwork};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::lanes::bind::{Bound, Held};
 use crate::lanes::correlated::{CellKeys, CorrelationSpec, Strategy};
+use crate::lanes::parties::{Parties, PartySpec};
 use crate::{Case, Failure};
 
 /// Each call's inbox on the multiplexer, in datagrams.
@@ -47,6 +53,8 @@ pub struct Multiplexed {
     correlation: Correlation,
     strategy: Strategy,
     addresses: BTreeSet<SocketAddr>,
+    /// Those of its parties on connections, where the lane has any.
+    parties: Option<Parties>,
     window: Duration,
     turns: Arc<Turns>,
     /// Where the observer hands each arrival that reaches no cell.
@@ -97,12 +105,17 @@ pub struct CellBind<'a> {
 }
 
 impl Multiplexed {
-    /// The multiplexer `spec` states, bound on the current runtime, its
-    /// pending legs reaped past `pending`.
-    pub async fn stand(spec: &CorrelationSpec, pending: Duration) -> Result<Self, Failure> {
+    /// The multiplexer `spec` states, bound on the current runtime over its
+    /// addresses and those of `parties`, each of these connected, its pending
+    /// legs reaped past `pending`.
+    pub async fn stand(
+        spec: &CorrelationSpec,
+        parties: &[PartySpec],
+        pending: Duration,
+    ) -> Result<Self, Failure> {
         let correlation = spec.correlation()?;
         let window = spec.window()?;
-        let addresses = spec
+        let mut addresses = spec
             .addresses
             .iter()
             .map(|stated| {
@@ -114,9 +127,20 @@ impl Multiplexed {
         if addresses.is_empty() {
             return Err(Failure::Refused("correlation: names no fixed called address".into()));
         }
+        addresses.extend(parties.iter().map(|party| party.address));
         let specs = addresses.iter().map(|addr| EndpointSpec { addr: *addr, role: Role::Callee });
+        let (clock, real) = (Clock::system(), Arc::new(RealSignalingNetwork::new()));
+        let connected = match parties {
+            [] => None,
+            _ => Some(Parties::over(real.clone(), parties, &clock)?),
+        };
+        let fabric: &dyn SignalingNetwork = match &connected {
+            Some(parties) => parties.fabric(),
+            None => real.as_ref(),
+        };
+        let correlated = correlation.clone();
         let core =
-            MuxCore::bind(specs.collect(), correlation.clone(), INBOX, 0, pending, Clock::system())
+            MuxCore::bind_on(fabric, specs.collect(), correlated, INBOX, 0, pending, clock.clone())
                 .await
                 .map_err(|e| Failure::Environment(format!("bind the multiplexer: {e}")))?;
         core.route_by_key();
@@ -126,11 +150,15 @@ impl Multiplexed {
         core.on_orphan(move |reason, raw| {
             let _ = observer.send(Logged::Arrival(reason.to_string(), raw.to_vec()));
         });
+        if let Some(parties) = &connected {
+            parties.connected(&core).await?;
+        }
         Ok(Multiplexed {
             core,
             correlation,
             strategy: spec.strategy,
             addresses,
+            parties: connected,
             window,
             turns: Arc::default(),
             log,
@@ -164,40 +192,38 @@ impl Multiplexed {
         &self.correlation
     }
 
-    /// Why `case` cannot share the multiplexer, or `None`: an endpoint it
-    /// binds at a fixed called address places a call, and behind a system
-    /// that keeps the Call-ID the leg back to it reaches the caller's dialog
-    /// on that socket, never its called party's.
-    pub fn refusal(&self, case: &Case) -> Option<Failure> {
-        let document = &case.document;
-        let calling = document.calls.iter().filter_map(|call| {
-            let leg = document.legs.iter().find(|leg| leg.id == call.caller_leg)?;
-            document.actors.iter().find(|actor| actor.id == leg.actor)
-        });
-        for actor in calling {
-            let at = case.endpoint_addrs.get(&actor.endpoint).copied();
-            if let Some(addr) = at.filter(|addr| self.holds(*addr)) {
-                return Some(Failure::Refused(format!(
-                    "endpoint {} binds at {addr}, a fixed called address the lane's cells share, \
-                     and places a call there: callers and called parties of a lane stating a \
-                     correlation bind apart",
-                    actor.endpoint
-                )));
-            }
+    /// The parties on connections, where the lane has any.
+    pub fn parties(&self) -> Option<&Parties> {
+        self.parties.as_ref()
+    }
+
+    /// What becomes of the parties' connections, as [`Parties::told`] tells it, where the lane
+    /// has any.
+    pub fn told(&self, work_dir: &std::path::Path) -> Option<Result<serde_json::Value, Failure>> {
+        self.parties.as_ref().map(|parties| parties.told(work_dir, &self.core))
+    }
+
+    /// The gates covered the cells so far: the next is the first of another run.
+    pub async fn run_ended(&self) {
+        if let Some(parties) = &self.parties {
+            parties.run_ended().await;
         }
-        None
     }
 
     /// `cell`'s endpoints bound, those at a fixed called address on the
     /// multiplexer under its keys, the others on sockets of their own;
     /// each refusal of a key waited out first, on the calling thread,
-    /// before `runtime` runs anything of the cell. A cell told to hang up
-    /// while it waits its turn is stopped within a second.
+    /// before `runtime` runs anything of the cell, and the parties connected
+    /// where it is the first of its run ([`Parties::ready`]). A cell told to hang up
+    /// while it waits is stopped within a second.
     pub fn bind(
         &self,
         runtime: &tokio::runtime::Runtime,
         cell: &CellBind<'_>,
     ) -> Result<(AgentBinder, Bound), Failure> {
+        if let Some(parties) = &self.parties {
+            runtime.block_on(parties.ready(cell.hangup))?;
+        }
         loop {
             if cell.hangup.raised() {
                 return Err(Failure::Stopped("told to hang up before it placed a call".into()));
@@ -218,6 +244,9 @@ impl Multiplexed {
     async fn attempt(&self, cell: &CellBind<'_>) -> Result<(AgentBinder, Bound), Attempt> {
         let net = Arc::new(self.network(cell));
         let binder = AgentBinder::mux(net.clone(), cell.clock.clone(), cell.timeout, true);
+        if let Some(sides) = self.core.sides() {
+            binder.audit_at_sides(sides);
+        }
         binder.seed_ids(cell.seed);
         let mut bound = Bound::default();
         for endpoint in &cell.case.document.endpoints {
@@ -252,7 +281,7 @@ impl Multiplexed {
                 routing
             }
         });
-        let others: Arc<dyn sip_net::SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
+        let others: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
         self.core.network(routing.pending_for(cell.pending_for)).with_others(others)
     }
 

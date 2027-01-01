@@ -53,17 +53,27 @@ fn every_leg_of_a_dialled_endpoint_goes_to_the_called_side_and_no_other_leg_does
 }
 
 #[test]
-fn a_case_dialling_an_endpoint_that_also_places_a_call_is_refused_naming_it() {
+fn an_endpoint_dialled_first_keeps_the_called_side_for_the_call_it_places() {
     let doc = document(
         &[("A", "alice"), ("B", "bob"), ("D", "bob"), ("E", "carol")],
         &[("A", &["B"]), ("D", &["E"])],
     );
-    let refused = Sides::of(&doc, addr(CALLER_SIDE), addr(CALLED_SIDE));
+    let sides = Sides::of(&doc, addr(CALLER_SIDE), addr(CALLED_SIDE)).expect("two sides");
 
-    assert!(
-        matches!(&refused, Err(Failure::Refused(why)) if why.contains("the case dials bob, which also place(s) a call")),
-        "{refused:?}"
+    assert_eq!(sides.called_endpoints, BTreeSet::from(["bob".into(), "carol".into()]));
+    assert_eq!(sides.leg_route_targets(&doc).into_keys().collect::<Vec<_>>(), ["B", "D", "E"]);
+}
+
+#[test]
+fn an_endpoint_that_placed_a_call_first_keeps_the_callers_side_when_it_is_dialled() {
+    let doc = document(
+        &[("A", "alice"), ("B", "bob"), ("C", "bob"), ("D", "alice")],
+        &[("A", &["B"]), ("C", &["D"])],
     );
+    let sides = Sides::of(&doc, addr(CALLER_SIDE), addr(CALLED_SIDE)).expect("two sides");
+
+    assert_eq!(sides.called_endpoints, BTreeSet::from(["bob".to_string()]));
+    assert_eq!(sides.leg_route_targets(&doc).into_keys().collect::<Vec<_>>(), ["B", "C"]);
 }
 
 #[test]

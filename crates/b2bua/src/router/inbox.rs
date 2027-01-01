@@ -7,7 +7,7 @@
 //! turn. Among themselves the other sources keep `select!`'s fairness: the
 //! transaction event queue, the timer fires, the re-entry channel, the
 //! fail-back commands, what readmission releases and the thaw hold falling
-//! due. The next batch, of a bulk reclaim's pass or of the writes a catch-up
+//! due. The next batch, of a bulk reclaim's pass or of what a catch-up
 //! drew ([`super::caught_up`]), comes right after the
 //! keepalive lane, but after a batch turn every other source that is ready
 //! comes first for one turn: the pass takes every other turn at most under

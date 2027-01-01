@@ -3,12 +3,13 @@
 //! the peer holding its copy refuses the call's identity for
 //! [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW).
 
-use super::CallState;
+use super::{CallState, TurnGuard};
 
 impl CallState {
-    /// Mark the resident `call_ref` discharged: the deletes written for it
-    /// from now on state it. A call not resident is not marked.
-    pub fn mark_discharging(&self, call_ref: &str) {
+    /// Mark the resident call `guard` holds discharged: the deletes written for
+    /// it from now on state it. A call not resident is not marked.
+    pub fn mark_discharging(&self, guard: &TurnGuard) {
+        let call_ref = guard.call_ref();
         let mut inner = self.locked();
         if inner.calls.contains_key(call_ref) {
             inner.discharging.insert(call_ref.to_string());
@@ -62,7 +63,7 @@ mod tests {
         let state = CallState::new("w0", B2buaMetrics::new()).with_replication(repl.clone());
         let ended = resident(&state, "ended");
         let discharged = resident(&state, "discharged");
-        state.mark_discharging(&discharged);
+        state.mark_discharging(&state.lock(&discharged).await);
         state.remove(&ended);
         state.remove(&discharged);
         assert_eq!(discharge_stated(&repl, &ended).await, Some(false), "an ordinary end");

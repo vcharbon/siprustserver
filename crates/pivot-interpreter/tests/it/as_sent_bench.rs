@@ -11,6 +11,7 @@ use pivot_schema::bundle::RecordedMessage;
 use pivot_schema::PivotV3;
 use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use serde_json::{json, Value};
+use sip_net_testkit::SimulatedSignalingNetwork;
 
 struct Composer;
 
@@ -56,6 +57,12 @@ impl Bench {
         let scenario = format!("pivot-as-sent-{name}");
         let h = Harness::over_datagrams(scenario, SIMULATED_TRANSIT_DELAY_MS, reason);
         Self::on(h, name).await
+    }
+
+    /// [`new`](Self::new), its SIP over connections whatever the environment asks.
+    pub async fn over_connections(name: &str) -> Bench {
+        let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+        Self::on(Harness::over_connections(format!("pivot-as-sent-{name}"), net), name).await
     }
 
     async fn on(h: Harness, name: &str) -> Bench {

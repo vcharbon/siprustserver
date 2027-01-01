@@ -234,9 +234,11 @@ impl HealthProbe {
     }
 
     /// Records each probe miss as
-    /// `sip_proxy_peer_failures_total{scope="internal",kind="response_timeout"}`;
-    /// without it misses are not recorded.
+    /// `sip_proxy_peer_failures_total{scope="internal",kind="response_timeout"}`,
+    /// and the turns that panic under a probe as `sip_proxy_txn_turn_panics_total`;
+    /// without it neither is recorded.
     pub fn with_metrics(mut self, metrics: Arc<ProxyMetrics>) -> Self {
+        metrics.watch_probe(self.txn.metrics());
         self.metrics = Some(metrics);
         self
     }
@@ -298,9 +300,7 @@ impl HealthProbe {
                     Some(_) => {}
                 },
                 () = sleep_until_or_never(reap_at.map(config::past_the_window)) => {
-                    if self.reap(&mut state).await.is_err() {
-                        return;
-                    }
+                    self.reap(&mut state).await;
                 }
                 _ = tick.tick() => {
                     if self.tick(&mut state).await.is_err() {
@@ -317,9 +317,9 @@ impl HealthProbe {
 
     /// Reap every probe whose reply window has ended, each one miss, still
     /// awaited late; then every probe whose slow window has ended, its
-    /// transaction cancelled so Timer E stops retransmitting into the void for
-    /// the remainder of Timer F.
-    async fn reap(&self, state: &mut ProbeState) -> Result<(), TransactionLayerClosed> {
+    /// transaction cancelled, unless the layer lost the command, so Timer E
+    /// stops retransmitting into the void for the remainder of Timer F.
+    async fn reap(&self, state: &mut ProbeState) {
         let now = Instant::now();
         let missed: Vec<String> = state
             .pending
@@ -341,9 +341,8 @@ impl HealthProbe {
             .collect();
         for branch in ended {
             state.pending.remove(branch.as_str());
-            self.txn.cancel_txns_for_call(&probe_call_ref(&branch)).await?;
+            let _ = self.txn.cancel_txns_for_call(&probe_call_ref(&branch)).await;
         }
-        Ok(())
     }
 
     /// One round: drops the state of every worker the registry no longer

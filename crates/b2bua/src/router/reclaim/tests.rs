@@ -445,7 +445,7 @@ async fn a_timer_armed_again_beside_its_own_fire_runs_once() {
     let guard = ctx.state.lock(&call_ref).await;
     ctx.timers.restore(vec![due.clone()], call_ref.clone(), &incarnation).await;
     sip_clock::testkit::settle().await;
-    meet_live(ctx, FlushDirection::Reverse, &call_ref, &live, copy, now).await;
+    meet_live(ctx, FlushDirection::Reverse, &guard, &live, copy, now).await;
     sip_clock::testkit::settle().await;
     let held = ctx.state.peek(&call_ref).expect("the call plays on");
     assert!(held.timers.contains(&due), "its fire still waits");

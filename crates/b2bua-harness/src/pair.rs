@@ -32,6 +32,7 @@ use tokio::sync::Notify;
 use topology::{Peer, SimulatedMembership};
 
 use crate::live_core::LiveCore;
+use crate::reaped::Counted;
 use crate::said_again::SaidAgain;
 use crate::spawn_core::{self, Relay};
 use crate::{B2buaSpawnParams, InboundPace, PacedInbound};
@@ -57,6 +58,7 @@ pub(crate) struct Replay {
 
 thread_local! {
     static ONE_WORKER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static REPLAYED: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
 /// Keeps every SUT this test starts from here on one worker under a replay
@@ -65,12 +67,21 @@ pub fn one_worker(reason: &'static str) {
     ONE_WORKER.set(Some(reason));
 }
 
+/// Replays every SUT this test starts from here under `mode`, a value of
+/// `SCENARIO_HA`, whatever the environment asks.
+pub fn replayed(mode: &'static str) {
+    REPLAYED.set(Some(mode));
+}
+
 impl Replay {
-    /// The replay the environment asks for; none, which is the default, on one
-    /// worker. A SUT one of `kept`'s conditions holds for stays on one worker, as
-    /// does one of a test that declares it ([`one_worker`]); the census says why.
+    /// The replay the test ([`replayed`]) or else the environment asks for; none,
+    /// which is the default, on one worker. A SUT one of `kept`'s conditions
+    /// holds for stays on one worker, as does one of a test that declares it
+    /// ([`one_worker`]); the census says why.
     pub(crate) fn asked(kept: &[(bool, &str)]) -> Option<Self> {
-        let replay = Self::named(std::env::var("SCENARIO_HA").as_deref().unwrap_or("off"))?;
+        let environment = std::env::var("SCENARIO_HA");
+        let mode = REPLAYED.get().or(environment.as_deref().ok()).unwrap_or("off");
+        let replay = Self::named(mode)?;
         let threaded = Handle::current().runtime_flavor() == RuntimeFlavor::MultiThread;
         let threaded = threaded.then_some("it runs on several threads");
         let kept = kept.iter().find_map(|(holds, why)| holds.then_some(*why)).or(threaded);
@@ -232,7 +243,7 @@ pub(crate) struct Recipe {
     fabric: Fabric,
     turns: Arc<Notify>,
     metrics: B2buaMetrics,
-    _backup: B2buaCore,
+    backup: B2buaCore,
 }
 
 impl Recipe {
@@ -278,7 +289,7 @@ impl Recipe {
             fabric,
             turns,
             metrics,
-            _backup: backup,
+            backup,
         }
     }
 
@@ -331,7 +342,7 @@ pub(crate) async fn paired(
 /// until the SUT goes.
 pub(crate) struct Restarts {
     task: tokio::task::JoinHandle<()>,
-    _recipe: Arc<Recipe>,
+    recipe: Arc<Recipe>,
 }
 
 impl Drop for Restarts {
@@ -342,7 +353,7 @@ impl Drop for Restarts {
 
 impl Restarts {
     pub(crate) fn of(recipe: Arc<Recipe>, live: LiveCore, replay: Replay) -> Self {
-        let _recipe = recipe.clone();
+        let kept = recipe.clone();
         let task = tokio::spawn(async move {
             for place in 1..=replay.last {
                 recipe.quiet_with_a_call(&live, replay.amid).await;
@@ -356,7 +367,12 @@ impl Restarts {
                 recipe.pace.release();
             }
         });
-        Self { task, _recipe }
+        Self { task, recipe: kept }
+    }
+
+    pub(crate) fn backup_counts(&self) -> Counted {
+        let backup = &self.recipe.backup;
+        (backup.metrics().clone(), backup.panics_probe())
     }
 }
 

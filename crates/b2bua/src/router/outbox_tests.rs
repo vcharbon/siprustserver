@@ -10,10 +10,16 @@ use sip_clock::Clock;
 use super::{Effects, Outboxes};
 use crate::metrics::B2buaMetrics;
 use crate::repl::{Changelog, SyncLevel, WritePath};
-use crate::store::HoldTarget;
+use crate::store::{CallState, HoldTarget, TurnGuard};
 use crate::turn_probe::Released;
 
 const CAP: Duration = Duration::from_millis(100);
+
+/// The lock of `call_ref`, for a turn that waits for its outbox.
+async fn turn_of(call_ref: &str) -> TurnGuard {
+    CallState::new("w0", B2buaMetrics::new()).lock(call_ref).await
+}
+
 const PEER: &str = "w2";
 
 /// What the entries sent, in the order they left.
@@ -204,7 +210,8 @@ async fn a_released_call_sends_its_outbox_at_once() {
     b.push("c1", Some(wait), "bye").await;
     b.outboxes.release("c1", Released::CallReleased).await;
     assert_eq!(b.sent(), vec![("ack", Released::CallReleased), ("bye", Released::CallReleased)]);
-    tokio::time::timeout(Duration::from_millis(1), b.outboxes.drained("c1"))
+    let guard = turn_of("c1").await;
+    tokio::time::timeout(Duration::from_millis(1), b.outboxes.drained(&guard))
         .await
         .expect("the outbox is gone once released");
     assert_eq!(b.outboxes.depth(), 0);
@@ -242,7 +249,8 @@ async fn drained_resolves_once_the_last_entry_left() {
     let wait = b.write("c1");
     b.push("c1", Some(wait), "final").await;
     let outboxes = b.outboxes.clone();
-    let drained = tokio::spawn(async move { outboxes.drained("c1").await });
+    let guard = turn_of("c1").await;
+    let drained = tokio::spawn(async move { outboxes.drained(&guard).await });
     settle().await;
     assert!(!drained.is_finished(), "the entry is still queued");
     b.apply(1);

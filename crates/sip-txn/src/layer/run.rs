@@ -5,17 +5,17 @@
 
 use std::sync::Arc;
 
-use shared_loop::LoopPulse;
-use sip_net::UdpPacket;
+use shared_loop::{Handled, LoopPulse, PanicRun};
 use tokio::sync::mpsc;
 use tokio_util::time::DelayQueue;
 
 use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 
 use super::handle::{Command, Forget};
-use super::home::{HomeId, Homes};
+use super::home::Homes;
 use super::owner::Owner;
-use super::stream_gate::{Intake, OnStream};
+use super::stream_gate::Intake;
+use super::turn::{Turn, Work};
 use super::txn::Timer;
 use super::unreached::Unreached;
 
@@ -27,16 +27,6 @@ async fn next_expired(q: &mut DelayQueue<Timer>) -> Option<Timer> {
     std::future::poll_fn(|cx| q.poll_expired(cx)).await.map(|e| e.into_inner())
 }
 
-/// What one turn of the loop took.
-enum Work {
-    Forget(Forget),
-    Unreached(Unreached),
-    Command(Command),
-    Timer(Timer),
-    Sweep,
-    Packet(UdpPacket, HomeId),
-}
-
 /// Run the owner until every handle drops or the endpoint of a home closes.
 /// Each turn polls in order (`biased`): a forget, so a retransmission read after it meets
 /// no transaction, then what could not be sent, commands, due timers and the sweep, packets last. Every
@@ -44,7 +34,8 @@ enum Work {
 /// the poll every 128 items and never starves the arms above it.
 /// A backlog of N due timers, which only packets refill, delays a packet read by ⌈N/128⌉ polls.
 /// ADR-0057 §6. A packet is handled tagged with the home it arrived on. One of a
-/// connection waits there while the event queue has no room for it.
+/// connection waits there while the event queue has no room for it. A turn that panics costs
+/// its own transaction ([`Owner::turn`]); a loop that only panics ends ([`PanicRun`]).
 pub(super) async fn run(
     mut owner: Owner,
     mut homes: Homes,
@@ -62,6 +53,7 @@ pub(super) async fn run(
     // full interval after start.
     sweep.tick().await;
 
+    let mut panics = PanicRun::new("the turns of 32 calls panicked in a row; the owner loop ends");
     loop {
         let intake = Intake {
             gate: &owner.stream_gate,
@@ -86,32 +78,18 @@ pub(super) async fn run(
             },
         };
         pulse.turning();
-        match work {
-            Work::Forget(f) => owner.forget_unanswered(&f.key, &f.call_id, &f.from_tag),
-            Work::Unreached(u) => owner.end_unreached(u),
-            Work::Command(c) => owner.handle_command(&homes, c).await,
-            Work::Timer(t) => owner.fire_timer(&homes, t).await,
-            Work::Sweep => owner.sweep(),
-            Work::Packet(mut p, home) => {
-                let place = std::mem::take(&mut p.queued);
-                let behind = std::time::Duration::from_millis(p.behind_ms.into());
-                let carried = OnStream { connection: p.connection, behind, place };
-                owner.on_stream = owner.is_reliable(home).then_some(carried);
-                owner.sender = p.peer.take();
-                owner.zone = p.zone.take();
-                owner.is_told_unreached = p.unreached;
-                owner.handle_packet(&homes, p, home).await;
-                owner.on_stream = None;
-                owner.sender = None;
-                owner.zone = None;
-                owner.is_told_unreached = false;
-            }
+        match owner.turn(&homes, work).await {
+            Turn::Served(raw) if panics.is_on() => match owner.call_served(&raw) {
+                None => panics.note(Handled::Taken, || None),
+                call => panics.note(Handled::Served, || call),
+            },
+            Turn::Served(_) => {}
+            Turn::Taken => panics.note(Handled::Taken, || None),
+            Turn::Cut { panic, call } => panics.note(Handled::Panicked { panic, call }, || None),
         }
-        // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's
-        // protocol events, so the router never self-releases a takeover copy ahead
-        // of the ACK/Timeout that cleared the call's last txn (ADR-0014 ordering).
-        owner.flush_owed_sends(&homes).await;
-        owner.flush_pending_quiesce();
+        while let Err(panic) = owner.end_turn(&homes).await {
+            panics.note(Handled::Panicked { panic, call: None }, || None);
+        }
         // Sample the DelayQueue depth (O(1)) so a timer/slab leak is visible even
         // when active_transactions is flat (the no-chaos RSS-climb localisation).
         owner

@@ -16,16 +16,18 @@ use sip_message::SipRequest;
 use super::commit::commit_cancel;
 use super::RouterCtx;
 use crate::initial_consult::Consulted;
+use crate::store::TurnGuard;
 
 /// Run `consult`, the consult of `call` whose caller's INVITE is `invite`,
 /// writing the CANCEL that marks the setup while it runs.
 pub(super) async fn consult_writing_its_cancel(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     call: &Call,
     invite: &SipRequest,
     consult: impl Future<Output = Consulted>,
 ) -> Consulted {
+    let call_ref = guard.call_ref();
     let cseq = invite.cseq().seq();
     let watch = ctx.state.watch_setup_cancel(call_ref, cseq);
     let mut consult = std::pin::pin!(consult);
@@ -35,6 +37,6 @@ pub(super) async fn consult_writing_its_cancel(
         () = watch.marked() => {}
     }
     drop(watch);
-    commit_cancel(ctx, call_ref, call, invite).await;
+    commit_cancel(ctx, guard, call, invite).await;
     consult.await
 }

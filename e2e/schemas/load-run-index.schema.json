@@ -128,6 +128,41 @@
       "description": "The run's cross-call health canaries — the first things a triager scans.",
       "type": "object",
       "properties": {
+        "acceptFailures": {
+          "description": "How many times the generator could take no connection, for want of a descriptor:\nattempts, one that waits being tried again.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "connectionsRefused": {
+          "description": "Connections the SUT opened to a party that takes none, each refused.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "connectionsSlow": {
+          "description": "Connections the SUT opened that were not secured in time: nothing says which side was\nslow.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "connectionsTurnedAway": {
+          "description": "Connections the generator closed for a limit of its own.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "connectionsUnsecured": {
+          "description": "Connections the SUT opened that were not secured, for a reason that is no limit of the\ngenerator's: a certificate it refused, a handshake the SUT left.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "dropsIn": {
           "description": "Inbound datagrams discarded by the simulated packet-loss model (0 when\nloss is off).",
           "type": "integer",

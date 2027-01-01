@@ -31,6 +31,37 @@ pub(crate) fn scratch(run: &str) -> PathBuf {
     dir
 }
 
+/// `two-calls` between `caller` and `callee`, the second placed by `callee` to `caller`
+/// while the first is up; its case directory under `dir`.
+pub(crate) fn each_calls_the_other(dir: &Path) -> PathBuf {
+    let source = fixture("two-calls");
+    let case = dir.join("case");
+    std::fs::create_dir_all(case.join("resources")).expect("the case directory");
+    for file in std::fs::read_dir(source.join("resources")).expect("its resources") {
+        let file = file.expect("a resource");
+        std::fs::copy(file.path(), case.join("resources").join(file.file_name())).expect("copied");
+    }
+    let text = std::fs::read_to_string(source.join("scenario.json")).expect("the scenario");
+    let text = text.replace("ep-calle", "calle");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("a document");
+    let actors = document["actors"].as_array_mut().expect("actors");
+    actors.push(
+        serde_json::json!({ "endpoint": "callee", "id": "uac2", "identity": "c2-caller", "kind": "uac" }),
+    );
+    actors.push(serde_json::json!({
+        "claim": { "by": "arrival-order" }, "endpoint": "caller", "id": "uas2", "kind": "uas"
+    }));
+    for leg in document["legs"].as_array_mut().expect("legs") {
+        match leg["id"].as_str() {
+            Some("C") => leg["actor"] = "uac2".into(),
+            Some("D") => leg["actor"] = "uas2".into(),
+            _ => {}
+        }
+    }
+    std::fs::write(case.join("scenario.json"), document.to_string()).expect("written");
+    case
+}
+
 /// The Prometheus text a system's `/metrics` answers.
 pub(crate) type Body = Arc<dyn Fn() -> String + Send + Sync>;
 
@@ -236,6 +267,22 @@ fn each_call_reaches_its_cell_through_its_dial_and_the_batch_end_answers_cleanup
         let pass = |name: &str| (name.to_string(), "pass".to_string());
         assert_eq!(answers(out), [pass("call"), pass("cleanup")]);
     }
+}
+
+/// The call the called party places is pinned to the party it dials.
+#[test]
+fn a_call_from_the_cells_called_party_is_pinned_to_the_party_it_dials() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    let (_h, b2bua) = stand_b2bua(&rt);
+    let metrics = b2bua.metrics().clone();
+    let metrics = metrics_of(Arc::new(move || metrics.prometheus_text()));
+    let dir = scratch("each-calls");
+    let case = each_calls_the_other(&dir);
+    let cells = [(case.to_str().expect("a path"), dir.join("cell"))];
+    let lines = batch(&dir, "hosted", b2bua.addr, metrics, None, &cells);
+
+    let cell = lines.iter().find_map(|line| line.get("cell")).expect("a cell line");
+    assert_eq!(cell["exit"], 0, "{lines:?}");
 }
 
 /// A system whose gauge still holds a call once the batch's cells ended fails

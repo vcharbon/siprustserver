@@ -6,18 +6,7 @@ use std::collections::HashMap;
 
 use call::{IndexHit, IndexLookup, Probe};
 
-use super::{CallState, Inner};
-
-impl Inner {
-    /// Drop `call_ref`'s index `keys`, leaving any key another call now holds.
-    pub(super) fn unindex(&mut self, call_ref: &str, keys: &[String]) {
-        for k in keys {
-            if self.sip_index.get(k).is_some_and(|owner| owner == call_ref) {
-                self.sip_index.remove(k);
-            }
-        }
-    }
-}
+use super::CallState;
 
 /// Resolve `lookup` against `index`, a SIP index of key → callRef, among the legs with
 /// `peer`, the authenticated one that asks, if any, probing in
@@ -94,26 +83,5 @@ impl CallState {
             }
         }
         found
-    }
-
-    /// Point every one of `keys` at `call_ref` and make them the keys it
-    /// owns, dropping any stale ones. Unchanged keys are only re-pointed
-    /// where another call took them over.
-    pub(super) fn reindex(inner: &mut Inner, call_ref: &str, keys: Vec<String>) {
-        if inner.indexed.get(call_ref) == Some(&keys) {
-            for k in &keys {
-                if inner.sip_index.get(k).is_none_or(|owner| owner != call_ref) {
-                    inner.sip_index.insert(k.clone(), call_ref.to_string());
-                }
-            }
-            return;
-        }
-        if let Some(old) = inner.indexed.remove(call_ref) {
-            inner.unindex(call_ref, &old);
-        }
-        for k in &keys {
-            inner.sip_index.insert(k.clone(), call_ref.to_string());
-        }
-        inner.indexed.insert(call_ref.to_string(), keys);
     }
 }

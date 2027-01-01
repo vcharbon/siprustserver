@@ -213,7 +213,7 @@ plain_counters! {
     ) => store_fault_audit_skipped, bump_store_fault_audit_skipped, store_fault_audit_skipped_total;
     HANDLER_PANICS = (
         "b2bua_handler_panics_total",
-        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router (the event is lost) or a call's step of the bulk reclaim (taken again)",
+        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router or its letting go once a dead verdict is refuted (the event is lost), a call's step of the bulk reclaim (taken again) or a call's timer (that timer is lost)",
     ) => handler_panics, bump_handler_panic, handler_panics_total;
     REAPER_SWEEPS = (
         "b2bua_reaper_sweeps_total",
@@ -269,11 +269,11 @@ plain_counters! {
     ) => store_reconciled_missing_stamps, bump_store_reconciled_missing_stamp, store_reconciled_missing_stamps_total;
     STORE_RECONCILED_ORPHAN_INDEX = (
         "b2bua_store_reconciled_orphan_index_total",
-        "routing-index entries of no resident call the reaper sweep dropped; each is a store write a panic cut short — expected 0",
+        "routing-index entries naming a call they are not of, gone or resident, the reaper sweep dropped; each is a store write a panic cut short — expected 0",
     ) => store_reconciled_orphan_index, bump_store_reconciled_orphan_index, store_reconciled_orphan_index_total;
     STORE_RECONCILED_MISSING_INDEX = (
         "b2bua_store_reconciled_missing_index_total",
-        "resident calls with no routing-index key list the reaper sweep indexed again, never taking a key another call holds; each is a store write a panic cut short — expected 0",
+        "resident calls whose routing-index keys were not all theirs the reaper sweep indexed again, never taking a key another call holds; each is a store write a panic cut short — expected 0",
     ) => store_reconciled_missing_index, bump_store_reconciled_missing_index, store_reconciled_missing_index_total;
     STORE_RECONCILED_ORPHAN_TAKEOVER = (
         "b2bua_store_reconciled_orphan_takeover_total",
@@ -287,6 +287,10 @@ plain_counters! {
         "b2bua_replica_reap_panics_total",
         "replica reap steps that panicked, a pass or one expired body of it, what that body owed released at once; the next pass runs one interval later — expected 0",
     ) => replica_reap_panics, bump_replica_reap_panic, replica_reap_panics_total;
+    REPL_RECORD_PANICS = (
+        "b2bua_repl_record_panics_total",
+        "replicated records whose handling panicked, the stream going on past each: a backup drops the call's replica and tells its primary, a node taking the call back stores the record unread; the drop of a copy a bootstrap's last pass did not carry counts too, and on the serving side an entry whose read, send or refusal panicked (its call has no backup from then on) or a stream's task that did — expected 0",
+    ) => repl_record_panics, bump_repl_record_panic, repl_record_panics_total;
     REAPER_VERDICTS = (
         "b2bua_reaper_verdicts_total",
         "reaper verdicts injected (stale + fatal-error + discharge + release synthetic events)",

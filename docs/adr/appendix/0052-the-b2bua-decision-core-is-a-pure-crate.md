@@ -198,7 +198,8 @@ invariant the landing record breaks
 or a defect note the core returned, is kept in the process's record (the first
 since the last mark with the call's dump, later ones one line each), logs one
 error line, and counts in `b2bua_model_defects_total{invariant}`. The record's
-lock is a named lock that recovers from poison (ADR-0051 §7). The turn lands.
+lock is a named lock that recovers from poison (ADR-0051 §7). The turn lands,
+unless it was to commit under another call's lock (ADR-0010 X2).
 
 A harness that runs the B2BUA with the flag on reads the record at the end of
 every run and fails the run on a violation; a test that provokes one on purpose

@@ -91,6 +91,7 @@ impl Registered for Toy {
             cleanup: Ok(crate::Cleaned::Checked),
             rfc: RunRfcAudit::NotAudited { reason: "a toy".into() },
             bundle: path.to_path_buf(),
+            outages: Vec::new(),
         })
     }
 

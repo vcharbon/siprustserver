@@ -7,7 +7,8 @@ use std::sync::Arc;
 use call::Call;
 
 use super::{
-    envelope, partition_of, role_of, CallState, Enveloped, Measured, PartitionRole, StoreError,
+    envelope, partition_of, role_of, CallState, Enveloped, LockHeld, Measured, PartitionRole,
+    StoreError,
 };
 
 impl CallState {
@@ -30,9 +31,10 @@ impl CallState {
     /// its backup wrote the stored record past the live copy's backup counter:
     /// that write is the record, and the live copy is to meet it at the
     /// counters it stands at ([`StoreError::BackupWroteSince`]). `Ok` says
-    /// whether the write was logged. The caller holds the call's lock.
+    /// whether the write was logged.
     pub(crate) fn write_unless_backup_wrote(
         &self,
+        _held: &impl LockHeld,
         call: impl Into<Arc<Call>>,
         measured: Option<Measured>,
     ) -> Result<bool, StoreError> {

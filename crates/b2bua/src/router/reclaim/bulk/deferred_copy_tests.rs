@@ -23,7 +23,7 @@ use crate::initial_invite::build_initial_call;
 use crate::metrics::RemovalClass;
 use crate::router::test_support::{invite, node_probed, put_body, src, Node, NODE_SIP_ADDR};
 use crate::router::ReplCommand;
-use crate::store::{CallGuard, CallStore, PartitionRole, PutOpts};
+use crate::store::{CallStore, PartitionRole, PutOpts, TurnGuard};
 use crate::turn_probe::TurnProbes;
 
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -36,7 +36,7 @@ pub(super) struct Scene {
     pub(super) n: Node,
     caller: Box<dyn UdpEndpoint>,
     pub(super) call: Call,
-    held: Option<CallGuard>,
+    held: Option<TurnGuard>,
     pub(super) asked: Arc<AtomicUsize>,
 }
 

@@ -10,7 +10,7 @@ const partiesIn = (addresses: Readonly<Record<string, string>>): LaneFuzz.Partie
   const text = `system = "192.0.2.5:5060"\ncalled = "192.0.2.1:5060"\ncaller = "192.0.2.1"\n[sip]\nup = "start it"\n[fuzz]\nmatch = "to-user"\n${lines.join("\n")}\n`
   return Result.match(Lane.parse("lanes/lab.toml", text), {
     onFailure: ({ message }) => message,
-    onSuccess: ({ fuzz }) => (fuzz === undefined ? "no [fuzz] table" : LaneFuzz.partiesOf(fuzz))
+    onSuccess: ({ fuzz }) => (fuzz === undefined ? "no [fuzz] table" : LaneFuzz.isByProgram(fuzz) ? "placed by a program" : LaneFuzz.partiesOf(fuzz))
   })
 }
 

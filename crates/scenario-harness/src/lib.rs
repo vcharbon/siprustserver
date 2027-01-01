@@ -74,7 +74,7 @@ pub use claim::{resolve_claim, ClaimRule};
 pub use legpick::{labelled_prefix_leg_picker, prefix_leg_picker, LegInfo, LegPicker};
 // The Send agent factory for the load-test driver (`crates/loadgen`), plus the
 // dependency-light check-verdict projection a sampled page renders.
-pub use loadbind::{AgentBinder, CheckNote, JudgeState, LossRefusal};
+pub use loadbind::{AgentBinder, CheckNote, JudgeState, LossRefusal, SystemSides};
 // The low-level scenarios-as-data DSL — for raw/torture cases that must send
 // exact (possibly malformed) bytes. `dsl::Agent` is the data-DSL agent handle;
 // the fluent `agent::Agent` (re-exported above) is the stateful UA.
@@ -86,7 +86,7 @@ pub use callflow::{establish, hangup, Call, ANSWER_SDP, OFFER_SDP};
 pub use dsl::{AgentId, Match, Scenario, Step};
 // The layout-owned egress model (shared with the e2e framework via
 // `e2e_model::egress`): how a topology realizes a logical INVITE on its wire.
-pub use egress::{ApiCall, CalleeTarget, EgressPolicy, EgressRewrite};
+pub use egress::{ApiCall, CalleeTarget, EgressPolicy, EgressRewrite, Way};
 pub use run::{run, ExpectOutcome, RunReport};
 // The per-call environment shared by the load generator and the in-process
 // functional leak gate, plus the actor-scenario runners

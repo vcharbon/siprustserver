@@ -29,13 +29,13 @@ use sip_message::SipResponse;
 use crate::foreign_dialog::{Composer, ScriptedSystem};
 use crate::run_ladder::{recorded_lines, recorded_wire};
 
-const SYSTEM_SDP: &str = "v=0\r\no=sys 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+pub(super) const SYSTEM_SDP: &str = "v=0\r\no=sys 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
 /// The sent-by of the top Via of each request `back` composes by hand: a name
 /// no run resolves (RFC 6761 `.invalid`), so no answer can follow it.
 const UNREACHABLE_SENT_BY: &str = "back.invalid:5060";
 
-fn delay(from: &str, ms: u64) -> serde_json::Value {
+pub(super) fn delay(from: &str, ms: u64) -> serde_json::Value {
     serde_json::json!({ "compressible": false, "from": from, "ms": ms, "timer_linked": false })
 }
 
@@ -46,7 +46,7 @@ fn body(file: &str) -> serde_json::Value {
 /// A call from leg `A` (actor `uac1`) to leg `B` (actor `uas1`) set up by
 /// `s1` to `s6`, then `tail`; `B`'s actor answers `background` outside the
 /// flow, and an expect waits `expect_budget_ms` at most.
-fn document(
+pub(super) fn document(
     front: SocketAddr,
     tail: Vec<serde_json::Value>,
     background: serde_json::Value,
@@ -114,7 +114,7 @@ fn hang_up_b_then_a(after: &str, dwell_ms: u64) -> Vec<serde_json::Value> {
 /// Run `document` with `alice` and `bob` playing its two actors against a
 /// system taking the caller's SIP at `front` and the called leg `B`'s at
 /// `back`.
-async fn run(
+pub(super) async fn run(
     document: PivotV3,
     (alice, bob): (&Agent, &Agent),
     (front, back): (SocketAddr, SocketAddr),

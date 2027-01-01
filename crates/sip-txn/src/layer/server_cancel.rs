@@ -132,17 +132,8 @@ impl Owner {
             }
         };
 
-        // Snapshot the matched INVITE's CANCEL-scoping identity BEFORE the 487
-        // path clears `original_request` (RFC 3261 §9): its CSeq number, and
-        // whether it was an in-dialog re-INVITE (`To` already tagged). The
-        // upstream consumer uses these to scope the cancellation to the one
-        // transaction it targets instead of tearing the whole call down.
         let id = key.id();
-        let (invite_cseq, in_dialog) = self
-            .server(id)
-            .and_then(|t| t.original_request.as_ref())
-            .map(|r| (Some(r.cseq().seq()), r.to().tag().is_some()))
-            .unwrap_or((None, false));
+        let (invite_cseq, in_dialog) = self.cancel_scope(id);
         let homed = (homes, home);
         if self.server(id).is_some_and(|t| t.cancel_copies.is_some()) {
             return self.answer_cancel_copy(homed, &req, id, cancel_dest).await;
@@ -155,19 +146,62 @@ impl Owner {
         // Resolve (and lazily pin) the UAS To-tag on the matched INVITE: the
         // tag both answers carry, reported upstream with the event.
         let uas_to_tag = self.uas_to_tag_of(id);
+        let cancelled = TransactionEvent::Cancelled {
+            call_id: call_id.as_str().to_string(),
+            from_tag: from_tag.to_string(),
+            invite_cseq,
+            in_dialog,
+            headers: req.headers().to_vec(),
+            to_tag: uas_to_tag,
+            home,
+            peer: self.sender.clone(),
+            zone: self.zone.clone(),
+        };
+        self.emit_critical_on(lane, cancelled);
+        self.answer_cancelled(homed, &req, &key, cancel_dest).await;
+        true
+    }
+
+    /// What a CANCEL states of the INVITE server transaction `id` it matched
+    /// (RFC 3261 §9), while that one keeps its request: its CSeq number, and
+    /// whether it was an in-dialog re-INVITE (`To` already tagged). The consumer
+    /// scopes the cancellation to that one transaction with them instead of
+    /// tearing the whole call down.
+    fn cancel_scope(&self, id: ServerTxnId<'_>) -> (Option<u32>, bool) {
+        self.server(id)
+            .and_then(|t| t.original_request.as_ref())
+            .map(|r| (Some(r.cseq().seq()), r.to().tag().is_some()))
+            .unwrap_or((None, false))
+    }
+
+    /// Answer the CANCEL `req` the consumer was told of, 200 to `cancel_dest`,
+    /// and the active INVITE `key` it names, 487, or hold both
+    /// (`layer::held_cancel`). The CANCEL counts as taken from here on: a copy of
+    /// one the consumer was not told of is judged afresh.
+    async fn answer_cancelled(
+        &mut self,
+        homed: (&Homes, HomeId),
+        req: &SipRequest,
+        key: &ServerTxnKey,
+        cancel_dest: Toward,
+    ) {
+        let id = key.id();
         self.note_first_cancel(id);
+        let call_id = req.call_id();
+        let (invite_cseq, in_dialog) = self.cancel_scope(id);
+        let uas_to_tag = self.uas_to_tag_of(id);
         let invite_open = in_dialog && self.consumer_ends_cancelled_reinvite;
 
         // 200 OK to the CANCEL itself. This 200 and the 487 below are the
         // layer's own answers: they carry no header the TU states on its
         // messages.
         // A request whose lines no response can echo draws none.
-        let opts = GenerateResponseOpts { to_tag: uas_to_tag.clone(), ..Default::default() };
+        let opts = GenerateResponseOpts { to_tag: uas_to_tag, ..Default::default() };
         let hold = self.holds_cancel_answers() || invite_open;
-        let cancel_ok = generate_response(&req, 200, "OK", &opts).ok();
+        let cancel_ok = generate_response(req, 200, "OK", &opts).ok();
         let cancel_ok = cancel_ok.map(|ok| (ok.image().clone(), cancel_dest.clone()));
         if let Some((buf, _)) = cancel_ok.as_ref() {
-            self.settle_cancel_txn(&req, home, buf);
+            self.settle_cancel_txn(req, homed.1, buf);
         }
         if let Some((buf, dest)) = cancel_ok.as_ref().filter(|_| !hold) {
             self.send_buffer(homed, call_id.as_str(), buf, dest.clone()).await;
@@ -201,30 +235,41 @@ impl Owner {
         if hold {
             let held_as = (
                 call_id.as_str().to_string(),
-                from_tag.to_string(),
+                req.from().tag().unwrap_or_default().to_string(),
                 invite_cseq.unwrap_or_default(),
-                home,
+                homed.1,
                 self.sender_name(),
             );
             let answers = UnsentCancel { cancel_ok, terminated: held_487, held_as, invite_open };
-            self.hold_cancel_answers(&key, answers);
+            self.hold_cancel_answers(key, answers);
         }
+    }
 
-        // Critical: the 200 and the 487 are sent or held for this event's turn; a
-        // dropped Cancelled would leave the b-leg ringing a cancelled call.
-        let cancelled = TransactionEvent::Cancelled {
-            call_id: call_id.as_str().to_string(),
-            from_tag: from_tag.to_string(),
-            invite_cseq,
-            in_dialog,
-            headers: req.headers().to_vec(),
-            to_tag: uas_to_tag,
-            home,
-            peer: self.sender.clone(),
-            zone: self.zone.clone(),
+    /// The turn of the CANCEL `req` was cut short behind its report, which goes
+    /// up once: its INVITE takes the answers it is still owed, or the hold of the
+    /// 487 it took.
+    pub(super) async fn finish_cut_cancel(
+        &mut self,
+        homed: (&Homes, HomeId),
+        req: &SipRequest,
+        cancel_dest: Toward,
+    ) {
+        let (call_id, from) = (req.call_id(), req.from());
+        let is_unanswered = |t: &Transaction| {
+            t.kind == TxnKind::Invite
+                && t.call_id == call_id.as_str()
+                && t.from_tag == from.tag().unwrap_or_default()
+                && t.unsent_cancel.is_none()
         };
-        self.emit_critical_on(lane, cancelled);
-        true
+        let asker = cancel_dest.back();
+        let named =
+            self.cancelled_invite(req.top_via(), (asker.as_deref(), homed.1), is_unanswered);
+        let Some(key) = named else { return };
+        if self.server(key.id()).is_some_and(|t| t.state.is_active()) {
+            self.answer_cancelled(homed, req, &key, cancel_dest).await;
+        } else {
+            self.settle_answered(key.id());
+        }
     }
 
     /// A copy of the CANCEL `req` the still active INVITE server transaction

@@ -60,4 +60,37 @@ export const silent: Case = {
   }
 }
 
+/** `value`, of a document of one call, as the first call of two has it: its identities named by their call. */
+const first = <A>(value: A): A =>
+  JSON.parse(JSON.stringify(value).replace(/"(identity|name)":"(caller|callee)"/g, (_, key, who) => `"${key}":"c1-${who}"`))
+
+/** `value` as the call back has it: its users swapped, on ids and legs of its own, its INVITE 100 ms after the end of the first. */
+const back = <A>(value: A): A =>
+  JSON.parse(
+    JSON.stringify(first(value))
+      .replace(/alice@atlanta|bob@biloxi/g, (user) => (user === "alice@atlanta" ? "bob@biloxi" : "alice@atlanta"))
+      .replaceAll(`"c1`, `"c2`)
+      .replace(/"(step:)?s(\d+)"/g, `"$1r$2"`)
+      .replace(/"(leg|caller_leg)":"([AB])"/g, (_, key, leg) => `"${key}":"${leg === "A" ? "C" : "D"}"`)
+      .replace(`{"ms":0,"from":"trigger"`, `{"ms":100,"from":"step:s13"`)
+  )
+
+const { actors, calls, flow, identities } = answered.document
+const [caller, callee] = first(actors)
+
+/** The answered call, then one its callee places to its caller. */
+export const thereAndBack: Case = {
+  ...answered,
+  id: "there-and-back",
+  document: {
+    ...answered.document,
+    case: { ...answered.document.case, id: "there-and-back", title: "there and back" },
+    identities: [...first(identities), ...back(identities)],
+    calls: [...first(calls), ...back(calls)],
+    actors: [caller!, callee!, { ...caller!, id: "calls-back", endpoint: "callee", identity: "c2-caller" }, { ...callee!, id: "is-called-back", endpoint: "caller" }],
+    legs: [...answered.document.legs, { id: "C", actor: "calls-back", dir: "out" }, { id: "D", actor: "is-called-back", dir: "in" }],
+    flow: [...flow, ...back(flow)]
+  }
+}
+
 export default [answered, busy]

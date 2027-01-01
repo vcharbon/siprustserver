@@ -26,10 +26,11 @@ impl TakeoverMarks {
         self.live.store(self.refs.len(), Ordering::Release);
     }
 
-    pub(super) fn remove(&mut self, call_ref: &str) {
-        if self.refs.remove(call_ref) {
-            self.live.store(self.refs.len(), Ordering::Release);
-        }
+    /// Whether `call_ref` was marked.
+    pub(super) fn remove(&mut self, call_ref: &str) -> bool {
+        let marked = self.refs.remove(call_ref);
+        self.live.store(self.refs.len(), Ordering::Release);
+        marked
     }
 
     pub(super) fn contains(&self, call_ref: &str) -> bool {
@@ -39,23 +40,19 @@ impl TakeoverMarks {
     pub(super) fn len(&self) -> usize {
         self.refs.len()
     }
-
-    /// Keep the marks `keep` holds, and count the ones dropped.
-    pub(super) fn retain(&mut self, keep: impl Fn(&str) -> bool) -> u64 {
-        let before = self.refs.len();
-        self.refs.retain(|call_ref| keep(call_ref));
-        self.live.store(self.refs.len(), Ordering::Release);
-        u64::try_from(before - self.refs.len()).unwrap_or(u64::MAX)
-    }
 }
 
 impl CallState {
     /// Mark `call_ref` as a live acting-backup **takeover copy** (ADR-0011 X11 /
     /// ADR-0014). Called by the router's `materialise` on a fresh takeover. The
     /// router later reads it via [`is_takeover`](Self::is_takeover) to drive
-    /// self-release once the served transaction(s) finish. Idempotent per call_ref.
+    /// self-release once the served transaction(s) finish. Idempotent per call_ref;
+    /// a call not resident is not marked.
     pub fn mark_takeover(&self, call_ref: &str) {
-        self.locked().takeover.insert(call_ref);
+        let mut inner = self.locked();
+        if inner.calls.contains_key(call_ref) {
+            inner.takeover.insert(call_ref);
+        }
     }
 
     /// Is `call_ref` a live acting-backup **takeover copy** (ADR-0014)? The router

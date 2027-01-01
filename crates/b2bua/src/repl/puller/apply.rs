@@ -46,8 +46,9 @@ pub(super) enum ApplyOutcome {
     Dominated,
     Refused,
     /// A backup replica of a call not held yet, refused at a backup ceiling,
-    /// or of a call whose replica this backup refused before (ADR-0037 item 4):
-    /// the call has no backup here for life.
+    /// or of a call whose replica this backup refused before (ADR-0037 item 4),
+    /// or one whose record's handling panicked: the call has no backup here for
+    /// life.
     Shed,
     /// A reverse flush of a call incarnation other than the Element's: a
     /// takeover copy's view of a call the authority has since replaced on the
@@ -85,6 +86,11 @@ impl Puller {
     /// call's identity to new INVITEs for
     /// [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW) (ADR-0057 §6); no
     /// other write does.
+    ///
+    /// The frame's body is read for a meeting, and on a call's first `Put` of a
+    /// flow's tail, so a peer's bodies this node cannot read are counted as they
+    /// come. Any other `Put` costs the stream no more than moving it: the frame
+    /// itself states the answer.
     ///
     /// With no local copy every mode applies; the store's own resurrection
     /// tombstone, not this gate, is what stops a re-create of a just-deleted call.
@@ -130,12 +136,6 @@ impl Puller {
                         self.store.incarnation(call_ref).as_deref(),
                         incarnation.as_deref(),
                     );
-                // The Forward direction reads the frame's body for the
-                // authority's view of the answer, and both directions for a
-                // meeting; it is decoded once, here.
-                let incoming = matches!(mode, ApplyMode::Forward | ApplyMode::Reverse)
-                    .then(|| body.as_deref().and_then(|b| self.decode_counted(b)))
-                    .flatten();
                 // Stored `(sp,sb)` DOMINATES incoming `(p,b)` ⇒ skip (idempotent /
                 // reordered re-delivery). The dominance gate is the ONLY
                 // idempotency (no watermark apply-gate): it is what makes every
@@ -155,12 +155,16 @@ impl Puller {
                     ApplyMode::Forward if another_call => ApplyOutcome::Applied,
                     ApplyMode::Reverse if another_call => ApplyOutcome::Superseded,
                     ApplyMode::Forward | ApplyMode::Reverse => match stored {
-                        None => ApplyOutcome::Applied,
+                        None => {
+                            drop(body.as_deref().and_then(|b| self.decode_counted(b)));
+                            ApplyOutcome::Applied
+                        }
                         Some((sp, sb)) if dominated(sp, sb) => ApplyOutcome::Dominated,
                         Some((sp, sb)) if descends(sp, sb) => ApplyOutcome::Applied,
                         Some(_) => {
                             let kept = KeptCopy { body_ttl_ms, incarnation: incarnation.clone() };
                             let primary_incoming = mode == ApplyMode::Forward;
+                            let incoming = body.as_deref().and_then(|b| self.decode_counted(b));
                             let (met, origin) = (incoming.as_ref(), origin_now_ms);
                             match self
                                 .meet_stored(
@@ -222,6 +226,7 @@ impl Puller {
                             &PutOpts {
                                 origin_now_ms: Some(origin_now_ms),
                                 incarnation,
+                                answered: stated.answered,
                                 ..PutOpts::default()
                             },
                         )
@@ -238,8 +243,7 @@ impl Puller {
                 // whether or not the Element takes its body: latch the answer for
                 // the `Delete` guard. Refusing a body is a decision about which
                 // version the Element keeps, never about what its sender saw.
-                if incoming.as_ref().is_some_and(|copy| call::helpers::caller_answered(&copy.call))
-                {
+                if mode == ApplyMode::Forward && stated.answered {
                     self.store.note_authority_answer(call_ref);
                 }
                 outcome

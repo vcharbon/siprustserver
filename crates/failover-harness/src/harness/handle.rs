@@ -25,7 +25,7 @@ impl HarnessHandle {
         Self {
             inner: std::sync::Mutex::new(Some(harness)),
             tampering: Default::default(),
-            remains: Default::default(),
+            remains: super::remains::Remains::from_now(),
         }
     }
 

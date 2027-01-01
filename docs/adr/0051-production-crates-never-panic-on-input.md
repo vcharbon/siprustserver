@@ -78,14 +78,14 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
 
 `panic = "unwind"`. The backstops:
 
-- a `catch_unwind` around the parse in each shared loop: a panic drops the datagram, counted;
+- a `catch_unwind` around the parse in each shared loop: a panic drops the datagram;
 - the per-call handler task: a panic is a `JoinError`; on an active call the reaper's first
-  strike tears the call down on the wire by the existing teardown (BYE to confirmed legs,
-  CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
+  strike tears the call down on the wire (BYE to confirmed legs, CANCEL to early legs, the
+  final owed to the caller), the second strike discharges silently;
 - a `catch_unwind` around each step for one call outside that task: an event's intake, a bulk
-  reclaim, an expired replica's reap, a message in the proxy. It alone pays; a loop that only
-  panics ends;
-- a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
+  reclaim, a replicated record or its serving, a replica's reap, a call's timer, a transaction's
+  turn, a message in the proxy. It alone pays; a loop that only panics ends;
+- a `catch_unwind` around the embedder's rewrite point, on borrowed input
   (ADR-0078 §7): the message leaves as built, noted.
 
 Each panic and discharge is counted and alerted on.
@@ -107,10 +107,10 @@ rewrite never introduces a default that changes a result (`unwrap_or_default`,
 ### 7. Locks in the shell
 
 A poisoned lock never stops the node. Every std lock goes through one helper that recovers the
-guard, clears the poison, and logs and counts the recovery per named lock; a recovery alerts.
+guard, clears the poison, and logs and counts the recovery per named lock; it alerts.
 A critical section writes only values computed before the lock and writes its source of truth
-last, so a panic leaves at most derived entries ahead of it. The store's periodic sweep
-reconciles derived state with the source of truth on every pass and counts each correction by
+last, so a panic leaves at most derived entries ahead of it. The store's periodic pass
+repairs the call a cut write was on, and reads no other, counting each correction by
 kind ([appendix §7](appendix/0051-production-crates-never-panic-on-input.md#7-locks-in-the-shell)).
 
 ### 8. Property lane and fuzzing

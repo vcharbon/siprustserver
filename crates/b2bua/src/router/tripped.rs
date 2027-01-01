@@ -22,21 +22,21 @@ use super::commit::commit_safepoint;
 use super::RouterCtx;
 use crate::dispatch::HandlerFailure;
 use crate::effects::HandlerResult;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
-/// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before
-/// the turn: the resident record, or the record an initial INVITE's turn
-/// wrote before its first fold, or the one a CANCEL during its consult
-/// wrote; a relay session the turn's consult allocated is owed by the
-/// safepoint's anchor slot, which its creation wrote. `in_hand` is the
-/// in-dialog event the turn handled: a request among them is answered `500`
-/// here, and what the transaction layer made true of it is written on the
-/// safepoint ([`super::tripped_event::settle`]). The caller's initial
-/// INVITE is none: its final is the verdict's teardown's (ADR-0022). The
-/// caller holds the per-call lock.
+/// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before the
+/// turn: the resident record, or the record an initial INVITE's turn wrote
+/// before its first fold, or the one a CANCEL during its consult wrote; a relay
+/// session the turn's consult allocated is owed by the safepoint's anchor slot,
+/// which its creation wrote. `in_hand` is the in-dialog event the turn handled:
+/// a request among them is answered `500` here, and what the transaction layer
+/// made true of it is written on the safepoint
+/// ([`super::tripped_event::settle`]). The caller's initial INVITE is none: its
+/// final is the verdict's teardown's (ADR-0022).
 pub(super) async fn fail_turn(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     in_hand: Option<&CallEvent>,
     tripped: Tripped,
     safepoint: Option<Call>,
@@ -44,19 +44,20 @@ pub(super) async fn fail_turn(
 ) {
     let answer = |event| refusal_500(ctx, safepoint.as_ref(), event).map(Box::new);
     let in_hand = in_hand.map(|event| (event, answer(event)));
-    Box::pin(fail_answering(ctx, call_ref, in_hand, tripped, safepoint, now_ms)).await;
+    Box::pin(fail_answering(ctx, guard, in_hand, tripped, safepoint, now_ms)).await;
 }
 
 /// [`fail_turn`], the event in hand answered the response it comes with in
 /// place of the `500`: a request the router refused keeps its own answer.
 pub(super) async fn fail_answering(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     in_hand: Option<(&CallEvent, Option<Box<SipResponse>>)>,
     tripped: Tripped,
     safepoint: Option<Call>,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     if super::commit::fenced(ctx, call_ref) {
         return;
     }
@@ -71,22 +72,23 @@ pub(super) async fn fail_answering(
     };
     let failure = HandlerFailure::Tripped(tripped);
     let safepoint = safepoint.map(HandlerResult::new);
-    Box::pin(discard(ctx, call_ref, in_hand, (failure, fact), safepoint, now_ms)).await;
+    Box::pin(discard(ctx, guard, in_hand, (failure, fact), safepoint, now_ms)).await;
 }
 
 /// End `call_ref` for `event`, received on `source_leg_id`, whose description
 /// cannot be used, for `why`, and which cannot be refused (an ACK, a PRACK, a
 /// response below 300): no rule read it, and the call ends as one whose turn
 /// crossed a cap ([`fail_turn`]), the reliability of its provisionals kept
-/// ([`b2bua_core::unread_description`]). The caller holds the per-call lock.
+/// ([`b2bua_core::unread_description`]).
 pub(super) async fn end_unread(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     (event, source_leg_id): (&CallEvent, &str),
     why: Unusable,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
+    let call_ref = guard.call_ref();
     if super::commit::fenced(ctx, call_ref) {
         return;
     }
@@ -123,7 +125,7 @@ pub(super) async fn end_unread(
         detail: format!("{detail}: the call ends"),
     };
     let why = (failure, fact);
-    Box::pin(discard(ctx, call_ref, Some((event, answer)), why, safepoint, now_ms)).await;
+    Box::pin(discard(ctx, guard, Some((event, answer)), why, safepoint, now_ms)).await;
 }
 
 /// The answer to the request `event` carries, its description unread: 200 to
@@ -152,12 +154,13 @@ fn answer_unread(
 /// that event, and report the failure, traced as the fact beside it.
 async fn discard(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     in_hand: Option<(&CallEvent, Option<Box<SipResponse>>)>,
     (failure, fact): (HandlerFailure, crate::turn_notes::TraceFact),
     safepoint: Option<HandlerResult>,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     if let Some(mut result) = safepoint {
         if crate::trace::sampled(&result.call) {
             crate::trace::emit::turn_fact(call_ref, &fact);
@@ -167,7 +170,7 @@ async fn discard(
             super::tripped_event::settle(&mut result, event, now_ms);
         }
         let label = &"the safepoint of a discarded turn";
-        Box::pin(commit_safepoint(ctx, call_ref, result, now_ms, label)).await;
+        Box::pin(commit_safepoint(ctx, guard, result, now_ms, label)).await;
     }
     if let Some((event, answer)) = in_hand {
         super::process::answer_after_the_write(ctx, call_ref, event, answer).await;

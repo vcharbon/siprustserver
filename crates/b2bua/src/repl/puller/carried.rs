@@ -5,13 +5,16 @@
 //! left is dropped as the `Delete` the tail never sent would have dropped it.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures_util::FutureExt;
 use repl_net::frame::Watermark;
 
 use super::Puller;
 use crate::router::{PrimaryWrite, ReplCommand};
 use crate::store::{partition_of, PartitionRole, PutOpts};
+use crate::turn_probe::SharedStep;
 
 /// What the cold passes of one bootstrap of a `(peer, flow)` carried. The
 /// supervisor keeps it beside the flow's watermark, so a puller spawned
@@ -156,12 +159,13 @@ impl Puller {
     /// takeover copy hears each drop as its primary's applied `Delete`
     /// (ADR-0047 D7); on the Reclaim flow the router is told of each drop as
     /// of a backup's applied delete (ADR-0047 D8), ahead of the bulk reclaim.
-    /// Counted on `b2bua_repl_bootstrap_swept_total` and lined once when any
-    /// copy went.
+    /// A copy whose drop panics is spared, and the sweep goes on. Counted on
+    /// `b2bua_repl_bootstrap_swept_total` and lined once when any copy went.
     pub(super) async fn sweep_uncarried(&self, pass: PassId, at: Watermark) {
         let mut swept = 0u64;
         for (call_ref, copy) in self.carried.caught_up(pass, at.gen) {
-            if self.drop_uncarried(&call_ref, copy).await {
+            let dropped = AssertUnwindSafe(self.drop_uncarried(&call_ref, copy));
+            if dropped.catch_unwind().await.unwrap_or_else(|_| self.spared_by_a_panic(&call_ref)) {
                 swept += 1;
             }
         }
@@ -175,6 +179,21 @@ impl Puller {
         );
     }
 
+    /// `false`: the drop of the copy of `call_ref` panicked, and the copy stays
+    /// to its takeover or its TTL on the Backup flow, to its reclaim on the
+    /// other, whose parties end it.
+    fn spared_by_a_panic(&self, call_ref: &str) -> bool {
+        self.metrics.bump_repl_record_panic();
+        tracing::error!(
+            node = observe::node(),
+            peer = %self.peer_ordinal(),
+            flow = self.flow_label(),
+            call_ref,
+            "the drop of a copy the last pass did not carry panicked; the sweep goes on past it"
+        );
+        false
+    }
+
     /// Drop `call_ref`, held as `copy` when a pass carried it; `false` when it
     /// is spared or already gone. Another call under the key is spared on
     /// either flow. On the Backup flow the drop is the holder's `Delete` the
@@ -184,6 +203,7 @@ impl Puller {
     /// or a bulk reclaim, is spared. Beyond a tail `Delete`, any change of call
     /// incarnation spares, and a spare counts no refused forward flush.
     async fn drop_uncarried(&self, call_ref: &str, copy: StoredCopy) -> bool {
+        self.turn_probe.shared_step(&self.self_ordinal, SharedStep::Uncarried(call_ref));
         let (role, primary) = self.keyspace(call_ref);
         if !self.is_reclaim()
             && self.element_outlives_the_delete(role, &primary, call_ref, false).await
@@ -211,5 +231,7 @@ impl Puller {
     }
 }
 
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

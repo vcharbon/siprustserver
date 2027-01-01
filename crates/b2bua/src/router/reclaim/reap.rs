@@ -4,18 +4,18 @@
 //! deferred terminal of any other primary released on the limiter with its CDR
 //! counted lost.
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use call::CallModelState;
-use futures_util::stream::{FuturesUnordered, StreamExt};
-use tokio::sync::Semaphore;
 
 use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
 use crate::metrics::ReapedReplica;
-use crate::store::{CallGuard, Enveloped};
+use crate::store::{Enveloped, TurnGuard};
 use crate::turn_probe::SharedStep;
+use fed::Start;
 
 /// Periodic replica-store maintenance: `reap_replica` evicts every expired
 /// body, and this pass settles each: the **ghosts** (calls no node ended) and the
@@ -175,13 +175,13 @@ impl Drop for Ending {
     }
 }
 
-/// Settle the bodies `gone` on one task beside the sweep, each as
-/// [`settle`] does, all polled together: a call's lock is handed to the first
-/// that waits for it, polled or not, so a wait left unpolled would hold a live
-/// call's next turn. The bodies were evicted, so this task is all that is left
-/// to end them. The dispatcher tracks it before it starts, so a crash of the
-/// node stops it with the call work it runs, however close the crash; a drain
-/// waits for it, within its ceiling.
+/// Settle the bodies `gone` on one task beside the sweep, each as [`settle`]
+/// does, [`ENDINGS`] at a time ([`fed`]). A call's lock is handed to the first
+/// that waits for it, polled or not, so every wait for one is polled with the
+/// endings: a live call's next turn waits for none. The bodies were evicted, so
+/// this task is all that is left to end them. The dispatcher tracks it before it
+/// starts, so a crash of the node stops it with the call work it runs, however
+/// close the crash; a drain waits for it, within its ceiling.
 fn end_off_the_sweep(ctx: &Arc<RouterCtx>, gone: Vec<Expired>) {
     if gone.is_empty() {
         return;
@@ -192,51 +192,52 @@ fn end_off_the_sweep(ctx: &Arc<RouterCtx>, gone: Vec<Expired>) {
         if start.await.is_err() {
             return;
         }
-        let slots = Semaphore::const_new(ENDINGS);
-        let settling = gone.into_iter().map(|expired| settle(&ending.0, &slots, expired));
-        let mut settling: FuturesUnordered<_> = settling.collect();
-        while settling.next().await.is_some() {}
+        fed::run(gone, ENDINGS, |expired| settle(&ending.0, expired)).await;
     }));
     ctx.dispatcher.track(task.abort_handle());
     let _ = tracked.send(());
 }
 
-/// Settle `expired` once the turn that holds its call's lock lets it go: at
-/// once while a copy of the call is live here, whose next turn waits for the
-/// lock, else at one of the `slots`. No slot is waited for with the lock held,
-/// nor the lock with a slot held: a call's own messages wait for no ending of
-/// another, and no ending waits for another call's turn.
-async fn settle(ctx: &Arc<RouterCtx>, slots: &Semaphore, expired: Expired) {
-    loop {
-        let guard = ctx.state.lock(&expired.call_ref).await;
-        if ctx.state.contains(&expired.call_ref) {
-            return Box::pin(end(ctx, guard, expired)).await;
-        }
-        drop(guard);
-        let _slot = slots.acquire().await;
-        if let Some(guard) = ctx.state.try_lock(&expired.call_ref) {
-            return Box::pin(end(ctx, guard, expired)).await;
-        }
+/// End `expired` in its slot, or first wait out of the slots for the turn that
+/// holds its call's lock: ended at once behind it while a copy of the call is
+/// live here, whose next turn waits for the lock, else started again. No slot
+/// is waited for with the lock held, nor the lock with a slot held: a call's own
+/// messages wait for no ending of another, and no ending waits for another
+/// call's turn.
+fn settle(
+    ctx: &Arc<RouterCtx>,
+    expired: Expired,
+) -> Start<impl Future<Output = ()> + '_, impl Future<Output = Option<Expired>> + '_> {
+    match ctx.state.try_lock(&expired.call_ref) {
+        Some(guard) => Start::Runs(Box::pin(end(ctx, guard.of_its_own_task(), expired))),
+        None => Start::Waits(async move {
+            let guard = ctx.state.lock(&expired.call_ref).await;
+            if !ctx.state.contains(&expired.call_ref) {
+                return Some(expired);
+            }
+            Box::pin(end(ctx, guard, expired)).await;
+            None
+        }),
     }
 }
 
-/// End `expired` under its call's lock, `_guard`, its primary judged again:
+/// End `expired` under its call's lock, `guard`, its primary judged again:
 /// one that came back since the pass judged it may serve the call.
-async fn end(ctx: &Arc<RouterCtx>, _guard: CallGuard, expired: Expired) {
+async fn end(ctx: &Arc<RouterCtx>, guard: TurnGuard, expired: Expired) {
     let Some(body) = decoded(ctx, &expired.stored).await else { return };
     let now_ms = ctx.clock.now_ms();
     if let Some(reaped) = ended_here(ctx, body, now_ms).await {
-        end_locked(ctx, &expired.call_ref, reaped, now_ms).await;
+        end_locked(ctx, &guard, reaped, now_ms).await;
     }
 }
 
-/// End `reaped`, its call's lock held, unless a copy of the call is live here:
-/// a ghost is left to that copy; a deferred terminal is evicted
-/// ([`evict`]), its ended call not the one the copy serves. A discharge of a
-/// primary read dead and not ready is counted by kind. A discharge that
-/// panics is released ([`panicked::release`]).
-async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms: i64) {
+/// End `reaped` unless a copy of the call is live here: a ghost is left to that
+/// copy; a deferred terminal is evicted ([`evict`]), its ended call not the one
+/// the copy serves. A discharge of a primary read dead and not ready is counted
+/// by kind. A discharge that panics is released ([`panicked::release`]).
+async fn end_locked(ctx: &Arc<RouterCtx>, guard: &TurnGuard, reaped: Reaped, now_ms: i64) {
     let Reaped { body, kind, gone } = reaped;
+    let call_ref = guard.call_ref();
     if ctx.state.contains(call_ref) {
         if kind == ReapedReplica::DeferredTerminal {
             Box::pin(evict(ctx, body, now_ms)).await;
@@ -249,14 +250,14 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
     };
     let paying = async {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
-        ended_body::pay(ctx, call_ref, cause, body.clone(), now_ms).await
+        ended_body::pay(ctx, guard, cause, body.clone(), now_ms).await
     };
     match panicked::caught(ctx, call_ref, paying).await {
-        Some(paid) if paid.discharged && gone == Gone::ReadDeadNotReady => {
+        Some(true) if gone == Gone::ReadDeadNotReady => {
             ctx.metrics.count_read_dead_reap(kind);
         }
         Some(_) => {}
-        None => panicked::release(ctx, &body, now_ms).await,
+        None => panicked::release(ctx, guard, &body, now_ms).await,
     }
 }
 
@@ -268,7 +269,7 @@ async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     let call_ref = &terminal.call.call_ref;
     let paying = async {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
-        ended_body::pay(ctx, call_ref, Cause::Evicted, terminal.clone(), now_ms).await;
+        ended_body::pay_evicted(ctx, &terminal.call, now_ms).await;
     };
     if panicked::caught(ctx, call_ref, paying).await.is_none() {
         panicked::release_evicted(ctx, &terminal.call).await;
@@ -276,6 +277,7 @@ async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     ctx.metrics.bump_repl_terminal_lost();
 }
 
+mod fed;
 #[cfg(test)]
 mod held_locks_tests;
 #[cfg(test)]

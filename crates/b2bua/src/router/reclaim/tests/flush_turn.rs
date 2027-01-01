@@ -285,3 +285,5 @@ async fn a_flush_finding_no_call_leaves_the_queue_to_what_is_behind_it() {
     assert_eq!(live_versions(&n, &call_ref).0 .1, 2, "the flush offered during the turn met it");
     assert!(ctx.dispatcher.has_queue(&call_ref), "the live call keeps its queue");
 }
+
+mod caught_up;

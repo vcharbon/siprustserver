@@ -146,9 +146,9 @@ pub struct TurnMark<'a> {
 }
 
 /// A step of the work a node's calls share, outside any call's turn: the
-/// router's intake of an event, the reclaim of one call and the reap of one
-/// expired body. A call's own turn takes the reclaim's steps too, when it runs
-/// one deferred to it.
+/// router's intake of an event, the reclaim of one call, the reap of one
+/// expired body and the timer driver's turn on one timer. A call's own turn
+/// takes the reclaim's steps too, when it runs one deferred to it.
 #[derive(Clone, Copy, Debug)]
 pub enum SharedStep<'a> {
     /// The router takes the event in, nothing of it judged yet.
@@ -178,6 +178,21 @@ pub enum SharedStep<'a> {
     Admitted(&'a str),
     /// This expired body, as it was stored, is decoded next.
     Decode(&'a [u8]),
+    /// A peer's record of the call, read off its replication stream, is applied
+    /// next.
+    Record(&'a str),
+    /// The copy of the call an earlier pass of a bootstrap carried, and the
+    /// last did not, is dropped next.
+    Uncarried(&'a str),
+    /// A timer of the call is armed next, the instance it replaces gone.
+    Arming(&'a str),
+    /// A timer of the call is due; its fire is handed to the router next.
+    Firing(&'a str),
+    /// The body of a gone primary's call is read next, its limiter set to be
+    /// marked due.
+    Refresh(&'a str),
+    /// The message, held on a dead verdict that is refuted, is let go next.
+    Refuted(&'a CallEvent),
 }
 
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.

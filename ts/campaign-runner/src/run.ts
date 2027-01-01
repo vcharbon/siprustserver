@@ -80,6 +80,8 @@ export interface LaneOutcome<C extends Cell = Cell> {
   readonly dirty?: string
   /** What of `dirty` its steps or collectors left changed in the lab: the lane runs no retry on it. */
   readonly leftChanged?: string
+  /** What a reader is told of the connections of the lane's parties; absent where nothing went wrong with one. */
+  readonly connections?: ReadonlyArray<string>
 }
 
 /** What a run holds of what it shares. */

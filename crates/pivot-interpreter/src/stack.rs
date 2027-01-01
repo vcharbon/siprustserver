@@ -31,8 +31,8 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
 use sip_message::generators::StackDialog;
-use sip_message::header::{self, MediaType, Uri, Via};
-use sip_message::{Method, SipHeader, SipRequest, SipResponse, SipStr};
+use sip_message::header::{self, MediaType, ParamValue, Uri, Via};
+use sip_message::{Method, SipHeader, SipRequest, SipResponse, SipStr, Transport};
 use sip_template::TemplateHeader;
 
 /// The tier-2 addresses a dialog-opening request carries: the lane composed
@@ -119,6 +119,8 @@ pub struct LegStack {
     pub leg: String,
     /// The socket this leg's actor rides.
     pub addr: SocketAddr,
+    /// What that socket's messages go over, which the leg's Via and Contact state.
+    transport: Transport,
     /// Where this leg's requests go: the address the system takes SIP from
     /// this leg's side at.
     pub route_target: SocketAddr,
@@ -226,6 +228,7 @@ impl LegStack {
             },
             leg,
             addr,
+            transport: Transport::Udp,
             route_target,
             nonce: run_nonce.to_string(),
             has_dialog: false,
@@ -244,6 +247,11 @@ impl LegStack {
             contact_display: None,
             contact_user: None,
         }
+    }
+
+    /// The leg, its socket's messages carried over `transport` (UDP by default).
+    pub fn over(self, transport: Transport) -> Self {
+        Self { transport, ..self }
     }
 
     /// From the next message on, this leg's Contact carries `display` and
@@ -345,14 +353,15 @@ impl LegStack {
     fn via(&mut self) -> Via {
         let id = self.next_id();
         let branch = format!("z9hG4bK-{}-{}-{id}", self.leg, self.nonce);
-        Via::udp(SipStr::owned(&self.addr.ip().to_string()), self.addr.port())
-            .with_branch(SipStr::owned(&branch))
+        let host = SipStr::owned(&self.addr.ip().to_string());
+        Via::over(self.transport, host, self.addr.port()).with_branch(SipStr::owned(&branch))
     }
 
     /// The Contact this leg states: its user part the stated one, else the
     /// leg id, numbered `-n` from the `n`-th target refresh on. A stated empty
     /// user part states no userinfo (`<sip:host:port>`, RFC 3261 §25.1); its
-    /// refreshes, which need a URI of their own, take the leg id numbered.
+    /// refreshes, which need a URI of their own, take the leg id numbered. Its URI states
+    /// the transport of a socket that is not UDP's (RFC 3261 §19.1.1).
     fn contact(&self) -> header::Contact {
         let base = self.contact_user.as_deref().unwrap_or(&self.leg);
         let user = match (self.target_refreshes, base.is_empty()) {
@@ -366,7 +375,12 @@ impl LegStack {
         } else {
             Uri::sip_user(SipStr::owned(&user), host)
         };
-        let contact = header::Contact::from_uri(uri.with_port(self.addr.port()));
+        let uri = uri.with_port(self.addr.port());
+        let uri = match self.transport.in_uri() {
+            Some(over) => uri.with_param("transport", ParamValue::Token(SipStr::from_static(over))),
+            None => uri,
+        };
+        let contact = header::Contact::from_uri(uri);
         match &self.contact_display {
             Some(display) => contact.with_display(SipStr::owned(display)),
             None => contact,
@@ -380,7 +394,9 @@ impl LegStack {
 
     /// Where a response to the request `cseq_method` names goes: the topmost
     /// Via's sent-by, per RFC 3261 §18.2.2. Absent where the leg has answered
-    /// nothing yet or the Via names no address this run can reach.
+    /// nothing yet or the Via names no address this run can reach. A request that
+    /// came on a connection is answered on it whatever this is, so the Via may
+    /// name a host: the route target stands for it.
     pub fn response_target(&self, cseq_method: Option<&str>) -> Option<SocketAddr> {
         let wanted = cseq_method.map(Method::from_wire);
         let request = self
@@ -388,7 +404,7 @@ impl LegStack {
             .iter()
             .rev()
             .find(|r| wanted.as_ref().is_none_or(|m| r.cseq().method() == m))?;
-        via_target(request)
+        via_target(request).or_else(|| came_on_a_connection(request).then_some(self.route_target))
     }
 
     /// The reliable provisionals this leg has received and not yet PRACKed.
@@ -441,6 +457,11 @@ pub(crate) fn via_target(request: &SipRequest) -> Option<SocketAddr> {
     let (host, port) = via.host_port();
     let host = via.received().unwrap_or(host);
     format!("{host}:{port}").parse().ok()
+}
+
+/// Whether `request` came on a connection, which its answers leave on.
+pub(crate) fn came_on_a_connection(request: &SipRequest) -> bool {
+    Transport::of_via(request.top_via()).is_some_and(Transport::is_reliable)
 }
 
 /// Whether a provisional is reliable (RFC 3262 §3: `Require: 100rel`). Header

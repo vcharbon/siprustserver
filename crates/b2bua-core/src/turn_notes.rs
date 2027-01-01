@@ -74,9 +74,11 @@ pub const ONE_INVITE_PER_DIALOG: &str = "one-invite-in-progress-per-dialog";
 /// reliable provisional, a REFER the subscription it creates), or no in-dialog
 /// method; the request is not sent.
 pub const REQUEST_TO_LEG_METHOD: &str = "request-to-leg-names-a-method-it-sends";
+/// A turn commits the call whose lock it holds.
+pub const LANDS_UNDER_ITS_LOCK: &str = "a-call-lands-under-its-own-lock";
 
 /// Every defect a turn reports, by name.
-pub const DEFECTS: [&str; 15] = [
+pub const DEFECTS: [&str; 16] = [
     PRACK_HAS_A_LEG,
     PRACK_HAS_A_DIALOG,
     UNDECLARED_TRANSITION,
@@ -92,6 +94,7 @@ pub const DEFECTS: [&str; 15] = [
     FRAMEWORK_TIMER,
     ONE_INVITE_PER_DIALOG,
     REQUEST_TO_LEG_METHOD,
+    LANDS_UNDER_ITS_LOCK,
 ];
 
 /// A defect a turn met mid-way: a step that found the record unable to carry

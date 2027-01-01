@@ -7,6 +7,7 @@
  */
 import { progressOf } from "@sip/campaign-runner/job"
 import type { ExitCode } from "@sip/campaign-runner/run"
+import { Connections } from "@sip/contracts"
 import { Locks } from "@sip/corpus"
 import type { Jobs } from "@sip/store"
 import * as Console from "effect/Console"
@@ -16,6 +17,7 @@ import * as path from "node:path"
 import { FuzzGenerator } from "./fuzz-generator.ts"
 import { type Fuzzed, FuzzLane } from "./fuzz-lane.ts"
 import { FuzzRun } from "./fuzz-run.ts"
+import { unlostOf } from "./lane-suspicions.ts"
 
 /** The word its lines start with. */
 export const VERB = "siprig-fuzz"
@@ -33,7 +35,7 @@ export const linesOf = ({ failed, placed, signatures }: FuzzRun.Judged): Readonl
   ...signatures.map(({ count, line, seed }) => `  ${counted(count, "call", "calls")}, first seed ${seed}: ${line}`)
 ]
 
-/** The calls of `ask` placed on the lane as the job `id`, whose run is in `dir`; 1 where one failed. */
+/** The calls of `ask` placed on the lane by `binaries`, its programs, as the job `id`, whose run is in `dir`; 1 where one failed. */
 export const run = Effect.fn("FuzzJob.run")(function*(
   jobs: Jobs.Interface,
   id: number,
@@ -42,21 +44,28 @@ export const run = Effect.fn("FuzzJob.run")(function*(
   binaries: FuzzGenerator.Binaries,
   dir: string
 ) {
-  const { fuzz, lane } = fuzzed
+  const { lane } = fuzzed
   const progress = progressOf(jobs, id)
   yield* (yield* FileSystem.FileSystem).makeDirectory(dir, { recursive: true })
-  yield* FuzzGenerator.prepared(lane, fuzz, dir)
+  yield* FuzzGenerator.prepared(fuzzed, dir)
   yield* progress.planned(ask.calls)
-  yield* say(`${counted(ask.calls, "call", "calls")} at ${ask.cps} a second on ${lane.id}, seed ${ask.seed}${ask.cells === "" ? "" : `, cells ${ask.cells}`}: ${dir}`)
+  yield* say(`${counted(ask.calls, "call", "calls")}${fuzzed.placedBy === "program" ? "" : ` at ${ask.cps} a second`} on ${lane.id}, seed ${ask.seed}${ask.cells === "" ? "" : `, cells ${ask.cells}`}: ${dir}`)
   const waits = (whom: string | undefined) => Effect.andThen(progress.waiting(whom), whom === undefined ? Effect.void : say(`waits for ${whom}`))
   const { box, system } = yield* FuzzLane.held(lane, `fuzz job ${id}`, path.dirname(dir), { waitMs: Locks.DEFAULT_WAIT_MS }, waits)
+  const unlost = fuzzed.placedBy === "program" ? undefined : unlostOf(fuzzed.lane, fuzzed.fuzz, FuzzGenerator.cellsOf(fuzzed.fuzz.cells ?? "", ask.cells))
+  if (unlost !== undefined) yield* say(`warning: ${unlost}`)
   const over = Effect.flatMap(FuzzRun.counter(dir), progress.judged)
   const { code, said } = yield* Effect.raceFirst(
-    FuzzGenerator.ran(binaries.generator, FuzzGenerator.argsOf(lane, fuzz, ask, dir), { CALLFUZZ_DRAWS: path.join(dir, "draws.jsonl") }),
+    FuzzGenerator.ran(binaries.generator, FuzzGenerator.argsOf(fuzzed, ask, dir), { CALLFUZZ_DRAWS: path.join(dir, "draws.jsonl") }),
     Effect.forever(Effect.andThen(Effect.sleep("1 second"), over))
   )
   yield* over
   if (code !== 0) return yield* new FuzzGenerator.GeneratorFailed({ detail: `the generator ended with exit ${code}: ${said.trim().split("\n").slice(-5).join("\n")}` })
+  yield* Effect.forEach(Connections.linesOf(yield* FuzzRun.connections(dir)), say)
+  const heard = path.join(dir, FuzzGenerator.AUDIO)
+  if (ask.audio && !(yield* (yield* FileSystem.FileSystem).exists(heard))) {
+    return yield* new FuzzGenerator.GeneratorFailed({ detail: `${heard}: ${binaries.generator} was asked for the calls' audio and wrote none` })
+  }
   const died = system?.died()
   if (died !== undefined) yield* say(`the system ended during the calls: ${died}`)
   for (const { message } of yield* box) if (message !== undefined) yield* say(message)

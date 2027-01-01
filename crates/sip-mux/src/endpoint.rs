@@ -4,6 +4,7 @@
 //! endpoint: inbox + shared send socket).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,6 +14,7 @@ use async_trait::async_trait;
 use rfc_rules::loss::Fate;
 use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
+use scenario_harness::SystemSides;
 use sip_message::preparse::is_invite_request_buffer;
 use sip_net::queue::PacketQueue;
 use sip_net::stream::PeerName;
@@ -155,11 +157,14 @@ impl SignalingNetwork for MuxNetwork {
         });
         let leg = uas.as_ref().map(|(label, _)| label.as_str());
         let seed = self.next_drop_seed();
-        let drop = Arc::new(
+        let is_faulty = !mux.endpoint.transport().is_reliable();
+        let drop = Arc::new(if is_faulty {
             DropModel::new(self.drop_rate, seed, drop_nth)
                 .with_faults(self.faults, !seed)
-                .losing(self.named_loss.filter(|lost| lost.leg == leg).map(|lost| lost.message)),
-        );
+                .losing(self.named_loss.filter(|lost| lost.leg == leg).map(|lost| lost.message))
+        } else {
+            DropModel::new(0.0, seed, None)
+        });
         let lane = Lane::new(opts.addr, opts.lane_label.as_deref(), leg);
         let taps = Taps::new(
             self.rtt_sink.clone(),
@@ -325,6 +330,11 @@ impl SignalingNetwork for MuxNetwork {
 }
 
 impl MuxNetwork {
+    /// [`MuxCore::sides`], of the multiplexer the call is on.
+    pub fn sides(&self) -> Option<SystemSides> {
+        self.core.sides()
+    }
+
     /// Why the call's first receiver on a socket may not hold its keys, the
     /// token and every further key, decided under the registry lock in the
     /// step that holds them: one cooling after a failed call is held back;
@@ -470,8 +480,18 @@ impl MuxEndpoint {
     }
 }
 
+/// `sending`, whatever it spawns spawned on `runtime`.
+async fn spawning_on<F: Future>(runtime: &tokio::runtime::Handle, sending: F) -> F::Output {
+    let mut sending = std::pin::pin!(sending);
+    std::future::poll_fn(|cx| {
+        let _entered = runtime.enter();
+        sending.as_mut().poll(cx)
+    })
+    .await
+}
+
 /// Hands `buf` to `endpoint` for `dst`, on the connection of `recipient` if it is stated.
-async fn put(
+pub(crate) async fn put(
     endpoint: &dyn UdpEndpoint,
     buf: &[u8],
     dst: SocketAddr,
@@ -552,7 +572,13 @@ impl MuxEndpoint {
             return Ok(());
         }
         self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Delivered));
-        put(self.mux.endpoint.as_ref(), buf, dst, recipient).await
+        let endpoint = self.mux.endpoint.as_ref();
+        let sending = put(endpoint, buf, dst, recipient);
+        if endpoint.transport().is_reliable() {
+            spawning_on(&self.mux.runtime, sending).await
+        } else {
+            sending.await
+        }
     }
 }
 

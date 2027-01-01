@@ -64,7 +64,7 @@ pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
 pub use live_core::LiveLimiter;
-pub use pair::one_worker;
+pub use pair::{one_worker, replayed};
 pub use probe::{probe_signature, signed_probe};
 pub use proxy_core::{
     spawn_proxy_core, spawn_proxy_over, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts,
@@ -108,6 +108,8 @@ pub struct B2buaSut {
     /// unnamed home.
     homes: homes::BoundHomes,
     live: live_core::LiveCore,
+    /// What the worker's backup counts, under a replay that gives it one.
+    backup: Option<reaped::Counted>,
     /// What restarts the worker under a replay that does ([`pair`]).
     _restarts: Option<pair::Restarts>,
 }
@@ -488,6 +490,7 @@ impl B2buaSutBuilder {
             shell,
             homes,
             live: core,
+            backup: restarts.as_ref().map(pair::Restarts::backup_counts),
             _restarts: restarts,
         }
     }
@@ -729,9 +732,10 @@ impl B2buaSut {
     ///      test declared it ([`expect_shell_faults`](Self::expect_shell_faults)).
     ///   9. every per-call index of the worker's state is empty.
     ///  10. the timer service holds no live timer and no tombstone.
-    ///  11. no turn of the SUT panicked, nor what a turn sends: the SUT catches
-    ///      such a panic and ends the call, so nothing else shows it. A test
-    ///      that means one declares it ([`expect_handler_panics`](Self::expect_handler_panics)).
+    ///  11. no turn of the SUT panicked, nor what a turn sends, nor a task its
+    ///      calls share, on any incarnation of the worker nor on its backup: the
+    ///      panic is contained, so nothing else shows it. A test that means one
+    ///      declares it ([`expect_handler_panics`](Self::expect_handler_panics)).
     ///
     /// A new leak dimension is added here once and is then checked by every
     /// reap test — the locality this oracle exists for.

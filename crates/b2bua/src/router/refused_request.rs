@@ -21,6 +21,7 @@ use sip_message::{SipMessage, SipRequest, SipResponse};
 
 use super::process::answer_after_the_write;
 use super::RouterCtx;
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// A request the router answers itself.
@@ -39,24 +40,24 @@ pub(super) struct Refused<'a> {
 /// records it and its answer as a turn of their own, and the version of a
 /// description it carries counts as one its sender stated
 /// ([`relay::note_stated`]), no far party receiving it, on a live call: one
-/// going away shows no party another. The record is written to
-/// the change log only when a call not going away took the request in order, a
-/// change its answer waits on (ADR-0055 §3); otherwise the live copy alone is
-/// replaced, and the next write carries it. The write gives way to one the
-/// call's backup stored past the live copy, which the two then meet on
-/// ([`super::reclaim::write_or_meet`]): the request is answered all the same.
-/// A call past a limit of its window is then torn down on a turn of its own
+/// going away shows no party another. The record is written to the change log
+/// only when a call not going away took the request in order, a change its
+/// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
+/// and the next write carries it. The write gives way to one the call's backup
+/// stored past the live copy, which the two then meet on
+/// ([`super::reclaim::write_or_meet`]): the request is answered all the same. A
+/// call past a limit of its window is then torn down on a turn of its own
 /// ([`super::runaway`]), which reads nothing of `refused`. The record-size cap
 /// is told no trigger, so a BYE naming no dialog has no teardown's exemption.
-/// The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     mut call: Call,
     refused: Refused<'_>,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
+    let call_ref = guard.call_ref();
     let config = ctx.ending_config_of(&call);
     let Refused { event, leg_id, answer, in_order } = refused;
     let passed = count(&config, &mut call, event, &mut turn.notes);
@@ -81,18 +82,18 @@ pub(super) async fn land(
             let safepoint = ctx.state.peek(call_ref);
             let in_hand = Some((event, answer));
             let fail =
-                super::tripped::fail_answering(ctx, call_ref, in_hand, tripped, safepoint, now_ms);
+                super::tripped::fail_answering(ctx, guard, in_hand, tripped, safepoint, now_ms);
             Box::pin(fail).await;
             return;
         }
     };
     if writes {
-        let _ = super::reclaim::write_or_meet(ctx, call, measured);
+        let _ = super::reclaim::write_or_meet(ctx, guard, call, measured);
     } else {
-        ctx.state.update_unlogged(call);
+        ctx.state.update_unlogged(guard, call);
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
-    super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;
+    super::runaway::end_past(ctx, guard, passed, now_ms, turn).await;
 }
 
 /// The request `event` carries.

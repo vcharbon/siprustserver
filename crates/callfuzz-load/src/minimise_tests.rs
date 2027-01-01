@@ -244,3 +244,41 @@ fn what_no_call_was_measured_for_is_not_said() {
     assert!(last.starts_with("not reduced: placed once more"), "{said:#?}");
     assert!(!last.contains("was sent)"), "{last}");
 }
+
+/// Two reductions of one call at once write apart, the second started once the
+/// first named its directory: each names the cause as one alone does.
+#[test]
+fn two_reductions_of_one_call_at_once_write_apart() {
+    let fault = Fault::RefusesVideo;
+    let dir = run("at-once", fault, PLAIN, "--fuzz-rate video=100 --fuzz-only video");
+    let first = RunFiles::load(&dir).unwrap().findings.swap_remove(0);
+    let seed = parse_seed(first.seed.as_deref().unwrap()).unwrap();
+    let minimise = |say: &mut dyn FnMut(String)| {
+        rerun::minimise(&Simulated(fault), &dir, seed, &Options::default(), say).unwrap();
+    };
+    let (mut one, mut other) = (Vec::new(), Vec::new());
+    minimise(&mut |line| {
+        if one.is_empty() {
+            minimise(&mut |line| other.push(line));
+        }
+        one.push(line);
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(one[0].starts_with("holding "), "{one:#?}");
+    assert_ne!(one[0], other[0]);
+    assert_eq!(needs(&one), needs(&other));
+}
+
+/// The audio of a call placed again is judged off a file: a program asked for
+/// it that wrote none judged no audio.
+#[test]
+fn a_call_whose_audio_was_not_written_does_not_pass() {
+    let dir = run("unheard", Fault::None, PLAIN, "--fuzz-only none --fuzz-audio elsewhere");
+    let draws = callfuzz::read_draws(&dir.join(callfuzz::DRAWS)).unwrap();
+    let seed = draws.into_values().next().unwrap().seed;
+    let system = Simulated(Fault::None);
+    let replayed = rerun::replay(&system, &dir, seed, &Options::default(), &mut |_| ());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let Err(Refused::Io(why)) = replayed else { panic!("{replayed:?}") };
+    assert!(why.contains("audio.jsonl"), "{why}");
+}

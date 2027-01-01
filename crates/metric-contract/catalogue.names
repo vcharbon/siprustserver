@@ -51,6 +51,7 @@ b2bua-runner b2bua_store_reconciled_missing_index_total counter fixed {}
 b2bua-runner b2bua_store_reconciled_orphan_takeover_total counter fixed {}
 b2bua-runner b2bua_store_reconciled_orphan_envelope_total counter fixed {}
 b2bua-runner b2bua_replica_reap_panics_total counter fixed {}
+b2bua-runner b2bua_repl_record_panics_total counter fixed {}
 b2bua-runner b2bua_reaper_verdicts_total counter fixed {}
 b2bua-runner b2bua_reaper_discharged_total counter fixed {}
 b2bua-runner b2bua_unrecoverable_calls_total counter fixed {}
@@ -200,6 +201,7 @@ b2bua-runner b2bua_txn_parse_errors_total counter fixed {}
 b2bua-runner b2bua_txn_parse_refusals_answered_total counter fixed {}
 b2bua-runner b2bua_txn_parse_refusals_capped_total counter fixed {}
 b2bua-runner b2bua_txn_parse_panics_total counter fixed {}
+b2bua-runner b2bua_txn_turn_panics_total counter fixed {}
 b2bua-runner b2bua_txn_poisoned_lock_recoveries_total counter fixed {lock}
 b2bua-runner b2bua_txn_send_errors_total counter fixed {}
 b2bua-runner b2bua_txn_event_queue_depth gauge fixed {}
@@ -380,6 +382,7 @@ sip-proxy-runner sip_proxy_resolver_cache_size gauge fixed {}
 sip-proxy-runner sip_proxy_send_failures_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_panics_total counter fixed {}
 sip-proxy-runner sip_proxy_handling_panics_total counter fixed {}
+sip-proxy-runner sip_proxy_txn_turn_panics_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_errors_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_refusals_answered_total counter fixed {}
 sip-proxy-runner sip_proxy_parse_refusals_capped_total counter fixed {}

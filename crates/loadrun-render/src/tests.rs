@@ -149,6 +149,11 @@ fn index(finished: bool) -> LoadRunIndex {
             drops_out: 13,
             inbox_drops: 0,
             late_answered: 5,
+            connections_refused: 3,
+            connections_turned_away: 6,
+            connections_unsecured: 8,
+            connections_slow: 7,
+            accept_failures: 9,
             ringing_expected: 100,
             ringing_received: 97,
         },
@@ -193,6 +198,10 @@ fn the_headline_states_rate_flight_and_every_rejection_source() {
         "generator failures 0",
         "in 11 · out 13",
         "orphans 2</span> · answered after the call 5 · inbox drops 0",
+        "refused by a party that does not listen 3</span>",
+        "turned away by a limit of the generator 6</span>",
+        "the SUT opened and did not secure 8</span>",
+        "attempts to take a connection, no descriptor left 9</span>",
         "0.9700",
     ] {
         assert!(page.contains(want), "headline lacks {want:?}: {page}");

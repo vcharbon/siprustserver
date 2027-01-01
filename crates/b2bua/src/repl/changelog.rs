@@ -40,7 +40,7 @@
 //!
 //! ## Lock discipline (ADR-0011 X8)
 //! [`bump_put`](Changelog::bump_put) / [`bump_delete`](Changelog::bump_delete) take the lock *briefly* (move ref + bump counter).
-//! [`drain_since`](Changelog::drain_since) collects the due callRefs under a brief
+//! [`drain`](Changelog::drain) collects the due callRefs under a brief
 //! lock, **drops the guard**, then reads each live body from the store. Neither
 //! holds the changelog lock *or* the call-DB lock across a body read/await.
 //!
@@ -61,6 +61,7 @@ use crate::store::{locked, REPLICA_CHANGELOG};
 
 pub use backlog::BacklogMarks;
 pub use progress::{FlowLiveness, Reach, DEFAULT_CLAIM_TTL};
+pub(in crate::repl) use source::read_behind_a_boundary;
 pub use source::{BodySource, RefMeta};
 
 /// How long a peer's log outlives its last claim (or its creation) with no flow
@@ -94,10 +95,12 @@ struct Due {
     incarnation: Option<String>,
 }
 
-/// What a `Delete` states of the call it removes, beside its op.
+/// What a frame states of its call beside its op: `answered` on any, of the
+/// record a `Put` carries or the call a `Delete` removes; `discharged` on a
+/// `Delete` alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeleteStated {
-    /// The deleting node's own copy had answered the caller (ADR-0031 D3).
+    /// The sender's own copy had answered the caller (ADR-0031 D3).
     pub answered: bool,
     /// The deleting node discharged the call because a poll of its turn
     /// never returned (ADR-0057 §6).
@@ -354,7 +357,7 @@ impl Changelog {
     /// This node's shared wall clock (`Clock::now_ms()`), the send-time reading
     /// a bootstrap `Data` frame's `origin_now_ms` is derived from
     /// ([`RefMeta::origin_now_ms`]). Uses the SAME clock the changelog TTL math
-    /// and `drain_since` stamp read.
+    /// and `drain` stamp read.
     pub fn now_ms(&self) -> i64 {
         self.clock.now_ms()
     }
@@ -372,7 +375,7 @@ impl Changelog {
     ///   `retained_floor` — fell off the compacted tail (a reaped tombstone the
     ///   puller never pulled).
     ///
-    /// `since.gen < self.gen` is the ordinary cold case — `drain_since` already
+    /// `since.gen < self.gen` is the ordinary cold case — `drain` already
     /// treats it as drain-everything, no reset needed.
     pub fn needs_reset(&self, peer: &str, partition: Partition, since: Watermark) -> bool {
         if since.gen > self.gen {

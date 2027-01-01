@@ -31,11 +31,10 @@ use super::diverged::{end_diverged, end_over, end_over_an_ending, own_records};
 use super::ending::discharge_met_ending;
 use super::{format_pb, FlushDirection};
 use crate::store::containment::{meet, Met};
-use crate::store::Enveloped;
+use crate::store::{Enveloped, TurnGuard};
 
 /// The other owner's copy `incoming` of the call meets the `live` copy here,
-/// one call incarnation, under the per-call lock; `direction` says whose
-/// copy it is.
+/// one call incarnation; `direction` says whose copy it is.
 ///
 /// - A **reverse** copy reaches the call's record. An ending copy that
 ///   contains the record, or that diverged from it and ranks higher on the
@@ -72,12 +71,13 @@ use crate::store::Enveloped;
 pub(in crate::router) async fn meet_live(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: Enveloped,
     now_ms: i64,
 ) {
-    Box::pin(settle_copies(ctx, direction, call_ref, live, incoming, now_ms)).await;
+    let call_ref = guard.call_ref();
+    Box::pin(settle_copies(ctx, direction, guard, live, incoming, now_ms)).await;
     if matches!(direction, FlushDirection::Reverse) {
         arm_ledger(ctx, call_ref).await;
     }
@@ -101,11 +101,12 @@ async fn arm_ledger(ctx: &Arc<RouterCtx>, call_ref: &str) {
 async fn settle_copies(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: Enveloped,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     let incoming_is_primary = matches!(direction, FlushDirection::Forward);
     let met = meet(live.clone(), &incoming, incoming_is_primary);
     let label = match &met {
@@ -141,15 +142,15 @@ async fn settle_copies(
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
             if diverged && !its_end_is_awaited {
                 ctx.metrics.bump_repl_copies_diverged();
-                end_over(ctx, call_ref, live, &incoming, now_ms).await;
+                end_over(ctx, guard, live, &incoming, now_ms).await;
                 return;
             }
-            if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+            if diverged && end_over_an_ending(ctx, guard, live, &incoming, now_ms).await {
                 ctx.metrics.bump_repl_copies_diverged();
                 return;
             }
             if incoming.call.state == CallModelState::Terminated {
-                discharge_met_ending(ctx, call_ref, &live.call, incoming, now_ms).await;
+                discharge_met_ending(ctx, guard, &live.call, incoming, now_ms).await;
             }
             return;
         }
@@ -163,27 +164,25 @@ async fn settle_copies(
             }
             let probed = reverse && sent_past(&live.call, &incoming.call);
             let record = probed.then(|| kept.call.clone());
-            keep(ctx, live, kept);
+            keep(ctx, guard, live, kept);
             if let Some(record) = record {
-                announce_reclaim(ctx, record);
+                announce_reclaim(ctx, guard, record);
             }
         }
         Met::Incoming(taken) => match direction {
-            FlushDirection::Reverse => {
-                take_whole(ctx, call_ref, live, &incoming, taken, now_ms).await
-            }
+            FlushDirection::Reverse => take_whole(ctx, guard, live, &incoming, taken, now_ms).await,
             FlushDirection::Forward if covers(&incoming, live, by) => {
-                release_call(ctx, call_ref, ReleaseKind::StandDown).await;
+                release_call(ctx, guard, ReleaseKind::StandDown).await;
             }
             FlushDirection::Forward => {
-                if ending && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                if ending && end_over_an_ending(ctx, guard, live, &incoming, now_ms).await {
                     return;
                 }
-                play_on(ctx, call_ref, live, taken, now_ms).await;
+                play_on(ctx, guard, live, taken, now_ms).await;
             }
         },
         Met::Diverged => {
-            end_diverged(ctx, direction, call_ref, live, incoming, now_ms).await;
+            end_diverged(ctx, direction, guard, live, incoming, now_ms).await;
         }
     }
 }
@@ -193,7 +192,7 @@ async fn settle_copies(
 /// carried in.
 async fn play_on(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     taken: Enveloped,
     now_ms: i64,
@@ -201,16 +200,16 @@ async fn play_on(
     let Enveloped { call: taken, topology } = taken;
     let taken = own_records(taken, &live.call, &ctx.relay_owner);
     let mut taken = with_own_running(taken, &live.call);
-    resync_timers(ctx, call_ref, &live.call, &mut taken, now_ms).await;
+    resync_timers(ctx, guard.call_ref(), &live.call, &mut taken, now_ms).await;
     retire_met_dials(ctx, &live.call, &taken).await;
-    ctx.state.update_enveloped(Enveloped::new(taken, topology));
+    ctx.state.update_enveloped(guard, Enveloped::new(taken, topology));
 }
 
 /// The live copy stands, `kept` being it with the other copy's exempt fields
 /// merged in.
-fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
+fn keep(ctx: &Arc<RouterCtx>, guard: &TurnGuard, live: &Enveloped, kept: Enveloped) {
     if kept != *live {
-        ctx.state.update_enveloped(kept);
+        ctx.state.update_enveloped(guard, kept);
     }
 }
 
@@ -238,18 +237,19 @@ fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
 /// parked call's arming sends every request it awaits.
 async fn take_whole(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     live: &Enveloped,
     incoming: &Enveloped,
     taken: Enveloped,
     now_ms: i64,
 ) {
+    let call_ref = guard.call_ref();
     if let Err(err) = crate::router::unrecoverable::record_reads(&taken.call, now_ms) {
         ctx.metrics.bump_unrecoverable_meeting();
         tracing::error!(%call_ref, error = %err, "a met copy does not read: the live copy stays");
         let mut kept = live.clone().merge_exempt(incoming);
         kept.topology.clone_from(&live.topology);
-        keep(ctx, live, kept);
+        keep(ctx, guard, live, kept);
         return;
     }
     let Enveloped { call: taken, topology } = taken;
@@ -264,7 +264,7 @@ async fn take_whole(
         seeds.extend(dialled_invite_seeds(&taken, &live.call, &ctx.relay_owner, now_ms));
     }
     let released = takes_a_copys_dial(&live.call, &taken, &ctx.relay_owner);
-    ctx.state.update_enveloped(Enveloped::new(taken.clone(), topology));
+    ctx.state.update_enveloped(guard, Enveloped::new(taken.clone(), topology));
     retire_met_dials(ctx, &live.call, &taken).await;
     retire_settled_requests(ctx, &live.call, &taken).await;
     if !seeds.is_empty() {
@@ -276,7 +276,7 @@ async fn take_whole(
         let active = taken.state == CallModelState::Active;
         let notice = (active && !parked && !adopted.is_empty())
             .then(|| resend::notice_of_only(&taken, &adopted));
-        announce_reclaim(ctx, taken);
+        announce_reclaim(ctx, guard, taken);
         if let Some(notice) = notice {
             let _ = ctx.reentry_tx.send(notice);
         }

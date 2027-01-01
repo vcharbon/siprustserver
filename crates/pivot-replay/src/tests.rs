@@ -82,6 +82,7 @@ fn a_summary_line_states_a_cleanup_not_checked_with_its_reason() {
         cleanup,
         rfc: RunRfcAudit::NotAudited { reason: "none".into() },
         bundle: PathBuf::from("/b"),
+        outages: Vec::new(),
     };
     let sut = |cleanup| {
         let line = summary_line("c", &summary(cleanup));

@@ -37,6 +37,7 @@ mod own_rejecting_prack;
 mod owned_bodies;
 mod refused_offer;
 mod rekeyed;
+mod relay_panics_check;
 mod release;
 mod reliable_answer_in_the_2xx;
 mod reoffer;

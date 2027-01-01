@@ -30,7 +30,7 @@ pub use args::Args;
 use args::{base_tuning, correlation, endpoint_config, outcome_sink};
 pub use mix::check_from_user_mix;
 use mix::{resolve_mix, Mix};
-pub use over::{Over, OverArgs, CONNECTIONS_FILE};
+pub use over::{Over, OverArgs, PartyOver, CONNECTIONS_FILE};
 pub use product::{command, main, parse_from, NoFlags, Product, RunLayout, Shipped};
 use view::RunView;
 
@@ -235,13 +235,13 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let (uac, uas, refer) =
         (endpoint.addr("alice"), endpoint.addr("bob"), endpoint.addr("charlie"));
     let via = endpoint.addr("lb");
-    let egress = endpoint.egress_policy();
     let recv_timeout = endpoint.recv_timeout();
 
     let changes_datagrams =
         base_tuning.changes_datagrams() || tuning.values().any(CallTuning::changes_datagrams);
     let roles = [("alice", uac), ("bob", uas), ("charlie", refer)];
     let fabric = over::fabric(&args.over, &roles, via, changes_datagrams, &clock)?;
+    let egress = fabric.pinned(endpoint.egress_policy());
     let transport = bind(&fabric, roles, correlation, sample_cap, recv_timeout, &clock).await?;
     let core = transport.core.clone();
     let uas = transport.uas_addr;
@@ -289,6 +289,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         core: core.clone(),
         rate: rate.clone(),
         outcomes: outcomes.clone(),
+        connections: fabric.log(),
         clock: clock.clone(),
         meta: LoadRunMeta {
             started_ms,
@@ -359,7 +360,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     reporter.tick(core.stats().late_answered.load(std::sync::atomic::Ordering::Relaxed));
     reporter.write_report(&args.out_dir, &view.index(true))?;
     outcomes.close();
-    fabric.write_log(&args.out_dir)?;
+    fabric.write_log(&args.out_dir, &core)?;
     // The final `/metrics` body, for whoever reads the run's counters once the
     // process is gone.
     std::fs::write(
@@ -367,7 +368,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         metrics_body(&reporter, &core, &rate, &outcomes),
     )?;
     eprintln!(
-        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}{}; \
+        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}{}{}; \
          registry_size={}; report at {}",
         outcomes.offered_total(),
         outcomes.records_written(),
@@ -375,6 +376,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         outcomes.generator_failures_total(),
         if outcomes.reconciles() { "" } else { " (UNACCOUNTED calls)" },
         lost_messages(&outcomes),
+        refused_connections(&view),
         core.registry_size(),
         args.out_dir.display()
     );
@@ -395,13 +397,29 @@ fn lost_messages(outcomes: &OutcomeSink) -> String {
     }
 }
 
+/// The connections that came to carry no SIP, as the run's last line states them: those the
+/// system opened to a party that does not listen, those not secured, those not in time, those
+/// this side did not take for a limit of its own, and its attempts to take one with no descriptor left. Empty
+/// when there is none.
+fn refused_connections(view: &RunView) -> String {
+    let told = [
+        (view.refused_connections(), "connections REFUSED by a party that does not listen"),
+        (view.unsecured_connections(), "connections of the system NOT SECURED"),
+        (view.slow_connections(), "connections NOT SECURED IN TIME, either side being slow"),
+        (view.core.turned_away(), "connections TURNED AWAY by a limit of the generator's own"),
+        (view.core.accept_failures(), "FAILED attempts to take a connection, no descriptor left"),
+    ];
+    let told = told.into_iter().filter(|(count, _)| *count > 0);
+    told.map(|(count, what)| format!(", {count} {what}")).collect()
+}
+
 /// A short, stable label for the run's egress policy (the `meta.egress` field of
 /// the machine-readable index): `transparent` / `api-call-pin` / `registrar-aor`.
 fn egress_label(egress: &crate::EgressPolicy) -> String {
     use crate::EgressPolicy;
     match egress {
         EgressPolicy::Transparent => "transparent".to_string(),
-        EgressPolicy::ApiCallPin => "api-call-pin".to_string(),
+        EgressPolicy::ApiCallPin | EgressPolicy::ApiCallPinOver(_) => "api-call-pin".to_string(),
         EgressPolicy::RegistrarAor { domain } => format!("registrar-aor:{domain}"),
     }
 }

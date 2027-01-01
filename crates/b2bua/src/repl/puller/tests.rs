@@ -146,7 +146,7 @@ async fn bootstrap_frames_sharing_watermark_all_rehydrate() {
 
 /// A Backup-flow puller on `w1` pulling `w0`, its gate at the backup
 /// `ceilings`.
-fn backup_puller(
+pub(super) fn backup_puller(
     ceilings: crate::capacity::BackupCeilings,
 ) -> (
     Puller,

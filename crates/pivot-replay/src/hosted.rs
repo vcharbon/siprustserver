@@ -20,7 +20,7 @@
 //! gauge counts every cell in flight, so "is this call reaped" is a question
 //! only the batch can ask.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -35,16 +35,20 @@ use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
 use sip_mux::RELEASE_HOLD;
 
+use crate::batch::cell::guarded;
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
+use crate::lanes::cut_off::unseen;
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
+use crate::lanes::outages::Watched;
+use crate::lanes::parties::Parties;
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::sides::Sides;
 use crate::lanes::sources;
-use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
+use crate::lanes::{actors_on_endpoints, booking, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
 use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
@@ -251,8 +255,7 @@ pub fn run(
     ordinal: u64,
     system: &dyn HostedSystem,
 ) -> Result<RunSummary, Failure> {
-    catch_unwind(AssertUnwindSafe(|| body(lane, case, batch_seed, ordinal, system)))
-        .map_err(|panic| Failure::Panicked(panic_text(panic.as_ref())))?
+    guarded(|| body(lane, case, batch_seed, ordinal, system))
 }
 
 fn body(
@@ -350,7 +353,10 @@ fn body(
         hangup: lane.hangup.clone(),
     };
     let sut = HostedSut { metrics: lane.metrics };
+    let parties = lane.multiplexed.and_then(Multiplexed::parties);
+    let bound_at: BTreeSet<SocketAddr> = addrs.values().copied().collect();
     let http_epoch_ms = now_ms();
+    let watched = parties.map(|parties| Watched::from(http_epoch_ms, parties, bound_at.clone()));
     let mut ran = catch_unwind(AssertUnwindSafe(|| {
         rt.block_on(pivot_interpreter::replay(
             case.document.clone(),
@@ -375,17 +381,33 @@ fn body(
     if let (Some(sides), Ok(Ok(outcome))) = (judged, &mut ran) {
         let ladders = outcome.recording.legs();
         let recorded = sources::arrivals(&ladders);
-        sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
+        let opened = parties.map(Parties::opened_by_the_system).unwrap_or_default();
+        let entries = binder.recorded_entries();
+        sources::record(sides, &addrs, &entries, &recorded, &opened, &mut outcome.verdict);
     }
+    let outages = watched.map(|cell| cell.ended(lane.out_dir, now_ms())).unwrap_or_default();
+    let unseen = parties.and_then(|parties| unseen(parties, &binder.recorded_entries(), &bound_at));
     let wire = Wire { binder: &binder, case, addrs: &addrs };
     let hung_up = match &mut ran {
         Ok(Ok(outcome)) => outcome.hung_up.take(),
         _ => None,
     };
-    let finished = run.finish(ran, http_epoch_ms, wire)?;
-    match hung_up {
+    let finished = guarded(|| run.finish(ran, http_epoch_ms, wire));
+    let ended = finished.and_then(|finished| match hung_up {
         Some(open) => Err(stopped(&open)),
-        None => Ok(finished),
+        None => unseen.map_or(Ok(finished), Err),
+    });
+    telling(ended, outages)
+}
+
+/// `ended`, its one line telling `outages` too.
+fn telling(
+    ended: Result<RunSummary, Failure>,
+    outages: Vec<String>,
+) -> Result<RunSummary, Failure> {
+    match ended {
+        Ok(summary) => Ok(RunSummary { outages, ..summary }),
+        Err(failure) => Err(failure.telling(&outages)),
     }
 }
 
@@ -413,8 +435,7 @@ fn stopped(open: &[String]) -> Failure {
 
 /// The cell of `parts` bound on `multiplexed`, in its turn on its keys, its
 /// ids seeded from `ids` and its endpoints on `clock`; with the header each
-/// of its calls' dials carries where its key rides one. A case placing a
-/// call from a fixed called address is refused.
+/// of its calls' dials carries where its key rides one.
 fn bind_multiplexed(
     multiplexed: &Multiplexed,
     rt: &tokio::runtime::Runtime,
@@ -424,9 +445,6 @@ fn bind_multiplexed(
     hangup: &HangUp,
 ) -> Result<(AgentBinder, Bound, Stamps), Failure> {
     let case = parts.case;
-    if let Some(refused) = multiplexed.refusal(case) {
-        return Err(refused);
-    }
     let keys = keys_of(multiplexed.strategy(), multiplexed.correlation(), parts)?;
     let timing = &case.document.timing;
     let span = case.document.declared_span_ms().saturating_add(timing.settle_budget_ms);

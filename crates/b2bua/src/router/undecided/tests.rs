@@ -198,7 +198,7 @@ async fn an_ending_notice_ends_its_own_undecided_call_alone_off_the_wire() {
     taken(notice.clone()).await;
     assert!(ctx.state.contains(&call_ref), "a call decided meanwhile lives on");
 
-    ctx.state.update(call);
+    ctx.state.update(&ctx.state.held(&call.call_ref), call);
     let mut another = notice.clone();
     if let b2bua_sdk::event::CallEvent::InternalEvent { incarnation, .. } = &mut another {
         *incarnation = Some("another".into());

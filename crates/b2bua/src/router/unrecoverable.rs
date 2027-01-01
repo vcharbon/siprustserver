@@ -15,16 +15,16 @@ use sip_ids::TurnIds;
 use super::off_wire;
 use super::unroutable::answer_vanished;
 use super::RouterCtx;
-use crate::store::{Enveloped, MaterialiseOrigin};
+use crate::store::{Enveloped, MaterialiseOrigin, TurnGuard};
 
 /// Whether the materialised `copy` rebuilds its caller's INVITE and every image
-/// its seeds name at `now_ms` reads back. One that fails either cannot serve the
-/// transactions its record names, and the record may be behind the wire, so it
-/// sends nothing: it is made resident under `origin` and discharged. An image no
-/// seed names costs a live call nothing. The caller holds the per-call lock.
+/// its seeds name at `now_ms` reads back. One that fails either cannot serve
+/// the transactions its record names, and the record may be behind the wire, so
+/// it sends nothing: it is made resident under `origin` and discharged. An
+/// image no seed names costs a live call nothing.
 pub(super) async fn copy_recoverable(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     copy: &Enveloped,
     origin: MaterialiseOrigin,
     now_ms: i64,
@@ -33,7 +33,7 @@ pub(super) async fn copy_recoverable(
         return true;
     };
     if ctx.state.materialize_if_absent(copy.clone(), origin) {
-        discharge(ctx, call_ref, copy.call.clone(), now_ms, &err).await;
+        discharge(ctx, guard, copy.call.clone(), now_ms, &err).await;
     }
     false
 }
@@ -54,19 +54,19 @@ pub(super) fn record_reads(call: &Call, now_ms: i64) -> Result<(), String> {
 /// caller's INVITE ([`crate::turn_notes::TurnNotes::unrecoverable`]): the
 /// turn's result is dropped, the resident call is discharged, and the request
 /// `event` carries is answered as one for a vanished call, its To-tag drawn
-/// from `ids`. Returns whether a resident call was discharged. The caller
-/// holds the per-call lock.
+/// from `ids`. Returns whether a resident call was discharged.
 pub(super) async fn discharge_after_turn(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     (event, matched_client_txn): (&CallEvent, bool),
     now_ms: i64,
     ids: &mut TurnIds,
 ) -> bool {
+    let call_ref = guard.call_ref();
     let resident = ctx.state.peek(call_ref);
     let discharged = resident.is_some();
     if let Some(call) = resident {
-        discharge(ctx, call_ref, call, now_ms, &"a step of its turn read it").await;
+        discharge(ctx, guard, call, now_ms, &"a step of its turn read it").await;
     }
     answer_vanished(ctx, (event, matched_client_txn), ids).await;
     discharged
@@ -75,14 +75,15 @@ pub(super) async fn discharge_after_turn(
 /// Discharge the resident `call` with nothing on the wire.
 async fn discharge(
     ctx: &Arc<RouterCtx>,
-    call_ref: &str,
+    guard: &TurnGuard,
     call: Call,
     now_ms: i64,
     err: &impl std::fmt::Display,
 ) {
+    let call_ref = guard.call_ref();
     ctx.metrics.bump_unrecoverable_call();
     tracing::error!(%call_ref, error = %err, "the call's record does not serve a copy: discharged");
     let ending = off_wire::Ending::Forced { before: &call };
     let label = &"the discharge of an unrecoverable call";
-    off_wire::end(ctx, call_ref, ending, off_wire::Caller::Leave, now_ms, label).await;
+    off_wire::end(ctx, guard, ending, off_wire::Caller::Leave, now_ms, label).await;
 }

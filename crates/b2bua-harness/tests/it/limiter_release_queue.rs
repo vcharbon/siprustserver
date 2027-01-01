@@ -2,8 +2,8 @@
 //!
 //! A call's end writes its CDR and removes the call in its last turn, whatever
 //! the limiter does: the release of its key goes to the worker's release
-//! queue. The queue sends at once, batches every due key into one request,
-//! retries a failed send with backoff, gives up an entry once it has
+//! queue. The queue sends at once, retries a failed send with backoff, the keys
+//! it left unanswered apart from the others (ADR-0040), gives up an entry once it has
 //! waited one lease (the limiter already let the call's set lapse) and drops
 //! its oldest entry at its cap. Both drops are counted. A draining worker
 //! flushes the queue before it exits, within a bound; what is left at the
@@ -248,10 +248,10 @@ async fn a_call_ending_on_a_stalled_limiter_is_removed_in_its_last_turn() {
     let _ = s.h.finish().await;
 }
 
-/// The limiter comes back: every queued key leaves in one request, and the
-/// count drains to 0.
+/// The limiter comes back: every queued key leaves once, each apart as any may
+/// be the one it gives no answer to, and the count drains to 0.
 #[tokio::test(start_paused = true)]
-async fn the_limiter_back_drains_the_queue_in_one_batched_request() {
+async fn the_limiter_back_drains_the_queue_each_key_sent_once() {
     let s = Scene::new("release-queue-batched-drain", |_| {}).await;
     let mut dialogs = Vec::new();
     for _ in 0..3 {
@@ -274,16 +274,14 @@ async fn the_limiter_back_drains_the_queue_in_one_batched_request() {
     s.stall.send_replace(Stall::Nothing);
     s.hold_for(15).await;
 
-    let sent = s.releases_since(before);
-    assert_eq!(sent.len(), 1, "one release request once the limiter answers: {sent:?}");
-    let mut keys = sent[0].clone();
+    let mut keys = s.releases_since(before).concat();
     keys.sort();
     let mut expected = s.admitted_keys();
     expected.sort();
-    assert_eq!(keys, expected, "the request names every queued call");
+    assert_eq!(keys, expected, "every queued call is named once");
     assert_eq!(s.queued(), 0, "the queue drained");
     assert!(s.b2bua.metrics().limiter().release_retries_total() >= 3, "each key was retried");
-    s.rig.expect_drained("the batched release freed every call").await;
+    s.rig.expect_drained("the releases freed every call").await;
     assert_eq!(s.rig.store.stats().lease_expired_calls, 0, "the release freed them, not the lease");
     s.b2bua.assert_fully_reaped();
     let _ = s.h.finish().await;
@@ -325,8 +323,7 @@ async fn a_release_queued_past_the_lease_is_given_up() {
 }
 
 /// Queue at its cap: the oldest entry is dropped and counted; the others
-/// leave in one request once the limiter answers, and the lease frees the
-/// dropped call.
+/// leave once the limiter answers, and the lease frees the dropped call.
 #[tokio::test(start_paused = true)]
 async fn a_full_queue_drops_its_oldest_entry() {
     let s = Scene::new("release-queue-cap", |c| c.limiter_release_queue_cap = 2).await;
@@ -355,9 +352,7 @@ async fn a_full_queue_drops_its_oldest_entry() {
     let before = s.received();
     s.stall.send_replace(Stall::Nothing);
     s.hold_for(5).await;
-    let sent = s.releases_since(before);
-    assert_eq!(sent.len(), 1, "one release request: {sent:?}");
-    let mut sent_keys = sent[0].clone();
+    let mut sent_keys = s.releases_since(before).concat();
     sent_keys.sort();
     let mut newest = keys[1..].to_vec();
     newest.sort();
@@ -406,6 +401,7 @@ async fn a_call_ending_during_a_limiter_outage_is_not_delayed_by_the_limiter() {
 async fn a_release_sender_that_panics_is_restarted_and_the_release_lands() {
     let s =
         Scene::with_client("release-queue-drainer-restart", |_| {}, panic_on_first_release).await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
     s.rig.expect_holds([1, 1, 1], "the call holds its three limiters").await;
     s.hang_up(&mut dialog).await;

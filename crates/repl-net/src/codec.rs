@@ -307,11 +307,7 @@ fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
     let body_ttl_ms = read_i64(rd, "body_ttl_ms")?;
     let origin_now_ms = read_i64(rd, "origin_now_ms")?;
     let idx_len = read_array_len(rd, "indexes")?;
-    // Clamp the pre-allocation to the bytes still in the buffer: every msgpack
-    // element costs >= 1 byte, so a legitimate count can never exceed `rd.len()`.
-    // A hostile/desynced Array32 count (up to u32::MAX) therefore cannot force a
-    // multi-GB allocation; a genuinely truncated frame still errors in the loop.
-    let mut indexes = Vec::with_capacity((idx_len as usize).min(rd.len()));
+    let mut indexes = Vec::with_capacity(reserved_for(idx_len, rd));
     for _ in 0..idx_len {
         indexes.push(read_str(rd, "indexes[]")?);
     }
@@ -334,6 +330,12 @@ fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
         incarnation,
         discharged,
     })
+}
+
+/// How many of the `stated` indexes to reserve for: what takes no more bytes
+/// than `received` holds, so a corrupt count costs no more than its frame.
+fn reserved_for(stated: u32, received: &[u8]) -> usize {
+    (stated as usize).min(received.len() / size_of::<String>())
 }
 
 fn decode_noop(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {

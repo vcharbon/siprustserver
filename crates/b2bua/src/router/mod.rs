@@ -213,6 +213,8 @@ use crate::timers::TimerService;
 use b2bua_sdk::event::CallEvent;
 
 pub use b2bua_decision::AdaptationHttpPort;
+#[doc(hidden)]
+pub use commit::commit_turn;
 pub use inbox::ROUTER_TICK;
 #[cfg(feature = "media")]
 pub use wire::Wire;
@@ -569,7 +571,7 @@ pub async fn run(
     let mut bulk = BulkReclaim::default();
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
-    let mut caught_up = caught_up::CaughtUpWrites::default();
+    let mut caught_up = caught_up::CaughtUp::default();
     let mut panics = shared_loop::PanicRun::new("the router only panics: its loop ends");
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
@@ -646,14 +648,14 @@ pub async fn run(
 
 /// Interpret a replication-driven [`ReplCommand`] (ADR-0011 X11 / ADR-0014);
 /// a `ReclaimAll` starts the bulk reclaim's park pass in `bulk`, which holds
-/// the gate `readmission` while it runs, and a `CaughtUp` the writes it draws
-/// in `caught_up`.
+/// the gate `readmission` while it runs, and a `CaughtUp` what it draws in
+/// `caught_up`.
 async fn on_repl_command(
     ctx: &Arc<RouterCtx>,
     cmd: ReplCommand,
     readmission: &mut ReadmissionGate,
     bulk: &mut BulkReclaim,
-    caught_up: &mut caught_up::CaughtUpWrites,
+    caught_up: &mut caught_up::CaughtUp,
 ) {
     match cmd {
         ReplCommand::ReclaimAll => bulk.reclaim_all(ctx, readmission),
@@ -677,9 +679,8 @@ async fn on_repl_command(
             buried_release::start(ctx, &peer, heard_at_ms)
         }
         ReplCommand::CaughtUp { peer, asked } => {
-            if let Some(fence) = &ctx.thaw {
-                fence.caught_up(&peer, asked);
-                caught_up.owed_to(ctx, &peer);
+            if ctx.thaw.is_some() {
+                caught_up.answered(peer, asked);
             }
         }
     }

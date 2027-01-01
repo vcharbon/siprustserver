@@ -39,7 +39,9 @@ no dialog within a run, `rates = ["refer=0"]` where it takes no transfer. The wo
 `--fuzz-cells` and `--fuzz-rate`, and a run with `--cells 'end=keepalive-unanswered'` draws such a call
 all the same. The job binds the caller on the port before `called` and the transfer target on the port
 after, all on one IP address. A system that tells its peers by the source address of a request takes that
-caller for the called party: `caller` and `transfer` state an address of their own for each. The job's
+caller for the called party: `caller` and `transfer` state an address of their own for each.
+Without `called`, both parties are at the ends of the lane, and each speaks what its end does, TCP and
+TLS included; a connection loses no message, so `lost-message` does nothing there, and the job says so. The job's
 directory is a run as below; its `endpoints.json` holds the addresses, which a call placed again reads.
 
 ```bash
@@ -49,6 +51,26 @@ siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
 In an agent's session (ADR-0092), `fuzz({ lane })` starts the job, and each of its `failures()`
 reads, places again and reduces its call. The binaries are those of `CALLFUZZ_BIN_DIR`, else the
 checkout's release build.
+
+### On a simulated lane
+
+A lane on the simulated clock names in `[fuzz]` the program that places its calls, `generator`, a command
+on the `PATH` or an absolute path, beside `cells`, `rates` and `black_box`. The program hosts the system in
+its own process, on a paused clock, and binds no address. The job, the judge, `replay` and `minimise` are the
+same as on any lane, for a program that keeps to this contract:
+
+- It takes `--lane <id>` and, as `callfuzz-loadgen` does, `--scenario fz_cell=1`, `--fuzz-seed`,
+  `--fuzz-call-seed`, `--fuzz-cells`, `--fuzz-rate`, `--fuzz-only`, `--fuzz-stretch`, `--fuzz-black-box`,
+  `--fuzz-audio`, `--fuzz-audio-by`, `--cps`, `--duration`, `--out-dir`, `--message-records`,
+  `--message-records-whole`, `--background-record-every` and `--metrics-addr`, which it may ignore.
+  `--cps` times `--duration`, rounded, is the number of calls; the rate paces nothing.
+- `--list-shapes`, beside `--lane` and the words of the draw, places nothing: exit 0, or a line
+  `error: <why>` and another exit where they leave no call.
+- It writes under `--out-dir` `call-outcomes.jsonl`, a line as each call ends, `audio.jsonl` where
+  asked, though no call talks, and `load-result.json`, whose `meta` holds `target`, `cps` and `commandLine`, its
+  own path first. The draws go to the file `CALLFUZZ_DRAWS` names, the messages to `--message-records`. It makes
+  `--out-dir` and the directory of the draws where they are not there.
+- It exits 0 once every call is over, whatever they came to, else with another code. SIGTERM ends it.
 
 ## What `--fuzz-black-box` leaves out
 
@@ -154,7 +176,9 @@ PRACK.
 
 ## Reduce
 
-Both verbs place calls: the element is still running, the generator's run has ended.
+Both verbs place calls: the element is still running, the generator's run has ended. They start the
+program that the run's own command names, or the `callfuzz-loadgen` beside `callfuzz-out` where the run's
+is gone. A program that hosts the element, on a simulated lane, needs nothing running.
 
 ```bash
 ./target/release/callfuzz-out replay run <seed> --times 5

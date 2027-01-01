@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::command::{takes_a_fault_away, Again, Recorded};
-use super::place::{free, place, Generator, Original, Placed};
+use super::place::{claimed, place, Generator, Original, Placed};
 use super::{Refused, Say};
 use crate::out::seed_text;
 use crate::Stretch;
@@ -75,7 +75,7 @@ pub fn replay(
     let times = options.times.unwrap_or(1);
     let (shape, cells, stretch) = (&original.shape, cells.as_deref(), *stretch);
     let call = Again { seed, shape, times, rates, only, cells, stretch };
-    let into = free(dir.join(format!("replay-{}", seed_text(seed))));
+    let into = claimed(&dir.join(format!("replay-{}", seed_text(seed))))?;
     let placed = place(generator, &run, &original, &call, &into)?;
     say(format!(
         "{} {} at {}: failed {} of {}",
@@ -86,10 +86,11 @@ pub fn replay(
         placed.calls
     ));
     if original.silent {
-        say(format!(
-            "in the run nothing came back to this call: a system down at {} fails it so too",
-            run.target
-        ));
+        let too = match run.host() {
+            Some(program) => format!("read what {program} says of its system"),
+            None => format!("a system down at {} fails it so too", run.target),
+        };
+        say(format!("in the run nothing came back to this call: {too}"));
     }
     let as_the_run = rates.is_empty() && only.is_empty() && cells.is_none() && stretch.is_none();
     if as_the_run && placed.draw != original.draw {

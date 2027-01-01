@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{CallState, CallTopology, Enveloped, Inner};
+use super::{CallState, CallTopology, Envelope, Enveloped, TurnGuard};
 
 impl CallState {
     /// [`create`](Self::create) `call`, placed under the worker pair its
@@ -12,18 +12,6 @@ impl CallState {
     pub fn create_placed(&self, call: call::Call) -> String {
         let topology = crate::router::topology_cookie::placement(&call);
         self.create(call, topology)
-    }
-
-    /// Write `call_ref`'s envelope: `topology`, or none.
-    pub(super) fn place(inner: &mut Inner, call_ref: &str, topology: Option<CallTopology>) {
-        match topology {
-            Some(t) => {
-                inner.topologies.insert(call_ref.to_string(), t);
-            }
-            None => {
-                inner.topologies.remove(call_ref);
-            }
-        }
     }
 
     /// The store envelope of the resident call `call_ref`; `None` when no call
@@ -44,15 +32,13 @@ impl CallState {
     /// Replace the in-memory call and its envelope with `copy`, a meeting's
     /// outcome: the replace-only rule of [`update_quiet`](Self::update_quiet),
     /// the envelope written as `copy` holds it.
-    pub fn update_enveloped(&self, copy: Enveloped) {
+    pub fn update_enveloped(&self, _guard: &TurnGuard, copy: Enveloped) {
         let keys = call::call_index_keys(&copy.call);
+        let call = Arc::new(copy.call);
         let mut inner = self.locked();
-        if !inner.calls.contains_key(&copy.call.call_ref) {
-            return;
-        }
-        Self::place(&mut inner, &copy.call.call_ref, copy.topology);
-        let released = self.replace_locked(&mut inner, Arc::new(copy.call), keys);
+        let replaced = inner.replace(&call, keys, Envelope::Written(copy.topology));
+        self.publish_uncounted(&inner);
         drop(inner);
-        drop(released);
+        drop(replaced);
     }
 }

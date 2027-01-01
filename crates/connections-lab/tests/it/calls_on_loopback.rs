@@ -4,10 +4,11 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
+use connections_lab::node::clock;
 use serde_json::Value;
 use tokio::time::sleep;
 
-use crate::lab::{clock, served, Lab};
+use crate::lab::{served, Lab};
 
 fn is_whole(call: &Value) -> bool {
     call["producer_verdict"].as_str().is_some_and(|verdict| verdict.starts_with("ok:"))

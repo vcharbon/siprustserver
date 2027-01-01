@@ -20,6 +20,7 @@ use crate::effects::HandlerResult;
 use crate::owners::Owners;
 use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
+use crate::store::TurnGuard;
 use crate::turn_scope::TurnScope;
 
 /// What ends the call, and the call as the turn found it.
@@ -81,20 +82,20 @@ pub(super) fn scope(ctx: &RouterCtx) -> TurnScope {
     TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot()).unfueled()
 }
 
-/// End `call_ref` off the wire at `now_ms`: the ending lands at once, and
-/// the returned future commits it, as [`commit_turn`] states. `label` names
-/// what the turn handled, for a model-invariant violation. The caller holds
-/// the per-call lock.
+/// End `call_ref` off the wire at `now_ms`: the ending lands at once, and the
+/// returned future commits it, as [`commit_turn`] states. `label` names what
+/// the turn handled, for a model-invariant violation.
 pub(super) fn end<'a>(
     ctx: &'a Arc<RouterCtx>,
-    call_ref: &'a str,
+    guard: &'a TurnGuard,
     ending: Ending<'_>,
     caller: Caller,
     now_ms: i64,
     label: &'static &'static str,
 ) -> impl Future<Output = bool> + Send + 'a {
+    let call_ref = guard.call_ref();
     let result = landed(ctx, call_ref, ending, caller, now_ms);
-    commit_turn(ctx, call_ref, result, now_ms, label, None, None)
+    commit_turn(ctx, guard, result, now_ms, label, None, None)
 }
 
 /// The result `ending` lands, enforced and its turn's notes drained.

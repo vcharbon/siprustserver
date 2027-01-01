@@ -312,6 +312,7 @@ impl Owner {
     pub(super) fn complete_non_2xx(&mut self, branch: &str) {
         let (r, t, cr) = match self.clients.get_mut(branch) {
             Some(txn) => {
+                self.done.finished = true;
                 txn.state = TxnState::Completed;
                 if txn.held_cancel.take().is_some_and(|h| h.wire == CancelWire::Held) {
                     self.metrics
@@ -339,6 +340,7 @@ impl Owner {
     /// final up is the caller's: an orphan's has no consumer.
     fn complete_non_invite(&mut self, branch: &str) {
         let Some(txn) = self.clients.get_mut(branch) else { return };
+        self.done.finished = true;
         txn.state = TxnState::Completed;
         txn.retransmit_buf = None;
         txn.ladder = None;

@@ -31,7 +31,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         if sighting.owner == Owner::TxnDuplicate {
             let leg =
                 self.leg_carrying(actor, &inbound).unwrap_or_else(|| "unattributed".to_string());
-            self.repeats.note(&leg, &bytes, self.now_us());
+            self.count_absorbed(&leg, &inbound, &bytes);
             self.record_arrival(
                 &leg,
                 bytes,
@@ -66,7 +66,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 // A repeated 2xx draws its own ACK (§6.3): the seam has already
                 // ruled it visible to the transaction user, so the UAC core owes
                 // one more copy of the ACK it sent.
-                if !self.draw_for_repeat(&message).await {
+                if !self.draw_for_repeat(&message, &step).await {
                     self.end_script(Some(&leg), None);
                     return false;
                 }

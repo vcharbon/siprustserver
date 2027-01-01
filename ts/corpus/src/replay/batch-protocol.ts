@@ -15,7 +15,7 @@
  * these shapes and nothing else. What crosses the wire between a batch
  * process and its client is `@sip/contracts` `Batch`.
  */
-import type { Batch } from "@sip/contracts"
+import type { Batch, Connections } from "@sip/contracts"
 import type { ReplayCli } from "@sip/toolchain"
 import type * as Effect from "effect/Effect"
 
@@ -87,6 +87,8 @@ export interface BatchHost {
   readonly contexts: () => ContextsReport | undefined
   /** Each gate the end read, apart, once `end` resolved; none before, and where the process states none apart. */
   readonly endGates?: () => ReadonlyArray<Gate>
+  /** What became of the parties' connections, once `end` resolved; `undefined` before, and where the lane has none. */
+  readonly connections?: () => Connections.Told | undefined
   /**
    * Reads the end's gates now, asked when no cell runs: over the cells run
    * since the last ask, which neither a later ask nor the end judges again.
@@ -119,6 +121,8 @@ export interface Restood {
 export interface SutHandle {
   /** Where it publishes Prometheus text, where it publishes any. */
   readonly metrics: string | undefined
+  /** What the lane was suspected of as the SUT stood, one line each; absent where nothing looked at it. */
+  readonly suspicions?: ReadonlyArray<string>
   /** The process a managed SUT is now; none for a standing one. */
   readonly pid?: () => number
   /**

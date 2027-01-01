@@ -9,7 +9,7 @@ use super::Runner;
 use crate::close;
 use crate::deviation::StepEffects;
 use crate::plan::{CompiledStep, Discriminator};
-use crate::retransmit::{self, DrawnAck};
+use crate::retransmit::DrawnAck;
 use crate::scripted_final;
 
 impl<'a, 'p> Runner<'a, 'p> {
@@ -164,17 +164,19 @@ impl<'a, 'p> Runner<'a, 'p> {
         let ladder = match step.retransmits.filter(|n| *n > 0) {
             Some(_) if draws.is_some() => None,
             None => None,
-            Some(count) => match retransmit::schedule_of(wire, &step.retransmit_intervals_ms) {
-                Ok(schedule) => Some((schedule, count)),
-                Err(detail) => {
-                    self.instance.fail(Failure::RetransmitLadderRefused {
-                        step: step.id.clone(),
-                        leg: step.leg.clone(),
-                        detail,
-                    });
-                    return false;
+            Some(count) => {
+                match self.repeats.schedule_on(&step.leg, wire, &step.retransmit_intervals_ms) {
+                    Ok(schedule) => Some((schedule, count)),
+                    Err(detail) => {
+                        self.instance.fail(Failure::RetransmitLadderRefused {
+                            step: step.id.clone(),
+                            leg: step.leg.clone(),
+                            detail,
+                        });
+                        return false;
+                    }
                 }
-            },
+            }
         };
         let Some(actor) = self.instance.plan().actor_of_leg(&step.leg).map(str::to_string) else {
             self.instance.fail(Failure::SendFailed {
@@ -252,10 +254,13 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.schedule_ladder(step, &agent, wire, dst, schedule, count);
         }
         if let Some(key) = draws {
-            let ack =
-                DrawnAck { step: step.id.clone(), leg: step.leg.clone(), wire: wire.clone(), dst };
-            // Every copy of the final that arrived while this ACK was HELD is
-            // still owed one (RFC 3261 §13.2.2.4), so the hold releases them all.
+            let ack = DrawnAck {
+                step: step.id.clone(),
+                leg: step.leg.clone(),
+                wire: wire.clone(),
+                dst,
+                declared: step.retransmits.is_some_and(|n| n > 0),
+            };
             let owed = self.drawn.sent(key, ack.clone());
             for _ in 0..owed {
                 if !self.draw_ack(&ack).await {

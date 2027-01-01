@@ -1,5 +1,6 @@
-//! The process's open-descriptor limit: a batch holds several sockets per cell
-//! in flight, so it runs with its soft `RLIMIT_NOFILE` raised to the hard one.
+//! The process's open-descriptor limit: a batch holds several sockets per cell in flight, a
+//! load run a connection per call of a system that opens them so, and each runs with its
+//! soft `RLIMIT_NOFILE` raised to the hard one.
 
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 

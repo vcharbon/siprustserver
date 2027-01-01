@@ -14,10 +14,11 @@ use scenario_harness::legpick::LegInfo;
 use sip_message::preparse::is_invite_request_buffer;
 use sip_message::sniff;
 use sip_net::queue::PacketQueue;
-use sip_net::{UdpEndpoint, UdpPacket};
+use sip_net::{Recipient, UdpEndpoint, UdpPacket};
 use tokio::time::Instant;
 
 use super::datagram::Datagram;
+use super::endpoint::put;
 use super::late_answer::{refuse_cancel, LateReply};
 use super::late_final::Reply;
 use super::registry::SocketRegistry;
@@ -32,7 +33,8 @@ pub const RELEASED_REQUEST: &str = "released-request";
 /// sent, which its hold-back acknowledged, answered or absorbed.
 pub const RELEASED_FINAL: &str = "released-final";
 
-/// One socket's dispatcher: parse the routing key, deliver or count-and-drop.
+/// One socket's dispatcher: parse the routing key, deliver or count-and-drop. What it
+/// answers itself leaves on the connection its request came on (RFC 3261 §18.2.2).
 /// Exits when the endpoint's inbox closes (fabric endpoint dropped) or the
 /// owning [`MuxSocket`] is gone.
 pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc<dyn UdpEndpoint>) {
@@ -40,7 +42,8 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
         let Some(mux) = mux.upgrade() else { return };
         for (datagram, dst) in route(&mux, &pkt) {
             // Best effort, as any UDP send: a lost ACK draws the final again.
-            let _ = mux.endpoint.as_ref().send_to(&datagram, dst).await;
+            let came_on = pkt.connection.filter(|_| dst == pkt.src).map(Recipient::Connection);
+            let _ = put(mux.endpoint.as_ref(), &datagram, dst, came_on.as_ref()).await;
         }
     }
 }

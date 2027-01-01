@@ -13,7 +13,7 @@ use call::Call;
 
 use crate::metrics::Unbacked;
 
-use super::{CallState, CallTopology, PropagateDirection, PutOpts};
+use super::{CallState, CallTopology, PropagateDirection, PutOpts, TurnGuard};
 
 /// What an outbox entry waits for: `peer` applying `at` on `partition`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,12 +28,12 @@ impl CallState {
     /// then, when the call has a backup, [`flush`](Self::flush) into the change
     /// log before any effect of the turn leaves (ADR-0055 §3). `true` when the
     /// write was logged.
-    pub fn write(&self, call: impl Into<Arc<Call>>) -> bool {
+    pub fn write(&self, guard: &TurnGuard, call: impl Into<Arc<Call>>) -> bool {
         let call = call.into();
-        self.update(Arc::clone(&call));
+        self.update(guard, Arc::clone(&call));
         let backed = self.backup_of(&call.call_ref).is_some();
         if backed {
-            self.flush(&call);
+            self.flush(guard, &call);
         }
         backed
     }

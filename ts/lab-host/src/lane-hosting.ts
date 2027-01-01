@@ -13,15 +13,15 @@ const placed = (address: string): boolean => !address.endsWith(":0")
 
 /**
  * The addresses `lane` states it binds or drives, each once and sorted: every
- * element's two sides, the called endpoints' fixed ones, the generator's of a
+ * element's two sides, the endpoints' fixed ones, the generator's of a
  * drawn call, where the rig serves or relays the backend, and those its parts state of its system
  * (`@sip/rig` `Part.addressesOf`).
  */
 export const addressesOf = (lane: LaneView.Hosted): ReadonlyArray<string> => {
-  const { called } = lane.sip
-  const { fuzz } = lane.loaded.lane
+  const { fuzz, sip: { called, caller_addresses = [] } } = lane
   const stated = [
     ...lane.chain.elements.flatMap((element) => [element.caller_side, element.called_side]),
+    ...caller_addresses,
     ...(called.kind === "fixed" ? called.addresses : []),
     ...(fuzz === undefined ? [] : LaneFuzz.addressesOf(fuzz)),
     lane.backendListen,

@@ -21,35 +21,37 @@ use super::responses::build_unborn_503;
 use super::{admit, owed_final, RouterCtx};
 use crate::reaper::discharge_result;
 use crate::rules::relay::rebuild_a_leg_invite;
+use crate::store::TurnGuard;
 
 pub(super) mod stored;
 
-/// Release `call_ref` when its resident record reads ended; `false` when it
-/// is live, or not resident. The caller holds the per-call lock, so the turn
-/// that ended the call is over.
-pub(super) async fn release_if_ended(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
+/// Release `call_ref` when its resident record reads ended; `false` when it is
+/// live, or not resident. `guard` held, the turn that ended the call is over.
+pub(super) async fn release_if_ended(ctx: &Arc<RouterCtx>, guard: &TurnGuard) -> bool {
+    let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return false };
     if call.state != CallModelState::Terminated {
         return false;
     }
     tracing::error!(%call_ref, "the turn that ended the call was cut short: released");
     owed_final::deliver(ctx, &call).await;
-    release_ended(ctx, call_ref, &call).await;
+    release_ended(ctx, guard, &call).await;
     true
 }
 
 /// Release `call_ref`, whose resident record `call` reads ended: its limiter
 /// key, its relay session and the call, deleted at its backup too; a takeover
 /// copy whose primary lives leaves here only, its primary owing the rest.
-pub(super) async fn release_ended(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call) {
+pub(super) async fn release_ended(ctx: &Arc<RouterCtx>, guard: &TurnGuard, call: &Call) {
+    let call_ref = guard.call_ref();
     if leaves_here_only(ctx, call_ref) {
-        release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
+        release_call(ctx, guard, ReleaseKind::SelfRelease { ended: true }).await;
         return;
     }
     ctx.limiter.release(call.limiter.key());
     crate::anchor::release_owed(ctx, call);
-    ctx.state.log_delete(call_ref);
-    release_call(ctx, call_ref, ReleaseKind::Terminated).await;
+    ctx.state.log_delete(guard);
+    release_call(ctx, guard, ReleaseKind::Terminated).await;
 }
 
 /// Whether `call_ref` is a takeover copy whose primary has not departed: its
@@ -91,9 +93,8 @@ pub(super) async fn send_stated_final(
 
 /// Send the caller of the live `call_ref` the final its record states ahead of
 /// the verdict a panicked turn drew: that turn may have panicked behind its
-/// write with the final unsent, and no rule answers her twice. The verdict
-/// goes on past a panic here, which strikes nothing. The caller holds the
-/// per-call lock.
+/// write with the final unsent, and no rule answers her twice. The verdict goes
+/// on past a panic here, which strikes nothing.
 pub(super) async fn answer_ahead_of_the_verdict(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let mut steps = Steps::default();
@@ -101,15 +102,15 @@ pub(super) async fn answer_ahead_of_the_verdict(ctx: &Arc<RouterCtx>, call_ref: 
     steps.close(ctx, call_ref, "the caller's final ahead of a verdict");
 }
 
-/// Release `call_ref`, which neither the rules nor the shared ending could
-/// end, at `now_ms`: its CDR when none is written, her 503 for a caller whose
-/// INVITE has no final, the final its record states otherwise, the releases it
-/// owes, its delete and its runtime state, each a step whatever panicked
-/// before it. A takeover copy whose primary has not departed leaves here only:
-/// a live one with its transactions relinquished, nothing sent, the call being
-/// its primary's. The caller holds the per-call lock; the panics of its steps
-/// strike nothing.
-pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64) {
+/// Release `call_ref`, which neither the rules nor the shared ending could end,
+/// at `now_ms`: its CDR when none is written, her 503 for a caller whose INVITE
+/// has no final, the final its record states otherwise, the releases it owes,
+/// its delete and its runtime state, each a step whatever panicked before it. A
+/// takeover copy whose primary has not departed leaves here only: a live one
+/// with its transactions relinquished, nothing sent, the call being its
+/// primary's. The panics of its steps strike nothing.
+pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, guard: &TurnGuard, now_ms: i64) {
+    let call_ref = guard.call_ref();
     let Some(call) = ctx.state.peek(call_ref) else { return };
     tracing::error!(%call_ref, "no verdict could end the call: released from its record");
     let mut steps = Steps::default();
@@ -122,23 +123,24 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
     send_stated_final(ctx, call_ref, &call, &mut steps).await;
     release_owed(ctx, call_ref, &call, &mut steps).await;
     if !here_only {
-        steps.run(async { ctx.state.log_delete(call_ref) }).await;
+        steps.run(async { ctx.state.log_delete(guard) }).await;
     }
     let kind = match (here_only, live) {
         (true, true) => ReleaseKind::StandDown,
         (true, false) => ReleaseKind::SelfRelease { ended: true },
         (false, _) => ReleaseKind::Terminated,
     };
-    leave(ctx, call_ref, kind, &mut steps).await;
+    leave(ctx, guard, kind, &mut steps).await;
     steps.close(ctx, call_ref, "the release of a call from its record");
 }
 
 /// Release the runtime state of `call_ref` as `kind`, a step of `steps`; one
 /// that panics is taken again with the copy out of the live map.
-async fn leave(ctx: &Arc<RouterCtx>, call_ref: &str, kind: ReleaseKind, steps: &mut Steps) {
-    if !steps.run(release_call(ctx, call_ref, kind)).await {
+async fn leave(ctx: &Arc<RouterCtx>, guard: &TurnGuard, kind: ReleaseKind, steps: &mut Steps) {
+    let call_ref = guard.call_ref();
+    if !steps.run(release_call(ctx, guard, kind)).await {
         ctx.state.drop_local(call_ref);
-        steps.run(release_call(ctx, call_ref, ReleaseKind::Terminated)).await;
+        steps.run(release_call(ctx, guard, ReleaseKind::Terminated)).await;
     }
 }
 

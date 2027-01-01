@@ -32,7 +32,7 @@ async fn heard(state: CallModelState) -> Option<u16> {
     tokio::time::sleep(Duration::from_millis(10)).await;
     ctx.state.create(call, None);
     let released = Instant::now();
-    release_from_record(&ctx, &call_ref, ctx.clock.now_ms()).await;
+    release_from_record(&ctx, &guard, ctx.clock.now_ms()).await;
     drop(guard);
     assert_eq!(node.metrics.handler_panics_total(), 0, "no step panicked");
     let status = first_final(caller.as_ref()).await;

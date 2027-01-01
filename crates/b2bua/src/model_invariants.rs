@@ -2,7 +2,8 @@
 //! checked before the record lands (`router::commit::commit_turn`) when
 //! [`B2buaConfig::model_invariants`](crate::B2buaConfig) is on, and the
 //! defects a turn's notes report (ADR-0052 §8). A violation never stops the
-//! turn: it is kept in the process's record (its first line names the
+//! turn, but for a commit under another call's lock, which is refused
+//! (ADR-0010 X2): it is kept in the process's record (its first line names the
 //! invariant, the turn and the detail, then the call's dump follows), logged
 //! as one error line and counted in `b2bua_model_defects_total{invariant}`.
 //! A harness fails its run from the record.
@@ -81,7 +82,7 @@ pub const INVARIANTS: &[(&str, Check)] = &[
 /// Every name a violation is counted under: each invariant of
 /// [`INVARIANTS`], then each defect a turn reports
 /// ([`crate::turn_notes::DEFECTS`]), in that order.
-pub const NAMES: [&str; 33] = [
+pub const NAMES: [&str; 34] = [
     "dialog-named-once",
     "one-confirmed-dialog-per-leg",
     "confirmed-a-leg-one-dialog",
@@ -115,6 +116,7 @@ pub const NAMES: [&str; 33] = [
     crate::turn_notes::FRAMEWORK_TIMER,
     crate::turn_notes::ONE_INVITE_PER_DIALOG,
     crate::turn_notes::REQUEST_TO_LEG_METHOD,
+    crate::turn_notes::LANDS_UNDER_ITS_LOCK,
 ];
 
 /// Check every invariant on `turn`, reporting each one violated, named with
@@ -150,11 +152,11 @@ pub fn stated_text_skipped(metrics: &B2buaMetrics, call: &Call, detail: &str) {
     report(metrics, name, call, head, detail, || format!("{call:#?}"));
 }
 
-/// One violation of `name` on `call`, headed `head` with `detail`: kept in
-/// the process's record ([`violations`]) under the call's a-leg Call-ID, the
-/// first since the last [`mark`] with the call's `dump`, a later one as its
-/// one line, once per name, detail and call, at most [`KEPT_AFTER_FIRST`] of
-/// them; logged as one error line; counted on `metrics`. The turn goes on.
+/// One violation of `name` on `call`, headed `head` with `detail`: kept in the
+/// process's record ([`violations`]) under the call's a-leg Call-ID, the first
+/// since the last [`mark`] with the call's `dump`, a later one as its one line,
+/// once per name, detail and call, at most [`KEPT_AFTER_FIRST`] of them; logged
+/// as one error line; counted on `metrics`.
 fn report(
     metrics: &B2buaMetrics,
     name: &'static str,

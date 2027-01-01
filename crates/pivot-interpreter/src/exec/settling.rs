@@ -52,7 +52,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
         if sighting.owner == Owner::TxnDuplicate {
-            self.repeats.note(&leg, &bytes, self.now_us());
+            self.count_absorbed(&leg, &inbound, &bytes);
             self.record_arrival(
                 &leg,
                 bytes,
@@ -77,7 +77,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 None,
                 Some(&note),
             );
-            self.draw_for_repeat(&message).await;
+            self.draw_for_repeat(&message, &step).await;
             return;
         }
         if let Some((leg, verdict)) = self.dialog_verdict(actor, &inbound, &message) {

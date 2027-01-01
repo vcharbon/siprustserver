@@ -165,6 +165,25 @@ pub(super) enum Timer {
     EventRetry,
 }
 
+impl Timer {
+    /// The transaction it is of, none for the backlog's.
+    pub(super) fn of(&self) -> Option<TxnRef<'_>> {
+        match self {
+            Timer::ClientRetransmit(branch)
+            | Timer::ClientTimeout(branch)
+            | Timer::FirstResponse(branch)
+            | Timer::AckBound(branch, _)
+            | Timer::CancelRetransmit(branch) => Some(TxnRef::Client(branch)),
+            Timer::ServerRetransmit(key)
+            | Timer::Trying(key, _)
+            | Timer::CallOver(key, _)
+            | Timer::CancelBound(key, _) => Some(TxnRef::Server(key.id())),
+            Timer::Cleanup(id) => Some(id.as_ref()),
+            Timer::EventRetry => None,
+        }
+    }
+}
+
 /// Wire status of the CANCEL datagram parked on its INVITE client txn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CancelWire {

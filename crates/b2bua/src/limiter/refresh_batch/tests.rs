@@ -305,9 +305,9 @@ async fn a_request_with_no_answer_is_sent_again_at_the_next_tick() {
     assert_eq!(r.batch.due(), 3);
     assert_eq!(r.metrics.limiter().refresh_retries_total(), 2);
     advance(TICK).await;
-    assert_eq!(r.requests()[1], ids(&["a", "b"]), "the oldest keys first, again");
+    assert_eq!(r.requests()[1], ids(&["c"]), "the key not sent yet first");
     advance(TICK).await;
-    assert_eq!(r.requests()[2..], [ids(&["a", "b"]), ids(&["c"])]);
+    assert_eq!(r.requests()[2..], [ids(&["a"]), ids(&["b"]), ids(&["c"])]);
     assert_eq!(r.batch.due(), 0);
 }
 

@@ -294,7 +294,7 @@ impl Owner {
         // ── CANCEL ─────────────────────────────────────────────────────────────
         if req.method() == Method::Cancel {
             let cancel = self.stamp(req, src, home).request;
-            self.handle_cancel(homes, cancel, (src, home), Some(datagram)).await;
+            Box::pin(self.handle_cancel(homes, cancel, (src, home), Some(datagram))).await;
             return;
         }
 
@@ -335,14 +335,12 @@ impl Owner {
         let Some(id) = ServerTxnId::of_request(&req) else { return };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
-        let held = if is_invite {
+        if is_invite {
             match self.judge_new_invite((homes, home), &req, toward.clone()).await {
                 NewInvite::Refused => return,
-                NewInvite::Admitted { held } => held,
+                NewInvite::Admitted { held } => self.done.held = held,
             }
-        } else {
-            None
-        };
+        }
 
         // ── New server transaction ─────────────────────────────────────────────
 
@@ -367,12 +365,15 @@ impl Owner {
         };
         let zone = self.zone.clone();
         self.open_txn_with(head, |txn| {
-            txn.held = held;
             txn.back = toward.back();
             txn.zone = zone;
             txn.copies = Some(copies);
             txn.arrived_at = arrived;
         });
+        let held = self.done.held.take();
+        if let Some(txn) = self.server_mut(id) {
+            txn.held = held;
+        }
         if unattributed {
             self.unattributed.opened(req.call_id().as_str(), id.to_key());
         }

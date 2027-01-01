@@ -1,8 +1,8 @@
 /**
  * `siprig-fuzz`, the entry point of a fuzz job (`fuzz-job.ts`): calls drawn
  * from a seed (docs/testing/callfuzz.md) on one lane of the pack `SIPRIG_PACK`
- * names, or of the workspace `SIPRIG_WORKSPACE` names, whose file says where
- * its system sends them (`[fuzz]`).
+ * names, or of the workspace `SIPRIG_WORKSPACE` names, whose file says how
+ * they run there (`[fuzz]`).
  *
  *   siprig-fuzz --lane <id> [--calls <n>] [--cps <n>] [--cells <words>] [--seed <seed>] [--audio] [--job <id>]
  *
@@ -20,7 +20,6 @@ import { Jobs, SchemaState, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
-import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
@@ -32,20 +31,13 @@ import { runnerBinaryOf } from "./base-hosted-lane.ts"
 import { BIN_DIR_VARIABLE, deploymentOf, replayBinaryOf } from "./base-lane-hosting.ts"
 import { CHECKOUT, LAB, sessionsOf } from "./base-site-pack.ts"
 import { apply, of, PACK_VARIABLE, packDirOf } from "./base-workspace.ts"
-import { FUZZ_BIN_VARIABLE, FuzzGenerator } from "./fuzz-generator.ts"
+import { FuzzGenerator } from "./fuzz-generator.ts"
 import { FuzzJob, VERB } from "./fuzz-job.ts"
 import { FuzzLane } from "./fuzz-lane.ts"
 
 const refused = (error: string | { readonly message: string }) => Console.error(`${VERB}: ${typeof error === "string" ? error : error.message}`)
 
-const absent = (binaries: FuzzGenerator.Binaries) =>
-  Effect.gen(function*() {
-    const fs = yield* FileSystem.FileSystem
-    for (const file of [binaries.generator, binaries.reader]) {
-      if (!(yield* fs.exists(file))) return `there is no binary ${file}: build callfuzz-load and callfuzz, or name their directory with ${FUZZ_BIN_VARIABLE}`
-    }
-    return undefined
-  })
+const saying = ({ detail, next }: FuzzLane.Refused) => new Error(`${detail}. ${next}`)
 
 const command = Command.make("siprig-fuzz", {
   lane: Flag.string("lane").pipe(Flag.withDescription("The lane to call")),
@@ -78,10 +70,8 @@ const command = Command.make("siprig-fuzz", {
         const found = LaneCatalog.find(catalog, lane)
         if (found === undefined) return yield* Effect.fail(new Error(LaneCatalog.unloadedRefusal(catalog, lane) ?? `there is no lane ${lane} (lanes: ${LaneCatalog.ids(catalog).join(", ")})`))
         const fuzzed = FuzzLane.fuzzedOf(found)
-        if (Result.isFailure(fuzzed)) return yield* Effect.fail(new Error(`${fuzzed.failure.detail}. ${fuzzed.failure.next}`))
-        const binaries = FuzzGenerator.binariesOf(process.env, CHECKOUT)
-        const missing = yield* absent(binaries)
-        if (missing !== undefined) return yield* Effect.fail(new Error(missing))
+        if (Result.isFailure(fuzzed)) return yield* Effect.fail(saying(fuzzed.failure))
+        const binaries = yield* Effect.mapError(FuzzGenerator.programsOf(fuzzed.success, FuzzGenerator.binariesOf(process.env, CHECKOUT), process.env["PATH"] ?? ""), saying)
         const deployment = deploymentOf(catalog, {
           replay: replayBinaryOf(process.env, CHECKOUT),
           runner: runnerBinaryOf(process.env, process.env[BIN_DIR_VARIABLE], CHECKOUT)

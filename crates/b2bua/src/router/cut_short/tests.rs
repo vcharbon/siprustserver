@@ -48,7 +48,7 @@ async fn released(primary: &str, state: CallModelState, placed: fn(&Node, &str))
     assert!(stored(&node, role, &call_ref).await, "the store holds a body");
 
     let guard = ctx.state.lock(&call_ref).await;
-    release_from_record(&ctx, &call_ref, ctx.clock.now_ms()).await;
+    release_from_record(&ctx, &guard, ctx.clock.now_ms()).await;
     drop(guard);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!ctx.state.contains(&call_ref), "the call left");

@@ -121,9 +121,18 @@ mod s12_tests;
 
 #[cfg(test)]
 mod s13_tests;
+#[cfg(test)]
+mod stated_answer_tests;
 
 #[cfg(test)]
 mod frame_cap_tests;
+#[cfg(test)]
+mod panicked_entry_tests;
+#[cfg(test)]
+mod rewritten_entry_tests;
+
+#[cfg(test)]
+mod reused_ref_tests;
 
 #[cfg(test)]
 mod bootstrap_link_rate_tests;

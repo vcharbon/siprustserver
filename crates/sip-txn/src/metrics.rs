@@ -143,6 +143,8 @@ pub(crate) struct MetricsInner {
     /// Inbound datagrams the parser panicked on and the layer dropped: each
     /// one is a parser defect.
     pub parse_panics: AtomicU64,
+    /// Turns of the owner loop that panicked, each cut short.
+    pub turn_panics: AtomicU64,
     /// Non-INVITE server transactions forgotten unanswered at the consumer's
     /// request ([`TransactionLayer::forget_unanswered`](crate::TransactionLayer::forget_unanswered)):
     /// one per request copy the consumer discarded before answering it.
@@ -220,6 +222,7 @@ impl MetricsInner {
             parse_refusals_answered: AtomicU64::new(0),
             parse_refusals_capped: AtomicU64::new(0),
             parse_panics: AtomicU64::new(0),
+            turn_panics: AtomicU64::new(0),
             unanswered_forgotten: AtomicU64::new(0),
             released_unanswered_forgotten: AtomicU64::new(0),
             released_unanswered_invites_answered: AtomicU64::new(0),

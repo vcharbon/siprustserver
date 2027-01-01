@@ -8,6 +8,7 @@ use sip_retransmit::Schedule;
 use tokio::time::Instant;
 
 use super::{PendingRepeat, Runner};
+use crate::gate::Inbound;
 use crate::plan::CompiledStep;
 use crate::retransmit::DrawnAck;
 use crate::scope::Finding;
@@ -44,21 +45,26 @@ impl<'a, 'p> Runner<'a, 'p> {
         );
         self.repeats.answered(&ack.leg, &ack.wire, self.now_us());
         self.repeats.note(&ack.leg, &ack.wire, self.now_us());
+        self.repeats.reacked(&ack.step, &ack.leg, self.now_us());
         true
     }
 
-    /// A repeat of a 2xx draws the ACK an auto step already sent for it, where
-    /// the document declared that ladder. Every other repeat draws nothing.
-    pub(super) async fn draw_for_repeat(&mut self, message: &SipMessage) -> bool {
+    /// A repeat of the 2xx the step `repeated` took draws the ACK an auto step
+    /// already sent for it (RFC 3261 §13.2.2.4), unless the document states the
+    /// repeats and no ACK of them: the caller it models sends one.
+    pub(super) async fn draw_for_repeat(&mut self, message: &SipMessage, repeated: &str) -> bool {
         let SipMessage::Response(response) = message else { return true };
         let Some(key) = ack_key_of_final(response) else { return true };
         let Some(ack) = self.drawn.repeat_sighted(key) else { return true };
+        if !ack.declared && self.repeats.declared_for(repeated) > 0 {
+            return true;
+        }
         self.draw_ack(&ack).await
     }
 
-    /// Book a send step's declared retransmission ladder (§6.9): `count` more
-    /// copies of the same bytes, each at the instant `schedule` paces it, counting
-    /// from the copy just sent. The loop emits them; nothing here waits.
+    /// Book a send step's declared retransmission ladder (§6.9): `count` more copies of the
+    /// same bytes, each at the instant `schedule` paces it, counting from the copy just sent,
+    /// or none where `schedule` has no rung. The loop emits them; nothing here waits.
     ///
     /// The peer stays RFC-compliant while it does it — the copies are identical,
     /// and the intervals are the RFC's own — and each one is recorded pointing
@@ -77,8 +83,6 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) {
         let mut at = Instant::now();
         for n in 1..=count {
-            // `schedule_of` refuses a class with no rung, so every rung a
-            // declared count names has its wait.
             let Some(wait) = schedule.interval(n) else { break };
             at += wait;
             self.pending_repeats.push(PendingRepeat {
@@ -134,6 +138,17 @@ impl<'a, 'p> Runner<'a, 'p> {
         }
     }
 
+    /// Count a copy of `bytes` the transaction layer absorbs on `leg`: on the ladder of the
+    /// step that claimed the message, else, where the leg carries it once, as the system's
+    /// fault by name.
+    pub(super) fn count_absorbed(&mut self, leg: &str, inbound: &Inbound, bytes: &[u8]) {
+        let claimed = self.repeats.note(leg, bytes, self.now_us());
+        if claimed.is_none() && self.repeats.sent_once(leg, bytes) {
+            let (leg, arrived) = (leg.to_string(), inbound.arrived());
+            self.instance.fail(Failure::CopyOverConnection { leg, arrived });
+        }
+    }
+
     /// The ladders the run counted (§6.9), into the verdict — and a ladder that
     /// is not the one its emitter owed is a failure, on every lane: a
     /// retransmission count is a protocol fact, never a lane's vocabulary.
@@ -150,14 +165,14 @@ impl<'a, 'p> Runner<'a, 'p> {
 }
 
 /// The dialog an auto ACK step's DRAWN ladder is keyed on (§6.3), or `None`
-/// wherever a count is not drawn.
+/// wherever no copy is drawn.
 ///
-/// Three conditions, and each is the ruling's: only an ACK's count is drawn
-/// (every other message has an RFC ladder to ride), only an `auto` step's is
-/// (the stack owns the ACK), and only one the document MARKS with `cseq` (§6.3
-/// — a count is measured against the repeats of one transaction's final).
+/// Three conditions: only an ACK is drawn (every other message has an RFC
+/// ladder to ride), only an `auto` step's is (the stack owns the ACK), and only
+/// one the document MARKS with `cseq` (§6.3 — a copy answers a repeat of one
+/// transaction's final).
 pub(super) fn drawn_key(step: &CompiledStep, message: &SipMessage) -> Option<AckKey> {
-    if !step.auto || step.msg.cseq.is_none() || step.retransmits.is_none_or(|n| n == 0) {
+    if !step.auto || step.msg.cseq.is_none() {
         return None;
     }
     match message {
