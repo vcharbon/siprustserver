@@ -38,7 +38,7 @@ use super::declined::{Declined, Own};
 use super::dialog::{Change, Dialog};
 pub use super::outcome::{Act, Start, Stated};
 use super::plan::{LegPlan, Played};
-use super::secure::KeyFault;
+use super::secure::{negotiates, KeyFault};
 
 /// The words of a stream's reason for not playing where its leg did not
 /// negotiate its payload type.
@@ -223,6 +223,9 @@ impl LegFold {
             }
             Change::None => Vec::new(),
         };
+        if !negotiates(wire) {
+            return acts;
+        }
         self.answered(wire, now_ms, &mut acts);
         if dir == Dir::In {
             self.declined.heard(wire);

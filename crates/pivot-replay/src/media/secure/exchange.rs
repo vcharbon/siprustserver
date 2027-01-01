@@ -111,7 +111,7 @@ pub(super) struct Crossed {
 /// Whether the description of `wire` may be an offer or an answer: in any
 /// other method it states a capability (RFC 3261 §11.2, §13.2.1, RFC 3262 §5,
 /// RFC 3311 §5).
-pub(super) fn negotiates(wire: &[u8]) -> bool {
+pub(in crate::media) fn negotiates(wire: &[u8]) -> bool {
     let method = sniff::cseq_method_token(wire);
     matches!(method.as_deref(), Some("INVITE" | "ACK" | "PRACK" | "UPDATE"))
 }

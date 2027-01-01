@@ -23,6 +23,7 @@ mod writer;
 
 pub(super) use description::is_secured;
 pub(super) use ends::Ends;
+pub(super) use exchange::negotiates;
 pub(super) use judged::{failures, key_refused};
 pub(super) use leg::Secured;
 use plain::Plain;
