@@ -54,6 +54,28 @@ async fn a_statement_queued_before_an_arrival_acts_before_it() {
     hands.relay.close().await.unwrap();
 }
 
+/// So it does when the datagram is at the port still, its port's task not
+/// having read it, as the statement is taken.
+#[tokio::test(start_paused = true)]
+async fn a_statement_queued_before_an_arrival_left_unread_acts_before_it() {
+    let port = crate::plain::FIRST_PORT;
+    let hands = Hands::new(Ways { dated: true, unawaited: Some(port), ..Ways::default() });
+    hands.call(SESSION, [ALICE, BOB]).await;
+    advance_settled(MS).await;
+    let moved = FarAddress::new(ALICE_MOVED.parse().unwrap());
+    queued_before(hands.relay.expect_far(SESSION, Side::A, moved), || {
+        hands.put(port, ALICE_MOVED, 7);
+    })
+    .await
+    .unwrap();
+    advance_settled(MS).await;
+
+    let report = hands.relay.query(SESSION).await.unwrap().unwrap();
+    let side_a = report.side(Side::A).unwrap().counters;
+    assert_eq!((side_a.received.packets, side_a.dropped_strict_source), (1, 0));
+    hands.relay.close().await.unwrap();
+}
+
 /// The ports date nothing, as sockets do: what waits there when Bob is stated
 /// elsewhere came from where he was, and goes to Alice.
 #[tokio::test(start_paused = true)]
