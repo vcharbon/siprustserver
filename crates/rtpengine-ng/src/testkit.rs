@@ -340,14 +340,16 @@ fn delete(session: &str, tag: Option<&str>) -> Vec<u8> {
     format!("d7:call-id{}7:command6:delete12:delete delayi0e{tag}e", string(session)).into_bytes()
 }
 
+/// The profile of a side described, and the tag and the suite of each key.
+pub type SideSaid = (Option<Profile>, Vec<(u32, String)>);
+
 /// What a reply says, but for what each relay draws: its ports and its keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     pub result: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
-    /// The profile of the side described, and the tag and suite of each key.
-    pub side: Option<(Option<Profile>, Vec<(u32, String)>)>,
+    pub side: Option<SideSaid>,
     /// Whether the names listed hold the call's.
     pub lists: Option<bool>,
     /// Whether it carries statistics.
