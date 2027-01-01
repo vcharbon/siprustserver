@@ -394,8 +394,12 @@ fn body(
         _ => None,
     };
     let finished = run.finish(ran, http_epoch_ms, wire)?;
-    match hung_up {
-        Some(open) => Err(stopped(&open)),
+    if let Some(open) = hung_up {
+        return Err(stopped(&open));
+    }
+    let cut_off = parties.filter(|_| !finished.passed());
+    match cut_off.and_then(|parties| parties.had_none_for(&binder.recorded_entries())) {
+        Some(environment) => Err(environment),
         None => Ok(finished),
     }
 }

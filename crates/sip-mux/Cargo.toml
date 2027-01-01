@@ -21,6 +21,8 @@ rfc-rules = { path = "../rfc-rules" }
 scenario-harness = { path = "../scenario-harness" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The process's limit of open files, raised.
+rustix = { version = "1", features = ["process"] }
 sip-clock = { path = "../sip-clock" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 sip-net = { path = "../sip-net" }

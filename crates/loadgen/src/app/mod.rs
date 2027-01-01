@@ -397,18 +397,19 @@ fn lost_messages(outcomes: &OutcomeSink) -> String {
     }
 }
 
-/// The connections the system opened to a party that does not listen, and those this side
-/// did not take for a limit of its own, as the run's last line states them; empty when
-/// there is none.
+/// The connections that came to carry no SIP, as the run's last line states them: those the
+/// system opened to a party that does not listen, those not secured, those this side did not
+/// take for a limit of its own, and its attempts to take one with no descriptor left. Empty
+/// when there is none.
 fn refused_connections(view: &RunView) -> String {
-    let refused = match view.refused_connections() {
-        0 => String::new(),
-        n => format!(", {n} connections REFUSED by a party that does not listen"),
-    };
-    match view.core.turned_away() {
-        0 => refused,
-        n => format!("{refused}, {n} connections TURNED AWAY by a limit of the generator's own"),
-    }
+    let told = [
+        (view.refused_connections(), "connections REFUSED by a party that does not listen"),
+        (view.unsecured_connections(), "connections of the system NOT SECURED"),
+        (view.core.turned_away(), "connections TURNED AWAY by a limit of the generator's own"),
+        (view.core.accept_failures(), "FAILED attempts to take a connection, no descriptor left"),
+    ];
+    let told = told.into_iter().filter(|(count, _)| *count > 0);
+    told.map(|(count, what)| format!(", {count} {what}")).collect()
 }
 
 /// A short, stable label for the run's egress policy (the `meta.egress` field of

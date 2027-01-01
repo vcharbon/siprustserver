@@ -11,9 +11,10 @@ use std::sync::Arc;
 use pivot_interpreter::HangUp;
 use sip_clock::Clock;
 pub use sip_mux::connections::PartySpec;
-use sip_mux::connections::{ConnectionEvent, ConnectionLog, OverConnections};
+use sip_mux::connections::{ConnectionLog, Happened, OverConnections};
 use sip_mux::MuxCore;
 use sip_net::SignalingNetwork;
+use sip_net_testkit::RecordedSipEntry;
 
 use crate::Failure;
 
@@ -64,7 +65,7 @@ impl Parties {
     /// Resolves once the run may place its calls: its first cell waits for every party to be
     /// connected, as the batch's start does, and those beside it wait for that one. Where a
     /// party did not connect in time, each of them fails as the first, until all are
-    /// connected. Nobody waits for a connection lost later in the run.
+    /// connected and taken up. Nobody waits for a connection lost later in the run.
     pub async fn ready(&self, hangup: &HangUp) -> Result<(), Failure> {
         tokio::select! {
             stood = self.stood() => stood.map_err(fault),
@@ -76,7 +77,7 @@ impl Parties {
         let mut began = self.began.lock().await;
         let stood = match began.take() {
             None => self.over.opened().await.map_err(|e| e.to_string()),
-            Some(Err(_)) if self.over.not_open().is_empty() => Ok(()),
+            Some(Err(_)) if self.over.not_taken_up().is_empty() => Ok(()),
             Some(stood) => stood,
         };
         *began = Some(stood.clone());
@@ -94,9 +95,9 @@ impl Parties {
         self.log.left_out()
     }
 
-    /// Writes in `bundle` the events from `since` on of the connections of those parties
-    /// that are bound at one of `addresses`, if there are any, and last how many more than
-    /// `left_out` the batch left out since.
+    /// Writes in `bundle` the events of the connections of those parties that are bound at one
+    /// of `addresses`, from `since` on and before it the end of each one down as it began, if
+    /// there are any, and last how many more than `left_out` the batch left out since.
     pub fn write_met(
         &self,
         bundle: &Path,
@@ -104,15 +105,12 @@ impl Parties {
         since: i64,
         left_out: u64,
     ) -> Result<(), Failure> {
-        let (events, left_out_by_now) = self.log.events();
-        let met =
-            |event: &&ConnectionEvent| event.at_ms >= since && addresses.contains(&event.party);
-        let mut lines: String = events
+        let met = self.log.met(addresses, since);
+        let mut lines: String = met
             .iter()
-            .filter(met)
             .map(|event| serde_json::to_string(event).unwrap_or_default() + "\n")
             .collect();
-        if let more @ 1.. = left_out_by_now.saturating_sub(left_out) {
+        if let more @ 1.. = self.log.left_out().saturating_sub(left_out) {
             lines += &format!("{{\"leftOut\":{more}}}\n");
         }
         if lines.is_empty() {
@@ -121,11 +119,34 @@ impl Parties {
         written(&bundle.join(CONNECTIONS_FILE), &lines)
     }
 
+    /// The first message of `sent`, a cell's wire, that a party had no connection to send on,
+    /// as the environment's failure: to whom, and how the connection it had none in place of
+    /// ended. A cell that failed without it is the system's to answer for.
+    pub fn had_none_for(&self, sent: &[RecordedSipEntry]) -> Option<Failure> {
+        sent.iter().find_map(|message| {
+            let at_ms = i64::try_from(message.sent_ms).unwrap_or(i64::MAX);
+            let (party, to) = (message.from, message.to);
+            let loss = self.log.had_no_connection((party, to), &message.raw, at_ms)?;
+            let line = String::from_utf8_lossy(&message.raw);
+            let line = line.lines().next().unwrap_or_default();
+            let down_ms = at_ms.saturating_sub(loss.at_ms);
+            let again = match loss.again_after_ms {
+                Some(after) => format!("open again after {after} ms"),
+                None => "not open again yet".to_string(),
+            };
+            let ended = how(loss.ended);
+            Some(fault(format!(
+                "{party} had no connection to {to} as it sent {line:?}: {ended} {down_ms} ms before, {again}"
+            )))
+        })
+    }
+
     /// Writes every event so far in `work_dir`, and tells what the batch's end states: how
     /// many connections the parties opened, each one of those lost, and how many the system
     /// asked of a party that does not listen. Beside them, where there are any: the
-    /// connections not open now, how many events the file leaves out, and how many of the
-    /// system's connections `core` turned away for a limit of this side.
+    /// connections not open now, how many events the file leaves out, how many of the
+    /// system's connections were not secured, for each reason, how many `core` turned away
+    /// for a limit of this side, and how often it could take none for want of a descriptor.
     pub fn told(&self, work_dir: &Path, core: &MuxCore) -> Result<serde_json::Value, Failure> {
         let turned_away = core.turned_away();
         written(&work_dir.join(CONNECTIONS_FILE), &self.log.lines(turned_away))?;
@@ -138,12 +159,29 @@ impl Parties {
         if !not_open.is_empty() {
             told["notOpen"] = serde_json::json!(not_open);
         }
-        for (name, count) in [("leftOut", self.log.left_out()), ("turnedAway", turned_away)] {
+        let unsecured = self.log.unsecured();
+        if !unsecured.is_empty() {
+            told["unsecured"] = serde_json::json!(unsecured);
+        }
+        for (name, count) in [
+            ("leftOut", self.log.left_out()),
+            ("turnedAway", turned_away),
+            ("acceptFailures", core.accept_failures()),
+        ] {
             if count > 0 {
                 told[name] = serde_json::json!(count);
             }
         }
         Ok(told)
+    }
+}
+
+/// How a connection ended, in words.
+fn how(ended: Happened) -> &'static str {
+    match ended {
+        Happened::Closed => "closed by the other end",
+        Happened::Broken => "broken",
+        _ => "let go by the party",
     }
 }
 

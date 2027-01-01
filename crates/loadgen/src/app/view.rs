@@ -34,6 +34,8 @@ impl RunView {
         let canaries = Canaries {
             connections_refused: self.refused_connections(),
             connections_turned_away: self.core.turned_away(),
+            connections_unsecured: self.unsecured_connections(),
+            accept_failures: self.core.accept_failures(),
             ..mux_canaries(&self.core)
         };
         let mut idx = self.reporter.build_index(meta, canaries);
@@ -47,6 +49,12 @@ impl RunView {
     /// How many times the system connected to a party that does not listen.
     pub(super) fn refused_connections(&self) -> u64 {
         self.connections.as_ref().map_or(0, |log| log.refused())
+    }
+
+    /// How many connections the system opened were not secured, for no limit of this side.
+    pub(super) fn unsecured_connections(&self) -> u64 {
+        let of = |log: &Arc<ConnectionLog>| log.unsecured().values().sum();
+        self.connections.as_ref().map_or(0, of)
     }
 
     /// The headline figures as of now.

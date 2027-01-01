@@ -5005,6 +5005,7 @@ dependencies = [
  "metric-values",
  "regex",
  "rfc-rules",
+ "rustix",
  "scenario-harness",
  "serde",
  "serde_json",

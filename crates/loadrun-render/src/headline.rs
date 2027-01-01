@@ -120,6 +120,15 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
         let own = flagged("turned away by a limit of the generator", c.connections_turned_away);
         rows.push(("generator's connections", own));
     }
+    if c.connections_unsecured > 0 {
+        let unsecured = flagged("the SUT opened and did not secure", c.connections_unsecured);
+        rows.push(("handshakes", unsecured));
+    }
+    if c.accept_failures > 0 {
+        let failed =
+            flagged("attempts to take a connection, no descriptor left", c.accept_failures);
+        rows.push(("generator's descriptors", failed));
+    }
     out.push_str("<h2>Headline</h2><table>");
     for (label, value) in rows {
         let _ = write!(out, "<tr><th>{label}</th><td>{value}</td></tr>");

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_clock::Clock;
-use sip_net::stream::{DoorLimits, Rate, Securing, StreamLimits};
+use sip_net::stream::{DoorLimits, Insecure, Rate, Securing, StreamLimits};
 use sip_net::{
     BindError, BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint, UndeliveredPacket,
 };
@@ -67,6 +67,10 @@ const LIMITS: StreamLimits = StreamLimits {
     },
     ..StreamLimits::DEFAULT
 };
+
+/// Why a connection the system opened is not secured that are limits or faults of this side,
+/// counted with those it turns away.
+pub(crate) const OWN_LIMITS: [Insecure; 3] = [Insecure::Crowded, Insecure::Slow, Insecure::Fault];
 
 /// How long the parties have to be connected before the first call of a run.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(30);
@@ -143,6 +147,12 @@ impl OverConnections {
         self.log.not_open(&self.kept(), Duration::ZERO)
     }
 
+    /// Those of the bound parties' that are not open, or not for as long as the system has to
+    /// take them up.
+    pub fn not_taken_up(&self) -> Vec<NotOpen> {
+        self.log.not_open(&self.kept(), TAKEN_UP_WITHIN)
+    }
+
     /// Resolves once every connection the bound parties keep is open and taken up. An error
     /// states each one that is not, and why.
     pub async fn opened(&self) -> std::io::Result<()> {
@@ -178,7 +188,10 @@ impl SignalingNetwork for OverConnections {
         let securing = Arc::new(log::Noting::new(party.clone(), self.log.clone()));
         let limits = StreamLimits { max_queued: opts.queue_max, ..LIMITS };
         let opts = BindStreamOpts::new(opts).with_limits(limits).secured_by(securing);
-        self.fabric.bind_stream(opts).await
+        let endpoint = self.fabric.bind_stream(opts).await?;
+        let (log, at) = (self.log.clone(), party.at);
+        endpoint.install_unreached_tap(Arc::new(move |unsent| log.never_left(at, &unsent.message)));
+        Ok(endpoint)
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

@@ -215,9 +215,17 @@ pub struct Canaries {
     /// Connections the SUT opened to a party that takes none, each refused.
     #[serde(default)]
     pub connections_refused: u64,
-    /// Connections the SUT opened that the generator closed for a limit of its own.
+    /// Connections the generator closed for a limit of its own.
     #[serde(default)]
     pub connections_turned_away: u64,
+    /// Connections the SUT opened that were not secured, for a reason that is no limit of the
+    /// generator's: a certificate it refused, a handshake the SUT left.
+    #[serde(default)]
+    pub connections_unsecured: u64,
+    /// How many times the generator could take no connection, for want of a descriptor:
+    /// attempts, one that waits being tried again.
+    #[serde(default)]
+    pub accept_failures: u64,
     /// Calls that reached the ring→answer step (the 18x-delivery denominator).
     pub ringing_expected: u64,
     /// Of those, how many saw the 18x ringing provisional (numerator). A dropped
@@ -422,6 +430,8 @@ mod tests {
                 late_answered: 2,
                 connections_refused: 1,
                 connections_turned_away: 2,
+                connections_unsecured: 3,
+                accept_failures: 7,
                 ringing_expected: 1185,
                 ringing_received: 1184,
             },

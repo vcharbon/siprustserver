@@ -30,7 +30,6 @@ pub mod hosted;
 pub mod http_stub;
 pub mod lanes;
 pub mod media;
-pub mod nofile;
 pub mod numbers;
 pub mod plain;
 pub mod plain_batch;
@@ -45,6 +44,8 @@ pub mod tail;
 pub mod terminated;
 pub mod verdict;
 pub mod verifications;
+
+pub use sip_mux::nofile;
 
 /// Runs one spec of the binary with nothing registered: its case on the
 /// simulated lane against the plain system ([`plain::PlainB2bua`]).
