@@ -6,12 +6,14 @@
 //! rewrite goes through a byte substitution that keeps the width: same-width
 //! fakes keep the hex the same length. A byte the substitution leaves keeps
 //! its own hex characters; a rewritten one takes the case the payload was
-//! written in. A hex payload that decodes to no text ([`is_text`]) is binary
-//! the anonymiser does not understand, redacted to zeros ([`redacted`]).
+//! written in. A payload the tool does not read, one that decodes to no text
+//! ([`is_text`]) among them, is redacted whole where it stands ([`sites`]).
 
 use std::ops::Range;
 
 use crate::rewrite::params;
+
+pub(crate) mod sites;
 
 /// One User-to-User payload, its quotes left out, and how it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,11 +148,6 @@ pub fn is_text(bytes: &[u8]) -> bool {
     let body =
         bytes.get(1..).filter(|_| bytes.first().is_some_and(|b| !printable(b))).unwrap_or(bytes);
     !body.is_empty() && body.iter().all(printable)
-}
-
-/// The payload redacted: every hex digit `0`, its width kept.
-pub fn redacted(hex: &str) -> String {
-    "0".repeat(hex.len())
 }
 
 /// Every maximal ASCII digit run of the decoded payload, in order.

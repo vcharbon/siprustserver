@@ -119,14 +119,12 @@ fn harvest_text(raw: &[u8], types: &BodyTypes, wire: impl Fn(&str) -> Vec<u8>) -
 /// its own kind so that entry boundaries follow that header's folding rule,
 /// and every other header (vendor `P-*`, unknown names, the route set) by a
 /// URI scan of its value; a vendor header's quoted strings are display
-/// names, masked like them, and its non-ASCII words free text. A quoted
-/// User-to-User payload is no display name.
+/// names, masked like them, and its non-ASCII words free text.
 fn harvest_headers(headers: &[sip_message::SipHeader], out: &mut Harvested) {
     names::harvest(headers, &mut out.names);
     for h in headers {
         if let HeaderName::Other(name) = HeaderName::of(&h.name) {
-            let payload = name.as_str().eq_ignore_ascii_case("User-to-User");
-            if !payload && !names::vocabulary_header(name.as_str()) {
+            if !names::vocabulary_header(name.as_str()) {
                 vendor(h.value.as_str(), out);
             }
         }

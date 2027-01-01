@@ -5,7 +5,8 @@
 //! sess-version), no part of an address literal (the address class reads
 //! those), and none the number pass wrote, inside a name the names pass
 //! wrote, or zeros only. A percent escape's hex digits belong to no run, and a
-//! User-to-User payload's hex is read decoded, by the number check.
+//! User-to-User payload, its parameters left out, is the number check's, read
+//! decoded.
 
 use std::collections::HashSet;
 
@@ -13,13 +14,13 @@ use crate::anonymize::Fakes;
 use crate::identities::PHONE_WIDTH;
 use crate::plan::MIN_KEY_WIDTH;
 use crate::rewrite::addresses;
-use crate::rewrite::fields::header_name;
 use crate::rewrite::fields::{digit_runs, is_counter};
-use crate::rewrite::identifiers::{is_identifier, param_name};
+use crate::rewrite::identifiers::is_identifier;
 
 /// The distinct unexplained digit runs of `raw`.
 pub(super) fn unexplained(raw: &[u8], fakes: &Fakes) -> HashSet<Vec<u8>> {
     let literals = addresses::literals(raw);
+    let payloads = crate::uui::sites::payload_spans(raw);
     let mut out = HashSet::new();
     for std::ops::Range { start: i, end } in digit_runs(raw) {
         let run = &raw[i..end];
@@ -31,9 +32,7 @@ pub(super) fn unexplained(raw: &[u8], fakes: &Fakes) -> HashSet<Vec<u8>> {
         }
         let word_end = end + raw[end..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
         let identifier = is_identifier(raw, i, end);
-        // A User-to-User payload is read decoded, by the number check.
-        let uui = header_name(raw, i).as_deref() == Some("user-to-user")
-            || param_name(raw, i).as_deref() == Some("user-to-user");
+        let uui = payloads.iter().any(|p| p.start <= i && i < p.end);
         let width = if identifier { MIN_KEY_WIDTH } else { PHONE_WIDTH };
         let unglued = raw[word_start..word_end]
             .strip_prefix(b"z9hG4bK")

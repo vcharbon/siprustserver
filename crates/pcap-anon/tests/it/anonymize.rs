@@ -285,7 +285,7 @@ fn no_raw_digit_string_survives_whatever_the_header_or_the_shape() {
 /// and is discovered from the payload alone; the Refer-To's is the To's NSN,
 /// so both hex payloads land on the same fake; upper case stays upper; an
 /// `ascii`/`text` UUI is its own bytes, whose digit runs are keys rewritten
-/// in place; a base64 one that decodes to no text is counted and not read;
+/// in place; a base64 one that decodes to no text is redacted;
 /// the output reproduces byte for byte.
 #[test]
 fn a_hex_user_to_user_payload_is_rewritten_in_both_forms_and_reproduces() {
@@ -314,7 +314,7 @@ fn a_hex_user_to_user_payload_is_rewritten_in_both_forms_and_reproduces() {
         originals,
         vec!["21234567", "5552212345", "61234567", "00577112233445", "2210", "69876543"]
     );
-    assert_eq!(report.uui_skipped, 1, "the base64 payload is the one counted");
+    assert_eq!(report.uui_redacted, 1, "the base64 payload is the one redacted");
     let fake = |key: &str| fake_for(&plan, &seed(), key);
     let once_bytes = corpus_bytes(&once);
     for gone in ["21234567", "61234567", HDR, URI, "00577112233445", "2210", "69876543"] {
@@ -329,7 +329,7 @@ fn a_hex_user_to_user_payload_is_rewritten_in_both_forms_and_reproduces() {
         &once_bytes,
         format!("User-to-User: 0{} ref;encoding=text", fake("69876543")).as_bytes()
     ));
-    assert!(find(&once_bytes, b"User-to-User: BAMfAQ==;encoding=base64"));
+    assert!(find(&once_bytes, b"User-to-User: xxxxxx==;encoding=base64"));
     let hdr = uui::rewrite(HDR, |b| {
         String::from_utf8_lossy(b).replace("61234567", &fake("61234567")).into_bytes()
     })

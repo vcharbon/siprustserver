@@ -172,7 +172,7 @@ fn a_base64_user_to_user_payload_is_mapped_as_a_text_one_is() {
         "the payload decodes to what the text payload became"
     );
     assert_ne!(written, encoded, "the number is mapped");
-    assert_eq!(report.uui_skipped, 0, "a base64 payload that is text is read, not skipped");
+    assert_eq!(report.uui_redacted, 0, "a base64 payload that is text is read, not redacted");
     assert_eq!((verdict, clear_verdict), (0, 0));
 }
 

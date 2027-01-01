@@ -102,14 +102,14 @@ fn a_payload_the_tool_does_not_read_is_redacted_whole() {
         assert_eq!(counted(&raw, &out, &report), 0, "{line}:\n{text}");
     }
     let (out, _) = anonymised(&document(
-        &["P-Asserted-Identity: <sip:5552@caller-dom.de>", "User-to-User: 5552"],
+        &["P-Asserted-Identity: <sip:5592@caller-dom.de>", "User-to-User: 5592"],
         "c1@cidhost.callerdom.zz",
         "",
     ));
     let text = wire(&out);
     assert!(text.contains("User-to-User: 0000\r\n"), "{text}");
     let private =
-        crate::fake::fake_for(&crate::testflow::plan(), &Seed::from_bytes([9; 32]), "5552");
+        crate::fake::fake_for(&crate::testflow::plan(), &Seed::from_bytes([9; 32]), "5592");
     assert!(text.contains(&format!("<sip:{private}@")), "{text}");
 }
 
@@ -136,17 +136,18 @@ fn verify_counts_a_payload_left_as_captured() {
     }
 }
 
-/// A quoted text payload is masked as the quoted string of any other header,
-/// and counted when it is not.
+/// A leg correlated by the header keeps its token equal to the value on the
+/// wire, and a token that only holds the payload's characters is its own.
 #[test]
-fn a_quoted_text_payload_is_masked() {
-    let line = "User-to-User: \"Alicia Deskbox\";encoding=text";
-    let raw = probe(line);
-    let (mut out, report) = anonymised(&raw);
-    let text = wire(&out);
-    assert!(text.contains("User-to-User: \"Xxxxxx Xxxxxxx\";encoding=text\r\n"), "{text}");
-    assert_eq!(counted(&raw, &out, &report), 0, "{text}");
-    let left = text.replace(line_of(&text, "User-to-User"), line);
-    set_wire(&mut out.legs[0].msgs[0], left.as_bytes());
-    assert!(counted(&raw, &out, &report) > 0);
+fn a_correlation_token_is_redacted_as_its_header_value() {
+    let value = "alicia.deskbox-7;purpose=isdn-uui";
+    let mut raw = probe(&format!("User-to-User: {value}"));
+    raw.legs[0].tokens = vec![value.to_string(), "alicia.deskbox-77".to_string()];
+    let (out, _) = anonymised(&raw);
+    assert_eq!(
+        out.legs[0].tokens,
+        ["xxxxxx.xxxxxxx-0;purpose=isdn-uui", "alicia.deskbox-77"],
+        "{}",
+        wire(&out)
+    );
 }

@@ -43,6 +43,7 @@ pub(super) fn runs(
         addresses::literals(raw).into_iter().map(|(start, end)| start..end).collect();
     // Protocol text is never anonymised, so never read.
     skipped.extend(crate::rewrite::protocol_spans::protocol_spans(raw, types));
+    skipped.extend(crate::uui::sites::payload_spans(raw));
     let pieces = payloads.iter().map(|p| (p, false)).chain(displays.iter().map(|d| (d, true)));
     for (piece, display) in pieces.filter(|(p, _)| !p.is_empty()) {
         let mut at = 0;
@@ -68,7 +69,6 @@ pub(super) fn runs(
     let mut out = Vec::new();
     for Range { start: i, end } in digit_runs(raw) {
         let own_pass = match header_name(raw, i).as_deref() {
-            Some("user-to-user") => true,
             // The PASSporT is its pass's; the parameters behind it (`info`) are not.
             Some("identity") => before_first_param(raw, i),
             // A device id is the names pass's, faked whole.

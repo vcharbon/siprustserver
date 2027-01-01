@@ -55,11 +55,11 @@
 //! numbers elsewhere map, and the whole compact form is redacted by the
 //! [`names`] pass — a kept signature would confirm a guessed number. A body
 //! part of a media type the anonymiser does not understand is redacted
-//! whole (`bodies`). A hex User-to-User payload
+//! whole (`bodies`). A hex User-to-User payload of text
 //! ([`crate::uui`]) is handled the same way — its decoded digit runs are dial
 //! forms — an `ascii`/`text` one is its own bytes, whose runs are keys the
-//! pass rewrites in place, and a payload in any other encoding is counted
-//! ([`Report::uui_skipped`]), never guessed at. A base64 run that decodes to
+//! pass rewrites in place, and a payload the tool does not read is redacted
+//! whole where it stands ([`Report::uui_redacted`]), never guessed at. A base64 run that decodes to
 //! text — a base64 User-to-User payload among them — is that text standing
 //! in clear at the same place ([`crate::encoded`]): every pass reads the
 //! datagram with it decoded too, and what they write into the text is
@@ -150,11 +150,8 @@ pub struct Report {
     /// Legs whose rewritten Call-ID equals another leg's while the originals
     /// differed (a shared fake merged them).
     pub merged_call_ids: usize,
-    /// Distinct User-to-User payloads left as found because their encoding is
-    /// neither hex nor ascii/text nor base64 of text (absent, unknown, base64
-    /// of bytes that are no text): the count a human decides on.
-    pub uui_skipped: usize,
-    /// Distinct hex User-to-User payloads that decode to no text, redacted.
+    /// Distinct User-to-User payloads the tool does not read, redacted whole
+    /// ([`crate::uui`]).
     pub uui_redacted: usize,
     /// Every name the names pass mapped ([`names`]), as the number pass left
     /// it: on the wire before this pass, never written out by it.
@@ -243,7 +240,7 @@ pub fn anonymize_in(
         raw_displays,
         passports,
         uuis,
-        uui_skipped,
+        unread_uuis,
         trunks,
         separated,
         composed,
@@ -319,8 +316,7 @@ pub fn anonymize_in(
         .collect();
     let display_subs = DisplaySubs::new(display_pairs);
 
-    let payload_rewrite::Rewritten { pairs: payload_pairs, uui_redacted } =
-        payload_rewrite::rewritten(&passports, &uuis, &payload_subs);
+    let payload_pairs = payload_rewrite::pairs(&passports, &uuis, &payload_subs);
     let trunk_pairs = trunks.iter().map(|t| (t.clone().into_bytes(), t.clone().into_bytes()));
     let payloads: HashSet<Vec<u8>> =
         passports.iter().chain(&uuis).map(|p| p.clone().into_bytes()).collect();
@@ -415,11 +411,20 @@ pub fn anonymize_in(
         out
     };
     let rw_bytes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
-        crate::encoded::rewrite(raw, &cx, |reading| passes(reading, keep))
+        let raw = crate::uui::sites::redact(raw);
+        crate::encoded::rewrite(&raw, &cx, |reading| passes(reading, keep))
     };
     let rw = |s: &str| -> String {
         String::from_utf8(rw_bytes(s.as_bytes(), None))
             .expect("same-charset substitutions keep UTF-8")
+    };
+    let rw_token = |s: &str| -> String {
+        let unread = |u: &crate::uui::Uui| unread_uuis.contains(u.payload.as_bytes());
+        if crate::uui::Uui::all_of(s).iter().any(unread) {
+            rw(&crate::uui::sites::redact_value(s))
+        } else {
+            rw(s)
+        }
     };
     // A Call-ID or a tag in the model: rewritten exactly as the value of a
     // `Call-ID` line is on the wire.
@@ -431,10 +436,12 @@ pub fn anonymize_in(
     };
 
     let original_call_ids: Vec<String> = flows.legs.iter().map(|l| l.call_id.clone()).collect();
-    let (texts, identifiers) = (Memo::default(), Memo::default());
+    let (texts, tokens, identifiers) = (Memo::default(), Memo::default(), Memo::default());
     let text = |s: &str| texts.of(s, rw);
+    let token = |s: &str| tokens.of(s, rw_token);
     let identifier = |s: &str| identifiers.of(s, rw_id);
-    let rewrite = document::Rewrite { bytes: &rw_bytes, text: &text, identifier: &identifier };
+    let rewrite =
+        document::Rewrite { bytes: &rw_bytes, text: &text, token: &token, identifier: &identifier };
     let redacted_parts = document::rewrite(flows, &rewrite, scope.bodies());
 
     guard_numeric_fields(flows)?;
@@ -449,8 +456,7 @@ pub fn anonymize_in(
         entries,
         collisions,
         merged_call_ids,
-        uui_skipped,
-        uui_redacted,
+        uui_redacted: unread_uuis.len(),
         names,
         name_collisions,
         fakes,

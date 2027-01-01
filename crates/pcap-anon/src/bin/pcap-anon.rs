@@ -244,14 +244,13 @@ fn auto_cmd(
     if let Some(a) = &summary.anonymized {
         println!(
             "{capture}: {} identities rewritten ({} unrecognised, {} keys share a fake, {} fakes \
-             nest in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted); {} hosts, {} charging ids, \
+             nest in a longer one, {} Call-IDs merged, {} UUI redacted); {} hosts, {} charging ids, \
              {} texts, {} addresses ({} share a fake), {} values and {} body parts redacted{}",
             a.identities,
             a.unrecognised,
             a.shared_keys,
             a.nested_fakes,
             a.merged_call_ids,
-            a.uui_skipped,
             a.uui_redacted,
             a.hosts,
             a.charging_ids,
@@ -301,7 +300,7 @@ fn anonymize_cmd(
     let names = NameCounts::of(&report.names);
     println!(
         "wrote {} ({} identities rewritten, {} unrecognised, {} keys share a fake, {} fakes nest \
-         in a longer one, {} Call-IDs merged, {} UUI skipped, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
+         in a longer one, {} Call-IDs merged, {} UUI redacted; {} hosts, {} charging ids, {} texts, \
          {} addresses, {} sharing a fake, {} values and {} body parts redacted{})",
         out.display(),
         report.entries.len(),
@@ -309,7 +308,6 @@ fn anonymize_cmd(
         report.shared_keys(),
         report.nested_fakes(),
         report.merged_call_ids,
-        report.uui_skipped,
         report.uui_redacted,
         names.hosts,
         names.icids,

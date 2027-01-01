@@ -1,7 +1,8 @@
 //! The document after the passes are compiled: every datagram, its body
 //! parts the anonymiser does not understand redacted first, and every model
 //! string that mirrors one — a Call-ID and a tag through the identifier
-//! mapping as on the wire, every other string through the whole rewrite. What
+//! mapping as on the wire, a correlation token as the header value it is,
+//! every other string through the whole rewrite. What
 //! the document derived from the raw bytes goes: its enrichment
 //! (`sip_pcap::enrich::strip`, re-derived on the way out) and the reasons of
 //! its failed header readings, which quote the raw identities (their counts
@@ -25,6 +26,8 @@ pub(super) struct Rewrite<'a> {
     pub(super) bytes: BytesRewrite<'a>,
     /// A model string.
     pub(super) text: &'a dyn Fn(&str) -> String,
+    /// A correlation token: a header value or a parameter's.
+    pub(super) token: &'a dyn Fn(&str) -> String,
     /// A Call-ID or a tag of the model.
     pub(super) identifier: &'a dyn Fn(&str) -> String,
 }
@@ -50,7 +53,7 @@ pub(super) fn rewrite(flows: &mut Flows, r: &Rewrite<'_>, types: &BodyTypes) -> 
             *t = (r.text)(t);
         }
         for tok in &mut leg.tokens {
-            *tok = (r.text)(tok);
+            *tok = (r.token)(tok);
         }
         for msg in &mut leg.msgs {
             let cseq = msg.summary.cseq();
@@ -71,10 +74,10 @@ pub(super) fn rewrite(flows: &mut Flows, r: &Rewrite<'_>, types: &BodyTypes) -> 
         }
         for ev in &mut group.evidence {
             match ev {
-                Evidence::SharedToken { token, .. } => *token = (r.text)(token),
+                Evidence::SharedToken { token, .. } => *token = (r.token)(token),
                 // The param VALUE is capture data (an IMS icid is globally
                 // unique); the header/param NAMES are protocol vocabulary.
-                Evidence::SharedHeaderParam { token, .. } => *token = (r.text)(token),
+                Evidence::SharedHeaderParam { token, .. } => *token = (r.token)(token),
                 // The prefix is the relay convention (`1-`), not capture data;
                 // the sockets name real hosts and follow the same mapping the
                 // legs' own addresses do.

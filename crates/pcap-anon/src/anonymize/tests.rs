@@ -438,7 +438,6 @@ fn shared_fakes_are_counted_per_key_and_nested_fakes_per_pair() {
         collisions: count_collisions(&entries),
         entries,
         merged_call_ids: 0,
-        uui_skipped: 0,
         uui_redacted: 0,
         names: Vec::new(),
         name_collisions: 0,

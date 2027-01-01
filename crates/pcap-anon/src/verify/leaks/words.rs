@@ -24,8 +24,7 @@ use crate::reading::Reading;
 
 use crate::rewrite::fields::MEDIA_ATTRIBUTES;
 
-/// Headers whose values are protocol vocabulary or have a check of their own,
-/// never free text.
+/// Headers whose values are protocol vocabulary, never free text.
 const VOCABULARY_HEADERS: &[&str] = &[
     "recv-info",
     "info-package",
@@ -40,7 +39,6 @@ const VOCABULARY_HEADERS: &[&str] = &[
     "security-server",
     "security-verify",
     "identity",
-    "user-to-user",
 ];
 
 /// Every piece of free text of `raw`, read under `reading`, the network's
