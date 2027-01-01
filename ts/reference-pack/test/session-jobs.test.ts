@@ -89,7 +89,7 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
       onReference((place) =>
         Effect.gen(function*() {
           const { id } = yield* opened(place)
-          yield* asked(place, id, `${CASES}yield* run(busy, { lane: "reference" })`)
+          yield* valued(place, id, `${CASES}yield* run(busy, { lane: "reference" })`, "0")
           expect(standing(place)).toHaveLength(1)
 
           const job = yield* jobOf(place, id, `yield* fuzz({ lane: "reference", cells: "end=caller-bye,talk=short", calls: 10, seed: 1 })`)
@@ -103,7 +103,7 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           expect(failures[0]).toEqual({ count: expect.any(Number), seed: expect.stringMatching(/^0x[0-9a-f]+$/), line: expect.stringMatching(/\S/) })
           expect(standing(place)).toEqual([])
 
-          yield* asked(place, id, `yield* run(busy, { lane: "reference" })`)
+          yield* valued(place, id, `yield* run(busy, { lane: "reference" })`, "0")
           const [ladder, again, needs] = yield* valued(
             place,
             id,
