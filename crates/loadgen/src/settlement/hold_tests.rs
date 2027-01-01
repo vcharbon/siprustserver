@@ -92,9 +92,10 @@ async fn take(peer: &dyn UdpEndpoint) -> Option<(String, Vec<u8>)> {
 
 /// Alice CANCELs her INVITE and gives it up; the peer's 487 to the INVITE
 /// and 200 to the CANCEL reach her endpoint once its party reads it no
-/// longer, `late` after the call's end. The recorded call is held; what the
-/// peer takes then.
-async fn refused_with_no_reader(late: Option<Duration>) -> Option<String> {
+/// longer, `late` after the call's end. The recorded call is held, as a
+/// `failed` one or not; what the peer takes then. The CANCEL of a failed call
+/// draws no 200, so its release goes on.
+async fn refused_with_no_reader(late: Option<Duration>, failed: bool) -> Option<String> {
     let sim = Arc::new(SimulatedSignalingNetwork::new(1));
     let clock = Clock::test_at(0);
     let ends = vec![
@@ -122,7 +123,9 @@ async fn refused_with_no_reader(late: Option<Duration>) -> Option<String> {
         async move {
             tokio::time::sleep(late.unwrap_or_default()).await;
             peer.send_to(&answer(&invite, "487 Request Terminated"), addr(47301)).await.unwrap();
-            peer.send_to(&answer(&cancel, "200 OK"), addr(47301)).await.unwrap();
+            if !failed {
+                peer.send_to(&answer(&cancel, "200 OK"), addr(47301)).await.unwrap();
+            }
         }
     };
     let sent = tokio::spawn(answers);
@@ -130,13 +133,13 @@ async fn refused_with_no_reader(late: Option<Duration>) -> Option<String> {
         sent.await.unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let end = CallEnd { failed: false, open: net.awaits_peer(), recorded: true };
-    assert_eq!(end.open, late.is_some(), "the CANCEL awaits its final");
+    let end = CallEnd { failed, open: net.awaits_peer(), recorded: true };
+    assert_eq!(end.open, failed || late.is_some(), "the CANCEL awaits its final");
     let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
     let tails = Arc::new(RwLock::new(()));
     let run = (tails, &RunStop::new());
     hold(end, permit, run, net, (&alice, &[("bob", bob)]), Duration::ZERO).await;
-    let taken = tokio::time::timeout(Duration::from_millis(100), take(peer.as_ref().as_ref()));
+    let taken = tokio::time::timeout(Duration::from_millis(250), take(peer.as_ref().as_ref()));
     taken.await.ok().flatten().map(|(line, _)| line)
 }
 
@@ -148,7 +151,19 @@ async fn refused_with_no_reader(late: Option<Duration>) -> Option<String> {
 #[ignore = "slow lane: loadgen"]
 async fn a_final_left_unread_at_the_end_is_acked_before_the_audit() {
     for late in [None, Some(Duration::from_millis(200))] {
-        let taken = refused_with_no_reader(late).await;
+        let taken = refused_with_no_reader(late, false).await;
+        assert!(taken.as_deref().is_some_and(|l| l.starts_with("ACK ")), "{late:?}: {taken:?}");
+    }
+}
+
+/// A non-2xx final to the INVITE of a failed call, which its teardown gave
+/// up on, is ACKed as it arrives (RFC 3261 §17.1.1.3), whatever the release
+/// still awaits.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_final_to_a_failed_call_is_acked_during_its_release() {
+    for late in [None, Some(Duration::from_millis(200))] {
+        let taken = refused_with_no_reader(late, true).await;
         assert!(taken.as_deref().is_some_and(|l| l.starts_with("ACK ")), "{late:?}: {taken:?}");
     }
 }
