@@ -39,9 +39,21 @@ const BEFORE_KEY: &str = "before-key";
 
 /// A key of the system's.
 struct Receiving {
+    /// Its place among the keys followed.
+    nth: u64,
     by: Unprotector,
     /// The instant it serves until, where the system gave another.
     until_ms: Option<u64>,
+}
+
+/// The keys in force as the latest offer was made, until it is accepted.
+#[derive(Default)]
+struct Before {
+    /// The party's own once the exchange replaced it, its counters with it.
+    sending: Option<Protector>,
+    /// The place of the system's among the keys followed; `None` before the
+    /// first.
+    receiving: Option<u64>,
 }
 
 /// What the packets of a leg came to, by reason.
@@ -60,6 +72,8 @@ pub(super) struct Counts {
 #[derive(Default)]
 pub(super) struct Contexts {
     sending: Option<Protector>,
+    /// What the exchange going on replaces.
+    before: Before,
     /// The key in force first.
     receiving: Vec<Receiving>,
     sent: VecDeque<(Vec<u8>, Vec<u8>)>,
@@ -83,7 +97,10 @@ impl Contexts {
             let before = self.sending.as_ref().filter(|_| !moved);
             let on = before.and_then(|before| before.rekeyed(own_key).ok());
             let fresh = || Ok(Protector::new(own.key(*suite)?, SOURCES));
-            self.sending = Some(on.map_or_else(fresh, Ok)?);
+            let replaced = self.sending.replace(on.map_or_else(fresh, Ok)?);
+            if self.before.receiving.is_some() && self.before.sending.is_none() {
+                self.before.sending = replaced;
+            }
             self.sent.clear();
             self.counts.own_keys += 1;
         }
@@ -91,23 +108,56 @@ impl Contexts {
             return Ok(());
         }
         let held = self.receiving.iter().position(|held| held.by.holds(&far_key));
-        let by = match held {
-            Some(at) => self.receiving.remove(at).by,
+        let (nth, by) = match held {
+            Some(at) => {
+                let held = self.receiving.remove(at);
+                (held.nth, held.by)
+            }
             None => {
                 let before = self.receiving.first().filter(|_| !moved);
                 let on = before.and_then(|before| before.by.rekeyed(far_key).ok());
                 let fresh = || Ok(Unprotector::new(far.key(*suite)?, SOURCES));
-                on.map_or_else(fresh, Ok)?
+                (self.counts.far_keys, on.map_or_else(fresh, Ok)?)
             }
         };
-        let until = now_ms.saturating_add(ON_ITS_WAY_MS);
-        if let Some(before) = self.receiving.first_mut() {
-            before.until_ms = Some(until);
-        }
-        self.receiving.insert(0, Receiving { by, until_ms: None });
-        self.receiving.truncate(KEYS);
+        self.receives(Receiving { nth, by, until_ms: None }, now_ms);
         self.counts.far_keys += 1;
         Ok(())
+    }
+
+    /// `key` is the system's in force from `now_ms`.
+    fn receives(&mut self, key: Receiving, now_ms: u64) {
+        if let Some(before) = self.receiving.first_mut() {
+            before.until_ms = Some(now_ms.saturating_add(ON_ITS_WAY_MS));
+        }
+        self.receiving.insert(0, key);
+        self.receiving.truncate(KEYS);
+    }
+
+    /// An offer was made: its refusal restores the keys in force now.
+    pub(super) fn offered(&mut self) {
+        let receiving = self.receiving.first().map(|first| first.nth);
+        self.before = Before { sending: None, receiving };
+    }
+
+    /// The latest offer was accepted: nothing restores the keys before it.
+    pub(super) fn accepted(&mut self) {
+        self.before = Before::default();
+    }
+
+    /// The latest offer was refused at `now_ms`: the keys before it are in
+    /// force again, each going on from the packets it counted.
+    pub(super) fn undo(&mut self, now_ms: u64) {
+        let Before { sending, receiving } = std::mem::take(&mut self.before);
+        if sending.is_some() {
+            self.sending = sending;
+            self.sent.clear();
+        }
+        let at = self.receiving.iter().position(|held| Some(held.nth) == receiving);
+        if let Some(at) = at.filter(|at| *at > 0) {
+            let held = self.receiving.remove(at);
+            self.receives(Receiving { until_ms: None, ..held }, now_ms);
+        }
     }
 
     /// The suite the party sends under.

@@ -12,6 +12,8 @@ struct Asked {
     cseq: Option<u32>,
     stated: Option<Vec<u8>>,
     offers: bool,
+    /// Whether a final response settled its offer: another is that one again.
+    settled: bool,
 }
 
 impl Asked {
@@ -71,11 +73,25 @@ impl Exchange {
         match sniff::resp_status(wire) {
             None => self.request(dir, method, cseq, stated),
             Some(status) if status < 300 => self.response(dir, &method, cseq, stated?),
-            Some(_) => {
-                let asked = self.request_of(dir, &method, cseq)?;
-                asked.offer().map(|_| Told::Refused)
-            }
+            Some(_) => self.settled_by(dir, &method, cseq).then_some(Told::Refused),
         }
+    }
+
+    /// Whether `wire`, crossing the leg in `dir`, is the 2xx that accepts the
+    /// offer of the leg's latest request of its method, a description in it or
+    /// none.
+    pub(super) fn accepts(&mut self, dir: Dir, wire: &[u8]) -> bool {
+        let accepted = sniff::resp_status(wire).is_some_and(|status| (200..300).contains(&status));
+        let method = sniff::cseq_method_token(wire).filter(|_| accepted);
+        method.is_some_and(|method| self.settled_by(dir, &method, sniff::cseq_number(wire)))
+    }
+
+    /// Whether the final response to `method` of number `cseq`, sent in `dir`,
+    /// is the first to an offer.
+    fn settled_by(&mut self, dir: Dir, method: &str, cseq: Option<u32>) -> bool {
+        let of = |a: &&mut Asked| a.dir != dir && a.method == method && a.cseq == cseq;
+        let asked = self.asked.iter_mut().find(of).filter(|a| a.offer().is_some() && !a.settled);
+        asked.map(|asked| asked.settled = true).is_some()
     }
 
     /// The latest request the response to `method` of number `cseq`, sent in
@@ -114,7 +130,7 @@ impl Exchange {
         if let Some(at) = latest {
             self.asked.swap_remove(at);
         }
-        self.asked.push(Asked { dir, method, cseq, stated, offers });
+        self.asked.push(Asked { dir, method, cseq, stated, offers, settled: false });
         told
     }
 

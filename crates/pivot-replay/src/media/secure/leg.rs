@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pivot_interpreter::{Carrier, Dir};
 use scenario_harness::{Describes, Turn};
 use sip_clock::Clock;
+use sip_message::sniff;
 use sip_net_testkit::Beneath;
 
 use super::contexts::Contexts;
@@ -30,6 +31,8 @@ struct State {
     contexts: Contexts,
     /// Where the system last said it takes the leg's RTP, its keys settled.
     far: Option<SocketAddr>,
+    /// `far` as the latest offer found it.
+    far_before: Option<SocketAddr>,
     faults: Vec<KeyFault>,
 }
 
@@ -40,6 +43,7 @@ impl Secured {
             exchange: Exchange::default(),
             contexts: Contexts::default(),
             far: None,
+            far_before: None,
             faults: Vec::new(),
         };
         Arc::new(Self { clock, state: Mutex::new(state) })
@@ -116,13 +120,36 @@ impl State {
     }
 
     fn crosses(&mut self, dir: Dir, wire: &[u8], now_ms: u64) {
-        match (self.exchange.crosses(dir, wire), dir) {
+        let told = self.exchange.crosses(dir, wire);
+        let is_request = sniff::req_method(wire).is_some();
+        let answers_late = is_request && matches!(told, Some(Told::Answered { .. }));
+        self.settles(told, dir, now_ms);
+        if self.exchange.accepts(dir, wire) || answers_late {
+            self.writer.accepted();
+            self.contexts.accepted();
+            self.far_before = self.far;
+        }
+    }
+
+    /// The offer refused is undone, whatever an early answer settled (RFC 3264
+    /// §8).
+    fn undo(&mut self, now_ms: u64) {
+        self.writer.refused();
+        self.contexts.undo(now_ms);
+        self.far = self.far_before;
+    }
+
+    fn settles(&mut self, told: Option<Told>, dir: Dir, now_ms: u64) {
+        if let Some(Told::Offered(_)) = &told {
+            self.contexts.offered();
+            self.far_before = self.far;
+        }
+        match (told, dir) {
             (Some(Told::Offered(offer)), Dir::In) => {
                 let refusal = Stated::of(&offer);
                 self.fault(refusal.and_then(|offer| refusal_of(&offer, self.writer.suites())));
             }
             (Some(Told::Answered { offer, answer }), Dir::In) => {
-                self.writer.answered();
                 let (Some(own), Some(far)) = (Stated::of(&offer), Stated::of(&answer)) else {
                     return;
                 };
@@ -140,8 +167,8 @@ impl State {
                     self.follow(&settled, &far, now_ms);
                 }
             }
-            (Some(Told::Refused), Dir::In) => self.writer.refused(),
-            (Some(Told::Offered(_) | Told::Refused), Dir::Out) | (None, _) => {}
+            (Some(Told::Refused), _) => self.undo(now_ms),
+            (Some(Told::Offered(_)), Dir::Out) | (None, _) => {}
         }
     }
 

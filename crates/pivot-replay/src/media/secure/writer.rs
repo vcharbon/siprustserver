@@ -24,7 +24,8 @@ pub(super) struct Writer {
     /// The draws made so far; none is made twice.
     draws: u64,
     last: Option<Written>,
-    /// What an offer not answered yet replaced, restored where it is refused.
+    /// What the exchange going on replaced, restored where its offer is
+    /// refused.
     before: Option<Written>,
 }
 
@@ -40,11 +41,7 @@ impl Writer {
     /// `own` as an offer: a line per suite, in order, tagged from 1 (RFC 4568
     /// §5.1.1).
     pub(super) fn offer(&mut self, own: &str) -> String {
-        let before = self.last.clone();
         let draw = self.draw_of(own, false);
-        if before.as_ref().is_some_and(|before| before.draw != draw) {
-            self.before = before;
-        }
         covered(own, |index, transport| {
             let stated = |(at, suite): (usize, &Suite)| {
                 format!("a=crypto:{} {} {}", at + 1, suite.name(), self.key(*suite, draw, index))
@@ -61,7 +58,6 @@ impl Writer {
     /// system `moved`, a key is drawn whatever the text.
     pub(super) fn answer(&mut self, own: &str, offer: &[u8], moved: bool) -> String {
         let draw = self.draw_of(own, moved);
-        self.before = None;
         let offered = parse_sdp_body(offer).map(|doc| doc.media).unwrap_or_default();
         covered(own, |index, transport| {
             secured(transport)?;
@@ -84,16 +80,16 @@ impl Writer {
         Some(Cover { transport: transport.to_string(), cryptos: vec![crypto], refused: false })
     }
 
-    /// The party's last offer was refused: its description before is the one
-    /// in force again.
+    /// The latest offer, of either side, was refused: the party's description
+    /// before the exchange is the one in force again.
     pub(super) fn refused(&mut self) {
         if let Some(before) = self.before.take() {
             self.last = Some(before);
         }
     }
 
-    /// The party's last offer was answered.
-    pub(super) fn answered(&mut self) {
+    /// The latest offer, of either side, was accepted.
+    pub(super) fn accepted(&mut self) {
         self.before = None;
     }
 
@@ -104,7 +100,7 @@ impl Writer {
             return last.draw;
         }
         self.draws += 1;
-        self.last = Some(Written { text: own.to_string(), draw: self.draws });
+        self.before = self.last.replace(Written { text: own.to_string(), draw: self.draws });
         self.draws
     }
 
