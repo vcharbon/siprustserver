@@ -16,7 +16,7 @@
 //!   address, of an `a=rtcp`, where it is a name.
 //! - The URI a key is fetched from (`k=uri:`, RFC 4566 §5.12), and what
 //!   stands behind a key on its line ([`key_end`]).
-//! - A line that opens on a blank, which the grammar does not read, whole.
+//! - A line that opens on no `<type>=` (RFC 8866 §5), whole.
 
 use std::ops::Range;
 
@@ -119,7 +119,7 @@ pub(crate) fn named(line: &[u8]) -> Vec<Range<usize>> {
     if let Some(end) = key_end(line) {
         return naming(line, trimmed(line, end..line.len()));
     }
-    if line.first().is_some_and(u8::is_ascii_whitespace) {
+    if !matches!(line, [kind, b'=', ..] if kind.is_ascii_lowercase()) {
         return naming(line, trimmed(line, 0..line.len()));
     }
     let host = |at: Option<Range<usize>>| at.filter(|at| host_name(&line[at.clone()]));
@@ -366,7 +366,7 @@ fn goes_on(line: &[u8], before: Option<&Range<usize>>) -> bool {
 fn attribute(line: &[u8]) -> Option<(String, Range<usize>)> {
     let rest = line.strip_prefix(b"a=")?;
     let colon = rest.iter().position(|b| *b == b':')?;
-    Some((lowercase(&rest[..colon]), 2 + colon + 1..line.len()))
+    Some((lowercase(rest[..colon].trim_ascii()), 2 + colon + 1..line.len()))
 }
 
 /// The name, lowercase, and the value of the source attribute an `a=ssrc`

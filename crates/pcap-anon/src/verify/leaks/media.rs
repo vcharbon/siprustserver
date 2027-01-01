@@ -38,21 +38,22 @@ pub(super) fn unexplained(
     (words, digits)
 }
 
-/// The values of one line that may name someone; the whole of one that opens
-/// on a blank, as a line does whose key is blanked with its head.
+/// The values of one line that may name someone; the whole of one that states
+/// no type, as a line does whose key is blanked with its head.
 fn stated(line: &str) -> Vec<&str> {
-    if line.starts_with(' ') {
+    let typed = line.split_once('=');
+    let typed = typed.filter(|(kind, _)| kind.len() == 1 && *kind == kind.to_ascii_lowercase());
+    let Some((kind, rest)) = typed.filter(|(kind, _)| !kind.trim().is_empty()) else {
         return vec![line.trim()];
-    }
-    let Some((kind, rest)) = line.split_once('=') else { return Vec::new() };
+    };
     let field = |n: usize| rest.split_whitespace().nth(n).into_iter().collect::<Vec<_>>();
     match kind {
         "c" => field(2),
         "o" => rest.split_whitespace().skip(5).last().into_iter().collect(),
         "k" => rest.split_once(':').map(|(_, uri)| uri).into_iter().collect(),
-        "a" => rest
-            .split_once(':')
-            .map_or_else(Vec::new, |(name, value)| attribute(&name.to_ascii_lowercase(), value)),
+        "a" => rest.split_once(':').map_or_else(Vec::new, |(name, value)| {
+            attribute(&name.trim().to_ascii_lowercase(), value)
+        }),
         _ => Vec::new(),
     }
 }
