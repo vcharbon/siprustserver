@@ -20,7 +20,7 @@
 //! gauge counts every cell in flight, so "is this call reaped" is a question
 //! only the batch can ask.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -35,18 +35,20 @@ use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
 use sip_mux::RELEASE_HOLD;
 
+use crate::batch::cell::guarded;
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
-use crate::lanes::cut_off::CutOff;
+use crate::lanes::cut_off::unseen;
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
+use crate::lanes::outages::Watched;
 use crate::lanes::parties::Parties;
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::sides::Sides;
 use crate::lanes::sources;
-use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
+use crate::lanes::{actors_on_endpoints, booking, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
 use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
@@ -253,8 +255,7 @@ pub fn run(
     ordinal: u64,
     system: &dyn HostedSystem,
 ) -> Result<RunSummary, Failure> {
-    catch_unwind(AssertUnwindSafe(|| body(lane, case, batch_seed, ordinal, system)))
-        .map_err(|panic| Failure::Panicked(panic_text(panic.as_ref())))?
+    guarded(|| body(lane, case, batch_seed, ordinal, system))
 }
 
 fn body(
@@ -353,8 +354,9 @@ fn body(
     };
     let sut = HostedSut { metrics: lane.metrics };
     let parties = lane.multiplexed.and_then(Multiplexed::parties);
-    let left_out = parties.map(Parties::left_out).unwrap_or_default();
+    let bound_at: BTreeSet<SocketAddr> = addrs.values().copied().collect();
     let http_epoch_ms = now_ms();
+    let watched = parties.map(|parties| Watched::from(http_epoch_ms, parties, bound_at.clone()));
     let mut ran = catch_unwind(AssertUnwindSafe(|| {
         rt.block_on(pivot_interpreter::replay(
             case.document.clone(),
@@ -383,34 +385,30 @@ fn body(
         let entries = binder.recorded_entries();
         sources::record(sides, &addrs, &entries, &recorded, &opened, &mut outcome.verdict);
     }
-    if let Some(parties) = parties {
-        let bound = addrs.values().copied().collect();
-        if let Err(unwritten) = parties.write_met(lane.out_dir, &bound, http_epoch_ms, left_out) {
-            crate::diag::line(unwritten);
-        }
-    }
-    let cut_off = match &ran {
-        Ok(Ok(outcome)) => {
-            let ladders = outcome.recording.legs();
-            let entries = binder.recorded_entries();
-            let of = |parties| CutOff::of(parties, &entries, &ladders, &outcome.verdict);
-            parties.and_then(of).map(|cut_off| (cut_off, ladders))
-        }
-        _ => None,
-    };
+    let outages = watched.map(|cell| cell.ended(lane.out_dir, now_ms())).unwrap_or_default();
+    let unseen = parties.and_then(|parties| unseen(parties, &binder.recorded_entries(), &bound_at));
     let wire = Wire { binder: &binder, case, addrs: &addrs };
     let hung_up = match &mut ran {
         Ok(Ok(outcome)) => outcome.hung_up.take(),
         _ => None,
     };
-    let finished = run.finish(ran, http_epoch_ms, wire)?;
-    if let Some(open) = hung_up {
-        return Err(stopped(&open));
+    let finished = guarded(|| run.finish(ran, http_epoch_ms, wire));
+    let ended = finished.and_then(|finished| match hung_up {
+        Some(open) => Err(stopped(&open)),
+        None => unseen.map_or(Ok(finished), Err),
+    });
+    telling(ended, outages)
+}
+
+/// `ended`, its one line telling `outages` too.
+fn telling(
+    ended: Result<RunSummary, Failure>,
+    outages: Vec<String>,
+) -> Result<RunSummary, Failure> {
+    match ended {
+        Ok(summary) => Ok(RunSummary { outages, ..summary }),
+        Err(failure) => Err(failure.telling(&outages)),
     }
-    let cut_off = cut_off.filter(|_| !finished.passed());
-    let environment =
-        cut_off.and_then(|(cut_off, ladders)| cut_off.environment(&finished.rfc, &ladders));
-    environment.map_or(Ok(finished), Err)
 }
 
 /// How long the keys of a cell that ended as `outcome` cool: not at all where

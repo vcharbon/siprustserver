@@ -3,13 +3,14 @@
 //! ends. The system connects to a party that listens, and is refused by one that does not:
 //! that party places and receives its calls on the connections it opened.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::{Error, ErrorKind};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde::Serialize;
 use sip_clock::Clock;
 use sip_net::stream::{DoorLimits, Insecure, Rate, Securing, StreamLimits};
 use sip_net::{
@@ -70,7 +71,7 @@ const LIMITS: StreamLimits = StreamLimits {
 
 /// Why a connection the system opened is not secured that are limits or faults of this side,
 /// counted with those it turns away.
-pub(crate) const OWN_LIMITS: [Insecure; 3] = [Insecure::Crowded, Insecure::Slow, Insecure::Fault];
+pub(crate) const OWN_LIMITS: [Insecure; 2] = [Insecure::Crowded, Insecure::Fault];
 
 /// How long the parties have to be connected before the first call of a run.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(30);
@@ -104,6 +105,16 @@ impl ConnectedParty {
         let kept = kept.borrow().clone();
         kept.iter().filter_map(|peer| self.securing.places(peer).into_iter().next()).collect()
     }
+}
+
+/// A bound party that does not listen, or not connected to each address it keeps a
+/// connection to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stood {
+    pub party: SocketAddr,
+    pub listens: bool,
+    pub not_connected_to: Vec<SocketAddr>,
 }
 
 /// `fabric` with the endpoint of each connected party bound over connections, and every
@@ -145,6 +156,17 @@ impl OverConnections {
     /// The connections the bound parties keep that are not open now.
     pub fn not_open(&self) -> Vec<NotOpen> {
         self.log.not_open(&self.kept(), Duration::ZERO)
+    }
+
+    /// How those of the parties at `bound` stand now that do not listen or are not connected.
+    pub fn stood(&self, bound: &BTreeSet<SocketAddr>) -> Vec<Stood> {
+        let not_open = self.not_open();
+        let of = |party: &ConnectedParty| {
+            let down = not_open.iter().filter(|one| one.party == party.at).map(|one| one.to);
+            Stood { party: party.at, listens: party.listens, not_connected_to: down.collect() }
+        };
+        let stood = self.parties.iter().filter(|party| bound.contains(&party.at)).map(of);
+        stood.filter(|one| !one.listens || !one.not_connected_to.is_empty()).collect()
     }
 
     /// Those of the bound parties' that are not open, or not for as long as the system has to
@@ -192,7 +214,9 @@ impl SignalingNetwork for OverConnections {
         let opts = BindStreamOpts::new(opts).with_limits(limits).secured_by(securing);
         let endpoint = self.fabric.bind_stream(opts).await?;
         let (log, at) = (self.log.clone(), party.at);
-        endpoint.install_unreached_tap(Arc::new(move |unsent| log.never_left(at, &unsent.message)));
+        endpoint.install_unreached_tap(Arc::new(move |unsent| {
+            log.never_left((at, unsent.to), &unsent.message)
+        }));
         Ok(endpoint)
     }
 

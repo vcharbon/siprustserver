@@ -109,6 +109,13 @@ struct Ended {
 }
 
 impl Ended {
+    /// Whether it is the end of a connection of one of `parties`, and came from `since` to
+    /// `until` or left the party none there at `since`.
+    fn is_met(&self, parties: &BTreeSet<SocketAddr>, since: i64, until: i64) -> bool {
+        let Loss { party, at_ms, .. } = self.loss;
+        parties.contains(&party) && at_ms <= until && (at_ms >= since || self.leaves_none_at(since))
+    }
+
     /// Whether the party had no connection there at `at_ms` for this end.
     fn leaves_none_at(&self, at_ms: i64) -> bool {
         let Loss { at_ms: from, again_after_ms, .. } = self.loss;
@@ -128,8 +135,9 @@ struct Events {
     opened: u64,
     refused: u64,
     /// How many the other ends opened were not secured, for each reason that is no limit of
-    /// this side.
+    /// this side, and how many were not in time.
     unsecured: BTreeMap<&'static str, u64>,
+    slow: u64,
     /// The ends of the parties' own, the first first.
     ended: Vec<Ended>,
     unsent: unsent::Unsent,
@@ -160,10 +168,11 @@ impl Events {
         if happened == Happened::Refused {
             self.refused = self.refused.saturating_add(1);
         }
-        if let Some(why) =
-            why.filter(|why| !super::OWN_LIMITS.iter().any(|own| own.label() == *why))
-        {
-            let count = self.unsecured.entry(why).or_default();
+        let is_ours = |why: &str| super::OWN_LIMITS.iter().any(|own| own.label() == why);
+        if let Some(why) = why.filter(|why| !is_ours(why)) {
+            let is_slow = why == Insecure::Slow.label();
+            let of_reason = (!is_slow).then(|| self.unsecured.entry(why).or_default());
+            let count = of_reason.unwrap_or(&mut self.slow);
             *count = count.saturating_add(1);
         }
         if is_own {
@@ -321,29 +330,34 @@ impl ConnectionLog {
         events.ended.iter().map(|ended| ended.loss.clone()).collect()
     }
 
+    /// How many connections the system opened were not secured in time: nothing says which
+    /// side was slow.
+    pub fn slow(&self) -> u64 {
+        self.events.lock().expect("the events").slow
+    }
+
     /// How many connections the system opened were not secured, for each reason that is no
-    /// limit of this side ([`MuxCore::turned_away`](crate::MuxCore::turned_away)).
+    /// limit of this side ([`MuxCore::turned_away`](crate::MuxCore::turned_away)), those not
+    /// in time ([`slow`](Self::slow)) left out.
     pub fn unsecured(&self) -> BTreeMap<&'static str, u64> {
         self.events.lock().expect("the events").unsecured.clone()
     }
 
-    /// The events of `parties` from `since` on, and before them the end of each connection
-    /// they had none in place of as it began.
+    /// The events of `parties` from `since` on.
     pub fn met(&self, parties: &BTreeSet<SocketAddr>, since: i64) -> Vec<ConnectionEvent> {
         let events = self.events.lock().expect("the events");
-        let down: BTreeSet<_> = events
-            .ended
-            .iter()
-            .filter(|ended| ended.loss.at_ms < since && ended.leaves_none_at(since))
-            .map(|Ended { loss, .. }| (loss.party, loss.to, loss.at_ms))
-            .collect();
-        let is_met = |event: &&ConnectionEvent| {
-            let ConnectionEvent { party, to, at_ms, is_own, happened, .. } = **event;
-            let is_end = is_own && happened != Happened::Opened;
-            parties.contains(&party)
-                && (at_ms >= since || (is_end && down.contains(&(party, to, at_ms))))
-        };
+        let is_met =
+            |event: &&ConnectionEvent| parties.contains(&event.party) && event.at_ms >= since;
         events.kept.iter().filter(is_met).cloned().collect()
+    }
+
+    /// The end that began each outage one of `parties` had an instant of from `since` to
+    /// `until`: it left the party no connection to that address.
+    pub fn outages(&self, parties: &BTreeSet<SocketAddr>, since: i64, until: i64) -> Vec<Loss> {
+        let events = self.events.lock().expect("the events");
+        let outages = events.ended.iter().filter(|ended| ended.was_last);
+        let met = outages.filter(|ended| ended.is_met(parties, since, until));
+        met.map(|ended| ended.loss.clone()).collect()
     }
 
     /// How many times the system connected to a party that does not listen.
@@ -353,14 +367,9 @@ impl ConnectionLog {
 
     /// Each end of a connection one of `parties` opened that left it none there at an
     /// instant from `since` to `until`, or that came between them.
-    fn ended(&self, parties: &[SocketAddr], since: i64, until: i64) -> Vec<ConnectionEnd> {
+    fn ended(&self, parties: &BTreeSet<SocketAddr>, since: i64, until: i64) -> Vec<ConnectionEnd> {
         let events = self.events.lock().expect("the events");
-        let is_met = |ended: &&Ended| {
-            let Loss { party, at_ms, .. } = ended.loss;
-            parties.contains(&party)
-                && at_ms <= until
-                && (at_ms >= since || ended.leaves_none_at(since))
-        };
+        let is_met = |ended: &&Ended| ended.is_met(parties, since, until);
         let end = |ended: &Ended| {
             let Loss { at_ms, ended, again_after_ms, .. } = ended.loss;
             ConnectionEnd { at_ms, ended, again_after_ms }
@@ -380,12 +389,12 @@ impl ConnectionLog {
 
     /// The events as JSON, one a line. Where some were left out, or this side turned away
     /// `turned_away` connections or failed to take one `accept_failures` times, a last line
-    /// counts each, and those refused or not secured.
+    /// counts each, and those refused, not secured or not in time.
     pub fn lines(&self, turned_away: u64, accept_failures: u64) -> String {
         let (events, left_out) = self.events();
         let mut lines: Vec<String> =
             events.iter().map(|event| serde_json::to_string(event).unwrap_or_default()).collect();
-        let unsecured = self.unsecured();
+        let (unsecured, slow) = (self.unsecured(), self.slow());
         if left_out > 0 || turned_away > 0 || accept_failures > 0 {
             let refused = self.refused();
             let mut counted = serde_json::json!({
@@ -393,6 +402,9 @@ impl ConnectionLog {
             });
             if !unsecured.is_empty() {
                 counted["unsecured"] = serde_json::json!(unsecured);
+            }
+            if slow > 0 {
+                counted["slow"] = slow.into();
             }
             if accept_failures > 0 {
                 counted["acceptFailures"] = accept_failures.into();
@@ -426,7 +438,7 @@ impl PartyConnections {
         until: i64,
     ) -> Vec<ConnectionEnd> {
         let of_call = self.roles.iter().filter(|(role, _)| took_part(role));
-        let parties: Vec<SocketAddr> = of_call.map(|(_, at)| *at).collect();
+        let parties = of_call.map(|(_, at)| *at).collect();
         self.log.ended(&parties, since, until)
     }
 }

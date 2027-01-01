@@ -136,6 +136,23 @@ impl std::fmt::Display for Failure {
     }
 }
 
+impl Failure {
+    /// This failure, its text telling `outages` after it.
+    fn telling(mut self, outages: &[String]) -> Self {
+        let (Failure::Refused(text)
+        | Failure::Environment(text)
+        | Failure::Panicked(text)
+        | Failure::Stopped(text)) = &mut self;
+        text.push_str(&after(outages));
+        self
+    }
+}
+
+/// `outages` as a line says them after what it is for.
+fn after(outages: &[String]) -> String {
+    outages.iter().map(|outage| format!("; {outage}")).collect()
+}
+
 /// One finished run, as the caller judges it.
 pub struct RunSummary {
     pub verdict: pivot_schema::bundle::VerdictStatus,
@@ -152,6 +169,9 @@ pub struct RunSummary {
     /// information and fails nothing.
     pub rfc: RunRfcAudit,
     pub bundle: PathBuf,
+    /// Each outage of a party's connection the run had an instant of, in a sentence. None
+    /// changes how the run is judged.
+    pub outages: Vec<String>,
 }
 
 /// A run whose system under test was found holding nothing of it.
@@ -210,10 +230,11 @@ pub fn summary_line(label: &str, summary: &RunSummary) -> String {
         }
     };
     format!(
-        "{label}: {verdict:?} ({failures} failure(s)), sut {cleanup}, {rfc} — bundle {bundle}",
+        "{label}: {verdict:?} ({failures} failure(s)), sut {cleanup}, {rfc} — bundle {bundle}{outages}",
         verdict = summary.verdict,
         failures = summary.failures,
         bundle = summary.bundle.display(),
+        outages = after(&summary.outages),
     )
 }
 

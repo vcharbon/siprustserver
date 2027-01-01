@@ -236,6 +236,7 @@ impl SimulatedRun for PlainRun<'_> {
             cleanup,
             rfc,
             bundle: out_dir.to_path_buf(),
+            outages: Vec::new(),
         })
     }
 }

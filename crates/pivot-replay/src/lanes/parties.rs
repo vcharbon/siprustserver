@@ -12,15 +12,14 @@ use pivot_interpreter::HangUp;
 use scenario_harness::egress::Way;
 use sip_clock::Clock;
 pub use sip_mux::connections::PartySpec;
-use sip_mux::connections::{ConnectionLog, Happened, OverConnections};
+use sip_mux::connections::{ConnectionLog, OverConnections};
 use sip_mux::MuxCore;
 use sip_net::SignalingNetwork;
-use sip_net_testkit::RecordedSipEntry;
 
 use crate::Failure;
 
 /// Each event of the parties' connections, one JSON object a line: the batch's in its work
-/// directory, and in the bundle of a cell those its own parties met while it ran.
+/// directory, and in the bundle of a cell what it is told of them ([`super::outages`]).
 pub const CONNECTIONS_FILE: &str = "connections.jsonl";
 
 /// The parties of a batch on connections, each connection's story kept.
@@ -103,53 +102,11 @@ impl Parties {
         self.log.left_out()
     }
 
-    /// Writes in `bundle` the events of the connections of those parties that are bound at one
-    /// of `addresses`, from `since` on and before it the end of each one down as it began, if
-    /// there are any, and last how many more than `left_out` the batch left out since.
-    pub fn write_met(
-        &self,
-        bundle: &Path,
-        addresses: &BTreeSet<SocketAddr>,
-        since: i64,
-        left_out: u64,
-    ) -> Result<(), Failure> {
-        let met = self.log.met(addresses, since);
-        let mut lines: String = met
-            .iter()
-            .map(|event| serde_json::to_string(event).unwrap_or_default() + "\n")
-            .collect();
-        if let more @ 1.. = self.log.left_out().saturating_sub(left_out) {
-            lines += &format!("{{\"leftOut\":{more}}}\n");
-        }
-        if lines.is_empty() {
-            return Ok(());
-        }
-        written(&bundle.join(CONNECTIONS_FILE), &lines)
-    }
-
-    /// Why `message` had no connection to go on, as the environment's failure: to whom, and
-    /// how the connection its party had none in place of ended.
-    pub fn had_none_for(&self, message: &RecordedSipEntry) -> Option<Failure> {
-        let at_ms = i64::try_from(message.sent_ms).unwrap_or(i64::MAX);
-        let (party, to) = (message.from, message.to);
-        let loss = self.log.had_no_connection((party, to), &message.raw, at_ms)?;
-        let line = String::from_utf8_lossy(&message.raw);
-        let line = line.lines().next().unwrap_or_default();
-        let (ended, down_ms) = (how(loss.ended), at_ms.saturating_sub(loss.at_ms));
-        let again = match loss.again_after_ms {
-            Some(after) => format!("open again after {after} ms"),
-            None => "not open again yet".to_string(),
-        };
-        Some(fault(format!(
-            "{party} had no connection to {to} as it sent {line:?}: {ended} {down_ms} ms before, {again}"
-        )))
-    }
-
     /// Writes every event so far in `work_dir`, and tells what the batch's end states: how
     /// many connections the parties opened, each one of those lost, and how many the system
     /// asked of a party that does not listen. Beside them, where there are any: the
     /// connections not open now, how many events the file leaves out, how many of the
-    /// system's connections were not secured, for each reason, how many `core` turned away
+    /// system's connections were not secured, for each reason or in time, how many `core` turned away
     /// for a limit of this side, and how often it could take none for want of a descriptor.
     pub fn told(&self, work_dir: &Path, core: &MuxCore) -> Result<serde_json::Value, Failure> {
         let turned_away = core.turned_away();
@@ -172,6 +129,7 @@ impl Parties {
         }
         for (name, count) in [
             ("leftOut", self.log.left_out()),
+            ("slow", self.log.slow()),
             ("turnedAway", turned_away),
             ("acceptFailures", core.accept_failures()),
         ] {
@@ -183,20 +141,11 @@ impl Parties {
     }
 }
 
-/// How a connection ended, in words.
-fn how(ended: Happened) -> &'static str {
-    match ended {
-        Happened::Closed => "closed by the other end",
-        Happened::Broken => "broken",
-        _ => "let go by the party",
-    }
-}
-
 fn fault(why: String) -> Failure {
     Failure::Environment(format!("the parties: {why}"))
 }
 
-fn written(path: &Path, lines: &str) -> Result<(), Failure> {
+pub(super) fn written(path: &Path, lines: &str) -> Result<(), Failure> {
     let dir = path.parent().unwrap_or(path);
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(path, lines))
@@ -205,4 +154,4 @@ fn written(path: &Path, lines: &str) -> Result<(), Failure> {
 
 #[cfg(test)]
 #[path = "parties_tests.rs"]
-mod tests;
+pub mod tests;

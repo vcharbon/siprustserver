@@ -77,10 +77,9 @@ fn message(method: &str) -> Vec<u8> {
 #[tokio::test(start_paused = true)]
 async fn a_message_that_left_on_the_connection_the_system_opened_had_one() {
     let sim = Arc::new(SimulatedSignalingNetwork::new(1));
-    let clock = Clock::test_at(0);
     let securing = Arc::new(Named(watch::Sender::new(Arc::from(vec![system()]))));
     let party = ConnectedParty { at: at(PARTY), securing, listens: true };
-    let over = OverConnections::new(sim.clone(), vec![party], clock.clone()).expect("one");
+    let over = OverConnections::new(sim.clone(), vec![party], Clock::test_at(0)).expect("one");
     let bind = |address: &str| {
         let opts = BindStreamOpts::new(BindUdpOpts::new(at(address), 16));
         sim.bind_stream(opts.secured_by(Arc::new(PeersByAddress)))
@@ -93,11 +92,10 @@ async fn a_message_that_left_on_the_connection_the_system_opened_had_one() {
     drop(side);
     sleep(Duration::from_secs(2)).await;
 
-    let (bye, sent_ms) = (message("BYE"), clock.now_ms());
+    let bye = message("BYE");
     bound.send_to(&bye, at(SIDE)).await.expect("taken");
     let came = timeout(Duration::from_millis(400), its_own.recv()).await;
     assert!(came.is_ok_and(|one| one.is_some()), "it goes at once to {ITS_OWN}");
     sleep(Duration::from_secs(3)).await;
-    let had_none = over.log().had_no_connection((at(PARTY), at(SIDE)), &bye, sent_ms).is_some();
-    assert!(!had_none, "{}", over.log().lines(0, 0));
+    assert!(!over.log().had_none(at(PARTY), &bye), "{}", over.log().lines(0, 0));
 }

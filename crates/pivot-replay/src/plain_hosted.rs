@@ -158,6 +158,7 @@ impl HostedRun for PlainHostedRun<'_> {
             cleanup: Ok(Cleaned::Checked),
             rfc,
             bundle: out_dir.to_path_buf(),
+            outages: Vec::new(),
         })
     }
 }

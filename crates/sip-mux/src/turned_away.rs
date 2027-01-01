@@ -6,8 +6,8 @@ use super::MuxCore;
 use crate::connections::OWN_LIMITS;
 
 impl MuxCore {
-    /// How many connections this side closed for having too many, too fast, too slow to
-    /// secure or too much unread on one: none of the other ends' making.
+    /// How many connections this side closed for having too many, too fast or too much unread
+    /// on one: none of the other ends' making.
     pub fn turned_away(&self) -> u64 {
         self.counted(of)
     }

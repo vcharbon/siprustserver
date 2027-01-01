@@ -84,15 +84,15 @@ async fn a_run_waits_once_for_its_parties_and_its_cells_share_the_fault() {
     assert_eq!(asked.elapsed(), Duration::ZERO);
 }
 
-const PARTY: &str = "192.0.2.20:5070";
-const SYSTEM: &str = "192.0.2.1:5060";
+pub const PARTY: &str = "192.0.2.20:5070";
+pub const SYSTEM: &str = "192.0.2.1:5060";
 
-fn at(address: &str) -> SocketAddr {
+pub fn at(address: &str) -> SocketAddr {
     address.parse().expect("an address")
 }
 
 /// A party bound on a simulated network, and the system it connects to nowhere yet.
-async fn party(
+pub async fn party(
 ) -> (Arc<sip_net_testkit::SimulatedSignalingNetwork>, Parties, Box<dyn sip_net::UdpEndpoint>) {
     let sim = Arc::new(sip_net_testkit::SimulatedSignalingNetwork::new(1));
     let party = serde_json::json!({ "address": PARTY, "transport": "tcp", "outsides": [SYSTEM] });
@@ -102,7 +102,9 @@ async fn party(
     (sim, parties, bound.expect("binds"))
 }
 
-async fn system(sim: &sip_net_testkit::SimulatedSignalingNetwork) -> Box<dyn sip_net::UdpEndpoint> {
+pub async fn system(
+    sim: &sip_net_testkit::SimulatedSignalingNetwork,
+) -> Box<dyn sip_net::UdpEndpoint> {
     let opts = sip_net::BindStreamOpts::new(sip_net::BindUdpOpts::new(at(SYSTEM), 64));
     let securing = Arc::new(sip_net_testkit::PeersByAddress);
     sim.bind_stream(opts.secured_by(securing)).await.expect("binds")
@@ -129,33 +131,4 @@ async fn a_connection_that_lasts_a_moment_connects_no_run() {
     let _back = system(&sim).await;
     sleep(Duration::from_secs(3)).await;
     parties.ready(&going_on).await.expect("taken up since");
-}
-
-/// What the bundle of a cell holds that ran from `since` on.
-fn bundled(name: &str, parties: &Parties, since: i64) -> String {
-    let bundle = std::env::temp_dir().join(format!("pivot-parties-{name}-{since}"));
-    let _ = std::fs::remove_dir_all(&bundle);
-    let bound = BTreeSet::from([at(PARTY)]);
-    parties.write_met(&bundle, &bound, since, parties.left_out()).expect("written");
-    std::fs::read_to_string(bundle.join(CONNECTIONS_FILE)).unwrap_or_default()
-}
-
-/// A cell that begins after the connection was lost and ends before it opens again is told
-/// how it ended; one that begins once it is open again is told nothing.
-#[tokio::test(start_paused = true)]
-async fn a_cell_wholly_inside_an_outage_has_it_in_its_bundle() {
-    use tokio::time::{sleep, Duration};
-    let (sim, parties, _bound) = party().await;
-    let system_up = system(&sim).await;
-    parties.ready(&HangUp::default()).await.expect("connected");
-    drop(system_up);
-    sleep(Duration::from_secs(3)).await;
-    parties.ready(&HangUp::default()).await.expect("its run began connected");
-
-    let told = bundled("inside", &parties, 3_500);
-    assert_eq!(told.lines().count(), 1, "{told:?}");
-    assert!(told.contains("\"happened\":\"closed\""), "{told}");
-    let _back = system(&sim).await;
-    sleep(Duration::from_secs(3)).await;
-    assert_eq!(bundled("after", &parties, 6_500), "");
 }
