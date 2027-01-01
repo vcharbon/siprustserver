@@ -14,6 +14,7 @@ use b2bua::decision::{
     ScriptedDecisionEngine,
 };
 use b2bua_harness::{B2buaSut, B2buaSutBuilder, Renewals, ToldSecurity};
+use call::features::{SessionTimer, SessionTimers};
 use call::{LimiterEntry, ReleaseEventKind};
 
 use crate::rekeyed::{no_key_is_told_at_two_addresses, renewed, Says};
@@ -230,15 +231,16 @@ async fn a_cancel_crossing_a_renewal_leaves_no_leg() {
     secured.finish().await;
 }
 
-/// An answered call routed again at its longest duration, its new callee
-/// secured as the first was: offered keys the first never saw, and alice
-/// hears of him alone.
-#[tokio::test(start_paused = true)]
-async fn an_answered_call_routed_again_gives_new_keys() {
-    let build = |bob_port| {
+/// Bob for `ms`, `timers` on his call, then carol in his place, each secured.
+fn routed_at_its_end(
+    ms: i64,
+    timers: Option<SessionTimers>,
+) -> impl FnOnce(u16) -> B2buaSutBuilder {
+    move |bob_port| {
         let first = move |_: &_| {
             let mut route = trunk(bob_port, true);
-            route.features.platform.max_duration_ms = 60_000;
+            route.features.platform.max_duration_ms = ms;
+            route.features.session_timers = timers;
             route.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
             NewCallResponse::Route(route)
         };
@@ -248,8 +250,16 @@ async fn an_answered_call_routed_again_gives_new_keys() {
         B2buaSut::builder(Arc::new(decision.build()))
             .keep_terminated_calls()
             .tune(|config| config.keepalive_interval_sec = 3_600)
-    };
-    let secured = Secured::deciding("secured-release-reroute", build).await;
+    }
+}
+
+/// An answered call routed again at its longest duration, its new callee
+/// secured as the first was: offered keys the first never saw, and alice
+/// hears of him alone.
+#[tokio::test(start_paused = true)]
+async fn an_answered_call_routed_again_gives_new_keys() {
+    let secured =
+        Secured::deciding("secured-release-reroute", routed_at_its_end(60_000, None)).await;
     let scene = &secured.anchored.scene;
     let carol = scene.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
     let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
@@ -281,6 +291,65 @@ async fn an_answered_call_routed_again_gives_new_keys() {
     let told = secured.port.told(CALLEE).pop();
     assert_eq!(told, Some(keyed(&hers, &secured.port.granted(CALLEE)[0])));
     no_key_is_told_at_two_addresses(&secured);
+    let mut bye = dialog.bye().await;
+    carol.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    secured.finish().await;
+}
+
+/// Bob's 200 to the stack's refresh of his session (RFC 4028 §10), under a new
+/// key of his, arrives once carol took his place, before her answer or after
+/// it: the relay hears of her key alone, and her call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_the_callee_before_answers_late_changes_nothing_of_the_next_ones() {
+    for before_her_answer in [true, false] {
+        answers_a_refresh_late(before_her_answer).await;
+    }
+}
+
+async fn answers_a_refresh_late(before_her_answer: bool) {
+    let name = format!("secured-late-refresh-{before_her_answer}");
+    let timer = SessionTimer { interval_sec: 90, min_se_sec: 90 };
+    let timers = SessionTimers { caller: None, callee: Some(timer) };
+    let secured = Secured::deciding(&name, routed_at_its_end(50_000, Some(timers))).await;
+    let scene = &secured.anchored.scene;
+    let carol = scene.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
+    let (first, second) = (key(GCM_256, 0x60), key(GCM_256, 0x70));
+    let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
+    let mut call = invite.through(scene.b2bua.addr).send().await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    let ok = uas.respond(200, "OK").with_sdp(&Says::plain(0).under(&first).sdp(true));
+    ok.with_header("Allow", "INVITE, ACK, CANCEL, BYE").await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    scene.bob.receive("ACK").await;
+    scene.h.advance(Duration::from_secs(46)).await;
+    let mut refresh = scene.bob.receive("INVITE").await;
+    refresh.respond(100, "Trying").await;
+    scene.h.advance(Duration::from_secs(4)).await;
+
+    let mut dialled = carol.receive("INVITE").await;
+    let late = Says::plain(1).under(&second).sdp(true);
+    if before_her_answer {
+        refresh.respond(200, "OK").with_sdp(&late).await;
+        scene.h.advance(HOP).await;
+    }
+    let hers = key(GCM_256, 0xa0);
+    dialled.respond(200, "OK").with_sdp(&securing(CAROL_ANSWER, &[line(1, GCM_256, &hers)])).await;
+    let mut realigned = scene.alice.receive("INVITE").await;
+    if !before_her_answer {
+        refresh.respond(200, "OK").with_sdp(&late).await;
+        scene.h.advance(HOP).await;
+    }
+    realigned.respond(200, "OK").with_sdp(&Says::plain(1).sdp(false)).await;
+    scene.alice.receive("ACK").await;
+    carol.receive("ACK").await;
+    scene.h.advance(HOP).await;
+    let told = secured.port.told(CALLEE);
+    let ours = secured.port.granted(CALLEE)[0].clone();
+    assert!(told[1..] == [keyed(&hers, &ours)], "{name}: another key than hers");
+    scene.bob.receive("ACK").await;
+    scene.bob.receive("BYE").await.respond(200, "OK").await;
     let mut bye = dialog.bye().await;
     carol.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;

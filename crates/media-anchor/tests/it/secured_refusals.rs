@@ -9,6 +9,7 @@ use b2bua::anchor::{AnchorSideId, MediaSecurity};
 use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 
+use crate::rekeyed::{answered, ours, reoffers, Says};
 use crate::reoffer::REOFFER;
 use crate::scene::{ANSWER, HOP, OFFER};
 use crate::secured::{
@@ -84,6 +85,33 @@ async fn a_downgrade_in_a_dialog_is_refused_and_the_call_goes_on() {
     let mut reinvite = bobs.reinvite(Some(&his)).await;
     refused(&reinvite.expect(488).await, "srtp-not-allowed");
     scene.h.advance(HOP).await;
+    assert_eq!(secured.anchored.commands().len(), commands, "the relay is told nothing");
+    scene.hangup(&mut dialog).await;
+    secured.finish().await;
+}
+
+/// A secured party given new keys as it moved offers, as its own, the key of
+/// ours it had before: refused 488 as the one in use is, and the call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_key_of_ours_from_before_a_renewal_is_refused() {
+    let secured = Secured::new("secured-former-key", secured_caller()).await;
+    let scene = &secured.anchored.scene;
+    let hers = key(GCM_256, 0x10);
+    let (mut dialog, _) = answered(&secured, Some(&hers), None).await;
+    let mut former = Vec::new();
+    for (version, port) in [(1, 49180), (2, 49190)] {
+        former.push(ours(&secured, AnchorSideId::Caller));
+        let offer = Says::plain(version).at(port).under(&hers).sdp(false);
+        let answer = Says::plain(version).sdp(true);
+        reoffers(&secured, &mut dialog, &scene.bob, (&offer, &answer)).await;
+    }
+    assert!(!former.contains(&ours(&secured, AnchorSideId::Caller)), "her keys were renewed");
+    let commands = secured.anchored.commands().len();
+    for (version, former) in (3..).zip(&former) {
+        let offer = Says::plain(version).at(49190).under(former).sdp(false);
+        let mut reinvite = dialog.reinvite(Some(&offer)).await;
+        refused(&reinvite.expect(488).await, "own-key-returned");
+    }
     assert_eq!(secured.anchored.commands().len(), commands, "the relay is told nothing");
     scene.hangup(&mut dialog).await;
     secured.finish().await;
