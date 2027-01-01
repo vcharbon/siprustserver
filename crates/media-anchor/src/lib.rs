@@ -199,7 +199,7 @@ impl AnchorPort for RelayAnchor {
         let a = a.map_err(|e| AnchorRefused(e.to_string()))?;
         let b = match self.relay.open_secured(session, name, Side::B, &callee).await {
             Ok(b) => b,
-            Err(held @ AllocateFailure::HeldOtherwise) => {
+            Err(held @ (AllocateFailure::HeldOtherwise | AllocateFailure::OtherName)) => {
                 return Err(AnchorRefused(held.to_string()));
             }
             Err(e) => {

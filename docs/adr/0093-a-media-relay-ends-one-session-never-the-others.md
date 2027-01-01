@@ -117,7 +117,7 @@ network under a key the side had.
 - A relay on the unspecified IP is stated its own addresses, or is refused. One a translator gives it
   is stated too, else a loop is not seen.
 - A subnet's broadcast address is taken for a host's.
-- What a socket still holds as its port is unbound is read and counted.
+- What a socket holds as its port is unbound is counted.
 - Where the network says no arrival, activity is dated by the read.
 - No datagram is too long for the cipher: a port's receive buffer, 64 KiB, is the bound.
 - Where neither side is secured no byte is read, so RTCP on a shared port is counted as RTP.
