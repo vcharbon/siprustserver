@@ -21,6 +21,12 @@
 //! port fails closed: every command is unreachable and every opening
 //! refused at once, logged once and counted.
 //!
+//! A side is secured by SDES (RFC 4568), ended at the relay, its keys drawn
+//! by it: what the relay grants is held to what was asked, and every reply
+//! after to what was granted. No key shows in a log, an error or a `Debug`,
+//! and the port's own copies are wiped on drop; the network seam's buffers
+//! are not, and the control network carries each key in the clear.
+//!
 //! [`NoticeListener`] hears the relay's callback when it lets a session go
 //! on its own timer, on the host's HTTP transport seam (`http-net`): it
 //! answers every request at once, takes a callback only from a listed
@@ -50,10 +56,12 @@
 mod channel;
 mod confirm;
 mod counters;
-mod grants;
 mod listener;
 mod notice_counters;
 mod port;
+mod release;
+mod secured;
+mod sessions;
 mod settings;
 mod supervise;
 

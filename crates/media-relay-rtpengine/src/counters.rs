@@ -8,6 +8,7 @@ pub(crate) struct Counters {
     pub(crate) granted: AtomicU64,
     pub(crate) released: AtomicU64,
     pub(crate) refused: AtomicU64,
+    pub(crate) miskeyed: AtomicU64,
     pub(crate) unaddressed: AtomicU64,
     pub(crate) warnings: AtomicU64,
     pub(crate) retransmits: AtomicU64,
@@ -36,8 +37,11 @@ pub struct PortCounters {
     /// values than the reader reads.
     pub reports_unread: u64,
     /// The commands the relay refused, a session it does not hold among
-    /// them.
+    /// them, and those of a secured side not sent.
     pub refused: u64,
+    /// The sessions deleted as a side was described otherwise than it was
+    /// granted: at another port, in another profile, under another key.
+    pub miskeyed: u64,
     /// The sides whose party names no address the relay can send to.
     pub unaddressed: u64,
     /// The replies applied with a warning.
@@ -77,6 +81,7 @@ impl Counters {
             granted: read(&self.granted),
             released: read(&self.released),
             refused: read(&self.refused),
+            miskeyed: read(&self.miskeyed),
             unaddressed: read(&self.unaddressed),
             warnings: read(&self.warnings),
             retransmits: read(&self.retransmits),

@@ -62,8 +62,10 @@ pub struct Settings {
     /// applied again, which a far address and a release bear.
     pub retry_lifetime: Duration,
     /// The most sessions the port remembers granting and not releasing, so
-    /// an opening of one again is not counted a grant; past it the oldest is
-    /// forgotten.
+    /// an opening of one again is not counted a grant, and a secured side is
+    /// held to its keys; past it the oldest whose media was never secured is
+    /// forgotten. Where there is none, an opening with a secured side is
+    /// refused: more than the secured calls the relay carries at once.
     pub granted_max: usize,
     /// The address the relay calls back when it lets a session go on its
     /// own timer, stated on every `offer` and `answer`: the IP of the
@@ -79,7 +81,7 @@ impl Settings {
     /// cookies tagged `instance`, its default interface `interface` at
     /// `media`; 100, 200 and 400 ms between sends, a command answered
     /// unreachable after 900 ms, lists of up to 1,000 names, 1,024 requests
-    /// pending, 4,096 commands in the retry table, each held 40 s, 4,096
+    /// pending, 4,096 commands in the retry table, each held 40 s, 16,384
     /// sessions remembered granted, no callback address.
     pub fn new(
         pair: impl Into<String>,
@@ -107,7 +109,7 @@ impl Settings {
             pending_max: 1_024,
             retry_max: 4_096,
             retry_lifetime: Duration::from_secs(40),
-            granted_max: 4_096,
+            granted_max: 16_384,
             callback: None,
         }
     }

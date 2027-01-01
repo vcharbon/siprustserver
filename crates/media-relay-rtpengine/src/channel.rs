@@ -18,6 +18,7 @@ use rtpengine_ng::{frame, Cookie};
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
 
 use crate::counters::Counters;
 use crate::settings::Settings;
@@ -59,7 +60,10 @@ pub(crate) enum Patience {
 }
 
 /// A request awaiting its reply, under the generation it was registered at.
-type Pending = BTreeMap<String, (u64, oneshot::Sender<Vec<u8>>)>;
+type Pending = BTreeMap<String, (u64, oneshot::Sender<Reply>)>;
+
+/// A reply's datagram, wiped on drop: it may hold a key.
+type Reply = Zeroizing<Vec<u8>>;
 
 /// The control channel.
 pub(crate) struct Channel {
@@ -177,7 +181,7 @@ impl Channel {
             return;
         };
         let waiter = LOCKS.mutex(&self.pending, "rtpengine_pending").remove(cookie);
-        let delivered = waiter.is_some_and(|(_, reply)| reply.send(raw.to_vec()).is_ok());
+        let delivered = waiter.is_some_and(|(_, reply)| reply.send(raw.to_vec().into()).is_ok());
         if !delivered {
             self.counters.orphans.fetch_add(1, Ordering::Relaxed);
         }
@@ -195,7 +199,7 @@ impl Channel {
         cookie: &Cookie,
         body: &[u8],
         patience: Patience,
-    ) -> Result<Vec<u8>, NoReply> {
+    ) -> Result<Reply, NoReply> {
         let mut waiter = match self.register(cookie) {
             Registered::Waiting(waiter) => waiter,
             Registered::Closed => return Err(NoReply::Closed),
@@ -204,7 +208,7 @@ impl Channel {
                 return self.no_reply(patience).await;
             }
         };
-        let datagram = frame::write(cookie.as_str(), body);
+        let datagram = Zeroizing::new(frame::write(cookie.as_str(), body));
         self.send(&datagram).await;
         let mut waited = Duration::ZERO;
         for wait in &self.retransmits {
@@ -243,7 +247,7 @@ impl Channel {
 
     /// The end of a request that has no waiter: refused once the channel is
     /// closed; else silent, or, awaited, until the channel closes.
-    async fn no_reply(&self, patience: Patience) -> Result<Vec<u8>, NoReply> {
+    async fn no_reply(&self, patience: Patience) -> Result<Reply, NoReply> {
         if self.is_closed() {
             return Err(NoReply::Closed);
         }
@@ -297,7 +301,7 @@ struct Waiter {
     channel: Arc<Channel>,
     cookie: String,
     generation: u64,
-    reply: oneshot::Receiver<Vec<u8>>,
+    reply: oneshot::Receiver<Reply>,
 }
 
 impl Drop for Waiter {
@@ -350,7 +354,7 @@ mod tests {
         let reply = frame::write(cookie.as_str(), b"de");
         relay.send_to(&reply, bind).await.unwrap();
         let got = tokio::time::timeout(Duration::from_secs(1), &mut waiter.reply).await;
-        assert_eq!(got.expect("the reply after the panics").ok(), Some(reply));
+        assert_eq!(got.expect("the reply after the panics").ok(), Some(reply.into()));
         assert_eq!(counters.snapshot().dispatch_panics, 2);
         assert_eq!(log.matching("dispatch panicked").len(), 1);
     }

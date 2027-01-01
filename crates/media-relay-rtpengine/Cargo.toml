@@ -25,10 +25,12 @@ rtpengine-ng = { path = "../rtpengine-ng" }
 sip-net = { path = "../sip-net" }
 # The reader of the replies is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
+srtp = { path = "../srtp" }
 task-restart = { path = "../task-restart" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 # The anchored call through a real B2BUA, this port its media port.
@@ -43,6 +45,4 @@ sip-net-testkit = { path = "../sip-net-testkit" }
 sip-message = { path = "../sip-message", features = ["media"] }
 # The reply reader beside a slow poll of its runtime, on real threads.
 shared-loop = { path = "../shared-loop", features = ["testkit"] }
-# The keys a scripted relay draws.
-srtp = { path = "../srtp" }
 tokio = { workspace = true, features = ["test-util"] }
