@@ -5,6 +5,7 @@
 //! refused as one it grants no session.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua::anchor::{AnchorSideId, MediaSecurity, SideSecurity, SrtpSuite};
 use b2bua::decision::test_adapter::route_to;
@@ -24,6 +25,8 @@ use crate::secured::{
 const CALLEE: AnchorSideId = AnchorSideId::Callee;
 /// The port the second trunk listens on.
 const CAROL_PORT: u16 = 5071;
+/// How long a trunk may ring, where its route bounds it.
+const RING: Duration = Duration::from_secs(2);
 const CAROL_ANSWER: &str = "v=0\r\no=carol 3108844564 3108844564 IN IP4 198.51.100.30\r\n\
                             s=-\r\nc=IN IP4 198.51.100.30\r\nt=0 0\r\nm=audio 5006 RTP/AVP 0\r\n";
 
@@ -134,6 +137,69 @@ async fn a_reroute_whose_renewal_fails_is_refused_503() {
             secured.finish().await;
         }
     }
+}
+
+/// Bob rings until his time is up, and describes himself again in a 183, or
+/// answers, in a message that crosses his CANCEL, carol dialled already: the relay hears
+/// nothing of him under the keys carol was offered, and the audio of the call
+/// is hers.
+#[tokio::test(start_paused = true)]
+async fn a_trunk_given_up_is_not_told_under_the_next_ones_keys() {
+    for answers in [false, true] {
+        given_up_late(answers).await;
+    }
+}
+
+/// The call of a bob whose 200, where he `answers`, else his 183, crosses his
+/// CANCEL.
+async fn given_up_late(answers: bool) {
+    let build = |bob_port| {
+        let first = move |_: &_| {
+            let mut route = trunk(bob_port, true);
+            route.no_answer_ms = i64::try_from(RING.as_millis()).ok();
+            NewCallResponse::Route(route)
+        };
+        let next = |_: &_| CallTreatment::Route(trunk(CAROL_PORT, true));
+        let decision = ScriptedDecisionEngine::builder().fallback(first).on_failure(next);
+        B2buaSut::builder(Arc::new(decision.build())).keep_terminated_calls()
+    };
+    let secured = Secured::deciding(&format!("secured-reroute-late-{answers}"), build).await;
+    let scene = &secured.anchored.scene;
+    let carol = scene.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
+    let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
+    let mut call = invite.through(scene.b2bua.addr).send().await;
+    let mut bobs = scene.bob.receive("INVITE").await;
+    let (his, hers) = (key(GCM_256, 0x60), key(GCM_256, 0xa0));
+    let his_sdp = securing(ANSWER, &[line(1, GCM_256, &his)]);
+    bobs.respond(183, "Session Progress").with_sdp(&his_sdp).await;
+    call.expect(183).await;
+    let first = keyed(&his, &secured.port.granted(CALLEE)[0]);
+    scene.h.advance(RING - HOP / 2).await;
+    let (status, reason) = if answers { (200, "OK") } else { (183, "Session Progress") };
+    bobs.respond(status, reason).with_sdp(&his_sdp).await;
+    let mut cancel = scene.bob.receive("CANCEL").await;
+    let mut carols = carol.receive("INVITE").await;
+    scene.h.advance(HOP * 2).await;
+    assert_eq!(secured.port.told(CALLEE), [first.clone()], "the late {status}");
+    cancel.respond(200, "OK").await;
+    if answers {
+        scene.bob.receive("ACK").await;
+        scene.bob.receive("BYE").await.respond(200, "OK").await;
+    } else {
+        bobs.respond(487, "Request Terminated").await;
+        scene.bob.receive("ACK").await;
+    }
+    carols.respond(200, "OK").with_sdp(&securing(CAROL_ANSWER, &[line(1, GCM_256, &hers)])).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    carol.receive("ACK").await;
+    scene.h.advance(HOP).await;
+    let second = keyed(&hers, &secured.port.granted(CALLEE)[0]);
+    assert_eq!(secured.port.told(CALLEE), [first, second]);
+    let mut bye = dialog.bye().await;
+    carol.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    secured.finish().await;
 }
 
 /// Alice cancels while carol's keys are asked of a slow relay: the call ends

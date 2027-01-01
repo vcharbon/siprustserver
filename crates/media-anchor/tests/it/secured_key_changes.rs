@@ -282,19 +282,25 @@ async fn a_copy_of_a_message_taken_before_a_move_changes_nothing() {
     secured.finish_repeated_by(alice).await;
 }
 
-/// Bob, secured, states a new key in an early UPDATE the stack answers out of
-/// the offer he was sent: the relay is told that key, and hears him. Alice's
-/// 200 then ends the masking as it would have in the clear.
-#[tokio::test(start_paused = true)]
-async fn a_new_key_in_an_offer_the_stack_answers_is_told_the_relay() {
-    let secured = Secured::routed("secured-key-to-the-stack", |features| {
+/// A scene whose stack answers a secured callee's early UPDATE itself, its
+/// caller shown a 180.
+async fn masked(name: &str) -> Secured {
+    Secured::routed(name, |features| {
         features.media_security = Some(secured_callee());
         features.relay_first_18x_to_180 = Some(RelayFirst18xTo180Feature {
             strategy: RelayFirst18xStrategy::FakePrack,
             messages: Default::default(),
         });
     })
-    .await;
+    .await
+}
+
+/// Bob, secured, states a new key in an early UPDATE the stack answers out of
+/// the offer he was sent: the relay is told that key, and hears him. Alice's
+/// 200 then ends the masking as it would have in the clear.
+#[tokio::test(start_paused = true)]
+async fn a_new_key_in_an_offer_the_stack_answers_is_told_the_relay() {
+    let secured = masked("secured-key-to-the-stack").await;
     let scene = &secured.anchored.scene;
     let (first, second) = (key(GCM_256, 0x60), key(GCM_256, 0xa0));
     let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
@@ -319,6 +325,35 @@ async fn a_new_key_in_an_offer_the_stack_answers_is_told_the_relay() {
     scene.h.advance(HOP).await;
     assert_eq!(secured.port.told(CALLEE).last(), Some(&keyed(&second, &given)), "in the call");
     assert!(!secured.port.told(CALLER).iter().any(|told| *told != ToldSecurity::Plain));
+    scene.hangup(&mut dialog).await;
+    secured.finish().await;
+}
+
+/// Bob, secured, offers in the clear in an early UPDATE the stack would
+/// answer: it is refused 488, and the relay keeps what he was told.
+#[tokio::test(start_paused = true)]
+async fn an_offer_to_the_stack_that_breaks_the_negotiation_is_refused() {
+    let secured = masked("secured-refused-by-the-stack").await;
+    let scene = &secured.anchored.scene;
+    let his = key(GCM_256, 0x60);
+    let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
+    let mut call = invite.with_header("Supported", "100rel").through(scene.b2bua.addr).send().await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    let answer = Says::plain(0).under(&his).sdp(true);
+    uas.respond(183, "Session Progress").with_sdp(&answer).reliable(1).await;
+    call.expect(180).await;
+    scene.bob.receive("PRACK").await.respond(200, "OK").await;
+    scene.h.advance(HOP).await;
+    let told = secured.port.stated();
+    let offer = Says::plain(1).sdp(true);
+    let mut early = uas.dialog();
+    early.request(InDialogMethod::Update, Some(&offer)).await.expect(488).await;
+    scene.h.advance(HOP).await;
+    assert_eq!(secured.port.stated(), told);
+    uas.respond(200, "OK").await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    scene.bob.receive("ACK").await;
     scene.hangup(&mut dialog).await;
     secured.finish().await;
 }
