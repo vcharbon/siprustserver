@@ -224,9 +224,9 @@ pub enum Failure {
     /// than the leg's descriptions state, `plain` not protected, together
     /// more audio than `fails_past_ms`.
     MediaNotSecured { leg: String, unauthenticated: u64, plain: u64, fails_past_ms: u64 },
-    /// A description of the system's on leg `leg`, whose media is SRTP,
-    /// states no key its party may take (RFC 4568): `fault` is the kind,
-    /// `detail` what was stated.
+    /// A description of the system's on leg `leg` states no key its party may
+    /// take (RFC 4568), or no stream, which the party refuses where its case
+    /// does not (RFC 3264 §6): `fault` is the kind, `detail` what was stated.
     MediaKeyRefused { leg: String, fault: String, detail: String },
     /// A stream an endpoint was to play came out of the run with `outcomes`
     /// outcomes, where it has one: judged, not played for a stated reason,

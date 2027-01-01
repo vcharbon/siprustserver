@@ -134,6 +134,12 @@ impl End {
         self.director.booking("192.0.2.9").described("A", carrier, own.to_string())
     }
 
+    /// The party's case sends `own` as it is stored.
+    pub(super) fn stores(&self, own: &str) {
+        let stored = BTreeMap::from([("A".to_string(), vec![own.as_bytes().to_vec()])]);
+        self.director.sent_as_stored(&stored);
+    }
+
     /// The party's INVITE, and the offer in it.
     pub(super) fn offers(&self) -> String {
         let offer = self.writes("", Turn::Offer);

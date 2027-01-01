@@ -29,18 +29,19 @@ use pivot_interpreter::{Booking, Carrier, DescribesLegs, Dir, LegTap};
 use pivot_schema::media::Continues;
 use scenario_harness::Describes;
 use sip_clock::Clock;
+use sip_message::sdp_stream::first_audio_stream;
 use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::bind::{bound, config, reserved, Bound};
 use super::book::{Book, Found};
-use super::fold::{Act, LegFold, Start, Stated};
+use super::fold::{Act, LegFold, Shut, Start, Stated};
 use super::path::{self, Crossing, LegPath, Rebound};
 use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
 use super::script::script;
-use super::secure::{in_clear, LegSrtp, Secured, SrtpFigures};
+use super::secure::{KeyFault, LegSrtp, Plain, Secured, SrtpFigures};
 use super::sockets::{Begun, SocketRun};
 use super::voice::{self, Voice};
 use crate::Failure;
@@ -77,7 +78,11 @@ pub struct LegRun {
     pub further: Vec<SocketRun>,
     /// Each time the system's description alone kept its endpoint from
     /// sending ([`LegFold::shut`]).
-    pub shut: Vec<(u64, Option<u64>)>,
+    pub shut: Vec<Shut>,
+    /// Each time its party refused, against its case, the stream it was to
+    /// send ([`LegFold::declines`]), and why.
+    pub declines: Vec<Shut>,
+    pub declined: Vec<KeyFault>,
     /// Where each stream that played began, by index.
     pub begun: BTreeMap<usize, Begun>,
     /// The public addresses its path moved `local` to.
@@ -115,6 +120,8 @@ struct Leg {
     voice: Voice,
     /// `None` where its party's media is RTP.
     srtp: Option<Arc<Secured>>,
+    /// What it describes where its media is RTP.
+    plain: Plain,
     fold: Mutex<LegFold>,
     book: Mutex<Book>,
     /// The recording's instant each play started at, by stream.
@@ -342,6 +349,7 @@ impl Director {
                 at,
                 voice,
                 srtp,
+                plain: Plain::default(),
                 local,
                 stated_ip: plan.path.private().unwrap_or(ip),
                 crossing,
@@ -378,6 +386,19 @@ impl Director {
             })
         });
         booking.holding_only().described_by(self.inner.clone())
+    }
+
+    /// The descriptions each leg sends as they are stored, none of their lines
+    /// written by the lane: where one refuses its stream, its case does.
+    pub fn sent_as_stored(&self, stored: &BTreeMap<String, Vec<Vec<u8>>>) {
+        for (leg, description) in
+            stored.iter().flat_map(|(leg, all)| all.iter().map(move |d| (leg, d)))
+        {
+            let leg = self.inner.legs.get(leg).filter(|_| refuses(description));
+            if let Some(leg) = leg {
+                leg.fold().refused_by_case(description);
+            }
+        }
     }
 
     /// Where the endpoint of `leg` sends and takes its media.
@@ -452,6 +473,8 @@ impl Director {
                 stated: fold.stated().to_vec(),
                 starts,
                 shut: fold.shut().to_vec(),
+                declines: fold.declines().to_vec(),
+                declined: fold.declined().to_vec(),
                 first_ms: fold.first_ms(),
                 ended_ms,
                 tape,
@@ -466,14 +489,23 @@ impl Director {
     }
 }
 
+/// Whether `description` refuses its first audio stream.
+fn refuses(description: &[u8]) -> bool {
+    first_audio_stream(description).is_some_and(|stream| stream.refused)
+}
+
 /// What a cell's legs state of their media's profile and keys.
 impl DescribesLegs for Inner {
     fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
-        match self.legs.get(leg).map(|leg| &leg.srtp) {
-            Some(Some(srtp)) => srtp.described(carrier, &sdp),
-            Some(None) => in_clear(&sdp),
-            None => sdp,
+        let Some(leg) = self.legs.get(leg) else { return sdp };
+        let described = match &leg.srtp {
+            Some(srtp) => srtp.described(carrier, &sdp),
+            None => leg.plain.described(carrier, &sdp),
+        };
+        if refuses(sdp.as_bytes()) {
+            leg.fold().refused_by_case(described.as_bytes());
         }
+        described
     }
 }
 
@@ -483,8 +515,9 @@ struct Tap(Arc<Inner>);
 impl LegTap for Tap {
     fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
         let Some(leg) = self.0.legs.get(leg) else { return };
-        if let Some(srtp) = &leg.srtp {
-            srtp.crosses(dir, wire);
+        match &leg.srtp {
+            Some(srtp) => srtp.crosses(dir, wire),
+            None => leg.plain.crosses(dir, wire),
         }
         let mut fold = leg.fold();
         let now_ms = self.0.now_ms();

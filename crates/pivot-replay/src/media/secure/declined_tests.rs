@@ -19,12 +19,19 @@ async fn party(secured: bool) -> End {
 }
 
 /// The party offered `offer` answers with `own`, the description its case
-/// stores, and is to talk from then on: its answer, how many packets the
-/// system took, and what fails where the other party of the call listens.
+/// stores, and is to talk from then on: its answer, and what
+/// [`after_talking`] finds.
 async fn answering(end: End, offer: &str, own: &str) -> (String, usize, Vec<Failure>) {
     end.crosses(Dir::In, &invite(1, false, offer));
     let own = end.carried(Carrier::Response("INVITE"), own);
     end.crosses(Dir::Out, &answer(200, "1 INVITE", &own));
+    let (taken, failures) = after_talking(end).await;
+    (own, taken, failures)
+}
+
+/// How many packets the system took once the party was to talk, and what
+/// fails where the other party of the call listens.
+async fn after_talking(end: End) -> (usize, Vec<Failure>) {
     end.talks();
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let taken = end.taken().len();
@@ -32,8 +39,8 @@ async fn answering(end: End, offer: &str, own: &str) -> (String, usize, Vec<Fail
     let mut other = LegRun { starts: Vec::new(), ..run.clone() };
     other.plan.leg = "B".into();
     other.plan.plays.clear();
-    other.srtp = None;
-    (own, taken, failures_among(&[run, other], &trace))
+    (other.srtp, other.declined) = (None, Vec::new());
+    (taken, failures_among(&[run, other], &trace))
 }
 
 /// A case whose own description refuses the stream is played as it was: the
@@ -51,6 +58,17 @@ async fn a_stream_the_case_refuses_is_neither_sent_nor_owed() {
         assert!(own.contains("m=audio 0 "), "{own}");
         assert_eq!((taken, failures), (0, Vec::new()), "secured: {secured}");
     }
+}
+
+/// So is one whose description no line of is the lane's to write.
+#[tokio::test(start_paused = true)]
+async fn a_stream_the_case_refuses_as_stored_is_neither_sent_nor_owed() {
+    let refused = sdp(PARTY, "0", "").replace("m=audio 40000", "m=audio 0");
+    let end = party(false).await;
+    end.stores(&refused);
+    end.crosses(Dir::In, &invite(1, false, &sdp(SYSTEM, "0", "")));
+    end.crosses(Dir::Out, &answer(200, "1 INVITE", &refused));
+    assert_eq!(after_talking(end).await, (0, Vec::new()));
 }
 
 /// An offer that is not what the lane states for the party, each in turn:

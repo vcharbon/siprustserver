@@ -64,7 +64,7 @@ fn both_ends_hear_each_other_under_each_suite() {
 }
 
 #[test]
-fn a_secured_caller_answered_in_clear_fails_for_that_reason() {
+fn a_called_party_of_rtp_offered_srtp_refuses_it_and_the_cell_says_why() {
     let srtp = serde_json::json!({ "caller": {} });
     let spec = spec("secured-caller", lane(srtp));
     let result = execute_on(&spec, &PlainB2bua::default());
@@ -75,7 +75,7 @@ fn a_secured_caller_answered_in_clear_fails_for_that_reason() {
     let refused = verdict["failures"].as_array().expect("its failures").iter();
     let refused: Vec<_> = refused.filter(|f| f["failure"] == "media-key-refused").collect();
     let [refused] = refused[..] else { panic!("one: {verdict}") };
-    assert_eq!((&refused["leg"], &refused["fault"]), (&"A".into(), &"plain-profile".into()));
+    assert_eq!((&refused["leg"], &refused["fault"]), (&"B".into(), &"secured-profile".into()));
 }
 
 /// The media cell, its parties' descriptions those of a call of SRTP: its

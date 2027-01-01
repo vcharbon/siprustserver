@@ -13,11 +13,14 @@ mod endpoint;
 mod exchange;
 mod judged;
 mod leg;
+mod plain;
 mod taken;
 mod writer;
 
+pub(super) use description::is_secured;
 pub(super) use judged::failures;
 pub(super) use leg::Secured;
+pub(super) use plain::Plain;
 
 /// A leg whose party's media is SRTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,18 +42,9 @@ pub struct KeyFault {
 }
 
 impl KeyFault {
-    fn of(fault: &str, detail: impl Into<String>) -> Self {
+    pub(super) fn of(fault: &str, detail: impl Into<String>) -> Self {
         Self { fault: fault.to_string(), detail: detail.into() }
     }
-}
-
-/// `sdp` as a party whose media is RTP states it: each stream under its
-/// plain profile, with no key.
-pub(super) fn in_clear(sdp: &str) -> String {
-    description::covered(sdp, |_, transport| {
-        let transport = description::plain(transport)?.to_string();
-        Some(description::Cover { transport, cryptos: Vec::new(), refused: false })
-    })
 }
 
 /// What a leg's SRTP did.

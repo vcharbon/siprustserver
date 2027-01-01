@@ -103,6 +103,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             further: Vec::new(),
             begun: Default::default(),
             shut: Vec::new(),
+            declines: Vec::new(),
+            declined: Vec::new(),
             rebound: Vec::new(),
             srtp: None,
         },
@@ -119,6 +121,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             further: Vec::new(),
             begun: Default::default(),
             shut: Vec::new(),
+            declines: Vec::new(),
+            declined: Vec::new(),
             rebound: Vec::new(),
             srtp: None,
         },
@@ -755,9 +759,9 @@ fn a_direction_the_system_closes_after_a_talk_cost_that_talk_nothing() {
     let mut runs = runs(10_000);
     let over_ms = runs[0].plan.plays[0].lasts_ms();
     runs[0].shut = vec![(over_ms, None)];
-    assert_eq!(shut_ms(&runs[0], 0, 0), 0);
+    assert_eq!(shut_ms(&runs[0], &runs[0].shut, 0, 0), 0);
     runs[0].shut = vec![(over_ms - 100, Some(over_ms + 600))];
-    assert_eq!(shut_ms(&runs[0], 0, 0), 100);
+    assert_eq!(shut_ms(&runs[0], &runs[0].shut, 0, 0), 100);
 }
 
 /// Alice's talk and the one that goes on in its numbering, started

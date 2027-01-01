@@ -21,6 +21,11 @@ pub(super) fn secured(transport: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `transport` is an RTP profile of SRTP keyed by SDES.
+pub(in crate::media) fn is_secured(transport: &str) -> bool {
+    secured(transport).is_some_and(|over| over.eq_ignore_ascii_case(transport))
+}
+
 /// `transport` over plain RTP; `None` for one that is no RTP profile keyed
 /// by SDES.
 pub(super) fn plain(transport: &str) -> Option<&'static str> {

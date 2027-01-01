@@ -261,10 +261,10 @@ impl Way<'_> {
     }
 
     /// When a packet was due that the system's description alone kept the sender
-    /// from saying.
+    /// from saying, or that it refused to say.
     fn kept_ms(&self) -> Vec<u64> {
         let run = self.call.runs.iter().find(|run| run.plan.leg == LEGS[self.from]);
-        let shut = run.into_iter().flat_map(|run| &run.shut);
+        let shut = run.into_iter().flat_map(|run| run.shut.iter().chain(&run.declines));
         let due = |(from_ms, until_ms): &(u64, Option<u64>)| {
             (*from_ms..until_ms.unwrap_or(self.call.ended_ms)).step_by(PTIME_MS as usize)
         };

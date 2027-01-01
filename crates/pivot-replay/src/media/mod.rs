@@ -9,6 +9,7 @@
 //! - `script`: a stream's shape as the player's script; pure.
 //! - `fold`: what a leg's endpoint does, folded over what its recording
 //!   tells: what to play, where to, and when it ends; pure.
+//! - `declined`: what the party refuses against its case; pure.
 //! - `director`: the endpoints bound before the run (`bind`), one per socket
 //!   of a leg (`sockets`), and the tap that feeds
 //!   each leg's fold and does what it answers (`outcome`); `book`: the
@@ -45,6 +46,7 @@
 mod audio;
 mod bind;
 mod book;
+mod declined;
 pub mod dialog;
 mod digits;
 pub mod director;

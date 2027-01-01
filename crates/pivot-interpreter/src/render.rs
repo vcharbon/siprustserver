@@ -32,7 +32,7 @@ use sip_message::{HeaderName, Method, MultipartPart, SipStr};
 use sip_template::{MessageTemplate, TemplateHeader};
 
 mod booked;
-pub use booked::booked_streams;
+pub use booked::{booked_streams, sent_as_stored};
 
 use crate::deviation::StepEffects;
 use crate::media::{Booking, Carrier, MediaMode};

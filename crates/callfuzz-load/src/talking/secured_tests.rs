@@ -83,14 +83,14 @@ async fn a_call_whose_packets_are_spoilt_says_they_did_not_authenticate() {
 }
 
 /// A callee of plain RTP refuses the stream offered under SRTP (RFC 3264
-/// §6): the caller hears nothing, no key having been stated to refuse.
+/// §6): the caller hears nothing, and the call says why.
 #[tokio::test(start_paused = true)]
 async fn a_caller_whose_secured_stream_is_refused_hears_nothing() {
     let srtp = SrtpEnds { called: None, ..both(&[]) };
     let ran = run_of("half", (PLAIN, srtp), Arc::new(Sound), &[]).await;
     for clauses in ran.clauses() {
         assert!(clauses.contains(&"media-lost"), "{:?}", ran.lines);
-        assert!(!clauses.contains(&"media-key-refused"), "{:?}", ran.lines);
+        assert!(clauses.contains(&"media-key-refused"), "{:?}", ran.lines);
     }
     std::fs::remove_dir_all(&ran.dir).unwrap();
 }

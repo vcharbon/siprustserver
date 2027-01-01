@@ -25,7 +25,7 @@ use media_harness::player::Codec;
 
 use super::director::LegRun;
 use super::events::{self, HeardEventFigures, SentDigits, SentEvent, SentPacket};
-use super::fold::Start;
+use super::fold::{Shut, Start};
 use super::keep::StreamAudio;
 use super::plan::{Played, Reference};
 use super::script::{self, Planned, EVENT_PAYLOAD_TYPE};
@@ -86,9 +86,9 @@ pub struct StreamFigures {
     /// The packets due while its leg's direction was closed, withheld: no
     /// loss, and owed to no listener but for `shut_ms`.
     pub withheld: u64,
-    /// For a stream an authored case states is to be heard, how long the
-    /// system's description alone kept it from being sent, in ms: missed as
-    /// a loss is.
+    /// How long its party refused it against its case, in ms, and, for a
+    /// stream an authored case states is to be heard, the system's
+    /// description alone kept it from being sent: missed as a loss is.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub shut_ms: u64,
     /// How long past its due instant it waited for the system to state an
@@ -485,9 +485,12 @@ fn judged(
     let events = events::sent_events(sent, EVENT_PAYLOAD_TYPE, planned, due_ms, taken);
     let start_ms = waited_ms.saturating_add(cut_ms);
     let expected = expect.map_or(Hears::All, |expect| expect.heard);
-    let shut_ms = if play.is_some() && expected == Hears::All {
+    let shut_ms = if expected == Hears::All {
         let withheld_ms = withheld.saturating_mul(u64::from(ptime_ms));
-        shut_ms(run, stream, due_ms.saturating_add(waited_ms)).min(withheld_ms)
+        let began_ms = due_ms.saturating_add(waited_ms);
+        let shut = if play.is_some() { shut_ms(run, &run.shut, stream, began_ms) } else { 0 };
+        let declined = shut_ms(run, &run.declines, stream, began_ms);
+        shut.saturating_add(declined).min(withheld_ms)
     } else {
         0
     };
@@ -544,9 +547,9 @@ pub(crate) fn silences(
     heard.iter().copied().zip(heard.iter().copied().skip(1)).filter(silent).collect()
 }
 
-/// How long the system's description alone kept `run`'s endpoint from
-/// sending while its stream `index` played, from `began_ms`, in ms.
-fn shut_ms(run: &LegRun, index: usize, began_ms: u64) -> u64 {
+/// How long `closed` kept `run`'s endpoint from sending while its stream
+/// `index` played, from `began_ms`, in ms.
+fn shut_ms(run: &LegRun, closed: &[Shut], index: usize, began_ms: u64) -> u64 {
     let ended_ms = run.play_ended_ms(index);
     let lasts_ms = run.plan.plays.iter().find(|p| p.index == index).map_or(0, Played::lasts_ms);
     let ended_ms = ended_ms.min(began_ms.saturating_add(lasts_ms));
@@ -554,7 +557,7 @@ fn shut_ms(run: &LegRun, index: usize, began_ms: u64) -> u64 {
         let until_ms = until_ms.unwrap_or(ended_ms).min(ended_ms);
         until_ms.saturating_sub((*from_ms).max(began_ms))
     };
-    run.shut.iter().map(overlap).fold(0, u64::saturating_add)
+    closed.iter().map(overlap).fold(0, u64::saturating_add)
 }
 
 /// What a listener missed of a stream's counted packets, in packets: those

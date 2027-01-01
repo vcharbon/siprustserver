@@ -55,8 +55,9 @@ impl MediaLane<'_> {
 
     /// The shape-mode endpoints of `case`, one per leg, each on the IP of
     /// the endpoint its leg's actor rides in `addrs`, its media SRTP where
-    /// that endpoint's end of the lane is, bound on `plane` under `clock`; none where the lane replays no media. Refused under the
-    /// `verbatim` plane, where no description would name them.
+    /// that endpoint's end of the lane is, bound on `plane` under `clock`;
+    /// none where the lane replays no media. Refused under the `verbatim`
+    /// plane, where no description would name them.
     pub async fn endpoints(
         &self,
         case: &Case,
@@ -98,7 +99,10 @@ impl MediaLane<'_> {
         }
         let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
         let taping = !self.audio.level.is_none() || !self.judging.by.is_packets();
-        Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await.map(Some)
+        let director =
+            Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await?;
+        director.sent_as_stored(&pivot_interpreter::sent_as_stored(document, &case.base_dir));
+        Ok(Some(director))
     }
 
     /// The cell's media judged off `plane`'s recording: where the lane keeps

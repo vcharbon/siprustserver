@@ -75,6 +75,7 @@ async fn director_of(
     let leg = Leg {
         at: 0,
         srtp: None,
+        plain: Plain::default(),
         stated_ip: local.ip(),
         crossing: Arc::new(Crossing::new(&LegPath::default())),
         sockets: Mutex::new(vec![own]),

@@ -358,7 +358,10 @@ export const MediaNotSecured = failure("media-not-secured", {
   fails_past_ms: Schema.Int
 })
 
-/** A description of the system's on a leg whose media is SRTP states no key its party may take (RFC 4568). */
+/**
+ * A description of the system's on a leg states no key its party may take (RFC 4568), or no stream, which the party
+ * refuses where its case does not (RFC 3264 §6).
+ */
 export const MediaKeyRefused = failure("media-key-refused", {
   leg: Schema.String,
   fault: Schema.String,
