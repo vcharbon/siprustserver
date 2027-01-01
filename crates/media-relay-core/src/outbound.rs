@@ -1,28 +1,121 @@
 //! What leaves toward a secured side's party, sealed under one key of ours.
+//!
+//! Each key given for an epoch of the side is used in one context: the side's
+//! first statement takes the one it names and drops the others, and no later
+//! one opens another. So an index is sent once under it, whatever is stated.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use srtp::Suite;
+use rtp_wire::{demux, Demux, RtpPacket, Ssrc};
+use srtp::{Protector, Refusal, Suite};
 
 use crate::answers::{ExpectFarError, Unsealed};
-use crate::security::OurKey;
+use crate::numbering::Numbering;
+use crate::security::{OurKey, MAX_SOURCES};
 
-/// The keys given for one epoch of a side.
+/// The keys given for one epoch of a side, until one of them is spoken under.
 #[derive(Debug)]
-pub(crate) struct Outbound {}
+pub(crate) enum Outbound {
+    Unused(Vec<OurKey>),
+    Speaking(u32, Box<Speaker>),
+}
+
+/// The one context of a key of ours, and the numbering of each source it
+/// sealed.
+#[derive(Debug)]
+pub(crate) struct Speaker {
+    protector: Protector,
+    sources: BTreeMap<Ssrc, Numbering>,
+}
 
 impl Outbound {
-    pub(crate) fn holding(_ours: Vec<OurKey>) -> Self {
-        Self {}
+    pub(crate) fn holding(ours: Vec<OurKey>) -> Self {
+        Self::Unused(ours)
     }
 
-    pub(crate) fn serves(&self, _tag: u32, _suite: Suite) -> Result<(), ExpectFarError> {
+    /// Whether the side may speak under the key of `tag`, its party under one of
+    /// `suite`.
+    pub(crate) fn serves(&self, tag: u32, suite: Suite) -> Result<(), ExpectFarError> {
+        let named = match self {
+            Self::Unused(ours) => {
+                ours.iter().find(|ours| ours.tag == tag).map(|ours| ours.key.suite())
+            }
+            Self::Speaking(spoken, speaker) => (*spoken == tag).then(|| speaker.protector.suite()),
+        };
+        match named {
+            None => Err(ExpectFarError::UnknownKey(tag)),
+            Some(own) if own != suite => Err(ExpectFarError::OtherSuite),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Speaks under the key of `tag`, which [`serves`](Self::serves) let in,
+    /// going on where it does already.
+    pub(crate) fn speak(&mut self, tag: u32) {
+        let Self::Unused(ours) = self else { return };
+        let Some(place) = ours.iter().position(|ours| ours.tag == tag) else { return };
+        let OurKey { key, .. } = ours.swap_remove(place);
+        let protector = Protector::new(key, MAX_SOURCES);
+        *self = Self::Speaking(tag, Box::new(Speaker { protector, sources: BTreeMap::new() }));
+    }
+
+    /// Seals the datagram of `len` bytes at the front of `buffer`, arrived at
+    /// `arrived`, and answers the length it then has.
+    pub(crate) fn seal(
+        &mut self,
+        buffer: &mut [u8],
+        len: usize,
+        arrived: Duration,
+    ) -> Result<usize, Unsealed> {
+        let Self::Speaking(_, speaker) = self else { return Err(Unsealed::Withdrawn) };
+        let plain = buffer.get(..len).ok_or(Unsealed::Malformed)?;
+        let sealed = match demux(plain) {
+            Demux::Rtp => {
+                speaker.number(buffer, len, arrived)?;
+                speaker.protector.protect_rtp(buffer, len)
+            }
+            Demux::Rtcp => speaker.protector.protect_rtcp(buffer, len),
+            Demux::Neither => return Err(Unsealed::Malformed),
+        };
+        sealed.map(<[u8]>::len).map_err(unsealed)
+    }
+}
+
+impl Speaker {
+    /// Writes the number the RTP packet of `buffer` leaves under over its own,
+    /// where the two differ.
+    fn number(&mut self, buffer: &mut [u8], len: usize, arrived: Duration) -> Result<(), Unsealed> {
+        let plain = buffer.get(..len).ok_or(Unsealed::Malformed)?;
+        let packet = RtpPacket::parse_opaque(plain).map_err(|_| Unsealed::Malformed)?;
+        let (ssrc, seq) = (packet.ssrc(), packet.seq());
+        let Some(numbering) = self.sources.get_mut(&ssrc) else {
+            if self.sources.len() >= usize::from(MAX_SOURCES.get()) {
+                return Err(Unsealed::KeySpent);
+            }
+            self.sources.insert(ssrc, Numbering::starting(seq, arrived));
+            return Ok(());
+        };
+        let sent = numbering.number(seq, arrived).ok_or(Unsealed::Unconfirmed)?;
+        if sent != seq {
+            let number = buffer.get_mut(2..4).ok_or(Unsealed::Malformed)?;
+            number.copy_from_slice(&sent.get().to_be_bytes());
+        }
         Ok(())
     }
+}
 
-    pub(crate) fn speak(&mut self, _tag: u32) {}
-
-    pub(crate) fn seal(&mut self, _: &mut [u8], _: usize, _: Duration) -> Result<usize, Unsealed> {
-        Err(Unsealed::KeySpent)
+const fn unsealed(refusal: Refusal) -> Unsealed {
+    match refusal {
+        Refusal::Repeated | Refusal::TooOld => Unsealed::Repeated,
+        Refusal::TooManySources | Refusal::KeyExhausted => Unsealed::KeySpent,
+        Refusal::TooShort { .. }
+        | Refusal::TooLong { .. }
+        | Refusal::BufferTooSmall { .. }
+        | Refusal::Header(_)
+        | Refusal::NotRtcp
+        | Refusal::Unencrypted
+        | Refusal::OtherMki
+        | Refusal::AuthenticationFailed => Unsealed::Malformed,
     }
 }
