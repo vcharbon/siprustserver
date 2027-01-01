@@ -16,6 +16,7 @@ use super::description::covered;
 use super::description::{secured, Cover};
 use super::endpoint::SecureEndpoint;
 use super::exchange::{Exchange, Told};
+use super::served::Served;
 use super::taken::{fault_of, of_answer, of_offer, Settled, Stated};
 use super::writer::Writer;
 use super::{KeyFault, LegSrtp, SrtpFigures};
@@ -42,6 +43,7 @@ struct State {
     at: Addresses,
     /// `at` as the latest offer found it.
     at_before: Addresses,
+    served: Served,
     faults: Vec<KeyFault>,
 }
 
@@ -53,6 +55,7 @@ impl Secured {
             contexts: Contexts::default(),
             at: Addresses::default(),
             at_before: Addresses::default(),
+            served: Served::default(),
             faults: Vec::new(),
         };
         Arc::new(Self { clock, state: Mutex::new(state) })
@@ -143,7 +146,8 @@ impl State {
 
     /// The offer refused is undone, whatever an early answer settled (RFC 3264
     /// §8).
-    fn undo(&mut self, now_ms: u64) {
+    fn undo(&mut self, nth: u64, now_ms: u64) {
+        self.served.undo(nth);
         self.writer.refused();
         self.contexts.undo(now_ms);
         self.at = self.at_before;
@@ -160,34 +164,43 @@ impl State {
                 let drew = |key: &MasterKey| writer.drew(key);
                 self.fault(offer.and_then(|offer| fault_of(&offer, writer.suites(), drew)));
             }
-            (Some(Told::Answered { offer, answer }), Dir::In) => {
+            (Some(Told::Answered { nth, offer, answer }), Dir::In) => {
                 let (Some(own), Some(far)) = (Stated::of(&offer), Stated::of(&answer)) else {
                     return;
                 };
                 match of_answer(&own, &far, |key| self.writer.drew(key)) {
-                    Some(Ok(settled)) => self.follow(&settled, &own, &far, now_ms),
+                    Some(Ok(settled)) => self.follow(&settled, (nth, &own, &far), now_ms),
                     Some(Err(fault)) => self.fault(Some(fault)),
                     None => {}
                 }
             }
-            (Some(Told::Answered { offer, answer }), Dir::Out) => {
+            (Some(Told::Answered { nth, offer, answer }), Dir::Out) => {
                 let (Some(far), Some(own)) = (Stated::of(&offer), Stated::of(&answer)) else {
                     return;
                 };
                 if let Some(settled) = of_offer(&far, &own, self.writer.suites()) {
-                    self.follow(&settled, &own, &far, now_ms);
+                    self.follow(&settled, (nth, &own, &far), now_ms);
                 }
             }
-            (Some(Told::Refused), _) => self.undo(now_ms),
+            (Some(Told::Refused { nth }), _) => self.undo(nth, now_ms),
             (Some(Told::Offered(_)), Dir::Out) | (None, _) => {}
         }
     }
 
-    fn follow(&mut self, settled: &Settled, own: &Stated, far: &Stated, now_ms: u64) {
+    /// The leg's `nth` offer and its answer, the party's description `own` and
+    /// the system's `far`, settled on `settled`.
+    fn follow(&mut self, settled: &Settled, (nth, own, far): (u64, &Stated, &Stated), now_ms: u64) {
         let moved = Moved {
             own: self.at.own.is_some_and(|before| before != own.rtp),
             far: self.moved(far),
         };
+        if let Ok(key) = settled.far.key(settled.suite) {
+            if moved.far && self.served.had(nth, far.rtp, &key) {
+                let detail = "the system takes its audio elsewhere under a key it had before";
+                self.fault(Some(KeyFault::of("key-kept-on-move", detail)));
+            }
+            self.served.add(nth, far.rtp, key);
+        }
         self.at = Addresses { far: far.rtp.or(self.at.far), own: Some(own.rtp) };
         if let Err(why) = self.contexts.follow(settled, moved, now_ms) {
             self.fault(Some(KeyFault::of("unreadable-key", why.to_string())));

@@ -2,18 +2,14 @@
 //! belongs to the text it is stated in: the same text again states it
 //! again, and another is another draw.
 
-use std::num::NonZeroU16;
-
 use sip_message::sdp_doc::{parse_sdp_body, MediaLine};
-use srtp::{sdes, MasterKey, Protector, Suite};
+use srtp::{sdes, MasterKey, Suite};
 
 use super::description::{covered, secured, Cover};
 use super::draw::drawn;
+use super::served::is_same;
 use super::taken::{first_taken, Line};
 use super::LegSrtp;
-
-/// The sources of a context made to compare its key: it protects nothing.
-const NO_SOURCE: NonZeroU16 = NonZeroU16::MIN;
 
 /// A description written, and the draw its keys are of.
 #[derive(Clone)]
@@ -116,10 +112,7 @@ impl Writer {
     /// Whether `key` is one the party drew, whatever the lifetime and the MKI
     /// stated with it: a key belongs to one direction (RFC 4568 §7.1.1).
     pub(super) fn drew(&self, key: &MasterKey) -> bool {
-        let is_it = |draw, stream| {
-            let own = drawn(key.suite(), &self.from(draw, stream));
-            Protector::new(own, NO_SOURCE).holds(key)
-        };
+        let is_it = |draw, stream| is_same(drawn(key.suite(), &self.from(draw, stream)), key);
         (1..=self.draws).any(|draw| (0..self.streams).any(|stream| is_it(draw, stream)))
     }
 
