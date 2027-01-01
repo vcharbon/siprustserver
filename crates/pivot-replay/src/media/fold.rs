@@ -4,8 +4,8 @@
 //! clock. The fold decides and the director acts: it answers what to play,
 //! where to, and what to silence. Pure.
 //!
-//! - The system's description in force on the leg ([`super::negotiated`]: the
-//!   first audio stream of it) is where the leg's media goes.
+//! - The system's description in force on the leg (`negotiated`: the first
+//!   audio stream of it) is where the leg's media goes.
 //! - A stream is due `start.after_us` after its `start.step` met its
 //!   datagram, the first time it did; a stream due while the system has
 //!   stated no address on the leg yet waits for one, and the wait is noted.
