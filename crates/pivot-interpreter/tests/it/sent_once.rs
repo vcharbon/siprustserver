@@ -175,3 +175,74 @@ async fn the_copies_a_document_states_of_our_request_do_not_go_over_a_connection
         assert_ok(&outcome);
     }
 }
+
+/// A call whose called party a policy has answer OPTIONS, which the system sends it twice,
+/// byte for byte: the second within the call, or past its end.
+async fn asked_twice(name: &str, h: Harness, in_call: bool) -> Outcome {
+    let alice = h.agent("alice", "127.0.0.1:5163").await;
+    let bob = h.agent("bob", "127.0.0.1:5173").await;
+    let front = h.agent("front", "127.0.0.1:5196").await;
+    let back = h.agent("back", "127.0.0.1:5195").await;
+    let to_bye = json!({ "cseq-method": "BYE", "reason": "OK", "status": 200 });
+    let tail = vec![
+        in_dialog(step("s7", "B", "expect", ("step:s6", 0), json!({ "method": "BYE" }))),
+        in_dialog(step("s8", "B", "send", ("step:s7", 0), to_bye.clone())),
+        in_dialog(step("s9", "A", "send", ("step:s8", 0), json!({ "method": "BYE" }))),
+        in_dialog(step("s10", "A", "expect", ("step:s9", 0), to_bye)),
+    ];
+    let policy = json!([{ "match": { "method": "OPTIONS" }, "respond": { "status": 200 } }]);
+    let document = document(front.addr(), tail, policy, 60_000);
+    let sut = ScriptedSystem::default();
+    let pause = || tokio::time::sleep(Duration::from_millis(500));
+    let system = async {
+        let mut invited = front.receive("INVITE").await;
+        invited.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
+        front.receive("ACK").await;
+        let mut called = Called::new(&back, &bob);
+        called.send(&called.request("INVITE", 1, "invite")).await;
+        called.answered().await;
+        called.send(&called.request("ACK", 1, "ack")).await;
+        pause().await;
+        let options = called.request("OPTIONS", 2, "options");
+        called.send(&options).await;
+        called.answered().await;
+        pause().await;
+        if in_call {
+            called.send(&options).await;
+            pause().await;
+        }
+        called.send(&called.request("BYE", 3, "bye")).await;
+        while called.answered().await.cseq().seq() != 3 {}
+        front.receive("BYE").await.respond(200, "OK").await;
+        pause().await;
+        if !in_call {
+            called.send(&options).await;
+            pause().await;
+        }
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let sides = (front.addr(), back.addr());
+    let (outcome, ()) = tokio::join!(run(document, (&alice, &bob), sides, &sut, name), system);
+    let _ = h.finish_collecting().await;
+    outcome
+}
+
+/// A request no step claims, a policy's, is one all the same: its copy on a connection fails
+/// the run by name, within the script and past it. Over datagrams it is absorbed.
+#[tokio::test(start_paused = true)]
+async fn a_copy_no_step_claims_over_a_connection_is_charged_to_the_system_by_name() {
+    for (name, in_call) in [("asked-twice", true), ("asked-again-late", false)] {
+        let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+        let outcome = asked_twice(name, Harness::over_connections(name, net), in_call).await;
+        assert_eq!(lines(&outcome, "B", "OPTIONS ").len(), 2, "{name}");
+        let failures = &outcome.verdict.failures;
+        assert_eq!(failures.len(), 1, "{name}: {failures:#?}");
+        let said = failures[0].to_string();
+        assert!(said.starts_with("leg B: ") && said.contains("OPTIONS"), "{name}: {said}");
+        assert!(said.contains("sent again over a connection"), "{name}: {said}");
+    }
+    let why = "a copy of a request is the far end's to send over datagrams";
+    let name = "asked-twice-datagrams";
+    let h = Harness::over_datagrams(name, SIMULATED_TRANSIT_DELAY_MS, why);
+    assert_ok(&asked_twice(name, h, true).await);
+}

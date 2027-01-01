@@ -1,7 +1,12 @@
 //! A 2xx the system repeats across our ACK draws that ACK again (RFC 3261 §13.2.2.4). A
-//! system that relays every ACK puts as many on its other leg, and no more.
+//! system that relays every ACK puts as many on its other leg, and no more. The called party
+//! answers before the caller does, as a relay has them.
+
+use std::net::SocketAddr;
 
 use pivot_interpreter::{Failure, Outcome, VerdictStatus};
+use pivot_schema::flow::FlowNode;
+use pivot_schema::PivotV3;
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 use serde_json::{json, Value};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -24,6 +29,26 @@ fn hung_up() -> Vec<Value> {
     ]
 }
 
+/// The call's document, in the order a relay sets it up: the called leg is answered before
+/// the caller's, and ACKed after it.
+fn relayed_call(front: SocketAddr) -> PivotV3 {
+    let mut document = document(front, hung_up(), json!([]), 60_000);
+    let set_up = ["s1", "s4", "s5", "s2", "s3", "s6"];
+    let place = |node: &FlowNode| match node {
+        FlowNode::Message(step) => set_up.iter().position(|id| *id == step.id),
+        _ => None,
+    };
+    document.flow.sort_by_key(|node| place(node).unwrap_or(set_up.len()));
+    let mut before: Option<String> = None;
+    for node in &mut document.flow {
+        let FlowNode::Message(step) = node else { continue };
+        if let Some(before) = before.replace(step.id.clone()) {
+            step.delay.from = format!("step:{before}").parse().expect("an anchor");
+        }
+    }
+    document
+}
+
 /// The system sends the caller's 200 `answers` times at once and puts `relayed` ACKs on the
 /// called leg, whose own 200 went once.
 async fn relayed(name: &str, h: Harness, answers: usize, relayed: usize) -> Outcome {
@@ -31,19 +56,19 @@ async fn relayed(name: &str, h: Harness, answers: usize, relayed: usize) -> Outc
     let bob = h.agent("bob", "127.0.0.1:5173").await;
     let front = h.agent("front", "127.0.0.1:5196").await;
     let back = h.agent("back", "127.0.0.1:5195").await;
-    let document = document(front.addr(), hung_up(), json!([]), 60_000);
+    let document = relayed_call(front.addr());
     let sut = ScriptedSystem::default();
     let system = async {
         let mut invited = front.receive("INVITE").await;
+        let mut called = Called::new(&back, &bob);
+        called.send(&called.request("INVITE", 1, "invite")).await;
+        called.answered().await;
         for _ in 0..answers {
             invited.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
         }
         for _ in 0..answers {
             front.receive("ACK").await;
         }
-        let mut called = Called::new(&back, &bob);
-        called.send(&called.request("INVITE", 1, "invite")).await;
-        called.answered().await;
         for _ in 0..relayed {
             called.send(&called.request("ACK", 1, "ack")).await;
         }

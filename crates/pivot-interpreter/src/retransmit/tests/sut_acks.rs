@@ -101,3 +101,81 @@ fn a_re_ack_past_the_declared_count_with_no_copy_stays_a_mismatch() {
         );
     }
 }
+
+fn ok_to(call: &str, cseq: u32) -> Vec<u8> {
+    format!("SIP/2.0 200 OK\r\nContact: <sip:fixture@192.0.2.98>\r\nTo: <sip:b@h>;tag=b1\r\nCall-ID: {call}\r\nCSeq: {cseq} INVITE\r\n\r\n").into_bytes()
+}
+
+fn ack_to(call: &str, cseq: u32) -> Vec<u8> {
+    format!("ACK sip:b@h SIP/2.0\r\nMax-Forwards: 70\r\nTo: <sip:b@h>;tag=b1\r\nCall-ID: {call}\r\nCSeq: {cseq} ACK\r\n\r\n").into_bytes()
+}
+
+/// Leg A: the system's 200 at 0 and our ACK at 1 ms, then from 2 ms on `copies` of that 200
+/// a millisecond apart, each drawing our ACK again.
+fn reacked_on_a(copies: u64) -> Repeats {
+    let mut repeats = Repeats::new();
+    repeats.claim("A-200", "A", LadderSide::Expect, None, &[], &ok_to("A", 1), 0);
+    repeats.answered("A", &ack_to("A", 1), 1_000);
+    repeats.claim("A-ack", "A", LadderSide::Send, None, &[], &ack_to("A", 1), 1_000);
+    for at_us in (2_000..).step_by(1_000).take(copies as usize) {
+        repeats.note("A", &ok_to("A", 1), at_us);
+        repeats.note("A", &ack_to("A", 1), at_us);
+        repeats.reacked("A-ack", "A", at_us);
+    }
+    repeats
+}
+
+/// Our one 200 to the INVITE `cseq` the system sent on `leg`, which it ACKs at `first` and
+/// again at each of `again`.
+fn acked_on(repeats: &mut Repeats, leg: &str, cseq: u32, first: u64, again: &[u64]) {
+    let (ok, ack) = (ok_to(leg, cseq), ack_to(leg, cseq));
+    let step = |what: &str| format!("{leg}-{what}-{cseq}");
+    repeats.claim(&step("200"), leg, LadderSide::Send, None, &[], &ok, first - 1_000);
+    repeats.claim(&step("ack"), leg, LadderSide::Expect, None, &[], &ack, first);
+    for &at_us in again {
+        repeats.note(leg, &ack, at_us);
+    }
+}
+
+fn charged(repeats: &Repeats) -> Vec<String> {
+    let of = |failure| match failure {
+        Failure::RetransmitCountMismatch { step, .. } => step,
+        other => panic!("{other:?}"),
+    };
+    repeats.mismatches(RUN_END).into_iter().map(of).collect()
+}
+
+/// A relay passes our repeated ACK on at once: a second ACK of its own long after is its own.
+#[test]
+fn an_ack_long_after_the_one_we_repeated_does_not_relay_it() {
+    for (again, by) in [(1_002_000, vec![]), (1_002_001, vec!["B-ack-1"])] {
+        let mut repeats = reacked_on_a(1);
+        acked_on(&mut repeats, "B", 1, 3_000, &[again]);
+        assert_eq!(charged(&repeats), by, "again at {again} us");
+    }
+}
+
+/// The ACK we repeated is relayed in the one transaction that relays it: a refresh of the
+/// system's own on that leg, however soon after, is another.
+#[test]
+fn a_refresh_acked_twice_does_not_relay_the_ack_of_the_call_s_set_up() {
+    let mut repeats = reacked_on_a(1);
+    acked_on(&mut repeats, "B", 1, 3_000, &[]);
+    acked_on(&mut repeats, "B", 2, 20_000, &[25_000]);
+    assert_eq!(charged(&repeats), ["B-ack-2"]);
+}
+
+/// However many legs the system ACKs twice, one ACK we repeated accounts for one of them,
+/// and all those of one ACK for one leg's.
+#[test]
+fn each_ack_we_repeated_accounts_for_one_ack_over_all_legs() {
+    for copies in [1, 2] {
+        let mut repeats = reacked_on_a(copies);
+        acked_on(&mut repeats, "B", 1, 4_000, &[5_000]);
+        acked_on(&mut repeats, "C", 1, 4_500, &[5_500]);
+        assert_eq!(charged(&repeats), ["C-ack-1"], "{copies} copies");
+    }
+    let mut repeats = reacked_on_a(2);
+    acked_on(&mut repeats, "B", 1, 4_000, &[5_000, 6_000]);
+    assert_eq!(charged(&repeats), [""; 0]);
+}
