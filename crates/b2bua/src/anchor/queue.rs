@@ -6,10 +6,11 @@
 //! newer replacing the older, so a burst is sent once; a `Release` drops
 //! every statement queued for its name, and nothing handed over for the name
 //! after it is queued, but the release an opening awaited past its bound owes
-//! ([`CommandQueue::release_again`]). A name's commands leave in the order a call states
-//! them: the caller side's, then the callee side's, then the release; but a
-//! secured side stated while the other had nothing to send leaves first. A
-//! name held ([`CommandQueue::hold`]) sends nothing until it is let go.
+//! ([`CommandQueue::release_again`]). A name's commands leave in the order a
+//! call states them: the caller side's, then the callee side's, then the
+//! release; but a secured side stated while the other had nothing to send
+//! leaves first. A name held ([`CommandQueue::hold`]) sends nothing until it
+//! is let go.
 //!
 //! The dispatcher ([`CommandQueue::run`], `pool`) sends up to `in_flight`
 //! commands at once, at most one per name, so a name's order holds and a
@@ -626,7 +627,8 @@ impl LateOpen {
         &self.queue
     }
 
-    /// Whether a release of its session was handed over since it is awaited.
+    /// Whether a release of its session was handed over, since it is awaited
+    /// or before and not settled then.
     pub(crate) fn is_released(&self) -> bool {
         self.queue.lock().is_released(&self.name)
     }

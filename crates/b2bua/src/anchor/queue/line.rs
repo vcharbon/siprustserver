@@ -73,7 +73,8 @@ struct Pending {
 /// An opening missed and still awaited for its late answer.
 pub(super) struct Late {
     pub(super) name: Arc<str>,
-    /// Whether a release of its session was handed over since.
+    /// Whether a release of its session was handed over, since or before and
+    /// not settled then.
     released: bool,
 }
 
