@@ -2,7 +2,7 @@
 //! one, on any IP, else the stated RTP port plus one), with or without RTP,
 //! and the other side's RTCP goes there.
 
-use media_relay_core::{DropReason, FarAddress, Side};
+use media_relay_core::{DropReason, FarAddress, Flow, Side};
 
 use crate::relay::Verdict;
 use crate::support::{
@@ -80,4 +80,20 @@ fn a_side_with_no_rtcp_address_hears_no_rtcp_and_is_sent_none() {
     assert_eq!(toward_a, Verdict::Drop(DropReason::NoDestination));
     let rtp = relay.on_datagram(a.rtp, last_port, RTP_LEN, at_ms(30));
     assert_eq!(rtp, Verdict::Forward { from: b.rtp, to: addr(BOB_STATED) });
+}
+
+#[test]
+fn rtcp_is_counted_apart_by_the_port_it_crosses_in_the_clear() {
+    let (mut relay, a, b) = call();
+    relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(10));
+    relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(30));
+    relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(40));
+    relay.on_datagram(b.rtcp, addr(BOB_STATED_RTCP), RTCP_LEN, at_ms(50));
+    let report = relay.query(SESSION).unwrap();
+    let [side_a, side_b] = [Side::A, Side::B].map(|side| report.side(side).unwrap().counters);
+    let one = Flow { packets: 1, bytes: RTCP_LEN as u64 };
+    let all = Flow { packets: 3, bytes: (2 * RTP_LEN + RTCP_LEN) as u64 };
+    assert_eq!((side_a.received, side_a.received_rtcp), (all, one));
+    assert_eq!((side_b.sent, side_b.sent_rtcp), (all, one));
+    assert_eq!((side_b.received_rtcp, side_a.sent_rtcp), (one, one));
 }

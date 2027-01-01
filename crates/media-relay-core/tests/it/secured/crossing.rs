@@ -1,6 +1,6 @@
 //! What crosses a session with a secured side.
 
-use media_relay_core::{Component, Direction, DropReason, FarAddress, Side, Unsealed};
+use media_relay_core::{Component, Direction, DropReason, FarAddress, Flow, Side, Unsealed};
 use srtp::Suite;
 
 use super::scene::{bob, key, rtcp, rtp, Heard, Party, Scene, TAG};
@@ -120,4 +120,26 @@ fn what_is_no_rtp_reaches_no_secured_party() {
     assert_eq!(report.b.unwrap().counters.dropped_malformed, 1);
     assert_eq!(report.a.unwrap().counters.unsealed.malformed, 1);
     assert_eq!(report.a.unwrap().counters.sent.packets, 0);
+}
+
+/// On one port (RFC 5761): by its bytes, and with what protects it.
+#[test]
+fn rtcp_is_counted_apart_by_its_bytes_where_a_side_is_secured() {
+    for suite in Suite::ALL {
+        let (mut scene, mut alice) = Scene::alice_secured(suite);
+        let [spoken, reported] = [rtp(SSRC, 1, 1), rtcp(SSRC, 1)];
+        let [spoken_sealed, reported_sealed] = [&spoken, &reported].map(|sent| alice.sealed(sent));
+        scene.crosses(Side::A, ALICE, &spoken_sealed, 20);
+        scene.crosses(Side::A, ALICE, &reported_sealed, 30);
+        scene.crosses(Side::B, BOB_STATED, &spoken, 40);
+        let answered = scene.crosses(Side::B, BOB_STATED, &reported, 50).bytes.len();
+        let report = scene.report();
+        let [a, b] = [Side::A, Side::B].map(|side| report.side(side).unwrap().counters);
+        let one = |bytes: usize| Flow { packets: 1, bytes: bytes as u64 };
+        assert_eq!(a.received_rtcp, one(reported_sealed.len()), "{suite:?}");
+        assert_eq!(b.sent_rtcp, one(reported.len()), "{suite:?}");
+        assert_eq!(b.received_rtcp, one(reported.len()), "{suite:?}");
+        assert_eq!(a.sent_rtcp, one(answered), "{suite:?}");
+        assert_eq!([a.received, a.sent, b.received, b.sent].map(|all| all.packets), [2; 4]);
+    }
 }

@@ -24,12 +24,20 @@ impl Flow {
 /// in no flow, one with no destination or withheld is in that side's
 /// `received` and in no `sent`.
 ///
+/// RTCP is told from RTP by its bytes where either side is secured. In a session
+/// in the clear no byte is read: what the RTCP ports carry is RTCP, and RTCP on
+/// a shared port (RFC 5761) counts as RTP.
+///
 /// On a secured side `received` counts protected datagrams once they
 /// authenticated, and `sent` protected ones once they were sealed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SideCounters {
     pub received: Flow,
+    /// What of `received` is RTCP.
+    pub received_rtcp: Flow,
     pub sent: Flow,
+    /// What of `sent` is RTCP.
+    pub sent_rtcp: Flow,
     /// Datagrams from a foreign source
     /// ([`StrictSource`](crate::DropReason::StrictSource)).
     pub dropped_strict_source: u64,
