@@ -236,6 +236,7 @@ impl RtpenginePort {
         });
         let Some(held) = held else { return refused("the session is not held") };
         self.forget(name);
+        let _forgets = self.forgets(name);
         let (facing, other) = (held.facing(side), held.facing(side.other()));
         let last = facing.security.suites().unwrap_or(&held.suites);
         let wanted = suites_for(&renew.security, [], last);
@@ -293,7 +294,6 @@ impl RtpenginePort {
             }
         };
         let keys = renewed.keys.clone();
-        self.forget(name);
         let is_held = self.sessions(|sessions| {
             let Some(session) = sessions.get_mut(name) else { return false };
             *session.facing_mut(side) = renewed;

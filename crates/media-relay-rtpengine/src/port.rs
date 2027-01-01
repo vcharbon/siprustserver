@@ -96,12 +96,12 @@ struct Cookies {
 /// hears it. With none, a session the relay ends on its own timer is
 /// learned from [`Self::list`] or from a far address answered not held.
 ///
-/// A session's retry cookies go when an opening of it starts and when it is
-/// granted, and when a release of it is answered: the relay set its sides
-/// back or let it go, and would answer an equal command from its cache
-/// without applying it. A retry that loses its cookie so is applied again,
-/// which a far address and a release bear: each states the whole of what
-/// it asks.
+/// A session's retry cookies go when an opening or a renewal of it starts and
+/// when it ends, granted, refused or given up, and when a release of it is
+/// answered: the relay set its sides back, made it again or let it go, and
+/// would answer an equal command from its cache without applying it. A retry
+/// that loses its cookie so is applied again, which a far address and a
+/// release bear: each states the whole of what it asks.
 pub struct RtpenginePort {
     settings: Settings,
     channel: Arc<Channel>,
@@ -324,6 +324,11 @@ impl RtpenginePort {
         LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.forget(session);
     }
 
+    /// The retry cookies of `session` go when this is dropped.
+    pub(crate) fn forgets<'a>(&'a self, session: &'a str) -> Forgets<'a> {
+        Forgets { port: self, session }
+    }
+
     /// `session` is gone from the relay: its cookies and what it was granted go.
     pub(crate) fn let_go(&self, session: &str) {
         self.forget(session);
@@ -371,6 +376,19 @@ impl RtpenginePort {
     }
 }
 
+/// An opening or a renewal under way, whose end forgets its session's retry
+/// cookies: a command equal to one sent before is a new one from then on.
+pub(crate) struct Forgets<'a> {
+    port: &'a RtpenginePort,
+    session: &'a str,
+}
+
+impl Drop for Forgets<'_> {
+    fn drop(&mut self) {
+        self.port.forget(self.session);
+    }
+}
+
 #[async_trait]
 impl AnchorPort for RtpenginePort {
     fn pair(&self) -> &str {
@@ -394,13 +412,13 @@ impl AnchorPort for RtpenginePort {
             return Ok(grant);
         }
         self.forget(&open.session);
+        let _forgets = self.forgets(&open.session);
         let is_plain = [&open.caller, &open.callee].iter().all(|s| s.security.suites().is_none());
         let _place = if is_plain { None } else { Some(self.place(&open.session)?) };
         let session = match is_plain {
             true => self.open_plain(&open.session, interfaces).await?,
             false => self.open_secured(open, interfaces).await?,
         };
-        self.forget(&open.session);
         let grant = granted(&session);
         if self.sessions(|sessions| sessions.grant(&open.session, session)) {
             Counters::bump(&self.counters.granted);
