@@ -50,8 +50,8 @@ const RELAY_FIRST_PORT: u16 = 31_000;
 const RELAY_PAIRS: u16 = 8;
 
 /// The runs of this file's tests.
-const RUNS: [&str; 8] =
-    ["shape", "withheld", "early", "g729", "no-media", "events", "shared", "two-lines"];
+const RUNS: [&str; 9] =
+    ["shape", "withheld", "early", "g729", "no-media", "events", "shared", "two-lines", "secured"];
 const CELL: &str = "alice-calls-bob-with-media";
 
 /// [`RelayAnchor`], keeping what the relay answered each release; where
@@ -220,7 +220,7 @@ pub(crate) fn batch(
 /// What a batch of `cells` against an anchored B2BUA ([`stand_anchored`])
 /// left: each cell line and bundle, and what the relay answered each
 /// release.
-fn anchored_batch(
+pub(crate) fn anchored_batch(
     run: &str,
     withholds_callee: bool,
     cells: &[Cell],

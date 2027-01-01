@@ -131,11 +131,32 @@ impl Places {
         self.node_deciding(nowhere, connects_to_bob).await
     }
 
+    /// [`node`](Self::node), the media of every call crossing `relay`.
+    #[cfg(feature = "media")]
+    pub async fn node_relaying(
+        &self,
+        sends: Sends,
+        relay: b2bua::anchor::MediaRelay,
+    ) -> (RunnerBase, Arc<B2buaCore>) {
+        let base = self.bound(false).await;
+        let deps = base.deps(Arc::new(self.engine(sends)), None).await;
+        let core = base.spawn_anchored(deps, Vec::new(), ConfigCheck::new(), Some(relay));
+        (base, core.expect("spawned"))
+    }
+
     async fn node_deciding(
         &self,
         engine: ScriptedDecisionEngine,
         connects_to_bob: bool,
     ) -> (RunnerBase, Arc<B2buaCore>) {
+        let base = self.bound(connects_to_bob).await;
+        let deps = base.deps(Arc::new(engine), None).await;
+        let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
+        (base, core)
+    }
+
+    /// The node's homes, bound.
+    async fn bound(&self, connects_to_bob: bool) -> RunnerBase {
         let stated = |variable: &str| match variable {
             "B2BUA_LISTEN" | "B2BUA_ADVERTISE" => Some(self.udp.to_string()),
             "B2BUA_METRICS" => Some(self.probes[0].to_string()),
@@ -153,10 +174,7 @@ impl Places {
         }
         let peers = self.peers.map(|at| FurtherHome::new("peers", at, Transport::Tcp));
         env.further_homes = std::iter::once(trunks).chain(peers).collect();
-        let base = env.bind_with("mixed-transports", &connections).await.expect("bound");
-        let deps = base.deps(Arc::new(engine), None).await;
-        let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
-        (base, core)
+        env.bind_with("mixed-transports", &connections).await.expect("bound")
     }
 
     fn route(&self, callee: Callee) -> RouteDecision {

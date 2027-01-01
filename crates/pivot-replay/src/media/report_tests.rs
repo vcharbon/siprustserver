@@ -95,7 +95,10 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
         further: Vec::new(),
         begun: Default::default(),
         shut: Vec::new(),
+        declines: Vec::new(),
+        declined: Vec::new(),
         rebound: Vec::new(),
+        srtp: None,
     };
     let bob = runs(10_000).remove(1);
     vec![alice, bob]

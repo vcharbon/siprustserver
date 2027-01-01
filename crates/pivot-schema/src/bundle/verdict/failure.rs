@@ -219,6 +219,26 @@ pub enum Failure {
     /// `streams`, talks said one after another and each too short to fail
     /// alone: `missed_ms` in all, past `fails_past_ms`.
     MediaSilent { from_leg: String, streams: Vec<usize>, missed_ms: u64, fails_past_ms: u64 },
+    /// What reached leg `leg`, whose media is SRTP, and its party never heard.
+    /// In clear, `plain` RTP and `plain_rtcp` RTCP packets, no stranger's: one
+    /// fails. Or `unauthenticated` RTP packets protected under another key than
+    /// the leg's descriptions state, and `repeated` ones numbered as others
+    /// before them, together more audio than `fails_past_ms`.
+    MediaNotSecured {
+        leg: String,
+        plain: u64,
+        plain_rtcp: u64,
+        unauthenticated: u64,
+        repeated: u64,
+        fails_past_ms: u64,
+    },
+    /// `packets` RTP packets reached leg `leg`, whose media is RTP, still
+    /// protected as the SRTP of the lane's other end: none could be heard.
+    MediaStillSecured { leg: String, packets: u64 },
+    /// A description of the system's on leg `leg` states a key its sender may
+    /// not, or none its party may take (RFC 4568), or no stream, which the party refuses where its case
+    /// does not (RFC 3264 §6): `fault` is the kind, `detail` what was stated.
+    MediaKeyRefused { leg: String, fault: String, detail: String },
     /// A stream an endpoint was to play came out of the run with `outcomes`
     /// outcomes, where it has one: judged, not played for a stated reason,
     /// or ended before it was due. `stream` indexes the document's
@@ -423,6 +443,28 @@ impl std::fmt::Display for Failure {
                      most of each, past the {fails_past_ms} ms a listener's loss fails at",
                     streams.join(", ")
                 )
+            }
+            Failure::MediaNotSecured {
+                leg,
+                plain,
+                plain_rtcp,
+                unauthenticated,
+                repeated,
+                fails_past_ms,
+            } => write!(
+                f,
+                "leg {leg}, whose media is SRTP, heard none of these: {plain} RTP and \
+                 {plain_rtcp} RTCP packets in clear, where one fails; {unauthenticated} RTP \
+                 packets that did not authenticate and {repeated} numbered as others before \
+                 them, where more than {fails_past_ms} ms fail"
+            ),
+            Failure::MediaStillSecured { leg, packets } => write!(
+                f,
+                "leg {leg}, whose media is RTP, could hear none of {packets} RTP packets: they \
+                 were still protected"
+            ),
+            Failure::MediaKeyRefused { leg, fault, detail } => {
+                write!(f, "the description the system sent on leg {leg}: {fault}, {detail}")
             }
             Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(
                 f,

@@ -69,6 +69,7 @@ pub(crate) fn fold(after_ms: i64) -> LegFold {
         path: Default::default(),
         opening: None,
         seed: None,
+        srtp: None,
     })
 }
 
@@ -649,4 +650,23 @@ fn a_description_beside_another_part_states_where_the_media_goes() {
     );
     let acts = playing_then(vec![Event::In(300, mixed.into_bytes())]);
     assert_eq!(acts, [vec![Act::Retarget(addr(RELAY_A_LATER))]], "RFC 5621 §3.1");
+}
+
+/// A party that answers an offered stream at port 0 refused it: it sends
+/// nothing on it (RFC 3264 §6), whoever goes on offering it.
+#[test]
+fn a_party_sends_nothing_on_a_stream_it_refused() {
+    let refused = sdp(OFFER, "0", "").replace("m=audio 40000", "m=audio 0");
+    let mut fold = fold(0);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::In(0, invite(1, false, &sdp(RELAY_A, "0", ""))),
+            Event::Out(100, answer(200, "1 INVITE", &refused)),
+            Event::Step(110, "s5"),
+            Event::In(200, bye()),
+        ],
+    );
+    let last = acts.iter().rev().find(|act| matches!(act, Act::Withhold(_)));
+    assert_eq!(last, Some(&Act::Withhold(true)), "{acts:?}");
 }

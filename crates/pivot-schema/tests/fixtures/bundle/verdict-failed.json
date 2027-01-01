@@ -345,6 +345,26 @@
         0,
         1
       ]
+    },
+    {
+      "fails_past_ms": 500,
+      "failure": "media-not-secured",
+      "leg": "B",
+      "plain": 2,
+      "plain_rtcp": 1,
+      "repeated": 3,
+      "unauthenticated": 40
+    },
+    {
+      "failure": "media-still-secured",
+      "leg": "A",
+      "packets": 40
+    },
+    {
+      "detail": "tag 7 answers none of 1, 2, 3",
+      "failure": "media-key-refused",
+      "fault": "changed-tag",
+      "leg": "A"
     }
   ],
   "lane": "upstream-fake",

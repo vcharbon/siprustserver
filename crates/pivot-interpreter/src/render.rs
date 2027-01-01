@@ -32,10 +32,10 @@ use sip_message::{HeaderName, Method, MultipartPart, SipStr};
 use sip_template::{MessageTemplate, TemplateHeader};
 
 mod booked;
-pub use booked::booked_streams;
+pub use booked::{booked_streams, sent_as_stored};
 
 use crate::deviation::StepEffects;
-use crate::media::{Booking, MediaMode};
+use crate::media::{Booking, Carrier, MediaMode};
 use crate::mscml::{Echo, MscmlRequests, RecordedRequest};
 use crate::resolve::{ResolveError, Resolver};
 
@@ -208,9 +208,13 @@ pub fn render(msg: &MsgSpec, site: &str, cx: &Context<'_>) -> Result<Rendered, R
     }
 
     let mut echo = Echo::new(mscml, mscml_counterparts);
+    let carrier = match &msg.method {
+        Some(method) => Carrier::Request(method),
+        None => Carrier::Response(msg.cseq_method.as_deref().unwrap_or("INVITE")),
+    };
     let (body, content_type) = match &msg.body {
         None => (Vec::new(), None),
-        Some(body) => load_body(body, base_dir, media, leg, &mut echo)?,
+        Some(body) => load_body(body, base_dir, media, (leg, carrier), &mut echo)?,
     };
     if let Some(ct) = &content_type {
         if !headers.iter().any(|h| HeaderName::ContentType.matches(&h.name)) {
@@ -334,7 +338,8 @@ impl Rewrite {
 
 /// Load a body resource and derive its content type. Two contents are
 /// rewritten, direct or as a part: SDP (declared by its rewrite tags), only the
-/// lines its tokens name and only where the lane's booking answers them — a
+/// lines its tokens name and only where the lane's booking answers them, then
+/// described as `leg` sends it in a `carrier` ([`Booking::described`]) — a
 /// verbatim booking emits the stored bytes unchanged under the type the tags
 /// declare, never decoding them; and an MSCML `<response>`, whose `id` takes
 /// the one of the live request it answers, and whose `request` too where a
@@ -347,7 +352,7 @@ fn load_body(
     body: &Body,
     base_dir: &Path,
     media: &Booking,
-    leg: &str,
+    (leg, carrier): (&str, Carrier<'_>),
     echo: &mut Echo<'_>,
 ) -> Result<(Vec<u8>, Option<String>), RenderError> {
     match body {
@@ -372,7 +377,8 @@ fn load_body(
                 let rewrite = Rewrite::of(&part.rewrite);
                 let payload = if rewrite.any() {
                     let text = String::from_utf8_lossy(&bytes);
-                    rewrite_sdp(&text, rewrite, media, leg, &mut stream).into_bytes()
+                    let sdp = rewrite_sdp(&text, rewrite, media, leg, &mut stream);
+                    media.described(leg, carrier, sdp).into_bytes()
                 } else {
                     echo.body(bytes, &part.content_type)
                 };
@@ -413,7 +419,8 @@ fn load_body(
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let mut stream = 0usize;
             let from = (leg, r.socket.as_deref());
-            let payload = rewrite_sdp_at(&text, rewrite, media, from, &mut stream).into_bytes();
+            let sdp = rewrite_sdp_at(&text, rewrite, media, from, &mut stream);
+            let payload = media.described(leg, carrier, sdp).into_bytes();
             Ok((payload, Some(content_type)))
         }
     }

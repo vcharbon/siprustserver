@@ -9,14 +9,24 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
 
+use pivot_schema::PivotV3;
 use sip_clock::Clock;
 
 use crate::media::director::{Director, LegRun};
 use crate::media::keep;
 use crate::media::listeners::{self, RunClock};
 use crate::media::plane::MediaPlane;
-use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane};
+use crate::media::secure::LegSrtp;
+use crate::media::unplayed::Unplayed;
+use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane, SrtpEnds};
 use crate::{Case, Failure};
+
+use super::sides;
+
+/// The endpoint each actor of `document` rides, by actor.
+fn endpoints_of(document: &PivotV3) -> BTreeMap<&str, &str> {
+    document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect()
+}
 
 /// What a lane states of a cell's media.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +45,11 @@ pub struct MediaLane<'a> {
     pub audio: AudioKeeping,
     /// Which model judges a shape-mode cell's media.
     pub judging: MediaJudging,
+    /// The ends whose media is SRTP.
+    pub srtp: &'a SrtpEnds,
+    /// What the cell's SRTP keys are drawn from: no other cell running
+    /// meanwhile has it.
+    pub nonce: &'a str,
 }
 
 impl MediaLane<'_> {
@@ -46,9 +61,10 @@ impl MediaLane<'_> {
     }
 
     /// The shape-mode endpoints of `case`, one per leg, each on the IP of
-    /// the endpoint its leg's actor rides in `addrs`, bound on `plane` under
-    /// `clock`; none where the lane replays no media. Refused under the
-    /// `verbatim` plane, where no description would name them.
+    /// the endpoint its leg's actor rides in `addrs`, its media SRTP where
+    /// that endpoint's end of the lane is, bound on `plane` under `clock`;
+    /// none where the lane replays no media. Refused under the `verbatim`
+    /// plane, where no description would name them.
     pub async fn endpoints(
         &self,
         case: &Case,
@@ -67,8 +83,7 @@ impl MediaLane<'_> {
             )));
         }
         let document = &case.document;
-        let endpoint_of: BTreeMap<&str, &str> =
-            document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect();
+        let endpoint_of = endpoints_of(document);
         let ip_of = document
             .legs
             .iter()
@@ -77,10 +92,40 @@ impl MediaLane<'_> {
                 Some((leg.id.clone(), addrs.get(*endpoint)?.ip()))
             })
             .collect();
-        let plans = crate::media::plan::legs(document);
+        let mut srtp = self.srtp_of(document);
+        let mut plans = crate::media::plan::legs(document);
+        for plan in &mut plans {
+            plan.srtp = srtp.remove(&plan.leg).flatten();
+        }
         let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
         let taping = !self.audio.level.is_none() || !self.judging.by.is_packets();
-        Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await.map(Some)
+        let director =
+            Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await?;
+        director.sent_as_stored(&pivot_interpreter::sent_as_stored(document, &case.base_dir));
+        Ok(Some(director))
+    }
+
+    /// The SRTP of the party of each leg of `document`; `None` for one whose
+    /// end of the lane is RTP.
+    fn srtp_of(&self, document: &PivotV3) -> BTreeMap<String, Option<LegSrtp>> {
+        let endpoint_of = endpoints_of(document);
+        let called_end = sides::called_end_of(document);
+        let of = |leg: &pivot_schema::placement::Leg| {
+            let endpoint = endpoint_of.get(leg.actor.as_str())?;
+            let end = self.srtp.end(called_end.contains(*endpoint))?;
+            Some(LegSrtp { suites: end.suites(), nonce: self.nonce.to_string() })
+        };
+        document.legs.iter().map(|leg| (leg.id.clone(), of(leg))).collect()
+    }
+
+    /// What the legs of `case` state of their media where the lane plays none
+    /// and writes their descriptions; `None` elsewhere.
+    pub fn unplayed(&self, case: &Case, clock: &Clock) -> Option<Unplayed> {
+        if !self.replay.is_none() || self.sdp.is_verbatim() {
+            return None;
+        }
+        let stored = pivot_interpreter::sent_as_stored(&case.document, &case.base_dir);
+        Some(Unplayed::new(self.srtp_of(&case.document), &stored, clock))
     }
 
     /// The cell's media judged off `plane`'s recording: where the lane keeps

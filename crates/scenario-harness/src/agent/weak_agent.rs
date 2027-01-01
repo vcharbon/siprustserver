@@ -17,7 +17,7 @@ use super::step::{StepCounter, StepError};
 use super::voice::AgentVoice;
 use super::Agent;
 use crate::absorption::{Absorption, TwoXxAcks};
-use crate::decoration::Decoration;
+use crate::describes::Writes;
 use crate::dialogs::DialogJudge;
 
 /// An [`Agent`] that does not keep its socket bound: what a harness holds so
@@ -40,7 +40,7 @@ pub(crate) struct WeakAgent {
     advertised: Arc<Mutex<Option<SocketAddr>>>,
     arrivals: Option<Clock>,
     voice: AgentVoice,
-    decoration: Arc<Mutex<Decoration>>,
+    writes: Arc<Mutex<Writes>>,
     contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
     sessions: Option<Arc<super::SentSessions>>,
 }
@@ -66,7 +66,7 @@ impl WeakAgent {
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
-            decoration: self.decoration.clone(),
+            writes: self.writes.clone(),
             contact_form: self.contact_form.clone(),
             sessions: self.sessions.clone(),
         })
@@ -94,7 +94,7 @@ impl Agent {
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
-            decoration: self.decoration.clone(),
+            writes: self.writes.clone(),
             contact_form: self.contact_form.clone(),
             sessions: self.sessions.clone(),
         }

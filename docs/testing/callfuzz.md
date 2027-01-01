@@ -66,7 +66,7 @@ same as on any lane, for a program that keeps to this contract:
 
 - It takes `--lane <id>` and, as `callfuzz-loadgen` does, `--scenario fz_cell=1`, `--fuzz-seed`,
   `--fuzz-call-seed`, `--fuzz-cells`, `--fuzz-rate`, `--fuzz-only`, `--fuzz-stretch`, `--fuzz-black-box`,
-  `--fuzz-audio`, `--fuzz-audio-by`, `--cps`, `--duration`, `--out-dir`, `--message-records`,
+  `--fuzz-audio`, `--fuzz-audio-by`, `--fuzz-srtp`, `--cps`, `--duration`, `--out-dir`, `--message-records`,
   `--message-records-whole`, `--background-record-every` and `--metrics-addr`, which it may ignore.
   `--cps` times `--duration`, rounded, is the number of calls; the rate paces nothing.
 - `--list-shapes`, beside `--lane` and the words of the draw, places nothing: exit 0, or a line

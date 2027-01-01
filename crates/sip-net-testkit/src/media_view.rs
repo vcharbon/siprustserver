@@ -15,10 +15,6 @@ use crate::contracts::{BindPlane, RecordingSignalingNetwork};
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{BindError, BindUdpOpts, UndeliveredPacket};
 
-/// What stands between a media bind of a recording and the wire: it is given
-/// the endpoint the network bound and answers the one the recording records.
-pub type BeneathRecording = Arc<dyn Fn(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint> + Send + Sync>;
-
 /// The recording seen as the network of its media binds: each bind made
 /// through it is a media bind of the recording; everything else is the
 /// recording's.
@@ -26,18 +22,20 @@ pub type BeneathRecording = Arc<dyn Fn(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpo
 pub struct MediaView {
     recording: RecordingSignalingNetwork,
     plane: BindPlane,
-    beneath: Option<BeneathRecording>,
+    beneath: Option<Beneath>,
 }
 
+/// What stands between a media bind's record and its socket: the record
+/// holds each datagram as the bind's holder sends it and takes it, the
+/// socket what this makes of it. One that takes no delivery tap has its
+/// arrivals recorded as they are read.
+pub type Beneath = Arc<dyn Fn(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint> + Send + Sync>;
+
 impl MediaView {
-    /// This view, each endpoint bound through it given to `beneath` first: the
-    /// recording holds what the endpoint `beneath` answers sends and reads, not
-    /// what crosses the wire. An endpoint with no delivery tap has its arrivals
-    /// recorded as they are read.
-    #[must_use]
-    pub fn over(mut self, beneath: BeneathRecording) -> Self {
-        self.beneath = Some(beneath);
-        self
+    /// This view, `beneath` standing beneath the record of each bind made
+    /// through it.
+    pub fn over(self, beneath: Beneath) -> Self {
+        Self { beneath: Some(beneath), ..self }
     }
 }
 

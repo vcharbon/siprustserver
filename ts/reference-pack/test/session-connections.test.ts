@@ -117,8 +117,26 @@ const connectionsUnder = (dir: string): ReadonlyArray<Event> =>
     .flatMap((file) => fs.readFileSync(path.join(dir, file), "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Event))
     .filter(({ happened, isOwn }) => isOwn || happened === "refused")
 
+const linesOf = (file: string): ReadonlyArray<Record<string, unknown>> =>
+  fs.readFileSync(file, "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line))
+
+/** The suite each leg of the cell at `bundle` was heard under. */
+const suitesOf = (bundle: string): ReadonlyArray<string | undefined> =>
+  JSON.parse(fs.readFileSync(path.join(bundle, "media.json"), "utf8")).figures.legs.map(({ srtp }: { readonly srtp?: { readonly suite: string } }) => srtp?.suite)
+
 /** What the batch processes of a session wrote. */
 const standsOf = (place: Place, session: string): string => path.join(place.root, "mcp", session, "lanes")
+
+/** A call, `talked`, in which both parties talk. */
+const TALKED = `
+import { MediaCall } from "@sip/reference-pack/calls/shared/media/kit.ts"
+const call = new MediaCall({ reinvites: "relayed" }, "sip:5550191@biloxi.example.com")
+const { answered, acked } = call.connect()
+call.says("A", answered).talk({ ms: 600 })
+call.says("B", acked).talk({ ms: 600 })
+call.hangUp(acked, 900)
+const talked = call.cell({ title: "talked", note: "both talk" })
+`
 
 const THREE = `three({ ringsMs: 50, holdsMs: 500 })`
 
@@ -126,10 +144,10 @@ const THREE = `three({ ringsMs: 50, holdsMs: 500 })`
 const run = (place: Place, session: string, id: string, cases = THREE) =>
   valued(place, session, `${CASES}const ran = yield* run(${cases}, { lane: "${id}" })`, "[ran.passed, ran.failed, ran.notes, ran.results.flatMap((one) => one.failures)]")
 
-/** The state of a fuzz job on `id`, its calls over, and the ways they failed. */
-const drawn = (place: Place, session: string, id: string) =>
+/** The state of a fuzz job on `id`, its calls over, and the ways they failed; its parties talk where `audio` says so. */
+const drawn = (place: Place, session: string, id: string, audio = false) =>
   Effect.gen(function*() {
-    const started = yield* asked(place, session, `yield* fuzz({ lane: "${id}", calls: 20, cps: 10, seed: 1 })`)
+    const started = yield* asked(place, session, `yield* fuzz({ lane: "${id}", calls: 20, cps: 10, seed: 1, audio: ${audio} })`)
     if (started._tag !== "Job") return yield* Effect.die(new Error(JSON.stringify(started, null, 2)))
     const read = yield* valued(
       place,
@@ -234,6 +252,37 @@ describe.skipIf(!served || skipping)("a lane one end of which is on connections"
         const { id } = yield* opened(place)
         expect(yield* run(place, id, "from-customer")).toEqual([3, 0, [], []])
         expect(connectionsUnder(standsOf(place, id)).map(({ party }) => party).toSorted()).toEqual([homes.core, homes.customer].toSorted())
+      })))
+
+  it("calls whose parties talk under SRTP, from a customer on TLS to a core on UDP whose keys are told to be readable, called and drawn", () =>
+    onReference((place) =>
+      Effect.gen(function*() {
+        const { certificates, homes, metrics } = yield* homesAt(place)
+        yield* serving(homes, "tls", certificates, metrics)
+        const text = fromCustomer(homes, "tls")
+          .replace(`called = "${homes.core}"\n`, "")
+          .replace("[caller]", "[caller]\nsrtp = true")
+          .replace("[correlation]", `[called]\nat = "${homes.core}"\nsrtp = ["AEAD_AES_128_GCM"]\n[correlation]`)
+        lane(place, "from-customer", text)
+        const { id } = yield* opened(place)
+        const [passed, failed, notes, failures, [bundle]] = yield* valued(
+          place,
+          id,
+          `${TALKED}const ran = yield* run(talked, { lane: "from-customer" })`,
+          "[ran.passed, ran.failed, ran.notes, ran.results.flatMap((one) => one.failures), ran.results.map(({ bundle }) => bundle)]"
+        )
+        expect([passed, failed, failures]).toEqual([1, 0, []])
+        expect(notes).toEqual([expect.stringMatching(new RegExp(`^warning: .*${homes.core} states the keys of its SRTP in its descriptions, and its SIP is not over TLS`))])
+        expect(suitesOf(bundle)).toEqual(["AEAD_AES_128_GCM", "AEAD_AES_128_GCM"])
+
+        const { dir, read } = yield* drawn(place, id, "from-customer", true)
+        expect(read).toEqual(["done", 20, []])
+        const said = fs.readFileSync(path.join(dir, "fuzz", "message-log.jsonl"), "utf8")
+        for (const suite of ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM"]) expect(said).toMatch(new RegExp(`a=crypto:\\d+ ${suite} inline:`))
+        expect(said).toContain("RTP/SAVP")
+        const heard = linesOf(path.join(dir, "fuzz", "audio.jsonl"))
+        expect(heard.some(({ talked }) => talked === true)).toBe(true)
+        expect(heard.flatMap(({ findings }) => findings)).toEqual([])
       })))
 
   it("tells in the result of a run the connection lost and the attempts to connect to a party that does not listen, each once", () =>

@@ -12,7 +12,7 @@ use media_harness::player::{Player, PlayerConfig, SecuredMedia};
 use rtp_rules::{Formats, Signalling, Tolerance};
 use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
+use sip_net_testkit::{Beneath, ParanoidSignalingNetwork, SignalingNetworkEvent};
 
 use super::super::media_gate::{media_gate, MediaGate};
 use super::super::media_signalling::negotiated;
@@ -136,6 +136,19 @@ impl Harness {
         let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX);
         self.voices().take_view();
         let view = self.voices().secured().view(&self.recording, true);
+        ParanoidSignalingNetwork::new(Arc::new(view)).bind_udp(opts).await
+    }
+
+    /// [`media_bind`](Self::media_bind), `beneath` standing between the
+    /// record of the endpoint and its socket.
+    pub async fn media_bind_over(
+        &self,
+        addr: SocketAddr,
+        beneath: Beneath,
+    ) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX);
+        self.voices().take_view();
+        let view = self.recording.media_view_outside().over(beneath);
         ParanoidSignalingNetwork::new(Arc::new(view)).bind_udp(opts).await
     }
 

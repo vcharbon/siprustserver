@@ -25,8 +25,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use media_harness::player::{Began, HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
-use pivot_interpreter::{Booking, Dir, LegTap};
+use pivot_interpreter::{Booking, Carrier, DescribesLegs, Dir, LegTap};
 use pivot_schema::media::Continues;
+use scenario_harness::Describes;
 use sip_clock::Clock;
 use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
@@ -34,11 +35,13 @@ use tokio::time::Instant;
 
 use super::bind::{bound, config, reserved, Bound};
 use super::book::{Book, Found};
-use super::fold::{Act, LegFold, Start, Stated};
+use super::declined::refuses;
+use super::fold::{Act, LegFold, Shut, Start, Stated};
 use super::path::{self, Crossing, LegPath, Rebound};
 use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
 use super::script::script;
+use super::secure::{Ends, KeyFault, SrtpFigures};
 use super::sockets::{Begun, SocketRun};
 use super::voice::{self, Voice};
 use crate::Failure;
@@ -75,11 +78,17 @@ pub struct LegRun {
     pub further: Vec<SocketRun>,
     /// Each time the system's description alone kept its endpoint from
     /// sending ([`LegFold::shut`]).
-    pub shut: Vec<(u64, Option<u64>)>,
+    pub shut: Vec<Shut>,
+    /// Each time its party refused, against its case, the stream it was to
+    /// send ([`LegFold::declines`]), and why.
+    pub declines: Vec<Shut>,
+    pub declined: Vec<KeyFault>,
     /// Where each stream that played began, by index.
     pub begun: BTreeMap<usize, Begun>,
     /// The public addresses its path moved `local` to.
     pub rebound: Vec<Rebound>,
+    /// What its SRTP did; `None` where its media is RTP.
+    pub srtp: Option<SrtpFigures>,
 }
 
 /// One socket of a leg's endpoint and the player on it.
@@ -109,6 +118,7 @@ struct Leg {
     /// The sockets holding those ports, never read, gone with the leg.
     _spares: Vec<Box<dyn UdpEndpoint>>,
     voice: Voice,
+    ends: Ends,
     fold: Mutex<LegFold>,
     book: Mutex<Book>,
     /// The recording's instant each play started at, by stream.
@@ -289,8 +299,11 @@ impl Director {
             let ip = *ip_of.get(public_of).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
+            let ends = Ends::of(&plan.leg, plan.srtp.clone(), &clock);
             let configured = |local| PlayerConfig { origin, ..config(&plan, None, local, taping) };
-            let own = bound(plane, &plan, (None, &crossing), (ip, next_port), configured).await?;
+            let from = (ip, next_port);
+            let own =
+                bound(plane, &plan, (None, &crossing), from, ends.secured(), configured).await?;
             let local = own.local;
             next_port = own.next_port;
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
@@ -320,8 +333,9 @@ impl Director {
                 let configured =
                     |local| PlayerConfig { origin, ..config(&plan, name, local, taping) };
                 let crossed = if socket.stranger { &direct } else { &*crossing };
-                let further =
-                    bound(plane, &plan, (name, crossed), (ip, next_port), configured).await?;
+                let own = ends.secured().filter(|_| !socket.stranger);
+                let from = (ip, next_port);
+                let further = bound(plane, &plan, (name, crossed), from, own, configured).await?;
                 next_port = further.next_port;
                 sockets.push(Socket::of(Some(socket.name.clone()), socket.stranger, further));
             }
@@ -330,6 +344,7 @@ impl Director {
             let leg = Leg {
                 at,
                 voice,
+                ends,
                 local,
                 stated_ip: plan.path.private().unwrap_or(ip),
                 crossing,
@@ -348,8 +363,8 @@ impl Director {
 
     /// The booking at `addr` with each leg's descriptions at its endpoint's
     /// IP, or the private one its translator hides, its first stream at its endpoint's port and each further one at
-    /// the port held for it; it hands out no port the director does not
-    /// hold.
+    /// the port held for it, under the profile and with the keys of its
+    /// media; it hands out no port the director does not hold.
     pub fn booking(&self, addr: &str) -> Booking {
         let booking = Booking::new(addr, self.next_port);
         let booking = self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
@@ -365,12 +380,32 @@ impl Director {
                 None => booking,
             })
         });
-        booking.holding_only()
+        booking.holding_only().described_by(self.inner.clone())
+    }
+
+    /// The descriptions each leg sends as they are stored, none of their lines
+    /// written by the lane: where one refuses its stream, its case does.
+    pub fn sent_as_stored(&self, stored: &BTreeMap<String, Vec<Vec<u8>>>) {
+        for (leg, description) in
+            stored.iter().flat_map(|(leg, all)| all.iter().map(move |d| (leg, d)))
+        {
+            let leg = self.inner.legs.get(leg).filter(|_| refuses(description));
+            if let Some(leg) = leg {
+                leg.fold().refused_by_case(description);
+            }
+        }
     }
 
     /// Where the endpoint of `leg` sends and takes its media.
     pub fn local(&self, leg: &str) -> Option<SocketAddr> {
         self.inner.legs.get(leg).map(|leg| leg.local)
+    }
+
+    /// What writes the profile and the keys of `leg`'s media into the
+    /// descriptions its party sends; `None` where its media is RTP.
+    pub fn describes(&self, leg: &str) -> Option<Arc<dyn Describes>> {
+        let secured = self.inner.legs.get(leg)?.ends.secured()?.clone();
+        Some(secured)
     }
 
     /// Where the endpoint of `leg` sends and takes media on its socket `name`.
@@ -433,6 +468,8 @@ impl Director {
                 stated: fold.stated().to_vec(),
                 starts,
                 shut: fold.shut().to_vec(),
+                declines: fold.declines().to_vec(),
+                declined: fold.declined().to_vec(),
                 first_ms: fold.first_ms(),
                 ended_ms,
                 tape,
@@ -440,9 +477,22 @@ impl Director {
                 further: runs_on,
                 rebound,
                 begun,
+                srtp: leg.ends.figures(),
             });
         }
         runs
+    }
+}
+
+/// What a cell's legs state of their media's profile and keys.
+impl DescribesLegs for Inner {
+    fn described(&self, leg: &str, carrier: Carrier<'_>, sdp: String) -> String {
+        let Some(leg) = self.legs.get(leg) else { return sdp };
+        let described = leg.ends.described(carrier, &sdp);
+        if refuses(sdp.as_bytes()) {
+            leg.fold().refused_by_case(described.as_bytes());
+        }
+        described
     }
 }
 
@@ -452,6 +502,7 @@ struct Tap(Arc<Inner>);
 impl LegTap for Tap {
     fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
         let Some(leg) = self.0.legs.get(leg) else { return };
+        leg.ends.crosses(dir, wire);
         let mut fold = leg.fold();
         let now_ms = self.0.now_ms();
         let acts = fold.datagram(dir, wire, now_ms);

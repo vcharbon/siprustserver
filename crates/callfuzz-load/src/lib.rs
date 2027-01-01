@@ -21,6 +21,7 @@ pub mod failover;
 pub mod lateness;
 pub mod placed;
 pub mod product;
+mod srtp_ends;
 pub mod talking;
 
 #[cfg(test)]

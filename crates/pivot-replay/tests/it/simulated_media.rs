@@ -22,7 +22,7 @@ const CELL: &str = "alice-calls-bob-with-media";
 
 /// The media cell on a simulated lane whose block adds `lane`, its bundle
 /// under a fresh directory named for `run`.
-fn spec(run: &str, lane: serde_json::Value) -> RunSpec {
+pub(crate) fn spec(run: &str, lane: serde_json::Value) -> RunSpec {
     let out = scratch(&format!("simulated-media-{run}"));
     let mut block = serde_json::json!({
         "kind": "simulated",
@@ -43,7 +43,7 @@ fn spec(run: &str, lane: serde_json::Value) -> RunSpec {
     .expect("a run-spec")
 }
 
-fn verdict_text(out: &Path) -> String {
+pub(crate) fn verdict_text(out: &Path) -> String {
     std::fs::read_to_string(out.join("verdict.json")).unwrap_or_default()
 }
 

@@ -14,7 +14,7 @@ use crate::lab::json_lines;
 /// The cells whose outcome no race decides, and that wait for no timeout.
 const CELLS: &str = "end=caller-bye|callee-bye|cancel-after-1xx|bye-before-ack,talk=short";
 
-struct Ran {
+pub(crate) struct Ran {
     calls: Vec<Value>,
     connections: Vec<Value>,
     index: Value,
@@ -27,6 +27,17 @@ async fn drawn(places: &Places, target: std::net::SocketAddr, flags: &str) -> Ra
 
 /// [`drawn`], each call reaching its callee by the policy `egress`.
 async fn drawn_by(egress: &str, places: &Places, target: std::net::SocketAddr, flags: &str) -> Ran {
+    drawn_among(CELLS, egress, places, target, flags).await
+}
+
+/// [`drawn_by`], among the cells `cells` keeps.
+pub(crate) async fn drawn_among(
+    cells: &str,
+    egress: &str,
+    places: &Places,
+    target: std::net::SocketAddr,
+    flags: &str,
+) -> Ran {
     let [alice, bob, charlie] = places.parties;
     let endpoints = serde_json::json!({
         "infraShape": "mixed-transports",
@@ -39,7 +50,7 @@ async fn drawn_by(egress: &str, places: &Places, target: std::net::SocketAddr, f
     let line = format!(
         "callfuzz-loadgen --endpoint-config {} --out-dir {} --metrics-addr {} \
          --tls-dir {} --outside {NAME}@{} --correlate to-user --scenario fz_cell=1 \
-         --fuzz-black-box --fuzz-rate nat=0 --fuzz-rate origin-break=0 --fuzz-cells {CELLS} --cps 20 --duration 5 \
+         --fuzz-black-box --fuzz-rate nat=0 --fuzz-rate origin-break=0 --fuzz-cells {cells} --cps 20 --duration 5 \
          {flags}",
         file.display(),
         out.display(),
@@ -63,7 +74,7 @@ async fn drawn_by(egress: &str, places: &Places, target: std::net::SocketAddr, f
 
 impl Ran {
     /// The verdict of each call by the seed it was drawn from, which its Call-ID states.
-    fn verdicts(&self) -> BTreeMap<&str, &str> {
+    pub(crate) fn verdicts(&self) -> BTreeMap<&str, &str> {
         fn verdict(call: &Value) -> Option<(&str, &str)> {
             let stamped = call["call_id"].as_str()?.strip_prefix(STAMP_PREFIX)?;
             Some((stamped.split('-').next()?, call["producer_verdict"].as_str()?))
@@ -72,12 +83,12 @@ impl Ran {
     }
 
     /// The addresses of the parties of the connections that `happened`.
-    fn parties(&self, happened: &str) -> Vec<&str> {
+    pub(crate) fn parties(&self, happened: &str) -> Vec<&str> {
         let events = self.connections.iter().filter(|event| event["happened"] == happened);
         events.filter_map(|event| event["party"].as_str()).collect()
     }
 
-    fn refused(&self) -> u64 {
+    pub(crate) fn refused(&self) -> u64 {
         self.index["canaries"]["connectionsRefused"].as_u64().expect("a count")
     }
 }

@@ -944,6 +944,9 @@ Each of these is judged whatever the model and fails the cell on its `media` lin
 |---|---|
 | `media-lost` | a stream to be heard was not, in the bands of §12.1; what arrived on another socket than `on` is lost, and so is what the system's description alone kept from being sent, and a stream never played |
 | `media-silent` | talks said one after another, most of each missed and none failing alone, were missed for more than 500 ms together |
+| `media-not-secured` | a party whose media is SRTP was sent one RTP or RTCP packet in clear that is no stranger's, or more than 500 ms of RTP under another key than its leg states, or numbered as packets before it (RFC 3711 §3.3.2) where no path of the case duplicates |
+| `media-still-secured` | a party whose media is RTP was sent more than 500 ms of packets still protected, or any where its stream fails as `media-lost` |
+| `media-key-refused` | the system's description to a party states no key it may take (RFC 4568 §5.1.2), a key of the party's own (§7.1.1), or a key it had before it moved (§7.1.4), or a stream the party refuses and its case does not (RFC 3264 §6) |
 | `media-heard` | a stream to be heard by no one was, for more than 500 ms |
 | `media-diverted` | the system sent a stranger's socket more than 200 ms of audio |
 | `media-leapt` | under `clean_numbering`, a timestamp stands more than 1 s off the time, or a sequence number more than 500 ms of packets off it, under one SSRC, whatever addresses it came from and went to |

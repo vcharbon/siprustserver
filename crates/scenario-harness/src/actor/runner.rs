@@ -292,6 +292,7 @@ impl<'c> ActorState<'c> {
         }) || matches!(spec.disposition, Disposition::Caller);
         let side =
             Box::new(super::side_acts::Acts::new(spec.side_acts, spec.role, &obs, &spec.agent));
+        let describer = spec.agent.describer();
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -318,7 +319,8 @@ impl<'c> ActorState<'c> {
             sessions: Box::new(
                 super::session::Sessions::new(spec.media.video(), spec.media.codecs())
                     .breaking(spec.media.origin_break())
-                    .at(spec.media.address()),
+                    .at(spec.media.address())
+                    .described_by(describer),
             ),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),

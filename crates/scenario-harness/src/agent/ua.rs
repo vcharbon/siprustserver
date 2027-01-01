@@ -4,6 +4,7 @@
 //! tolerant / absorbing receive policies in [`super::tolerant_recv`].
 
 use crate::decoration::Decoration;
+use crate::describes::{Describer, Describes, Writes};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -128,9 +129,8 @@ pub struct Agent {
     /// This UA's media ([`Agent::media`]), unbound until it asks. Shared
     /// across clones.
     pub(crate) voice: super::voice::AgentVoice,
-    /// What this UA adds to every message it sends on a dialog
-    /// ([`Decoration`]). Shared across clones.
-    pub(crate) decoration: Arc<Mutex<Decoration>>,
+    /// What this UA writes into the messages it sends. Shared across clones.
+    pub(crate) writes: Arc<Mutex<Writes>>,
     /// The form its Contact takes ([`ContactForm`](crate::contact_form::ContactForm)).
     /// Shared across clones.
     pub(crate) contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
@@ -293,12 +293,24 @@ impl Agent {
     /// Add `decoration` to every message this UA sends on a dialog from now
     /// on, in place of the one it had ([`Decoration::apply`]).
     pub fn decorate(&self, decoration: Decoration) {
-        *self.decoration.lock().unwrap_or_else(PoisonError::into_inner) = decoration;
+        self.writes.lock().unwrap_or_else(PoisonError::into_inner).decoration = decoration;
+    }
+
+    /// The descriptions an actor sends as this UA carry the profile and the
+    /// keys `by` writes, from the actor's start on.
+    pub fn described_by(&self, by: Arc<dyn Describes>) {
+        let describer = Describer::of(by);
+        self.writes.lock().unwrap_or_else(PoisonError::into_inner).describer = describer;
+    }
+
+    /// What describes this UA's media now.
+    pub(crate) fn describer(&self) -> Describer {
+        self.writes.lock().unwrap_or_else(PoisonError::into_inner).describer.clone()
     }
 
     /// `wire` under this UA's decoration.
     fn decorated(&self, wire: Vec<u8>) -> Vec<u8> {
-        self.decoration.lock().unwrap_or_else(PoisonError::into_inner).apply(wire)
+        self.writes.lock().unwrap_or_else(PoisonError::into_inner).decoration.apply(wire)
     }
 
     /// THE send core: one datagram out, a transport error returned as

@@ -25,16 +25,17 @@ use pivot_replay::media::director::{Director, LegRun};
 use pivot_replay::media::figures::Figures;
 use pivot_replay::media::fold::Start;
 use pivot_replay::media::report::{self, MediaReport};
+use pivot_replay::media::secure::LegSrtp;
 use pivot_replay::media::system;
 use pivot_replay::media::{plan, plane::MediaPlane};
-pub use pivot_replay::spec::JudgedBy;
+pub use pivot_replay::spec::{JudgedBy, SrtpEnd, SrtpEnds, SrtpSuite};
 use pivot_replay::spec::{MediaJudging, MediaReplay};
 use pivot_schema::bundle::Failure;
 use pivot_schema::media::{Expect, Hears};
 use pivot_schema::PivotV3;
 use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
-use scenario_harness::ListenerQuality;
+use scenario_harness::{Describes, ListenerQuality};
 use sip_clock::Clock;
 
 use crate::lateness::Stalls;
@@ -155,12 +156,32 @@ impl Audio {
         clock: Clock,
         by: JudgedBy,
     ) -> Result<Self, String> {
+        let rtp = SrtpEnds::default();
+        Self::bind_secured(plane, drawn, (caller, callee), rtp_base, clock, by, &rtp).await
+    }
+
+    /// [`bind`](Self::bind), the media of the parties `srtp` names SRTP:
+    /// each party's own descriptions are written by what
+    /// [`describes`](Self::describes) it.
+    pub async fn bind_secured(
+        plane: &dyn MediaPlane,
+        drawn: Drawn,
+        (caller, callee): (IpAddr, IpAddr),
+        rtp_base: u16,
+        clock: Clock,
+        by: JudgedBy,
+        srtp: &SrtpEnds,
+    ) -> Result<Self, String> {
         let document = section::document(&drawn);
         let ips = BTreeMap::from([(CALLER.to_owned(), caller), (CALLEE.to_owned(), callee)]);
         let mut plans = plan::legs(&document);
         for (plan, said) in plans.iter_mut().zip(&drawn.parties) {
             plan.opening = Some(said.opening);
             plan.seed = Some(drawn.seed);
+            plan.srtp = srtp.end(plan.leg == CALLEE).map(|end| LegSrtp {
+                suites: end.suites(),
+                nonce: format!("{:#x}/{}", drawn.seed, drawn.number),
+            });
         }
         let (booked, taping) = (BTreeMap::new(), !by.is_packets());
         let director =
@@ -190,6 +211,14 @@ impl Audio {
         };
         let own = [CALLER, CALLEE].into_iter().filter_map(at);
         own.chain((0..2).filter_map(moved)).collect()
+    }
+
+    /// What writes the profile and the keys of the media of the party `role`
+    /// into its descriptions, for
+    /// [`Agent::described_by`](scenario_harness::Agent::described_by);
+    /// `None` where its media is RTP.
+    pub fn describes(&self, role: &str) -> Option<Arc<dyn Describes>> {
+        self.director.describes(role)
     }
 
     /// What follows the call's signalling.
@@ -516,3 +545,7 @@ mod deaf_tests;
 #[cfg(test)]
 #[path = "audio/seeded_tests.rs"]
 mod seeded_tests;
+
+#[cfg(test)]
+#[path = "audio/keyed_tests.rs"]
+mod keyed_tests;

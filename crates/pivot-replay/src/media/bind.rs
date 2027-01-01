@@ -3,17 +3,20 @@
 //! held for the leg's further streams.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use media_harness::player::{Player, PlayerConfig};
 use rtp_player_core::Opening;
 use rtp_trace::PayloadHash;
 use sip_net::UdpEndpoint;
+use sip_net_testkit::Beneath;
 
 use super::path::Crossing;
 use super::plan::LegPlan;
-use super::plane::MediaPlane;
+use super::plane::{MediaBinding, MediaPlane};
 use super::script::EVENT_PAYLOAD_TYPE;
+use super::secure::Secured;
 use crate::Failure;
 
 /// How many port pairs past the book's next one a leg's endpoint tries
@@ -47,19 +50,23 @@ fn seed_of(plan: &LegPlan, name: Option<&str>) -> u64 {
 
 /// A player for the socket `name` of `plan`, its own one where there is
 /// none, on `ip` before `crossing`, at the first pair from `from` that
-/// binds, configured as `configured` says for its RTP address.
+/// binds, configured as `configured` says for its RTP address, its media
+/// under `srtp` where there is one.
 pub(super) async fn bound(
     plane: &dyn MediaPlane,
     plan: &LegPlan,
     (name, crossing): (Option<&str>, &Crossing),
     (ip, from): (IpAddr, u16),
+    srtp: Option<&Arc<Secured>>,
     configured: impl Fn(SocketAddr) -> PlayerConfig,
 ) -> Result<Bound, Failure> {
-    let (rtp, rtcp, local) = pair(plane, plan, ip, from).await?;
+    let beneath = srtp.map(|srtp| srtp.beneath(plan.ptime_ms()));
+    let media = Binds { plane, beneath: beneath.as_ref() };
+    let (rtp, rtcp, local) = pair(&media, plan, ip, from).await?;
     let mut next_port = local.port().saturating_add(2);
     let (mut rtp_then, mut rtcp_then, mut then) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..plan.path.further_pairs() {
-        let (rtp, rtcp, at) = pair(plane, plan, ip, next_port).await?;
+        let (rtp, rtcp, at) = pair(&media, plan, ip, next_port).await?;
         next_port = at.port().saturating_add(2);
         rtp_then.push(rtp);
         rtcp_then.push(rtcp);
@@ -73,17 +80,28 @@ pub(super) async fn bound(
     Ok(Bound { player, local, then, next_port })
 }
 
-async fn pair(
-    plane: &dyn MediaPlane,
-    plan: &LegPlan,
-    ip: IpAddr,
-    from: u16,
-) -> Result<Pair, Failure> {
+/// The binds of a party's own sockets, what stands beneath their record with
+/// them.
+struct Binds<'a> {
+    plane: &'a dyn MediaPlane,
+    beneath: Option<&'a Beneath>,
+}
+
+impl Binds<'_> {
+    fn at(&self, addr: SocketAddr) -> MediaBinding<'_> {
+        match self.beneath {
+            Some(beneath) => self.plane.media_bind_over(addr, beneath.clone()),
+            None => self.plane.media_bind(addr),
+        }
+    }
+}
+
+async fn pair(media: &Binds<'_>, plan: &LegPlan, ip: IpAddr, from: u16) -> Result<Pair, Failure> {
     for pair in 0..PAIRS_TRIED {
         let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
         let Some(above) = port.checked_add(1) else { break };
-        let Ok(rtp) = plane.media_bind(SocketAddr::new(ip, port)).await else { continue };
-        let Ok(rtcp) = plane.media_bind(SocketAddr::new(ip, above)).await else { continue };
+        let Ok(rtp) = media.at(SocketAddr::new(ip, port)).await else { continue };
+        let Ok(rtcp) = media.at(SocketAddr::new(ip, above)).await else { continue };
         return Ok((rtp, rtcp, SocketAddr::new(ip, port)));
     }
     Err(Failure::Environment(format!(

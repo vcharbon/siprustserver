@@ -162,12 +162,12 @@ fn pressed<'r>(
 
 /// Whether the digit of `s` due at `at_ms`, no packet of which left the
 /// path, was never sent: past the end of its play, withheld on the system's
-/// word, or on a path that loses nothing with nothing withheld.
+/// word or its party's refusal, or on a path that loses nothing with nothing withheld.
 fn never_sent(s: &StreamFigures, run: &LegRun, at_ms: u64) -> bool {
-    let shut = run
-        .shut
-        .iter()
-        .any(|(from_ms, until_ms)| at_ms >= *from_ms && until_ms.is_none_or(|until| at_ms < until));
+    let shut =
+        run.shut.iter().chain(&run.declines).any(|(from_ms, until_ms)| {
+            at_ms >= *from_ms && until_ms.is_none_or(|until| at_ms < until)
+        });
     at_ms >= run.play_ended_ms(s.stream)
         || (shut && s.withheld > 0)
         || (run.plan.path == LegPath::default() && s.withheld == 0)

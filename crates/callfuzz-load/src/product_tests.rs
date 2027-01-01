@@ -312,3 +312,32 @@ async fn the_addresses_of_the_system_are_in_the_report() {
     let addresses = serde_json::json!(["127.0.0.1:5061", "[2001:db8::6]:5060"]);
     assert_eq!((&meta["target"], &meta["systemAddresses"]), (&none["target"], &addresses));
 }
+
+/// Each end of a run's calls whose media is SRTP is named, its suites in the
+/// order its offers state them.
+#[test]
+fn the_ends_whose_media_is_srtp_are_named_one_by_one() {
+    let read = |words: &[&str]| {
+        let flags = words.iter().flat_map(|word| ["--fuzz-srtp", word]);
+        let parsed = parse_from(&Fuzzed::default(), ["callfuzz-loadgen"].into_iter().chain(flags));
+        parsed.map(|_| ()).map_err(|e| e.to_string())
+    };
+    assert_eq!(read(&["caller"]), Ok(()));
+    assert_eq!(read(&["called=AES_CM_128_HMAC_SHA1_80,AEAD_AES_128_GCM", "caller"]), Ok(()));
+    assert!(read(&["bob"]).unwrap_err().contains("neither caller nor called"));
+    assert!(read(&["caller=NULL"]).unwrap_err().contains("NULL is none of AEAD_AES_256_GCM"));
+    assert!(read(&["caller", "caller"]).unwrap_err().contains("caller is named twice"));
+}
+
+/// SRTP numbers no packet of a source half a turn of its sequence or more
+/// ahead (RFC 3711 §3.3.1): no numbering leaps unless its rate is stated.
+#[test]
+fn no_numbering_leaps_under_srtp_unless_its_rate_is_stated() {
+    let leaps = |words: &[&str]| {
+        let words = [&["--fuzz-audio", "heard"], words].concat();
+        flags(&words).config().unwrap().pct(Dim::Leap)
+    };
+    assert_ne!(leaps(&[]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called"]), 0);
+    assert_eq!(leaps(&["--fuzz-srtp", "called", "--fuzz-rate", "leap=7"]), 7);
+}

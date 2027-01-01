@@ -109,6 +109,8 @@ interface Common {
   readonly tags: TagLists
   /** The differences its system is stated to have from the reference; absent where it states none. */
   readonly differences?: LaneDifferences.Differences
+  /** The ends whose parties' media is SRTP; absent where both are RTP. */
+  readonly srtp?: LaneEnd.SecuredEnds
 }
 
 /**
@@ -194,6 +196,12 @@ const tagListsOf = (lane: Lane.LaneFile): TagLists => ({ run: lane.tags?.run ?? 
 const differencesOf = (lane: Lane.LaneFile): { readonly differences?: LaneDifferences.Differences } =>
   lane.differences === undefined ? {} : { differences: LaneDifferences.differencesOf(lane.differences) }
 
+/** The view's `srtp` key where an end of `lane` states it, else none. */
+const securedOf = (lane: Lane.LaneFile): { readonly srtp?: LaneEnd.SecuredEnds } => {
+  const srtp = LaneEnd.securedOf(lane.target)
+  return srtp === undefined ? {} : { srtp }
+}
+
 const byProgramOf = ({ fuzz }: Lane.LaneFile): Pick<Simulated, "fuzz"> => fuzz !== undefined && LaneFuzz.isByProgram(fuzz) ? { fuzz } : {}
 
 const byAddressOf = ({ fuzz }: Lane.LaneFile): Pick<Hosted, "fuzz"> => fuzz !== undefined && !LaneFuzz.isByProgram(fuzz) ? { fuzz } : {}
@@ -222,6 +230,7 @@ export const simulatedOf = (loaded: Lanes.Loaded, timers: Timers): Result.Result
     timers,
     tags: tagListsOf(loaded.lane),
     ...differencesOf(loaded.lane),
+    ...securedOf(loaded.lane),
     ...byProgramOf(loaded.lane),
     ...fabricOf(loaded.lane.target)
   })
@@ -264,6 +273,7 @@ export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refus
     timers: lane.timers ?? {},
     tags: tagListsOf(lane),
     ...differencesOf(lane),
+    ...securedOf(lane),
     ...byProgramOf(lane),
     ...fabricOf(lane.target),
     ...(campaign === undefined ? {} : { campaign }),
@@ -338,6 +348,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
     timers: lane.timers ?? {},
     tags: tagListsOf(lane),
     ...differencesOf(lane),
+    ...securedOf(lane),
     ...byAddressOf(lane),
     ...(byAudio === undefined ? {} : { byAudio })
   })

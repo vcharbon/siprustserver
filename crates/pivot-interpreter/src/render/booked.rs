@@ -40,15 +40,8 @@ pub fn booked_streams(document: &PivotV3, base_dir: &Path) -> BTreeMap<String, V
 /// rewritten, in the order rendering books them: one index across a
 /// multipart body's parts.
 fn streams_of(body: &Body, base_dir: &Path) -> Vec<u16> {
-    let rewritten: Vec<(&str, &[String])> = match body {
-        Body::Shape(_) => Vec::new(),
-        Body::Resource(r) => vec![(r.reference.as_str(), r.rewrite.as_slice())],
-        Body::Multipart(m) => {
-            m.multipart.parts.iter().map(|p| (p.reference.as_str(), p.rewrite.as_slice())).collect()
-        }
-    };
     let mut pairs = Vec::new();
-    for (reference, tags) in rewritten {
+    for (reference, tags) in references(body) {
         if !Rewrite::of(tags).port {
             continue;
         }
@@ -60,4 +53,29 @@ fn streams_of(body: &Body, base_dir: &Path) -> Vec<u16> {
         });
     }
     pairs
+}
+
+/// The bodies each leg sends with no line written by the lane, octet for octet
+/// as stored, parts of a multipart one included. One that does not read is
+/// none here; rendering it fails the run.
+pub fn sent_as_stored(document: &PivotV3, base_dir: &Path) -> BTreeMap<String, Vec<Vec<u8>>> {
+    let mut stored: BTreeMap<String, Vec<Vec<u8>>> = BTreeMap::new();
+    for step in document.steps().into_iter().filter(|step| step.op == Op::Send) {
+        let Some(body) = &step.msg.body else { continue };
+        let as_stored = references(body).into_iter().filter(|(_, tags)| !Rewrite::of(tags).any());
+        let bodies = as_stored.filter_map(|(reference, _)| read(base_dir, reference).ok());
+        stored.entry(step.leg.clone()).or_default().extend(bodies);
+    }
+    stored
+}
+
+/// What `body` is stored as, and the lines of each the lane writes.
+fn references(body: &Body) -> Vec<(&str, &[String])> {
+    match body {
+        Body::Shape(_) => Vec::new(),
+        Body::Resource(r) => vec![(r.reference.as_str(), r.rewrite.as_slice())],
+        Body::Multipart(m) => {
+            m.multipart.parts.iter().map(|p| (p.reference.as_str(), p.rewrite.as_slice())).collect()
+        }
+    }
 }
