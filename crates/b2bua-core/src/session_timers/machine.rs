@@ -52,11 +52,13 @@ pub fn asked_lines(timer: &LegSessionTimer) -> SessionTimerLines {
 
 /// What the 2xx this stack answers a request with settles: the shorter of the
 /// interval asked and the side's, never under the request's `Min-SE`, nor
-/// above what it asked (RFC 4028 §9). The party refreshes only where it asks
-/// to and names `timer`.
+/// above what it asked (RFC 4028 §9). An interval under the side's floor from a
+/// party that names no `timer`, which no 422 answers, is raised to that floor
+/// (§8.1). The party refreshes only where it asks to and names `timer`.
 pub fn answers(timer: &LegSessionTimer, asked: Option<&AskedSessionTimer>) -> RunningSessionTimer {
     let ours = timer.wanted.interval();
-    let theirs = asked.and_then(|a| a.interval_sec);
+    let raised = asked.filter(|a| !a.takes_part).map_or(0, |_| timer.wanted.min_se());
+    let theirs = asked.and_then(|a| a.interval_sec).map(|t| t.max(raised));
     let floor = asked.and_then(|a| a.min_se_sec).unwrap_or(0).max(LEAST_SESSION_INTERVAL_SEC);
     let most = theirs.map_or(u32::MAX, |t| t.max(LEAST_SESSION_INTERVAL_SEC));
     let interval_sec = theirs.map_or(ours, |t| t.min(ours)).max(floor).min(most);
