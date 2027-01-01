@@ -137,3 +137,7 @@ mod frames_tests;
 #[cfg(test)]
 #[path = "sequences_tests.rs"]
 mod sequences_tests;
+
+#[cfg(test)]
+#[path = "capability_tests.rs"]
+mod capability_tests;
