@@ -11,7 +11,7 @@ use e2e_model::ShapeDescriptor;
 use loadgen::outcome::OutcomeSink;
 use loadgen::{
     CallTuning, Driver, MixEntry, MuxTransport, Reporter, ReporterCfg, ResultClass, ScenarioInputs,
-    ShapeRegistry,
+    ShapeRegistry, STOP_BOUND,
 };
 use scenario_harness::actor::{
     phase, ActorCall, ActorScenario, ActorSpec, Barrier, CtxFeed, Disposition, Expect, Goal,
@@ -303,4 +303,31 @@ async fn a_refusing_system_is_offered_every_call() {
     assert_eq!(sink.not_placed_total(), 0, "no call is shed");
     assert_eq!(reporter.count(SHAPE, &ResultClass::WrongStatus(503)), offered);
     assert_eq!(sink.held_records().len() as u64, offered, "a record for each call");
+}
+
+/// The run is stopped while the callee still repeats its never-ACKed 200,
+/// which it does for longer than a stopped run waits: the failed call leaves
+/// its record all the same, its finding in it.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_stopped_run_records_a_failed_call_still_awaiting_an_ack() {
+    let (_h, _b2bua, _core, transport, sim) = setup_fake_net(8460).await;
+    let system = serve(8460, &sim, false).await;
+    let shape = NeverEstablished { callee: Disposition::Answer, callee_fails: false };
+    let (driver, _) = driver((1.0, shape), system, transport);
+    let sink = Arc::new(OutcomeSink::in_memory("run-1", "loadgen", "main"));
+    let driver = driver.with_outcomes(sink.clone());
+    let (stop, at) = (driver.stop_handle(), Duration::from_millis(500));
+    tokio::spawn(async move {
+        tokio::time::sleep(at).await;
+        stop.stop();
+    });
+    let started = tokio::time::Instant::now();
+    driver.run().await;
+    let after = started.elapsed() - at;
+    assert!(after <= STOP_BOUND, "ended {after:?} after its stop");
+    assert!(sink.reconciles(), "a call left no record");
+    let records = sink.held_records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(rules(&records[0]), ["no-ack-to-dialog-creating-2xx"], "{}", records[0]);
 }
