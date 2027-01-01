@@ -4420,6 +4420,7 @@ version = "0.1.0"
 dependencies = [
  "bounds",
  "proptest",
+ "rtpengine-ng",
  "sip-ids",
  "sip-message",
  "thiserror 2.0.21",

@@ -116,6 +116,9 @@ async fn an_anchored_call_held_and_resumed_states_each_side_and_releases_its_ses
     settle_until(|| scene.b2bua.is_reaped()).await;
     scene.h.advance(HOP).await;
     assert_eq!(relay.held(), 0, "the BYE released the session");
+    let sent =
+        ["offer", "answer", "answer", "answer", "answer", "answer", "answer", "answer", "delete"];
+    assert_eq!(relay.applied(), sent, "the opening's two, two a description agreed, one release");
     let probe = port.probe().await.unwrap();
     assert!(probe.held.is_empty());
     assert_eq!((probe.granted, probe.released), (1, 1));

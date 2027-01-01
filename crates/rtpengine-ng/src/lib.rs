@@ -52,6 +52,8 @@ pub mod frame;
 pub mod reply;
 pub mod request;
 pub mod secured;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 pub use cookie::{Cookie, CookieMint, RetryTable, Slot};
 pub use description::{Direction, Stream};

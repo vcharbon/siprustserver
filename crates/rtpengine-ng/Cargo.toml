@@ -12,6 +12,10 @@ tier = "pure"
 [package.metadata.ha]
 side = "blind"
 
+[features]
+# The double of the relay's control side (`testkit`).
+testkit = []
+
 [lints]
 workspace = true
 
@@ -28,5 +32,7 @@ zeroize = { workspace = true }
 proptest = { workspace = true }
 # The description tests read the stream the engine's SDP reader finds in it.
 sip-message = { path = "../sip-message", features = ["media"] }
+# The double of the relay.
+rtpengine-ng = { path = ".", features = ["testkit"] }
 # The no-panic lane's runner and binary mutations (ADR-0051 §8).
 wire-mutations = { path = "../wire-mutations" }

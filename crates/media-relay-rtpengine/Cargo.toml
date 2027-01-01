@@ -38,6 +38,8 @@ b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
 # The listener served on the real transport, its peer address stated, and on the simulated fabric.
 http-net = { path = "../http-net", features = ["real"] }
 http-net-testkit = { path = "../http-net-testkit" }
+# The double of the relay.
+rtpengine-ng = { path = "../rtpengine-ng", features = ["testkit"] }
 observe-testkit = { path = "../observe-testkit" }
 scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
