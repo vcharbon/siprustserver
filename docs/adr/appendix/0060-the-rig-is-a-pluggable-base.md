@@ -546,8 +546,8 @@ cannot read holds its own lane out, and no other.
 The rig stops a lane only where no call could be placed or judged: a file that does not read, a
 bind that is refused. What merely looks wrong is a warning and the calls are placed: nothing
 bound at an address of this host the system is stated at (said with `[sip] up`), or nothing that
-takes a connection there for a party over TCP or TLS; both sides of its system at one IP address where an
-end is over TCP or TLS and the source of its requests is checked; a party over TCP that does not listen; a party's certificate past its dates or not
+takes a connection there for a party over TCP or TLS; both sides of its system at one IP address where a
+party over TCP or TLS listens and the source of its requests is checked; a party over TCP that does not listen; a party's certificate past its dates or not
 signed by its `ca.pem`; drawn calls that lose messages, which a connection does not; a loopback that
 tears a 4096-byte datagram. The first run of a session on a stand states them in its result. A lane whose connections do not open within 30 s runs nothing and says
 these with why. A check of a standing lane whose collector needs a part the lane does
