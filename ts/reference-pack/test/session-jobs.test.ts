@@ -29,18 +29,21 @@ afterAll(async () => {
   if (served) await drop(DATABASE)
 })
 
-/** The bound of the runner that fails a call of more messages. */
-const BOUND = "B2BUA_MAX_MESSAGES_PER_CALL"
-
-/** Runs `test` on a runner that lets go of a call after its fifth message, so that every short call that is answered fails. */
-const failing = async (test: () => Promise<void>): Promise<void> => {
-  process.env[BOUND] = "5"
+/** Runs `test` on a runner whose bound `named` is `value`. */
+const bounded = async (named: string, value: string, test: () => Promise<void>): Promise<void> => {
+  process.env[named] = value
   try {
     await test()
   } finally {
-    delete process.env[BOUND]
+    delete process.env[named]
   }
 }
+
+/** Runs `test` on a runner that refuses every call before it calls anybody: no record of a call fits in a byte. Each call fails in the same way, whatever the speed of the box. */
+const refusing = (test: () => Promise<void>): Promise<void> => bounded("B2BUA_CAP_RECORD_BYTES", "1", test)
+
+/** Runs `test` on a runner that lets go of a call after its fifth message, so that every short call that is answered fails once the called party is reached. */
+const failing = (test: () => Promise<void>): Promise<void> => bounded("B2BUA_MAX_MESSAGES_PER_CALL", "5", test)
 
 /** The number of the job that `code` starts in session `id`. */
 const jobOf = (place: Place, id: string, code: string) =>
@@ -85,7 +88,7 @@ const addressIn = (text: string, key: string): string => new RegExp(`^${key} = "
 
 describe.skipIf(!served || skipping)("the jobs of a session", () => {
   it("fuzz a lane the session holds idle, then place a failing call again and reduce it", () =>
-    failing(() =>
+    refusing(() =>
       onReference((place) =>
         Effect.gen(function*() {
           const { id } = yield* opened(place)
@@ -104,15 +107,15 @@ describe.skipIf(!served || skipping)("the jobs of a session", () => {
           expect(standing(place)).toEqual([])
 
           yield* valued(place, id, `yield* run(busy, { lane: "reference" })`, "0")
-          const [ladder, again, needs] = yield* valued(
+          const [ladder, again, needs, steps] = yield* valued(
             place,
             id,
             `const again = yield* worst.replay({ times: 2 })\nconst cause = yield* worst.minimise()`,
-            `[yield* worst.ladder(), [again.calls, again.failed], cause.needs]`
+            `[yield* worst.ladder(), [again.calls, again.failed], cause.needs, cause.steps]`
           )
           expect(ladder).toContain("INVITE")
           expect(again).toEqual([2, 2])
-          expect(needs).toMatch(/\S/)
+          expect(needs, steps).toBe("nothing it drew: the plainest call fails so")
 
           const reducing = yield* asked(place, id, "yield* worst.minimise()", 0)
           const call = reducing._tag === "Running" ? reducing.id : ""
