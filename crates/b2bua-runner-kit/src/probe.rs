@@ -9,6 +9,7 @@
 //! probe-http's `flamegraph` feature) and `/debug/heap`.
 
 mod admin;
+mod listeners;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +20,7 @@ use b2bua::B2buaCore;
 use probe_http::{AdminRoutes, AdminServer, LiveFn, ProbeRoutes, ProbeServer, ProbeState, ReadyFn};
 
 use crate::{RunnerBase, WorkerMetrics};
+pub use listeners::ProbeListeners;
 
 impl RunnerBase {
     /// Readiness/metrics probe server (shared `probe-http`). The `/ready` state
@@ -44,6 +46,23 @@ impl RunnerBase {
         extra_metrics: Option<probe_http::MetricsFn>,
         heap: Option<probe_http::HeapDumpFn>,
     ) -> ProbeServers {
+        let (routes, live, admin) = self.probe_routes(core, extra_metrics, heap);
+        ProbeServers::start(
+            &self.name,
+            (self.metrics_sa, routes, live),
+            (self.env.admin_addr, admin),
+        )
+        .await
+    }
+
+    /// What the probe server answers and its liveness, then what the
+    /// operator server answers.
+    fn probe_routes(
+        &self,
+        core: &Arc<B2buaCore>,
+        extra_metrics: Option<probe_http::MetricsFn>,
+        heap: Option<probe_http::HeapDumpFn>,
+    ) -> (ProbeRoutes, LiveFn, AdminRoutes) {
         let core_ready = core.clone();
         let sampled = core.clone();
         let stall = self.env.loop_stall;
@@ -73,14 +92,37 @@ impl RunnerBase {
             live_calls(core),
             core.release_all_handle(),
         );
-        let admin = AdminRoutes { operator: Some(operator), heap };
-        ProbeServers::start(
-            &self.name,
-            (self.metrics_sa, routes, live),
-            (self.env.admin_addr, admin),
-        )
-        .await
+        (routes, live, AdminRoutes { operator: Some(operator), heap })
     }
+}
+
+/// The probe server on `listener`, served from the control thread
+/// ([`crate::threads::control`]), its `/metrics` rendered on the calling
+/// task's runtime; its address is logged.
+fn serve_probe(
+    service: &str,
+    listener: std::net::TcpListener,
+    (routes, live): (ProbeRoutes, LiveFn),
+) -> std::io::Result<ProbeServer> {
+    let main = tokio::runtime::Handle::current();
+    let control = crate::threads::control();
+    let server = ProbeServer::serve_std_on(&control, main, listener, routes, Some(live))?;
+    tracing::info!(
+        service,
+        addr = %server.addr(),
+        "metrics server listening (/metrics, readiness /ready, liveness /healthz)"
+    );
+    Ok(server)
+}
+
+/// The operator server's address logged.
+fn log_operator_server(service: &str, server: &AdminServer) {
+    tracing::info!(
+        service,
+        addr = %server.addr(),
+        "operator server listening (/admin/cordon /admin/release-all /admin/calls \
+         /debug/flamegraph /debug/heap)"
+    );
 }
 
 /// The worker's probe server and its operator server, each `None` when it
@@ -102,25 +144,10 @@ impl ProbeServers {
         admin: (std::net::SocketAddr, AdminRoutes),
     ) -> Self {
         let (probe_at, routes, live) = probe;
-        let served = std::net::TcpListener::bind(probe_at).and_then(|listener| {
-            let main = tokio::runtime::Handle::current();
-            ProbeServer::serve_std_on(
-                &crate::threads::control(),
-                main,
-                listener,
-                routes,
-                Some(live),
-            )
-        });
+        let served = std::net::TcpListener::bind(probe_at)
+            .and_then(|listener| serve_probe(service, listener, (routes, live)));
         let probe = match served {
-            Ok(server) => {
-                tracing::info!(
-                    service,
-                    addr = %server.addr(),
-                    "metrics server listening (/metrics, readiness /ready, liveness /healthz)"
-                );
-                Some(server)
-            }
+            Ok(server) => Some(server),
             Err(e) => {
                 tracing::warn!(service, addr = %probe_at, error = %e, "metrics server failed to bind");
                 None
@@ -129,12 +156,7 @@ impl ProbeServers {
         let (admin_at, routes) = admin;
         let admin = match AdminServer::start(admin_at, routes).await {
             Ok(server) => {
-                tracing::info!(
-                    service,
-                    addr = %server.addr(),
-                    "operator server listening (/admin/cordon /admin/release-all /admin/calls \
-                     /debug/flamegraph /debug/heap)"
-                );
+                log_operator_server(service, &server);
                 Some(server)
             }
             Err(e) => {

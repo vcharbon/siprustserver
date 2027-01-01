@@ -37,7 +37,22 @@ impl AdminServer {
     /// `Err` of kind `InvalidInput` when `addr` is not a loopback address.
     pub async fn start(addr: SocketAddr, routes: AdminRoutes) -> std::io::Result<Self> {
         loopback_only(addr)?;
-        let listener = TcpListener::bind(addr).await?;
+        Self::serve(TcpListener::bind(addr).await?, routes)
+    }
+
+    /// Serve `routes` on `listener`, bound already, from the calling task's
+    /// runtime. `Err` of kind `InvalidInput` when it is not bound on a
+    /// loopback address.
+    pub fn serve_std(
+        listener: std::net::TcpListener,
+        routes: AdminRoutes,
+    ) -> std::io::Result<Self> {
+        loopback_only(listener.local_addr()?)?;
+        listener.set_nonblocking(true)?;
+        Self::serve(TcpListener::from_std(listener)?, routes)
+    }
+
+    fn serve(listener: TcpListener, routes: AdminRoutes) -> std::io::Result<Self> {
         let local = listener.local_addr()?;
         let task = tokio::spawn(accept::run(listener, move |stream| {
             let routes = routes.clone();

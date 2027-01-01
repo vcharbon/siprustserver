@@ -1,0 +1,58 @@
+//! The worker's two HTTP listeners for a runner that serves no call without
+//! them: it takes them before its [bind](RunnerEnv::bind)
+//! ([`RunnerEnv::probe_listeners`]) and serves them once the core is spawned
+//! ([`RunnerBase::spawn_probe_server_on`]). Each refuses the start where
+//! [`RunnerBase::spawn_probe_server`] leaves the server out.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use b2bua::B2buaCore;
+use probe_http::{AdminServer, ProbeServer};
+
+use super::{log_operator_server, serve_probe};
+use crate::{RunnerBase, RunnerEnv};
+
+const METRICS: &str = "B2BUA_METRICS";
+const ADMIN: &str = "B2BUA_ADMIN";
+
+/// The listeners of the probe server and of the operator server.
+pub struct ProbeListeners {
+    probe: SocketAddr,
+    admin: SocketAddr,
+}
+
+impl RunnerEnv {
+    /// The listeners at `B2BUA_METRICS` and `B2BUA_ADMIN`. `Err` is the
+    /// refusal [`refusal_at_bind`](Self::refusal_at_bind) gives.
+    pub fn probe_listeners(&self) -> Result<ProbeListeners, String> {
+        let (_, metrics) = self.bound_addresses()?;
+        Ok(ProbeListeners { probe: metrics, admin: self.admin_addr })
+    }
+}
+
+impl RunnerBase {
+    /// The servers of [`spawn_probe_server`](Self::spawn_probe_server) on
+    /// `listeners`. `Err` is the boot refusal of one that cannot be served.
+    pub async fn spawn_probe_server_on(
+        &self,
+        listeners: ProbeListeners,
+        core: &Arc<B2buaCore>,
+        extra_metrics: Option<probe_http::MetricsFn>,
+        heap: Option<probe_http::HeapDumpFn>,
+    ) -> Result<(ProbeServer, AdminServer), String> {
+        let (routes, live, operator) = self.probe_routes(core, extra_metrics, heap);
+        let probe = serve_probe(&self.name, listening(METRICS, listeners.probe)?, (routes, live))
+            .map_err(|e| format!("{METRICS}: {e}"))?;
+        let admin = AdminServer::serve_std(listening(ADMIN, listeners.admin)?, operator)
+            .map_err(|e| format!("{ADMIN}: {e}"))?;
+        log_operator_server(&self.name, &admin);
+        Ok((probe, admin))
+    }
+}
+
+/// A listener at `at`, the address `variable` states; `Err` names both and
+/// the system's error.
+fn listening(variable: &str, at: SocketAddr) -> Result<std::net::TcpListener, String> {
+    std::net::TcpListener::bind(at).map_err(|e| format!("{variable}: cannot listen at {at}: {e}"))
+}
