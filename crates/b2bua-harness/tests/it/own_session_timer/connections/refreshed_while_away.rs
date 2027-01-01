@@ -1,0 +1,178 @@
+//! A party that refreshes its session with an offer while the other is away
+//! (ADR-0094 §6, §11). An offer that changes nothing is answered here with the
+//! description its sender holds, and refreshes its sender's session alone: the
+//! party that is away is the one whose expiry ends the call.
+
+use call::features::SessionTimers;
+use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::Dialog;
+use sip_message::generators::InDialogMethod;
+use sip_message::header::HeaderName;
+use sip_message::SipResponse;
+use sip_net_testkit::Dial;
+
+use super::super::timed::{every, reinvite, states, SHE_REFRESHES};
+use super::{at, Scene, Up, BOB, HE_REFRESHES, HOME, TLS_HOME};
+
+/// alice's address over TLS, of another name than bob's.
+const HERS: &str = "192.0.2.7:5060";
+
+/// Each side at 600 seconds.
+fn both() -> SessionTimers {
+    SessionTimers { caller: every(600), callee: every(600) }
+}
+
+/// `from`'s `method`, offering `sdp` and asking the refresher's role, and the
+/// final `status` it draws.
+async fn refreshes(
+    from: &mut Dialog,
+    (method, sdp): (InDialogMethod, Option<&str>),
+    status: u16,
+) -> SipResponse {
+    let request = from.send_request(method);
+    let request = match sdp {
+        Some(sdp) => request.with_sdp(sdp),
+        None => request,
+    };
+    let request = SHE_REFRESHES.iter().fold(request, |r, (n, v)| r.with_header(n, v));
+    request.send().await.expect(status).await
+}
+
+/// [`refreshes`], taken here with `held`; a re-INVITE's 2xx is acknowledged.
+async fn is_refreshed_here(from: &mut Dialog, (method, sdp): (InDialogMethod, &str), held: &str) {
+    let taken = refreshes(from, (method, Some(sdp)), 200).await;
+    assert_eq!(taken.sdp(), Some(held.as_bytes()), "{method:?}");
+    assert_eq!(states(&taken, HeaderName::SessionExpires), ["600;refresher=uac"]);
+    assert_eq!(states(&taken, HeaderName::Contact).len(), 1);
+    if method == InDialogMethod::Invite {
+        from.ack(None).await;
+    }
+}
+
+/// Each party refreshing its own session: alice from the INVITE on.
+async fn each_refreshes(name: &str) -> (Scene, Up) {
+    let s = Scene::stating(name, both()).await;
+    let call = s.up_through(HOME, SHE_REFRESHES, HE_REFRESHES).await;
+    (s, call)
+}
+
+/// bob, whom the stack refreshes, is away from 295 seconds to 308. Her refresh at
+/// 300 is the only one she sends, and the call goes on past 568, where her first
+/// session ended.
+#[tokio::test(start_paused = true)]
+async fn her_refresh_while_he_is_away_keeps_the_call_he_comes_back_to() {
+    let s = Scene::stating("own-timer-tls-her-refresh", both()).await;
+    let mut call = s.up_through(HOME, SHE_REFRESHES, &[]).await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    is_refreshed_here(&mut call.hers, (InDialogMethod::Invite, OFFER_SDP), ANSWER_SDP).await;
+    assert_eq!(s.leg_expires_at(&call, "a"), 300 + 568);
+    assert_eq!(s.leg_expires_at(&call, "b-1"), 568);
+    s.until(&call, 308).await;
+    s.nobody_hears().await;
+    s.he_is_back();
+    s.until(&call, 311).await;
+    s.he_is_refreshed().await;
+    s.until(&call, 600).await;
+    s.nobody_hears().await;
+    s.she_hangs_up(call).await;
+}
+
+/// bob is away from 295 seconds to 400. Her refreshes meanwhile are taken here,
+/// and her next one crosses to him and refreshes both.
+#[tokio::test(start_paused = true)]
+async fn her_refresh_crosses_again_once_he_is_back() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-crosses").await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    for seconds in [300, 380] {
+        s.until(&call, seconds).await;
+        is_refreshed_here(&mut call.hers, (InDialogMethod::Invite, OFFER_SDP), ANSWER_SDP).await;
+    }
+    s.until(&call, 400).await;
+    s.nobody_hears().await;
+    s.he_is_back();
+    s.until(&call, 420).await;
+    reinvite(&mut call.hers, &s.bob, SHE_REFRESHES, HE_REFRESHES).await;
+    for leg in ["a", "b-1"] {
+        assert_eq!(s.leg_expires_at(&call, leg), 420 + 568, "{leg}");
+    }
+    s.until(&call, 600).await;
+    s.nobody_hears().await;
+    s.she_hangs_up(call).await;
+}
+
+/// bob refreshed his session at 290 seconds and never comes back. Her refreshes,
+/// by UPDATE or re-INVITE, keep hers and put his off by nothing: the call ends at
+/// his expiry.
+#[tokio::test(start_paused = true)]
+async fn a_party_that_stays_away_is_the_one_whose_expiry_ends_the_call() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-refresh-alone").await;
+    s.until(&call, 290).await;
+    refreshes(&mut call.his, (InDialogMethod::Update, None), 200).await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    for (seconds, method) in [
+        (300, InDialogMethod::Invite),
+        (500, InDialogMethod::Update),
+        (700, InDialogMethod::Invite),
+        (850, InDialogMethod::Update),
+    ] {
+        s.until(&call, seconds).await;
+        is_refreshed_here(&mut call.hers, (method, OFFER_SDP), ANSWER_SDP).await;
+        assert_eq!(s.leg_expires_at(&call, "b-1"), 290 + 568, "{seconds}");
+    }
+    s.until(&call, 857).await;
+    s.nobody_hears().await;
+    s.ends_without_him().await;
+}
+
+/// alice, over TLS too, is the one away: bob's refresh by re-INVITE is answered
+/// with the offer of hers he holds, and her expiry ends the call.
+#[tokio::test(start_paused = true)]
+async fn his_refresh_is_taken_while_she_is_away() {
+    let known = [TLS_HOME, HERS, BOB];
+    let s = Scene::connecting("own-timer-tls-his-refresh", both(), HERS, &known).await;
+    let mut call = s.up_through(TLS_HOME, SHE_REFRESHES, HE_REFRESHES).await;
+    s.until(&call, 290).await;
+    assert!(s.net.streams().reset(at(TLS_HOME), at(HERS)) > 0, "she had a connection");
+    s.net.streams().set_dial(at(HERS), Dial::Refused);
+    s.until(&call, 300).await;
+    is_refreshed_here(&mut call.his, (InDialogMethod::Invite, ANSWER_SDP), OFFER_SDP).await;
+    assert_eq!(s.leg_expires_at(&call, "b-1"), 300 + 568);
+    s.until(&call, 567).await;
+    s.nobody_hears().await;
+    s.until(&call, 569).await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    assert!(s.alice.take_queued().await.is_none(), "nothing reaches her");
+    s.finish().await;
+}
+
+/// What a refresh asks of bob while he is away is refused for now and leaves her
+/// session to its expiry: a hold, and a re-INVITE that leaves him the offer. The
+/// session she had, under a later version, is then taken.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_that_asks_something_of_him_is_refused_for_now() {
+    let (s, mut call) = each_refreshes("own-timer-tls-her-hold").await;
+    s.until(&call, 295).await;
+    s.he_vanishes();
+    s.until(&call, 300).await;
+    let offer = |version: u32| OFFER_SDP.replace("alice 1 1", &format!("alice 1 {version}"));
+    let held = offer(2) + "a=sendonly\r\n";
+    for asked in [
+        (InDialogMethod::Invite, Some(held.as_str())),
+        (InDialogMethod::Update, Some(held.as_str())),
+        (InDialogMethod::Invite, None),
+    ] {
+        let refused = refreshes(&mut call.hers, asked, 500).await;
+        assert_eq!(states(&refused, HeaderName::RetryAfter), ["1"], "{asked:?}");
+        assert_eq!(s.leg_expires_at(&call, "a"), 568, "{asked:?}");
+    }
+    is_refreshed_here(&mut call.hers, (InDialogMethod::Invite, &offer(3)), ANSWER_SDP).await;
+    assert_eq!(s.leg_expires_at(&call, "a"), 300 + 568);
+    s.until(&call, 310).await;
+    s.nobody_hears().await;
+    s.he_is_back();
+    s.she_hangs_up(call).await;
+}

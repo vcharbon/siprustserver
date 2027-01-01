@@ -21,6 +21,7 @@ use sip_net_testkit::{Dial, SimulatedSignalingNetwork};
 use super::second_invite::TOO_SMALL;
 use super::timed::{every, Lines, HE_REFRESHES, RELAY_WINDOW};
 
+mod refreshed_while_away;
 mod relayed_to_nobody;
 
 const HOME: &str = "192.0.2.10:5060";
@@ -58,10 +59,14 @@ impl Scene {
     }
 
     async fn stating(name: &str, timers: SessionTimers) -> Self {
+        Self::connecting(name, timers, ALICE, &[TLS_HOME, BOB]).await
+    }
+
+    /// alice at `hers`; the addresses of `known` over TLS, any other over UDP.
+    async fn connecting(name: &str, timers: SessionTimers, hers: &str, known: &[&str]) -> Self {
         let net = SimulatedSignalingNetwork::new(20);
-        let known = [TLS_HOME, BOB];
-        let h = Harness::over_connections_of_known_peers_at(name, net.clone(), &known);
-        let alice = h.agent("alice", ALICE).await;
+        let h = Harness::over_connections_of_known_peers_at(name, net.clone(), known);
+        let alice = h.agent("alice", hers).await;
         let bob = h.agent("bob", BOB).await;
         let decide = move |_: &_| {
             let (ip, port) = (at(BOB).ip().to_string(), at(BOB).port());
@@ -82,8 +87,14 @@ impl Scene {
 
     /// The call, bob's 2xx stating `answered`.
     async fn up(&self, answered: Lines<'_>) -> Up {
-        let invite = self.alice.invite(&self.bob).identity(CALL_ID, FROM_TAG);
-        let mut call = invite.with_sdp(OFFER_SDP).through(at(HOME)).send().await;
+        self.up_through(HOME, &[], answered).await
+    }
+
+    /// [`up`](Self::up), alice's INVITE stating `asked` and sent to `home`.
+    async fn up_through(&self, home: &str, asked: Lines<'_>, answered: Lines<'_>) -> Up {
+        let invite = self.alice.invite(&self.bob).identity(CALL_ID, FROM_TAG).with_sdp(OFFER_SDP);
+        let invite = asked.iter().fold(invite, |i, (name, value)| i.with_header(name, value));
+        let mut call = invite.through(at(home)).send().await;
         let mut uas = self.bob.receive("INVITE").await;
         let started_ms = self.sut.clock().now_ms();
         let ok = uas.respond(200, "OK").with_sdp(ANSWER_SDP);
@@ -135,8 +146,16 @@ impl Scene {
 
     /// The seconds after bob's 2xx at which his session expires.
     fn expires_at(&self, call: &Up) -> i64 {
+        self.leg_expires_at(call, "b-1")
+    }
+
+    /// The seconds after bob's 2xx at which the session of `leg_id` expires.
+    fn leg_expires_at(&self, call: &Up, leg_id: &str) -> i64 {
         let live = self.sut.live_call(&call.call_ref).expect("the call is live");
-        let armed = live.timers.iter().find(|t| *t.timer_type() == TimerType::SessionExpiry);
+        let armed = live
+            .timers
+            .iter()
+            .find(|t| t.leg_id() == Some(leg_id) && *t.timer_type() == TimerType::SessionExpiry);
         (armed.expect("a session runs").fire_at - call.started_ms + 500).div_euclid(1000)
     }
 
@@ -148,8 +167,10 @@ impl Scene {
         settle_until(|| self.sut.is_reaped()).await;
         assert!(self.bob.take_queued().await.is_none(), "nothing reaches him");
         let cdrs = self.sut.cdr_records();
-        let causes: Vec<_> = cdrs.iter().map(|c| c.termination.as_ref().map(|t| t.cause)).collect();
-        assert_eq!(causes, [Some(TerminationCause::Timeout(TimeoutKind::SessionExpired))]);
+        let ends: Vec<_> = cdrs.iter().filter_map(|c| c.termination.as_ref()).collect();
+        let ends: Vec<_> = ends.iter().map(|t| (t.cause, t.by_leg.as_deref())).collect();
+        let expired = TerminationCause::Timeout(TimeoutKind::SessionExpired);
+        assert_eq!(ends, [(expired, Some("b-1"))]);
         self.finish().await;
     }
 

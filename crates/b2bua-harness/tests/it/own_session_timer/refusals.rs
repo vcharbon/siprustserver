@@ -58,6 +58,21 @@ async fn a_request_below_the_sides_floor_draws_422() {
     let _report = s.finish().await;
 }
 
+/// alice asks 120 seconds of a side that accepts none under 300, and names no
+/// `timer`: a 422 is none she could act on (RFC 4028 §8.1), so her session runs at the
+/// floor, the stack refreshing it.
+#[tokio::test(start_paused = true)]
+async fn a_request_below_the_sides_floor_without_timer_runs_at_the_floor() {
+    let floor = Some(SessionTimer { interval_sec: 600, min_se_sec: 300 });
+    let s = scene("own-timer-floor-raised", floor, every(600)).await;
+    let mut call = up(&s, &[("Session-Expires", "120")], HE_REFRESHES).await;
+    assert_eq!(states(&call.at_alice, HeaderName::SessionExpires), ["300;refresher=uas"]);
+    assert_eq!(states(&call.at_alice, HeaderName::Require), [""; 0]);
+    assert_eq!(runs(&s, "a"), Some((300, RefreshedBy::Us)));
+    s.hangup(&mut call.alice).await;
+    let _report = s.finish().await;
+}
+
 /// bob refuses a relayed re-INVITE's interval, which alice never asked: she
 /// is told to try again, and the next one asks him his floor.
 #[tokio::test(start_paused = true)]
