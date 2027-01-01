@@ -420,6 +420,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // window, so counting before it would report a short ladder that is
         // still arriving.
         self.reconcile_retransmits();
+        self.state_request_copies();
         let left_open = self.left_open();
         self.state_abandonment();
         let timing = RunTiming {

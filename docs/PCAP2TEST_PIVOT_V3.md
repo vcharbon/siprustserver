@@ -441,8 +441,10 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   while no final answers it, over UDP: Timer E, T2 once a provisional came, 64·T1 at most (RFC
   3261 §17.1.2.2). A stated `retransmits` is the count sent instead (0: once), and a message a
   deviation states as it is sent goes once. These copies are the run's own: recorded as repeats
-  of the step, counted on no ladder, never holding the flow nor the settle; a response one of
-  them draws again is no arrival, in a stated silence included. A captured document sends the
+  of the step, counted on no ladder, never holding the flow nor the settle. The verdict's
+  `request_copies` states how many left before the final, step by step, and gates nothing: a
+  system that forgets a request is seen there. A response one of them draws again, until T1 past
+  the first final, is no arrival, in a stated silence included. A captured document sends the
   copies it states and no other. An INVITE, and what the generic close sends, go once.
 - `retransmit_intervals_ms` states a captured ladder's own pacing; absent, the class's RFC pacing
   applies.

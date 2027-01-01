@@ -2,13 +2,15 @@
 //! final answers it (RFC 3261 §17.1.2.2), and the responses those copies draw again.
 //!
 //! They are the run's own: recorded as repeats of the step that sent the request, counted on
-//! no ladder (§6.9), holding neither the flow nor the settle. A document come from a capture
-//! states its copies, and no other goes.
+//! no ladder (§6.9), holding neither the flow nor the settle; the verdict states them
+//! ([`RequestCopies`]) and turns on none. A document come from a capture states its copies,
+//! and no other goes.
 
-use pivot_schema::bundle::{Dir, Failure};
+use pivot_schema::bundle::{Dir, Failure, RequestCopies};
 use pivot_schema::case::Origin;
 use scenario_harness::Agent;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use sip_retransmit::timers::{ms, T1};
 use sip_retransmit::{Class, Ladder};
 use tokio::time::Instant;
 
@@ -29,8 +31,13 @@ pub(super) struct SentRequest {
     method: Method,
     /// Timer E and when it fires next; `None` past the final or Timer F.
     timer_e: Option<(Ladder, Instant)>,
-    /// The copies sent whose response has not come again.
-    undrawn: u32,
+    /// The copies sent.
+    copies: u32,
+    /// The responses come again that a copy drew.
+    drawn: u32,
+    /// Until when a copy may still draw one: T1 past the first final, after which no copy
+    /// leaves. `None` before that final.
+    draws_until: Option<Instant>,
     /// The distinct responses taken.
     answers: Vec<Vec<u8>>,
 }
@@ -49,12 +56,16 @@ impl SentRequest {
             Some((ladder, _)) if status < 200 => ladder.retarget(Class::NonInviteProceeding),
             timer_e => *timer_e = None,
         }
+        let now = Instant::now();
+        if status >= 200 {
+            self.draws_until.get_or_insert(now + ms(T1));
+        }
         if !self.answers.iter().any(|taken| taken == bytes) {
             self.answers.push(bytes.to_vec());
             return false;
         }
-        let drawn = self.undrawn > 0;
-        self.undrawn = self.undrawn.saturating_sub(1);
+        let drawn = self.drawn < self.copies && self.draws_until.is_none_or(|until| now <= until);
+        self.drawn += u32::from(drawn);
         drawn
     }
 }
@@ -89,7 +100,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             branch: branch.to_string(),
             method: request.method().clone(),
             timer_e: armed.map(|(ladder, wait)| (ladder, Instant::now() + wait)),
-            undrawn: 0,
+            copies: 0,
+            drawn: 0,
+            draws_until: None,
             answers: Vec::new(),
         });
     }
@@ -111,7 +124,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             };
             let n = ladder.rung();
             sent.timer_e = ladder.advance().map(|wait| (ladder, at + wait));
-            sent.undrawn += 1;
+            sent.copies += 1;
             let (step, leg, wire) = (sent.step.clone(), sent.leg.clone(), sent.wire.clone());
             if let Err(e) = sent.agent.try_send_datagram(&wire, sent.dst).await {
                 let detail = format!("copy {n} of a request no final answers: {e}");
@@ -151,5 +164,16 @@ impl<'a, 'p> Runner<'a, 'p> {
             Some(DRAWN),
         );
         true
+    }
+
+    /// State in the verdict each request that went again and how often.
+    pub(super) fn state_request_copies(&mut self) {
+        let copied = self.sent_requests.iter().filter(|sent| sent.copies > 0);
+        let notes = copied.map(|sent| RequestCopies {
+            step: sent.step.clone(),
+            leg: sent.leg.clone(),
+            copies: sent.copies,
+        });
+        self.instance.note_request_copies(notes.collect());
     }
 }
