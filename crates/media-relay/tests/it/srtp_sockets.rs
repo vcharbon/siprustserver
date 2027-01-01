@@ -164,7 +164,7 @@ async fn ffmpeg_hears_ffmpeg_through_two_secured_sides() {
     assert_eq!(pcm.len(), 8000, "a second is heard: {report:?}");
     assert!(share_of(&pcm, 440.0) > 0.9, "the tone: {}", share_of(&pcm, 440.0));
     let side_a = report.side(Side::A).unwrap().counters;
-    assert!(side_a.received.packets > 40, "{side_a:?}");
+    assert!(side_a.received.bytes > 8000, "{side_a:?}");
     assert_eq!(side_a.dropped_not_authentic, 0);
     relay.close().await.unwrap();
 }

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use media_relay_core::{OurKey, PortPair, Side, SideSecurity};
-use srtp::{MasterKey, Suite};
+use srtp::{sdes, MasterKey, Suite};
 use zeroize::Zeroizing;
 
 use crate::handle::{ExpectFarFailure, NoKey};
@@ -115,7 +115,6 @@ impl Grants {
         }
     }
 
-    #[allow(dead_code)]
     /// Whether `side` holds a key for each of `suites`, in that order, and no
     /// other.
     pub(crate) fn serves(&self, side: Side, suites: &[Suite]) -> bool {
@@ -129,7 +128,28 @@ impl Grants {
         side: Side,
         security: &StatedSecurity,
     ) -> Result<(), ExpectFarFailure> {
-        let _ = (self, side, security);
+        let secured = !self.of(side).is_empty();
+        let keys = match security {
+            _ if secured != matches!(security, StatedSecurity::Secured(_)) => {
+                return Err(ExpectFarFailure::SecuredOtherwise(side));
+            }
+            StatedSecurity::Plain | StatedSecurity::Secured(None) => return Ok(()),
+            StatedSecurity::Secured(Some(keys)) => keys,
+        };
+        let granted = |key: &GrantedKey| key.tag == keys.tag && is_same(&key.key, &keys.ours);
+        if !self.of(side).iter().any(granted) {
+            return Err(ExpectFarFailure::NotGranted(keys.tag));
+        }
+        if self.a.iter().chain(&self.b).any(|ours| is_same(&ours.key, &keys.party)) {
+            return Err(ExpectFarFailure::OwnKey);
+        }
         Ok(())
     }
+}
+
+/// Whether two keys have one keying, whatever is stated beside it.
+fn is_same(one: &MasterKey, other: &MasterKey) -> bool {
+    let written = [sdes::write(one), sdes::write(other)];
+    let [one_keying, other_keying] = written.each_ref().map(|key| key.as_str().split('|').next());
+    one.suite() == other.suite() && one_keying == other_keying
 }

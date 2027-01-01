@@ -241,8 +241,7 @@ impl Owner {
         side: Side,
         security: SideSecurity,
     ) -> Result<(), ExpectFarError> {
-        let secured = self.step(session, |media| media.secure(session, side, security));
-        secured.unwrap_or(Err(ExpectFarError::NotHeld(session)))
+        self.changed(session, side, |media, _| media.secure(session, side, security))
     }
 
     /// `change` made to `side` of `session`. What waited at the side's ports

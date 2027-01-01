@@ -138,7 +138,12 @@ impl Control {
     pub(crate) async fn command(&mut self, command: Command) -> Result<(), Ending> {
         match command {
             Command::Allocate { session, name, side, suites, reply } => {
-                let allocated = self.allocate(session, side, &suites).await?;
+                let held_as = self.ledger.name_of(session);
+                let allocated = if name.is_some() && held_as.is_some() && name != held_as {
+                    Err(AllocateFailure::OtherName)
+                } else {
+                    self.allocate(session, side, &suites).await?
+                };
                 if let (Ok(_), Some(name)) = (&allocated, name) {
                     self.ledger.opened(session, name);
                 }
@@ -333,7 +338,11 @@ impl Control {
     ) -> Result<Result<SideGrant, AllocateFailure>, Ending> {
         let grants = self.held.get(&session).map(|held| &held.grants);
         if let (Some(ports), Some(grants)) = (self.directory.ports_of(session, side), grants) {
-            return Ok(Ok(SideGrant { ports, keys: grants.of(side).to_vec() }));
+            return Ok(if grants.serves(side, suites) {
+                Ok(SideGrant { ports, keys: grants.of(side).to_vec() })
+            } else {
+                Err(AllocateFailure::HeldOtherwise)
+            });
         }
         let mut drawn = match Drawn::of(suites, grants.map_or(0, Grants::tagged)) {
             Ok(drawn) => Some(drawn),
