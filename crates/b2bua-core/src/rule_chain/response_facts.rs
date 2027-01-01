@@ -1,7 +1,8 @@
 //! What a response to an INVITE records before the rules read it: that the
 //! callee rang, with the ring deadline its first 18x arms, the end a non-2xx
 //! final makes of the transaction and of the early dialogs it created, and,
-//! on an anchored call, what it tells the anchor's early dialogs.
+//! on an anchored call, what it tells the anchor's early dialogs and, answering
+//! a refresh, of its party's key.
 
 use call::Call;
 use sip_message::{Method, SipResponse};
@@ -39,6 +40,7 @@ pub(super) fn record(
         return;
     }
     crate::anchor::callee_responded(call, fx, leg, resp);
+    crate::anchor::refresh_answered(call, leg, resp);
     if resp.status() < 200 {
         let cseq = i64::from(resp.cseq().seq());
         call::helpers::record_dialled_provisional(call, leg, cseq, resp.status());

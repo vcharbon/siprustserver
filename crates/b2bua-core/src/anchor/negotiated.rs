@@ -16,6 +16,7 @@ use sip_message::sdp_secure::{accept_offer, accept_plain_offer, stream_security}
 use sip_message::{anchored_stream, Method, SipMessage, SipRequest, SipResponse, StreamAddress};
 
 use super::heard::{answers_dialling_invite, dialled_an_offer};
+use super::refreshed::lines_refreshed;
 use super::{
     anchor_of, facing, granted_in, AnchorSideId, CallAnchor, EarlyKey, KeysRefused, PartyKey,
 };
@@ -99,7 +100,15 @@ pub(crate) fn breaks_negotiation(
     }
     let early = EarlyKey::new(leg_id, tag.unwrap_or_default());
     let side = facing(call, leg_id);
-    let line = match anchor.judged(side, Some(&early), part, sdp) {
+    let refreshed = match message {
+        SipMessage::Response(resp) => lines_refreshed(call, leg_id, resp),
+        SipMessage::Request(_) => None,
+    };
+    let judged = match refreshed {
+        Some(offered) => anchor.judged_refresh(side, &offered, sdp),
+        None => anchor.judged(side, Some(&early), part, sdp),
+    };
+    let line = match judged {
         Ok(line) => line?,
         Err(why) => return Some(why),
     };
@@ -144,21 +153,26 @@ fn is_copy(call: &Call, leg_id: &str, message: &SipMessage) -> bool {
             let awaited = answered.and_then(|invite| invite.answered_2xx.as_ref());
             awaited.is_none_or(|unacked| unacked.cseq != i64::from(req.cseq().seq()))
         }
-        SipMessage::Response(resp)
-            if resp.cseq().method() == Method::Invite && resp.status() >= 200 =>
-        {
-            let tag = resp.to().tag().unwrap_or_default();
-            let sent = leg.dialogs.iter().find(|dialog| dialog.peer_tag == tag);
-            let sent = sent.and_then(|dialog| dialog.sent_invite.as_ref());
-            sent.is_some_and(|sent| {
-                let taken = sent.invite.as_ref().is_some_and(|invite| {
-                    invite.awaited_ack_cseq.is_some() || invite.emitted_ack.is_some()
-                });
-                taken || sent.outbound_cseq != i64::from(resp.cseq().seq())
-            })
-        }
-        _ => false,
+        SipMessage::Response(resp) => repeats_a_2xx(call, leg_id, resp),
+        SipMessage::Request(_) => false,
     }
+}
+
+/// [`is_copy`] of `resp`, a final to an INVITE.
+pub(super) fn repeats_a_2xx(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
+    if resp.cseq().method() != Method::Invite || resp.status() < 200 {
+        return false;
+    }
+    let Some(leg) = call::helpers::find_leg(call, leg_id) else { return false };
+    let tag = resp.to().tag().unwrap_or_default();
+    let sent = leg.dialogs.iter().find(|dialog| dialog.peer_tag == tag);
+    let sent = sent.and_then(|dialog| dialog.sent_invite.as_ref());
+    sent.is_some_and(|sent| {
+        let taken = sent.invite.as_ref().is_some_and(|invite| {
+            invite.awaited_ack_cseq.is_some() || invite.emitted_ack.is_some()
+        });
+        taken || sent.outbound_cseq != i64::from(resp.cseq().seq())
+    })
 }
 
 /// The part of the description `req` carries, where nothing can refuse it.

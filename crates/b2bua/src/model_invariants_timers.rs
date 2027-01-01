@@ -3,7 +3,7 @@
 
 use b2bua_core::session_timers::REFUSALS_RETRIED;
 use call::helpers::{find_leg, invite_awaits_final, leg_is_going_away};
-use call::{Leg, LegState, RefreshedBy, TimerKey, TimerType};
+use call::{Leg, LegState, RefreshedBy, RequestRecord, TimerKey, TimerType};
 
 use super::{legs, Turn};
 
@@ -87,11 +87,15 @@ pub(super) fn a_running_session_ends(turn: &Turn<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a refresh of this stack's awaits its final on `leg`, or waits to
-/// leave again.
+/// Whether a refresh of this stack's awaits its final on `leg`, drew a 2xx no
+/// rule took, which the end of the call acknowledges, or waits to leave again.
 fn refresh_out(leg: &Leg) -> bool {
     leg.dialogs.iter().any(|dialog| {
-        let reinvite = dialog.sent_invite.as_ref().filter(|_| invite_awaits_final(dialog));
+        let untaken = |sent: &&RequestRecord| {
+            sent.invite.as_ref().is_some_and(|invite| invite.awaited_ack_cseq.is_some())
+        };
+        let reinvite =
+            dialog.sent_invite.as_ref().filter(|sent| invite_awaits_final(dialog) || untaken(sent));
         let waits = dialog.retry_waits.as_deref();
         dialog.requests.iter().chain(reinvite).chain(waits).any(|r| r.is_session_refresh())
     })

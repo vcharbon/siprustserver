@@ -30,6 +30,7 @@ mod heard;
 mod negotiated;
 mod port;
 mod reach;
+mod refreshed;
 mod renewal;
 mod secured;
 
@@ -52,6 +53,7 @@ pub use port::{
     Unaddressed, Unbuilt,
 };
 pub use reach::offer_out_of_reach;
+pub(crate) use refreshed::{answering, refresh_answered};
 pub(crate) use renewal::dial_refused;
 pub use renewal::{renewal_owed, renewed, unrenewed, Renewal, RenewalCause};
 pub(crate) use secured::in_the_clear;

@@ -15,7 +15,7 @@ use super::snapshot_answer::{snapshot_response_opts, via_response_target};
 use super::ActionExecutor;
 
 /// A refresh to take here: the dialog its sender sent it on, and the
-/// description the sender holds there, which answers it.
+/// description the sender holds there, as it answers it.
 pub(super) struct Taken {
     dialog: DialogId,
     held: Vec<u8>,
@@ -46,7 +46,8 @@ impl ActionExecutor<'_> {
         let notes = &mut self.turn.notes;
         let held = relay::held_by_peer(call, originator, &dialog, notes)?;
         let far = (target, holder.id());
-        relay::changes_nothing(call, far, record, &held, notes).then_some(Taken { dialog, held })
+        let taken = relay::changes_nothing(call, far, record, &held, notes);
+        taken.then(|| Taken { dialog, held: crate::anchor::answering(call, originator, held) })
     }
 
     /// Answer `record` on `originator` with `taken`, under this face's Contact

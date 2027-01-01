@@ -61,7 +61,7 @@ come back before it. Relayed between the parties, it runs only where both suppor
     **A refresh is answered here instead, 200, where its offer changes nothing**: its sender's leg
     has a running timer too, the offer describes the media the away party holds, received where it
     was, and the description its sender holds answers it as it stands. That description is the
-    answer, and the sender's session alone is refreshed. Each party thus keeps its own session, and
+    answer (ADR-0095 §12 for a secured side), and the sender's session alone is refreshed. Each party thus keeps its own session, and
     the away party's expiry, which nothing of the other's moves, is the one that ends the call.
 
 ## Departures from the RFCs
@@ -79,7 +79,8 @@ come back before it. Relayed between the parties, it runs only where both suppor
 - **L2.** A side with no timer beside one that has it takes no part: a caller there who requires
   `timer` draws 420.
 - **L3.** A new description in the answer to our refresh re-INVITE reaches neither the other party
-  nor the media relay. A peer that changes its SRTP keys there loses its media, and nothing counts it.
+  nor the media relay, but for the key of a side this stack secures (ADR-0095 §12). A peer that changes
+  keys it exchanges end to end there loses its media, and nothing counts it.
 - **L4.** A silence shorter than the expiry is not seen: 568 s at an interval of 600 s.
 - **L5.** A header a peer puts on an UPDATE without a body no longer reaches the other party.
 - **L6.** After a node is lost, its quiet call is refreshed and ended by nobody until a party writes or

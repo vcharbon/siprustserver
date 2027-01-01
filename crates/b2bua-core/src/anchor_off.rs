@@ -81,6 +81,14 @@ pub(crate) fn offer_moves_nothing(_call: &Call, _leg_id: &str) -> bool {
     true
 }
 
+/// Leaves the call as it is.
+pub(crate) fn refresh_answered(_call: &mut Call, _leg_id: &str, _resp: &SipResponse) {}
+
+/// `held` as it stands: no side is secured.
+pub(crate) fn answering(_call: &Call, _leg_id: &str, held: Vec<u8>) -> Vec<u8> {
+    held
+}
+
 /// Leaves the call and its effects as they are.
 pub(crate) fn state_far_addresses(_call: &mut Call, _effects: &mut HandlerEffects) {}
 

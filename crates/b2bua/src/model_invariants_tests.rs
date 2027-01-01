@@ -540,6 +540,16 @@ fn a_running_session_without_its_deadlines_breaks_the_invariant() {
     });
     assert_eq!(holding(&mut out, &timer), Ok(()), "the one that is out arms the next");
 
+    let mut answered = call.clone();
+    let reinvite = call::RequestRecord { method: "INVITE".into(), ..request.clone() };
+    answered.b_legs[0].dialogs = vec![dialog("own", "b1")].into();
+    call::helpers::update_leg(&mut answered, "b-1", |leg| {
+        leg.dialogs.iter_mut().for_each(|d| d.sent_invite = Some(reinvite.clone()));
+    });
+    call::helpers::set_awaited_ack_cseq(&mut answered, "b-1", Some(2));
+    let held = holding(&mut answered, &timer);
+    assert_eq!(held, Ok(()), "a 2xx no rule took is acknowledged as the call ends");
+
     arm(&mut call, refresh, 300_000);
     assert_eq!(holding(&mut call, &timer), Ok(()));
     timer.running = running(call::RefreshedBy::Peer);

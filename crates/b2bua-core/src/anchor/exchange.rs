@@ -12,7 +12,9 @@
 use call::Call;
 
 use super::early::{self, EarlyKey};
-use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, Statement};
+use super::{
+    anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, PartyKey, Statement,
+};
 use crate::rules::relay::Carried;
 
 /// `anchor`, `side`'s party having stated `stated` (`None`: no stream to
@@ -124,8 +126,8 @@ pub fn offer_refused(call: &mut Call, leg_id: &str) {
 }
 
 /// Whether the offer held of `leg_id`'s party leaves its side where it stands,
-/// its address, direction and RTCP multiplexing: what a description moved onto
-/// the relay no longer shows. True on a call carrying no anchor; false where an
+/// its address, direction, RTCP multiplexing and, secured, key: what a
+/// description moved onto the relay no longer shows. True on a call carrying no anchor; false where an
 /// anchored call holds no offer of that party, or one of no stream to anchor.
 pub fn offer_moves_nothing(call: &Call, leg_id: &str) -> bool {
     let Some(anchor) = anchor_of(call) else { return true };
@@ -135,7 +137,15 @@ pub fn offer_moves_nothing(call: &Call, leg_id: &str) -> bool {
         stated.far.is_none_or(|far| standing.far == Some(far))
             && stated.direction == standing.direction
             && stated.rtcp_mux == standing.rtcp_mux
+            && standing.secured.as_ref().is_none_or(|secured| keeps_key(secured.in_use, stated.key))
     })
+}
+
+/// Whether `stated` speaks under the key and the suite of `in_use`, under any
+/// tag.
+fn keeps_key(in_use: Option<PartyKey>, stated: Option<PartyKey>) -> bool {
+    let spoken = |line: PartyKey| (line.suite, line.handle);
+    in_use.is_some() && in_use.map(spoken) == stated.map(spoken)
 }
 
 /// `call` with its held offer dropped where `refused` holds of it.

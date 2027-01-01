@@ -82,7 +82,9 @@ fn leaves_again(
 /// nothing at either end: its streams left in their places, it describes the
 /// media the peer there holds ([`sip_message::sdp_media_equivalent`]), and
 /// `held`, what its sender holds, answers it as it stands
-/// ([`answers_as_it_stands`]).
+/// ([`answers_as_it_stands`]). The three are of two legs: where a side is
+/// secured they are compared in the clear, the keys being
+/// [`crate::anchor::offer_moves_nothing`]'s to compare.
 pub(crate) fn changes_nothing(
     call: &Call,
     (leg_id, dialog): (&str, &DialogId),
@@ -99,9 +101,11 @@ pub(crate) fn changes_nothing(
         crate::stored_image::request_noted(&sent.image, call, "refresh taken here", notes)
     });
     let Some(offer) = sent.as_ref().and_then(|request| request.sdp()) else { return false };
-    held_by_peer(call, leg_id, dialog, notes)
-        .is_some_and(|theirs| sip_message::sdp_media_equivalent(offer, &theirs))
-        && answers_as_it_stands(offer, held)
+    let Some(theirs) = held_by_peer(call, leg_id, dialog, notes) else { return false };
+    let clear = |sdp| crate::anchor::in_the_clear(call.ext.as_ref(), sdp);
+    let offer = clear(offer);
+    sip_message::sdp_media_equivalent(&offer, &clear(&theirs))
+        && answers_as_it_stands(&offer, &clear(held))
 }
 
 #[cfg(test)]

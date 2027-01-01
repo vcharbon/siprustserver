@@ -54,6 +54,10 @@ give one party's media to the other.
     taken changes nothing.
 11. **One node holds the keys.** A replicated worker is refused a relay that secures media
    (`HomesRefused::ReplicatedKeys`): its handles mean nothing on another node.
+12. **A session refresh of this stack's own (ADR-0094) renews no key.** It offers the lines the party
+   holds, and its answer is judged against those: a new key of the party's is told the relay, another
+   suite or a move ends the call. A refresh answered here for a party that is away states our key for
+   the suite in use, under the tag offered; an offer that states a new key is not answered here.
 
 A worker whose relay secures nothing seals nothing. The parties' keys are then their own, end to end,
 and cross as they were written.

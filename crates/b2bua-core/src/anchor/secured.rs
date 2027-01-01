@@ -208,7 +208,7 @@ impl SecuredSide {
     }
 
     /// The line taken of `answer`, the party's, to the lines `offered` it.
-    fn of_answer(
+    pub(super) fn of_answer(
         &self,
         answer: &StreamSecurity,
         offered: &[CryptoLine],
