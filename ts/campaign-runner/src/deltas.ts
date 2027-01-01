@@ -1,6 +1,6 @@
 /**
  * A campaign cell's differences classified by delta rules (ADR-0062), where
- * the pack names a classifier and the cell's lane its list (ADR-0060).
+ * the pack names a classifier and the cell's lane its list.
  * The cell's bundle is confronted for its shapes alone
  * (`@sip/pipeline` `confrontShapes`): a campaign cell names no flows document,
  * so no header probe arises, and its bodies stay the interpreter's to judge.

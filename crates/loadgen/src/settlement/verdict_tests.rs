@@ -38,7 +38,7 @@ async fn recorded_call(reuse: bool) -> AgentBinder {
     binder
 }
 
-/// ADR-0024: a waiver the audit of a failed call used is used for the
+/// A waiver the audit of a failed call used is used for the
 /// run's tally, though the findings it leaves stay beside the failure.
 #[tokio::test]
 #[ignore = "slow lane: loadgen"]

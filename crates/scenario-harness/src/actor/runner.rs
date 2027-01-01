@@ -214,7 +214,7 @@ pub struct ActorState<'c> {
     pub(super) reinvite_ack_bodies: HashMap<u32, Option<String>>,
     /// The plan's lane-chosen stack automatics.
     pub(super) automatics: Automatics,
-    /// This actor's ONE CSeq deviation counter (ADR-0024): a shared handle
+    /// This actor's ONE CSeq deviation counter: a shared handle
     /// attached at EVERY dialog-formation point, so all of the leg's dialogs and
     /// their scope-refresh clones number from one step sequence. `None` = stack
     /// numbering.

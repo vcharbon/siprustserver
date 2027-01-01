@@ -1,3 +1,4 @@
+/** A call whose INVITE the case writes whole, line by line; the stack answers, acknowledges and ends it. */
 import { ANSWER, CallFlow, defineFlow, REWRITE, sip } from "@sip/basic-case"
 
 const CALLER = "sip:alice@atlanta.example.com"

@@ -20,9 +20,10 @@ image until you are sure of the new one: the old wrapper is in it.
 
 ```
 rigref down
-docker run --rm --entrypoint cat <new image> /opt/siprig/image/wrapper > rigref
-chmod +x rigref
+docker run --rm --entrypoint cat <new image> /opt/siprig/image/wrapper > rigref.new
+install -m 755 rigref.new "$(command -v rigref)"   # over the old one: else `up` starts the old image
 rigref up
+rigref status                                      # names the image that runs
 ```
 
 With a checkout, install the packages, build the replay binary again, then migrate the store:

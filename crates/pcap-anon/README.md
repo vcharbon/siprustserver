@@ -71,7 +71,11 @@ Kept on purpose:
 - the country code of a number, the trunk id of a dial form the plan names, and
   the first digits of a number the plan does not recognise;
 - the dates: the capture instants and the `Date` header;
-- the length and the punctuation of a display name.
+- the length and the punctuation of a display name;
+- the figures of each RTP stream, which the document holds beside the
+  messages: its SSRC, its payload types, its packet counts and losses, and
+  the instants of its first and last packets, its silences and its telephone
+  events. Neither the media nor the digit of such an event is in it.
 
 The tool does not handle these. Read the output before it leaves your hands:
 
@@ -79,6 +83,15 @@ The tool does not handle these. Read the output before it leaves your hands:
   `hex`, `ascii`, `text` and `base64`.** It stays in clear, and `--verify`
   does not search it. Where the run reports `UUI skipped` above 0, read those
   headers before you share the file.
+- **The SDP lines that set up the media.** In a `k=` line and in the
+  attributes listed as `MEDIA_ATTRIBUTES` in
+  [src/rewrite/fields.rs](src/rewrite/fields.rs), the addresses and the host
+  names become fakes, and so does a name the capture also shows elsewhere.
+  The rest stays in clear, and `--verify` does not report it: the media keys
+  (`k=`, `a=crypto`), the ICE credentials (`a=ice-ufrag`, `a=ice-pwd`), the
+  certificate fingerprint (`a=fingerprint`), the stream names (`a=msid`,
+  `a=mid`), the codec parameters (`a=fmtp`), and the SSRC with its CNAME
+  (`a=ssrc`), which can hold a user name or a phone number.
 - A user part under four digits, such as a short code (`sip:118@...`).
 - An identity that a peer typed into protocol text, for example a name in a
   reason phrase.

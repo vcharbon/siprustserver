@@ -234,7 +234,7 @@ async fn no_policy_bye_for_cancel_unchanged_and_silent_free() {
 #[tokio::test(start_paused = true)]
 async fn accepted_delta_default_reaction_on_cancel_never_strays() {
     let h = Harness::new("actor-delta-default-cancel").describe(
-        "ADR-0024: a Default-reaction acceptance of an observed CANCEL \
+        "a Default-reaction acceptance of an observed CANCEL \
          runs the automatic's mechanics without recording a serviced stray",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
@@ -276,7 +276,7 @@ async fn accepted_delta_default_reaction_on_cancel_never_strays() {
 async fn forked_early_dialogs_decline_bye_for_cancel() {
     use sip_message::generators::InDialogMethod;
     let h = Harness::new("actor-delta-forked-decline").describe(
-        "ADR-0024: two early dialogs (forked 180s) → the single-early-\
+        "two early dialogs (forked 180s) → the single-early-\
          dialog BYE≈CANCEL rule declines; the CANCEL automatic services it",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;

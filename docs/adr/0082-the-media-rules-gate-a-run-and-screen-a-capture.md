@@ -8,8 +8,8 @@ stream is fit to replay, and fail nothing.
   a capture point (a gap, a reordering, a copy, jitter) is a note on a capture and gates in a test, where
   every hop is recorded.
 - **Some rules are this project's own, and say so**: one source per path at a time, media only between the
-  addresses the two ends of a session hold, none on a closed direction (RFC 3264 §8.4 has no MUST NOT), none
-  before an answer holds or after the session ended.
+  addresses the two ends of a session hold, none on a closed direction, RTCP exempt (RFC 3264 §5.1, and §8.4 has
+  no MUST NOT), none before an answer holds or after the session ended.
 - **The signalling is an input, read from each sender's side.** An answer holds for the answerer when it
   leaves and for the offerer when it arrives. The rules crate reads no SIP. The harness derives the
   exchanges, early dialogs included, so no scene writes one by hand.

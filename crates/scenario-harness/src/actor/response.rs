@@ -297,8 +297,6 @@ pub(super) async fn react_response(
                         let (ct, body) = answer.unzip();
                         inv.ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[]).await
                     };
-                    // Dialog-formation point: attach this leg's shared CSeq counter
-                    // BEFORE the scope-refresh clone, so both share ONE step counter
                     dialog.set_shared_cseq_dev(st.cseq_dev.clone());
                     st.dialogs.confirmed = Some(dialog.clone());
                     st.scope.set_confirmed(dialog);

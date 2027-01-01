@@ -41,5 +41,5 @@ source delays every call.
 - **Waiting for records inside the call.** One slow source then delays every cell.
 - **Collectors that name the operations they use.** A second layer that orders the work.
 - **A lane scope.** A job collector already runs once per file of the part it reads.
-- **Delta rules as a lane's stated differences.** They name differences from a capture, and a campaign
-  cell has none.
+- **Delta rules for a campaign cell's headers.** They name differences from a capture's headers, and a
+  campaign cell has no capture.

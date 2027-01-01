@@ -99,8 +99,8 @@ pub struct LoadCase {
     /// The run's Check-set store (`--check-sets-dir`); referenced ids were
     /// validated present at construction.
     check_sets: BTreeMap<String, CheckSet>,
-    /// The case's `allowViolations`, LOWERED to structural [`WaiverScope`]s
-    /// (ADR-0024): rule-only + `.conditional()`, so filtering matches on the
+    /// The case's `allowViolations`, LOWERED to structural [`WaiverScope`]s:
+    /// rule-only + `.conditional()`, so filtering matches on the
     /// rule name alone AND an author's defensive list never trips the
     /// per-campaign unused-waiver gate (like the functional lane's
     /// `Harness::allow_violation`).

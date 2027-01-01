@@ -283,7 +283,7 @@ recording's outside view, every datagram it sends or takes is a media record
 an agent's media binds on the wall clock, with `media_tolerance(Tolerance::CAPTURE)`.
 The media rules judge each party's sends and arrivals against the recorded
 signalling there; the relay is no element of the run, so what it forwards is
-not judged (ADR-0082). `hangup` first lets the call go on until each listener heard one clip of
+not judged. `hangup` first lets the call go on until each listener heard one clip of
 its speaker, then sends the BYE: each party stops talking where the BYE is
 sighted, whatever verb takes it, its sender at the send and its taker at the
 receipt. A BYE ends a party's media only when it names the party's own
@@ -327,7 +327,7 @@ whatever the cause, causes apart by less than a frame one span.
 (`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
 `ListenerQuality::NOTHING_LOST`), and `h.measure_quality(..)` those of the media
 measure: per flow, what a relay owed and kept and a party's media before its
-description, whether or not anybody listens there (ADR-0082); a flow it
+description, whether or not anybody listens there; a flow it
 fails fails the run after the media rules' gating findings and before the
 listener judgement, one it passes is printed (`media measure:`). A
 speaker that owed under 2 s in its call is too short to judge, which fails
