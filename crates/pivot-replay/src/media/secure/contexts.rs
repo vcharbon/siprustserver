@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU16;
 
+use rtp_trace::Seen;
 use rtp_wire::{demux, rtcp, Demux, RtpPacket};
 use scenario_harness::ListenerQuality;
 use srtp::sdes::SdesError;
@@ -66,6 +67,8 @@ pub(super) struct Counts {
     pub(super) refused: BTreeMap<String, u64>,
     pub(super) refused_rtcp: BTreeMap<String, u64>,
     pub(super) unsent: BTreeMap<String, u64>,
+    /// The RTP packets refused as [`PLAIN`].
+    pub(super) plain: Vec<Seen>,
 }
 
 /// The contexts of a leg. None before its first exchange settled.
@@ -230,6 +233,9 @@ impl Contexts {
             }
         }
         let why = if looks_plain(wire, rtcp) { PLAIN } else { why.unwrap_or(BEFORE_KEY) };
+        if why == PLAIN && !rtcp {
+            self.counts.plain.push(Seen::of(wire));
+        }
         let counts = if rtcp { &mut self.counts.refused_rtcp } else { &mut self.counts.refused };
         counted(counts, why);
         None

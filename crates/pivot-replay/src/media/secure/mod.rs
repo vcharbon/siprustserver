@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use rtp_trace::Seen;
 use serde::{Deserialize, Serialize};
 use srtp::Suite;
 
@@ -71,6 +72,9 @@ pub struct SrtpFigures {
     /// What the system's descriptions stated that it took no key of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<KeyFault>,
+    /// The RTP packets that reached its party in clear, as a trace keeps one.
+    #[serde(skip)]
+    pub plain: Vec<Seen>,
 }
 
 #[cfg(test)]

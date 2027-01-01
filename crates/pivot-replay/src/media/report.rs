@@ -172,7 +172,7 @@ pub fn judge(
         .chain(expected::silent(&figures, runs, &peers, document, quality))
         .chain(leaps::leapt(trace, runs, &formats, quality))
         .chain(digits::misheard(&figures, runs, &peers, document))
-        .chain(runs.iter().flat_map(|run| secure::failures(run, quality)))
+        .chain(secure::failures(trace, runs, quality))
         .collect();
     let media = MediaReport {
         mode,

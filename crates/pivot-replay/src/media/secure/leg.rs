@@ -95,6 +95,7 @@ impl Secured {
             refused_rtcp: counts.refused_rtcp,
             unsent: counts.unsent,
             faults: state.faults.clone(),
+            plain: counts.plain,
         }
     }
 

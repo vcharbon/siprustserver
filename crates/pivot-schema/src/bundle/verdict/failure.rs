@@ -221,8 +221,8 @@ pub enum Failure {
     MediaSilent { from_leg: String, streams: Vec<usize>, missed_ms: u64, fails_past_ms: u64 },
     /// The RTP packets that reached leg `leg`, whose media is SRTP, and that
     /// its party never heard: `unauthenticated` protected under another key
-    /// than the leg's descriptions state, `plain` not protected, together
-    /// more audio than `fails_past_ms`.
+    /// than the leg's descriptions state, `plain` not protected and no
+    /// stranger's, together more audio than `fails_past_ms`.
     MediaNotSecured { leg: String, unauthenticated: u64, plain: u64, fails_past_ms: u64 },
     /// A description of the system's on leg `leg` states no key its party may
     /// take (RFC 4568), or no stream, which the party refuses where its case
