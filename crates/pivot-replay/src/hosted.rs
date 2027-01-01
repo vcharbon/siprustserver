@@ -39,6 +39,7 @@ use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::call_state::{self, CallStates, OnCallState};
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
+use crate::lanes::cut_off::CutOff;
 use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
 use crate::lanes::parties::Parties;
@@ -388,6 +389,15 @@ fn body(
             crate::diag::line(unwritten);
         }
     }
+    let cut_off = match &ran {
+        Ok(Ok(outcome)) => {
+            let ladders = outcome.recording.legs();
+            let entries = binder.recorded_entries();
+            let of = |parties| CutOff::of(parties, &entries, &ladders, &outcome.verdict);
+            parties.and_then(of).map(|cut_off| (cut_off, ladders))
+        }
+        _ => None,
+    };
     let wire = Wire { binder: &binder, case, addrs: &addrs };
     let hung_up = match &mut ran {
         Ok(Ok(outcome)) => outcome.hung_up.take(),
@@ -397,11 +407,10 @@ fn body(
     if let Some(open) = hung_up {
         return Err(stopped(&open));
     }
-    let cut_off = parties.filter(|_| !finished.passed());
-    match cut_off.and_then(|parties| parties.had_none_for(&binder.recorded_entries())) {
-        Some(environment) => Err(environment),
-        None => Ok(finished),
-    }
+    let cut_off = cut_off.filter(|_| !finished.passed());
+    let environment =
+        cut_off.and_then(|(cut_off, ladders)| cut_off.environment(&finished.rfc, &ladders));
+    environment.map_or(Ok(finished), Err)
 }
 
 /// How long the keys of a cell that ended as `outcome` cool: not at all where

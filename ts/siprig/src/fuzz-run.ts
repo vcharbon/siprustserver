@@ -97,6 +97,9 @@ const Counted = Schema.Struct({
 })
 const countedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Counted))
 
+/** Why siprig itself secures no connection: none of the system's making. */
+const OWN_LIMITS: ReadonlySet<string> = new Set(["crowded", "slow", "fault"])
+
 /** What became of the connections of the parties of the run in `dir`, off its `connections.jsonl`; `undefined` where it has none. */
 export const connections = Effect.fn("FuzzRun.connections")(function*(dir: string) {
   const text = yield* (yield* FileSystem.FileSystem).readFileString(path.join(dir, "connections.jsonl"))
@@ -110,7 +113,7 @@ export const connections = Effect.fn("FuzzRun.connections")(function*(dir: strin
   const [counted] = text.split("\n").flatMap((line) => Option.toArray(countedOf(line)))
   const refused = counted?.refused ?? events.filter(({ happened }) => happened === "refused").length
   const notSecured: Record<string, number> = {}
-  for (const { why } of events) if (why !== undefined) notSecured[why] = (notSecured[why] ?? 0) + 1
+  for (const { why } of events) if (why !== undefined && !OWN_LIMITS.has(why)) notSecured[why] = (notSecured[why] ?? 0) + 1
   const unsecured = counted === undefined ? notSecured : counted.unsecured ?? {}
   return {
     opened: own.length - lost.length,

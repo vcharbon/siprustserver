@@ -22,15 +22,15 @@ fn lane(net: u8, transport: &str, listens: bool) -> Lane {
     lane
 }
 
-/// Bob over TCP; over TLS where the system connects to him; over TLS where he alone connects,
-/// the system knowing him by the name he proves.
+/// Bob over TCP, then over TLS, listening or not: a system that knows him by the name he
+/// proves and is told nothing else of him sends him each call.
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
 fn calls_pinned_to_a_party_on_connections_reach_it_over_its_transport() {
     for (net, transport, listens) in [(105, "tcp", true), (106, "tls", true), (107, "tls", false)] {
         let lane = lane(net, transport, listens);
         let rt = runtime();
-        let _node = rt.block_on(lane.places.node_by_api_call(listens));
+        let _node = rt.block_on(lane.places.node_by_api_call(false));
 
         let (batch, exit) = lane.ran(&lane.calls(), Pace::AllAtOnce, &mut |_| {});
         let case = format!("{transport}, listens: {listens}\n{}", batch.ran.stderr);

@@ -729,9 +729,10 @@ A lane stating a `[correlation]` runs its cells side by side on its fixed called
   was up, or after a shorter wait, fails as the system's.
   A simulated lane has no such end, its drawn calls placed by a program included: its file is refused.
   The transfer target of a drawn call is on UDP. The runner a `managed` lane starts speaks UDP alone.
-  A call pinned for a `b2bua-runner` part to a party over TCP or TLS states its transport, and the name its
-  certificate is for where it does not listen: the runner knows it as a peer of that name. The pin states no
-  address to dial from, so such a lane is refused where the two sides are at two IP addresses.
+  A call pinned for a `b2bua-runner` part to a party over TCP or TLS states its transport, and over TLS the name
+  its certificate is for: the runner knows it as a peer of that name. The pin states no address to dial from,
+  and the runner dials from the one it took the call at, or the first at the same IP on that transport: such a
+  lane is refused where the two sides are at two IP addresses, or at two ports of one transport.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
   dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
   method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where

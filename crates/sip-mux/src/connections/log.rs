@@ -296,14 +296,18 @@ impl ConnectionLog {
     }
 
     /// The address at which the system takes SIP from `party`, for the address `from` of a
-    /// connection it opened to that party; `None` for any other.
+    /// connection it opened to that party; `None` for any other, and where it takes SIP from
+    /// that party at two addresses of that IP.
     pub fn side_of(&self, party: SocketAddr, from: SocketAddr) -> Option<SocketAddr> {
         let events = self.events.lock().expect("the events");
         if !events.by_others.contains(&(party, from)) {
             return None;
         }
-        let its = events.own.keys().filter(|(own, to)| *own == party && to.ip() == from.ip());
-        its.map(|(_, to)| *to).min()
+        let of_party =
+            |(own, to): &&(SocketAddr, SocketAddr)| *own == party && to.ip() == from.ip();
+        let mut its = events.own.keys().filter(of_party);
+        let (_, side) = its.next()?;
+        its.next().is_none().then_some(*side)
     }
 
     /// How many connections the parties opened.
@@ -484,5 +488,7 @@ mod tests {
         for other in [side, at(9, 40_001), at(8, 40_000)] {
             assert_eq!(log.side_of(party, other), None, "{other}");
         }
+        log.note(Whose { party, to: at(9, 5062), is_own: true }, Happened::Opened);
+        assert_eq!(log.side_of(party, from), None, "of two sides");
     }
 }

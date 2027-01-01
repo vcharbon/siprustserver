@@ -35,3 +35,42 @@ pub(super) fn at_one_address(
     }
     events
 }
+
+#[cfg(test)]
+mod tests {
+    use sip_net::UdpPacket;
+    use sip_net_testkit::WireStamp;
+
+    use super::*;
+
+    /// What came from the system's own connection, and what the party sent back on it, are
+    /// read at its side; another party's, and one from elsewhere, as they crossed.
+    #[test]
+    fn a_message_on_the_system_s_own_connection_is_read_at_its_side() {
+        let at = |host: u8, port: u16| SocketAddr::from(([192, 0, 2, host], port));
+        let (party, other, side, own) = (at(1, 6000), at(2, 6000), at(9, 5060), at(9, 40_000));
+        let sides: SystemSides =
+            Arc::new(move |to, from| (to == party && from == own).then_some(side));
+        let came = |to: SocketAddr, from: SocketAddr| SignalingNetworkEvent::RecvItem {
+            bind_key: format!("{to}#bob"),
+            packet: UdpPacket::unparsed(b"INVITE".to_vec(), from, 0),
+            disposition: sip_net::RecvDisposition::Delivered,
+            wire: WireStamp::of_bytes(b"INVITE"),
+        };
+        let sent = |to| SignalingNetworkEvent::SendCalled {
+            bind_key: party.to_string(),
+            to,
+            msg: b"SIP/2.0 200 OK".to_vec(),
+        };
+        let events = [came(party, own), sent(own), came(other, own), came(party, at(8, 40_000))];
+        let stamped = |event| Stamped { event, seq: 0, at_ms: 0 };
+        let read = at_one_address(events.into_iter().map(stamped).collect(), &sides);
+        let system = |one: &Stamped<SignalingNetworkEvent>| match &one.event {
+            SignalingNetworkEvent::RecvItem { packet, .. } => packet.src,
+            SignalingNetworkEvent::SendCalled { to, .. } => *to,
+            other => panic!("{other:?}"),
+        };
+        let read: Vec<SocketAddr> = read.iter().map(system).collect();
+        assert_eq!(read, [side, side, own, at(8, 40_000)]);
+    }
+}

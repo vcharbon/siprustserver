@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::SocketAddr;
 
-use super::{ConnectionLog, Ended, Loss};
+use super::{ConnectionLog, Ended, Loss, KEPT};
 
 /// The longest a message waits for its connection and still counts as sent: the time after
 /// which a request would go again over datagrams (RFC 3261 §17.1.1.1, T1).
@@ -21,10 +21,14 @@ fn hash_of(message: &[u8]) -> u64 {
 }
 
 impl ConnectionLog {
-    /// `message` of `party` waited on a connection that never opened.
+    /// `message` of `party` waited on a connection that never opened. Of a run that loses
+    /// many, the first [`KEPT`] are known.
     pub(in crate::connections) fn never_left(&self, party: SocketAddr, message: &[u8]) {
         let of_party = (party, hash_of(message));
-        self.events.lock().expect("the events").unsent.insert(of_party);
+        let mut events = self.events.lock().expect("the events");
+        if events.unsent.len() < KEPT {
+            events.unsent.insert(of_party);
+        }
     }
 
     /// The end of the connection `party` had none in place of when it sent `message` to

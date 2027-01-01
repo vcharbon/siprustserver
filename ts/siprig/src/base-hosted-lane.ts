@@ -181,10 +181,12 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   }
   const part = lane.loaded.parts.get(RUNNER_PART)
   const called = LaneView.calledSideApart(lane.chain)
-  if (lane.sip.over?.called !== undefined && part !== undefined && called !== undefined && hostOf(called) !== hostOf(lane.sip.ingress)) {
-    return `${lane.id}: its ${RUNNER_PART} part ${part.file} has each call pinned to the called party, on ${lane.sip.over.called.transport.toUpperCase()}: ` +
+  const over = lane.sip.over
+  const isOffPin = called !== undefined && (hostOf(called) !== hostOf(lane.sip.ingress) || over?.caller?.transport === over?.called?.transport)
+  if (over?.called !== undefined && part !== undefined && isOffPin) {
+    return `${lane.id}: its ${RUNNER_PART} part ${part.file} has each call pinned to the called party, on ${over.called.transport.toUpperCase()}: ` +
       `the runner dials it from the address it took the call at, ${lane.sip.ingress}, and its called side is ${called}. ` +
-      `Route the calls to the called end in the runner's own configuration and name no ${RUNNER_PART} part, or state both sides at one IP address`
+      `Route the calls to the called end in the runner's own configuration and name no ${RUNNER_PART} part, or state both sides at one IP address, each end on a transport of its own`
   }
   const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)
   if (apart !== null) return apart

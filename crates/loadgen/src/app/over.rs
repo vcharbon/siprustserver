@@ -137,7 +137,7 @@ impl Stated<'_> {
             Over::Tcp => crate::mux::connections::Over::Tcp,
             Over::Tls => crate::mux::connections::Over::Tls,
         };
-        Some((self.at, over.way(self.listens, Some(self.role))))
+        Some((self.at, over.way(Some(self.role))))
     }
 }
 

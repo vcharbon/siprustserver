@@ -127,26 +127,22 @@ impl Parties {
         written(&bundle.join(CONNECTIONS_FILE), &lines)
     }
 
-    /// The first message of `sent`, a cell's wire, that a party had no connection to send on,
-    /// as the environment's failure: to whom, and how the connection it had none in place of
-    /// ended. A cell that failed without it is the system's to answer for.
-    pub fn had_none_for(&self, sent: &[RecordedSipEntry]) -> Option<Failure> {
-        sent.iter().find_map(|message| {
-            let at_ms = i64::try_from(message.sent_ms).unwrap_or(i64::MAX);
-            let (party, to) = (message.from, message.to);
-            let loss = self.log.had_no_connection((party, to), &message.raw, at_ms)?;
-            let line = String::from_utf8_lossy(&message.raw);
-            let line = line.lines().next().unwrap_or_default();
-            let down_ms = at_ms.saturating_sub(loss.at_ms);
-            let again = match loss.again_after_ms {
-                Some(after) => format!("open again after {after} ms"),
-                None => "not open again yet".to_string(),
-            };
-            let ended = how(loss.ended);
-            Some(fault(format!(
-                "{party} had no connection to {to} as it sent {line:?}: {ended} {down_ms} ms before, {again}"
-            )))
-        })
+    /// Why `message` had no connection to go on, as the environment's failure: to whom, and
+    /// how the connection its party had none in place of ended.
+    pub fn had_none_for(&self, message: &RecordedSipEntry) -> Option<Failure> {
+        let at_ms = i64::try_from(message.sent_ms).unwrap_or(i64::MAX);
+        let (party, to) = (message.from, message.to);
+        let loss = self.log.had_no_connection((party, to), &message.raw, at_ms)?;
+        let line = String::from_utf8_lossy(&message.raw);
+        let line = line.lines().next().unwrap_or_default();
+        let (ended, down_ms) = (how(loss.ended), at_ms.saturating_sub(loss.at_ms));
+        let again = match loss.again_after_ms {
+            Some(after) => format!("open again after {after} ms"),
+            None => "not open again yet".to_string(),
+        };
+        Some(fault(format!(
+            "{party} had no connection to {to} as it sent {line:?}: {ended} {down_ms} ms before, {again}"
+        )))
     }
 
     /// Writes every event so far in `work_dir`, and tells what the batch's end states: how
