@@ -16,6 +16,11 @@ workspace = true
 name = "connections-lab"
 path = "src/main.rs"
 
+[features]
+# A node whose calls' media crosses a relay (`Places::node_relaying`); off in the lab's own
+# binary.
+media = ["b2bua/media", "b2bua-runner-kit/media"]
+
 [dependencies]
 b2bua = { path = "../b2bua", features = ["testkit"] }
 b2bua-runner-kit = { path = "../b2bua-runner-kit" }
@@ -38,6 +43,10 @@ tikv-jemallocator = "0.7"
 jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
+connections-lab = { path = ".", features = ["media"] }
+media-anchor = { path = "../media-anchor" }
+media-relay = { path = "../media-relay" }
+media-relay-core = { path = "../media-relay-core" }
 callfuzz = { path = "../callfuzz" }
 callfuzz-load = { path = "../callfuzz-load" }
 loadgen = { path = "../loadgen" }

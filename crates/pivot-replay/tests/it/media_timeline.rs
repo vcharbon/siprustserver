@@ -52,6 +52,16 @@ pub(crate) fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value)
     played_from(40_000, run, case, judge)
 }
 
+/// [`played`], the media of the lane's ends under `srtp` where it is stated.
+pub(crate) fn played_over(
+    srtp: Option<Value>,
+    run: &str,
+    case: &Path,
+    judge: &str,
+) -> (Vec<Value>, Value) {
+    played_on(40_000, srtp, run, case, judge)
+}
+
 /// `case`, its resource `sdp` ending with the line `line`, the one naming
 /// `without` left out where one is.
 pub(crate) fn restating(case: &Path, sdp: &str, line: &str, without: Option<&str>) {
@@ -64,8 +74,18 @@ pub(crate) fn restating(case: &Path, sdp: &str, line: &str, without: Option<&str
 
 /// [`played`], the endpoints' ports counted from `rtp_base`.
 fn played_from(rtp_base: u16, run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
+    played_on(rtp_base, None, run, case, judge)
+}
+
+fn played_on(
+    rtp_base: u16,
+    srtp: Option<Value>,
+    run: &str,
+    case: &Path,
+    judge: &str,
+) -> (Vec<Value>, Value) {
     let out = scratch(&format!("timeline-{run}-{judge}"));
-    let spec: RunSpec = serde_json::from_value(json!({
+    let mut spec = json!({
         "case": case,
         "out_dir": out,
         "lane": {
@@ -82,8 +102,11 @@ fn played_from(rtp_base: u16, run: &str, case: &Path, judge: &str) -> (Vec<Value
             "timing_tolerance_ms": 20,
             "endpoint_addresses": { "caller": "192.0.2.61:5060", "callee": "192.0.2.60:5070" }
         }
-    }))
-    .expect("a run-spec");
+    });
+    if let Some(srtp) = srtp {
+        spec["lane"]["srtp"] = srtp;
+    }
+    let spec: RunSpec = serde_json::from_value(spec).expect("a run-spec");
     execute_on(&spec, &PlainB2bua::default()).expect("the cell runs");
     let verdict = std::fs::read_to_string(out.join("verdict.json")).expect("its verdict");
     let verdict: Value = serde_json::from_str(&verdict).expect("the verdict reads");

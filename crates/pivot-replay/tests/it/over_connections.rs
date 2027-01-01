@@ -23,6 +23,7 @@ mod lost_ack;
 mod met_by_an_outage;
 mod mixed;
 mod pinned;
+mod secured;
 mod stray;
 
 const CELLS: usize = 3;

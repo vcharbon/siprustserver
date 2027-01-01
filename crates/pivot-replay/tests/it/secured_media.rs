@@ -9,11 +9,13 @@ use pivot_replay::execute_on;
 use pivot_replay::exit_code;
 use pivot_replay::plain::PlainB2bua;
 
+use crate::media_timeline::{case, played_over, talk};
 use crate::plain_batch::{answers, fixture, scratch};
 use crate::shape_media::{anchored_batch, media, with_events, Cell};
 use crate::simulated_media::{spec, verdict_text};
 
-const SUITES: [&str; 3] = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"];
+pub(crate) const SUITES: [&str; 3] =
+    ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"];
 
 /// A lane in shape mode whose SRTP is `srtp`.
 fn lane(srtp: serde_json::Value) -> serde_json::Value {
@@ -21,7 +23,7 @@ fn lane(srtp: serde_json::Value) -> serde_json::Value {
 }
 
 /// Both ends of a lane under `suite` alone.
-fn both(suite: &str) -> serde_json::Value {
+pub(crate) fn both(suite: &str) -> serde_json::Value {
     let end = serde_json::json!({ "suites": [suite] });
     serde_json::json!({ "caller": end, "called": end })
 }
@@ -33,7 +35,7 @@ fn recorded(out: &Path) -> String {
 }
 
 /// That each leg of the bundle at `out` was heard whole under `suite`.
-fn heard_under(out: &Path, suite: &str) {
+pub(crate) fn heard_under(out: &Path, suite: &str) {
     let media = media(out);
     for s in media["figures"]["streams"].as_array().expect("its streams") {
         assert_eq!((&s["cut"], &s["lost"]), (&"normal".into(), &"normal".into()), "{s}");
@@ -134,6 +136,56 @@ fn both_ends_hear_each_other_through_a_relay_that_reads_nothing() {
         for leg in media(out)["figures"]["legs"].as_array().expect("its legs") {
             let heard = serde_json::json!([{"digit": 1, "ended": true}]);
             assert_eq!(leg["heard_events"], heard, "{leg}");
+        }
+    }
+}
+
+/// Under SRTP each judge finds of the same call what it finds under RTP, with
+/// a path that loses nothing, behind a translator, and on a path that loses:
+/// what the party never took is the path's, not a key's. The plain system sends
+/// to the address alice states, which a translator does not take.
+#[test]
+fn a_cell_is_judged_under_srtp_as_it_is_under_rtp() {
+    let paths = [
+        ("whole", serde_json::json!([])),
+        (
+            "nat",
+            serde_json::json!([{
+                "kind": "nat", "private": { "A": "10.0.0.10" }, "filtered": true
+            }]),
+        ),
+        ("loss", serde_json::json!([{ "kind": "loss", "percent": 30, "burst": 3 }])),
+    ];
+    for (path, hops) in paths {
+        let mut streams = serde_json::json!({
+            "streams": [
+                talk("A", ("s7", 20), 1_000, 1, serde_json::json!({})),
+                talk("B", ("s9", 20), 1_000, 2, serde_json::json!({})),
+            ]
+        });
+        if path != "whole" {
+            streams["paths"] = serde_json::json!([{ "legs": ["A"], "hops": hops }]);
+        }
+        for judge in ["packets", "audio"] {
+            let [(rtp_failures, rtp), (failures, srtp)] =
+                [("rtp", None), ("srtp", Some(both(SUITES[1])))].map(|(name, srtp)| {
+                    let run = format!("judged-{path}-{judge}-{name}");
+                    let case = case(&run, &streams, None, 1_300);
+                    played_over(srtp, &run, &case, judge)
+                });
+            assert_eq!(failures, rtp_failures, "{path}, by {judge}");
+            let unreached = path == "nat";
+            assert_eq!(!failures.is_empty(), unreached, "{path}, by {judge}: {failures:?}");
+            let (rtp, srtp) = (&rtp["figures"], &srtp["figures"]);
+            assert_eq!(srtp["streams"], rtp["streams"], "{path}, by {judge}");
+            let legs = srtp["legs"].as_array().expect("its legs");
+            let crossed: u64 =
+                legs.iter().filter_map(|leg| leg["srtp"]["protected"].as_u64()).sum();
+            assert_eq!(crossed < 100, path == "loss", "{path}: {crossed} of 100 packets");
+            for leg in legs {
+                assert_eq!(leg["srtp"]["suite"], SUITES[1], "{leg}");
+                assert!(leg["srtp"].get("refused").is_none(), "{leg}");
+            }
         }
     }
 }
