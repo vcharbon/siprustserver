@@ -10,6 +10,7 @@ mod as_sent_bench;
 mod as_sent_beside;
 mod as_sent_books;
 mod as_sent_cancel;
+mod as_sent_lane_headers;
 mod bound_address;
 mod crossing_final;
 mod document_faults;
