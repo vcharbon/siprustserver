@@ -21,3 +21,4 @@ mod part_compare;
 mod recording_arms;
 mod recording_fixture;
 mod recording_wire;
+mod schema_command;
