@@ -130,6 +130,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             step: &step.id,
             via_branch: &branch,
             body_length: Some(sniff::body(composed).unwrap_or_default().len()),
+            lane_headers: None,
         });
         let mut wire = composed.to_vec();
         let mut rows: Vec<(HeaderName, Vec<String>)> = Vec::new();
@@ -174,17 +175,35 @@ impl<'a, 'p> Runner<'a, 'p> {
         let stored = std::fs::read(&path)
             .map_err(|e| refused(step, deviation, format!("{}: {e}", path.display())))?;
         let branch = self.stacks.get_mut(&step.leg).map(|stack| stack.fresh_branch());
-        let sending =
-            Sending { step: &step.id, via_branch: &branch.unwrap_or_default(), body_length: None };
+        let sending = Sending {
+            step: &step.id,
+            via_branch: &branch.unwrap_or_default(),
+            body_length: None,
+            lane_headers: None,
+        };
+        let lane_headers = self.lane_headers(&step.id);
         let (head, body) = head_and_body(&stored);
         let resolved = |sending: Sending<'_>, bytes: &[u8]| {
             let resolver = self.resolver().while_sending(sending);
             resolver.bytes(bytes).map_err(|e| unresolved(step, deviation, &e))
         };
         let body = resolved(sending, body)?;
-        let mut wire = resolved(Sending { body_length: Some(body.len()), ..sending }, head)?;
+        let in_head =
+            Sending { body_length: Some(body.len()), lane_headers: Some(&lane_headers), ..sending };
+        let mut wire = resolved(in_head, head)?;
         wire.extend_from_slice(&body);
         Ok(wire)
+    }
+
+    /// The header rows the lane adds to the message `step` sends where the
+    /// stack composes it ([`crate::render::render`]), each with its line end:
+    /// those of the call it dials, then the run's of other names.
+    fn lane_headers(&self, step: &str) -> String {
+        let of_call = self.call_headers(step);
+        let stated = |name: &String| of_call.keys().any(|of| of.eq_ignore_ascii_case(name));
+        let of_run = self.instance.config().injected_headers.iter();
+        let rows = of_call.iter().chain(of_run.filter(|(name, _)| !stated(name)));
+        rows.map(|(name, value)| format!("{name}: {value}\r\n")).collect()
     }
 
     fn resolver(&self) -> Resolver<'_> {

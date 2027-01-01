@@ -1,5 +1,7 @@
 //! A send step's message, composed by its leg's stack.
 
+use std::collections::BTreeMap;
+
 use pivot_schema::bundle::Failure;
 use pivot_schema::deviation::CseqValue;
 use sip_message::{Method, SipMessage, SipResponse};
@@ -71,6 +73,15 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.stacks.get(leg).map(|s| s.sent_invite_cseqs().collect()).unwrap_or_default()
     }
 
+    /// The lane's per-call directives (§4.3) on the message `step` sends. They
+    /// reach exactly one step, the INVITE that opens the call's caller leg:
+    /// every other send carries the run-wide headers alone.
+    pub(super) fn call_headers(&self, step: &str) -> BTreeMap<String, String> {
+        let call = self.instance.plan().call_dialled_by(step);
+        let headers = call.and_then(|call| self.instance.config().headers_for_call(call));
+        headers.cloned().unwrap_or_default()
+    }
+
     /// Compose the message a send step emits. A response answers the request
     /// `answering` names — CSeq number and dialog To-tag — where given, else
     /// the leg's latest of its CSeq method.
@@ -81,16 +92,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         answering: Option<(u32, Option<&str>)>,
     ) -> Result<SipMessage, Box<Failure>> {
         let site = format!("step {:?}", step.id);
-        // The lane's per-call directives (§4.3) reach exactly one step: the
-        // INVITE that opens this call's caller leg. Every other send carries the
-        // run-wide headers alone.
-        let call_headers = self
-            .instance
-            .plan()
-            .call_dialled_by(&step.id)
-            .and_then(|call| self.instance.config().headers_for_call(call))
-            .cloned()
-            .unwrap_or_default();
+        let call_headers = self.call_headers(&step.id);
         let received = MscmlRequests::default();
         let (rendered, cseq_override) = {
             let resolver = Resolver::new(self.instance.state(), &self.instance.config().identities);

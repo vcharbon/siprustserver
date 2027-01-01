@@ -71,7 +71,7 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
 
 /// Hold the accessors of every raw resource, read under `base_dir`, to the
 /// rules of a stated line: the message reads its own branch anywhere, and its
-/// body's length in its header block alone.
+/// body's length and the lane's headers in its header block alone.
 pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path) {
     for deviation in index.pivot.deviations.iter().filter(|d| d.kind == RAW_MESSAGE) {
         let (Some(reference), Some(step)) = (&deviation.reference, deviation.step.as_deref())
@@ -105,7 +105,7 @@ pub(super) fn check_raw(index: &Index<'_>, report: &mut Report, base_dir: &Path)
                 };
                 let own = matches!(&accessor, Accessor::Step { step: named, field }
                 if named == step && match field {
-                    StepField::BodyLength => in_head,
+                    StepField::BodyLength | StepField::LaneHeaders => in_head,
                     field => field.read_while_sending(),
                 });
                 if !own {
@@ -207,6 +207,15 @@ fn resolve(index: &Index<'_>, report: &mut Report, path: &str, place: Place, acc
                     path,
                     format!("{accessor} is read away from the lines step {step:?} states"),
                     "only a `stated-lines` or `raw-message` deviation of the step itself reads the length of the body it sends",
+                );
+                return;
+            }
+            if *field == StepField::LaneHeaders {
+                report.error(
+                    "accessor/lane-headers-elsewhere",
+                    path,
+                    format!("{accessor} is read away from the header block of the raw datagram step {step:?} sends"),
+                    "only the header block of the step's own `raw-message` reads them; the lane adds them itself to a message the stack composes",
                 );
                 return;
             }

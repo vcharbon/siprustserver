@@ -17,4 +17,4 @@ export { Address, BasicCase, DEFAULT_REJECT, type Ender, FinalCheck, idOf, REJEC
 export { type Call, callDocumentOf, type CellFacts, compile, defineBasicCase, defineFlow, documentOf } from "./compile.js"
 export { CallFlow, type RawMsg, type SendOptions, type StatedLines } from "./flow.js"
 export { ANSWER, OFFER, RESOURCES, REWRITE } from "./media.js"
-export { bytes, type LegVariables, type OwnVariables, sip, type StepVariables, Variable } from "./raw.js"
+export { bytes, type LegVariables, type OwnVariables, type RawVariables, sip, type StepVariables, Variable } from "./raw.js"

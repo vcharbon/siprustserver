@@ -524,8 +524,10 @@ what lint requires of each: `crates/pivot-schema/src/lint/accessors.rs`. The con
 - a deviation that states a message (§11) reads that message's own `${step:<id>.via-branch}`, the
   branch the leg's stack gives it, and `${step:<id>.body-length}`; anywhere after it, `via-branch`
   is the branch a step really sent or took. Its own leg's Call-ID and tag resolve there before the
-  leg has sent anything. `cseq.next` is refused while the leg rings several early dialogs, and
-  `remote-target` until a message gave one.
+  leg has sent anything. The header block of a `raw-message` reads its own
+  `${step:<id>.lane-headers}` too: the rows the lane adds to that message where the stack composes
+  it, each with its line end, and nothing where it adds none. `cseq.next` is refused while the leg
+  rings several early dialogs, and `remote-target` until a message gave one.
 
 ### 8.2 Tier data is NORMATIVE DATA, not prose
 
@@ -666,7 +668,8 @@ discriminator:
   twice gives two lines. No other byte moves: a stated `Content-Length` leaves the body alone.
   `{ "kind": "stated-lines", "step": "s1", "lines": [{ "name": "Content-Length", "value": "9" }], "omit": ["Max-Forwards"] }`
 - `raw-message`: the resource IS the datagram, any bytes, its accessors resolved and nothing
-  added: `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
+  added (the lane's headers are there only where it reads `lane-headers`, §8.1):
+  `{ "kind": "raw-message", "step": "s1", "ref": "resources/s1.sip" }`. `msg` holds the
   discriminator alone. A `${` in the resource opens an accessor, but for `${$}`, a literal `$`.
   Lint reads the resource beside the document and refuses an accessor as anywhere (§8.1); one the
   run cannot resolve yet fails it by name before the send. A
