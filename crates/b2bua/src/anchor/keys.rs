@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use b2bua_core::anchor::handles_in_effect;
 use call::{Call, CallBodyCodec, CallModelState, MsgpackCodec};
 use observe::WaveSet;
 use sip_ids::SigningKey;
@@ -27,7 +28,8 @@ use super::{
 /// The keys taken of one message; the lines past them are refused.
 const KEYS_A_MESSAGE: usize = 16;
 
-/// The parties' keys one session holds.
+/// The parties' keys one session holds: past it the oldest go, but those in
+/// effect ([`handles_in_effect`]), which are few.
 const KEYS_A_SESSION: usize = 64;
 
 /// What the master key and salt, and what is stated beside them, are hashed
@@ -154,7 +156,9 @@ impl Keys {
     /// Hold, of the parties' keys of `call`, which a turn just landed, those
     /// its record names anywhere in it, the ones that turn's message states among
     /// them; and of the relay's, those it names or no record named yet, so a
-    /// renewed side's old keys go once nothing it holds states them. A
+    /// renewed side's old keys go once nothing it holds states them. Past
+    /// [`KEYS_A_SESSION`] of the parties' it leaves out the oldest no side is
+    /// spoken to under. A
     /// call that owes no session holds none, and one that ended no new one.
     pub(crate) fn settle(&self, call: &Call) {
         if !session_owed(call) || call.state == CallModelState::Terminated {
@@ -175,20 +179,13 @@ impl Keys {
                 held.push(Held { handle: *handle, key: key.clone(), ours_for: None, landed: true });
             }
         }
-        let mut room = KEYS_A_SESSION;
         held.retain_mut(|held| {
             let named = named.contains(&held.handle);
-            if held.ours_for.is_some() {
-                let kept = named || !held.landed;
-                held.landed |= named;
-                return kept;
-            }
-            let kept = named && room > 0;
-            if kept {
-                room = room.saturating_sub(1);
-            }
+            let kept = named || (held.ours_for.is_some() && !held.landed);
+            held.landed |= named;
             kept
         });
+        bound(held, call);
         if held.is_empty() {
             sessions.remove(session);
         }
@@ -312,6 +309,22 @@ impl Keys {
     fn table(&self) -> MutexGuard<'_, Table> {
         crate::poison::locked(&self.table, crate::poison::ANCHOR_KEYS)
     }
+}
+
+/// `held`, the keys of `call`'s session, with [`KEYS_A_SESSION`] of the
+/// parties' at most, those in effect aside.
+fn bound(held: &mut Vec<Held>, call: &Call) {
+    let parties = held.iter().filter(|held| held.ours_for.is_none()).count();
+    let mut over = parties.saturating_sub(KEYS_A_SESSION);
+    if over == 0 {
+        return;
+    }
+    let in_effect = handles_in_effect(call);
+    held.retain(|held| {
+        let goes = over > 0 && held.ours_for.is_none() && !in_effect.contains(&held.handle);
+        over = over.saturating_sub(usize::from(goes));
+        !goes
+    });
 }
 
 /// `datagram`, which a message of `body` was read from, without the octets

@@ -72,9 +72,7 @@ pub fn callee_responded(
 /// its leg has not ended, and was dialled under the keys the side has.
 fn speaks_for_the_callee(call: &Call, anchor: &CallAnchor, leg_id: &str) -> bool {
     let ended = |leg: &call::Leg| leg.leg_id == leg_id && leg.state() == LegState::Terminated;
-    let secured = anchor.callee.secured.as_ref();
-    !call.b_legs.iter().any(ended)
-        && secured.is_none_or(|side| side.offered_on.iter().any(|leg| leg == leg_id))
+    !call.b_legs.iter().any(ended) && anchor.keys_offered_on(AnchorSideId::Callee, leg_id)
 }
 
 /// What `sdp`, a description of `dialog` in a response to the INVITE that

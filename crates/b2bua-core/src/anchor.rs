@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 
 use call::Call;
 use serde::{Deserialize, Serialize};
+use sip_message::sdp_sealed::KeyHandle;
 use sip_message::{AnchoredStream, StreamAddress};
 
 mod commands;
@@ -367,6 +368,14 @@ fn put_slot(call: &mut Call, slot: &Slot) {
     if let Ok(slot) = serde_json::to_value(slot) {
         call::helpers::set_call_ext(call, ANCHOR_EXT, Some(slot));
     }
+}
+
+/// The handles `call`'s anchor names: of every key a side is spoken to under,
+/// or may be once an offer held is answered or an early dialog is the one
+/// heard. None for a call carrying no grant.
+pub fn handles_in_effect(call: &Call) -> Vec<KeyHandle> {
+    let slot = call.ext.as_ref().and_then(|ext| ext.get(ANCHOR_EXT));
+    slot.map_or_else(Vec::new, |slot| KeyHandle::named_in(slot.to_string().as_bytes()))
 }
 
 /// What the relay granted `call`, `None` when it carries no grant.

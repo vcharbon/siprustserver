@@ -103,8 +103,9 @@ pub fn first_offer_refused(security: &SideSecurity, sdp: &[u8]) -> Option<KeysRe
 /// be taken; or by an answer nothing renews the relay's keys for: one that
 /// moves its party, or a fork's under another suite than the callee is spoken
 /// to under. `None` for any other message: an INVITE's or an UPDATE's offer
-/// is refused by its rule, an unreliable provisional settles nothing, and a
-/// copy of a message already taken ([`is_copy`]) states nothing new.
+/// is refused by its rule, an unreliable provisional settles nothing, a copy
+/// of a message already taken ([`is_copy`]) states nothing new, and a callee
+/// another leg took the place of answers a refresh of his own session alone.
 pub(crate) fn breaks_negotiation(
     call: &Call,
     leg_id: &str,
@@ -126,6 +127,9 @@ pub(crate) fn breaks_negotiation(
         SipMessage::Response(resp) => lines_refreshed(call, leg_id, resp),
         SipMessage::Request(_) => None,
     };
+    if refreshed.is_some() && !anchor.keys_offered_on(side, leg_id) {
+        return None;
+    }
     let judged = match refreshed {
         Some(offered) => anchor.judged_refresh(side, &offered, sdp),
         None => anchor.judged(side, Some(&early), part, sdp),
