@@ -201,5 +201,6 @@ export const make = <F extends Fields, C extends Fields>(
   }
   const decodeText = (file: string, text: string): Effect.Effect<Config<F, C>, Invalid> =>
     Result.match(parse(file, text), { onSuccess: Effect.succeed, onFailure: Effect.fail })
-  return { Config: schema, parse, decodeText }
+  const Form = schema.mapFields((fields) => ({ ...fields, collection: Schema.optionalKey(Collection.Collection) }))
+  return { Config: schema, Form, parse, decodeText }
 }

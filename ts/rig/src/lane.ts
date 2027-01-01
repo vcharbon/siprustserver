@@ -234,6 +234,13 @@ const LaneShape = Schema.Struct({
   operations: Schema.optionalKey(Schema.Record(Name, Schema.Union([Name, Binding])))
 })
 
+/** The lane file as its author writes it, the tables read apart from the rest in it. */
+export const Form = Schema.Struct({
+  ...LaneShape.fields,
+  fuzz: Schema.optionalKey(Schema.Union([LaneFuzz.ByAddress, LaneFuzz.ByProgram])),
+  collectors: Schema.optionalKey(Collection.LaneCollectors)
+})
+
 /** A lane file as read: its `[collectors]` table read by {@link Collection.laneCollectorsOf}, its `[fuzz]` one in the form of its clock by {@link LaneFuzz.tableOf}. */
 export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "collectors" | "fuzz"> {
   readonly collectors?: Collection.LaneCollectors

@@ -6,7 +6,7 @@
  * the rig path over the pack `SIPRIG_PACK` names and the workspace, and the
  * campaign tags its `rig.toml` declares.
  */
-import { RigPath } from "@sip/rig"
+import { Formats, RigPath } from "@sip/rig"
 import { ConfigFile, Layout, WorkspaceEnv, type WorkspacePack } from "@sip/workspace"
 import * as CampaignTags from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
@@ -40,6 +40,9 @@ const Cut = Schema.Struct({ call_id_derivation: Schema.optionalKey(Schema.Litera
 
 /** `rig.toml` read with the generic sections and the base's `[cut]`. */
 export const RigToml = ConfigFile.make(PACK, { fields: { cut: Schema.optionalKey(Cut) }, campaignFields: {}, check: () => undefined })
+
+/** The keys `rig.toml` may state. */
+export const CONFIG_FORMAT = Formats.of(PACK.configFile, RigToml.Form)
 
 export const { configOf, apply } = WorkspaceEnv.make(PACK, RigToml.decodeText)
 

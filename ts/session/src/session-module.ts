@@ -10,6 +10,7 @@
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { CallInfo, NoSuchCall, Waited } from "./general-surface.ts"
+import type { ModuleText } from "./module-text.ts"
 
 /** Where a module's functions are declared. */
 export interface Surface {
@@ -91,6 +92,8 @@ export interface SessionModule {
   readonly examples: ReadonlyArray<Example>
   /** What it offers to import; `help` prints what a module offered alone declares. */
   readonly packages?: ReadonlyArray<OfferedPackage>
+  /** The files its workspace may hold, by the names `help` takes: what each is for, and the keys it may state. Read once, as the session opens. */
+  readonly formats?: Effect.Effect<ReadonlyArray<ModuleText>>
   /** The functions, by the names the surface declares; what they acquire is released when the session closes. */
   readonly make: (host: SessionHost) => Effect.Effect<Readonly<Record<string, unknown>>, never, Scope.Scope>
 }
