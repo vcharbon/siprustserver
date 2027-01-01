@@ -472,3 +472,36 @@ async fn a_secured_session_whose_release_is_given_up_makes_room_for_another() {
     let (answer, _) = open(&bench, named("example-3"), &[]).await;
     assert!(matches!(answer, Some(Err(_))), "{answer:?}");
 }
+
+/// Two openings at once with one place left: the second is refused before the
+/// relay hears of it, never granted and not remembered. A place goes back
+/// when its opening is refused, or given up by who asked it.
+#[tokio::test(start_paused = true)]
+async fn an_opening_holds_its_place_at_the_bound_until_it_ends() {
+    let mut settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+    settings.granted_max = 1;
+    let bench = Bench::with(settings).await;
+    let named = |name: &str| Open { session: name.to_owned(), ..opening(&[], &ALL) };
+    let asked = |name: &str| {
+        let (port, open) = (bench.port.clone(), named(name));
+        tokio::spawn(async move { port.open(&open).await })
+    };
+    for given_up in [true, false] {
+        let first = asked("example-1");
+        let offer = bench.next().await;
+        let (answer, sent) = open(&bench, named("example-2"), &[]).await;
+        assert!(matches!(answer, Some(Err(_))), "{answer:?}, {} sent", sent.len());
+        assert!(sent.is_empty());
+        if given_up {
+            first.abort();
+        } else {
+            bench.reply(&offer, &refusal("no")).await;
+        }
+        let ended = first.await;
+        assert!(!matches!(ended, Ok(Ok(_))), "{ended:?}");
+    }
+    let secured = [granted(AT_CALLEE, SAVP, &lines(&ALL, 1)), granted(AT_CALLER, AVP, "")];
+    let (answer, _) = open(&bench, named("example-2"), &secured).await;
+    assert!(matches!(answer, Some(Ok(_))), "{answer:?}");
+    assert_eq!(bench.port.counters().secured_held, 1);
+}
