@@ -45,7 +45,7 @@ siprig-fuzz --lane reference --calls 100 --cps 5 --seed 1
 
 ### A program that hosts the element
 
-A lane on the simulated clock names in `[fuzz]` a `generator` in place of an address: a program that
+A lane on the simulated clock names in `[fuzz]` a `generator` in place of an address. It is a program that
 hosts the element in its own process, on a paused clock, and binds nothing. It is judged, replayed and
 reduced as `callfuzz-loadgen` is, and keeps to this:
 
@@ -86,8 +86,8 @@ that tell its calls from the passing ones, and the command that places the call 
 
 A ladder reads `sut` at the `target` of the run and at each of its `systemAddresses`, in
 `load-result.json`. Any other address reads as a leg, so a system that calls from an address the run does not
-state reads `bob -> bob`. On a lane whose target is a chain of several elements, `sut` is the whole chain: its
-first element at the caller's side, its last at the called parties'.
+state reads `bob -> bob`. On a lane whose target is a chain of several elements, `sut` is the whole chain,
+its first element at the caller's side and its last at the called parties'.
 
 `prack-after-invite-failure` may not be the element's fault. When a reliable provisional and the failure
 arrive together, an element whose transaction layer ACKs first may still send its PRACK.

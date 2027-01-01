@@ -4,7 +4,7 @@ Every rule of the cut, of a refusal or of a comparison reads a call through one 
 `@sip/pipeline`, the call facts. It states RFC readings only. Who acted is the party or the system. A
 deployment's names for a leg or a transfer stay in its pack.
 
-- **Two sides.** The capture side reads a position: a leg at one hop of the system. The document side
+- **Two sides.** The capture side reads a position, a leg at one hop of the system. The document side
   reads a case document. Its order and times are those of the replay, since the cut drops keepalives,
   folds retransmissions and reorders relayed provisionals. The two sides agree on a named subset alone:
   the opening INVITE, the first 18x, the outcome's status, the answer, and how and by whom the leg

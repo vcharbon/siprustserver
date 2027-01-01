@@ -17,7 +17,7 @@ own rows, its sections, its lane lists and the words of its own platform.
 - **A row moves here as soon as it is generic.**
 - **Upstream orders its rows.** A deployment may put its own between them and never reorders them.
 - **Ids never change.** Lane lists and stored verdicts read them. The one exception is a row that moves
-  here with a deployment's word in its id: the deployment renames it everywhere in one commit.
+  here with a deployment's word in its id. The deployment renames it everywhere in one commit.
 
 ## Rejected
 

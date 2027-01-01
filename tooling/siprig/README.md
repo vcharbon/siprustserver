@@ -1,7 +1,7 @@
 # The image kit
 
-`kit` builds the rig's images: the base image `siprig:<tag>` from this repository, and a pack's image
-`<name>-rig:<tag>` from the base one and the pack's `pack.toml`. `kit --help` has the verbs. To use an
+`kit` builds the rig's images. The base image is `siprig:<tag>`, from this repository. A pack's image is
+`<name>-rig:<tag>`, from the base one and the pack's `pack.toml`. `kit --help` has the verbs. To use an
 image, read [Test with an AI agent](../../docs/guide/agent-on-the-rig.md).
 
 ```sh

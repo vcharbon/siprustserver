@@ -1,7 +1,7 @@
 # Loss is explained in rfc-rules, beside the rules
 
 Whether a lost message explains a finding is asked in one module, `rfc_rules::loss`, with one function
-per question. The RFC rules never see a lost copy: their message view leaves it out. Beside that view a
+per question. The RFC rules never see a lost copy, since their message view leaves it out. Beside that view a
 provider states, for each message that lost or held a copy, every copy its record shows and its fate.
 The recording is the provider of a functional run, a per-call store that of a load call. The dialog
 tables, the load generator's finals and the fuzz lane ask the same module while the call runs.

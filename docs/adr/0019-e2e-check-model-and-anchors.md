@@ -6,7 +6,7 @@ flow. What must change the flow belongs to the callflow shape.
 
 A check names its message as `<agent>.<anchor>`. An anchor is a name of one project-wide vocabulary
 (`initialInvite`, `reInvite`, `answer`, `bye`, …) that each callflow shape publishes for the messages
-it produces. Anchors are per agent: after a reroute the second callee's INVITE is
+it produces. Anchors are per agent. After a reroute the second callee's INVITE is
 `bob2.initialInvite`. Because a check names an anchor and no step number, one set of checks serves
 every shape that publishes its anchors. Adding an anchor changes the vocabulary for every shape.
 

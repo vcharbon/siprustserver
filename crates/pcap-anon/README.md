@@ -55,11 +55,13 @@ their form gives one fake to every form of one number.
 
 Kept on purpose:
 
-- the protocol counters (CSeq, RSeq/RAck, Content-Length, Expires, the SDP
+- the protocol counters (CSeq, RSeq/RAck, Content-Length, Expires and the
+  other counter fields, the SDP
   `o=` session id and version) and ports;
 - the media types of the message and of each part, with their `charset`,
-  `type`, `version` and `base` parameters, and the data type of an emergency
-  call (RFC 7852) wherever a header or a part names it;
+  `type`, `version` and `base` parameters;
+- the protocol vocabulary, with the data type of an emergency call (RFC 7852)
+  wherever it names a purpose, a media type or an info package;
 - the protocol text: a reason phrase, a Reason or Warning text, media-server
   control values;
 - the special-use host names (`invalid`, `test`, `example`, `localhost`), the

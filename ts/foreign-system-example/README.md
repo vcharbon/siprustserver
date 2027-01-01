@@ -1,7 +1,7 @@
 # An example pack on a foreign system
 
-This pack runs the rig against a system that the rig neither builds nor starts: FreeSWITCH, in a
-container that you bring up by hand. Nothing in the rig asks the system to be this repository's. The
+This pack runs the rig against a system that the rig neither builds nor starts. Here it is FreeSWITCH, in
+a container that you bring up by hand. Nothing in the rig asks the system to be this repository's. The
 lane says where the system takes SIP and where the called party answers, and each call is judged by
 what the rig's parties saw and heard. FreeSWITCH is not under test.
 
@@ -69,7 +69,7 @@ siprig/node_modules/.bin/tsx siprig/src/campaign-cli.ts run --campaign foreign-s
 
 It places two calls, one that the caller ends and one that the called party ends, and prints `PASS`
 or `FAIL` for each with its directory. What FreeSWITCH logged during a call is attached to it. If
-each call times out, the container is not up: the run says so at its start.
+each call times out, the container is not up. The run says so at its start.
 
 `--campaign foreign-system-media` plays the media cases instead. Four of them fail on FreeSWITCH, and
 `media-matrix.ts` says why.

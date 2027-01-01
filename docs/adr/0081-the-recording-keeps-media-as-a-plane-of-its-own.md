@@ -1,7 +1,7 @@
 # The recording keeps media as a plane of its own
 
 A recorded run keeps RTP and RTCP apart from SIP. A scene binds its media endpoints through the
-recording's media view, and the binds alone decide the plane: a datagram between two media binds is media,
+recording's media view, and the binds alone decide the plane. A datagram between two media binds is media,
 whatever its bytes. A datagram with a SIP bind, or an address nobody bound, at either end is SIP.
 Both planes share one sequence and one clock, so a trace orders them together. Media never enters the SIP
 ladder's message rows, the RFC audit or the loss watch.

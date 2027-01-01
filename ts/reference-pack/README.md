@@ -1,8 +1,8 @@
 # The reference pack
 
 The smallest working sample of each thing a pack can state, on the upstream B2BUA and with no
-provisioning. Copy from it. The header of each manifest, lane and case file says what that file shows,
-and `pack.toml` names them all but `step-cases.ts`, which a run names itself.
+provisioning. Copy from it. `pack.toml` is the place to start, and the header of each manifest, lane and case
+file says what that file shows.
 
 `calls/` holds calls that any pack may run, on the numbers and addresses the RFCs reserve for examples.
 They cover a call, a hold, early media, forks, digits, raw messages and the media corner cases. The

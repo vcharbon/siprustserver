@@ -53,6 +53,8 @@
       <profiles>
         <!-- No session timer: the cases would have to answer its refreshes.
              Reliable provisionals are on, for the cases whose parties use them.
+             The o= line of its answer states an address of the host other than
+             loopback, which nothing sends media to (RFC 4566 5.2).
              sip-trace logs at the level `console`, which the log's map takes. -->
         <profile name="example">
           <settings>
