@@ -9,6 +9,14 @@ use sip_net_testkit::{Dial, SimulatedSignalingNetwork};
 use super::*;
 use crate::secured::plain;
 
+/// What the audit, which reads the numbers and the offers sent and not that
+/// they reached nobody, finds of the stack in a call with a party away.
+const UNREACHED: [&str; 3] = [
+    "cseq-in-dialog-order",
+    "no-new-offer-while-offer-pending",
+    "no-re-invite-while-invite-in-progress",
+];
+
 /// The call of a stack that runs a timer on both legs, its parties over
 /// connections.
 struct Away {
@@ -39,13 +47,16 @@ impl Away {
     }
 
     /// A connection opens to the party away again. The requests lost meanwhile
-    /// used numbers the party away never saw (RFC 3261 §12.2.2).
+    /// used numbers the party away never saw (RFC 3261 §12.2.2), and it answers
+    /// none of their offers.
     fn is_back(&self, by_alice: bool) {
         let scene = &self.secured.anchored.scene;
         let party = if by_alice { &scene.alice } else { &scene.bob };
         party.hand_dialogs_to_driver();
         let why = "the requests between never reached it, which the wire hides";
-        scene.h.waive(WaiverScope::rule("cseq-in-dialog-order", why).on_party("b2bua"));
+        for rule in UNREACHED {
+            scene.h.waive(WaiverScope::rule(rule, why).on_party("b2bua").conditional());
+        }
         self.net.streams().set_dial(party.addr(), Dial::Answered);
     }
 
@@ -55,7 +66,9 @@ impl Away {
         self.is_back(by_alice);
         let scene = &self.secured.anchored.scene;
         scene.hangup(&mut self.call.alices).await;
-        self.secured.finish().await;
+        assert!(self.secured.port.refused().is_empty(), "the relay takes every command");
+        let found = UNREACHED.map(|rule| (rule, self.secured.anchored.scene.b2bua.addr));
+        self.secured.anchored.finish_with_peer_finding(&found).await;
     }
 }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 use b2bua::anchor::{AnchorSideId, MediaSecurity};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{B2buaSut, Renewals};
+use b2bua_harness::{settle_until, B2buaSut, Renewals};
 use call::features::{SessionTimer, SessionTimers};
 use call::{Call, TimerType};
 use scenario_harness::{Agent, Dialog, Harness};
@@ -232,6 +232,7 @@ async fn an_answer_to_a_refresh_that_nothing_can_serve_ends_the_call() {
         scene.bob.receive("BYE").await.respond(200, "OK").await;
         scene.alice.receive("BYE").await.respond(200, "OK").await;
         assert_eq!(secured.port.told(CALLEE), before, "{row}");
+        settle_until(|| !scene.b2bua.cdr_records().is_empty()).await;
         let reasons = format!("{:?}", scene.b2bua.cdr_records());
         assert!(reasons.contains("media-keys-refused"), "{row}: {reasons}");
         secured.finish().await;
