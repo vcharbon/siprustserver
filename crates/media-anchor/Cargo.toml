@@ -23,6 +23,7 @@ media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
 # The forwarder of the relay's notices is taken up by any free thread.
 shared-loop = { path = "../shared-loop" }
+srtp = { path = "../srtp" }
 tokio = { workspace = true }
 
 [dev-dependencies]
@@ -40,5 +41,4 @@ sip-message = { path = "../sip-message" }
 sip-pcap = { path = "../sip-pcap" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
-srtp = { path = "../srtp" }
 tokio = { workspace = true, features = ["test-util"] }

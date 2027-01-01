@@ -68,6 +68,7 @@ pub struct RelayAnchor {
     relay: RelayHandle,
     ip: IpAddr,
     pair: Arc<str>,
+    secures: bool,
     counters: Arc<Counters>,
 }
 
@@ -75,7 +76,21 @@ impl RelayAnchor {
     /// A port on `relay`, the relay pair named `pair`, whose ports are on
     /// `ip`. Every port on one relay is given its one pair name.
     pub fn new(relay: RelayHandle, ip: IpAddr, pair: impl Into<Arc<str>>) -> Self {
-        Self { relay, ip, pair: pair.into(), counters: Arc::new(Counters::default()) }
+        Self {
+            relay,
+            ip,
+            pair: pair.into(),
+            secures: false,
+            counters: Arc::new(Counters::default()),
+        }
+    }
+
+    pub fn securing(self) -> Self {
+        Self { secures: true, ..self }
+    }
+
+    pub fn serving<I: Into<String>>(self, _interfaces: impl IntoIterator<Item = I>) -> Self {
+        self
     }
 
     /// The commands the relay refused or could not take: a far address on
@@ -149,5 +164,9 @@ impl AnchorPort for RelayAnchor {
 
     fn learns_sources(&self) -> bool {
         true
+    }
+
+    fn secures_media(&self) -> bool {
+        self.secures
     }
 }

@@ -200,7 +200,7 @@ impl Anchored {
         let forwarder = NoticeForwarder::spawn(notices);
         let inbox = Arc::new(Mutex::new(None));
         let source = inbox_source(&forwarder, &inbox, bound);
-        let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
+        let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR).serving(["inner", "outer"]);
         let named = Arc::new(Named {
             port: port(anchor.clone()),
             opened: Mutex::default(),

@@ -47,8 +47,8 @@ pub(crate) async fn perform(
                     counters.not_held.fetch_add(1, Ordering::Relaxed);
                     return Ok(Answer::NotHeld);
                 }
-                Err(ExpectFarFailure::Refused(refused)) => Ok(Answer::Refused(refused.to_string())),
                 Err(ExpectFarFailure::Closed(closed)) => Err(Unreachable(closed.to_string())),
+                Err(refused) => Ok(Answer::Refused(refused.to_string())),
             }
         }
         AnchorCommand::Unaddressed(_) => {
