@@ -144,7 +144,8 @@ async fn the_settle_waits_for_the_records_handed_within_its_deadline() {
     assert_eq!(recorder.counts().written, 1, "the second still in the sink's hands");
 }
 
-/// A record reads as one JSON object, its end in snake case.
+/// A record reads as one JSON object, its end in snake case; a side
+/// in the clear names no suite.
 #[test]
 fn a_record_serialises_its_end_and_each_side() {
     let record = MediaRecord {
@@ -153,7 +154,7 @@ fn a_record_serialises_its_end_and_each_side() {
         at: 7,
         end: SessionEnd::NotHeld,
         caller: Some(SideRecord { report: report(1).caller.unwrap(), media: SideMedia::default() }),
-        callee: None,
+        callee: Some(SideRecord { report: SideReport::default(), media: SRTP }),
     };
     let json = serde_json::to_value(&record).unwrap();
     let expected = serde_json::json!({
@@ -164,8 +165,14 @@ fn a_record_serialises_its_end_and_each_side() {
         "caller": {
             "received": { "packets": 1, "bytes": 172 },
             "sent": { "packets": 2, "bytes": 344 },
+            "security": "rtp",
         },
-        "callee": null,
+        "callee": {
+            "received": { "packets": 0, "bytes": 0 },
+            "sent": { "packets": 0, "bytes": 0 },
+            "security": "srtp",
+            "suite": "AEAD_AES_128_GCM",
+        },
     });
     assert_eq!(json, expected);
 }
