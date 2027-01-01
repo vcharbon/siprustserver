@@ -10,9 +10,18 @@
 //! flag only for the message that carries it, so a message without them
 //! drops them, and keeps the key of the side a message states until another
 //! message states that side.
+//!
+//! A session with a side secured by SDES states more of itself on every
+//! `offer` and `answer` ([`Request::secured`]). A request's `Debug` prints
+//! no description, which may hold a key, but its length.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::IpAddr;
+
+use zeroize::Zeroizing;
+
+use crate::secured::Profile;
 
 /// The tag of a session's caller side: the side facing the a-leg.
 pub const CALLER_TAG: &str = "caller";
@@ -73,11 +82,23 @@ impl Side {
 }
 
 /// A value of a request's key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Field {
-    Text(String),
+    /// Wiped on drop: a description may hold a key.
+    Text(Zeroizing<String>),
     Int(i64),
     Texts(Vec<String>),
+}
+
+impl fmt::Debug for Field {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Field::Text(text) if text.starts_with("v=") => write!(f, "{} bytes", text.len()),
+            Field::Text(text) => fmt::Debug::fmt(text.as_str(), f),
+            Field::Int(number) => fmt::Debug::fmt(number, f),
+            Field::Texts(texts) => fmt::Debug::fmt(texts, f),
+        }
+    }
 }
 
 /// A request: its command and its keys.
@@ -89,15 +110,15 @@ pub struct Request {
 impl Request {
     fn command(command: &str, call_id: Option<&str>) -> Self {
         let mut keys = BTreeMap::new();
-        keys.insert("command", Field::Text(command.to_owned()));
+        keys.insert("command", Field::Text(command.to_owned().into()));
         if let Some(call_id) = call_id {
-            keys.insert("call-id", Field::Text(call_id.to_owned()));
+            keys.insert("call-id", Field::Text(call_id.to_owned().into()));
         }
         Self { keys }
     }
 
     fn text(mut self, key: &'static str, value: &str) -> Self {
-        self.keys.insert(key, Field::Text(value.to_owned()));
+        self.keys.insert(key, Field::Text(value.to_owned().into()));
         self
     }
 
@@ -164,6 +185,31 @@ impl Request {
             .opening(placeholder)
     }
 
+    /// The `offer` of a session held, from its side `from`, described by
+    /// `sdp`, to the other side; `placeholder` as for [`Request::offer`].
+    pub fn offer_within(call_id: &str, from: Side, sdp: &str, placeholder: bool) -> Self {
+        Self::command("offer", Some(call_id))
+            .text("from-tag", from.tag())
+            .text("to-tag", from.other().tag())
+            .text("sdp", sdp)
+            .flagged()
+            .opening(placeholder)
+    }
+
+    /// This `offer` or `answer` of a session with a secured side, the side
+    /// it goes to in profile `toward`. The relay speaks DTLS-SRTP to no
+    /// side, takes the SRTP of one side apart and makes the other's anew
+    /// (`recrypt`: two secured sides are never joined key to key), and draws
+    /// keys of `suites` alone, in that order.
+    pub fn secured(self, suites: &[&str], toward: Profile) -> Self {
+        let mut flags: Vec<String> = FLAGS.iter().map(|flag| (*flag).to_owned()).collect();
+        flags.push("recrypt".to_owned());
+        flags.extend(suites.iter().map(|suite| format!("SDES-only-{suite}")));
+        flags.push(format!("SDES-order:{}", suites.join(";")));
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        self.texts("flags", &flags).text("DTLS", "off").text("transport protocol", toward.name())
+    }
+
     /// This request with `ip` as the address the relay calls back when it
     /// lets the session go on its own timer ([`callback_text`]): the relay
     /// keeps the address the last `offer` or `answer` of the session states,
@@ -192,9 +238,26 @@ impl Request {
         Self::command("ping", None)
     }
 
+    /// More bytes than [`Self::body`] writes, so that it grows nowhere and
+    /// leaves no copy of a key behind.
+    fn room(&self) -> usize {
+        const FRAMED: usize = 32;
+        let fields = self.keys.iter().map(|(key, field)| {
+            let held = match field {
+                Field::Text(text) => text.len(),
+                Field::Int(_) => 0,
+                Field::Texts(texts) => texts.iter().fold(0, |all: usize, text| {
+                    all.saturating_add(text.len().saturating_add(FRAMED))
+                }),
+            };
+            key.len().saturating_add(held).saturating_add(FRAMED)
+        });
+        fields.fold(FRAMED, usize::saturating_add)
+    }
+
     /// The request's dictionary, bencoded.
     pub fn body(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.room());
         out.push(b'd');
         for (key, field) in &self.keys {
             string(&mut out, key.as_bytes());

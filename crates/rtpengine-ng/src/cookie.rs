@@ -5,7 +5,10 @@
 //! cookie is reused only for a retry of an equal request.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
+
+use zeroize::Zeroizing;
 
 use crate::request::Side;
 
@@ -64,12 +67,21 @@ pub enum Slot {
 }
 
 /// A command's entry: the body its cookie was minted for, the cookie, and
-/// its age, the time it was minted at and its rank among the mints.
-#[derive(Debug, Clone)]
+/// its age, the time it was minted at and its rank among the mints. The body
+/// may hold a key: it is wiped on drop, and its `Debug` gives its length.
+#[derive(Clone)]
 struct Entry {
-    body: Vec<u8>,
+    body: Zeroizing<Vec<u8>>,
     cookie: Cookie,
     age: (Duration, u64),
+}
+
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut entry = f.debug_struct("Entry");
+        entry.field("bytes", &self.body.len()).field("cookie", &self.cookie);
+        entry.field("age", &self.age).finish()
+    }
 }
 
 /// The key of an entry: a session's name and slot.
@@ -134,7 +146,7 @@ impl RetryTable {
         self.minted = self.minted.wrapping_add(1);
         let age = (now, self.minted);
         self.by_age.insert(age, key.clone());
-        self.entries.insert(key, Entry { body: body.to_vec(), cookie: cookie.clone(), age });
+        self.entries.insert(key, Entry { body: body.to_vec().into(), cookie: cookie.clone(), age });
         cookie
     }
 

@@ -28,7 +28,16 @@ pub enum ReplyError {
     NoStream,
 }
 
-/// What a reply states of its request.
+/// `text`, the relay's words, up to the key they quote (RFC 4568 §6.1).
+fn quoting_no_key(text: &str) -> &str {
+    const METHOD: &[u8] = b"inline:";
+    let quoted = text.as_bytes().windows(METHOD.len());
+    let key = quoted.into_iter().position(|at| at.eq_ignore_ascii_case(METHOD));
+    key.and_then(|at| text.get(..at)).unwrap_or(text)
+}
+
+/// What a reply states of its request. Its texts are the relay's, cut where
+/// they quote a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome<'a> {
     /// The request was applied, with a warning when one is given.
@@ -45,11 +54,11 @@ pub enum Outcome<'a> {
 pub fn outcome<'a>(body: &Dict<'a>) -> Result<Outcome<'a>, ReplyError> {
     let result = text(body, "result")?;
     match result {
-        "ok" => Ok(Outcome::Ok { warning: optional_text(body, "warning")? }),
-        "error" => Ok(Outcome::Error(optional_text(body, "error-reason")?.unwrap_or(""))),
-        "load limit" => Ok(Outcome::LoadLimit(optional_text(body, "message")?.unwrap_or(""))),
+        "ok" => Ok(Outcome::Ok { warning: told(body, "warning")? }),
+        "error" => Ok(Outcome::Error(told(body, "error-reason")?.unwrap_or(""))),
+        "load limit" => Ok(Outcome::LoadLimit(told(body, "message")?.unwrap_or(""))),
         "pong" => Ok(Outcome::Pong),
-        other => Err(ReplyError::Result(other.to_owned())),
+        other => Err(ReplyError::Result(quoting_no_key(other).to_owned())),
     }
 }
 
@@ -200,6 +209,11 @@ fn count(stream: &Dict<'_>, key: &'static str) -> Result<(Count, u64), ReplyErro
         }
     };
     Ok((Count { packets: field("packets")?, bytes: field("bytes")? }, field("errors")?))
+}
+
+/// The text of `key`, cut where it quotes a key.
+fn told<'a>(body: &Dict<'a>, key: &'static str) -> Result<Option<&'a str>, ReplyError> {
+    Ok(optional_text(body, key)?.map(quoting_no_key))
 }
 
 fn text<'a>(body: &Dict<'a>, key: &'static str) -> Result<&'a str, ReplyError> {

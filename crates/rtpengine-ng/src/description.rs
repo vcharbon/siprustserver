@@ -31,7 +31,7 @@ pub enum Direction {
 }
 
 impl Direction {
-    fn attribute(self) -> &'static str {
+    pub(crate) fn attribute(self) -> &'static str {
         match self {
             Direction::SendRecv => "sendrecv",
             Direction::SendOnly => "sendonly",
@@ -55,15 +55,18 @@ pub struct Stream {
 pub fn of_stream(stream: &Stream) -> String {
     let ip = stream.rtp.ip();
     let mut sdp = head(ip, stream.rtp.port(), PAYLOAD_TYPES);
-    if let Some(rtcp) = stream.rtcp {
-        if rtcp.ip() == ip {
-            sdp.push_str(&format!("a=rtcp:{}\r\n", rtcp.port()));
-        } else {
-            sdp.push_str(&format!("a=rtcp:{} {}\r\n", rtcp.port(), connection(rtcp.ip())));
-        }
-    }
+    sdp.push_str(&rtcp_line(stream));
     sdp.push_str(&format!("a={}\r\n", stream.direction.attribute()));
     sdp
+}
+
+/// The `a=rtcp` line of `stream`, empty with no RTCP address stated.
+pub(crate) fn rtcp_line(stream: &Stream) -> String {
+    match stream.rtcp {
+        None => String::new(),
+        Some(rtcp) if rtcp.ip() == stream.rtp.ip() => format!("a=rtcp:{}\r\n", rtcp.port()),
+        Some(rtcp) => format!("a=rtcp:{} {}\r\n", rtcp.port(), connection(rtcp.ip())),
+    }
 }
 
 /// The placeholder description of an opening: the unspecified IPv4 address,
@@ -75,9 +78,13 @@ pub fn placeholder() -> String {
 /// The description of an opening's offer: the [`placeholder`] listing each
 /// of [`DYNAMIC_PAYLOAD_TYPES`] after [`PAYLOAD_TYPES`], with no `a=rtpmap`.
 pub fn opening_offer() -> String {
+    head(IpAddr::from([0, 0, 0, 0]), PLACEHOLDER_PORT, &listing_dynamic())
+}
+
+/// [`PAYLOAD_TYPES`] and each of [`DYNAMIC_PAYLOAD_TYPES`] after them.
+pub(crate) fn listing_dynamic() -> String {
     let dynamic: Vec<String> = DYNAMIC_PAYLOAD_TYPES.map(|number| number.to_string()).collect();
-    let types = format!("{PAYLOAD_TYPES} {}", dynamic.join(" "));
-    head(IpAddr::from([0, 0, 0, 0]), PLACEHOLDER_PORT, &types)
+    format!("{PAYLOAD_TYPES} {}", dynamic.join(" "))
 }
 
 fn head(ip: IpAddr, port: u16, types: &str) -> String {
@@ -85,7 +92,7 @@ fn head(ip: IpAddr, port: u16, types: &str) -> String {
     format!("v=0\r\no=- 1 1 {at}\r\ns=-\r\nc={at}\r\nt=0 0\r\nm=audio {port} RTP/AVP {types}\r\n")
 }
 
-fn connection(ip: IpAddr) -> String {
+pub(crate) fn connection(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(ip) => format!("IN IP4 {ip}"),
         IpAddr::V6(ip) => format!("IN IP6 {ip}"),

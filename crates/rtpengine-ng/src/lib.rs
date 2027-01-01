@@ -8,6 +8,7 @@
 //! - [`reply`]: the outcome of a reply, the relay port it describes, the
 //!   names a `list` gives, a session's statistics;
 //! - [`description`]: the session description the port writes;
+//! - [`secured`]: what a side secured by SDES adds to both;
 //! - [`cookie`]: the cookie mint and the retry table;
 //! - [`callback`]: the session the relay's callback names when it lets a
 //!   session go on its own timer, read by the body's fixed frame.
@@ -19,6 +20,10 @@
 //! side's with the tags swapped, which the relay refuses for a call it does
 //! not hold and so never creates a session; a release is a `delete` by the
 //! caller tag, at once.
+//!
+//! A key (RFC 4568) shows in no `Debug` and no error of this crate, and what
+//! it holds of one is wiped on drop; the datagram a caller hands in or is
+//! handed is the caller's to wipe.
 
 #![cfg_attr(
     not(test),
@@ -46,7 +51,9 @@ pub mod description;
 pub mod frame;
 pub mod reply;
 pub mod request;
+pub mod secured;
 
 pub use cookie::{Cookie, CookieMint, RetryTable, Slot};
 pub use description::{Direction, Stream};
 pub use request::{Learning, Request, Side};
+pub use secured::{CryptoLine, Described, Profile};

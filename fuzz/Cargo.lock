@@ -1317,10 +1317,12 @@ dependencies = [
 name = "rtp-player"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "lock-poison",
  "rtp-player-core",
  "rtp-wire",
  "sip-net",
+ "srtp",
  "thiserror",
  "tokio",
 ]
@@ -1363,6 +1365,7 @@ dependencies = [
  "sip-ids",
  "sip-message",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

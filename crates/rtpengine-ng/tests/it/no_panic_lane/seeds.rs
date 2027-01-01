@@ -145,10 +145,14 @@ pub fn all() -> Vec<Seed> {
     let stated = "v=0\r\no=- 1234567 1 IN IP4 198.51.100.7\r\ns=\r\nt=0 0\r\n\
                   m=audio 43210 RTP/AVP 0 8 18\r\nc=IN IP4 198.51.100.7\r\n\
                   a=rtpmap:0 PCMU/8000\r\na=sendrecv\r\na=rtcp:43211\r\n";
+    let secured = "v=0\r\no=- 1234567 0 IN  \r\ns=\r\nt=0 0\r\nm=audio 41234 RTP/SAVP 0\r\n\
+                   c=IN IP4 0.0.0.0\r\n\
+                   a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5QUJDREUwMTIzNDU2Nzg5QUJjZGVm\r\n";
     let unknown =
         format!("d{}{}{}{}e", s("result"), s("error"), s("error-reason"), s("Unknown call-id"));
     vec![
         seed("offer", "n1.1f.1", described(placeholder), Said::Ok(None), Value::Port(41234)),
+        seed("offer-secured", "n1.1f.c", described(secured), Said::Ok(None), Value::Port(41234)),
         seed("answer", "n1.1f.2", described(stated), Said::Ok(None), Value::Port(43210)),
         seed(
             "unknown-call",

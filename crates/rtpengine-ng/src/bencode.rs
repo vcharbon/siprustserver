@@ -6,6 +6,7 @@
 //! refused and its keys in any order (the relay does not sort them).
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use bounds::{Depth, TooDeep};
 
@@ -21,8 +22,9 @@ pub const MAX_ITEMS: usize = 4_096;
 /// The most digits a string's length or an integer is written with.
 const MAX_DIGITS: usize = 20;
 
-/// A bencode value borrowed from its input.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A bencode value borrowed from its input. Its `Debug` prints the length
+/// alone of a string that holds a key (RFC 4568 §6.1).
+#[derive(Clone, PartialEq, Eq)]
 pub enum Value<'a> {
     Int(i64),
     Bytes(&'a [u8]),
@@ -31,6 +33,23 @@ pub enum Value<'a> {
     /// A value read for its form and not held ([`decode_passing`]): its
     /// kind.
     Passed(Passed),
+}
+
+impl fmt::Debug for Value<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let holds_a_key =
+            |bytes: &[u8]| bytes.windows(7).any(|window| window.eq_ignore_ascii_case(b"inline:"));
+        match self {
+            Value::Bytes(bytes) if holds_a_key(bytes) => {
+                write!(f, "Bytes({} bytes with a key)", bytes.len())
+            }
+            Value::Int(number) => f.debug_tuple("Int").field(number).finish(),
+            Value::Bytes(bytes) => f.debug_tuple("Bytes").field(bytes).finish(),
+            Value::List(list) => f.debug_tuple("List").field(list).finish(),
+            Value::Dict(dict) => f.debug_tuple("Dict").field(dict).finish(),
+            Value::Passed(kind) => f.debug_tuple("Passed").field(kind).finish(),
+        }
+    }
 }
 
 /// The kind of a value passed over.

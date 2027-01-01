@@ -58,7 +58,11 @@ fn every_seed_reads_as_the_reply_it_was_written_as() {
             let body = read.body.unwrap_or_else(|| panic!("{}: no frame", seed.name));
             assert_eq!(body.outcome, Ok(seed.said.clone()), "{}", seed.name);
             match &seed.value {
-                Value::Port(port) => assert_eq!(body.port, Ok(*port), "{}", seed.name),
+                Value::Port(port) => {
+                    assert_eq!(body.port, Ok(*port), "{}", seed.name);
+                    let described = body.described.map(|described| described.port);
+                    assert_eq!(described, Ok(*port), "{}", seed.name);
+                }
                 Value::Names(names) => assert_eq!(&body.names, &Ok(names.clone()), "{}", seed.name),
                 Value::Statistics(statistics) => {
                     assert!(body.has_statistics, "{}", seed.name);

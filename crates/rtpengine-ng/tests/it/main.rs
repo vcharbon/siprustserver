@@ -10,3 +10,4 @@ mod frame;
 mod no_panic_lane;
 mod replies;
 mod requests;
+mod secured;
