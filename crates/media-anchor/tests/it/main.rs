@@ -39,6 +39,7 @@ mod origin_property;
 mod owed_from_birth;
 mod own_rejecting_prack;
 mod owned_bodies;
+mod promoted;
 mod refused_offer;
 mod rekeyed;
 mod relay_panics_check;
