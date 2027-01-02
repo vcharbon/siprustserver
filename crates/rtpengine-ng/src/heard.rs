@@ -8,14 +8,14 @@ use crate::bencode::{Dict, Value};
 use crate::reply::Count;
 use crate::request::{CALLEE_TAG, CALLER_TAG};
 
-/// The SSRCs a media keeps, as rtpengine 26.3.1.5 does: a list as long may have
-/// lost its oldest.
+/// The SSRCs a media keeps, as rtpengine 26.3.1.5 does, one of a datagram it refused
+/// included: a list as long may have lost its oldest.
 const SSRCS_KEPT: usize = 20;
 
 /// What one side's party sent in RTP.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Heard {
-    /// Its RTP, each source and in all.
+    /// Its RTP, each source it sent a packet from and in all.
     pub rtp: Option<(Count, Vec<Source>)>,
     /// The last second it came, in UNIX seconds: `None` too where it cannot be told
     /// from an offer, an answer or RTCP.
@@ -60,7 +60,7 @@ fn side(tag: &Dict<'_>, signalled: Option<i64>) -> Heard {
     let (mut all, mut sources) = (Count::default(), Vec::new());
     let (mut streams, mut last) = (0_u64, None);
     for media in read {
-        for (source, count) in media.sources {
+        for (source, count) in media.sources.into_iter().filter(|(_, count)| count.packets > 0) {
             all.add(count);
             sources.push(source);
         }

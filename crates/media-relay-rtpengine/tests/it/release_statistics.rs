@@ -3,16 +3,16 @@
 //! milliseconds, and what the party reported of the media it was sent.
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorPort, Answer, Release, Reported, RtpStatistics, SideReport,
+    AnchorCommand, AnchorPort, Answer, Release, Reported, RtpStatistics, SessionReport, SideReport,
     SideStatistics, SourceStatistics, StreamStatistics, Tally,
 };
 
 use crate::relay::{s, Bench};
 use crate::statistics::{reply, stream, tag, tag_of_sources};
 
-/// A caller of two SSRCs and of RTCP on a port of its own, whose reports the relay
+/// A caller of two SSRCs, the `second`'s bytes and packets given, and of RTCP on a port of its own, whose reports the relay
 /// averaged on the first, and a callee that listed no SSRC for what it sent.
-fn measured() -> String {
+fn measured(second: (u64, u64)) -> String {
     let rtcp = stream((2, 200), (3, 300)).replace("3:RTP", "4:RTCP");
     let caller = tag_of_sources("caller", &[stream((19, 1900), (29, 2900)), rtcp], &[7, 8], &[]);
     let zeros = format!("{}i0e{}i0e", s("bytes"), s("packets"));
@@ -21,21 +21,28 @@ fn measured() -> String {
         .concat();
     let counted = |bytes, packets| format!("{}i{bytes}e{}i{packets}e", s("bytes"), s("packets"));
     let first = format!("{}{}d{average}e", counted(1_200, 12), s("average MOS"));
-    let caller = caller.replacen(&zeros, &first, 1).replacen(&zeros, &counted(700, 7), 1);
+    let caller =
+        caller.replacen(&zeros, &first, 1).replacen(&zeros, &counted(second.0, second.1), 1);
     let callee = tag("callee", &[stream((37, 3700), (47, 4700))]);
     let reply = reply(&[caller, callee], &[7, 8]);
     reply.replacen('d', &format!("d{}i1600000100e", s("last signal")), 1)
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_release_reports_the_rtp_and_what_its_party_reported_where_the_relay_tells_it() {
+/// The report of a session whose `delete` the relay answers with `reply`.
+async fn released(reply: &str) -> SessionReport {
     let bench = Bench::new().await;
     let port = bench.port.clone();
     let release = AnchorCommand::Release(Release::new("example-1"));
     let sent = tokio::spawn(async move { port.send(&release).await });
     let delete = bench.next().await;
-    bench.reply(&delete, &measured()).await;
+    bench.reply(&delete, reply).await;
     let Answer::Released(report) = sent.await.unwrap().unwrap() else { panic!("released") };
+    report
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_release_reports_the_rtp_and_what_its_party_reported_where_the_relay_tells_it() {
+    let report = released(&measured((700, 7))).await;
     let source = |ssrc, packets| {
         let stream = StreamStatistics { packets, ..StreamStatistics::default() };
         SourceStatistics { ssrc, stream }
@@ -59,4 +66,14 @@ async fn a_release_reports_the_rtp_and_what_its_party_reported_where_the_relay_t
     assert_eq!(report.caller, Some(caller));
     let callee = report.callee.expect("the callee's side");
     assert_eq!((callee.received.packets, callee.statistics), (37, None), "nothing is guessed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn ssrcs_that_sum_past_what_the_party_sent_split_nothing_into_rtp_and_rtcp() {
+    for second in [(700, 10), (1_000, 7)] {
+        let caller = released(&measured(second)).await.caller.expect("the caller's side");
+        let told = caller.statistics.expect("what its party reported");
+        assert_eq!((told.received_rtcp, told.rtp), (None, None), "{second:?}");
+        assert!(told.reported.is_some(), "what its party reported stands");
+    }
 }
