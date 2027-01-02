@@ -24,6 +24,7 @@ use b2bua::anchor::{
     AnchorGrant, AnchorRefused, Answer, Far, FarSecurity, GrantedKeys, MediaSource, Open, RelayKey,
     Renew, SideSecurity, Unreachable,
 };
+use lock_poison::Recoveries;
 use rtpengine_ng::reply::{self, Outcome};
 use rtpengine_ng::{
     frame, secured, CryptoLine, Described, Direction, Profile, Request, Side, Slot,
@@ -31,12 +32,14 @@ use rtpengine_ng::{
 use srtp::sdes;
 use zeroize::Zeroizing;
 
-use crate::channel::LOCKS;
 use crate::counters::Counters;
 use crate::port::{direction_of, learning_of, side_of, Queried, RtpenginePort};
 use crate::sessions::{
     is_same, names, profile_of, read, suites_for, Facing, Party, Session, Sessions,
 };
+
+/// The lock of what the relay granted, the port's one.
+static LOCKS: Recoveries<1> = Recoveries::new(["rtpengine_grants"]);
 
 /// What a statement of a side comes to, before any request.
 enum Statement {

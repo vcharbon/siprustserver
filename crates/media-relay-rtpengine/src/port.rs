@@ -10,18 +10,18 @@ use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
     GrantedKeys, MediaSource, Open, Probe, RelayKey, Renew, SideSecurity, Unreachable,
 };
+use rtpengine_control::{Control, NoReply, Patience, Reply};
 use rtpengine_ng::bencode::Dict;
 use rtpengine_ng::frame;
 use rtpengine_ng::reply::{self, Outcome, ReplyError, Statistics, UNKNOWN_CALL};
-use rtpengine_ng::{description, Cookie, CookieMint, Learning, Request, RetryTable, Side, Slot};
+use rtpengine_ng::{description, Learning, Request, Side, Slot};
 use sip_net::SignalingNetwork;
 use tokio::task::JoinHandle;
-use zeroize::Zeroizing;
 
-use crate::channel::{Channel, NoReply, Patience, CLOSED, LOCKS};
 use crate::counters::{Counters, PortCounters};
 use crate::sessions::{Facing, Session, Sessions};
 use crate::settings::Settings;
+use crate::supervise::{READER, RESTARTS};
 
 /// Why a port did not start.
 #[derive(Debug, thiserror::Error)]
@@ -43,15 +43,6 @@ pub enum Queried {
     Gone,
     /// The relay refused the query; the reason.
     Refused(String),
-}
-
-/// The cookies of one port: its mint, its retry table and the table's
-/// origin of time.
-struct Cookies {
-    mint: CookieMint,
-    retries: RetryTable,
-    /// The origin of the retry table's time: the port's start.
-    started: tokio::time::Instant,
 }
 
 /// An rtpengine relay driven as a media port.
@@ -104,8 +95,7 @@ struct Cookies {
 /// release bear: each states the whole of what it asks.
 pub struct RtpenginePort {
     settings: Settings,
-    channel: Arc<Channel>,
-    cookies: Mutex<Cookies>,
+    control: Control,
     pub(crate) sessions: Mutex<Sessions>,
     pub(crate) counters: Arc<Counters>,
 }
@@ -130,40 +120,39 @@ impl RtpenginePort {
         if let Some(refusal) = settings.refusal() {
             return Err(StartError::Settings(refusal));
         }
-        let counters = Arc::new(Counters::default());
-        let (channel, reader) = Channel::start(net, &settings, counters.clone())
+        let channel = settings.channel();
+        let (control, reader) = Control::start(&channel, net, nonce, &RESTARTS, READER)
             .await
             .map_err(|e| StartError::Bind(format!("{}: {e}", settings.bind)))?;
-        let cookies = Cookies {
-            mint: CookieMint::new(&settings.instance, nonce),
-            retries: RetryTable::new(settings.retry_max, settings.retry_lifetime),
-            started: tokio::time::Instant::now(),
-        };
         let sessions = Mutex::new(Sessions::new(settings.granted_max));
-        let port =
-            RtpenginePort { settings, channel, cookies: Mutex::new(cookies), sessions, counters };
+        let counters = Arc::default();
+        let port = RtpenginePort { settings, control, sessions, counters };
         Ok((Arc::new(port), reader))
     }
 
     /// What the port counted, and holds secured now.
     pub fn counters(&self) -> PortCounters {
         let secured_held = self.sessions(|sessions| sessions.secured_held());
-        PortCounters { secured_held, ..self.counters.snapshot() }
+        PortCounters { secured_held, ..self.counted() }
+    }
+
+    fn counted(&self) -> PortCounters {
+        self.counters.snapshot(self.control.counters())
     }
 
     /// The address the control socket is bound on.
     pub fn local_addr(&self) -> SocketAddr {
-        self.channel.local_addr()
+        self.control.local_addr()
     }
 
     /// The requests awaiting a reply now.
     pub fn pending(&self) -> usize {
-        self.channel.pending()
+        self.control.pending()
     }
 
     /// The commands the retry table holds a cookie for now.
     pub fn retries(&self) -> usize {
-        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.len()
+        self.control.retries()
     }
 
     /// What the relay holds of session `session`.
@@ -178,8 +167,8 @@ impl RtpenginePort {
         if let Ok(queried) = raw.and_then(|raw| self.queried_in(&raw)) {
             return Ok(queried);
         }
-        self.channel.until_closed().await;
-        Err(AnchorRefused(CLOSED.to_owned()))
+        self.control.until_closed().await;
+        Err(AnchorRefused(NoReply::Closed.to_string()))
     }
 
     fn queried_in(&self, raw: &[u8]) -> Result<Queried, Unreachable> {
@@ -202,19 +191,12 @@ impl RtpenginePort {
         Unreachable(format!("rtpengine reply unreadable: {why}"))
     }
 
-    fn mint(&self) -> Cookie {
-        LOCKS.mutex(&self.cookies, "rtpengine_cookies").mint.mint()
-    }
-
     async fn exchange_fresh(
         &self,
         request: &Request,
         patience: Patience,
-    ) -> Result<Zeroizing<Vec<u8>>, Unreachable> {
-        let cookie = self.mint();
-        let body = Zeroizing::new(request.body());
-        let reply = self.channel.exchange(&cookie, &body, patience).await;
-        reply.map_err(unreachable)
+    ) -> Result<Reply, Unreachable> {
+        self.control.exchange(request, patience).await.map_err(unreachable)
     }
 
     /// The media address of `interface`, the default one for `None`, and
@@ -273,8 +255,8 @@ impl RtpenginePort {
         if let Some(granted) = raw.ok().and_then(|raw| self.granted(&raw, read)) {
             return granted;
         }
-        self.channel.until_closed().await;
-        Err(AnchorRefused(CLOSED.to_owned()))
+        self.control.until_closed().await;
+        Err(AnchorRefused(NoReply::Closed.to_string()))
     }
 
     /// The sides of a session that secures nothing.
@@ -298,17 +280,8 @@ impl RtpenginePort {
         session: &str,
         slot: Slot,
         request: &Request,
-    ) -> Result<Zeroizing<Vec<u8>>, Unreachable> {
-        let body = Zeroizing::new(request.body());
-        let cookie = {
-            let mut cookies = LOCKS.mutex(&self.cookies, "rtpengine_cookies");
-            let Cookies { mint, retries, started } = &mut *cookies;
-            retries.cookie(session, slot, &body, started.elapsed(), mint)
-        };
-        let raw = self.channel.exchange(&cookie, &body, Patience::Bounded).await;
-        let raw = raw.map_err(unreachable)?;
-        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.settle(session, slot, &cookie);
-        Ok(raw)
+    ) -> Result<Reply, Unreachable> {
+        self.control.command(session, slot, request).await.map_err(unreachable)
     }
 
     /// `request`, an `offer` or an `answer`, stating the settings' callback
@@ -321,7 +294,7 @@ impl RtpenginePort {
     }
 
     pub(crate) fn forget(&self, session: &str) {
-        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.forget(session);
+        self.control.forget(session);
     }
 
     /// The retry cookies of `session` go when this is dropped.
@@ -469,7 +442,7 @@ impl AnchorPort for RtpenginePort {
 
     async fn probe(&self) -> Result<Probe, Unreachable> {
         let held = self.list().await?;
-        let counters = self.counters.snapshot();
+        let counters = self.counted();
         Ok(Probe { held, granted: counters.granted, released: counters.released })
     }
 
@@ -484,10 +457,7 @@ impl AnchorPort for RtpenginePort {
 
 /// The port's answer to an exchange that gave no reply.
 fn unreachable(no_reply: NoReply) -> Unreachable {
-    match no_reply {
-        NoReply::Silent => Unreachable("rtpengine did not answer".to_owned()),
-        NoReply::Closed => Unreachable(CLOSED.to_owned()),
-    }
+    Unreachable(no_reply.to_string())
 }
 
 pub(crate) fn side_of(side: AnchorSideId) -> Side {

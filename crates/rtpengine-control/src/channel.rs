@@ -16,30 +16,29 @@ use std::time::Duration;
 use lock_poison::Recoveries;
 use rtpengine_ng::{frame, Cookie};
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use task_restart::Restarts;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::counters::Counters;
-use crate::settings::Settings;
-use crate::supervise::{READER, RESTARTS};
+use crate::settings::ControlSettings;
 
 /// The locks of this crate.
-pub(crate) static LOCKS: Recoveries<3> =
-    Recoveries::new(["rtpengine_pending", "rtpengine_cookies", "rtpengine_grants"]);
+pub(crate) static LOCKS: Recoveries<2> =
+    Recoveries::new(["rtpengine_pending", "rtpengine_cookies"]);
 
 /// The replies queued on the endpoint and not yet read, at most.
 const QUEUE_MAX: usize = 1_024;
 
-/// The reason every request is refused once the channel is closed.
-pub(crate) const CLOSED: &str = "rtpengine control channel closed";
-
 /// Why an exchange gave no reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoReply {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NoReply {
     /// No reply came within the bound, or the pending bound was reached.
+    #[error("rtpengine did not answer")]
     Silent,
     /// The channel's endpoint closed: no reply can come.
+    #[error("rtpengine control channel closed")]
     Closed,
 }
 
@@ -52,7 +51,7 @@ enum Registered {
 
 /// How long a request waits for its reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Patience {
+pub enum Patience {
     /// Up to the settings' send bound.
     Bounded,
     /// As long as it is awaited.
@@ -63,7 +62,7 @@ pub(crate) enum Patience {
 type Pending = BTreeMap<String, (u64, oneshot::Sender<Reply>)>;
 
 /// A reply's datagram, wiped on drop: it may hold a key.
-type Reply = Zeroizing<Vec<u8>>;
+pub type Reply = Zeroizing<Vec<u8>>;
 
 /// The control channel.
 pub(crate) struct Channel {
@@ -81,23 +80,28 @@ pub(crate) struct Channel {
 impl Channel {
     /// The channel `settings` state, bound on `net`, and the task reading
     /// its replies, spawned on the runtime this is called on and made again
-    /// after a run that panics ([`task_restart::spawn_restarting`]). The task
-    /// ends when the endpoint closes, the channel closed with it.
-    pub(crate) async fn start(
+    /// after a run that panics ([`task_restart::spawn_restarting`]), counted in
+    /// `restarts` under `name`. The task ends when the endpoint closes, the
+    /// channel closed with it.
+    pub(crate) async fn start<const N: usize>(
         net: &dyn SignalingNetwork,
-        settings: &Settings,
+        settings: &ControlSettings,
         counters: Arc<Counters>,
+        restarts: &'static Restarts<N>,
+        name: &'static str,
     ) -> Result<(Arc<Channel>, JoinHandle<()>), BindError> {
         let endpoint = net.bind_udp(BindUdpOpts::new(settings.bind, QUEUE_MAX)).await?;
-        Ok(Self::over(endpoint, settings, counters))
+        Ok(Self::over(endpoint, settings, counters, restarts, name))
     }
 
     /// The channel on `endpoint` and the task reading its replies
     /// ([`start`](Self::start)).
-    fn over(
+    fn over<const N: usize>(
         endpoint: Box<dyn UdpEndpoint>,
-        settings: &Settings,
+        settings: &ControlSettings,
         counters: Arc<Counters>,
+        restarts: &'static Restarts<N>,
+        name: &'static str,
     ) -> (Arc<Channel>, JoinHandle<()>) {
         let channel = Arc::new(Channel {
             endpoint: Arc::from(endpoint),
@@ -111,7 +115,7 @@ impl Channel {
             closed: watch::Sender::new(false),
         });
         let run = channel.clone();
-        let reader = task_restart::spawn_restarting(&RESTARTS, READER, move || run.clone().read());
+        let reader = task_restart::spawn_restarting(restarts, name, move || run.clone().read());
         (channel, reader)
     }
 
@@ -318,14 +322,13 @@ mod slow_poll_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
-
     use rtpengine_ng::CookieMint;
     use sip_net_testkit::SimulatedSignalingNetwork;
 
     use super::*;
 
-    const MEDIA: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+    /// The restarts of the tests' reader.
+    pub(super) static RESTARTS: Restarts<1> = Restarts::new(["reader"]);
 
     #[tokio::test(start_paused = true)]
     async fn a_dispatch_that_panics_in_the_read_drops_its_datagram_counted_logged_once() {
@@ -334,9 +337,10 @@ mod tests {
         let control: SocketAddr = "198.51.100.7:12000".parse().unwrap();
         let bind: SocketAddr = "198.51.100.1:41000".parse().unwrap();
         let relay = net.bind_udp(BindUdpOpts::new(control, 8)).await.unwrap();
-        let settings = Settings::new("pair-1", control, bind, "node-a", "main", MEDIA);
+        let settings = ControlSettings::new(control, bind, "node-a");
         let counters = Arc::new(Counters::default());
-        let (channel, reader) = Channel::start(&net, &settings, counters.clone()).await.unwrap();
+        let (channel, reader) =
+            Channel::start(&net, &settings, counters.clone(), &RESTARTS, "reader").await.unwrap();
         reader.abort();
         tokio::task::yield_now().await;
         let probe = |channel: &Channel, src: SocketAddr, raw: &[u8]| {

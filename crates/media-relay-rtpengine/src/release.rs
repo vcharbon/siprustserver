@@ -4,8 +4,7 @@ use b2bua::anchor::{
     Answer, Reported, RtpStatistics, SessionReport, SideReport, SideStatistics, SourceStatistics,
     StreamStatistics, Tally, Unreachable,
 };
-use rtpengine_ng::bencode::DecodeError;
-use rtpengine_ng::frame::{Frame, FrameError};
+use rtpengine_control::released_frame;
 use rtpengine_ng::heard::{heard, Heard};
 use rtpengine_ng::reply::{self, Count, Outcome, Statistics, TagStatistics, NOT_FOUND};
 use rtpengine_ng::{Request, Slot};
@@ -58,17 +57,6 @@ impl RtpenginePort {
     /// ([`Sessions::releasing`](crate::sessions::Sessions::releasing)).
     pub(crate) fn releasing(&self, session: &str) {
         self.sessions(|sessions| sessions.releasing(session));
-    }
-}
-
-/// The frame of a `delete` reply, its SSRC table passed over, and its
-/// statistics too when they hold more values than the reader reads.
-fn released_frame(raw: &[u8]) -> Result<Frame<'_>, FrameError> {
-    match reply::read_passing(raw, reply::NOT_READ) {
-        Err(FrameError::Body(DecodeError::TooManyItems)) => {
-            reply::read_passing(raw, reply::STATISTICS_PASSED)
-        }
-        read => read,
     }
 }
 

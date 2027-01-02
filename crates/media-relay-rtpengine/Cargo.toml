@@ -21,9 +21,10 @@ b2bua = { path = "../b2bua", features = ["media"] }
 # The relay's callbacks heard on the host's HTTP transport seam.
 http-net = { path = "../http-net" }
 lock-poison = { path = "../lock-poison" }
+rtpengine-control = { path = "../rtpengine-control" }
 rtpengine-ng = { path = "../rtpengine-ng" }
 sip-net = { path = "../sip-net" }
-# The reader of the replies is taken up by any free thread.
+# The confirmer of the callbacks ends with its listener.
 shared-loop = { path = "../shared-loop" }
 srtp = { path = "../srtp" }
 task-restart = { path = "../task-restart" }
@@ -45,6 +46,4 @@ scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 # The handle a command names a key by.
 sip-message = { path = "../sip-message", features = ["media"] }
-# The reply reader beside a slow poll of its runtime, on real threads.
-shared-loop = { path = "../shared-loop", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }

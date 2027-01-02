@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use rtpengine_control::ControlSettings;
+
 /// The relay and the bounds of the port that drives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -88,23 +90,29 @@ impl Settings {
         media: IpAddr,
     ) -> Self {
         let interface = interface.into();
+        let ControlSettings {
+            control,
+            bind,
+            instance,
+            retransmits,
+            send_bound,
+            pending_max,
+            retry_max,
+            retry_lifetime,
+        } = ControlSettings::new(control, bind, instance);
         Self {
             pair: pair.into(),
             control,
             bind,
-            instance: instance.into(),
+            instance,
             default_interface: interface.clone(),
             media: BTreeMap::from([(interface, media)]),
-            retransmits: vec![
-                Duration::from_millis(100),
-                Duration::from_millis(200),
-                Duration::from_millis(400),
-            ],
-            send_bound: Duration::from_millis(900),
+            retransmits,
+            send_bound,
             list_limit: 1_000,
-            pending_max: 1_024,
-            retry_max: 4_096,
-            retry_lifetime: Duration::from_secs(40),
+            pending_max,
+            retry_max,
+            retry_lifetime,
             granted_max: 16_384,
             callback: None,
         }
@@ -121,19 +129,27 @@ impl Settings {
         Self { callback: Some(ip), ..self }
     }
 
+    /// What these settings state of the control channel.
+    pub(crate) fn channel(&self) -> ControlSettings {
+        ControlSettings {
+            control: self.control,
+            bind: self.bind,
+            instance: self.instance.clone(),
+            retransmits: self.retransmits.clone(),
+            send_bound: self.send_bound,
+            pending_max: self.pending_max,
+            retry_max: self.retry_max,
+            retry_lifetime: self.retry_lifetime,
+        }
+    }
+
     /// Why these settings cannot drive a relay, if they cannot.
     pub fn refusal(&self) -> Option<String> {
         let mut refusals = Vec::new();
         if self.pair.is_empty() {
             refusals.push("the pair name is empty".to_owned());
         }
-        if !rtpengine_ng::cookie::is_tag(&self.instance) {
-            refusals.push(format!(
-                "the instance tag {:?} is not 1 to {} ASCII letters, digits, '-' or '_'",
-                self.instance,
-                rtpengine_ng::cookie::MAX_TAG
-            ));
-        }
+        refusals.extend(self.channel().refusals());
         if !self.media.contains_key(&self.default_interface) {
             refusals.push(format!(
                 "the default interface {:?} has no media address",
@@ -147,15 +163,6 @@ impl Settings {
         if self.callback.as_ref().is_some_and(unspecified) {
             refusals.push("the callback address is unspecified".to_owned());
         }
-        if self.control.port() == 0 || unspecified(&self.control.ip()) {
-            refusals.push(format!("the control address {} is no destination", self.control));
-        }
-        if self.retransmits.iter().any(Duration::is_zero) {
-            refusals.push("a wait between sends is zero".to_owned());
-        }
-        if self.send_bound.is_zero() {
-            refusals.push("the send bound is zero".to_owned());
-        }
         if self.list_limit == 0 {
             refusals.push("the list limit is zero".to_owned());
         }
@@ -166,15 +173,6 @@ impl Settings {
                 self.list_limit,
                 rtpengine_ng::reply::LIST_LIMIT_MAX
             ));
-        }
-        if self.pending_max == 0 {
-            refusals.push("the pending bound is zero".to_owned());
-        }
-        if self.retry_max == 0 {
-            refusals.push("the retry table bound is zero".to_owned());
-        }
-        if self.retry_lifetime.is_zero() {
-            refusals.push("the retry cookies' lifetime is zero".to_owned());
         }
         if self.granted_max == 0 {
             refusals.push("the bound of the sessions remembered granted is zero".to_owned());

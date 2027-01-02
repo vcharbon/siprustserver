@@ -2,7 +2,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The port's live counters.
+use rtpengine_control::ControlCounters;
+
+/// The port's live counters, beside those of its control channel.
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     pub(crate) granted: AtomicU64,
@@ -11,17 +13,9 @@ pub(crate) struct Counters {
     pub(crate) miskeyed: AtomicU64,
     pub(crate) unaddressed: AtomicU64,
     pub(crate) warnings: AtomicU64,
-    pub(crate) retransmits: AtomicU64,
-    pub(crate) foreign: AtomicU64,
-    pub(crate) malformed: AtomicU64,
-    pub(crate) orphans: AtomicU64,
     pub(crate) unreadable: AtomicU64,
-    pub(crate) pending_full: AtomicU64,
-    pub(crate) send_errors: AtomicU64,
     pub(crate) lists_cut: AtomicU64,
     pub(crate) reports_unread: AtomicU64,
-    pub(crate) dispatch_panics: AtomicU64,
-    pub(crate) channel_closed: AtomicU64,
 }
 
 /// What the port counted since it started, and the secured sessions it holds.
@@ -79,7 +73,7 @@ impl Counters {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn snapshot(&self) -> PortCounters {
+    pub(crate) fn snapshot(&self, control: ControlCounters) -> PortCounters {
         let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         PortCounters {
             granted: read(&self.granted),
@@ -88,17 +82,17 @@ impl Counters {
             miskeyed: read(&self.miskeyed),
             unaddressed: read(&self.unaddressed),
             warnings: read(&self.warnings),
-            retransmits: read(&self.retransmits),
-            foreign: read(&self.foreign),
-            malformed: read(&self.malformed),
-            orphans: read(&self.orphans),
+            retransmits: control.retransmits,
+            foreign: control.foreign,
+            malformed: control.malformed,
+            orphans: control.orphans,
             unreadable: read(&self.unreadable),
-            pending_full: read(&self.pending_full),
-            send_errors: read(&self.send_errors),
+            pending_full: control.pending_full,
+            send_errors: control.send_errors,
             lists_cut: read(&self.lists_cut),
             reports_unread: read(&self.reports_unread),
-            dispatch_panics: read(&self.dispatch_panics),
-            channel_closed: read(&self.channel_closed),
+            dispatch_panics: control.dispatch_panics,
+            channel_closed: control.channel_closed,
             secured_held: 0,
         }
     }

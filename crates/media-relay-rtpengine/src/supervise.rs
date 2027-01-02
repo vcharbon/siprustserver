@@ -1,8 +1,8 @@
 //! The crate's restarted long-lived tasks (ADR-0051 §5): the reply reader,
 //! whose state (the endpoint, the requests awaiting a reply) lives in the
-//! channel a new run takes over, and the callbacks' confirmer, whose queue
-//! a new run takes over; a run of either that panics is counted under its
-//! name and made again.
+//! control channel a new run takes over, and the callbacks' confirmer, whose
+//! queue a new run takes over; a run of either that panics is counted under
+//! its name and made again.
 
 use task_restart::Restarts;
 

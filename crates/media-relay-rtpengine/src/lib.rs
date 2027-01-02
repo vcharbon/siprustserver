@@ -53,7 +53,6 @@
     )
 )]
 
-mod channel;
 mod confirm;
 mod counters;
 mod listener;

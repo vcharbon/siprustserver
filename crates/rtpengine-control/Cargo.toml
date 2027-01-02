@@ -1,0 +1,33 @@
+[package]
+name = "rtpengine-control"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A process's side of an rtpengine relay's NG control protocol, with no call engine: one UDP endpoint toward the relay through `sip-net`'s network seam, every request retransmitted on a schedule under one cookie, a retry of an equal command given its cookie again, each reply handed to its request by its cookie, the endpoint's close failing every request at once."
+
+[package.metadata.purity]
+tier = "shell"
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[dependencies]
+lock-poison = { path = "../lock-poison" }
+rtpengine-ng = { path = "../rtpengine-ng" }
+sip-net = { path = "../sip-net" }
+task-restart = { path = "../task-restart" }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+observe-testkit = { path = "../observe-testkit" }
+# The reply reader beside a slow poll of its runtime, on real threads.
+shared-loop = { path = "../shared-loop", features = ["testkit"] }
+sip-net-testkit = { path = "../sip-net-testkit" }
+tokio = { workspace = true, features = ["test-util"] }

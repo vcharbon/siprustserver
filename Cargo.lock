@@ -3071,6 +3071,7 @@ dependencies = [
  "http-net-testkit",
  "lock-poison",
  "observe-testkit",
+ "rtpengine-control",
  "rtpengine-ng",
  "scenario-harness",
  "shared-loop",
@@ -4423,6 +4424,23 @@ dependencies = [
  "proptest",
  "thiserror 2.0.21",
  "wire-mutations",
+]
+
+[[package]]
+name = "rtpengine-control"
+version = "0.1.0"
+dependencies = [
+ "lock-poison",
+ "observe-testkit",
+ "rtpengine-ng",
+ "shared-loop",
+ "sip-net",
+ "sip-net-testkit",
+ "task-restart",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]
