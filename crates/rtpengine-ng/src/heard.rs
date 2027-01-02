@@ -42,8 +42,12 @@ pub struct Reported {
 
 /// What the caller's tag and the callee's sent; `None`: no such tag.
 pub fn heard(body: &Dict<'_>) -> (Option<Heard>, Option<Heard>) {
-    let _ = (body, side);
-    (None, None)
+    let signalled = body.get("last signal").and_then(Value::as_int);
+    let of = |tag| {
+        let tag = body.get("tags")?.as_dict()?.get(tag)?.as_dict()?;
+        Some(side(tag, signalled))
+    };
+    (of(CALLER_TAG), of(CALLEE_TAG))
 }
 
 fn side(tag: &Dict<'_>, signalled: Option<i64>) -> Heard {

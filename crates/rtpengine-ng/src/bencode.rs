@@ -169,7 +169,7 @@ pub fn decode_passing_within<'a>(
     if input.len() > MAX_INPUT {
         return Err(DecodeError::TooLong(input.len()));
     }
-    let mut reader = Reader { input, at: 0, items: 0, within: within.get(..0).unwrap_or_default() };
+    let mut reader = Reader { input, at: 0, items: 0, within };
     let depth = Depth::new(MAX_DEPTH);
     let value = if reader.peek()? == b'd' {
         reader.charge()?;
