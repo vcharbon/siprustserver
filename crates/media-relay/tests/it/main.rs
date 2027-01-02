@@ -19,6 +19,7 @@ mod by_hand;
 mod door;
 mod endless;
 mod expire;
+mod figures;
 mod granted;
 mod held_reports;
 mod inactivity;

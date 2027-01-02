@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use media_relay_core::{
     AllocateError, Component, ConfigError, Crossing, Directory, ExpectFarError, FarAddress,
     Interface, InterfaceId, LocalPort, MediaSessions, Place, PortPair, RelayConfig, SessionId,
-    Side,
+    Side, SideCounters,
 };
 
 use crate::support::{addr, at_ms, ALICE, INACTIVITY, RTP_LEN, SESSION};
@@ -119,4 +119,39 @@ fn no_side_is_stated_at_an_ip_of_any_interface() {
         let refused = media.expect_far(SESSION, Side::A, FarAddress::new(own), at_ms(0));
         assert_eq!(refused, Err(ExpectFarError::OwnAddress(own)));
     }
+}
+
+#[test]
+fn what_an_interfaces_sides_count_is_its_own_and_stays_when_they_go() {
+    let config = relay_on([interface("west", V4, 30000, 4), interface("east", V6, 30000, 4)]);
+    let config = config.unwrap();
+    let east = config.interface_named("east").unwrap();
+    let mut media = MediaSessions::new(config);
+    let (closed, forgotten) = (SessionId(1), SessionId(2));
+    for (session, rtp) in [(closed, 30000), (forgotten, 30002)] {
+        let pair = PortPair { rtp, rtcp: rtp + 1 };
+        media.open_side(session, Side::A, pair.on(InterfaceId::FIRST), at_ms(0));
+        media.open_side(session, Side::B, pair.on(east), at_ms(0));
+        for (side, far) in [(Side::A, ALICE), (Side::B, BOB_V6)] {
+            media.expect_far(session, side, FarAddress::new(addr(far)), at_ms(0)).unwrap();
+        }
+        for (side, far, times) in [(Side::A, ALICE, 3), (Side::B, BOB_V6, 1)] {
+            let place = Place { session, side, component: Component::Rtp };
+            for _ in 0..times {
+                media.cross(place, addr(far), &[0x80; RTP_LEN], &mut Vec::new(), at_ms(1));
+            }
+        }
+    }
+    let crossed = |media: &MediaSessions| -> Vec<[u64; 4]> {
+        let of = |on: &SideCounters| {
+            [on.received.packets, on.received.bytes, on.sent.packets, on.sent.bytes]
+        };
+        media.traffic().iter().map(of).collect()
+    };
+    let len = RTP_LEN as u64;
+    let both = [[6, 6 * len, 2, 2 * len], [2, 2 * len, 6, 6 * len]];
+    assert_eq!(crossed(&media), both);
+    media.close(closed);
+    media.forget(forgotten);
+    assert_eq!(crossed(&media), both, "with no session held");
 }

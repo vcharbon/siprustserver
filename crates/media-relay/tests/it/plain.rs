@@ -45,6 +45,8 @@ pub struct Costs {
     pub panics_binding: Option<u16>,
     /// A port whose first datagram panics as it is read.
     pub panics_reading: Option<u16>,
+    /// A port whose counters panic as they are read.
+    pub panics_counting: Option<u16>,
     /// A port whose endpoint receives nothing from its first datagram on.
     pub deaf: Option<u16>,
     /// Every bind is refused, for want of a file descriptor.
@@ -139,6 +141,8 @@ impl UdpEndpoint for CostlyEndpoint {
         self.inner.queue_max()
     }
     fn counters(&self) -> UdpEndpointCounters {
+        let port = self.inner.local_addr().port();
+        assert_ne!(self.costs.panics_counting, Some(port), "the count made to panic");
         self.inner.counters()
     }
 }

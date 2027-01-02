@@ -8,8 +8,8 @@ use std::time::Duration;
 use alloc_counter::{events_on_this_thread, measure, CountingAlloc};
 use media_relay_core::{
     Component, Crossing, DropReason, FarAddress, FarKeys, InterfaceId, MediaSessions, OurKey,
-    Place, PortPair, RelayConfig, SessionId, Side, SideSecurity, Unsealed, HEARD_KEYS, MAX_SOURCES,
-    PARTY_SOURCES, SENT_SOURCES,
+    Place, PortPair, RelayConfig, SessionId, Side, SideCounters, SideSecurity, Unsealed,
+    HEARD_KEYS, MAX_SOURCES, PARTY_SOURCES, SENT_SOURCES,
 };
 use srtp::{MasterKey, Protector, Suite};
 
@@ -144,7 +144,8 @@ fn the_sources_of_a_key_of_ours_take_640_kib_at_most() {
 fn the_sources_heard_at_a_side_take_3_5_mib_at_most() {
     let suite = Suite::AeadAes256Gcm;
     let (mut media, cost) = measure(|| sessions(Some(suite)));
-    assert!(cost.bytes < 16 * 1_024, "two sides under a key each way: {} bytes", cost.bytes);
+    let session = cost.bytes - std::mem::size_of::<SideCounters>();
+    assert!(session < 16 * 1_024, "two sides under a key each way: {session} bytes");
     let place = Place { session: ID, side: Side::A, component: Component::Rtp };
     let [src, _] = addresses();
     let mut room = Vec::with_capacity(1_024);
