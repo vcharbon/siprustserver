@@ -43,7 +43,8 @@ call-context layers and to the SIP generators, not to a test interpreter.
   `Clock::test_at(0)`. `seq` remains the ordering authority; the decorators'
   anomaly `at_ms` and the fabric's undeliverable-packet stamp (neither rendered
   as a timeline) keep the wall-clock `time::now_ms()`. A packet's `arrived` is
-  a `tokio::time::Instant`: behaviour reads it, no report does.
+  a `tokio::time::Instant`: behaviour and the trace's pairing read it, no report
+  renders it.
 
 ## The fluent dialog builder (added 2026-05-31)
 
