@@ -249,8 +249,8 @@ pub(super) fn take_in_again(ctx: &RouterCtx, event: CallEvent, received: Instant
 }
 
 /// When the foreign INVITE copy `event`, taken in again once its worker's
-/// death was confirmed or its start bound passed, was first received here;
-/// forgotten once read.
+/// death was confirmed or its wait for that worker ended, was first received
+/// here; forgotten once read.
 pub(super) fn reentered_receipt(ctx: &RouterCtx, event: &CallEvent) -> Option<Instant> {
     let key = receipt_key(event)?;
     locked(&ctx.dead_verdicts.receipts, DEAD_VERDICTS).remove(&key)

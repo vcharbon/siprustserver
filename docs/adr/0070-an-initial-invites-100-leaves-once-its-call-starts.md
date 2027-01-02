@@ -89,15 +89,16 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
   follows the proxy's memo to the same worker while the proxy reads it alive or slow
   (ADR-0069): the probe is answered on the router loop, so a wedged loop reads dead past the
   probe's threshold.
-- Retransmissions of a new INVITE become ordinary under load: a call slower than T1 to its
-  creation write is retransmitted. A copy rewrites its own entry in the proxy's retransmission
-  memo and adds none. A memo sized for the call rate (`calls_per_second` of its bounds) keeps
-  the entry to Timer B. Past that rate the memo forgets its oldest writes first: the defaults,
-  sized for 109 calls/s, keep an entry about 4.4 s after its last write at 1000 calls/s. A copy
-  after a longer Timer A gap (the copies at 15.5 s and 31.5 s) is then placed as a new call,
-  which may ring a callee the previous hop already rerouted to.
-- The copies of a call whose primary died before its turn go to the cookie's backup, which
-  answers the bare 503 once the start bound has passed.
+- Under load a new INVITE is retransmitted when its creation write is slower than T1. A copy
+  rewrites its own entry in the proxy's retransmission memo and adds none. A memo sized for the
+  call rate (`calls_per_second` of its bounds) keeps the entry to Timer B. Past that rate the
+  memo forgets its oldest writes first: the defaults, sized for 109 calls/s, keep an entry
+  about 4.4 s after its last write at 1000 calls/s. A copy after a longer Timer A gap (the
+  copies at 15.5 s and 31.5 s) is then placed as a new call, which may ring a callee the
+  previous hop already rerouted to.
+- The copies of a call whose primary died before its turn go to the cookie's backup. It answers
+  the bare 503 at once when the primary's replication address refuses a connect begun since it
+  received the copy: that process is gone. Else, once the start bound has passed.
 - A caller who heard her 100 and whose worker dies during the consult gets the bare 503 when
   the re-ask starts past the start bound (item 4).
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable
@@ -108,10 +109,8 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 
 ## Rejected
 
-- **No fallback 100.** A call with no backup, or whose backup never answers, would draw no
-  100 from a worker serving it.
-- **The fallback at the call's creation.** It would arm before the creation write is offered
-  and before the decision request, so a worker that never reaches the request would still say
-  it works on the call.
+- **No fallback 100.** A call whose backup is absent or silent would draw no 100.
+- **The fallback at the call's creation.** It would arm before the decision request: a worker
+  that never reaches it would still say it works on the call.
 - **A start bound counted from the turn's start.** The caller's silence runs from the
   INVITE's receipt, and so does the previous hop's timer.
