@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, MediaRecord, MediaRecordSink,
-    Open, Probe, RecordRefused, SessionEnd, SideMedia, SideRecord, SideReport, Tally, Unreachable,
-    DEFAULT_RECORD_BOUND,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, MediaProfile, MediaRecord,
+    MediaRecordSink, Open, Probe, RecordRefused, SessionEnd, SideMedia, SideRecord, SideReport,
+    Tally, Unreachable, DEFAULT_RECORD_BOUND,
 };
 use b2bua::drain::DrainBounds;
 use b2bua_harness::{settle_until, B2buaSut};
@@ -75,10 +75,7 @@ fn the_record(sink: &Kept) -> MediaRecord {
 /// The datagrams `side`, whose media was in the clear, carried.
 fn in_the_clear(side: Option<SideRecord>) -> Option<SideReport> {
     side.map(|side| {
-        assert_eq!(
-            side.media,
-            SideMedia { direction: side.media.direction, ..SideMedia::default() }
-        );
+        assert_eq!((side.media.security, side.media.suite), (Some(MediaProfile::Rtp), None));
         SideReport { statistics: None, ..side.report }
     })
 }
@@ -402,8 +399,11 @@ async fn a_late_grant_leaves_a_second_record_of_the_same_incarnation_released() 
     assert_eq!(ends, [SessionEnd::NotHeld, SessionEnd::Released], "{records:#?}");
     assert_eq!(records[0].incarnation, records[1].incarnation);
     let nothing = SideReport::default();
-    let sides = (in_the_clear(records[1].caller.clone()), in_the_clear(records[1].callee.clone()));
-    assert_eq!(sides, (Some(nothing.clone()), Some(nothing)));
+    for side in [&records[1].caller, &records[1].callee] {
+        let side = side.as_ref().expect("the relay's report of it");
+        assert_eq!(side.media, SideMedia::default(), "nothing said of a side not known");
+        assert_eq!(SideReport { statistics: None, ..side.report.clone() }, nothing);
+    }
     let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
     assert_eq!((counts.sessions_opened, counts.releases()), (0, 2), "two releases, no opening");
     every_release_recorded(&anchored);

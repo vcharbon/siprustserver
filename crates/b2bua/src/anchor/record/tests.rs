@@ -58,8 +58,11 @@ fn started(sink: Arc<Kept>, bound: usize) -> Recorder {
     recorder
 }
 
+const RTP: SideMedia =
+    SideMedia { security: Some(MediaProfile::Rtp), suite: None, direction: None };
+
 const SRTP: SideMedia = SideMedia {
-    security: MediaProfile::Srtp,
+    security: Some(MediaProfile::Srtp),
     suite: Some(SrtpSuite::AeadAes128Gcm),
     direction: None,
 };
@@ -163,7 +166,7 @@ fn a_record_serialises_its_end_and_each_side() {
         at: 7,
         end: SessionEnd::NotHeld,
         answered_at: None,
-        caller: Some(SideRecord { report: report(1).caller.unwrap(), media: SideMedia::default() }),
+        caller: Some(SideRecord { report: report(1).caller.unwrap(), media: RTP }),
         callee: Some(SideRecord { report: SideReport::default(), media: SRTP }),
     };
     let json = serde_json::to_value(&record).unwrap();
@@ -232,7 +235,7 @@ fn a_record_serialises_what_the_relay_knows_of_a_side_and_no_more() {
     };
     let side = |statistics, direction| SideRecord {
         report: SideReport { statistics: Some(Box::new(statistics)), ..SideReport::default() },
-        media: SideMedia { direction: Some(direction), ..SideMedia::default() },
+        media: SideMedia { direction: Some(direction), ..RTP },
     };
     let record = MediaRecord {
         incarnation: "w0|c@h|t#k1".into(),

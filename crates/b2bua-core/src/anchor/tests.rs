@@ -144,7 +144,9 @@ fn an_anchored_call_owes_its_release_once() {
     let mut effects = HandlerEffects::new();
     AnchorObligation.settle(&call, &mut effects);
     AnchorObligation.settle(&call, &mut effects);
-    assert_eq!(commands(&effects), vec![AnchorCommand::Release(Release::new(session()))]);
+    let plain = SideMedia { security: Some(MediaProfile::Rtp), ..SideMedia::default() };
+    let release = Release { caller: plain, callee: plain, ..Release::new(session()) };
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release(release)]);
     assert_eq!(AnchorObligation.owed(&call).len(), 1);
 }
 
@@ -160,8 +162,9 @@ fn a_release_tells_the_answer_the_interfaces_and_the_directions() {
     granted.caller.far = Some(PartyAddress::Named);
     granted.caller.direction = Direction::SendOnly;
     grant_session(&mut call, PAIR, &granted);
-    let caller = SideMedia { direction: Some(Direction::SendOnly), ..SideMedia::default() };
-    let unanswered = Release { caller, interfaces: on, ..Release::new(session()) };
+    let plain = SideMedia { security: Some(MediaProfile::Rtp), ..SideMedia::default() };
+    let caller = SideMedia { direction: Some(Direction::SendOnly), ..plain };
+    let unanswered = Release { caller, callee: plain, interfaces: on, ..Release::new(session()) };
     assert_eq!(Release::of(&call), unanswered);
 
     let event = |event_type, timestamp| CdrEvent {

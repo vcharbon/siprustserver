@@ -8,9 +8,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use call::features::{MediaInterfaces, MediaSource, SrtpSuite};
+use call::helpers::caller_answered;
 use call::{Call, CdrEvent, CdrEventType};
 use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
+
+use crate::rules::crossed_cancel::CANCEL_CROSSING;
 
 use super::{anchor_of, session_name, AnchorSideId};
 
@@ -192,14 +195,15 @@ pub struct Release {
     pub session: String,
     pub caller: SideMedia,
     pub callee: SideMedia,
-    /// When the call was first answered, in epoch milliseconds; `None`: never.
+    /// When the call was first answered, in epoch milliseconds; `None`: its caller
+    /// never was, whatever a callee answered.
     pub answered_at: Option<i64>,
     /// The relay interface each side was asked on; `None`: the relay's choice.
     pub interfaces: MediaInterfaces,
 }
 
 impl Release {
-    /// The release of `session`, its sides in the clear.
+    /// The release of `session`, of whose sides nothing is known.
     pub fn new(session: impl Into<String>) -> Self {
         let (caller, callee) = (SideMedia::default(), SideMedia::default());
         let (answered_at, interfaces) = (None, MediaInterfaces::default());
@@ -211,12 +215,16 @@ impl Release {
         let anchor = anchor_of(call);
         let media = |side| anchor.as_ref().map(|anchor| anchor.side(side).media());
         let interface = |side| anchor.as_ref()?.side(side).interface.clone();
-        let answer = |event: &&CdrEvent| event.event_type == CdrEventType::Answer;
+        let answer = |event: &&CdrEvent| {
+            event.event_type == CdrEventType::Answer
+                && event.reason.as_deref() != Some(CANCEL_CROSSING)
+        };
+        let answered = caller_answered(call).then(|| call.cdr_events.iter().find(answer));
         Self {
             session: session_name(call).to_string(),
             caller: media(AnchorSideId::Caller).unwrap_or_default(),
             callee: media(AnchorSideId::Callee).unwrap_or_default(),
-            answered_at: call.cdr_events.iter().find(answer).map(|event| event.timestamp),
+            answered_at: answered.flatten().map(|event| event.timestamp),
             interfaces: MediaInterfaces {
                 caller: interface(AnchorSideId::Caller),
                 callee: interface(AnchorSideId::Callee),
@@ -228,7 +236,9 @@ impl Release {
 /// How the media of a side stood as its session was released.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SideMedia {
-    pub security: MediaProfile,
+    /// `None`: not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<MediaProfile>,
     /// The suite a secured side's party last spoke under, where it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suite: Option<SrtpSuite>,
@@ -238,10 +248,9 @@ pub struct SideMedia {
 }
 
 /// Whether a side's media is in the clear.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaProfile {
-    #[default]
     Rtp,
     Srtp,
 }

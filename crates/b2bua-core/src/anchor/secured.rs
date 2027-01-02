@@ -280,11 +280,11 @@ impl AnchorSide {
     /// How the side's media stands.
     pub(super) fn media(&self) -> SideMedia {
         let direction = self.far.map(|_| self.direction);
-        let plain = SideMedia { direction, ..SideMedia::default() };
+        let plain = SideMedia { security: Some(MediaProfile::Rtp), suite: None, direction };
         let Some(secured) = &self.secured else { return plain };
         let spoken = secured.spoken.map(|spoken| spoken.suite);
         let suite = spoken.or_else(|| secured.in_use.map(|line| line.suite));
-        SideMedia { security: MediaProfile::Srtp, suite, direction }
+        SideMedia { security: Some(MediaProfile::Srtp), suite, direction }
     }
 }
 

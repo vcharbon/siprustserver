@@ -196,7 +196,7 @@ async fn the_record_of_a_call_on_hold_tells_what_each_party_sent_and_last_stated
     assert!(record.answered_at.unwrap() < record.at);
     let (caller, callee) = sides(record);
     let stated = |direction| SideMedia {
-        security: MediaProfile::Rtp,
+        security: Some(MediaProfile::Rtp),
         suite: None,
         direction: Some(direction),
     };

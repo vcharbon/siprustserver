@@ -270,7 +270,7 @@ notices go to the worker their notice address names
 What one relay session carried and how its release ended
 (`b2bua::anchor::MediaRecord`): the session's name, which is the call's
 incarnation as its CDR carries it, the relay pair, the instant on the
-worker's clock, how it ended (`SessionEnd`), when the call was first answered,
+worker's clock, how it ended (`SessionEnd`), when its caller was first answered,
 and each side's received and sent packets and bytes, its statistics
 (`b2bua::anchor::SideStatistics`) as far as the relay knows them, a figure it
 does not know left out, and how its media stood (`SideMedia`). The release ends

@@ -12,6 +12,10 @@ use sip_message::SipHeader;
 use super::stated_headers;
 use crate::config::B2buaConfig;
 
+/// The CDR's reason of the answer of a callee whose INVITE was cancelled, and of that
+/// BYE: no answer of the caller's.
+pub(crate) const CANCEL_CROSSING: &str = "cancel_crossing";
+
 /// The `Reason` lines (RFC 3326 §2) of that BYE on `leg`: the ones the CANCEL this
 /// stack sent its INVITE carried; where it sent none or it stated none, the
 /// deployment's default own cause, whatever ended the call, a CANCEL stating no
