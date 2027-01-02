@@ -1,12 +1,12 @@
 //! Each 18x a destination sent reaches the caller (RFC 3261 §16.7 step 5),
-//! judged on a call's wire alone, at the system ([`judge`]). A lane judges the
-//! calls whose system was asked neither to hide nor to change an 18x.
+//! judged on a call's wire alone, at the system ([`judge`]). A system asked to
+//! hide or change them owes the caller one ([`Asked`]).
 //!
-//! A reliable 18x (RFC 3262) is owed on every network, and so is any 18x of a
-//! call that lost no datagram. An unreliable one nobody repeats: on a call that
-//! lost a datagram it is held to the run's share ([`Tolerated`]). An 18x the
-//! network lost on either side of the system was relayed as far as the system
-//! could, and is never one missing.
+//! A reliable 18x (RFC 3262) is owed on every network, and so is any 18x that
+//! reached the system before its call lost a datagram. An unreliable one nobody
+//! repeats: past a loss it is held to the run's share ([`Tolerated`]). An 18x
+//! the network lost on either side of the system was relayed as far as the
+//! system could, and is never one missing.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -21,7 +21,7 @@ pub const RELAYED_18X: &str = "relayed_18x";
 /// The share of a run's owed unreliable 18x, percent, its lossy calls may
 /// miss.
 const SHARE_PCT: u64 = 2;
-/// The missing ones that fail no run, whatever their share.
+/// The missing ones that fail no run of several calls, whatever their share.
 const FLOOR: usize = 2;
 
 /// What the system was asked to do with the 18x of a call.
@@ -41,12 +41,12 @@ pub struct Relayed {
     pub owed: u64,
     /// The missing ones the call fails for.
     pub breaches: Vec<Finding>,
-    /// The unreliable ones of a call that lost a datagram.
+    /// The unreliable ones that came once the call had lost a datagram.
     pub tolerated: Tolerated,
 }
 
-/// The unreliable 18x of a run's calls that lost a datagram: how many were
-/// owed, and a finding for each one the system never relayed.
+/// The unreliable 18x that came once their call had lost a datagram: how many
+/// were owed, and a finding for each one the system never relayed.
 #[derive(Debug, Clone, Default)]
 pub struct Tolerated {
     pub owed: u64,
@@ -62,17 +62,22 @@ impl Tolerated {
 
     /// How many a run tolerated, as it states it.
     pub fn line(&self) -> String {
-        String::new()
+        let missing = self.missing.len();
+        format!(
+            "{missing} of {} un-PRACKed 18x kept by the system, tolerated under {SHARE_PCT} %",
+            self.owed
+        )
     }
 
     /// What the run of `calls` calls fails for: nothing while the missing ones
     /// stay within the share tolerated, every one of them past it.
-    pub fn breaches(self, _calls: u64) -> Vec<Finding> {
+    pub fn breaches(self, calls: u64) -> Vec<Finding> {
         let missing = self.missing.len();
-        if missing <= FLOOR || missing as u64 * 100 <= self.owed * SHARE_PCT {
+        let floor = if calls == 1 { 0 } else { FLOOR };
+        if missing <= floor || missing as u64 * 100 <= self.owed * SHARE_PCT {
             return Vec::new();
         }
-        let share = format!("{missing} of {} on the calls that lost a datagram", self.owed);
+        let share = format!("{missing} of {} that came past a loss", self.owed);
         let of_run = |f: Finding| Finding {
             clause: "unrelayed_share".into(),
             observed: f.observed.map(|observed| format!("{observed}; {share}")),
@@ -82,40 +87,49 @@ impl Tolerated {
     }
 }
 
-/// What the system at `sut` did with the 18x of the finished call `sent`, a
-/// datagram taking `transit_ms` from one end to the other.
+/// What the system at `sut` did with the 18x of the finished call `sent`, as
+/// it was `asked`, a datagram taking `transit_ms` from one end to the other.
 pub fn judge(sent: &[Datagram], sut: SocketAddr, transit_ms: u64, asked: Asked) -> Relayed {
-    if asked == Asked::One {
-        return Relayed::default();
-    }
     let Some(call) = Call::of(sent, sut, transit_ms) else { return Relayed::default() };
-    let lossy = sent.iter().any(|d| d.fault == Some(Fault::Dropped));
-    let (kept, relayed) = call.kept();
-    let missing: Vec<Ringing<'_>> = kept.into_iter().filter(|r| call.owes(r)).collect();
+    let (missing, relayed) = match asked {
+        Asked::Each => call.each(),
+        Asked::One => call.one(),
+    };
+    let tolerated = |r: &&Ringing<'_>| !r.id.reliable && call.lossy(r);
     let mut out = Relayed { owed: (relayed.len() + missing.len()) as u64, ..Relayed::default() };
-    if lossy {
-        let unreliable = relayed.iter().chain(&missing).filter(|r| !r.reliable());
-        out.tolerated.owed = unreliable.count() as u64;
-    }
+    out.tolerated.owed = relayed.iter().chain(&missing).filter(tolerated).count() as u64;
     for ringing in missing {
-        match (ringing.reliable(), lossy) {
-            (true, _) => out.breaches.push(breach("reliable_unrelayed", &ringing)),
-            (false, false) => out.breaches.push(breach("unrelayed", &ringing)),
-            (false, true) => out.tolerated.missing.push(breach("unrelayed", &ringing)),
+        let found = breach(asked, &ringing);
+        match tolerated(&&ringing) {
+            true => out.tolerated.missing.push(found),
+            false => out.breaches.push(found),
         }
     }
     out
 }
 
 /// A finding of [`RELAYED_18X`] on the `ringing` the system kept.
-fn breach(clause: &str, ringing: &Ringing<'_>) -> Finding {
+fn breach(asked: Asked, ringing: &Ringing<'_>) -> Finding {
     let status = ringing.id.status.unwrap_or_default();
+    let sent = format!("{}'s {status}", ringing.first.leg);
+    let (clause, expected, observed) = match asked {
+        Asked::One => (
+            "no_ringing",
+            "one 18x at least to the caller",
+            format!("{sent} came and no 18x left for the caller"),
+        ),
+        Asked::Each => (
+            if ringing.id.reliable { "reliable_unrelayed" } else { "unrelayed" },
+            "relayed to the caller",
+            format!("{sent} never left for the caller"),
+        ),
+    };
     Finding {
         check: RELAYED_18X.into(),
         clause: clause.into(),
         rule: Some("RFC 3261 §16.7".into()),
-        expected: Some("relayed to the caller".into()),
-        observed: Some(format!("{}'s {status} never left for the caller", ringing.first.leg)),
+        expected: Some(expected.into()),
+        observed: Some(observed),
         at_ms: Some(ringing.first.t_ms),
         ..Finding::default()
     }
@@ -128,12 +142,6 @@ struct Ringing<'a> {
     /// network held each of them.
     on_time: Option<usize>,
     id: Identity<'a>,
-}
-
-impl Ringing<'_> {
-    fn reliable(&self) -> bool {
-        self.id.reliable
-    }
 }
 
 /// A call's wire at the system, in time order.
@@ -156,10 +164,20 @@ impl<'a> Call<'a> {
         Some(Self { sut, transit_ms, sent, hers })
     }
 
-    /// The 18x the destinations sent: the ones the system kept, and the ones
-    /// it relayed. Each 18x the caller was sent is the last that came before
-    /// it of those of its status and its reliability.
-    fn kept(&self) -> (Vec<Ringing<'a>>, Vec<Ringing<'a>>) {
+    /// The first 18x owed, as missing where the caller was sent none, else as
+    /// relayed.
+    fn one(&self) -> (Vec<Ringing<'a>>, Vec<Ringing<'a>>) {
+        let owed = self.ringings().into_iter().find(|r| self.owes(r)).into_iter().collect();
+        match self.told().next() {
+            None => (owed, Vec::new()),
+            Some(_) => (Vec::new(), owed),
+        }
+    }
+
+    /// The 18x the destinations sent: the ones owed the system kept, and the
+    /// ones it relayed. Each 18x the caller was sent is the last that came
+    /// before it of those of its status and its reliability.
+    fn each(&self) -> (Vec<Ringing<'a>>, Vec<Ringing<'a>>) {
         let (mut kept, mut relayed) = (self.ringings(), Vec::new());
         for (d, id) in self.told() {
             let alike = |r: &Ringing<'_>| {
@@ -170,6 +188,7 @@ impl<'a> Call<'a> {
                 relayed.push(kept.remove(at));
             }
         }
+        kept.retain(|r| self.owes(r));
         (kept, relayed)
     }
 
@@ -198,12 +217,23 @@ impl<'a> Call<'a> {
         ringings
     }
 
+    /// When `ringing` came to the system, its first copy on time if it has one.
+    fn came_ms(&self, ringing: &Ringing<'_>) -> u64 {
+        ringing.on_time.map_or(ringing.first, |at| self.sent[at].0).t_ms + self.transit_ms
+    }
+
+    /// Whether the call had lost a datagram before `ringing` came.
+    fn lossy(&self, ringing: &Ringing<'_>) -> bool {
+        let came_ms = self.came_ms(ringing);
+        self.sent.iter().any(|(d, _)| d.fault == Some(Fault::Dropped) && d.t_ms < came_ms)
+    }
+
     /// Whether `ringing` came to the system on time and in turn: ahead of its
     /// destination's final, of the system's CANCEL to it and of the caller's
     /// final.
     fn owes(&self, ringing: &Ringing<'_>) -> bool {
         let Some(at) = ringing.on_time else { return false };
-        let came_ms = self.sent[at].0.t_ms + self.transit_ms;
+        let came_ms = self.came_ms(ringing);
         let refused = self.sent[..at].iter().any(|(d, id)| {
             d.dst == self.sut
                 && d.fault != Some(Fault::Dropped)

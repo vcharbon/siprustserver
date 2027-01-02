@@ -11,8 +11,8 @@
 //! no in-dialog request of a party may be refused in its peer's place
 //! ([`unrelayed`]). `CALLFUZZ_SHAPE=failover` draws instead calls the B2BUA
 //! moves to a second destination ([`shape`]), judged by
-//! [`callfuzz::switched`] too. Where the B2BUA relays ringing as it comes,
-//! [`callfuzz::relayed_18x`] judges each 18x the callees sent.
+//! [`callfuzz::switched`] too. [`callfuzz::relayed_18x`] judges the 18x
+//! the callees sent, by what the B2BUA was told to do with them.
 //!
 //! The fuzzer is random and runs only when asked: with `CALLFUZZ_CALLS`
 //! unset the test returns at once. `CALLFUZZ_SEED` is the run seed (default
@@ -527,6 +527,11 @@ fn fuzzed_calls_through_the_b2bua() {
         } else {
             out.call(judged.call);
         }
+    }
+    if !clean {
+        let line = tolerated.line();
+        println!("callfuzz {line}");
+        out.run().notes.push(line);
     }
     for f in tolerated.breaches(calls) {
         out.finding(f).expect("every finding is of a check of CHECKS");

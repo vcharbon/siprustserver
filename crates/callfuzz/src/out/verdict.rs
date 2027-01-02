@@ -32,6 +32,9 @@ pub struct Run {
     pub wall_s: f64,
     /// Why the run did not complete, when it did not: its verdict is `ERROR`.
     pub error: Option<String>,
+    /// What the lane says of the run beside its checks' counts, a line each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl Run {

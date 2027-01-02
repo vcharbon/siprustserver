@@ -3,7 +3,8 @@
 //!
 //! - `verdict.json`, one object: the [`Run`] (`run`, `lane`, `seed`,
 //!   `faults`, `sut`, `system_addresses` (the system's others than `sut`,
-//!   absent where none is stated), `asked`, `placed`, `wall_s`, `error`),
+//!   absent where none is stated), `asked`, `placed`, `wall_s`, `error`,
+//!   `notes` (the lines the lane says of the run, absent where none)),
 //!   `failed` (the calls a finding names), `verdict` (`PASS`, `FINDINGS` or `ERROR`), each
 //!   check's [`Counts`], `judged` in the check's own unit (calls, datagrams,
 //!   requests, or 1 for a check of the run) and `failed` its findings, under

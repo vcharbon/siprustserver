@@ -25,6 +25,9 @@ pub fn render(files: &RunFiles) -> String {
         "lane `{}` · seed `{seed}` · faults {faults} · asked {} · placed {} · failed {} call(s) · wall {:.1} s",
         v.run.lane, v.run.asked, v.run.placed, v.failed, v.run.wall_s
     );
+    for note in &v.run.notes {
+        let _ = writeln!(out, "\n{}", cell(note));
+    }
     if let Some(error) = &v.run.error {
         let _ = writeln!(out, "\n**ERROR**: {}", cell(error));
     }
