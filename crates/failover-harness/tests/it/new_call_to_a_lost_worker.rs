@@ -3,7 +3,9 @@
 //! places new calls there. The caller's Timer A copies reach the other owner
 //! the cookie names once the verdict fell. It holds no record of the call, so
 //! it dials nobody and answers the bare 503: the caller hears one final,
-//! nothing else, and the previous hop reroutes the call.
+//! nothing else, and the previous hop reroutes the call. Where the lost
+//! worker's replication address refuses a connect, its process is gone and the
+//! 503 leaves at once; else it waits until no living worker may start the call.
 //!
 //! Beyond the failover sweep: the sweep's cells lose a worker that holds the
 //! call; here the worker is lost before the call arrives.
@@ -96,20 +98,26 @@ async fn a_preloaded_route_to_the_proxy_delays_no_answer() {
 }
 
 /// The copy that reaches the living worker is the caller's first after the
-/// verdict, and its answer waits out the start bound from there: her silence is
-/// the sum of the two, whether the lost worker's address refuses a connection
-/// or answers nothing.
+/// verdict. A dead process refuses the connect made for that copy, and the 503
+/// leaves at once. A silent machine refuses nothing: the answer waits out the
+/// start bound from that copy's receipt.
+///
+/// | the first INVITE left, before the verdict | its copy | process dead | machine silent |
+/// |---|---|---|---|
+/// | 0.3 s | 0.5 s | 0.5 s | 4.5 s |
+/// | 1.0 s | 1.5 s | 1.5 s | 5.5 s |
+/// | 3.0 s | 3.5 s | 3.5 s | 7.5 s |
+/// | 3.55 s | 7.5 s | 7.5 s | 11.5 s |
 #[tokio::test(start_paused = true)]
-async fn the_answer_comes_one_start_bound_after_the_first_copy_past_the_verdict() {
+async fn a_dead_process_is_told_from_a_silent_machine_by_its_refused_connect() {
     let bound = b2bua::B2buaConfig::default().call_start_bound();
-    for lost in [Lost::Process, Lost::Machine] {
-        for (before, copy) in [(300, 500), (1_000, 1_500), (3_000, 3_500)]
-            .map(|(before, copy)| (Duration::from_millis(before), Duration::from_millis(copy)))
-        {
+    for (before, copy) in [(300, 500), (1_000, 1_500), (3_000, 3_500), (3_550, 7_500)]
+        .map(|(before, copy)| (Duration::from_millis(before), Duration::from_millis(copy)))
+    {
+        for (lost, due) in [(Lost::Process, copy), (Lost::Machine, copy + bound)] {
             let silence = silence_before_the_503(lost, before, Preloads::Nothing).await;
-            let due = copy + bound;
             assert!(
-                silence >= due && silence < due + Duration::from_millis(500),
+                silence >= due && silence <= due + Duration::from_millis(100),
                 "{lost:?}, {before:?} before the verdict: {silence:?}, due {due:?}"
             );
         }
