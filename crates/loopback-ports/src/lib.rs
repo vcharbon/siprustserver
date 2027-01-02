@@ -41,9 +41,10 @@ const RANGE_FILE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 
 /// A loopback address for each of `kinds`, in order, picked at random below
 /// the ephemeral range, each checked free by binding it, claimed for the life
-/// of this process, and all held until all are picked. `Err` where the kernel's range file states no low bound,
-/// where the range leaves fewer than 1000 unprivileged ports below it, or
-/// where an address finds no free port in 100 candidates.
+/// of this process, and all held until all are picked. `Err` where the
+/// kernel's range file states no low bound, where the range leaves fewer than
+/// 1000 unprivileged ports below it, or where an address finds no free port in
+/// 100 candidates.
 pub fn free_addresses(kinds: &[Kind]) -> io::Result<Vec<SocketAddr>> {
     let (floor, ceiling) = range_below(ephemeral_low()?)?;
     let random = RandomState::new();
