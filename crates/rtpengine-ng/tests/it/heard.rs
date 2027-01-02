@@ -128,9 +128,9 @@ fn ssrcs_that_may_not_be_all_tell_no_rtp() {
 /// A stranger the relay refused has an SSRC listed, of no packet.
 #[test]
 fn an_ssrc_of_no_packet_is_no_source_of_the_party() {
-    let ssrcs = [ssrc(1, 20, &[]), ssrc(901, 0, &[]), ssrc(902, 0, &[])];
-    let heard = caller(&reply_of(&[stream("RTP", 20, 9)], &ssrcs));
-    assert_eq!(heard.rtp, rtp(&[(1, 20)]));
+    let ssrcs = [ssrc(1, 20, &[]), ssrc(901, 0, &[]), ssrc(902, 0, &[]), ssrc(2, 1, &[])];
+    let heard = caller(&reply_of(&[stream("RTP", 21, 9)], &ssrcs));
+    assert_eq!(heard.rtp, rtp(&[(1, 20), (2, 1)]));
 }
 
 #[test]

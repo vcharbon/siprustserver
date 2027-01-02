@@ -71,6 +71,44 @@ fn a_restart_over_numbers_just_taken_is_one_restart() {
     assert_eq!(numbers(old.chain(new)), of_both);
 }
 
+/// The new numbering's first two come in the wrong order, and the one it lost comes
+/// once it is told for what it is.
+#[test]
+fn a_restart_s_own_late_packets_are_of_the_new_numbering() {
+    let new = [101, 100].into_iter().chain((102..=140).filter(|n| *n != 110)).chain([110]);
+    let of_both = Numbers { out_of_order: 1, restarts: 1, ..taken(341) };
+    assert_eq!(numbers((1..=300).chain(new)), of_both);
+}
+
+/// One old packet, 40 times over.
+#[test]
+fn one_number_over_and_over_is_no_restart() {
+    let sent = (1..=300).chain([150; 40]);
+    assert_eq!(numbers(sent), Numbers { duplicated: 40, ..taken(300) });
+}
+
+/// A copy of an old number beside each packet on time.
+#[test]
+fn old_copies_among_the_packets_on_time_are_no_restart() {
+    let sent = (1..=300).chain((301..=340).flat_map(|n| [n, n - 150]));
+    assert_eq!(numbers(sent), Numbers { duplicated: 40, ..taken(340) });
+}
+
+/// After a restart 200 behind, an outage that passes the old numbering's end.
+#[test]
+fn an_outage_past_the_end_of_the_numbering_left_is_loss() {
+    let sent = (1..=2_000).chain(1_801..=1_900).chain(2_101..=2_150);
+    assert_eq!(numbers(sent), Numbers { lost: 200, restarts: 1, ..taken(2_350) });
+}
+
+/// Number 150 again, 1536 before one that is lost: past what is remembered, it takes
+/// no loss back.
+#[test]
+fn a_copy_past_what_is_remembered_takes_no_loss_back() {
+    let sent = (1..=2_000).filter(|n| *n != 1_686).chain([150]);
+    assert_eq!(numbers(sent), Numbers { lost: 1, duplicated: 1, ..taken(2_000) });
+}
+
 /// The same 1500 behind, past what is remembered, and behind the first number.
 #[test]
 fn a_restart_further_back_is_one_restart() {
