@@ -17,6 +17,9 @@
 //! with another fingerprint or `tls-id`, another party takes the side, on a new
 //! DTLS association (RFC 8842 §5.5). The plain side's port stays through both.
 //!
+//! The relay forwards each packet under the payload number it came by: both
+//! parties are to use the same one for a format, telephone events among them.
+//!
 //! What the relay grants is held to: the port and the certificate of the WebRTC
 //! side for the session's life, its ICE credentials but for a restart, and the
 //! port of the plain side. A reply that describes another
