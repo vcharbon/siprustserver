@@ -18,7 +18,8 @@
 //!   compare and subtract by serial arithmetic only (RFC 1982); neither
 //!   implements `Ord` or a `Sub` to a plain integer. [`SeqTracker`] gives
 //!   each sequence number its [`ExtendedSeq`] (RFC 3550 appendix A.1) and
-//!   counts the [`Reception`] a report block carries (appendix A.3).
+//!   counts the [`Reception`] a report block carries (appendix A.3); [`Jitter`]
+//!   estimates a source's interarrival jitter (appendix A.8).
 //! - [`demux`] tells RTP from RTCP on one port (RFC 5761 §4).
 //!
 //! No input panics: the crate indexes nothing, and clippy's
@@ -51,6 +52,7 @@ mod demux;
 mod event;
 mod extended;
 mod ids;
+mod jitter;
 mod out;
 mod reception;
 pub mod rtcp;
@@ -62,6 +64,7 @@ pub use demux::{demux, Demux};
 pub use event::{EventError, TelephoneEvent, EVENT_BLOCK_LEN, MAX_VOLUME};
 pub use extended::{Arrival, ExtendedSeq, SeqLimits, SeqTracker};
 pub use ids::{PayloadType, Ssrc};
+pub use jitter::Jitter;
 pub use out::WriteError;
 pub use reception::Reception;
 pub use rtp::{Extension, RtpError, RtpPacket, FIXED_HEADER_LEN};

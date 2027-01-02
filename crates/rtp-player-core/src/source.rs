@@ -12,10 +12,10 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use rtp_wire::rtcp::{ReportBlock, SenderInfo};
-use rtp_wire::{Seq, SeqLimits, SeqTracker, Ssrc, TelephoneEvent, Timestamp};
+use rtp_wire::{Jitter, Seq, SeqLimits, SeqTracker, Ssrc, TelephoneEvent, Timestamp};
 
 use crate::bits::low32;
-use crate::clock::ticks_floor;
+use crate::clock::CLOCK_RATE;
 use crate::heard::{HeardEvent, HeardStream};
 
 /// The duration a segment of a long event reaches before the next segment
@@ -59,8 +59,7 @@ pub(crate) struct Source {
     packets: u64,
     octets: u64,
     talkspurts: u64,
-    transit: Option<i32>,
-    jitter: u32,
+    jitter: Option<Jitter>,
     heard_since_report: bool,
     cname: Option<String>,
     sender: Option<(SenderInfo, Duration)>,
@@ -95,14 +94,7 @@ impl Source {
     /// 3550 appendix A.8), the packets of an event, which share one
     /// timestamp, included (RFC 4733 §2.5.2.2).
     pub(crate) fn timed(&mut self, at: Duration, timestamp: Timestamp) {
-        let arrival = low32(ticks_floor(at));
-        let transit = arrival.wrapping_sub(timestamp.get()).cast_signed();
-        if let Some(previous) = self.transit {
-            let change = transit.wrapping_sub(previous).unsigned_abs();
-            let decay = self.jitter.saturating_add(8) >> 4;
-            self.jitter = self.jitter.saturating_add(change).saturating_sub(decay);
-        }
-        self.transit = Some(transit);
+        self.jitter.get_or_insert(Jitter::on_clock(CLOCK_RATE)).observe(at, timestamp);
     }
 
     /// The event blocks of one packet of this source, timestamp
@@ -274,7 +266,7 @@ impl Source {
             fraction_lost: reception.fraction_lost,
             cumulative_lost: reception.cumulative_lost,
             extended_highest_seq: tracker.highest().report_field(),
-            jitter: self.jitter >> 4,
+            jitter: self.jitter.map_or(0, |jitter| jitter.ticks()),
             last_sr,
             delay_since_last_sr,
         })
