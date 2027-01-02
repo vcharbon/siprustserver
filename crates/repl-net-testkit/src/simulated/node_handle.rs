@@ -14,9 +14,9 @@ use crate::{
 
 /// One node's handle on a [`SimulatedReplicationNetwork`]: `connect` draws the
 /// ephemeral local and attributes it to the node's listen address before the
-/// fabric decides, so a [`Fault::Partition`] on the node refuses the
+/// fabric decides, so a [`Fault::Partition`] on the node fails the
 /// connect with [`ConnectError::Blocked`] — a peer behind a partition is never
-/// reached — and a node [`Fault::Cut`] closes the stream at once. `listen` is
+/// reached, nor read as refusing — and a node [`Fault::Cut`] closes the stream at once. `listen` is
 /// the fabric's own.
 #[derive(Clone)]
 pub struct NodeReplicationNetwork {

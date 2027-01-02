@@ -53,13 +53,7 @@ impl RealReplicationNetwork {
 
     /// Open a tuned stream to `dst`.
     async fn open(&self, dst: SocketAddr) -> Result<TcpStream, ConnectError> {
-        let stream = TcpStream::connect(dst).await.map_err(|e| {
-            if e.kind() == std::io::ErrorKind::ConnectionRefused {
-                ConnectError::Refused(dst)
-            } else {
-                ConnectError::Io(e.to_string())
-            }
-        })?;
+        let stream = TcpStream::connect(dst).await.map_err(|e| classify_connect(dst, &e))?;
         self.tune(&stream);
         Ok(stream)
     }
@@ -236,6 +230,14 @@ impl ReplicationConnection for RealConnection {
     }
 }
 
+fn classify_connect(dst: SocketAddr, e: &std::io::Error) -> ConnectError {
+    if e.kind() == std::io::ErrorKind::ConnectionRefused {
+        ConnectError::Refused(dst)
+    } else {
+        ConnectError::Io(e.to_string())
+    }
+}
+
 fn classify_write(e: &std::io::Error) -> SendError {
     use std::io::ErrorKind::*;
     match e.kind() {
@@ -340,9 +342,42 @@ mod tests {
         let l = net.listen(loopback()).await.unwrap();
         let addr = l.local_addr();
         drop(l);
-        // Give the OS a moment to release; if still bound the test is lenient
-        // (refused or io error both acceptable as "not connected").
-        let r = net.connect(addr).await;
-        assert!(r.is_err(), "connect to unbound port should fail");
+        let refused = net.connect(addr).await.err();
+        assert!(matches!(refused, Some(ConnectError::Refused(at)) if at == addr), "{refused:?}");
+    }
+
+    /// 255.255.255.255 takes no TCP connection: the kernel fails the connect
+    /// on this node, with nothing sent.
+    #[tokio::test]
+    async fn a_connect_this_node_itself_fails_is_no_refusal() {
+        let broadcast = SocketAddr::from(([255, 255, 255, 255], 9));
+        let failed = RealReplicationNetwork::new().connect(broadcast).await.err();
+        assert!(matches!(failed, Some(ConnectError::Io(_))), "{failed:?}");
+    }
+
+    #[test]
+    fn a_node_short_of_descriptors_or_buffers_or_unanswered_reads_no_refusal() {
+        const ENFILE: i32 = 23;
+        const EMFILE: i32 = 24;
+        const EADDRNOTAVAIL: i32 = 99;
+        const ENETUNREACH: i32 = 101;
+        const ECONNRESET: i32 = 104;
+        const ENOBUFS: i32 = 105;
+        const ETIMEDOUT: i32 = 110;
+        const EHOSTUNREACH: i32 = 113;
+        for errno in [
+            ENFILE,
+            EMFILE,
+            EADDRNOTAVAIL,
+            ENETUNREACH,
+            ECONNRESET,
+            ENOBUFS,
+            ETIMEDOUT,
+            EHOSTUNREACH,
+        ] {
+            let error = std::io::Error::from_raw_os_error(errno);
+            let read = classify_connect(loopback(), &error);
+            assert!(matches!(read, ConnectError::Io(_)), "{error}: {read:?}");
+        }
     }
 }

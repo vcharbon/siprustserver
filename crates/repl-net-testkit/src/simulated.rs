@@ -82,7 +82,7 @@
 //! A node connects through its own handle ([`NodeReplicationNetwork`], from
 //! [`SimulatedReplicationNetwork::as_node`]) whenever the harness can hand it
 //! one: the stream is then attributed at `connect` to the listen address the
-//! handle was made for, so a partition refuses the connect outright — the
+//! handle was made for, so a partition fails the connect outright — the
 //! puller never reads a peer it cannot reach as reached — and two live
 //! incarnations of one ordinal, each on its own listen address, keep their
 //! streams apart. The `PullRequest` attribution covers a stream opened through
@@ -451,8 +451,6 @@ impl SimulatedReplicationNetwork {
     ) -> Result<Box<dyn ReplicationConnection>, ConnectError> {
         // A black-holed destination answers nothing until it is healed.
         self.shared.await_answer(dst).await;
-        // Partitioned? refuse — reading each end as its owning node, so a
-        // reconnect from an already-attributed local is refused too.
         if self.shared.partitioned(local, dst) {
             return Err(ConnectError::Blocked { addr: dst, reason: "partitioned".into() });
         }

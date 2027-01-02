@@ -223,7 +223,11 @@ last request of the worker, or the INVITE it was cancelling, and a keepalive can
 
 A new call that the pool cannot serve gets a bare 5xx, or a timeout no longer than the
 detection window, so that the SBC reroutes it. It never gets a provisional followed by
-nothing. This holds too for a new call whose `Route` names the proxy.
+nothing. This holds too for a new call whose `Route` names the proxy. When the worker it was
+sent to died, the 503 leaves as soon as another worker receives a retransmission and the dead
+process's replication address refuses a connection. When nothing answers there (a lost machine, a
+partition), it leaves once the lost worker can no longer start the call, 4 s after that
+retransmission arrived (ADR-0070).
 
 ## The model
 
@@ -247,6 +251,9 @@ flowchart LR
 
 - Each worker is the primary of its own calls and the backup of calls of its peers.
 - The workers replicate directly to each other on TCP. There is no external store (ADR-0011).
+  They share a LAN, with no firewall that rejects between them. A device that rejects these
+  connections makes a live worker read as dead: its backup then refuses a new call that the worker
+  may still start (R6). A device or a policy engine that drops them does not have this effect.
 - The proxy writes the names of the two owners in a signed cookie. The cookie travels in each
   message of the dialog. Thus a proxy needs no state to find an owner (ADR-0055 §8).
 - The service logic of a call does not know that HA exists. The call record holds all the state
@@ -535,7 +542,7 @@ relation and the effect of a higher or lower value.
 | `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. `SiprustPeerPulledNotReady` fires when it stays above 0 for 120 s. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
 | `b2bua_repl_reap_read_dead_discharged_total{kind}` | Copies that a backup ended at their lifetime, with their CDR, because it reads their primary dead and not ready: `ghost`, a call that no worker ended; `deferred_terminal`, a call that the backup ended for its primary. |
 | `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
-| `b2bua_new_calls_total{reason="primary_dead"}` | Retransmitted new INVITEs that a proxy re-placed on a worker after their primary died before replicating the call, answered with a bare 503, once the primary can no longer start the call, so that the previous hop reroutes the call. A rise follows the death of a worker during setups. |
+| `b2bua_new_calls_total{reason="primary_dead"}` | Retransmitted new INVITEs that a proxy re-placed on a worker after their primary died before replicating the call, answered with a bare 503 once the primary's process is gone or can no longer start the call, so that the previous hop reroutes the call. A rise follows the death of a worker during setups. |
 | `b2bua_foreign_invite_copies_dropped_total` | Retransmitted new INVITEs that a proxy re-placed on a worker and that it drops unanswered: their primary is still heard on the worker's replication stream (up to 750 ms after a dead primary's last frame), its death was held for confirmation and refuted, more copies were held for one primary than the worker keeps, the worker runs no replication stream from the primary and does not read it dead or departed, the worker holds the record of the call that it takes over, or its store cannot tell. A rise follows a proxy that reads a live worker dead, or a worker's death during setups. |
 
 ### Alerts

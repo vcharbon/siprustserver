@@ -25,6 +25,10 @@
 //!           no one
 //! ```
 //!
+//! Each is played with the backup's replication reaching the primary, with
+//! the two cut apart, and with the primary's address answering no connect,
+//! until the thaw: none of them refuses one.
+//!
 //! Beyond the failover sweep: no sweep fault stalls a router before an
 //! INVITE reaches it.
 
@@ -50,6 +54,39 @@ const READ_DEAD_AFTER: Duration = Duration::from_millis(400);
 /// The `Resource-Priority` value marking an INVITE emergency (RFC 4412).
 const EMERGENCY: &str = "esnet.0";
 
+/// What the backup's replication finds at the live primary's address.
+#[derive(Clone, Copy, Debug)]
+enum Link {
+    Open,
+    /// What either sends the other is dropped.
+    Cut,
+    /// The streams open stand still, and a connect is never answered.
+    Silent,
+}
+
+impl Link {
+    const ALL: [Link; 3] = [Link::Open, Link::Cut, Link::Silent];
+
+    /// Set the link between `b1` and `b2`, both alive.
+    fn set(self, cluster: &mut Cluster) {
+        match self {
+            Link::Open => {}
+            Link::Cut => cluster.fh.partition("b1", "b2"),
+            Link::Silent => {
+                cluster.fh.stall("b1", "b2");
+                cluster.fh.stall("b2", "b1");
+                cluster.fh.black_hole("b1");
+            }
+        }
+    }
+
+    fn heal(self, cluster: &mut Cluster) {
+        if !matches!(self, Link::Open) {
+            cluster.fh.heal("b1", "b2");
+        }
+    }
+}
+
 /// The router thaws 3.2 s after the INVITE reached it, inside the start
 /// bound its own receipt opened: it dials the callee, and the call is its
 /// own. The backup holds the copy past its stream's confirmation and answers
@@ -57,14 +94,22 @@ const EMERGENCY: &str = "esnet.0";
 /// the caller hears one outcome, the callee's 2xx.
 #[tokio::test(start_paused = true)]
 async fn a_stalled_primary_thawed_inside_its_start_bound_serves_the_call_alone() {
-    let name = "foreign-copy-of-a-primary-thawed-inside-its-start-bound";
+    for link in Link::ALL {
+        thawed_inside_its_start_bound(link).await;
+    }
+}
+
+async fn thawed_inside_its_start_bound(link: Link) {
+    let name = &format!("foreign-copy-of-a-primary-thawed-inside-its-start-bound-{link:?}");
     let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
-    let cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    link.set(&mut cluster);
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
 
     let (placement, mut options, mut call) = stall_and_copy(&cluster, &alice, &bob).await;
     cluster.fh.advance(Duration::from_millis(2_500)).await;
+    link.heal(&mut cluster);
     thaw(&cluster, &placement, &mut options).await;
     let mut uas = bob.receive("INVITE").await;
     let dialled_at = first_invite_reaching(&cluster, bob.addr()).expect("the callee's INVITE");
@@ -95,9 +140,16 @@ async fn a_stalled_primary_thawed_inside_its_start_bound_serves_the_call_alone()
 /// first receipt passed, and the thawed primary dials no one.
 #[tokio::test(start_paused = true)]
 async fn a_stalled_primary_thawed_past_its_start_bound_dials_no_one() {
-    let name = "foreign-copy-of-a-primary-thawed-past-its-start-bound";
+    for link in Link::ALL {
+        thawed_past_its_start_bound(link).await;
+    }
+}
+
+async fn thawed_past_its_start_bound(link: Link) {
+    let name = &format!("foreign-copy-of-a-primary-thawed-past-its-start-bound-{link:?}");
     let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
-    let cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    link.set(&mut cluster);
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
 

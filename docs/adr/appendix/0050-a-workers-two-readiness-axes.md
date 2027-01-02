@@ -161,8 +161,9 @@ from this worker would end the caller's. One whose primary reads dead here
 (a confirmed verdict, or a confirmed departure) gets the bare `503` and no
 call is born (`b2bua_new_calls_total{reason="primary_dead"}`): no living
 worker holds its transaction, and the previous hop reroutes the call. The
-`503` waits, the copy's transaction unanswered, until the start bound
-(ADR-0070) counted from this worker's first receipt of the copy has passed:
+`503` waits, the copy's transaction unanswered, until the primary's
+replication address refuses a connect, or the start bound (ADR-0070)
+counted from this worker's first receipt of the copy has passed:
 the primary received the INVITE no later, so a stalled primary that thaws can
 no longer start the call; the copy is judged again then. While the stream
 does not hear the primary, the copy is held as a routed message is (ADR-0047

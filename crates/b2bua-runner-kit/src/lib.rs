@@ -168,6 +168,7 @@ mod udp_metrics;
 mod unbound;
 mod validate;
 mod worker_metrics;
+use base::BoundListener;
 pub use base::{BoundHome, RunnerBase};
 pub use cdr_file::{file_cdr_writer_from_lookup, FileCdrWriter, CDR_FILE_VARIABLE};
 pub use cdr_rabbitmq::{
@@ -224,6 +225,11 @@ impl RunnerEnv {
     ///
     /// The runner installs the process subscriber (ADR-0026,
     /// [`observe::init_production`]) before it, so the refusal is logged.
+    ///
+    /// With replication on, its listener is bound before any SIP socket: a
+    /// peer reads a refused connect as this process gone, so a worker that can
+    /// receive an INVITE never refuses one (`b2bua`'s `router::foreign_copy`).
+    /// A connection taken before the worker serves waits unanswered.
     ///
     /// The ingress brake, a pre-ingress hook on the worker socket, is the
     /// cheapest stateless-503 shed, ahead of the router's rungs: without it a
@@ -313,6 +319,8 @@ impl RunnerEnv {
             )
         };
 
+        let replication_listener =
+            BoundListener::bind(self.replication.as_ref()).await.map_err(invalid_config)?;
         let metrics = B2buaMetrics::new().counting_in(connections.traffic().clone());
         let net = RealSignalingNetwork::new();
         let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
@@ -421,6 +429,7 @@ impl RunnerEnv {
             metrics,
             clock,
             metrics_sa,
+            replication_listener,
             env: self,
         })
     }
@@ -492,6 +501,10 @@ impl RunnerEnv {
     }
 }
 
+fn invalid_config(why: String) -> String {
+    format!("invalid B2BUA config: {why}")
+}
+
 /// The refusal of a boot whose socket at `addr` does not bind.
 pub(crate) fn unbound_socket(addr: SocketAddr, why: &sip_net::BindError) -> String {
     format!("bind {addr} failed: {why:?}")
@@ -541,12 +554,18 @@ impl RunnerBase {
     }
 
     /// The peer-to-peer replication the env selected ([`RunnerEnv::replication`]),
-    /// its store on [`Self::clock`]; `None` when replication is off. `Err` is
-    /// the boot refusal of a replication listener that cannot be bound.
+    /// its store on [`Self::clock`], served on the listener the bind made;
+    /// `None` when replication is off. One set up again, or stated after the
+    /// bind, binds its listener here, and `Err` is the boot refusal of one
+    /// that cannot be bound.
     pub async fn replication_setup_from_env(&self) -> Result<Option<ReplicationSetup>, String> {
         let Some(settings) = self.env.replication.clone() else { return Ok(None) };
-        let setup = settings.into_setup(self.clock.clone(), replication::boot_incarnation());
-        let setup = setup.await.map_err(|e| format!("invalid B2BUA config: {e}"))?;
+        let listener = match self.replication_listener.take().await {
+            Some(listener) => listener,
+            None => settings.listen().await.map_err(invalid_config)?,
+        };
+        let incarnation_gen = replication::boot_incarnation();
+        let setup = settings.into_setup(listener, self.clock.clone(), incarnation_gen);
         let peer_sip = b2bua::repl::PeerSip::StreamHostAt(self.local.port());
         Ok(Some(ReplicationSetup { replica: self.env.replica, peer_sip, ..setup }))
     }

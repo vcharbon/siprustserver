@@ -15,7 +15,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use repl_net::transport::ReplicationConnection;
+use repl_net::transport::{ConnectError, ReplicationConnection};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -25,10 +25,24 @@ use super::{cancelled, Asks, Attempt, Puller, RunOutcome};
 enum Reach {
     /// The peer took the connection.
     Open(Box<dyn ReplicationConnection>),
-    /// The connect was refused or ran out its bound.
+    /// The peer's address, as a lookup just gave it, refused the connect.
+    Refused,
+    /// The connect failed otherwise or ran out its bound, or the address kept
+    /// refused it with no lookup to say the peer is still there.
     Failed,
     /// No lookup found an address within the bound and none was kept.
     Unresolved,
+}
+
+impl Reach {
+    /// This reach of an address no lookup gave: its refusal tells nothing of
+    /// the peer, which may have moved.
+    fn at_an_address_kept(self) -> Self {
+        match self {
+            Self::Refused => Self::Failed,
+            reach => reach,
+        }
+    }
 }
 
 impl Puller {
@@ -72,13 +86,15 @@ impl Puller {
                 Reach::Open(conn) => return Reach::Open(conn),
                 failed => match lookup.await {
                     Some(addr) if addr != kept => return self.connect_by(addr, start).await,
-                    _ => return failed,
+                    Some(_) => return failed,
+                    None => return failed.at_an_address_kept(),
                 },
             },
         };
         match fresh {
             Some(addr) if addr != kept => self.connect_by(addr, start).await,
-            _ => at_kept.await,
+            Some(_) => at_kept.await,
+            None => at_kept.await.at_an_address_kept(),
         }
     }
 
@@ -107,6 +123,7 @@ impl Puller {
     async fn connect_by(&self, addr: SocketAddr, start: Instant) -> Reach {
         match self.within_bound(start, self.network.connect(addr)).await {
             Some(Ok(conn)) => Reach::Open(conn),
+            Some(Err(ConnectError::Refused(_))) => Reach::Refused,
             Some(Err(_)) => Reach::Failed,
             None => {
                 tracing::debug!(peer = %self.peer.ordinal, %addr, "repl connect timed out");
@@ -129,8 +146,8 @@ impl Puller {
         // Racing the hard deadline lets a hung connect to an unreachable or
         // stalled peer still let the node go bootstrap-complete. The connect
         // that answers a request starts after it.
-        asks.take_queued();
         let reach = loop {
+            asks.begin();
             match *deadline {
                 Some(at) => tokio::select! {
                     c = self.try_connect() => break c,
@@ -156,8 +173,12 @@ impl Puller {
         let conn = match reach {
             Reach::Open(conn) => conn,
             unreached => {
-                self.status_tx
-                    .send_if_modified(|s| !std::mem::replace(&mut s.connect_failed, true));
+                let refused_from = asks.begun().filter(|_| matches!(unreached, Reach::Refused));
+                self.status_tx.send_if_modified(|s| {
+                    let was = (s.connect_failed, s.refused_from);
+                    (s.connect_failed, s.refused_from) = (true, refused_from);
+                    was != (true, refused_from)
+                });
                 asks.answer(match unreached {
                     Reach::Unresolved => Attempt::Unresolved,
                     _ => Attempt::Failed,
@@ -169,6 +190,7 @@ impl Puller {
         let peer_addr = conn.peer_addr();
         self.status_tx.send_modify(|s| {
             s.ever_connected = true;
+            s.refused_from = None;
             s.streaming = true;
             s.peer_addr = Some(peer_addr);
         });

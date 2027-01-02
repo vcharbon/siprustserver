@@ -210,6 +210,10 @@ async fn partition_cuts_both_then_heal_allows_reconnect() {
     // New connect blocked while partitioned.
     let blocked = net.connect_from(a, b).await;
     assert!(matches!(blocked, Err(ConnectError::Blocked { .. })));
+    drop(listener);
+    let unbound = net.connect_from(a, b).await;
+    assert!(matches!(unbound, Err(ConnectError::Blocked { .. })), "nor does a dead peer refuse");
+    let listener = net.listen(b).await.unwrap();
 
     // Heal → reconnect succeeds (fresh client/server pair).
     net.apply_fault(Fault::Heal { a, b });
@@ -546,7 +550,7 @@ async fn a_stream_opened_after_a_listen_pair_fault_obeys_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_node_handle_is_refused_a_connect_under_a_partition() {
+async fn a_node_handle_fails_a_connect_under_a_partition_with_no_refusal() {
     let net = SimulatedReplicationNetwork::with_delay(1);
     let (a, b, c) = (addr(3105), addr(3205), addr(3305));
     net.declare_endpoint("A", a);
@@ -557,7 +561,7 @@ async fn a_node_handle_is_refused_a_connect_under_a_partition() {
     net.apply_fault(Fault::Partition { a, b });
     assert!(
         matches!(net.as_node(a).connect(b).await, Err(ConnectError::Blocked { .. })),
-        "a node behind a partition is refused the connect, not held after it"
+        "a node behind a partition has its connect dropped, not held after it"
     );
     let _other = net.as_node(c).connect(b).await.expect("an unpartitioned node connects");
     let _other_server = listener.accept().await.unwrap();

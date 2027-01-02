@@ -249,8 +249,8 @@ pub(super) fn take_in_again(ctx: &RouterCtx, event: CallEvent, received: Instant
 }
 
 /// When the foreign INVITE copy `event`, taken in again once its worker's
-/// death was confirmed or its start bound passed, was first received here;
-/// forgotten once read.
+/// death was confirmed or its wait for that worker ended, was first received
+/// here; forgotten once read.
 pub(super) fn reentered_receipt(ctx: &RouterCtx, event: &CallEvent) -> Option<Instant> {
     let key = receipt_key(event)?;
     locked(&ctx.dead_verdicts.receipts, DEAD_VERDICTS).remove(&key)
@@ -291,6 +291,16 @@ pub(super) fn peer_read_dead(ctx: &RouterCtx, primary: &str) -> bool {
         ctx.dead_verdicts.forget(primary, verdict);
     }
     !cleared
+}
+
+/// Whether the Backup flow from the worker `primary`, read dead here by a
+/// verdict, last heard another incarnation than the one the verdict named:
+/// `primary` restarted and has written nothing yet, its first write clearing
+/// the verdict ([`peer_read_dead`]).
+pub(super) fn is_back_as_another(ctx: &RouterCtx, primary: &str) -> bool {
+    let named = ctx.dead_verdicts.acted_on(primary).and_then(|verdict| verdict.generation);
+    let heard = ctx.peer_streams.as_ref().and_then(|s| s.heard_generation(primary));
+    named.zip(heard).is_some_and(|(named, heard)| named != heard)
 }
 
 /// Why a notice is not taken.

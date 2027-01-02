@@ -16,4 +16,5 @@ mod cdr_rabbitmq_real_broker;
 mod cdr_rabbitmq_runtime_drop;
 mod home_over_tls;
 mod outside_homes;
+mod replication_ahead_of_sip;
 mod worker_config;
