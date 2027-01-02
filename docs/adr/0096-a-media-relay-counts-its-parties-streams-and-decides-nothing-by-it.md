@@ -23,8 +23,10 @@ clear forwards what is no RTP as before.
   a row restart the source past 100: a burst held back would read as a restart, and the stream's return
   as loss. The last 512 numbers are remembered, one farther being a copy. The source did start again once
   32 numbers it already went through came with none past its highest, the first of them 100 behind or
-  more: the run is then counted as its own numbering. All three figures are provisional.
-- **A gap that leads back to the numbering left is another restart**, not loss.
+  more: the run is then counted as its own numbering. These figures are provisional.
+- **A gap that leads back to the numbering left is another restart**, not loss: one from 100 numbers or more
+  before that numbering's end to 4 at most after it (provisional). A burst held back just there reads as
+  one too, and its late packets as another.
 - **Jitter is timed for the payload types RFC 3551 gives a clock**: the relay is told of no other's. The
   step across a marker bit is none, nor is one past 1 s (provisional), and the estimate goes on from
   where it stood. A stream with no step counted has no figure, not 0.
