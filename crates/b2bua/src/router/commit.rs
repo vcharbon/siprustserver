@@ -721,4 +721,6 @@ mod cdr_first_tests;
 #[cfg(test)]
 mod gives_way_tests;
 #[cfg(test)]
+mod queued_final_tests;
+#[cfg(test)]
 mod tests;

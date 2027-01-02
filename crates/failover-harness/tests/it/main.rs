@@ -57,6 +57,7 @@ mod call_over_connections;
 mod call_over_two_doors;
 mod call_terminate_on_backup;
 mod caller_copy_takes_over;
+mod callers_final_kept_until_it_left;
 mod cancel_and_retransmission_follow_a_live_hop;
 mod cancel_answers_after_the_kill;
 mod cancel_repeated_by_the_survivor;
