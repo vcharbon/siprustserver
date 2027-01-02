@@ -40,7 +40,7 @@ impl MediaSessions {
     /// Seals `datagram`, which is `leaving`, in the clear, as its side's keys
     /// have it, and answers where the bytes to send are: in `room`, or as they
     /// were given toward a side in the clear. It is sent at once, or never: its
-    /// index is spent.
+    /// index is spent. Sealed, it is the session's activity as it arrived.
     ///
     /// One decided before the side was secured anew, put in the clear or
     /// released is not sealed, nor is one the key may not carry; each is
@@ -79,6 +79,9 @@ impl Session {
             },
             _ => Err(Unsealed::Withdrawn),
         };
+        if sealed.is_ok() {
+            self.last_activity = self.last_activity.max(said.arrived);
+        }
         if let Some(state) = self.side_slot(side) {
             match sealed {
                 Ok(kind) => state.counters.sends(room.len(), kind == Demux::Rtcp),

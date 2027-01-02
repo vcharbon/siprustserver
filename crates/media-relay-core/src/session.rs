@@ -139,7 +139,8 @@ pub(crate) struct Session {
     pub(crate) a: Option<SideState>,
     pub(crate) b: Option<SideState>,
     /// The session's creation, then the latest instant of a datagram, RTP or
-    /// RTCP, the relay forwarded between its sides; it never goes back.
+    /// RTCP, the relay forwarded between its sides, sealed toward a secured
+    /// one; it never goes back.
     pub(crate) last_activity: Duration,
     pub(crate) notified: bool,
     pub(crate) security: Option<Box<Security>>,

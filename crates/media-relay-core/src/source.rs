@@ -29,7 +29,9 @@
 //!
 //! A secured side whose source is learned has no window: it follows, at any
 //! time, the source of each datagram that authenticates under its party's
-//! current key with an index above every other of its SSRC.
+//! current key with an index above every other of its SSRC. Speech and reports
+//! have indices of their own: where they share a port, a report overtaken by
+//! speech from a new address moves the side back until the next datagram.
 
 use std::net::SocketAddr;
 use std::time::Duration;

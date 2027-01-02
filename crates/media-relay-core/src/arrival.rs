@@ -83,11 +83,14 @@ impl MediaSessions {
     /// toward that side's far party of it, but RTP toward a side whose stated
     /// direction receives nothing (`SendOnly`, `Inactive`), which is withheld.
     /// One forwarded, RTP or RTCP, is activity: the session's last activity
-    /// moves up to `now`, never back. One dropped, for any reason, is none.
+    /// moves up to `now`, never back, here toward a side in the clear and as it
+    /// is [sealed](Self::seal) toward a secured one. One dropped, or not sealed,
+    /// is none.
     ///
     /// A session whose sides are both in the clear is read no byte of, its RTP
     /// told from RTCP by the port. Where either side is secured they are told by
-    /// their bytes (RFC 5761 §4), so RTCP on a shared port is not withheld.
+    /// their bytes (RFC 5761 §4), so RTCP on a shared port is not withheld,
+    /// nor RTP on the RTCP port let through.
     pub fn arrive(
         &mut self,
         place: Place,
@@ -211,8 +214,8 @@ impl Session {
         if toward.outbound.is_none() {
             let len = carried.bytes(datagram, room).len();
             departure.counters.sends(len, is_rtcp);
+            self.last_activity = self.last_activity.max(now);
         }
-        self.last_activity = self.last_activity.max(now);
         let leaving = Leaving::toward(place, toward.epoch, Said { arrived: now, party });
         let from = departure.ports.port(place.component);
         Some(Arrival::Forward(Forward { from, to, carried, leaving }))
@@ -254,15 +257,17 @@ impl SideState {
         Ok((kind, Carried::InRoom))
     }
 
-    /// [`destination`](Self::destination) of a datagram known to be `kind`: RTCP
-    /// is sent on a shared port whatever the party's direction (RFC 3264 §5.1).
+    /// [`destination`](Self::destination) of a datagram known to be `kind`, told
+    /// by that on either port: RTCP is sent whatever the party's direction
+    /// (RFC 3264 §5.1), and RTP is withheld from one that receives nothing.
     fn destination_of(&self, component: Component, kind: Demux) -> Result<SocketAddr, DropReason> {
-        let open = self.stated.filter(|far| !far.closes());
-        match self.destination(component) {
-            Err(DropReason::Withheld) if kind == Demux::Rtcp && open.is_some() => {
-                self.far_of(component).ok_or(DropReason::NoDestination)
-            }
-            destination => destination,
+        let Some(far) = self.stated.filter(|far| !far.closes()) else {
+            return self.destination(component);
+        };
+        match kind {
+            Demux::Rtp if !far.direction.receives() => Err(DropReason::Withheld),
+            Demux::Rtp | Demux::Rtcp => self.far_of(component).ok_or(DropReason::NoDestination),
+            Demux::Neither => self.destination(component),
         }
     }
 }

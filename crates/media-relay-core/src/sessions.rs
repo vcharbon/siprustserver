@@ -134,6 +134,23 @@ impl MediaSessions {
         state?.destination(component).ok()
     }
 
+    /// Where the far party of `side` of `session` is on `component`, whatever
+    /// its direction; `None` when the side is closed or not stated.
+    pub fn far_party(
+        &self,
+        session: SessionId,
+        side: Side,
+        component: Component,
+    ) -> Option<SocketAddr> {
+        let session = self.sessions.get(&session)?;
+        let state = match side {
+            Side::A => session.a.as_ref(),
+            Side::B => session.b.as_ref(),
+        };
+        let state = state.filter(|state| state.stated.is_some_and(|far| !far.closes()))?;
+        state.far_of(component)
+    }
+
     /// What `session` is now, when it is held.
     pub fn query(&self, session: SessionId) -> Option<SessionReport> {
         self.sessions.get(&session).map(Session::report)

@@ -92,6 +92,10 @@ pub(crate) enum OwnerCommand {
     },
 }
 
+/// How long a session's notice waits for what was decided before it fell due and
+/// is still to be sealed: provisional.
+const SEALED_WITHIN: Duration = Duration::from_secs(1);
+
 /// What an owner counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct OwnerCounts {
@@ -121,6 +125,8 @@ pub(crate) enum Told {
 
 struct Hosted {
     incarnation: u64,
+    /// Whether its notice waits for what was still to be sealed as it fell due.
+    notice_waits: bool,
     ports: Vec<HostedPort>,
 }
 
@@ -206,7 +212,7 @@ impl Owner {
         if !first && !self.hosted.contains_key(&session) {
             return false;
         }
-        let hosted = Hosted { incarnation, ports: Vec::new() };
+        let hosted = Hosted { incarnation, notice_waits: false, ports: Vec::new() };
         self.hosted.entry(session).or_insert(hosted).ports.extend(owned.map(HostedPort::new));
         let now = self.since_origin(Instant::now());
         let opened = self.step(session, |media| {
@@ -248,7 +254,8 @@ impl Owner {
     /// before is decided first, under the address and the keys it had, and what
     /// an endpoint says arrived no earlier than the change after it. The ports'
     /// tasks send it. Once this answers, nothing leaves for an address the change
-    /// takes the side from, nor under a key it takes from it.
+    /// takes the side from, the reports of a party that receives no speech
+    /// included, nor under a key it takes from it.
     fn changed<T>(
         &mut self,
         session: SessionId,
@@ -266,7 +273,9 @@ impl Owner {
         }
         let at = self.since_origin(now);
         let changed = self.step(session, |media| {
-            let to = |media: &MediaSessions, on| media.destination(session, side, on);
+            let to = |media: &MediaSessions, on| {
+                (media.destination(session, side, on), media.far_party(session, side, on))
+            };
             let before = COMPONENTS.map(|on| (on, to(media, on)));
             let changed = change(media, at);
             let moved = before.into_iter().filter(|&(on, before)| to(media, on) != before);
@@ -311,12 +320,17 @@ impl Owner {
     }
 
     /// Raise the notice of each session due now that is idle, once what waits
-    /// at its ports is decided, for the ports' tasks to send.
+    /// at its ports is decided, for the ports' tasks to send. What is then still
+    /// to be sealed is activity only if it is: the notice waits [`SEALED_WITHIN`]
+    /// for it, once, and not for what comes meanwhile.
     pub(crate) fn raise_due(&mut self) {
         let now = self.since_origin(Instant::now());
         for session in self.media.due(now) {
             for (place, read) in self.waiting(session, |_| true) {
                 self.decide_waiting(place, read);
+            }
+            if self.notice_waits(session, now) {
+                continue;
             }
             let raised = self.step(session, |media| media.inactive(session, now)).ok().flatten();
             let incarnation = self.hosted.get(&session).map(|hosted| hosted.incarnation);
@@ -324,6 +338,16 @@ impl Owner {
                 self.tell(OwnerEvent { session, incarnation, what: Told::Notice(notice) });
             }
         }
+    }
+
+    /// Whether the notice of `session`, due `now`, waits for what its ports have
+    /// to send.
+    fn notice_waits(&mut self, session: SessionId, now: Duration) -> bool {
+        let Some(hosted) = self.hosted.get_mut(&session) else { return false };
+        let leaving = hosted.ports.iter().any(|port| !port.leaving.is_empty());
+        hosted.notice_waits = leaving && !hosted.notice_waits;
+        let at = now.saturating_add(SEALED_WITHIN);
+        hosted.notice_waits && self.step(session, |media| media.look_again(session, at)) == Ok(true)
     }
 
     /// Decide `read`, had at the port at `place`, as of the instant it
@@ -417,8 +441,8 @@ impl Owner {
         Err(Stale)
     }
 
-    /// A datagram decided and not sent: the network refuses it, its session is
-    /// over, its destination moved, or its port has too many to send.
+    /// A datagram decided and not sent, for a cause other than its side's keys
+    /// ([`RelayStatus::send_errors`](crate::RelayStatus::send_errors)).
     pub(crate) fn unsent(&mut self) {
         self.counts.send_errors = self.counts.send_errors.saturating_add(1);
     }

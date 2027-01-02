@@ -25,6 +25,7 @@ mod inactivity;
 mod isolation;
 mod keyring;
 mod left_to_send;
+mod notice_waits;
 mod notices;
 mod orders;
 mod own_keys;

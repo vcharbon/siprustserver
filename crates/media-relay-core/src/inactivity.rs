@@ -55,6 +55,18 @@ impl MediaSessions {
             .collect()
     }
 
+    /// Looks at `session`, due now, again at `at`: what was decided toward a
+    /// secured side and is not sealed yet may be its activity. `false`, and
+    /// nothing changed, where no side was ever secured.
+    pub fn look_again(&mut self, session: SessionId, at: Duration) -> bool {
+        let held = self.sessions.get(&session);
+        let secured = held.is_some_and(|held| held.security.is_some());
+        if secured {
+            self.deadlines.arm(session, at);
+        }
+        secured
+    }
+
     /// The notice `session`, [due](Self::due) at `now`, raises: when its last
     /// activity is the inactivity time or more before `now`, once. The
     /// session stays held, and raises no other notice.
