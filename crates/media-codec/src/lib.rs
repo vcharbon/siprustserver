@@ -33,6 +33,7 @@
 )]
 
 mod codec;
+mod concealment;
 mod g711;
 mod half_band;
 mod line;

@@ -5,6 +5,7 @@ use crate::codec::{
     Codec, DecodeError, Decoder, EncodeError, Encoder, Kind, Malformed, Params, Rate, Rates,
     Stated, Unsupported,
 };
+use crate::concealment::Concealer;
 
 /// G.711 under one law.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,9 @@ impl Codec for G711 {
 
     fn decoder(&self, _: &Params, rate: Rate) -> Result<Box<dyn Decoder>, Unsupported> {
         match rate {
-            Rate::Hz8000 => Ok(Box::new(G711Decoder { law: self.0 })),
+            Rate::Hz8000 => {
+                Ok(Box::new(G711Decoder { law: self.0, concealer: Concealer::new(rate) }))
+            }
             Rate::Hz16000 => Err(Unsupported),
         }
     }
@@ -56,6 +59,7 @@ impl Codec for G711 {
 
 struct G711Decoder {
     law: Law,
+    concealer: Concealer,
 }
 
 impl Decoder for G711Decoder {
@@ -72,15 +76,17 @@ impl Decoder for G711Decoder {
         for (sample, code) in out.iter_mut().zip(payload) {
             *sample = self.law.decode(*code);
         }
+        self.concealer.heard(out);
         Ok(samples)
     }
 
     fn lost(&mut self, samples: usize, _next: Option<&[u8]>, out: &mut [i16]) -> usize {
-        let _ = (samples, out);
-        0
+        self.concealer.conceal(samples, out)
     }
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.concealer.reset();
+    }
 }
 
 struct G711Encoder(Law);
