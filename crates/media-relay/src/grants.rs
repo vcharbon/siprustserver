@@ -9,10 +9,14 @@
 use std::sync::Arc;
 
 use media_relay_core::{OurKey, PortPair, Side, SideSecurity};
-use srtp::{MasterKey, Suite};
+use srtp::{KeyIdentity, MasterKey, Suite};
 use zeroize::Zeroizing;
 
 use crate::handle::{ExpectFarFailure, NoKey};
+
+/// The keys drawn for one session, each known for its life: provisional. A day
+/// and a half of a renewal under three suites each 45 s, and 240 KiB.
+const MAX_DRAWN: usize = 12_288;
 
 /// The bytes of the longest key and salt of a suite.
 const KEYING_MAX: usize = 46;
@@ -56,6 +60,8 @@ pub(crate) enum StatedSecurity {
 pub(crate) struct Grants {
     a: Vec<GrantedKey>,
     b: Vec<GrantedKey>,
+    /// Every key drawn for the session, those no side holds any more included.
+    drawn: Vec<KeyIdentity>,
     /// The last tag given in the session.
     tagged: u32,
 }
@@ -68,7 +74,7 @@ pub(crate) struct Drawn {
 
 impl Drawn {
     /// A key for each of `suites`, tagged from above `tagged`.
-    pub(crate) fn of(suites: &[Suite], tagged: u32) -> Result<Self, NoKey> {
+    fn of(suites: &[Suite], tagged: u32) -> Result<Self, NoKey> {
         if suites.is_empty() {
             return Ok(Self { granted: Vec::new(), security: SideSecurity::Plain });
         }
@@ -102,12 +108,17 @@ impl Grants {
         }
     }
 
-    pub(crate) fn tagged(&self) -> u32 {
-        self.tagged
+    /// A key for each of `suites`, refused past [`MAX_DRAWN`] for the session.
+    pub(crate) fn draw(&self, suites: &[Suite]) -> Result<Drawn, NoKey> {
+        if self.drawn.len().saturating_add(suites.len()) > MAX_DRAWN {
+            return Err(NoKey);
+        }
+        Drawn::of(suites, self.tagged)
     }
 
     /// `side` holds the keys of `drawn`, and no other.
     pub(crate) fn grant(&mut self, side: Side, drawn: Vec<GrantedKey>) {
+        self.drawn.extend(drawn.iter().map(|granted| KeyIdentity::of(&granted.key)));
         self.tagged = drawn.iter().map(|key| key.tag).fold(self.tagged, u32::max);
         match side {
             Side::A => self.a = drawn,
@@ -122,7 +133,7 @@ impl Grants {
     }
 
     /// Whether a statement of `side` says it is secured as it is, under a key it
-    /// was granted, its party's own being none the session was.
+    /// was granted, its party's own being none ever drawn for the session.
     pub(crate) fn judge(
         &self,
         side: Side,
@@ -140,7 +151,8 @@ impl Grants {
         if !self.of(side).iter().any(granted) {
             return Err(ExpectFarFailure::NotGranted(keys.tag));
         }
-        if self.a.iter().chain(&self.b).any(|ours| ours.key.is_same_key(&keys.party)) {
+        let party = KeyIdentity::of(&keys.party);
+        if self.drawn.iter().fold(false, |ours, drawn| ours | (*drawn == party)) {
             return Err(ExpectFarFailure::OwnKey);
         }
         Ok(())

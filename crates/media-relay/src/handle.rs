@@ -98,8 +98,8 @@ pub(crate) struct Asked {
 #[error("the relay is closed")]
 pub struct RelayClosed;
 
-/// The operating system gave no random bytes, or the session's names for keys
-/// are used up.
+/// The operating system gave no random bytes, or as many keys were drawn for
+/// the session as are told from its parties' own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no key can be drawn for the side")]
 pub struct NoKey;
@@ -176,10 +176,12 @@ pub enum ExpectFarFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
-    /// Datagrams decided and not sent: refused by the network, or left when
-    /// their session was released, their destination moved by a statement, or
-    /// their port had as many to send as a socket holds. A side's `sent`
-    /// counts them.
+    /// Datagrams decided and not sent: refused by the network; waiting to be
+    /// sent when their session was released, or their destination moved or was
+    /// secured anew; or past those a port may have to send. In the clear a side's
+    /// `sent` counts them all; toward a secured side it counts what was sealed,
+    /// so of them those the network refused alone. What the side's keys do not
+    /// seal is counted there (`SideCounters::unsealed`), and not here.
     pub send_errors: u64,
     /// Datagrams of a bind that was no longer their port's when they came to
     /// be taken: the port released, or bound again, those left at it then

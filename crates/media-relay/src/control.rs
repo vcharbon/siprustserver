@@ -232,7 +232,7 @@ impl Control {
         suites: &[Suite],
     ) -> Result<Result<Vec<GrantedKey>, RenewFailure>, Ending> {
         let Some(held) = self.held.get(&session) else { return Ok(Err(RenewFailure::NotHeld)) };
-        let Drawn { granted, security } = match Drawn::of(suites, held.grants.tagged()) {
+        let Drawn { granted, security } = match held.grants.draw(suites) {
             Ok(drawn) => drawn,
             Err(none) => return Ok(Err(none.into())),
         };
@@ -344,7 +344,8 @@ impl Control {
                 Err(AllocateFailure::HeldOtherwise)
             });
         }
-        let mut drawn = match Drawn::of(suites, grants.map_or(0, Grants::tagged)) {
+        let none_yet = Grants::default();
+        let mut drawn = match grants.unwrap_or(&none_yet).draw(suites) {
             Ok(drawn) => Some(drawn),
             Err(none) => return Ok(Err(none.into())),
         };
