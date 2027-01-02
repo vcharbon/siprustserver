@@ -14,7 +14,7 @@ use std::time::Duration;
 use media_relay_core::{
     Arrival, Carried, Component, Crossing, ExpectFarError, FarAddress, FarChange, FarKeys, Forward,
     Leaving, LocalPort, LocalPorts, MediaSessions, Notice, Place, RelayConfig, Release, SessionId,
-    SessionReport, Side, SideSecurity,
+    SessionReport, Side, SideCounters, SideSecurity,
 };
 use sip_net::{UdpEndpoint, UdpPacket};
 use srtp::MasterKey;
@@ -85,6 +85,10 @@ pub(crate) enum OwnerCommand {
     },
     Counts {
         reply: oneshot::Sender<OwnerCounts>,
+    },
+    /// What the sides on each interface counted, in the configuration's order.
+    Traffic {
+        reply: oneshot::Sender<Vec<SideCounters>>,
     },
     /// Drop every session and end.
     End {
@@ -203,6 +207,10 @@ impl Owner {
 
     pub(crate) fn counts(&self) -> OwnerCounts {
         OwnerCounts { dropped_unknown_port: self.media.dropped_unknown_port(), ..self.counts }
+    }
+
+    pub(crate) fn traffic(&self) -> Vec<SideCounters> {
+        self.media.traffic()
     }
 
     /// Host the side; `false` for the second side of a session that ended
@@ -527,7 +535,7 @@ impl Owner {
     }
 
     /// End `session`, a step of which panicked or a port of which receives no
-    /// more: its state is dropped unread and its endpoints let go, for the
+    /// more: its state is dropped, its counters alone read, and its endpoints let go, for the
     /// control task to unbind.
     fn end(&mut self, session: SessionId) {
         self.counts.panics = self.counts.panics.saturating_add(1);

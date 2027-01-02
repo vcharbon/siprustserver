@@ -8,9 +8,19 @@ use std::time::Duration;
 
 use crate::answers::{ExpectFarError, FarChange, Release};
 use crate::config::RelayConfig;
+use crate::counters::SideCounters;
 use crate::ids::{Component, LocalPorts, SessionId, Side};
 use crate::inactivity::Deadlines;
 use crate::session::{FarAddress, Session, SessionReport, SideState};
+
+/// Add what the sides of `session` counted to those of their interfaces.
+fn count(session: &Session, interfaces: &mut [SideCounters]) {
+    for side in [&session.a, &session.b].into_iter().flatten() {
+        if let Some(interface) = interfaces.get_mut(side.ports.interface.index()) {
+            interface.absorb(&side.counters);
+        }
+    }
+}
 
 /// The media state of a set of sessions, each decided by itself. Every
 /// instant it is given is a [`Duration`] since one origin its owner keeps.
@@ -33,12 +43,16 @@ pub struct MediaSessions {
     pub(crate) dropped_unknown_port: u64,
     /// The epochs given to secured sides so far (`security`).
     pub(crate) epochs: u64,
+    /// What the sides of the sessions gone counted, by the index of their
+    /// interface.
+    gone: Vec<SideCounters>,
 }
 
 impl MediaSessions {
     /// No session, under `config`'s own IPs and inactivity time.
     pub fn new(config: RelayConfig) -> Self {
         Self {
+            gone: config.interfaces().map(|_| SideCounters::default()).collect(),
             config,
             sessions: BTreeMap::new(),
             deadlines: Deadlines::default(),
@@ -107,10 +121,20 @@ impl MediaSessions {
         report.map_or(Release::NotHeld, |report| Release::Released(Box::new(report)))
     }
 
-    /// Drop `session` with nothing read of its state.
+    /// Drop `session` with nothing read of its state but its counters, kept for
+    /// [`traffic`](Self::traffic).
     pub fn forget(&mut self, session: SessionId) {
         self.sessions.remove(&session);
         self.deadlines.disarm(session);
+    }
+
+    /// What the sides on each interface counted, those of the sessions gone
+    /// included, in the configuration's order: no count ever goes back. It reads
+    /// every session held.
+    pub fn traffic(&self) -> Vec<SideCounters> {
+        let mut traffic = self.gone.clone();
+        self.sessions.values().for_each(|held| count(held, &mut traffic));
+        traffic
     }
 
     /// Whether `session` is held.

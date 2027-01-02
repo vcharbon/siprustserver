@@ -86,7 +86,8 @@ mod sockets;
 
 pub use grants::{GrantedKey, SideGrant, StatedKeys};
 pub use handle::{
-    AllocateFailure, ExpectFarFailure, NoKey, RelayClosed, RelayHandle, RelayStatus, RenewFailure,
+    AllocateFailure, ExpectFarFailure, InterfaceStatus, NoKey, RelayClosed, RelayHandle,
+    RelayStatus, RenewFailure,
 };
 pub use launch::{spawn, spawn_with_owners};
 pub use ledger::Names;

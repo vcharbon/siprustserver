@@ -12,8 +12,13 @@ pub struct Flow {
 
 impl Flow {
     fn add(&mut self, len: usize) {
-        self.packets = self.packets.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
+        self.absorb(&Self { packets: 1, bytes: u64::try_from(len).unwrap_or(u64::MAX) });
+    }
+
+    fn absorb(&mut self, other: &Self) {
+        let Self { packets, bytes } = other;
+        self.packets = self.packets.saturating_add(*packets);
+        self.bytes = self.bytes.saturating_add(*bytes);
     }
 }
 
@@ -64,6 +69,42 @@ pub struct SideCounters {
 }
 
 impl SideCounters {
+    /// Add what `other` counts to each of these.
+    pub fn absorb(&mut self, other: &Self) {
+        let Self {
+            received,
+            received_rtcp,
+            sent,
+            sent_rtcp,
+            dropped_strict_source,
+            dropped_not_stated,
+            dropped_no_destination,
+            dropped_withheld,
+            dropped_malformed,
+            dropped_not_authentic,
+            dropped_replayed,
+            dropped_key_spent,
+            unsealed,
+        } = other;
+        self.received.absorb(received);
+        self.received_rtcp.absorb(received_rtcp);
+        self.sent.absorb(sent);
+        self.sent_rtcp.absorb(sent_rtcp);
+        for (counter, counted) in [
+            (&mut self.dropped_strict_source, dropped_strict_source),
+            (&mut self.dropped_not_stated, dropped_not_stated),
+            (&mut self.dropped_no_destination, dropped_no_destination),
+            (&mut self.dropped_withheld, dropped_withheld),
+            (&mut self.dropped_malformed, dropped_malformed),
+            (&mut self.dropped_not_authentic, dropped_not_authentic),
+            (&mut self.dropped_replayed, dropped_replayed),
+            (&mut self.dropped_key_spent, dropped_key_spent),
+        ] {
+            *counter = counter.saturating_add(*counted);
+        }
+        self.unsealed.absorb(unsealed);
+    }
+
     /// The side took `len` bytes from its far party.
     pub(crate) fn took(&mut self, len: usize, is_rtcp: bool) {
         self.received.add(len);
@@ -93,6 +134,19 @@ pub struct Unseals {
 }
 
 impl Unseals {
+    fn absorb(&mut self, other: &Self) {
+        let Self { withdrawn, malformed, repeated, unconfirmed, key_spent } = other;
+        for (counter, counted) in [
+            (&mut self.withdrawn, withdrawn),
+            (&mut self.malformed, malformed),
+            (&mut self.repeated, repeated),
+            (&mut self.unconfirmed, unconfirmed),
+            (&mut self.key_spent, key_spent),
+        ] {
+            *counter = counter.saturating_add(*counted);
+        }
+    }
+
     pub(crate) fn count(&mut self, why: Unsealed) {
         let counter = match why {
             Unsealed::Withdrawn => &mut self.withdrawn,

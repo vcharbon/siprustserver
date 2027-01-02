@@ -42,8 +42,8 @@ const OWNER_COMMANDS_MAX: usize = 1;
 /// Called on a current-thread runtime, which one thread drives for the
 /// relay's life, the relay runs there whole and follows its clock. On any
 /// other, each media owner has a thread and a runtime of its own, watched by
-/// the process's poll watchdog. An owner that does not start, or is gone, ends
-/// the relay: its sessions are told [`Gone`](media_relay_core::Notice::Gone),
+/// the process's poll watchdog. An owner that does not start, or is gone, or a
+/// panic of the control task, ends the relay: its sessions are told [`Gone`](media_relay_core::Notice::Gone),
 /// its ports are unbound and its handles answer that it is closed.
 pub fn spawn(
     net: Arc<dyn SignalingNetwork>,

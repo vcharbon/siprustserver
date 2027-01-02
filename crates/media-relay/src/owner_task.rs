@@ -84,6 +84,9 @@ fn apply(owner: &mut Owner, command: OwnerCommand) {
         OwnerCommand::Counts { reply } => {
             let _ = reply.send(owner.counts());
         }
+        OwnerCommand::Traffic { reply } => {
+            let _ = reply.send(owner.traffic());
+        }
         OwnerCommand::End { .. } => {}
     }
 }

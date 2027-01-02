@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use media_relay_core::{
     Component, Directory, ExpectFarError, FarAddress, FarChange, InterfaceId, LocalPorts, Notice,
-    Place, PortPair, RelayCounters, Release, SessionId, Side,
+    Place, PortPair, RelayCounters, Release, SessionId, Side, SideCounters,
 };
 use sip_net::{BindError, SignalingNetwork};
 use srtp::Suite;
@@ -20,7 +20,8 @@ use crate::bound::BoundPort;
 use crate::contained::{contained_task, Panicked};
 use crate::grants::{Drawn, GrantedKey, Grants, SideGrant, StatedSecurity};
 use crate::handle::{
-    AllocateFailure, Asked, Command, ExpectFarFailure, RelayStatus, RenewFailure, Unanswered,
+    AllocateFailure, Asked, Command, ExpectFarFailure, InterfaceStatus, RelayStatus, RenewFailure,
+    Unanswered,
 };
 use crate::hosting::OwnerKey;
 use crate::ledger::Ledger;
@@ -41,8 +42,9 @@ pub(crate) struct OwnerLink {
 pub(crate) enum Ending {
     /// Its handles closed it, or are gone.
     Closed,
-    /// An owner did not start, or is gone: no session is relayed whole.
-    OwnerGone,
+    /// An owner did not start, or is gone, or the control task panicked: no
+    /// session is relayed whole.
+    Broken,
 }
 
 /// A session held: the number of its holding, its bound ports, the keys drawn
@@ -79,6 +81,8 @@ pub(crate) struct Control {
     unread: u64,
     overflowed: u64,
     panics: u64,
+    released: u64,
+    gone: u64,
 }
 
 impl Control {
@@ -102,21 +106,29 @@ impl Control {
             unread: 0,
             overflowed: 0,
             panics: 0,
+            released: 0,
+            gone: 0,
         }
     }
 
-    /// Serve what the owners tell, then the commands, until a handle closes
-    /// the relay, every handle is gone or an owner is; then unbind every
-    /// port. Each session an owner's end took is told gone.
+    /// [`serve`](Self::serve) until the relay ends, then unbind every port. Each
+    /// session that the end of an owner, or a panic here, took is told gone.
     pub(crate) async fn run(mut self) {
-        let ending = loop {
+        let ending = self.serve().await;
+        self.end_all(ending).await;
+    }
+
+    /// Serve what the owners tell, then the commands, until a handle closes
+    /// the relay, every handle is gone or an owner is.
+    async fn serve(&mut self) -> Ending {
+        loop {
             let served = tokio::select! {
                 biased;
                 Some(event) = self.ways_in.events.recv() => {
                     self.told(event).await;
                     Ok(())
                 }
-                Some(()) = self.ways_in.owners_gone.recv() => Err(Ending::OwnerGone),
+                Some(()) = self.ways_in.owners_gone.recv() => Err(Ending::Broken),
                 asked = self.ways_in.commands.recv() => match asked {
                     Some(Asked { command, unanswered }) => {
                         let served = self.command(command).await;
@@ -127,10 +139,9 @@ impl Control {
                 },
             };
             if let Err(ending) = served {
-                break ending;
+                return ending;
             }
-        };
-        self.end_all(ending).await;
+        }
     }
 
     /// Answer `command`. A session whose step panicked at its owner answers
@@ -168,7 +179,10 @@ impl Control {
             Command::Release { session, reply } => {
                 let release = self.close(session).await?;
                 match (&release, self.held.remove(&session)) {
-                    (Release::Released(_), Some(held)) => self.free(session, held.ports).await,
+                    (Release::Released(_), Some(held)) => {
+                        self.released = self.released.saturating_add(1);
+                        self.free(session, held.ports).await;
+                    }
                     (Release::NotHeld, Some(held)) => self.gone(session, held).await,
                     (_, None) => {}
                 }
@@ -192,6 +206,9 @@ impl Control {
             }
             Command::Status { reply } => {
                 let _ = reply.send(self.status().await?);
+            }
+            Command::Interfaces { reply } => {
+                let _ = reply.send(self.interfaces().await?);
             }
             Command::Names { reply } => {
                 let _ = reply.send(self.ledger.names());
@@ -275,7 +292,7 @@ impl Control {
         let owners = u64::try_from(self.owners.len()).ok();
         let index = owners.and_then(|owners| session.0.checked_rem(owners));
         let index = index.and_then(|index| usize::try_from(index).ok());
-        index.and_then(|index| self.owners.get(index)).ok_or(Ending::OwnerGone)
+        index.and_then(|index| self.owners.get(index)).ok_or(Ending::Broken)
     }
 
     /// The answer of `session`'s owner to `command`.
@@ -310,6 +327,7 @@ impl Control {
     /// [`free`](Self::free) what `held` was of `session`, let go with no
     /// release from its controller, and tell it.
     async fn gone(&mut self, session: SessionId, held: Held) {
+        self.gone = self.gone.saturating_add(1);
         let notice = self.noticed(Notice::Gone { session });
         self.free(session, held.ports).await;
         held.gone.send(notice);
@@ -515,6 +533,9 @@ impl Control {
             overflowed: bound.fold(self.overflowed, |n, port| n.saturating_add(port.overflowed())),
             panics: self.panics,
             notices_dropped: self.outlet.dropped(),
+            opened: self.numbered,
+            released: self.released,
+            gone: self.gone,
         };
         for owner in &self.owners {
             let counts = asked(owner, |reply| OwnerCommand::Counts { reply }).await?;
@@ -528,8 +549,25 @@ impl Control {
         Ok(status)
     }
 
+    async fn interfaces(&self) -> Result<Vec<InterfaceStatus>, Ending> {
+        let status = self.directory.free().map(|(interface, free_pairs)| InterfaceStatus {
+            name: interface.name().to_owned(),
+            pairs: usize::from(interface.pairs()),
+            free_pairs,
+            counters: SideCounters::default(),
+        });
+        let mut interfaces: Vec<InterfaceStatus> = status.collect();
+        for owner in &self.owners {
+            let traffic = asked(owner, |reply| OwnerCommand::Traffic { reply }).await?;
+            for (interface, counted) in interfaces.iter_mut().zip(&traffic) {
+                interface.counters.absorb(counted);
+            }
+        }
+        Ok(interfaces)
+    }
+
     /// Stop every port, end every owner, then unbind every port; each session
-    /// held is told gone when it is an owner's end that ends the relay.
+    /// held is told gone when the relay does not end by its handles.
     async fn end_all(&mut self, ending: Ending) {
         for held in self.held.values_mut() {
             BoundPort::stop(&mut held.ports).await;
@@ -539,7 +577,7 @@ impl Control {
         }
         for (session, held) in std::mem::take(&mut self.held) {
             match ending {
-                Ending::OwnerGone => self.gone(session, held).await,
+                Ending::Broken => self.gone(session, held).await,
                 Ending::Closed => self.free(session, held.ports).await,
             }
         }
@@ -552,6 +590,6 @@ async fn asked<T>(
     command: impl FnOnce(oneshot::Sender<T>) -> OwnerCommand,
 ) -> Result<T, Ending> {
     let (reply, answer) = oneshot::channel();
-    owner.commands.send(command(reply)).await.map_err(|_| Ending::OwnerGone)?;
-    answer.await.map_err(|_| Ending::OwnerGone)
+    owner.commands.send(command(reply)).await.map_err(|_| Ending::Broken)?;
+    answer.await.map_err(|_| Ending::Broken)
 }

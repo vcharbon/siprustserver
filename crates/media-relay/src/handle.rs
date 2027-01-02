@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use media_relay_core::{
     ExpectFarError, FarAddress, FarChange, PortPair, RelayCounters, Release, SessionId,
-    SessionReport, Side,
+    SessionReport, Side, SideCounters,
 };
 use sip_net::BindError;
 use srtp::Suite;
@@ -56,6 +56,9 @@ pub(crate) enum Command {
     },
     Status {
         reply: oneshot::Sender<RelayStatus>,
+    },
+    Interfaces {
+        reply: oneshot::Sender<Vec<InterfaceStatus>>,
     },
     Names {
         reply: oneshot::Sender<Names>,
@@ -176,9 +179,8 @@ pub enum ExpectFarFailure {
 
 /// The relay's counters and what its tasks count of the network, over the
 /// relay's life. Each datagram that reached a port is counted once: on its
-/// session's side ([`SessionReport`]), or here. In no count are those of a
-/// session that ended on a panic, whose counts went with its state, and those
-/// of a port whose own endpoint panicked.
+/// session's side ([`SessionReport`]), or here. In no count are those of a port
+/// whose own endpoint panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStatus {
     pub counters: RelayCounters,
@@ -202,6 +204,27 @@ pub struct RelayStatus {
     pub panics: u64,
     /// Inactivity notices dropped, the controller reading none.
     pub notices_dropped: u64,
+    /// Sessions opened.
+    pub opened: u64,
+    /// Sessions a controller released.
+    pub released: u64,
+    /// Sessions that ended with no release, each told
+    /// [`Gone`](media_relay_core::Notice::Gone).
+    pub gone: u64,
+}
+
+/// An interface of the relay, and what its sides counted over the relay's life,
+/// those of the sessions gone included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceStatus {
+    /// Its name in the configuration.
+    pub name: String,
+    /// The pairs of its range.
+    pub pairs: usize,
+    /// The pairs no session holds: one another binder holds on the network
+    /// counts as free.
+    pub free_pairs: usize,
+    pub counters: SideCounters,
 }
 
 /// A handle on a running relay. Clones command the same relay; the relay
@@ -375,6 +398,12 @@ impl RelayHandle {
     /// The relay's counters.
     pub async fn status(&self) -> Result<RelayStatus, RelayClosed> {
         self.ask(|reply| Command::Status { reply }).await
+    }
+
+    /// Each interface, in the configuration's order. Each media owner reads its
+    /// sessions once for it, in one step of its thread.
+    pub async fn interfaces(&self) -> Result<Vec<InterfaceStatus>, RelayClosed> {
+        self.ask(|reply| Command::Interfaces { reply }).await
     }
 
     /// The names the relay holds its sessions under, and the named sessions
