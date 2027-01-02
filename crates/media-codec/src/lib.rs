@@ -5,6 +5,8 @@
 //! - Samples are 16-bit linear PCM of one channel at a [`Rate`], 8 or 16 kHz.
 //! - [`PCMA`] and [`PCMU`] are G.711's two laws; between the two alone a call
 //!   needs no decoding, [`LawMap`] turns one octet into the other.
+//! - [`Halver`] and [`Doubler`] take the sound from 16 to 8 kHz and back,
+//!   where one codec is narrow and the other wide.
 //!
 //! A coder holds all its memory from the start: no call after that allocates.
 //! No input panics: the crate indexes nothing, and clippy's
@@ -32,6 +34,8 @@
 
 mod codec;
 mod g711;
+mod half_band;
+mod line;
 
 pub use codec::{
     Codec, DecodeError, Decoder, EncodeError, Encoder, Kind, Malformed, Params, Rate, RateRequest,
@@ -40,3 +44,4 @@ pub use codec::{
 pub use g711::{
     alaw_decode, alaw_encode, mulaw_decode, mulaw_encode, Law, LawMap, G711, PCMA, PCMU,
 };
+pub use half_band::{Doubler, Halver};
