@@ -1,13 +1,18 @@
 //! A coder allocates nothing once it is made, a hole and a reset included.
 
 use alloc_counter::{events_on_this_thread, CountingAlloc};
+use media_codec::testkit::TestCodec;
 use media_codec::{Codec, Params, Rate, G722, PCMA, PCMU};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
 
-const CODECS: [(&dyn Codec, Rate); 3] =
-    [(&PCMA, Rate::Hz8000), (&PCMU, Rate::Hz8000), (&G722, Rate::Hz16000)];
+const CODECS: [(&dyn Codec, Rate); 4] = [
+    (&PCMA, Rate::Hz8000),
+    (&PCMU, Rate::Hz8000),
+    (&G722, Rate::Hz16000),
+    (&TestCodec, Rate::Hz8000),
+];
 
 #[test]
 fn a_coder_allocates_nothing_after_it_is_made() {
@@ -20,13 +25,14 @@ fn a_coder_allocates_nothing_after_it_is_made() {
         let pcm = [1_000i16; 320];
         let (mut payload, mut out) = ([0u8; 320], [0i16; 1_920]);
         let (_, events) = events_on_this_thread(|| {
+            let mut written = 0;
             for _ in 0..50 {
-                let written = encoder.encode(&pcm, &mut payload).unwrap();
+                written = encoder.encode(&pcm, &mut payload).unwrap();
                 decoder.decode(&payload[..written], &mut out).unwrap();
             }
-            decoder.lost(pcm.len(), Some(&payload), &mut out);
+            decoder.lost(pcm.len(), Some(&payload[..written]), &mut out);
             decoder.noise(pcm.len(), &mut out);
-            decoder.decode(&payload[..160], &mut out).unwrap();
+            decoder.decode(&payload[..written], &mut out).unwrap();
             decoder.reset();
             encoder.reset();
         });

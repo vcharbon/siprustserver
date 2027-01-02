@@ -8,3 +8,4 @@ mod half_band;
 mod law_map;
 mod no_panic_lane;
 mod sounds;
+mod testkit;

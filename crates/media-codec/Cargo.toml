@@ -18,7 +18,13 @@ workspace = true
 [dependencies]
 thiserror = { workspace = true }
 
+[features]
+# `testkit::TestCodec`, a codec that uses every part of the traits, for the
+# tests of what drives codecs.
+testkit = []
+
 [dev-dependencies]
 alloc-counter = { path = "../alloc-counter" }
+media-codec = { path = ".", features = ["testkit"] }
 proptest = { workspace = true }
 wire-mutations = { path = "../wire-mutations" }

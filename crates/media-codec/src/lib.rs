@@ -39,6 +39,8 @@ mod g711;
 mod g722;
 mod half_band;
 mod line;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 
 pub use codec::{
     Codec, DecodeError, Decoder, EncodeError, Encoder, Kind, Malformed, Params, Rate, RateRequest,

@@ -3013,6 +3013,7 @@ name = "media-codec"
 version = "0.1.0"
 dependencies = [
  "alloc-counter",
+ "media-codec",
  "proptest",
  "thiserror 2.0.21",
  "wire-mutations",
