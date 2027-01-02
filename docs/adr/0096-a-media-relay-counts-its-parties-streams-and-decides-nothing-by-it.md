@@ -34,7 +34,7 @@ clear forwards what is no RTP as before.
 - **A party is believed on what it was sent.** Its report blocks (RFC 3550 §6.4.1), in the clear or once
   opened, count on the last 8 sources (provisional) the relay sent to that party, and only where the
   highest number moved since its last: a report on a silent source would dilute the mean. A compound that
-  cannot be read to its end says nothing. A jitter past 1 s or a round trip past 5 s (provisional) is left
+  cannot be read to its end, or is longer than 1,500 octets (provisional), says nothing. A jitter past 1 s or a round trip past 5 s (provisional) is left
   out, and a jitter in the ticks of a clock the relay does not know. The round trip is from the relay to
   the party, by one of the last two sender reports the relay sent it. Nothing else of RTCP is read, and
   nothing of it is changed.

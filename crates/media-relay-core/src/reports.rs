@@ -2,15 +2,19 @@
 //!
 //! A party is believed on the sources sent to it alone, and once for what it heard of
 //! each since it last said: a report whose highest number did not move tells of no
-//! packet. A compound that cannot be read to its end says nothing.
+//! packet. A compound that cannot be read to its end, or longer than [`MOST_READ`],
+//! says nothing.
 
 use std::time::Duration;
 
-use rtp_wire::rtcp::{packet_type, packets, ReportBlock, RtcpView};
+use rtp_wire::rtcp::{packet_type, packets, ReportBlock, RtcpPacket, RtcpView};
 use rtp_wire::{Demux, RtpPacket, Ssrc};
 
 /// The sources sent to a party that its reports are read on, the last ones: provisional.
 pub const REPORTED_SOURCES: usize = 8;
+
+/// The octets of the longest compound read, an Ethernet frame's: provisional.
+const MOST_READ: usize = 1_500;
 
 /// The highest jitter a report is believed on: provisional.
 const MOST_JITTER: Duration = Duration::from_secs(1);
@@ -72,10 +76,8 @@ fn sender_report(compound: &[u8]) -> Option<Sent> {
 pub(crate) struct Reports {
     /// The party ([`Facing`](crate::facing::Facing)) `sources` were sent to.
     party: u64,
+    /// The source sent last first, the one sent longest ago last.
     sources: [Option<Source>; REPORTED_SOURCES],
-    /// The places of the source sent last and of the next new one.
-    latest: usize,
-    next: usize,
     lost_256ths: Mean,
     jitter_us: Mean,
     round_trip_us: Mean,
@@ -92,6 +94,9 @@ struct Source {
     /// The highest number the party last said it heard.
     heard: Option<u32>,
 }
+
+/// What a compound says of each source, by its place.
+type Said = [Option<ReportBlock>; REPORTED_SOURCES];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Mean {
@@ -120,7 +125,7 @@ impl Reports {
             let Self { lost_256ths, jitter_us, round_trip_us, .. } = *self;
             *self = Self { party, lost_256ths, jitter_us, round_trip_us, ..Self::default() };
         }
-        if let Some(Some(latest)) = self.sources.get_mut(self.latest) {
+        if let [Some(latest), ..] = &mut self.sources {
             if latest.ssrc == ssrc {
                 latest.rate = rate;
                 return;
@@ -128,29 +133,29 @@ impl Reports {
         }
         let holds = |slot: &Option<Source>| slot.is_some_and(|source| source.ssrc == ssrc);
         let held = self.sources.iter().position(holds);
-        let place = held.unwrap_or(self.next);
-        if held.is_none() {
-            self.next = place.saturating_add(1) % REPORTED_SOURCES;
+        let last = held.unwrap_or(REPORTED_SOURCES.saturating_sub(1));
+        if let Some(before) = self.sources.get_mut(..=last) {
+            before.rotate_right(1);
         }
-        match self.sources.get_mut(place) {
-            Some(Some(source)) if source.ssrc == ssrc => source.rate = rate,
-            Some(slot) => {
-                *slot = Some(Source { ssrc, rate, sender_reports: [None; 2], heard: None })
-            }
-            None => {}
+        let [latest, ..] = &mut self.sources;
+        match latest {
+            Some(source) if held.is_some() => source.rate = rate,
+            _ => *latest = Some(Source { ssrc, rate, sender_reports: [None; 2], heard: None }),
         }
-        self.latest = place;
     }
 
     /// `party` says `compound`, in the clear, at `now`.
     pub(crate) fn hears(&mut self, compound: &[u8], party: u64, now: Duration) {
-        if self.party != party || !is_whole(compound) {
+        if self.party != party {
             return;
         }
+        let Some(said) = read(compound, &self.sources) else { return };
         let Self { sources, lost_256ths, jitter_us, round_trip_us, .. } = self;
-        for source in sources.iter_mut().flatten() {
-            let on_it = blocks(compound).find(|block| block.ssrc == source.ssrc);
-            let Some(block) = on_it.filter(|block| source.goes_on(block)) else { continue };
+        for (source, block) in sources.iter_mut().zip(said) {
+            let (Some(source), Some(block)) = (source, block) else { continue };
+            if !source.goes_on(&block) {
+                continue;
+            }
             lost_256ths.add(u64::from(block.fraction_lost));
             source.jitter_us(&block).into_iter().for_each(|jitter| jitter_us.add(jitter));
             source.round_trip_us(&block, now).into_iter().for_each(|trip| round_trip_us.add(trip));
@@ -203,24 +208,35 @@ impl Mean {
     }
 }
 
-/// Whether the packets of `compound` fill it, and each report holds the blocks it counts.
-fn is_whole(compound: &[u8]) -> bool {
-    packets(compound).all(|packet| {
-        packet.is_ok_and(|packet| match packet.packet_type() {
-            packet_type::SR | packet_type::RR => packet.view().is_ok(),
-            _ => true,
-        })
-    })
+/// The first block of `compound` on each of `sources`; `None` where it is not read.
+fn read(compound: &[u8], sources: &[Option<Source>; REPORTED_SOURCES]) -> Option<Said> {
+    if compound.len() > MOST_READ {
+        return None;
+    }
+    let mut said = Said::default();
+    for packet in packets(compound) {
+        for block in blocks(&packet.ok()?)? {
+            let on_it =
+                |slot: &Option<Source>| slot.is_some_and(|source| source.ssrc == block.ssrc);
+            let place = sources.iter().position(on_it);
+            if let Some(slot) = place.and_then(|place| said.get_mut(place)) {
+                slot.get_or_insert(block);
+            }
+        }
+    }
+    Some(said)
 }
 
-fn blocks(compound: &[u8]) -> impl Iterator<Item = ReportBlock> + '_ {
-    let views = packets(compound).filter_map(|packet| packet.ok()?.view().ok());
-    views.flat_map(|view| {
-        let (sender, receiver) = match view {
+/// The blocks of `packet`, none where it is no report; `None` where it holds fewer than
+/// it counts.
+fn blocks<'a>(packet: &RtcpPacket<'a>) -> Option<impl Iterator<Item = ReportBlock> + 'a> {
+    let (sender, receiver) = match packet.packet_type() {
+        packet_type::SR | packet_type::RR => match packet.view().ok()? {
             RtcpView::SenderReport(report) => (Some(report.reports()), None),
             RtcpView::ReceiverReport(report) => (None, Some(report.reports())),
             _ => (None, None),
-        };
-        sender.into_iter().flatten().chain(receiver.into_iter().flatten())
-    })
+        },
+        _ => (None, None),
+    };
+    Some(sender.into_iter().flatten().chain(receiver.into_iter().flatten()))
 }
