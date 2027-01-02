@@ -115,3 +115,43 @@ fn unsealed(unseals: &Unseals) -> u64 {
 fn tally(flow: Flow) -> Tally {
     Tally { packets: flow.packets, bytes: flow.bytes }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_drop_is_told_under_its_own_reason_and_every_cause_unsealed_in_one_sum() {
+        let counters = SideCounters {
+            dropped_strict_source: 1,
+            dropped_not_stated: 2,
+            dropped_no_destination: 3,
+            dropped_withheld: 4,
+            dropped_malformed: 5,
+            dropped_not_authentic: 6,
+            dropped_replayed: 7,
+            dropped_key_spent: 8,
+            ..SideCounters::default()
+        };
+        let told = Dropped {
+            strict_source: 1,
+            not_stated: 2,
+            no_destination: 3,
+            withheld: 4,
+            malformed: 5,
+            not_authentic: 6,
+            replayed: 7,
+            key_spent: 8,
+            overflowed: Some(9),
+        };
+        assert_eq!(dropped(&counters, Some(9)), told);
+        let causes = Unseals {
+            withdrawn: 1,
+            malformed: 10,
+            repeated: 100,
+            unconfirmed: 1_000,
+            key_spent: 10_000,
+        };
+        assert_eq!(unsealed(&causes), 11_111);
+    }
+}

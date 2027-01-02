@@ -217,6 +217,7 @@ async fn the_media_record_says_how_each_side_was_secured() {
             let media = &record[name];
             assert_eq!(media["security"], if suite.is_some() { "srtp" } else { "rtp" }, "{name}");
             assert_eq!(media.get("suite").and_then(Value::as_str), suite, "{side}: {name}");
+            assert_eq!(media["direction"], "sendrecv", "{side}: {name}");
             assert!(media["received"]["packets"].is_u64(), "{side}: {name}");
         }
         assert!(!record.to_string().contains("sealed:"), "{side}: a handle");
