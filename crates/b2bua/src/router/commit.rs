@@ -22,6 +22,7 @@ mod steps;
 mod thaw_landing;
 mod turn_entry;
 
+use std::future::Future;
 use std::sync::Arc;
 
 use b2bua_core::rule_chain::message_cap::Window;
@@ -724,12 +725,20 @@ pub(super) fn fenced(ctx: &RouterCtx, call_ref: &str) -> bool {
 
 /// Queue `entry` on `call_ref`'s outbox behind the call's latest write, and
 /// note it there when it holds the caller's non-2xx.
-async fn push(ctx: &Arc<RouterCtx>, call_ref: &str, entry: TurnEntry) {
-    let wait = ctx.state.hold_target(call_ref);
+/// The entry is boxed before the future starts: no turn's future holds it.
+fn push<'a>(
+    ctx: &'a Arc<RouterCtx>,
+    call_ref: &'a str,
+    entry: TurnEntry,
+) -> impl Future<Output = ()> + Send + 'a {
     let refuses = entry.refuses_the_caller() || entry.cancel.as_ref().is_some_and(|c| !c.in_dialog);
-    ctx.outboxes.push(call_ref, wait, Box::new(|released| Box::pin(entry.run(released)))).await;
-    if refuses {
-        ctx.outboxes.note_refusal(call_ref);
+    let effects: super::outbox::Effects = Box::new(|released| Box::pin(entry.run(released)));
+    async move {
+        let wait = ctx.state.hold_target(call_ref);
+        ctx.outboxes.push(call_ref, wait, effects).await;
+        if refuses {
+            ctx.outboxes.note_refusal(call_ref);
+        }
     }
 }
 
