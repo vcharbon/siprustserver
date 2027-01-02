@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer"
 import { CliError, Command } from "effect/unstable/cli"
 import type { CliFacts } from "./facts.js"
 import * as HostEnv from "./host-env.js"
+import { unopened } from "./store-unopened.js"
 
 const VERSION = "0.0.0"
 
@@ -44,7 +45,8 @@ export const stdinText = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFi
  * handler's to read (`HostEnv.Applied`).
  *
  * `--help` is answered by the parser itself and exits 0; a parse the command
- * refused is rendered by the parser and exits 2.
+ * refused is rendered by the parser and exits 2. A store that does not open
+ * ends the command in one line (`store-unopened.ts`).
  */
 export const runMain = <Name extends string, Input, E, LA, LE>(
   facts: CliFacts,
@@ -66,7 +68,13 @@ export const runMain = <Name extends string, Input, E, LA, LE>(
           Layer.provideMerge(typeof layers === "function" ? layers(input) : layers, NodeServices.layer)
       ),
       { version: VERSION }
-    ).pipe(Effect.provideService(HostEnv.Applied, applied))
+    ).pipe(
+      Effect.provideService(HostEnv.Applied, applied),
+      Effect.catch((error) => {
+        const said = unopened(error, facts.defaultStore, applied)
+        return said === undefined ? Effect.fail(error) : Effect.andThen(Console.error(said.line), exit(said.exit))
+      })
+    )
   }).pipe(
     Effect.catchIf(CliError.isCliError, () => exit(2)),
     Effect.provide(NodeServices.layer),

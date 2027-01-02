@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import type * as ConfigFile from "./config-file.js"
 import * as Layout from "./layout.js"
-import type { WorkspacePack } from "./workspace-pack.js"
+import { DATABASE_URL, type WorkspacePack } from "./workspace-pack.js"
 
 /** How a tooling reads its configuration file's text (`config-file.ts` `make`). */
 export type Decode<A extends ConfigFile.Base> = (file: string, text: string) => Effect.Effect<A, ConfigFile.Invalid>
@@ -57,7 +57,7 @@ export const apply = <A extends ConfigFile.Base>(
       env[key] = value
       set.push(key)
     }
-    return [{ file: layout.config, set, ignored }]
+    return [{ file: layout.config, set, ignored, named: { [DATABASE_URL]: "[database] url" } }]
   })
 
 /** Every function above bound to `pack` and `decode`, its arguments otherwise the same. */

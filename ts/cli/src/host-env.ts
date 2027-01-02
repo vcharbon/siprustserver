@@ -20,6 +20,8 @@ export interface Applied {
   readonly set: ReadonlyArray<string>
   /** Keys the file states that were already exported, or that the facts do not list. */
   readonly ignored: ReadonlyArray<string>
+  /** The file's own name of a key it set, where that is not the key's. */
+  readonly named?: Readonly<Record<string, string>>
 }
 
 /** Why the deployment's own defaults cannot be applied: the command does not start. */
